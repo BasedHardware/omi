@@ -14,6 +14,7 @@ class ReasonFamily(StrEnum):
     MEMORY_L1 = 'memory_l1'
     MEMORY_GATE = 'memory_gate'
     CALENDAR_LINK = 'calendar_link'
+    OWNER_SUBJECT = 'owner_subject'
     HISTORICAL_KEYWORD_SEARCH = 'historical_keyword_search'
     OWNER_RECOGNITION = 'owner_recognition'
     PUSHER_PCM = 'pusher_pcm'
@@ -61,6 +62,7 @@ class ReasonFamily(StrEnum):
     CAPTURE_END = 'capture_end'
     JOURNEY_FAILURE = 'journey_failure'
     LISTEN_NO_AUDIO_CLOSE = 'listen_no_audio_close'
+    LISTEN_PRODUCER_WAIT = 'listen_producer_wait'
     DUE_MARKER_SWEEP = 'due_marker_sweep'
     SUMMARY_REPAIR_DISCOVERY = 'summary_repair_discovery'
     RECORD_SEAL_REPAIR = 'record_seal_repair'
@@ -75,6 +77,7 @@ class ReasonFamily(StrEnum):
     PUSHER_TRIGGER_AUTH = 'pusher_trigger_auth'
     SPEAKER_LABEL_RERUN = 'speaker_label_rerun'
     CHAT_BUDGET_SYNTHESIS = 'chat_budget_synthesis'
+    CHAT_TRANSCRIPT_RECALL = 'chat_transcript_recall'
 
 
 REASON_UNKNOWN_TOTAL = Counter(

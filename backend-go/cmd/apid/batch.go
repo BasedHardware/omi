@@ -40,7 +40,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-const registrySeriesBudget = 10_000
+// registrySeriesBudget bounds every registered route together. A series exists only after a request makes it.
+const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
@@ -59,6 +60,7 @@ type batch struct {
 	conversationReads *conversationviews.ReadMetrics
 	unsubscribe       []byte
 	docs, flagDocs    *docstore.Store
+	deletions         *docstore.DeletionReader   // delete marks and cuts, for replays of partly purged uploads
 	primary           docstore.Config            // the plane docs reads, for the marker cache's key
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis             *redisx.Client
@@ -80,9 +82,7 @@ type batch struct {
 }
 
 func (b *batch) close() error {
-	if b.uploadPool != nil {
-		b.uploadPool.Close()
-	}
+	err := b.closeUploads()
 	if b.audioPool != nil {
 		b.audioPool.Close()
 	}
@@ -95,9 +95,8 @@ func (b *batch) close() error {
 	if b.github != nil {
 		b.github.Close()
 	}
-	var err error
 	if b.flagDocs != nil {
-		err = b.flagDocs.Close()
+		err = errors.Join(err, b.flagDocs.Close())
 	}
 	if b.docs != nil {
 		err = errors.Join(err, b.docs.Close())
@@ -201,7 +200,7 @@ func (b *batch) configureProxies(cfg *apix.Config, opt options) error {
 	if err := configureMCPProxy(cfg, opt, b.metrics, transport); err != nil {
 		return err
 	}
-	return configureDetailProxy(cfg, opt, b.primary, b.metrics, transport)
+	return configureDetailProxy(cfg, opt, b.primary, transport)
 }
 
 // quietSuccess drops successful request lines (SCA-3664). Counts and latency

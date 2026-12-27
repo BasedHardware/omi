@@ -18,6 +18,7 @@ this module opens no connection.
 from typing import Dict, List, NamedTuple, Optional
 
 import database.redis_db as redis_db
+from database.redis_claims import claim_key
 
 # Longer than the 14 days the experiment follows an account for.
 CLAIM_TTL_SECONDS = 30 * 24 * 60 * 60
@@ -88,7 +89,7 @@ def _int(value: str) -> Optional[int]:
 
 def claim_today(uid: str) -> bool:
     """Atomically claim the account's one due moment of the day. Claimed before the send, never refunded."""
-    return bool(redis_db.r.set(_today_key(uid), '1', nx=True, ex=TODAY_TTL_SECONDS))
+    return claim_key(redis_db.r, _today_key(uid), TODAY_TTL_SECONDS)
 
 
 def claimed_today(uid: str) -> bool:

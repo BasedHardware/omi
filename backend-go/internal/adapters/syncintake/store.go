@@ -46,7 +46,10 @@ type Store struct {
 	Intake                           session.Intake
 	Fence                            func(context.Context, string, []pg.SessionCapture, float64, func() error) error
 	Receipts                         Receipts
-	Discard                          func(context.Context, string, string, []session.IdempotencyKey, func(session.IdempotencyKey) error) error
+	replay                           bool // answer or repair a committed upload, admit nothing
+	// AdmitsV3 reports whether the owner's new recordings feed the v3 builder.
+	AdmitsV3 func(context.Context, docstore.Live) bool
+	Discard  func(context.Context, string, string, []session.IdempotencyKey, func(session.IdempotencyKey) error) error
 }
 
 var _ api.UploadIntake = (*Store)(nil)
@@ -94,7 +97,8 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 	var status api.Status
 	spans := make([]pg.SessionCapture, len(b.Files))
 	for i, f := range b.Files {
-		spans[i] = pg.SessionCapture{Start: f.Timestamp, End: f.Timestamp, Target: b.Conversation}
+		// A purged session that was closed is fenced from half a second after its start, where its first file begins.
+		spans[i] = pg.SessionCapture{Start: f.Timestamp, End: f.Timestamp + 0.6, Target: b.Conversation}
 	}
 	uid := c.Tenant()
 	objects, ok := s.Intake.Objects.(Originals)
@@ -104,7 +108,7 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 	writes := &staging{Originals: objects, created: make(map[session.IdempotencyKey]session.ObjectRef)}
 	local := *s
 	local.Intake.Objects = writes
-	err := s.Fence(ctx, uid, spans, session.CaptureGap.Seconds(), func() error {
+	commit := func() error {
 		return s.Intake.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 			return sc.Subject(ctx, "sync.original", b.ContentID, func() error {
 				var e error
@@ -112,7 +116,13 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 				return e
 			})
 		})
-	})
+	}
+	err := s.Fence(ctx, uid, spans, session.CaptureGap.Seconds(), commit)
+	if errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrPrivacyPending) && len(writes.created) == 0 {
+		// A file can start in a purged part of an upload that has others.
+		local.replay = true
+		err = s.Fence(ctx, uid, nil, session.CaptureGap.Seconds(), commit)
+	}
 	if err != nil && len(writes.created) > 0 {
 		// Do not race an upload that recovered one of our generations.
 		cleanup, cancel := pg.Cleanup(ctx, 5*time.Second)
@@ -165,7 +175,7 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 	if err != nil {
 		return api.Status{}, err
 	}
-	handle, err := s.Receipts.ExternalUpload(ctx, a, b.ContentID, auth.epoch)
+	handle, err := s.receipt(ctx, a, b.ContentID, auth.epoch)
 	if err != nil {
 		return api.Status{}, err
 	}
@@ -182,8 +192,10 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 		return api.Status{}, err
 	}
 	details := session.UploadDetails{EngineEpoch: auth.epoch, ContentID: b.ContentID, Files: len(raw), Lane: b.Lane, AcceptBy: deadline}
+	from := source(b.Files)
 	meta, err := json.Marshal(session.Metadata{EngineEpoch: auth.epoch, PrivacyGeneration: auth.generation, Language: auth.language,
-		Source: source(b.Files), ClientDeviceID: b.Device, ConversationID: auth.target, Locked: b.Locked, Fresh: b.Lane == "fresh"})
+		Source: from, ClientDeviceID: b.Device, ClientPlatform: b.Platform, ConversationID: auth.target, Locked: b.Locked, Fresh: b.Lane == "fresh",
+		V3: (from == "omi" || from == "phone") && s.AdmitsV3 != nil && s.AdmitsV3(ctx, a)})
 	if err != nil {
 		return api.Status{}, err
 	}
@@ -217,11 +229,32 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 	return api.Status{JobID: committed, State: "queued", Poll: new(3000), Segments: len(input), Files: len(raw), Lane: b.Lane}, nil
 }
 
+// receipt finds the committed upload of this content. A purge of one part
+// cancels it for new work, but the parts that are left still answer for it.
+func (s *Store) receipt(ctx context.Context, a queue.Admitting, content string, epoch int64) (string, error) {
+	if !s.replay {
+		handle, err := s.Receipts.ExternalUpload(ctx, a, content, epoch)
+		if !errors.Is(err, session.ErrDeleted) {
+			return handle, err
+		}
+	}
+	handle, err := s.Receipts.SurvivingUpload(ctx, a, content, epoch)
+	if err == nil && handle == "" {
+		return "", session.ErrDeleted
+	}
+	return handle, err
+}
+
 // claim runs the pre-staging fence under both SQL privacy and erasure
 // barriers, so no original is staged against an earlier read. A first upload
 // also decodes and enrolls here, and reads again before its epoch stages.
 func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte) (authority, []session.Audio, error) {
 	auth, err := s.admit(ctx, a, b)
+	// The capture fence has refused this audio. Without Go's receipt it stays
+	// refused: Python does not check purged times, so it must never get it.
+	if s.replay && (err != nil || auth.epoch <= 0) {
+		return authority{}, nil, session.ErrDeleted
+	}
 	// The only handoff point under the barriers. No SQL admission, owner
 	// transition, decode or object creation has run, even on an uncertain read.
 	if s.OrdinaryOnly && !errors.Is(err, api.ErrPrivacyBlocked) && (err != nil || auth.epoch <= 0) {
@@ -292,6 +325,7 @@ func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batc
 // Receipts reads the worker's current owner-bound projection.
 type Receipts interface {
 	ExternalUpload(context.Context, queue.Admitting, string, int64) (string, error)
+	SurvivingUpload(context.Context, queue.Admitting, string, int64) (string, error)
 	Projection(context.Context, queue.Admitting, string) (api.Status, error)
 }
 
@@ -326,7 +360,7 @@ func (s *Store) LookupUpload(ctx context.Context, c apix.Call, content string) (
 		if err != nil || auth.epoch == 0 {
 			return err
 		}
-		id, err := s.Receipts.ExternalUpload(ctx, a, content, auth.epoch)
+		id, err := s.receipt(ctx, a, content, auth.epoch)
 		if err != nil || id == "" {
 			return err
 		}
@@ -337,6 +371,9 @@ func (s *Store) LookupUpload(ctx context.Context, c apix.Call, content string) (
 		_, err = s.recheck(ctx, a, b, auth)
 		return err
 	})
+	if errors.Is(err, session.ErrPrivacyPending) {
+		return api.Status{}, api.ErrUnavailable
+	}
 	if errors.Is(err, api.ErrPrivacyBlocked) || errors.Is(err, queue.ErrErased) || errors.Is(err, session.ErrDeleted) {
 		return api.Status{}, api.ErrPrivacyBlocked
 	}

@@ -1,7 +1,7 @@
 // Pure decision logic for the Conversations list's optimistic mutations (delete
 // undo-window, merge). Extracted from Conversations.tsx so the fragile bits — which
-// rows to hide, how to restore them on undo, whether a merge has landed server-side,
-// and whether a late async load may still commit — are unit-testable without React.
+// rows to hide, whether a merge has landed server-side, and whether a late async load
+// may still commit — are unit-testable without React.
 
 import type { ConversationRow } from '../pageCache'
 
@@ -11,19 +11,6 @@ export function removeRows(rows: ConversationRow[], ids: Iterable<string>): Conv
   const set = ids instanceof Set ? ids : new Set(ids)
   if (set.size === 0) return rows
   return rows.filter((r) => !set.has(r.id))
-}
-
-/** Re-insert previously-removed rows (undo), restoring the list's sortAt-desc
- *  invariant. Rows already present are not duplicated. Pure. */
-export function restoreRows(
-  rows: ConversationRow[],
-  removed: ConversationRow[]
-): ConversationRow[] {
-  if (removed.length === 0) return rows
-  const present = new Set(rows.map((r) => r.id))
-  const toAdd = removed.filter((r) => !present.has(r.id))
-  if (toAdd.length === 0) return rows
-  return [...rows, ...toAdd].sort((a, b) => b.sortAt - a.sortAt)
 }
 
 /** A merge has landed once NONE of the merged originals remain in a freshly-fetched

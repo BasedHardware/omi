@@ -139,7 +139,7 @@ func orZero(v string) string {
 	return v
 }
 
-// FirmwareFeatures is the in-memory half of get_firmware_features: a feature that names
+// FirmwareFeatures filters by device model. A feature that names
 // device models is kept only for one of them, when the caller names a model.
 func FirmwareFeatures(all []Announcement, deviceModel string) []Announcement {
 	out := []Announcement{}
@@ -162,7 +162,7 @@ func CheckedAt(text string) (time.Time, bool) {
 	return at, ok
 }
 
-// GeneralAnnouncements is get_general_announcements: unexpired announcements created after
+// GeneralAnnouncements returns unexpired announcements created after
 // checkedAt (when given), newest first.
 func GeneralAnnouncements(all []Announcement, checkedAt time.Time, hasCheckedAt bool, now time.Time) []Announcement {
 	out := []Announcement{}

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_updated_title">Omi atnaujinta</string>
+    <string name="app_updated_reconnect">Atidarykite programėlę, kad vėl prisijungtumėte.</string>
+</resources>

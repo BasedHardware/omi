@@ -19,8 +19,11 @@ import pytest
 from fastapi import HTTPException
 
 from database import conversation_tombstones
+from database.audio_file_projection import finalize_audio_file_group
+from database.audio_timeline import group_chunks_by_coverage
 import database.conversations as conversations_db
 from utils import plugin_backup_audio as backup
+from utils.other.playback_identity import PlaybackSourceChanged
 from testing.import_isolation import load_module_fresh, stub_modules
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -137,6 +140,35 @@ def test_missing_part_is_skipped_and_offsets_stay_contiguous(monkeypatch):
     _, spans = playback.build_conversation_playback_artifact('u', 'c', audio_files, 990.0)
     assert [s['file_id'] for s in spans] == ['A', 'B']
     assert spans[1]['artifact_offset'] == 10.0  # contiguous despite the skipped part
+
+
+def test_a_recording_plays_with_a_gap_once_an_erased_piece_is_off_its_list(monkeypatch):
+    """Until the list is rebuilt, one listed piece whose object is gone refuses the whole recording."""
+
+    def piece(start):
+        return {
+            'timestamp': start,
+            'path': f'chunks/u/c/{start:.3f}.opus',
+            'generation': 1,
+            'span': {'start': start, 'samples': 160_000, 'sample_rate': 16000},
+        }
+
+    def listed(chunks):
+        groups = group_chunks_by_coverage(chunks, gap_threshold=90)
+        return [finalize_audio_file_group('u', 'c', group, []).model_dump() for group in groups]
+
+    def download(*_args, listed_chunks, **_kwargs):
+        return b'\x01\x00' * sum(chunk['span']['samples'] for chunk in listed_chunks)
+
+    before = [piece(1000.0), piece(1010.0), piece(1020.0)]
+    left = [before[0], before[2]]
+    monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
+    monkeypatch.setattr(playback, 'download_audio_chunks_and_merge', download)
+    monkeypatch.setattr(playback, 'list_audio_chunks', lambda *_args, **_kwargs: left)
+    with pytest.raises(PlaybackSourceChanged):
+        playback.build_conversation_playback_artifact('u', 'c', listed(before), 1000.0, strict_sources=True)
+    _, spans = playback.build_conversation_playback_artifact('u', 'c', listed(left), 1000.0, strict_sources=True)
+    assert [(span['wall_offset'], span['len']) for span in spans] == [(0.0, 10.0), (20.0, 10.0)]
 
 
 def test_all_parts_missing_raises_file_not_found(monkeypatch):

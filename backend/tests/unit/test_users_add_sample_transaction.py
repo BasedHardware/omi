@@ -198,13 +198,15 @@ def test_add_sample_transaction_already_aligned_transcripts(users_db):
     assert transaction.updated_data["speech_samples_version"] == 3
 
 
-def test_byok_activation_replaces_existing_provider_fingerprints(users_db):
+def test_byok_activation_replaces_existing_provider_fingerprints(users_db, monkeypatch):
+    monkeypatch.setattr(users_db, 'require_active_account', lambda *_: None)
     user_ref = _FakePersonRef(
         {'byok': {'fingerprints': {'openai': 'openai-fingerprint', 'gemini': 'gemini-fingerprint'}}}
     )
+    user_ref.id = 'u'
     transaction = _FakeTransaction()
 
-    users_db._set_byok_active_transaction(transaction, user_ref, {'openrouter': 'openrouter-fingerprint'})
+    users_db._set_byok_active_transaction(transaction, object(), user_ref, {'openrouter': 'openrouter-fingerprint'})
 
     assert transaction.updated_ref is user_ref
     assert transaction.merge is True

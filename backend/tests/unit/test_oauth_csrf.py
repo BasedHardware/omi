@@ -25,6 +25,7 @@ one place.
 
 import re
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -143,3 +144,40 @@ def test_token_rejects_pair_from_a_different_authorize_call():
             cookies={'omi_oauth_csrf': first_cookie},
         )
         assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    'home, allowed',
+    [
+        ('https://app.test/complete', True),
+        ('http://app.test', True),
+        ('HTTPS://app.test', True),
+        ('javascript:void(0)//', False),
+        (' java\nscript:void(0)', False),
+        ('data:text/html,x', False),
+        ('app.test/complete', False),
+        ('//app.test', False),
+        ('https:', False),
+        ('https://[', False),
+        ('https://app.test:bad/', False),
+        ('https://app.test:8443/', True),
+        (None, False),
+    ],
+)
+def test_only_an_app_with_a_web_home_address_can_be_allowed(home, allowed):
+    with _loaded_oauth_router() as (oauth, _firebase_auth, apps_db):
+        enabled = []
+        oauth.is_user_app_enabled = lambda _uid, _app_id: False
+        oauth.enable_app = lambda *args: enabled.append(args)
+        client = _client_for(oauth)
+        cookie, token = _authorize(client)
+        apps_db.get_app_by_id_db = lambda _app_id: {'id': 'app-1', 'home': home}
+
+        assert client.get('/v1/oauth/authorize', params={'app_id': 'app-1'}).status_code == (200 if allowed else 400)
+        response = client.post(
+            '/v1/oauth/token',
+            data={'firebase_id_token': 'token', 'app_id': 'app-1', 'csrf_token': token},
+            cookies={'omi_oauth_csrf': cookie},
+        )
+        assert response.status_code == (200 if allowed else 400)
+        assert bool(enabled) == allowed

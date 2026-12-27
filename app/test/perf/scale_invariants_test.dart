@@ -154,7 +154,7 @@ class _Cold implements WalColdHistory {
   }
 
   @override
-  Future<T> coldHistorySummary<T>(T Function(List<Wal> rows) summarize) async => summarize(rows);
+  Future<ColdHistorySummary> coldHistorySummary() async => summarizeColdHistory(rows);
 }
 
 class _HeldTimer implements Timer {

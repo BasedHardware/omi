@@ -1,6 +1,9 @@
 import 'package:flutter/cupertino.dart';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
+import 'package:omi/ui/components/omi_action_row.dart';
 import 'package:omi/ui/omi_tokens.dart';
 
 /// The on/off control for a setting. Neutral colours (INV-UI-1): on uses the palette accent.
@@ -56,11 +59,16 @@ class OmiSectionHeader extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(child: Semantics(header: true, child: Text(title, style: OmiType.title3))),
-              if (trailing != null) trailing!,
-            ],
+          OmiActionRow(
+            gap: 0,
+            // Two buttons wrap rather than break the title beside them.
+            action: trailing == null || isLargeText(context)
+                ? trailing
+                : ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.55),
+                    child: trailing,
+                  ),
+            child: Semantics(header: true, child: Text(title, style: OmiType.title3)),
           ),
           if (subtitle != null) ...[
             const SizedBox(height: 6),
@@ -121,6 +129,51 @@ class OmiSettingsGroup extends StatelessWidget {
   }
 }
 
+double _measure(BuildContext context, String text, TextStyle style, double Function(TextPainter) read) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: DefaultTextStyle.of(context).style.merge(style)),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout();
+  final result = read(painter);
+  painter.dispose();
+  return result;
+}
+
+/// A title drawn a little smaller, by up to a quarter, when its longest word would otherwise break.
+class _WholeWords extends StatelessWidget {
+  const _WholeWords(this.text, {required this.style});
+
+  final String text;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final word = _measure(context, text, style, (painter) => painter.minIntrinsicWidth);
+        final fit = (constraints.maxWidth / word).clamp(0.75, 1.0);
+        return Text(text, style: fit < 1 ? style.copyWith(fontSize: style.fontSize! * fit) : style);
+      },
+    );
+  }
+}
+
+/// A still 8pt dot saying what state a connection is in: pass a status colour, or
+/// [OmiColors.textTertiary] when there is nothing to do. For something live now use `OmiLiveDot`.
+class OmiStatusDot extends StatelessWidget {
+  const OmiStatusDot(this.color, {super.key});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      );
+}
+
 /// One settings row: leading icon, title, optional subtitle, and one trailing element — a chevron
 /// (navigates), a switch ([OmiSettingsRow.toggle]), a value text, or a custom widget.
 ///
@@ -133,7 +186,9 @@ class OmiSettingsRow extends StatelessWidget {
     super.key,
     required this.title,
     this.leading,
+    this.status,
     this.subtitle,
+    this.subtitleLeading,
     this.value,
     this.trailing,
     this.onTap,
@@ -152,6 +207,8 @@ class OmiSettingsRow extends StatelessWidget {
     this.subtitle,
   })  : toggleValue = value,
         onToggle = onChanged,
+        status = null,
+        subtitleLeading = null,
         value = null,
         trailing = null,
         onTap = null,
@@ -164,10 +221,17 @@ class OmiSettingsRow extends StatelessWidget {
   /// avatar (32pt) also fits.
   final Widget? leading;
 
+  /// A status line under the title, above [subtitle].
+  final Widget? status;
+
   final String? subtitle;
 
-  /// Current value shown trailing in secondary text ("English", "Off"). Ellipsized so the title
-  /// always keeps at least 40% of the row.
+  /// A small state mark (an [OmiStatusDot] or a 14pt icon) before [subtitle]. Decorative: the
+  /// subtitle says the state in words.
+  final Widget? subtitleLeading;
+
+  /// Current value shown trailing in secondary text ("English", "Off"). Ellipsized at 60% of the row;
+  /// under the title when that would still break a word of it.
   final String? value;
 
   /// Custom trailing widget; wins over [value].
@@ -186,6 +250,19 @@ class OmiSettingsRow extends StatelessWidget {
 
   bool get _isToggle => toggleValue != null;
 
+  /// The width left for [value] beside [title] on a row [width] wide, with no word of the title broken;
+  /// null when the value belongs under the title instead.
+  double? _valueWidth(BuildContext context, double width, bool chevron) {
+    if (isLargeText(context)) return null;
+    final word = _measure(context, title, OmiType.body, (painter) => painter.minIntrinsicWidth);
+    final shown = _measure(context, value!, OmiType.subhead, (painter) => painter.width);
+    final icon = leading == null ? 0 : 24 + OmiSpacing.md;
+    final end = OmiSpacing.xs + (chevron ? OmiSpacing.xxs + 20 : 0);
+    final free = math.min(width * 0.6, width - icon - word - end);
+    // A value too long for any row is shortened here; one that would fit alone is never cut for the title.
+    return shown <= free || (shown > width * 0.6 && free >= 64) ? free : null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final titleColor = isDestructive ? OmiColors.danger : OmiColors.textPrimary;
@@ -199,13 +276,15 @@ class OmiSettingsRow extends StatelessWidget {
     }
 
     final showValue = value != null && trailingWidget == null;
-    final stackValue = showValue && MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final stackTrailing = OmiActionRow.stacks(context, trailing);
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.md),
         child: LayoutBuilder(
           builder: (context, constraints) {
+            final valueWidth = showValue ? _valueWidth(context, constraints.maxWidth, chevron) : null;
+            final stackValue = showValue && valueWidth == null;
             return Row(
               children: [
                 if (leading != null) ...[
@@ -227,22 +306,35 @@ class OmiSettingsRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(title, style: OmiType.body.copyWith(color: titleColor)),
+                      _WholeWords(title, style: OmiType.body.copyWith(color: titleColor)),
+                      if (status != null) ...[const SizedBox(height: 2), status!],
                       if (subtitle != null) ...[
                         const SizedBox(height: 2),
-                        Text(subtitle!, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+                        if (subtitleLeading == null)
+                          Text(subtitle!, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary))
+                        else
+                          Row(
+                            children: [
+                              ExcludeSemantics(child: subtitleLeading!),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(subtitle!, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+                              ),
+                            ],
+                          ),
                       ],
                       if (stackValue) ...[
                         const SizedBox(height: OmiSpacing.xxs),
                         Text(value!, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
                       ],
+                      if (stackTrailing) ...[const SizedBox(height: OmiSpacing.xs), trailing!],
                     ],
                   ),
                 ),
-                if (showValue && !stackValue) ...[
+                if (valueWidth != null) ...[
                   const SizedBox(width: OmiSpacing.xs),
                   ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.6),
+                    constraints: BoxConstraints(maxWidth: valueWidth),
                     child: Text(
                       value!,
                       maxLines: 1,
@@ -252,7 +344,7 @@ class OmiSettingsRow extends StatelessWidget {
                     ),
                   ),
                 ],
-                if (trailingWidget != null) ...[
+                if (trailingWidget != null && !stackTrailing) ...[
                   const SizedBox(width: OmiSpacing.xs),
                   trailingWidget,
                 ],

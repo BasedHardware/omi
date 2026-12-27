@@ -1,5 +1,5 @@
 // Accept callbacks only from the current socket generation. An old listener
-// must never change journal eligibility or deliver another session’s receipt.
+// must never deliver another session’s receipt.
 part of 'capture_controller.dart';
 
 class _CaptureSocketEventListener implements ITransctiptSegmentSocketServiceListener, ListenCustodyReceiptListener {
@@ -14,10 +14,6 @@ class _CaptureSocketEventListener implements ITransctiptSegmentSocketServiceList
   @override
   void onMessageEventReceived(MessageEvent event) {
     if (!_isCurrent) return;
-    if (event is MessageServiceStatusEvent && (event.status == 'ready' || event.status == 'pendant_journal_policy')) {
-      controller._journalAdvertisement(event.pendantJournal,
-          negotiate: event.status == 'ready', currentSocket: () => _isCurrent);
-    }
     controller.onMessageEventReceived(event);
   }
 

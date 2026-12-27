@@ -288,7 +288,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
       return;
     }
     final show = widget.onShowRange;
-    Navigator.of(context).pop();
+    omiPop(context);
     show?.call(range.start, range.end);
   }
 
@@ -591,7 +591,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
               child: SingleChildScrollView(
                 physics: const PullToRefreshOnlyWhenFitsPhysics(),
                 padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.md),
-                child: grid,
+                child: OmiReadableWidth(maxWidth: OmiReadableWidth.control, child: grid),
               ),
             ),
           ),
@@ -687,7 +687,8 @@ class _AwayFromEdgesDragRecognizer extends HorizontalDragGestureRecognizer {
 
   @override
   bool isPointerAllowed(PointerEvent event) {
-    final x = event.position.dx;
+    // [width] is the pane's, so measure from the pane's own edge.
+    final x = event.localPosition.dx;
     if (x < edge || x > width - edge) return false;
     return super.isPointerAllowed(event);
   }

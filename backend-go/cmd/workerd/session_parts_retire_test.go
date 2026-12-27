@@ -55,3 +55,18 @@ func TestPartsRetireOnlyForLateChunks(t *testing.T) {
 	}
 	t.Logf("%d late chunks queued %d parts", len(late), b.queued(t, row))
 }
+
+// Readers of standard rows open the inline field directly, so a standard recording past the
+// limit is refused as before with the switch on, and its earlier text stays inline.
+func TestStandardSessionNeverMovesIntoParts(t *testing.T) {
+	b := openPartsBench(t, true)
+	row := b.start(t, "owner-standard", "standard", sequence(0, 10))
+	before := b.read(t, row)
+	if err := b.flush(t, &row, sequence(0, 3*longSession)); err == nil || transcriptparts.Is(b.doc(t, row)["transcript_segments"]) {
+		t.Fatalf("an oversized standard transcript was stored in parts: %v", err)
+	}
+	if len(b.children(t, row)) != 0 {
+		t.Fatal("a refused standard save left parts")
+	}
+	sameSegments(t, b.read(t, row), before)
+}

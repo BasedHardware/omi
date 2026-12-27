@@ -18,7 +18,7 @@ from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.other import storage
 from utils.other.raw_audio import CapturePack, decode_capture
 from utils.other.audio_outbox_metrics import CUSTODY_COMMITS, LiveAudioWindow, record_failure
-from utils.other.audio_frame_table import FRAME_SCHEMA, MAX_MANIFEST_BYTES, validate_frames
+from utils.other.audio_frame_table import FRAME_SCHEMA, MAX_MANIFEST_BYTES, media_name, validate_frames
 
 
 @dataclass(frozen=True)
@@ -82,6 +82,7 @@ def commit_capture(
     *,
     data_protection_level: str | None = None,
     observation: LiveAudioWindow | None = None,
+    merge_copy: bool = False,
 ) -> AudioReceipt:
     """Return an audio-only receipt, never a transcript-commit certificate."""
     try:
@@ -105,7 +106,11 @@ def commit_capture(
                     return regional
                 return private.name
 
-            route = raw_live_route_writes.reserve(uid, cid, media_path, choose_bucket)
+            route = (
+                raw_live_route_writes.existing_for_merge(uid, media_path, private.name)
+                if merge_copy
+                else raw_live_route_writes.reserve(uid, cid, media_path, choose_bucket)
+            )
             bucket = receipt_bucket(private, route['bucket'])
             prior = route.get('receipt')
         routed = bucket.name != private.name
@@ -184,7 +189,10 @@ def commit_capture(
             samples=sum(int(frame['samples']) for frame in frames),
             sample_rate=int(metadata['sample_rate']),
         )
-        if routed:
+        if routed and merge_copy:
+            if prior != receipt.to_dict():
+                raise ValueError('raw-live custody receipt changed')
+        elif routed:
             # Publish discovery only when both exact generations are durable.
             raw_live_route_writes.publish(uid, cid, receipt.to_dict())
         if observation is not None:
@@ -199,8 +207,8 @@ def commit_capture(
 
 
 @object_get_reader(Reader.RECEIPT_READBACK)
-def read_pcm(uid: str, receipt: AudioReceipt) -> bytes:
-    """Hydrate only the pinned generation and verify actual decoded PCM bytes."""
+def _read_capture(uid: str, receipt: AudioReceipt) -> tuple[bytes, dict, dict]:
+    """Read and verify both immutable generations before decoding or copying a capture."""
     bucket = receipt_bucket(storage.get_private_cloud_sync_bucket(), receipt.bucket)
     if not receipt.path.startswith(f'raw-live/{uid}/'):
         raise ValueError('audio receipt owner mismatch')
@@ -230,7 +238,35 @@ def read_pcm(uid: str, receipt: AudioReceipt) -> bytes:
         raw = storage.encryption.decrypt_audio_file(raw, uid)
     if hashlib.sha256(raw).hexdigest() != receipt.sha256:
         raise ValueError('audio receipt checksum mismatch')
-    pcm = decode_capture(raw, blob.metadata or {}, output_rate=receipt.sample_rate)
+    return raw, blob.metadata or {}, manifest
+
+
+def copy_framed_capture(uid: str, receipt: AudioReceipt, target_id: str) -> AudioReceipt:
+    """Keep the original codec and frame clock, with media and manifest owned by the merge target."""
+    raw, metadata, manifest = _read_capture(uid, receipt)
+    owner, relative_name = media_name(receipt.path, uid).split('/', 1)
+    capture = manifest['capture']
+    if (
+        owner != receipt.conversation_id
+        or capture['conversation_id'] != owner
+        or capture.get('frame_schema') != FRAME_SCHEMA
+    ):
+        raise ValueError('framed capture identity mismatch')
+    return commit_capture(
+        uid,
+        raw,
+        f'{target_id}/{relative_name}',
+        {**capture, 'conversation_id': target_id},
+        manifest['frames'],
+        data_protection_level='enhanced' if metadata.get('encrypted') == 'true' else 'standard',
+        merge_copy=True,
+    )
+
+
+def read_pcm(uid: str, receipt: AudioReceipt) -> bytes:
+    """Hydrate only the pinned generation and verify actual decoded PCM bytes."""
+    raw, metadata, _ = _read_capture(uid, receipt)
+    pcm = decode_capture(raw, metadata, output_rate=receipt.sample_rate)
     if receipt.pcm_sha256 is None or hashlib.sha256(pcm).hexdigest() != receipt.pcm_sha256:
         raise ValueError('audio receipt PCM checksum mismatch')
     return pcm

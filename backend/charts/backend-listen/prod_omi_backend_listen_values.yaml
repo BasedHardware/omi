@@ -228,14 +228,17 @@ env:
     value: "21600"
   - name: LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED
     value: "true"
+  - name: DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED
+    value: "false"
   # Production retirement; false restores the old routes only after GPUs are ready.
   - name: STT_GPU_FLEET_OFF
     value: "true"
   # STT_CAP_DISPATCH_ENFORCEMENT and STT_CAP_DISPATCH_COHORT are private (privateSecretEnv above;
   # enforcement by ruling, lead2 4e5e71/45689e, b2cf73): no public literal, so none can be mistaken
   # for the live value.
+  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
   - name: CLOUD_ADMISSION_GATE_ENABLED
-    value: "false"
+    value: "true"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   # Media/noise classifier: live shadow/0 (folded 2026-11-18, unchanged). The digest serve list is
@@ -248,6 +251,8 @@ env:
     value: "false"
   - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
     value: "24"
+  - name: SYNC_BACKFILL_MAX_AGE_SECONDS
+    value: "5184000"
   - name: DEMAND_PROCESSING_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_LAZY_ENABLED
@@ -384,7 +389,7 @@ env:
   - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
-    value: "25"
+    value: "100"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
     value: "true"
   - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED
@@ -475,8 +480,6 @@ env:
     value: "https://api.omi.me"
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA
     value: "208440318997-compute@developer.gserviceaccount.com"
-  - name: REFERRAL_PUBLIC_BASE_URL
-    value: "https://omi.me"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
   - name: BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS
@@ -491,10 +494,6 @@ env:
     value: "based-hardware"
   - name: SYNC_TASKS_LOCATION
     value: "us-central1"
-  - name: DESKTOP_UPDATE_POINTERS_MODE
-    value: "primary"
-  - name: DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE
-    value: "0.01"
   - name: USE_VERTEX_AI
     value: "true"
   - name: TTS_PROVIDER
@@ -619,11 +618,6 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: MEMORY_V3_CURSOR_SECRET
-  - name: FAL_KEY
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: FAL_KEY
   - name: GROQ_API_KEY
     valueFrom:
       secretKeyRef:
@@ -687,8 +681,6 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: GOOGLE_CLIENT_SECRET
-  - name: NO_SOCKET_TIMEOUT
-    value: "true"
   - name: BUCKET_TEMPORAL_SYNC_LOCAL
     value: "syncing-local"
   - name: OMI_CUSTOMER_DATA_PROJECT
@@ -708,25 +700,8 @@ env:
         key: LANGCHAIN_API_KEY
   - name: LANGCHAIN_PROJECT
     value: "production"
-  - name: DD_API_KEY
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: DD_API_KEY
-  - name: DD_SITE
-    value: "us5.datadoghq.com"
-  - name: DD_TRACE_ENABLED
-    value: "true"
-  - name: DD_TRACE_PROPAGATION_STYLE
-    value: "datadog"
-  - name: DD_TRACE_SAMPLE_RATE
-    value: "1"
-  - name: DD_LOGS_ENABLED
-    value: "false"
   - name: DD_SERVICE
     value: "backend-listen"
-  - name: DD_ENV
-    value: "prod"
   - name: DD_VERSION
     value: "1"
   - name: STRIPE_API_KEY
@@ -827,8 +802,6 @@ env:
     value: "3"
   - name: PARAKEET_WINDOW_POST_TIMEOUT_SECONDS
     value: "8"
-  - name: PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS
-    value: "1.2"
   - name: PARAKEET_WINDOW_PACE_SECONDS
     value: "6"
   - name: PARAKEET_WINDOW_MAX_CONTEXT_SECONDS
@@ -1199,7 +1172,7 @@ podMonitoring:
   bulkInterval: 120s
   # Keep read attribution and overflow on the fast job for the 5m alert. Writes use bulk.
   dropMetrics: 'privacy_session_cycle_operations(_(bucket|sum|count|created))?|omi_stt_cost_routing_ignored_deaths_(total|created)|omi_batch_pipeline_inter_upload_gap_seconds(_(bucket|sum|count|created))?'
-  fastMetrics: 'omi_usage_month_total_shadow_total|omi_log_exception_events_total|omi_scan_loop_rows_total|omi_go_session_audio_purge_passes_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units|sample_age_seconds)|omi_recovery_(attempted|failed)_total|omi_summary_auto_retry_total|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'
+  fastMetrics: 'omi_usage_month_total_shadow_total|omi_log_exception_events_total|omi_scan_loop_rows_total|omi_go_session_audio_purge_passes_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units|sample_age_seconds)|omi_recovery_(attempted|failed)_total|omi_summary_auto_retry_total|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|overdue_observed_at_seconds|overdue_seconds|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'
   # SCA-3881 W2A-2: families with no GMP reader (no gmp-cloud-run query, GMP rule, deploy
   # script or workspace tool reads them, checked 2026-12-17). They stay in local Prometheus
   # at 15s for alerts and HPA; only the GMP copy stops (~256M samples/d measured on

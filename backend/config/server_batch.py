@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from config import listen_reconnect
+from config.capture_retention import RETAINED_AT
 from config.audio_outbox import enabled as audio_outbox_enabled
 from config.policy import cohort_bucket
 from config.policy.batch import parse_percent
@@ -145,6 +146,31 @@ def has_retained_audio(capture: Mapping) -> bool:
     )
 
 
+def no_live_audio_evidence(row: Mapping) -> bool:
+    """A processing or completed server recording with no live or pusher audio evidence.
+
+    This alone cannot exempt a recording from registration. The producer or the
+    missing-window transaction must also fence a late first commit.
+    """
+    return bool(
+        owned(row)
+        and row.get('status') in {'processing', 'completed'}
+        and not row.get('server_batch_audio_received')
+        and not has_retained_audio(row)
+        and RETAINED_AT not in row
+        and not any(
+            row.get(key)
+            for key in (
+                'record_upload_revision',  # Opening an upload session alone can advance it.
+                'record_wal_handoff_present',
+                'record_upload_failed',
+                'record_upload_sessions',
+                'record_audio_partial',
+            )
+        )
+    )
+
+
 def has_audio(capture: Mapping) -> bool:
     return bool(capture.get('has_content')) and has_retained_audio(capture)
 
@@ -227,6 +253,12 @@ def first_run_live_words_build(platform: str | None, app_version: str | None) ->
     return bounds[0] <= version <= bounds[1]
 
 
+def server_text_refused(uid: str) -> bool:
+    from utils.stt import server_text
+
+    return server_text.refused(uid)
+
+
 def suppress_live(host) -> bool:
     from utils.metrics import OMI_LISTEN_SERVER_BATCH_SUPPRESSION_TOTAL
     from utils.observability.reasons import ReasonFamily, ServerBatchSuppressionReason, reason_label
@@ -264,6 +296,8 @@ def request_reason(host, *, existing_capture: bool = False, capture: Mapping | N
     # Cap-paused bootstrap has no request yet and cannot own batch custody.
     if getattr(host, 'request', None) is None:
         return 'not_enabled'
+    if server_text_refused(host.request.uid):
+        return 'not_enabled'  # Its live sound goes to the held store, never to the queue.
     language = request_language(host)
     profile = getattr(host, 'language_profile', None)
     primary = getattr(profile, 'primary', None)

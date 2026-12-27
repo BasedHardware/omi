@@ -42,6 +42,7 @@ LIVE_PARTITION_ROWS = 192
 # route timeout and the Cloud Tasks dispatch deadline are both 25 minutes.
 STEP_SECONDS = 20 * 60
 OWNERSHIP_RECHECK_SECONDS = 60 * 60
+DELETION_RECHECK_SECONDS = 10 * 60
 DEFAULT_QUEUE = 'conversations-v3-backfill'
 STARTS_PER_SWEEP = 20
 
@@ -459,10 +460,13 @@ async def run_step(uid, run_id, index, phase):
             expected_drain_seq=previous_seq,
         ):
             return {'outcome': 'stopped', 'remaining': drained['remaining']}
-        # Keep the partition open through handback without rapid task churn when all debt is foreign.
+        # Keep the partition open through handback, or while a delete releases its claims, without rapid task churn.
         schedule = {}
-        if not drained.get('scan_pending') and drained.get('ownership_blocked') == drained['remaining']:
-            schedule['schedule_at'] = int(time.time()) + OWNERSHIP_RECHECK_SECONDS
+        waiting = drained.get(service.DELETION_WAIT, 0)
+        if not drained.get('scan_pending') and drained.get('ownership_blocked', 0) + waiting >= drained['remaining']:
+            schedule['schedule_at'] = int(time.time()) + (
+                DELETION_RECHECK_SECONDS if waiting else OWNERSHIP_RECHECK_SECONDS
+            )
         await run_blocking(db_executor, enqueue_step, uid, run_id, index, 'drain', seq, gen, **schedule)
         return {'outcome': 'draining', 'remaining': drained['remaining']}
     last = index + 1 >= len(partitions)

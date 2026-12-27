@@ -505,7 +505,9 @@ actor MemoryStorage {
     var inserted = 0
     var index: [(Int64, String)] = []
     var changed: [String] = []
+    let deletedConversations = try deletedConversationIDs(in: database)
     for memory in memories {
+      let isHidden = memory.comesOnly(from: deletedConversations)
       if var existingRecord =
         try MemoryRecord
         .filter(Column("backendId") == memory.id)
@@ -528,9 +530,16 @@ actor MemoryStorage {
           continue
         }
         existingRecord.updateFrom(memory)
+        if isHidden, !existingRecord.deleted {
+          existingRecord.deleted = true
+          existingRecord.updatedAt = hiddenUntilServerCopy
+        }
         try existingRecord.update(database)
         changed.append(memory.id)
         Self.appendIndexable(existingRecord, into: &index)
+      } else if isHidden {
+        // Nothing to hide here, and a memory of this Mac's own with the same words is not this one.
+        continue
       } else if var orphan =
         try MemoryRecord
         .filter(Column("backendSynced") == false)
@@ -567,7 +576,7 @@ actor MemoryStorage {
   }
 
   private static func appendIndexable(_ record: MemoryRecord, into index: inout [(Int64, String)]) {
-    guard let id = record.id, id > 0, !record.content.isEmpty else { return }
+    guard let id = record.id, id > 0, !record.deleted, !record.content.isEmpty else { return }
     index.append((id, record.content))
   }
 
@@ -613,7 +622,7 @@ actor MemoryStorage {
       {
         // Another record owns this backendId — delete our local duplicate
         if existing.id != record.id {
-          try record.delete(database)
+          try Self.dropDuplicate(record, of: existing, in: database)
           return
         }
       }
@@ -645,7 +654,7 @@ actor MemoryStorage {
         .fetchOne(database),
         existing.id != record.id
       {
-        try record.delete(database)
+        try Self.dropDuplicate(record, of: existing, in: database)
         return
       }
 
@@ -732,6 +741,7 @@ actor MemoryStorage {
         throw MemoryStorageError.recordNotFound
       }
       record.deleted = true
+      record.deletePending = true
       record.updatedAt = Date()
       try record.update(database)
     }
@@ -740,29 +750,6 @@ actor MemoryStorage {
     if let backendId { await SiriIndexHooks.memoryDeleted(backendId) }
     HomeKnowledgeCountInvalidation.post()
   }
-  /// Soft-delete synced memories tied to a deleted conversation (local cache hygiene).
-  @discardableResult
-  func softDeleteMemoriesByConversationId(_ conversationId: String) async throws -> Int {
-    let db = try await ensureInitialized()
-    let (deleted, deletedIds) = try await db.write { database -> (Int, [String]) in
-      let ids = try String.fetchAll(
-        database,
-        sql: "SELECT backendId FROM memories WHERE deleted = 0 AND conversationId = ? AND backendId IS NOT NULL",
-        arguments: [conversationId]
-      )
-      try database.execute(
-        sql: "UPDATE memories SET deleted = 1, updatedAt = ? WHERE deleted = 0 AND conversationId = ?",
-        arguments: [Date(), conversationId]
-      )
-      return (database.changesCount, ids)
-    }
-    if deleted > 0 {
-      await SiriIndexHooks.memoriesDeleted(deletedIds)
-      HomeKnowledgeCountInvalidation.post()
-    }
-    return deleted
-  }
-
   /// Soft delete a memory by backend ID
   func deleteMemoryByBackendId(_ backendId: String) async throws {
     try await deleteMemory(surfacedId: backendId)
@@ -777,7 +764,8 @@ actor MemoryStorage {
       let db = try await ensureInitialized()
       try await db.write { database in
         try database.execute(
-          sql: "UPDATE memories SET deleted = 1, updatedAt = ? WHERE backendId = ?",
+          sql:
+            "UPDATE memories SET deleted = 1, deletePending = 1, updatedAt = \(Self.deletionTime) WHERE backendId = ?",
           arguments: [Date(), backendId]
         )
       }
@@ -786,6 +774,41 @@ actor MemoryStorage {
       HomeKnowledgeCountInvalidation.post()
     }
   }
+  /// The time of a delete, given now. It is later than the copy it deletes even when this
+  /// Mac's clock is behind, so only a newer copy from the server can bring the memory back.
+  private static let deletionTime = "MAX(?, strftime('%Y-%m-%d %H:%M:%f', updatedAt, '+1 second'))"
+
+  /// Server ids of memories the user deleted here that the server has not confirmed.
+  func getPendingDeleteBackendIds() async throws -> [String] {
+    let db = try await ensureInitialized()
+    return try await db.read { database in
+      try String.fetchAll(
+        database, sql: "SELECT backendId FROM memories WHERE deletePending = 1 AND backendId IS NOT NULL ORDER BY id")
+    }
+  }
+
+  /// The server no longer has this memory, so nothing is left to send.
+  func settlePendingDelete(backendId: String) async throws {
+    let db = try await ensureInitialized()
+    try await db.write { database in
+      try database.execute(
+        sql: "UPDATE memories SET deletePending = 0 WHERE backendId = ?", arguments: [backendId])
+    }
+  }
+
+  /// A sync can insert the server's copy before the create receipt arrives. Keep
+  /// that copy, but not visible if the user deleted this one in the meantime.
+  private static func dropDuplicate(_ record: MemoryRecord, of existing: MemoryRecord, in database: Database) throws {
+    if record.deletePending {
+      var survivor = existing
+      survivor.deleted = true
+      survivor.deletePending = true
+      survivor.updatedAt = Date()
+      try survivor.update(database)
+    }
+    try record.delete(database)
+  }
+
   /// Restore a soft-deleted memory addressed by either a backend ID or a
   /// surfaced `local_<rowid>` placeholder. Used by undo/delete-failure paths;
   /// callers must requery the active tier scope instead of appending directly
@@ -799,6 +822,7 @@ actor MemoryStorage {
           throw MemoryStorageError.recordNotFound
         }
         record.deleted = false
+        record.deletePending = false
         record.updatedAt = Date()
         try record.update(database)
       }
@@ -808,7 +832,7 @@ actor MemoryStorage {
       let db = try await ensureInitialized()
       try await db.write { database in
         try database.execute(
-          sql: "UPDATE memories SET deleted = 0, updatedAt = ? WHERE backendId = ?",
+          sql: "UPDATE memories SET deleted = 0, deletePending = 0, updatedAt = ? WHERE backendId = ?",
           arguments: [Date(), backendId]
         )
       }
@@ -843,8 +867,8 @@ actor MemoryStorage {
       var removedIds: [String] = []
       for var record in candidates {
         guard let backendId = record.backendId, !keep.contains(backendId) else { continue }
+        // `updatedAt` stays put so a memory the server returns again can come back.
         record.deleted = true
-        record.updatedAt = Date()
         try record.update(database)
         removedIds.append(backendId)
       }
@@ -861,10 +885,9 @@ actor MemoryStorage {
   func deleteAllMemories(scope: MemoryLayerScope) async throws {
     let db = try await ensureInitialized()
     let deletedIds = try await db.write { database -> [String] in
-      var conditions = ["deleted = 0"]
-      var arguments: [DatabaseValue] = []
-      guard let updatedAt = DatabaseValue(value: Date()) else { return [] }
-      arguments.append(updatedAt)
+      // Memories this Mac hid by itself are deleted for good as well.
+      var conditions = ["(deleted = 0 OR updatedAt = ?)"]
+      var arguments = [Date().databaseValue, Self.hiddenUntilServerCopy.databaseValue]
       Self.appendTierCondition(&conditions, &arguments, tiers: scope.tiers)
       let ids = try String.fetchAll(
         database,
@@ -872,7 +895,10 @@ actor MemoryStorage {
         arguments: StatementArguments(Array(arguments.dropFirst()))
       )
       try database.execute(
-        sql: "UPDATE memories SET deleted = 1, updatedAt = ? WHERE \(conditions.joined(separator: " AND "))",
+        sql: """
+          UPDATE memories SET deleted = 1, updatedAt = \(Self.deletionTime)
+          WHERE \(conditions.joined(separator: " AND "))
+          """,
         arguments: StatementArguments(arguments)
       )
       return ids
@@ -888,11 +914,11 @@ actor MemoryStorage {
 
     let rowId = try await db.write { database -> Int64? in
       try database.execute(
-        sql: "UPDATE memories SET content = ?, updatedAt = ? WHERE backendId = ?",
+        sql: "UPDATE memories SET content = ?, updatedAt = ? WHERE backendId = ? AND deleted = 0",
         arguments: [content, Date(), backendId]
       )
       return try Int64.fetchOne(
-        database, sql: "SELECT id FROM memories WHERE backendId = ?", arguments: [backendId])
+        database, sql: "SELECT id FROM memories WHERE backendId = ? AND deleted = 0", arguments: [backendId])
     }
     if let rowId {
       LocalEmbeddingIndexer.scheduleMemoryIndex(id: rowId, content: content)
@@ -906,7 +932,7 @@ actor MemoryStorage {
 
     try await db.write { database in
       try database.execute(
-        sql: "UPDATE memories SET visibility = ?, updatedAt = ? WHERE backendId = ?",
+        sql: "UPDATE memories SET visibility = ?, updatedAt = ? WHERE backendId = ? AND deleted = 0",
         arguments: [visibility, Date(), backendId]
       )
     }
@@ -948,7 +974,7 @@ actor MemoryStorage {
 
     try await db.write { database in
       try database.execute(
-        sql: "UPDATE memories SET isRead = ?, updatedAt = ? WHERE backendId = ?",
+        sql: "UPDATE memories SET isRead = ?, updatedAt = ? WHERE backendId = ? AND deleted = 0",
         arguments: [isRead, Date(), backendId]
       )
     }

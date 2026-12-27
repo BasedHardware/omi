@@ -8,11 +8,14 @@ from prometheus_client import Counter
 
 from config import record_partial as config
 from config.record_audio import require_record_audio_barrier
-from utils.batch_pipeline import live_receipt_overlap
+from utils.batch_pipeline import live_receipt_overlap, record_raw_gaps
 from utils.batch_pipeline.record_provider import admit_record_units
 from database.batch_pipeline_policy import load_job_policy
-from database.record_partial import update_run, continuation_refusal
+from database.batch_pipeline_privacy import BatchPrivacyReason
+from database.record_partial import continuation_refusal, renew_page_receipt, update_run
+from database import record_repair_hold as repair_hold
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
+from utils.batch_pipeline.held_terminal import held_without_recovery
 from utils.batch_pipeline.record_partial_audio import digest, inventory_digest, missing_units, union
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.source_audio import MAGIC, batch_timing_store
@@ -22,6 +25,11 @@ from utils.other.storage import list_audio_chunks
 from utils.observability.reasons import ReasonFamily, reason_label
 
 logger = logging.getLogger(__name__)
+# Units that no worker will take again on its own, see unit_settled. A sweep can still bring a dead or parked unit back
+# later. Its audio may then be recognized twice, as before.
+SETTLED_UNITS = frozenset({'committed', 'privacy_blocked', 'provider_superseded', 'quarantine_parked', 'dead'})
+# Why the owner's own deletion ended a unit. Any other fence, such as cloud sync switched off for a while, may pass.
+DELETED_BY_OWNER = frozenset({BatchPrivacyReason.OWNER_CANCELLED.value, BatchPrivacyReason.CONVERSATION_DELETED.value})
 RERUNS = Counter(
     'omi_record_audio_partial_reruns_total', 'Observed partial continuation outcomes', ['phase', 'outcome']
 )
@@ -34,6 +42,7 @@ class PartialRerunOutcome(StrEnum):
     UNCHANGED = 'unchanged'
     NO_NEW_AUDIO = 'no_new_audio'
     WAITING = 'waiting'
+    RECEIPT_EXPIRED = 'receipt_expired'
     STATE_CHANGED = 'state_changed'
     BOUNDED = 'bounded'
     RETRY = 'retry'
@@ -92,6 +101,11 @@ def page_content(run):
     return digest([run['fingerprint'], run['generation'], run['page'], run['plan_digest']])
 
 
+def page_admitted(store, content, count):
+    """Whether any unit of this page already exists. Unit identities derive from the page content."""
+    return store.run(lambda tx: any(tx.get('jobs', digest([content, i])) for i in range(count)))
+
+
 def unit_coverage(units):
     return [
         [round(start * 16000) + ref['start_frame'], round(start * 16000) + ref['start_frame'] + ref['frames']]
@@ -100,8 +114,43 @@ def unit_coverage(units):
     ]
 
 
+def unit_settled(job):
+    """Its page waits for nothing from this unit."""
+    recovery_cancelled = job.get('state') == 'quarantined' and job.get('recovery_state') == 'cancelled'
+    return job.get('state') in SETTLED_UNITS or recovery_cancelled or held_without_recovery(job)
+
+
+def unit_finished(job):
+    """Its audio is never planned again: it is recognized, or the owner deleted it."""
+    if job.get('state') != 'privacy_blocked':
+        return job.get('state') == 'committed'
+    return job.get('privacy_blocked_reason') in DELETED_BY_OWNER
+
+
+def finished_units(store, content, units):
+    """The finished units of a page whose units are all settled. None: the page is in work."""
+    jobs = store.run(lambda tx: [tx.get('jobs', digest([content, index])) for index in range(len(units))])
+    if not all(map(unit_settled, jobs)):
+        return None
+    return [unit for unit, job in zip(units, jobs) if unit_finished(job)]
+
+
+def listed_again(run, coverage, now):
+    """The run after its page: the next pass lists the stored audio and plans all of it that is not covered."""
+    run = {key: value for key, value in run.items() if key not in ('rescan_pending', 'rescan_check_at')}
+    return {
+        **run,
+        'coverage': union([*run['coverage'], *coverage]),
+        'complete': True,
+        'fingerprint': '',
+        'next_inventory_at': now,
+        'inventory_changed_at': now,
+    }
+
+
 async def prepare_run(store, pending, current, barrier, client, artifacts, units_reader, now):
     previous = pending.get('partial_run')
+    raw_gaps = []
 
     def list_partial_chunks():
         return list_audio_chunks(
@@ -111,9 +160,13 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
             require_archive=True,
             source_metadata=True,
             strict_raw=True,
+            raw_gaps=raw_gaps,
         )
 
     chunks = await run_blocking(storage_executor, list_partial_chunks)
+    if raw_gaps and not chunks:
+        raise record_raw_gaps.refusal(raw_gaps)
+    gaps = {'raw_gaps': record_raw_gaps.recorded(raw_gaps), 'raw_gap_count': len(raw_gaps)}
     fingerprint = inventory_digest(chunks)
     refusal = await run_blocking(db_executor, continuation_refusal, store, pending)
     if refusal:
@@ -123,6 +176,7 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
         changed_at = previous.get('inventory_changed_at', now)
         updated = {
             **previous,
+            **gaps,
             'inventory_changed_at': changed_at,
             'next_inventory_at': now + config.INVENTORY_POLL_SECONDS,
         }
@@ -171,6 +225,7 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
         'plan_uri': uri,
         'plan_digest': digest(plan),
         'complete': not units,
+        **gaps,
         'inventory_changed_at': now,
         'next_inventory_at': now + config.INVENTORY_POLL_SECONDS,
     }
@@ -197,6 +252,9 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     if current.get('discarded'):
         event('discarded_refused', late=late)
         return {'outcome': 'partial'}
+    if await run_blocking(db_executor, repair_hold.is_held, pending['owner_id'], pending['conversation_id']):
+        event('state_changed', late=late)
+        return {'outcome': 'held'}
     _, policy = await run_blocking(db_executor, load_job_policy, store, pending['segment_id'])
     if policy is None or policy.provider_reason == 'byok':
         event('byok_refused' if policy is not None else 'state_changed', late=late)
@@ -224,13 +282,24 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     ledger = await run_blocking(
         db_executor, store.run, lambda tx: tx.get('content', f"{pending['owner_id']}/{content}")
     )
-    if ledger and ledger.get('status') != 'completed':
+    recognized = bool(ledger) and ledger.get('status') == 'completed'
+    rescan = run.get('rescan_pending')
+    if ledger and not recognized and config.receipt_expiring(ledger, now):
+        await run_blocking(db_executor, renew_page_receipt, store, pending['owner_id'], content, now)
+    if ledger and not recognized and (not rescan or now < run.get('rescan_check_at', 0)):
         event('waiting', late=run['generation'] > 1)
         return {'outcome': 'partial'}
     refusal = await run_blocking(db_executor, continuation_refusal, store, pending)
     if refusal:
         event(refusal, late=run['generation'] > 1)
         return {'outcome': 'partial'}
+    if not ledger:
+        # The content ledger expires before the units it admitted. Admission would refuse those units again,
+        # but only after every manifest of the page was staged, so look before staging.
+        count = min(config.PAGE_UNITS, run['units'] - run['page'] * config.PAGE_UNITS)
+        if await run_blocking(db_executor, page_admitted, store, content, count):
+            event('receipt_expired', late=run['generation'] > 1)
+            return {'outcome': 'partial', 'page_receipt_expired': True}
     seed = seed_for(pending)
     plan = await run_blocking(storage_executor, artifacts.load_record_plan, seed, run['plan_uri'])
     if digest(plan) != run['plan_digest'] or plan['fingerprint'] != run['fingerprint']:
@@ -239,14 +308,38 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     units = plan['units'][offset : offset + config.PAGE_UNITS]
     if not units:
         raise ValueError('partial page unavailable')
-    if ledger.get('status') == 'completed':
+    if rescan and not recognized:
+        done = await run_blocking(db_executor, finished_units, store, content, units) if ledger else []
+        updated = (
+            {**run, 'rescan_check_at': now + config.INVENTORY_POLL_SECONDS}
+            if done is None
+            else listed_again(run, unit_coverage(done), now)
+        )
+        # Another worker may be admitting a page that has no ledger yet: then it is not closed.
+        await run_blocking(
+            db_executor,
+            update_run,
+            store,
+            pending,
+            barrier,
+            run,
+            updated,
+            now=now,
+            not_admitted=None if ledger else content,
+        )
+        event('waiting', late=run['generation'] > 1)
+        return {'outcome': 'partial'}
+    if recognized:
+        finished = offset + len(units) == len(plan['units'])
         updated = {
             **run,
             'page': run['page'] + 1,
             'coverage': union([*run['coverage'], *unit_coverage(units)]),
-            'complete': offset + len(units) == len(plan['units']),
+            'complete': finished,
             'next_inventory_at': now + config.INVENTORY_POLL_SECONDS,
         }
+        if rescan:
+            updated = listed_again(updated, [], now)
         changed = await run_blocking(
             db_executor,
             update_run,
@@ -256,7 +349,7 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
             run,
             updated,
             now=now,
-            applied=bool(updated['complete']),
+            applied=finished,
             completed_page=(ledger, content),
         )
         event('completed' if changed else 'state_changed', late=run['generation'] > 1)

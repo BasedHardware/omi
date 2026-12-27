@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/devtail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -253,8 +254,13 @@ func (s *Store) prepare(ctx context.Context, c apix.Call, w devtail.Change, memo
 	return rows, nil
 }
 
+// hiddenTask is what no route lists or changes: a removed task or one with a mark of its own.
+func hiddenTask(row doc) bool {
+	return row["deleted"] == true || rules.Fields(row).Hidden()
+}
+
 func editAction(tx *docstore.Tx, ref docstore.Ref, row doc, w devtail.Change, now time.Time) error {
-	if row == nil || row["deleted"] == true {
+	if row == nil || hiddenTask(row) {
 		return devtail.Refuse(404, "Action item not found")
 	}
 	if row["is_locked"] == true {

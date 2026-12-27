@@ -28,27 +28,44 @@ HEADERLESS_DESKTOP = [
     "Omi/12447 CFNetwork/3896.300.71.1.4 Darwin/27.3.0",
 ]
 
+QUERY_ITEM = {"content": {}, "taskType": "RETRIEVAL_QUERY"}
+
 
 @pytest.mark.parametrize(
     ("action", "body", "document"),
     [
         ("embedContent", {"content": {}, "taskType": "RETRIEVAL_DOCUMENT"}, True),
         ("batchEmbedContents", {"requests": [{"taskType": "RETRIEVAL_DOCUMENT"}]}, True),
-        # Rewind/task search queries and untyped task-dedup embeddings keep the cloud path.
+        # A Rewind or task search query is not a document.
         ("embedContent", {"content": {}, "taskType": "RETRIEVAL_QUERY"}, False),
-        ("batchEmbedContents", {"requests": [{"content": {}}]}, False),
-        (
-            "batchEmbedContents",
-            {"requests": [{"taskType": "RETRIEVAL_DOCUMENT"}, {"taskType": "RETRIEVAL_QUERY"}]},
-            False,
-        ),
         ("batchEmbedContents", {"requests": []}, False),
         ("generateContent", {"taskType": "RETRIEVAL_DOCUMENT"}, False),
     ],
 )
-def test_only_document_embeddings_are_ocr_indexing(action, body, document):
-    assert ocr.ocr_document_embedding(action, json.dumps(body).encode()) is document
-    assert ocr.ocr_document_embedding(action, b"not json") is False
+def test_only_embedding_requests_can_hold_a_document(action, body, document):
+    assert ocr.contains_document_embedding(action, json.dumps(body).encode()) is document
+    assert ocr.contains_document_embedding(action, b"not json") is False
+
+
+@pytest.mark.parametrize(
+    ("item", "search"),
+    [
+        (QUERY_ITEM, True),
+        ({"task_type": " retrieval_query "}, True),
+        ({"content": {}}, False),
+        ({"taskType": None}, False),
+        ({"task_type": " "}, False),
+        ({"taskType": "RETRIEVAL_DOCUMENT"}, False),
+        ({"taskType": "SEMANTIC_SIMILARITY"}, False),
+        ({"taskType": "TASK_TYPE_UNSPECIFIED"}, False),
+        ({"taskType": 1}, False),
+        ({"taskType": "RETRIEVAL_QUERY", "task_type": "CLUSTERING"}, False),
+    ],
+)
+def test_only_a_typed_query_is_a_search(item, search):
+    for action, body in (("embedContent", item), ("batchEmbedContents", {"requests": [QUERY_ITEM, item]})):
+        assert ocr.only_search_queries(action, json.dumps(body).encode()) is search
+    assert ocr.only_search_queries("generateContent", b"{}") is True
 
 
 @pytest.mark.parametrize(
@@ -74,6 +91,17 @@ def test_any_document_in_any_accepted_spelling_is_found(items, contains):
 def company_paid(monkeypatch):
     monkeypatch.delenv("OMI_DESKTOP_OCR_EMBED_ENABLED", raising=False)
     monkeypatch.setattr(ocr, "get_byok_key", lambda _provider: None)
+
+
+def test_one_document_refuses_a_mixed_batch(company_paid):
+    mixed = json.dumps({"requests": [QUERY_ITEM, {"content": {}}, {"taskType": "RETRIEVAL_DOCUMENT"}]}).encode()
+    with pytest.raises(HTTPException) as refused:
+        ocr.refuse_company_paid_ocr_embedding("user-1", "batchEmbedContents", mixed, MACOS)
+    assert refused.value.status_code == 402
+
+
+def test_the_macs_untyped_task_search_is_not_indexing(company_paid):
+    ocr.refuse_company_paid_ocr_embedding("user-1", "embedContent", b'{"content": {}}', MACOS)
 
 
 def test_company_paid_document_embedding_is_refused(company_paid):

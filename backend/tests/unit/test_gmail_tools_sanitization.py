@@ -93,6 +93,7 @@ def _gmail_module():
     with stub_modules(stubs):
         model_text = load_module_fresh("utils.model_text", str(BACKEND_DIR / "utils" / "model_text.py"))
         load_module_fresh("utils.user_clock", str(BACKEND_DIR / "utils" / "user_clock.py"))
+        load_module_fresh("utils.retrieval.turn_refs", str(BACKEND_DIR / "utils" / "retrieval" / "turn_refs.py"))
         module = load_module_fresh(
             "utils.retrieval.tools._gmail_tools_sanitization_test",
             str(BACKEND_DIR / "utils" / "retrieval" / "tools" / "gmail_tools.py"),
@@ -253,7 +254,7 @@ class TestGmailToolsSanitization(unittest.IsolatedAsyncioTestCase):
             patch.object(
                 gt,
                 "prepare_access",
-                return_value=("user-1", GRANT_WITH_GMAIL, "test-access-token", None),
+                return_value=("user-1", {**GRANT_WITH_GMAIL, "reauth_required": True}, "test-access-token", None),
             ),
             patch.object(gt, "retry_on_auth_async", fake_retry_on_auth_async),
         ):

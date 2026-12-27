@@ -11,13 +11,18 @@ import (
 // Every label value is a fixed string: a route, a reason from routeReasons or a truncation
 // cause, never an id or a value. A refusal goes to exactly one of two counters: deferred, a
 // shape a URL-map rule keeps off Go (deferredReason), or refused, every other request Go
-// answers without Python's row (503 or Python's 500); refused holds a rollout stage.
+// answers without Python's row (503 or Python's 500); refused holds a rollout stage. A detail
+// read handed to Python instead (forwardedReasons) goes to neither: forwardedTotal counts it.
 type ReadMetrics struct {
 	refusedTotal   *prometheus.CounterVec
 	deferredTotal  *prometheus.CounterVec
 	truncatedTotal *prometheus.CounterVec
 	homeFaultTotal *prometheus.CounterVec
+	forwardedTotal *prometheus.CounterVec
 }
+
+// forwardedReasons are the refusals of a detail read or status poll that Python answers instead.
+func forwardedReasons() []string { return []string{reasonEnrichmentOwed, reasonPairingUnknown} }
 
 // deferredReason reports the refusals a URL-map rule can keep off Go, by route: offset > 0
 // (pagefill's unsupported_shape), the phone app's first Home page (X-App-Platform ios or
@@ -47,7 +52,7 @@ func routeReasons() map[string][]string {
 		routeDetail: append([]string{
 			reasonPendingAudioCard, reasonPendingAudioRead, reasonEnrichmentOwed, reasonPaidLockHeal, reasonLiveRecapUnset,
 			reasonAdmissionUnread, reasonIDUnaddressable, reasonSubscription, reasonSubscriptionUnread,
-			reasonTranscript, reasonRowprepRaises,
+			reasonTranscript, reasonRowprepRaises, reasonDeletionUnread, reasonPairingUnknown,
 		}, classifiedReasons()...),
 	}
 }
@@ -73,8 +78,12 @@ func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 			Name: "omi_apid_conversation_home_fault_total",
 			Help: "Home negotiation reads that degraded to Python's fallback (a failed marker or cohort read, an unknown holdout admitted), by fault.",
 		}, []string{"fault"}),
+		forwardedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_apid_conversation_detail_fallback_total",
+			Help: "Admitted detail reads and status polls handed to Python, by reason.",
+		}, []string{"reason"}),
 	}
-	for _, c := range []prometheus.Collector{m.refusedTotal, m.deferredTotal, m.truncatedTotal, m.homeFaultTotal} {
+	for _, c := range []prometheus.Collector{m.refusedTotal, m.deferredTotal, m.truncatedTotal, m.homeFaultTotal, m.forwardedTotal} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -86,6 +95,9 @@ func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 	}
 	for _, fault := range []homemode.Fault{homemode.FaultMarkerRead, homemode.FaultCohortRead, homemode.FaultCohortMalformed, homemode.FaultHoldoutUnknown} {
 		m.homeFaultTotal.WithLabelValues(string(fault))
+	}
+	for _, reason := range forwardedReasons() {
+		m.forwardedTotal.WithLabelValues(reason)
 	}
 	return m, nil
 }
@@ -101,6 +113,12 @@ func (m *ReadMetrics) counter(route, reason string) *prometheus.CounterVec {
 func (m *ReadMetrics) refused(route string, r refusal) {
 	if m != nil {
 		m.counter(route, r.reason).WithLabelValues(route, r.reason).Inc()
+	}
+}
+
+func (m *ReadMetrics) forwarded(r refusal) {
+	if m != nil {
+		m.forwardedTotal.WithLabelValues(r.reason).Inc()
 	}
 }
 

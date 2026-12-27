@@ -11,6 +11,7 @@ import 'package:omi/pages/settings/chat_apps/chat_apps_problem.dart';
 import 'package:omi/pages/settings/chat_apps/imessage_connect_sheet.dart';
 import 'package:omi/pages/settings/chat_apps/telegram_connect_sheet.dart';
 import 'package:omi/pages/settings/chat_apps/whatsapp_waitlist_sheet.dart';
+import 'package:omi/pages/settings/connection_row.dart';
 import 'package:omi/pages/settings/integration_selection_card.dart';
 import 'package:omi/pages/settings/settings_groups.dart';
 import 'package:omi/pages/settings/usage_page.dart';
@@ -248,9 +249,10 @@ class _ChatAppsPageState extends State<ChatAppsPage> {
         key: key,
         leading: logo,
         title: channel.displayName,
-        subtitle: handle == null ? l10n.connected : l10n.chatAppsConnectedAs(handle),
-        trailing: const ChatAppsConnectedChip(),
-        showChevron: true,
+        status: ConnectionStatusLabel(
+          ConnectionStatus.connected,
+          detail: handle == null ? null : l10n.chatAppsConnectedAs(handle),
+        ),
         onTap: () => routeToPage(context, ChannelSettingsPage(linkId: link.id)),
       );
     }
@@ -356,7 +358,7 @@ class _Hero extends StatelessWidget {
             children: [
               const OmiRingMark(),
               const SizedBox(width: OmiSpacing.xs),
-              ChatAppsOutlineTag(l10n.chatAppsIncludedWithPro),
+              Flexible(child: ChatAppsOutlineTag(l10n.chatAppsIncludedWithPro)),
             ],
           ),
           const SizedBox(height: OmiSpacing.sm),

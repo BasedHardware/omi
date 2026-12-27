@@ -12,10 +12,12 @@ import 'package:omi/utils/logger.dart';
 class PaymentWebViewPage extends StatefulWidget {
   final String checkoutUrl;
   final String? title;
+  final int? portalSession;
   final VoidCallback? onLoaded;
   final VoidCallback? onPresented;
 
-  const PaymentWebViewPage({super.key, required this.checkoutUrl, this.title, this.onLoaded, this.onPresented});
+  const PaymentWebViewPage(
+      {super.key, required this.checkoutUrl, this.title, this.portalSession, this.onLoaded, this.onPresented});
 
   @override
   State<PaymentWebViewPage> createState() => _PaymentWebViewPageState();
@@ -60,7 +62,12 @@ class _PaymentWebViewPageState extends State<PaymentWebViewPage> {
           },
           onPageFinished: (String url) {
             final scheme = Uri.tryParse(url)?.scheme;
-            if (!mounted || _hasError || _reportedLoaded || _failedHttpUrls.contains(url)) return;
+            if (!mounted || _hasError) return;
+            if (_failedHttpUrls.contains(url)) {
+              if (widget.portalSession != null) setState(() => _hasError = true);
+              return;
+            }
+            if (_reportedLoaded) return;
             if (scheme != 'https' && scheme != 'http') return;
             _reportedLoaded = true;
             widget.onLoaded?.call();
@@ -111,9 +118,10 @@ class _PaymentWebViewPageState extends State<PaymentWebViewPage> {
   Widget build(BuildContext context) {
     // Pop on build if the server-driven visibility flag is off, in case any
     // caller reached here through a stale route.
-    if (!context.watch<UsageProvider>().showSubscriptionUI) {
+    final usage = context.watch<UsageProvider>();
+    if (!usage.showSubscriptionUI || (widget.portalSession != null && usage.accountSession != widget.portalSession)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (Navigator.of(context).canPop()) Navigator.of(context).pop(false);
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).pop(false);
       });
       return const SizedBox.shrink();
     }
@@ -144,7 +152,12 @@ class _PaymentWebViewPageState extends State<PaymentWebViewPage> {
             Positioned.fill(
               child: ColoredBox(
                 color: OmiColors.surface0,
-                child: OmiErrorState(message: context.l10n.couldNotLoadCheckout, onRetry: _retry),
+                child: OmiErrorState(
+                  message: widget.portalSession != null
+                      ? context.l10n.couldNotOpenPaymentSettings
+                      : context.l10n.couldNotLoadCheckout,
+                  onRetry: _retry,
+                ),
               ),
             )
           else if (_isLoading)

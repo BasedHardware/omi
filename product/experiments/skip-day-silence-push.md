@@ -1,13 +1,12 @@
 # Pre-registration: a push on each of the first 3 silent days after an owner stops wearing Omi (`skip-day-silence-push`)
 
+**Closed 2026-12-25 by Nik: successful, goes to everyone.** The outcome is in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 **Status: mode on, nobody enrolled.** `SKIP_DAY_SILENCE_PUSH_MODE` is `on` in prod since
 2026-12-21 (`dry_run` from 2026-12-13). Nobody is enrolled until the Omi flag store rule
-`skip-day-silence-push` is set; until then nothing is sent. Dry run read 2026-12-21: 598, 740 and
-967 due accounts on UTC days 2026-12-18, 19 and 20 (control 316, 396, 482; test 282, 344, 485), no
-failed account, no ceiling cut; 3 of 285 passes ran out of their 60 seconds in the first tick of a
-large 10:00 hour and the next tick read the accounts left. Asked for by Nik on 2026-12-13 for the wear goal (all-owners
-hours worn per week from about 4.6 to 10): only 1,228 of 3,338 wearers on 2026-12-07..09 wore the
-pendant on all three days, and after a day of 2 hours or more 22% do not wear it the next day.
+`skip-day-silence-push` is set; until then nothing is sent. The dry run was read on 2026-12-21: no failed
+account, no ceiling cut. Asked for by Nik on 2026-12-13 for the wear goal: many
+wearers skip days, and some do not wear the pendant the day after a full one.
 Today a silent owner gets one push, only on a paid plan, after 24 to 72 hours of silence, at most once
 per 7 days.
 
@@ -48,8 +47,7 @@ A read that comes back full without a sign is no sign. Such an account is no due
 arm and keeps today's pushes; the pass line counts it as `connected_no_conversation`, and the
 refusal is kept for its local day so the hour's later ticks read nothing again. What it misses: a
 pendant connected over BLE that sent no audio, audio still on the phone, a parked socket older than
-the 5 newest; and the upload ledger does not name the device, so a phone-microphone upload counts too
-(about 1% of due accounts had a phone conversation in the window).
+the 5 newest; and the upload ledger does not name the device, so a phone-microphone upload counts too.
 
 **Arms.** Halves by `sha1("skip-day-silence-push-arm.{uid}")`, independent of the rollout hash and of
 the first-week arm.
@@ -112,30 +110,15 @@ per exposed account.
   permission and FCM accepts sends to a muted device. `notifications_enabled` is the in-app setting
   only. Opt-out has to be read from the app's own events.
 
-**Size (prod read, 2026-12-13, read-only replay of UTC days 2026-12-06..12, 100% enrolled; the
-exclusion and outcome reads are this branch's own `capture_since` and `iter_conversations_seen`).**
-- Eligible accounts (past day 14, worn this week, time zone, notifications, token): 1,761 to 1,892
-  a day.
-- Due moments before the connected exclusion: 402 to 685 a UTC day (control 198 to 344, test 204 to
-  341), 3,740 in the week. The exclusion removes 23.9% of them (by the first record found: upload
-  arrived 8.9%, upload unfinished 13.4%, capture socket 1.5%), leaving 311 to 553 a day (control 152
-  to 269, test 159 to 284). The replay reads each upload's status as it is now, so uploads unfinished
-  then and finished since are missed: live, the exclusion will be somewhat larger. The cap of 2000 a
-  day only binds in an outage.
-- Control accounts the 24 to 72 h push already reaches in the same silence: 69 to 121 a day (103 to
-  176 control due moments a day are on a paid plan).
-- Overlap with the first-week rule: none by construction; 2,797 silent-day moments in the week fell
-  on first-week days 1 to 14 and are left out.
-- First-due accounts after the exclusion: about 275 a arm on the first day (the stock of current
-  silences), then about 66 a arm a day (674 control, 659 test after 7 days).
+**Size.** From a read-only prod replay on 2026-12-13; the counts and base rates are private. The replay
+reads each upload's status as it is now, so live the connected exclusion will be somewhat larger. The
+cap of 2000 a day only binds in an outage. Overlap with the first-week rule: none by construction.
 
 **Power.** A 5-point difference, two-sided alpha 0.05, power 0.8, half and half (the arms cost the
-same, so equal halves need the fewest accounts). Replay base rates on the first due moment after the
-exclusion, no push in either arm, read 48 hours later (1 of 1,191 reads stopped at 500 rows):
-- primary, `visible_conversation_within_24h`: 18.4% (control 19.1%, test 17.6%): 1,037 a arm, about
-  13 days of enrolment, then 2 days for the last outcomes to be read;
-- secondary, `recorded_within_24h`: 20.7% (control 21.1%, test 20.3%): 1,118 a arm, about 14 days;
-- at the 28 to 33% next-day wear the pendant health event shows: 1,330 to 1,437 a arm, 17 to 19 days.
+same, so equal halves need the fewest accounts), then 2 days for the last outcomes to be read:
+- primary, `visible_conversation_within_24h`: 1,037 an arm;
+- secondary, `recorded_within_24h`: 1,118 an arm;
+- at the higher next-day wear the pendant health event shows: 1,330 to 1,437 an arm.
 
 **Decision rule.** Ship to everyone past the first-week rule's days if the primary metric is at
 least 5 points higher in `test`, `days_with_pendant_conversation` is not lower and the uninstall

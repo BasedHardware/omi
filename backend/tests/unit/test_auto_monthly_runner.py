@@ -520,6 +520,112 @@ def test_a_late_event_close_to_stripes_next_attempt_moves_nothing(world):
     assert _fail(world, 6, NOW + 5 * DAY) == am.PAID
 
 
+# --- Stripe dates its next attempt seconds after the event ----------------------------------------
+
+
+@pytest.fixture
+def follow(world, monkeypatch):
+    """Runs the webhook's entry for attempt ``attempts``; Stripe dates its next one ``dated_after`` seconds later."""
+
+    def run(attempts, at, *, dated_after, closes=False):
+        clock = [at]
+        event = world.fail_attempt(attempts, at=at)
+        planned = world.invoices['in_yearly']['next_payment_attempt']
+        world.invoices['in_yearly']['next_payment_attempt'] = None
+
+        async def run_blocking(_executor, fn, *args, **kwargs):
+            return fn(*args, **kwargs, now=clock[0])
+
+        async def sleep(seconds):
+            clock[0] += seconds
+            if dated_after is not None and clock[0] - at >= dated_after:
+                if closes:  # the last attempt: Stripe stops collecting and cancels
+                    world.invoices['in_yearly']['auto_advance'] = False
+                    world.sub['status'] = 'canceled'
+                else:
+                    world.invoices['in_yearly']['next_payment_attempt'] = planned
+
+        monkeypatch.setattr(runner, 'run_blocking', run_blocking)
+        monkeypatch.setattr(runner.asyncio, 'sleep', sleep)
+        outcome = asyncio.run(runner.follow_payment_failed(dict(event, next_payment_attempt=None)))
+        return outcome, clock[0] - at
+
+    return run
+
+
+def test_the_notice_and_the_move_wait_for_stripe_to_date_its_next_attempt(world, follow):
+    """Live order, Dec 14-24 2026: the event and the invoice carry no next attempt for about 7 seconds."""
+    assert follow(4, NOW, dated_after=7) == ('notice_sent', 10)
+    assert _sent(world) == [NOTICE] and world.writes() == []
+    assert follow(5, NOW + 3 * DAY, dated_after=13) == (am.PAID, 30)
+    assert world.writes() == ['pause', 'charge_monthly', 'void']
+    assert _sent(world) == [NOTICE, MOVED]
+
+
+def test_an_undated_ask_sends_and_charges_nothing(world):
+    _noticed(world)
+    before = world.record()
+    event = world.fail_attempt(5, at=NOW + 3 * DAY)
+    planned = world.invoices['in_yearly']['next_payment_attempt']
+    world.invoices['in_yearly']['next_payment_attempt'] = None
+    wait = runner.Wait()
+    assert runner.handle_payment_failed(event, now=NOW + 3 * DAY, wait=wait) == runner.UNDATED
+    assert world.record() == {**before, 'seen_attempts': '5'}  # the attempt is taken, nothing else changed
+    assert world.writes() == [] and world.events[1:] == []
+    world.invoices['in_yearly']['next_payment_attempt'] = planned
+    # A repeated delivery of the event cannot take the attempt again; the wait that took it goes on.
+    assert runner.handle_payment_failed(event, now=NOW + 3 * DAY, wait=runner.Wait()) == 'not_an_automatic_attempt'
+    assert world.writes() == []
+    assert runner.handle_payment_failed(event, now=NOW + 3 * DAY, wait=wait) == am.PAID
+
+
+def test_the_customers_own_try_during_the_wait_is_never_followed_by_the_move(world):
+    _noticed(world)
+    at = NOW + 3 * DAY
+    event = world.fail_attempt(5, at=at)
+    planned = world.invoices['in_yearly']['next_payment_attempt']
+    world.invoices['in_yearly']['next_payment_attempt'] = None
+    wait = runner.Wait()
+    assert runner.handle_payment_failed(event, now=at, wait=wait) == runner.UNDATED
+    world.invoices['in_yearly']['next_payment_attempt'] = planned
+    own_try = world.customer_try_fails()
+    assert runner.handle_payment_failed(own_try, now=at + 9, wait=runner.Wait()) == 'not_an_automatic_attempt'
+    assert runner.handle_payment_failed(event, now=at + 10, wait=wait) == runner.OVERTAKEN
+    assert world.writes() == [] and 'started' not in world.record()
+    # Stripe's own next attempt still leads to the move.
+    assert _fail(world, 6, NOW + 5 * DAY) == am.PAID
+
+
+def test_a_customer_try_between_the_ask_and_the_lock_stops_the_move(world, monkeypatch):
+    _noticed(world)
+    at = NOW + 3 * DAY
+    event = world.fail_attempt(5, at=at)
+    wait = runner.Wait(attempt=5, charge='ch_attempt_5')
+    take_lock = ms.try_acquire_lock
+    monkeypatch.setattr(ms, 'try_acquire_lock', lambda uid, token: world.customer_try_fails() and take_lock(uid, token))
+    assert runner.handle_payment_failed(event, now=at, wait=wait) == runner.OVERTAKEN
+    assert world.writes() == []
+
+
+def test_stripes_last_attempt_moves_nothing(world, follow):
+    _noticed(world)
+    outcome, waited = follow(9, NOW + 3 * DAY, dated_after=7, closes=True)
+    assert outcome != am.PAID and waited == 10
+    assert world.writes() == [] and 'started' not in world.record()
+
+
+def test_a_date_that_never_comes_is_given_up_without_a_charge(world, follow):
+    _noticed(world)
+    assert follow(5, NOW + 3 * DAY, dated_after=None) == ('retry_too_close', sum(runner.RETRY_DATE_WAITS_SECONDS))
+    assert world.writes() == [] and 'started' not in world.record()
+
+
+def test_control_is_not_asked_twice(world, follow):
+    world.paywall_tests[am.STORED_FIELD] = {'arm': am.CONTROL}
+    assert follow(5, NOW, dated_after=7) == (am.CONTROL, 0)
+    assert world.pushes == [] and world.record() == {}
+
+
 # --- night: the pushes wait for 10:00 -----------------------------------------------------------
 
 

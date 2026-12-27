@@ -33,7 +33,7 @@ from utils.stt.provider_stream_end import (
 )
 from config.live_stt_replay import ReplayLimits
 from config.live_stt_recovery import recovery_enabled
-from utils.stt.socket import STTSocket
+from utils.stt.socket import STTSocket, close_supplier
 from config.soniox_idle import idle_close_seconds
 from config.audio_timeline import soniox_wire_ledger_enabled
 from utils.stt.soniox_wire_ledger import SonioxProviderClock, OrderedSonioxProviderClock, capture_spans, observed_audio
@@ -61,6 +61,9 @@ from utils.stt.stream_close import (
 )
 
 logger = logging.getLogger(__name__)
+# websockets logs every handshake header at DEBUG. Pinned above DEBUG so the key stays out of logs.
+_transport_logger = logging.getLogger(f'{__name__}.transport')
+_transport_logger.setLevel(logging.INFO)
 
 SONIOX_SERVICE_NAME: Final = 'soniox'
 SONIOX_WS_URL: Final = os.getenv('SONIOX_WS_URL', 'wss://stt-rt.soniox.com/transcribe-websocket')
@@ -263,6 +266,7 @@ class SafeSonioxSocket(STTSocket):
         # Each response carries every current non-final token; any text there
         # is output the provider still owes for audio it already received.
         self._nonfinal_pending = False
+        self._text_delivered = False
         self._connection_cause: Optional[str] = None
         self._done_event = asyncio.Event()
         # Odd-length s16le frames would split a sample across messages; carry the
@@ -288,6 +292,14 @@ class SafeSonioxSocket(STTSocket):
     def connection_cause(self) -> Optional[str]:
         """Content-free transport cause behind an untyped death, if one was seen."""
         return self._connection_cause
+
+    @property
+    def refused_unheard(self) -> bool:
+        """Soniox counts a connection about a second after it opens, so its 429 can follow accepted audio.
+
+        True only when none of that audio became text, so sending it elsewhere cannot repeat words.
+        """
+        return self._typed_death_reason == PROVIDER_RATE_LIMITED and not self._text_delivered
 
     def has_pending_provider_output(self) -> bool:
         """Whether received audio still has non-final or unflushed final text."""
@@ -482,23 +494,25 @@ class SafeSonioxSocket(STTSocket):
             if self._audio_sent:
                 try:
                     await asyncio.wait_for(self._done_event.wait(), timeout=60)
-                except (asyncio.TimeoutError, asyncio.CancelledError):
+                except asyncio.TimeoutError:
                     logger.warning('Soniox drain timed out waiting for finished message')
                     self._done_timed_out = True
         except Exception:
             pass
-        self._closed = True
-        self._recv_task.cancel()
-        self._send_task.cancel()
-        # Receive cleanup flushes the last committed word. Complete that callback
-        # before the owner tears down its transcript consumer, including timeout.
-        await asyncio.gather(self._recv_task, self._send_task, return_exceptions=True)
-        try:
-            await self._ws.close()
-        except Exception:
-            pass
-        # Idempotent: covers a receive task cancelled before it ever started.
-        self._record_spend_close()
+        finally:  # Also when the owner is cancelled: nothing may keep running after it.
+            self._closed = True
+            self._recv_task.cancel()
+            self._send_task.cancel()
+            try:
+                # Receive cleanup flushes the last committed word. Complete that callback
+                # before the owner tears down its transcript consumer, including timeout.
+                await asyncio.gather(self._recv_task, self._send_task, return_exceptions=True)
+            finally:
+                try:
+                    await close_supplier(self._ws)
+                finally:
+                    # Idempotent: covers a receive task cancelled before it ever started.
+                    self._record_spend_close()
 
     def _record_spend_close(self) -> None:
         telemetry_call(self, '_connected_meter', 'flush', close=True)
@@ -798,6 +812,7 @@ class SafeSonioxSocket(STTSocket):
         segment = self._pending_segment
         self._pending_segment = None
         if segment is not None and segment['text'].strip():
+            self._text_delivered = True
             segment['text'] = segment['text'].strip()
             segment.pop('_language_mixed', None)
             if ready is not None:
@@ -898,6 +913,17 @@ class SafeSonioxSocket(STTSocket):
             self._stream_transcript(ready)
 
 
+# https://docs.soniox.com/guides/authentication/migrate-websocket-authentication
+def connect_soniox(url: str, api_key: str, **options: Any) -> Any:
+    """Open a Soniox WebSocket. Every real-time connection is built here.
+
+    The key goes in the Authorization header, never in the start message: Soniox
+    refuses connections without the header from 2027-01-15.
+    """
+    headers = {'Authorization': f'Bearer {api_key}'}
+    return websockets.connect(url, extra_headers=headers, logger=_transport_logger, **options)
+
+
 @live_provider('soniox', 1)
 async def process_audio_soniox(
     stream_transcript: Callable[[List[Dict[str, Any]]], None],
@@ -908,12 +934,12 @@ async def process_audio_soniox(
     profile: LiveLanguageProfile | None = None,
     idle_budget: SonioxIdleBudget | None = None,
 ) -> STTSocket:
-    api_key = os.getenv('SONIOX_API_KEY')
+    api_key = os.getenv('SONIOX_API_KEY', '').strip()  # A stray newline would corrupt the header.
     if not api_key:
         raise ValueError('SONIOX_API_KEY environment variable is not set')
 
     config: Dict[str, Any] = {
-        'api_key': api_key,
+        'api_key': api_key,  # _open_soniox moves this to the connection header.
         'model': SONIOX_MODEL,
         'audio_format': 'pcm_s16le',
         'sample_rate': sample_rate,
@@ -977,6 +1003,7 @@ async def process_audio_soniox(
 
 async def _open_soniox(config: Dict[str, Any], url: str, stream_transcript: Any, preseconds: int) -> SafeSonioxSocket:
     sample_rate = config['sample_rate']
+    start_message = {name: value for name, value in config.items() if name != 'api_key'}
     logger.info('Connecting to Soniox streaming sample_rate=%s', sample_rate)
     started = time.monotonic()
     deadline = started + SONIOX_CONNECT_RETRY_DEADLINE_SECONDS
@@ -988,7 +1015,7 @@ async def _open_soniox(config: Dict[str, Any], url: str, stream_transcript: Any,
             break
         try:
             ws = await asyncio.wait_for(
-                websockets.connect(url, ping_timeout=15, ping_interval=15, open_timeout=remaining),
+                connect_soniox(url, config['api_key'], ping_timeout=15, ping_interval=15, open_timeout=remaining),
                 timeout=remaining,
             )
             break
@@ -1011,7 +1038,7 @@ async def _open_soniox(config: Dict[str, Any], url: str, stream_transcript: Any,
         _rate_limit_persistent_error('429 responses continued through the bounded connect retry window', force=True)
         raise SonioxRateLimitError('Soniox real-time connect rate limited after bounded retries') from last_rate_limit
     try:
-        await ws.send(json.dumps(config))
+        await ws.send(json.dumps(start_message))
     except BaseException:
         try:
             await ws.close()

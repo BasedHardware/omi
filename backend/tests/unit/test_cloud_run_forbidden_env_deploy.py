@@ -171,6 +171,40 @@ def test_all_deploy_paths_remove_manifest_forbidden_keys(stage, monkeypatch, cap
     assert set(RENDER['RETIRED_ENV_NAMES']) <= set(_removals(deploy['with']['flags'].replace(expression, '')))
 
 
+@pytest.mark.parametrize('stage', ['dev', 'prod'])
+def test_notifications_job_workflow_removes_manifest_forbidden_keys_without_duplicates(stage, monkeypatch, tmp_path):
+    manifest = yaml.load((ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=yaml.CSafeLoader)
+    job_config = manifest['environments'][stage]['cloud_run']['jobs']['notifications-job']
+    monkeypatch.setenv('CLOUD_RUN_VPC_NETWORK', 'synthetic-network')
+    monkeypatch.setenv('CLOUD_RUN_VPC_SUBNET', 'synthetic-subnet')
+    for entry in job_config.get('env', {}).values():
+        if 'env_var' in entry:
+            monkeypatch.setenv(entry['env_var'], str(entry.get('default', 'synthetic-value')))
+    github_output = tmp_path / 'github-output'
+    github_output.touch()
+    monkeypatch.setenv('GITHUB_OUTPUT', str(github_output))
+    monkeypatch.setitem(RENDER['main'].__globals__, '_load_yaml', lambda _: manifest)
+    monkeypatch.setattr(sys, 'argv', ['render', '--env', stage, '--job', 'notifications-job'])
+    assert RENDER['main']() == 0
+    rendered = _outputs(github_output.read_text(encoding='utf-8'))
+    workflow = yaml.load((ROOT / '.github/workflows/gcp_notifications_job.yml').read_text(), Loader=yaml.CSafeLoader)
+    deploy = next(s for s in workflow['jobs']['deploy']['steps'] if s.get('id') == 'deploy')
+    flags = deploy['with']['flags']
+    extra_expr = '${{ steps.runtime-env.outputs.notifications_job_remove_env_extra }}'
+    secret_expr = '${{ steps.runtime-env.outputs.notifications_job_secret_names }}'
+    assert extra_expr in flags
+    flags = flags.replace(extra_expr, rendered['notifications_job_remove_env_extra'])
+    flags = flags.replace(secret_expr, rendered['notifications_job_secret_names'])
+    removals = _removals(flags)
+    assert set(job_config.get('forbidden_env', [])) <= set(removals)
+    # Variables this job does not read.
+    unused = {'ADMIN_KEY', 'DEEPGRAM_API_KEY', 'FAL_KEY', 'GITHUB_TOKEN', 'GROQ_API_KEY'}
+    unused |= {'SONIOX_API_KEY', 'STRIPE_API_KEY', 'STRIPE_WEBHOOK_SECRET', 'WORKFLOW_API_KEY'}
+    dev_only = {'HOSTED_VAD_API_URL', 'HOSTED_SPEECH_PROFILE_API_URL'} if stage == 'dev' else set()
+    extra = rendered['notifications_job_remove_env_extra'].split(',')
+    assert set(extra) - {''} == unused | dev_only
+
+
 def _removals(flags):
     # gcloud rejects --remove-env-vars when it names a key twice ("cannot be specified multiple times").
     value = next(word.split('=', 1)[1] for word in flags.split() if word.startswith('--remove-env-vars='))

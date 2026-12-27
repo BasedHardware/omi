@@ -127,6 +127,8 @@ String? _boundedDetail(String body) {
     final detail = decoded is Map ? decoded['detail'] : null;
     // Only the workstream router's own 404 can establish that an anchor is unused.
     if (detail == 'Workflow resource not found') return 'workflow_resource_not_found';
+    // The server refuses an account that is being deleted.
+    if (detail is Map && accountDeletionCodes.contains(detail['code'])) return detail['code'] as String;
     if (detail is String && RegExp(r'^[a-z0-9_]{1,64}$').hasMatch(detail)) return detail;
   } catch (_) {}
   return null;
@@ -143,10 +145,15 @@ ApiResult<T> _classifyResponse<T>(http.Response response, T Function(String) dec
       statusCode: response.statusCode,
       retryAfter:
           kind == ApiProblemKind.rateLimited || response.statusCode == 503 ? parseApiRetryAfter(response, now) : null,
-      detail: _boundedDetail(response.body),
+      // The lock's reason travels as a header, so the body stays the one released apps know.
+      detail: _boundedDetail(response.body) ??
+          (response.headers['x-omi-lock-reason'] == 'history' ? lockedByHistoryDetail : null),
     ),
   );
 }
+
+/// [ApiProblem.detail] of a 402 for a note that is only older than the free plan shows.
+const lockedByHistoryDetail = 'history';
 
 /// Existing shared.dart header/auth/pool/replay path supplies the default send.
 /// The typed path must never call nullable makeApiCall and guess why it failed.

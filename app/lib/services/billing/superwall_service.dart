@@ -25,6 +25,10 @@ abstract final class SuperwallService {
   /// Every other paywall opener; the opener's source goes along as the `source` param.
   static const paywallPlacement = 'omi_paywall';
 
+  /// Pro moments (`ValueMomentPaywall.proMoment`), apart from [paywallPlacement] so its tests keep
+  /// their own readers; `source` names the feature.
+  static const proMomentPlacement = 'omi_pro_moment';
+
   /// Registered when the reader leaves the yearly checkout without buying; a campaign may show a
   /// decline paywall there (today's paywall offers monthly at that moment).
   static const checkoutAbandonedPlacement = 'omi_checkout_abandoned';
@@ -146,6 +150,9 @@ abstract final class SuperwallService {
     } catch (_) {}
   }
 
+  @visibleForTesting
+  static bool Function(String placement)? wouldPresentForTesting;
+
   /// Whether registering [placement] would show a paywall to this reader now, answered from the
   /// configuration the SDK holds. False (holdout, no audience match, unknown placement, paywall
   /// not available, an error or no answer within [timeout]) means today's paywall.
@@ -154,6 +161,8 @@ abstract final class SuperwallService {
     Map<String, Object> params, {
     Duration timeout = const Duration(milliseconds: 1500),
   }) async {
+    final answer = wouldPresentForTesting;
+    if (answer != null) return answer(placement);
     if (!_ready) return false;
     try {
       final result = await Superwall.shared.getPresentationResult(placement, params: params).timeout(timeout);

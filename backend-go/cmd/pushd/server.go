@@ -20,12 +20,15 @@ import (
 
 // server owns every socket and process-scoped task of one pod.
 type server struct {
+	pcm   pcmBudget
 	cfg   config
 	sinks sinks
 	m     *metrics
 	log   *slog.Logger
 
-	draining atomic.Bool
+	draining  atomic.Bool
+	preStop   sync.Once
+	restarted chan struct{}
 
 	mu    sync.Mutex
 	conns map[*connection]struct{}
@@ -35,7 +38,8 @@ type server struct {
 }
 
 func newServer(cfg config, s sinks, m *metrics, log *slog.Logger) *server {
-	return &server{cfg: cfg, sinks: s, m: m, log: log, conns: map[*connection]struct{}{}, drains: newDrainRegistry(m, log)}
+	m.pcmLimit.Set(float64(cfg.adapters.pcmLimit))
+	return &server{pcm: pcmBudget{limit: cfg.adapters.pcmLimit}, restarted: make(chan struct{}), cfg: cfg, sinks: s, m: m, log: log, conns: map[*connection]struct{}{}, drains: newDrainRegistry(m, log)}
 }
 
 // routes serves the pod. lifetime outlives every socket: consumers run
@@ -60,10 +64,9 @@ func (s *server) routes(lifetime context.Context) http.Handler {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		s.beginDrain()
-		s.writeStatus(w, http.StatusOK, "draining")
+		s.handleDrain(lifetime, w, r)
 	})
-	mux.Handle("GET /metrics", s.m.handler())
+	mux.Handle("GET /metrics", s.m.handler(s.cfg))
 	// Required-but-missing credentials still go through the pre-upgrade 403 gate.
 	if s.cfg.mode == modeShadow && (len(s.cfg.sharedSecret) > 0 || s.cfg.sharedSecretRequired) {
 		mux.HandleFunc(mirrorPath, func(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +104,8 @@ func (s *server) beginDrain() {
 	already := s.draining.Swap(true)
 	s.mu.Unlock()
 	if !already {
+		s.m.ready.Set(0)
+		s.m.draining.Set(1)
 		s.log.Info("pushd drain started")
 	}
 }
@@ -110,27 +115,38 @@ const sharedSecretHeader = "X-Pusher-Secret"
 
 // authorized reports whether r may open a trigger stream.
 func (s *server) authorized(r *http.Request) bool {
-	if len(s.cfg.sharedSecret) == 0 {
-		return !s.cfg.sharedSecretRequired
+	outcome := "verified"
+	allowed := false
+	switch {
+	case len(s.cfg.sharedSecret) == 0 && s.cfg.sharedSecretRequired:
+		outcome = "rejected_no_secret"
+	case len(s.cfg.sharedSecret) == 0:
+		outcome = "unverified_no_secret"
+		allowed = true
+	case len(r.Header.Values(sharedSecretHeader)) == 0:
+		outcome = "rejected_no_header"
+	case subtle.ConstantTimeCompare([]byte(r.Header.Get(sharedSecretHeader)), s.cfg.sharedSecret) != 1:
+		outcome = "rejected_mismatch"
+	default:
+		allowed = true
 	}
-	return subtle.ConstantTimeCompare([]byte(r.Header.Get(sharedSecretHeader)), s.cfg.sharedSecret) == 1
+	s.m.auth.WithLabelValues(outcome).Inc()
+	return allowed
 }
 
 // listen is /v1/trigger/listen. A missing or wrong shared secret and a bad query are refused
 // 403 before the upgrade, as Python Pusher's pre-accept close and FastAPI's validation do;
 // every other refusal accepts first so listen sees a clean close frame.
 func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Request) {
-	if !s.authorized(r) {
-		w.WriteHeader(http.StatusForbidden)
-		return
-	}
+	started := time.Now()
 	query := r.URL.Query()
 	if r.URL.Path == mirrorPath {
 		// Keep owner identity out of access-log URLs.
 		query.Set("uid", r.Header.Get("X-Mirror-Owner"))
 	}
 	params, err := pushd.ParseParams(query)
-	if err != nil {
+	if err != nil || !s.authorized(r) {
+		s.m.httpRequests.WithLabelValues("4xx").Inc()
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -149,11 +165,22 @@ func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return
 	}
+	s.m.httpRequests.WithLabelValues("1xx").Inc()
+	s.m.httpResponse.Observe(time.Since(started).Seconds())
 	ws.SetReadLimit(s.cfg.maxFrameBytes)
 	admission := pushd.Admit(params, s.draining.Load())
+	c := &connection{srv: s, ws: ws, mirror: mirror, params: params, timelineV2: admission.TimelineV2, started: time.Now(), seen: "none"}
+	defer c.observeClose()
 	if admission.TimelineV2 && !s.send(ctx, ws, pushd.AudioTimelineAckFrame()) {
 		s.closeNow(ws)
 		return
+	}
+	if enabled := s.cfg.adapters.closeNotify; enabled != nil && mirror == nil && admission.Close != pushd.ClosePolicy && params.RecordCloseProtocol != nil && *params.RecordCloseProtocol == pushd.RecordCloseVersion && enabled(params.UID) {
+		if !s.send(ctx, ws, pushd.RecordCloseAckFrame()) {
+			s.closeNow(ws)
+			return
+		}
+		c.protocol = pushd.NewCloseState()
 	}
 	if admission.Close != 0 {
 		reason := reasonAdmission
@@ -164,7 +191,6 @@ func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		s.closeSocket(ws, admission.Close, admission.Reason)
 		return
 	}
-	c := &connection{srv: s, ws: ws, mirror: mirror, params: params, timelineV2: admission.TimelineV2}
 	if code, reason, metricReason := s.register(c); code != 0 {
 		s.m.sessions.WithLabelValues("refused", metricReason).Inc()
 		s.closeSocket(ws, code, reason)
@@ -173,6 +199,9 @@ func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	defer s.unregister(c)
 	// Every exit releases the transport, including one whose close handshake never ends.
 	defer s.closeNow(ws)
+	if mirror == nil {
+		s.m.journeyAccepted.Inc()
+	}
 	c.run(ctx)
 }
 

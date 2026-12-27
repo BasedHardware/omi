@@ -90,6 +90,7 @@ class World:
         )
         monkeypatch.setattr(smart_merge_db, 'find_preceding_conversations', self.preceding)
         monkeypatch.setattr(smart_merge.notification_db, 'get_user_time_zone', lambda uid: 'America/New_York')
+        monkeypatch.setattr(smart_merge, 'deleted_ids', self.marked)
         monkeypatch.setattr(smart_merge, 'ask_jev', self.ask)
         monkeypatch.setattr(smart_merge, 'process_conversation', self.process)
         monkeypatch.setattr(smart_merge, 'save_structured_vector', self.save_vector)
@@ -120,6 +121,9 @@ class World:
 
     def raw(self, cid):
         return self.store.rows.get(_path(cid))
+
+    def marked(self, uid, ids):
+        return {cid for cid in ids if ('users', uid, 'deleted_conversations', cid) in self.store.rows}
 
     def get(self, uid, cid, **_):
         raw = self.raw(cid)

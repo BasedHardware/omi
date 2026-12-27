@@ -333,6 +333,18 @@ def _utc(value: str) -> datetime:
     return t
 
 
+CAPTURE_POLL = [{'name': 'statuses', 'exactMatch': 'in_progress'}, {'name': 'limit', 'exactMatch': '1'},
+                {'name': 'offset', 'exactMatch': '0'}]
+
+
+def home_index_names(w: dict) -> list[str]:
+    """The Home index switch and percent, for a wave that routes any list but the capture poll. The default
+    Home list is the only read that asks whether its owner is on the index; other waves only report them."""
+    if any(r['pattern'] == '/v1/conversations' and r.get('queryParameterMatches') != CAPTURE_POLL for r in w['routes']):
+        return ['OMI_HOME_VISIBILITY_INDEX_ENABLED', 'OMI_HOME_VISIBILITY_INDEX_PERCENT']
+    return []
+
+
 def backend_env_names(w: dict) -> list[str]:
     """Every name the operator reads on the serving backend revisions for wave `w`'s drift check."""
     names = set()
@@ -406,11 +418,12 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
                         problems.append(f'{at}: {ln} {key}={py} is a partial rollout: Go has no per-uid cohort hash')
                     elif py != go:
                         problems.append(f'{at}: {ln} {key} is {py} on backend, {go} in apid\'s chart values')
+            if pname == 'conversation-reads':
+                problems += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid\'s chart values'
+                             for n in home_index_names(w) if env.get(n) != apid.get(n)]
             if pname == 'conversation-list-indexed-reads' and 'OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT' in env:
                 # The percent replay covers only this single in-progress page.
-                capture = [{'name': 'statuses', 'exactMatch': 'in_progress'},
-                           {'name': 'limit', 'exactMatch': '1'}, {'name': 'offset', 'exactMatch': '0'}]
-                if w['name'] != 'P1' or any(r.get('queryParameterMatches') != capture for r in w['routes']):
+                if w['name'] != 'P1' or any(r.get('queryParameterMatches') != CAPTURE_POLL for r in w['routes']):
                     problems.append(f'{at}: OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT is set outside the capture poll')
             notes += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid (reported, not refused)'
                       for n in rules.get('reported', []) if n not in secret]
@@ -444,8 +457,10 @@ def apid_compared_names(w: dict) -> list[str]:
     names = set()
     if w['name'] == 'mcp-read-post':
         names.add('APID_MCP_FALLBACK_ORIGIN')
-    for _, pre in route_preconditions(w):
+    for pname, pre in route_preconditions(w):
         names.update(pre['backendEnv'].get('sameAsApid', []))
+        if pname == 'conversation-reads':
+            names.update(home_index_names(w))
         if 'levers' in pre['backendEnv']:
             names.add(pre['backendEnv']['levers']['name'])
     return sorted(names)

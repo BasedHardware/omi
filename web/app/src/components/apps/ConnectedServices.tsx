@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Puzzle } from 'lucide-react';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import {
   disconnectIntegration,
@@ -68,6 +69,7 @@ export function ConnectedServices() {
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [showDisconnectConfirm, setShowDisconnectConfirm] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const mountedRef = useRef(true);
   const pollingRunRef = useRef(0);
   const pollingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -78,6 +80,19 @@ export function ConnectedServices() {
     if (mountedRef.current) setIntegrations(loaded);
     return loaded;
   }, []);
+
+  const load = useCallback(async () => {
+    setIsLoading(true);
+    setLoadFailed(false);
+    try {
+      await refresh();
+    } catch (error) {
+      console.error('Failed to load integrations:', error);
+      if (mountedRef.current) setLoadFailed(true);
+    } finally {
+      if (mountedRef.current) setIsLoading(false);
+    }
+  }, [refresh]);
 
   const stopPolling = useCallback(() => {
     pollingRunRef.current += 1;
@@ -132,23 +147,13 @@ export function ConnectedServices() {
   );
 
   useEffect(() => {
-    let active = true;
     mountedRef.current = true;
-    refresh()
-      .catch((error) => {
-        if (!active) return;
-        console.error('Failed to load integrations:', error);
-        setError('Could not load external services. Please try again.');
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
-      });
+    void load();
     return () => {
-      active = false;
       mountedRef.current = false;
       stopPolling();
     };
-  }, [refresh, stopPolling]);
+  }, [load, stopPolling]);
 
   const handleConnect = async (integration: Integration) => {
     if (integration.coming_soon || loadingId) return;
@@ -213,15 +218,19 @@ export function ConnectedServices() {
     <div className="space-y-6">
       <div>
         <h2 className="text-lg font-medium text-text-primary">External services</h2>
-        <p className="mt-1 text-sm text-text-tertiary">
-          {summary.connected} of {summary.available} connected
-        </p>
+        {integrations.length > 0 && (
+          <p className="mt-1 text-sm text-text-tertiary">
+            {summary.connected} of {summary.available} connected
+          </p>
+        )}
       </div>
       {error && <p className="text-sm text-error">{error}</p>}
       {isLoading ? (
         <div className="flex justify-center py-12">
           <Loader2 className="h-6 w-6 animate-spin text-text-tertiary" />
         </div>
+      ) : loadFailed ? (
+        <LoadError what="external services" onRetry={load} />
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {integrations.map((integration) => (

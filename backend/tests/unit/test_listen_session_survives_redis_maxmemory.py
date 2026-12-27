@@ -204,7 +204,7 @@ class _Host:
             if read_site is not None and 'LISTEN_CLIENT_ID_PROBE' in str(read_site):
                 return self._client_probe.get(args[1])
             return self._lifecycle_conversations.get(args[1])
-        if fn.__name__ == 'retrieve_in_progress_conversation':
+        if fn.__name__ == 'conversation_to_resume':
             return self._retrieve_in_progress
         if fn.__name__ == 'get_meetings_in_time_range':
             return self._meetings
@@ -638,6 +638,7 @@ def test_retrieve_in_progress_conversation_falls_back_to_firestore(monkeypatch: 
     monkeypatch.setattr(pc.redis_db, 'get_in_progress_conversation_id', _empty_pointer)
     monkeypatch.setattr(pc.conversations_db, 'get_conversation', lambda *a, **k: None)
     monkeypatch.setattr(pc.conversations_db, 'get_in_progress_conversation', _firestore_in_progress)
+    monkeypatch.setattr(pc, 'deleted_ids', lambda *_: set())
 
     assert (pc.retrieve_in_progress_conversation('uid-1') or {}).get('id') == 'conv-fs'
 
@@ -662,6 +663,7 @@ def test_retrieve_in_progress_conversation_prefers_pointer_when_present(
         return None
 
     monkeypatch.setattr(pc.conversations_db, 'get_in_progress_conversation', _firestore_in_progress)
+    monkeypatch.setattr(pc, 'deleted_ids', lambda *_: set())
 
     assert (pc.retrieve_in_progress_conversation('uid-1') or {}).get('id') == 'conv-redis'
 

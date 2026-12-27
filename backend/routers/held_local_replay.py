@@ -8,8 +8,10 @@ and offload all Firestore/GCS work to bounded executors.
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime
+from time import monotonic
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -18,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_store import FirestoreStore
+from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.executors import db_executor, run_blocking, storage_executor
 from utils.other import endpoints as auth
@@ -35,6 +38,7 @@ from utils.sync.held_local_replay import (
 from utils.sync.stage import InvalidSyncStage, current_stage
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 _HELD_FAILURES = Counter(
     'omi_held_replay_failures_total', 'Best-effort phone replay failures since the previous manifest', ['reason']
@@ -134,8 +138,21 @@ def _run_list(uid: str, namespace: str, cursor: str | None, limit: int) -> dict[
 
 
 def _run_download(uid: str, namespace: str, segment_id: str) -> bytes:
+    started = monotonic()
     store = _store(namespace)
-    return fetch_held_unit_audio(uid, segment_id, store=store, artifacts=_artifacts(store))
+    with leaf_timings.capture_downloads() as reads:
+        wav = fetch_held_unit_audio(uid, segment_id, store=store, artifacts=_artifacts(store))
+    elapsed = monotonic() - started
+    # A running worker can finish after the HTTP deadline. This measures preparation, not delivery.
+    if elapsed >= 60:
+        logger.info(
+            'event=held_audio_slow_preparation elapsed_ms=%d metadata_ms=%d download_ms=%d wav_bytes=%d',
+            round(elapsed * 1000),
+            round(reads['download_metadata'] * 1000),
+            round(reads['download'] * 1000),
+            len(wav),
+        )
+    return wav
 
 
 def _run_commit(uid: str, namespace: str, body: HeldLocalCommitRequest) -> HeldLocalCommitResponse:

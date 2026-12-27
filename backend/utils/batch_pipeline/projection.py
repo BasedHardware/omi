@@ -45,6 +45,7 @@ from database import batch_pipeline_projection_release as projection_release
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay, ProjectionStore
 from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
+from utils.batch_pipeline.projection_receipts import followup_parts
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim, publish_client_completion
 from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics, wal_pair_sample
 from utils.batch_pipeline.projection_closing_retry import OwnerHints
@@ -73,6 +74,7 @@ from utils.batch_pipeline import projection_drain_diagnostics as drain_diagnosti
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, projection_speech_spans
 from utils.batch_pipeline import artifact_missing
 from utils.batch_pipeline.errors import error_site_field
+from utils.batch_pipeline.projection_errors import projection_exception_transient
 from utils.batch_pipeline.correctness_metrics import record_labels
 from utils.batch_pipeline.metrics import (
     PROJECTION_FINISH_COMPLETED,
@@ -94,6 +96,7 @@ from utils.batch_pipeline.projection_segments import (
 )
 from utils.batch_pipeline.realtime_webhooks import dispatch_batch_realtime_webhooks
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason
+from utils.conversations.v3 import quiet_server
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentSuperseded,
@@ -189,42 +192,6 @@ def fence_reason_field(error: BaseException) -> str:
 # once a head has failed for this long it takes the held disposition so the
 # chain can advance (audio retained; a reviewed redrive owns the unit).
 PROJECTION_HEAD_RETRY_SECONDS = 24 * 3600.0
-
-
-def projection_exception_transient(error: BaseException) -> bool:
-    """Whether a failing step is infrastructure contention, not content poison.
-
-    Keeps the exception taxonomy's declared retryable kinds waiting (#23946):
-    storage/authorization OSErrors (PermissionError included) wait for the
-    sweep, under this rule's durable bound, never a first-failure hold.
-    A deletion holding the account gate is a wait too (SCA-10493): each retry
-    meets the privacy fences again, so data that is really deleted stays refused.
-    """
-    from database.firestore_transaction_retry import FirestoreContentionExhausted
-    from database.legal_holds import DestructiveOperationInProgress
-    from google.api_core import exceptions as api_exceptions
-
-    if isinstance(
-        error,
-        (ConnectionError, TimeoutError, OSError, FirestoreContentionExhausted, DestructiveOperationInProgress),
-    ):
-        return True
-    if isinstance(
-        error,
-        (
-            api_exceptions.Aborted,
-            api_exceptions.BadGateway,
-            api_exceptions.DeadlineExceeded,
-            api_exceptions.ServiceUnavailable,
-            api_exceptions.TooManyRequests,
-            api_exceptions.ResourceExhausted,
-            api_exceptions.InternalServerError,
-            api_exceptions.GatewayTimeout,
-        ),
-    ):
-        return True
-    # google-cloud-firestore's exhausted commit retry: contention, not content.
-    return type(error) is ValueError and isinstance(error.__cause__, api_exceptions.Aborted)
 
 
 def payload_contract_violation(error: BaseException) -> bool:
@@ -740,11 +707,8 @@ class Projector:
         policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
         entry = self.store.ref('results', segment_id).get().to_dict() or {}
-        parts = entry.get('projection_parts')
-        for index, receipt in (
-            sorted(parts.items(), key=lambda pair: int(pair[0])) if parts else [(None, entry['projection'])]
-        ):
-            self.finish_part(item, binding, receipt, int(index) if index is not None else None, policy=policy)
+        for index, receipt in followup_parts(entry):
+            self.finish_part(item, binding, receipt, index, policy=policy)
         return self.complete_content(
             item.segment_id,
             binding,
@@ -1003,6 +967,7 @@ class Projector:
             '_batch_replace_live': {
                 'start': item.capture_at,
                 'end': item.capture_at + item.duration_seconds,
+                **({'preserve_existing': True} if binding.partial_record else {}),
                 # Masked speech must not serve as evidence that the source recording was silent.
                 'terminal_empty_outcome': (
                     None if item.live_receipt_overlap_samples else (session.entry.get('result') or {}).get('outcome')
@@ -1076,7 +1041,7 @@ class Projector:
                 ambient_metrics.observe_text(job, session.entry, assigned[0], self.clock())
         except Exception as error:
             logger.warning('event=ambient_text_metric exception_type=%s', type(error).__name__)
-        if historical_tier.is_historical(assigned[0]):
+        if receipt.get('backlog_release') or historical_tier.is_historical(assigned[0]):
             return
         # SCA-3363: committed survivors reach realtime webhooks/apps; never raises.
         dispatch_batch_realtime_webhooks(
@@ -1217,6 +1182,7 @@ class Projector:
                     else:
                         stamp_idle_contributor(incoming, job, self.clock)
                     ambient.stamp_clock(incoming, job)
+                    incoming['_batch_held_accepted_at'] = quiet_server.upload_kept_since(job, binding, self.clock())
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']
                     if binding.record_origin:
@@ -1303,7 +1269,10 @@ class Projector:
                             incoming.pop(v3_manual_cuts.ATTACH_KEY, None)
                             incoming.pop('_sync_discovered_target', None)
                             self._mirror_assignment(session)
-                        v3_triggers.committed_sync_assignment(binding.owner_id, assigned[0])
+                        receipt = receipt_box[0]
+                        # An unchanged live recording has no release content to reconcile.
+                        if not (receipt.get('backlog_release') and assigned[0].get('_sync_lineage_repeat_only')):
+                            v3_triggers.committed_sync_assignment(binding.owner_id, assigned[0])
                         incoming.pop('_sync_lineage_eligible', None)
                         record_projection(
                             binding.owner_id,
@@ -1313,7 +1282,6 @@ class Projector:
                             capture_at=item.capture_at,
                             survivors=assigned[2],
                         )
-                        receipt = receipt_box[0]
                         self._observe_committed_part(item, entry, binding, index, part, assigned, receipt, job, session)
                         wal_pair_sample.observe_commit(hint, context, session, manifest, receipt, assigned, entry)
                 if experiment('batch_frame_outcomes', binding.owner_id):

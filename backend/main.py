@@ -52,11 +52,14 @@ from utils.ws_drain import LISTEN_DRAIN, ListenDrainMiddleware
 # app_roles imports every router (the route table) in the original order.
 from app_roles import AppRole, mount_routers, role_from_env
 from database.batch_account_authority import ErasedAccountMutationRefused
+from database.account_deletion_policy import account_deletion_refusal
+from database.conversation_effect_fence import AccountUnavailable
 from routers import messaging  # also used directly for the adapter runtime below
 from routers.pushd_app_integrations import validate_pushd_app_integrations_config
 from routers.listen.registry import proactive_message_dispatcher
 
 from utils import auto_monthly_runner, mcp_daily_rollup
+from utils.conversations import search_index_retry, typesense_index
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
 from services.monthly_usage_shadow import install_month_shadow
@@ -91,7 +94,10 @@ from services.conversation_finalization import reconcile_stale_in_progress_conve
 from services.conversation_finalization import reconcile_stale_processing_conversations
 from database.durable_queue_age import publish_all_queue_oldest_ready_ages
 from database.batch_privacy_dead_letter_stock import publish_dead_letter_stock
+from database.delete_leftovers import publish_delete_leftovers
 from database.batch_privacy_late_sweeps import reconcile_batch_privacy_late_sweeps
+from services.users import account_analytics_erasure
+from services.users.account_analytics_erasure import reconcile_account_analytics_erases
 from services.users.account_deletion import reconcile_pending_deletion_wipes
 from utils.conversations.deletion_batch_purge import reconcile_conversation_batch_purges
 from utils.other.storage import reconcile_audio_purges
@@ -129,6 +135,11 @@ register_account_gate_handlers(app)
 @app.exception_handler(ErasedAccountMutationRefused)
 async def erased_account_mutation_refused(_request: Request, _error: ErasedAccountMutationRefused) -> JSONResponse:
     return JSONResponse(status_code=410, content={'detail': 'Account has been erased.'})
+
+
+@app.exception_handler(AccountUnavailable)
+async def account_unavailable(_request: Request, error: AccountUnavailable) -> JSONResponse:
+    return JSONResponse(status_code=403, content={'detail': account_deletion_refusal(error.status)})
 
 
 _local_storage_root = local_storage_root_from_env()
@@ -349,10 +360,16 @@ def _start_maintenance() -> None:
     # Only hosts that can reach workerd compete for this lease; elsewhere a won tick would do nothing.
     if go_paid_release.session_log_configured():
         start_background_task(_periodic_go_paid_release_reconcile(), name='periodic_go_paid_release_reconcile')
+    # Only the host that holds the PostHog erase key competes for this lease.
+    if account_analytics_erasure.analytics_erase_configured():
+        start_background_task(_periodic_account_analytics_erase(), name='periodic_account_analytics_erase')
     if is_conversation_batch_purge_dispatch_configured():
         start_background_task(
             _periodic_batch_privacy_dead_letter_stock(), name='periodic_batch_privacy_dead_letter_stock'
         )
+    # Only hosts that can reach the search index compete for the retry slot.
+    if typesense_index.typesense_configured():
+        start_background_task(search_index_retry.drain_forever(), name='conversation_search_index_retry')
     start_background_task(_periodic_durable_queue_age_publish(), name='periodic_durable_queue_age_publish')
 
 
@@ -441,6 +458,26 @@ async def _periodic_go_paid_release_reconcile(interval_seconds: int = go_paid_re
             logger.error(f"Periodic Go paid release reconciliation failed: {e}")
 
 
+async def _periodic_account_analytics_erase(
+    interval_seconds: int = account_analytics_erasure.RECONCILE_INTERVAL_SECONDS,
+):
+    """Erase finished account deletions from PostHog under their own lease; the wipe never waits for it."""
+    from utils.other.fsr_leader_lease import poll_delay
+
+    while True:
+        await asyncio.sleep(poll_delay(interval_seconds))
+        try:
+            await run_blocking(
+                db_executor,
+                _run_fsr_loop,
+                'reconcile_account_analytics_erases',
+                reconcile_account_analytics_erases,
+                interval_seconds,
+            )
+        except Exception as e:
+            logger.error(f"Periodic account analytics erase failed: {e}")
+
+
 def _drain_conversation_batch_purges():
     """Best-effort dispatch of due batch-purge obligations right after a restart/deploy."""
     try:
@@ -488,6 +525,7 @@ async def _periodic_conversation_batch_purge_reconcile(interval_seconds: int | N
 async def _periodic_batch_privacy_dead_letter_stock():
     while True:
         await run_blocking(db_executor, publish_dead_letter_stock)
+        await run_blocking(db_executor, publish_delete_leftovers)
         await asyncio.sleep(30)
 
 
@@ -653,6 +691,7 @@ async def shutdown_event():
     # Keep the shutdown cleanup self-contained for isolated lifecycle callers.
     import logging
 
+    from utils.conversations import task_dates
     from utils.executors import db_executor, run_blocking
     from database.pinecone_partition_state import drain_mutations
     from database.pinecone_mutation_lifecycle import drain_on_shutdown
@@ -700,6 +739,8 @@ async def shutdown_event():
     await drain_writer_settlements()
     await close_all_clients()
     stop_metrics_sidecar_server()
+    # Date questions and exports use worker pools that stay open until interpreter exit.
+    await run_blocking(db_executor, task_dates.drain)
 
 
 paths = ['_temp', '_samples', '_segments', '_speech_profiles']

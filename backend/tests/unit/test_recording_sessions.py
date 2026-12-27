@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import copy
 import threading
 from dataclasses import dataclass, field
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
@@ -126,6 +127,32 @@ def test_retry_keeps_one_canonical_recording_session_binding(recording_store):
     assert first == retry
     assert first['mapping_conflict'] is False
     assert len(recording_store.documents) == 1
+
+
+@pytest.mark.parametrize('marked', [False, True])
+def test_a_reconnect_sees_the_deletion_marker_before_the_row_says_deleted(recording_store, marked):
+    row = {'id': 'conversation', 'status': 'in_progress'}
+    recording_store.documents[('users', 'uid', 'conversations', 'conversation')] = row
+    open_session = partial(
+        recording_sessions.create_or_get_recording_session,
+        'uid',
+        'session',
+        'conversation',
+        firestore_client=recording_store,
+        include_conversation_snapshot=True,
+    )
+    assert not open_session()['conversation_snapshot'].get('deleted')
+    if marked:
+        recording_store.documents[('users', 'uid', 'deleted_conversations', 'conversation')] = {'id': 'conversation'}
+
+        # A new device has not written its recording ID into the row yet.
+        recording_store.documents[('users', 'uid', 'conversations', 'conversation')].pop('external_data', None)
+    before = copy.deepcopy(recording_store.documents)
+
+    assert bool(open_session()['conversation_snapshot'].get('deleted')) is marked
+    if marked:
+        # Neither the row nor the session's lease changes: the delete owns them.
+        assert recording_store.documents == before
 
 
 def test_session_open_atomically_marks_the_conversation_before_a_recovery_sweep(recording_store):

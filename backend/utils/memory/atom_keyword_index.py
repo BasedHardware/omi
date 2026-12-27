@@ -1,7 +1,9 @@
-"""Typesense keyword index for universal long-term memory atoms (WS-M).
+"""Typesense keyword index for universal memory atoms (WS-M).
 
-Indexing and search run only for ``layer=long_term``, ``status=active``,
-``processing_state=processed`` items.
+Indexing and search run only for Short-term and Long-term items with ``status=active`` and
+``processing_state=processed``. Leaving that state (expiry, replacement, deletion) removes the
+document through the same outbox delivery that wrote it; an explicit deletion also removes it
+at once. Knowledge-graph citations and ledger search stay Long-term only.
 Users on ``e2ee`` data protection are skipped (same posture as conversation Typesense).
 """
 
@@ -37,8 +39,11 @@ from utils.memory.memory_system import (
     ensure_canonical_apply_control_state,
     resolve_memory_system as resolve_memory_system,  # compatibility export; user policy is not a UID gate
 )
+from utils.memory_search_coverage import mark_search_incomplete
 from utils.observability.fallback import record_fallback
 from utils.retrieval.lexical_recall import (
+    PLAIN_SEARCH_CUTOFF_MS,
+    LexicalRecallTimeout,
     Document,
     is_typesense_transient_error,
     plan_query,
@@ -59,7 +64,8 @@ TYPESENSE_PROJECTION_READINESS_DOCUMENT_ID = "memory_projection_readiness"
 TYPESENSE_PROJECTION_READINESS_SCHEMA_VERSION = "omi.memory.typesense.readiness.v1"
 _DEFAULT_CATEGORY = "interesting"
 # Memories are written as "The user ...", so the word says nothing about which one is meant.
-_OWNER_WORDS = ('user', 'users')
+OWNER_WORDS = ('user', 'users')
+SEARCHABLE_LAYERS = (MemoryLayer.long_term, MemoryLayer.short_term)
 _REQUIRED_SCHEMA_FIELDS = {
     "memory_id",
     "userId",
@@ -113,6 +119,13 @@ def _typesense_client() -> Any:
     from utils.conversations.search import client
 
     return client
+
+
+def _typesense_search_client() -> Any:
+    """A read client that never retries; writes keep the SDK's retries."""
+    from utils.conversations.search import keyword_search_client
+
+    return keyword_search_client()
 
 
 def memories_collection_name() -> str:
@@ -194,10 +207,14 @@ def require_typesense_projection_ready(uid: str) -> None:
         raise TypesenseProjectionNotReady("Typesense projection readiness marker has no indexed documents")
 
 
-def is_indexable_long_term_atom(item: MemoryItem) -> bool:
-    """Return True when the atom belongs in the durable keyword index."""
+def is_indexable_atom(item: MemoryItem) -> bool:
+    """Return True when the atom belongs in the keyword index.
+
+    Keep in step with ``database.memory_outbox_worker._is_search_projection_indexable``: an item
+    the worker sends here to be written must not be deleted instead.
+    """
     return (
-        item.tier == MemoryLayer.long_term
+        item.tier in SEARCHABLE_LAYERS
         and item.status == MemoryItemStatus.active
         and item.processing_state == ProcessingState.processed
         and item.source_state == SourceState.active
@@ -205,6 +222,11 @@ def is_indexable_long_term_atom(item: MemoryItem) -> bool:
         and not set(item.sensitivity_labels).intersection(RESTRICTED_SENSITIVITY_LABELS)
         and bool((item.content or "").strip())
     )
+
+
+def is_indexable_long_term_atom(item: MemoryItem) -> bool:
+    """Return True when the atom may also be cited by the knowledge graph."""
+    return item.tier == MemoryLayer.long_term and is_indexable_atom(item)
 
 
 def user_allows_atom_keyword_index(uid: str, *, db_client: Any = None) -> bool:
@@ -257,14 +279,14 @@ def _predicate_for_item(item: MemoryItem) -> str:
 
 
 def build_atom_keyword_document(item: MemoryItem) -> Dict[str, Any]:
-    """Build a Typesense document for one indexable long-term atom."""
+    """Build a Typesense document for one indexable atom."""
     document = {
         "id": canonical_memory_provider_id(item.uid, item.memory_id),
         "memory_id": item.memory_id,
         "userId": item.uid,
         "content": item.content or "",
         "category": _DEFAULT_CATEGORY,
-        "layer": MemoryLayer.long_term.value,
+        "layer": item.tier.value,
         "status": MemoryItemStatus.active.value,
         "schema_version": 1,
         "entity_terms": _entity_terms_for_item(item),
@@ -322,7 +344,7 @@ def _schema_field_names(schema: Payload) -> set[str]:
     return {str(field.get("name")) for field in _payload_list(schema.get("fields")) if field.get("name")}
 
 
-def ensure_ledger_keyword_schema() -> None:
+def ensure_ledger_keyword_schema(client: Any = None) -> None:
     """Adopt the ledger index fields on a pre-ledger collection; fail closed otherwise.
 
     ``ensure_memories_collection`` includes the ledger fields only when it
@@ -332,11 +354,11 @@ def ensure_ledger_keyword_schema() -> None:
     are all optional and additive, so adopting them is a bounded idempotent
     alter. A concurrent adopter can win the race; the post-alter re-read is
     the authority, and a collection still missing fields after the attempt
-    keeps failing closed.
+    keeps failing closed. A search passes its own client, which never retries.
     """
 
     collection_name = memories_collection_name()
-    collection = _typesense_client().collections[collection_name]
+    collection = (client or _typesense_client()).collections[collection_name]
     try:
         schema = _payload_or_empty(collection.retrieve())
     except Exception as exc:
@@ -362,7 +384,7 @@ def ensure_ledger_keyword_schema() -> None:
 
 
 def upsert_atom_keyword_doc(item: MemoryItem, *, db_client: Any = None) -> bool:
-    """Upsert one long-term atom when indexable; no-op otherwise."""
+    """Upsert one atom when indexable; no-op otherwise."""
     try:
         ensure_canonical_apply_control_state(
             item.uid,
@@ -373,7 +395,7 @@ def upsert_atom_keyword_doc(item: MemoryItem, *, db_client: Any = None) -> bool:
         return False
     if not user_allows_atom_keyword_index(item.uid, db_client=db_client):
         return False
-    if not is_indexable_long_term_atom(item):
+    if not is_indexable_atom(item):
         return False
     try:
         client = db_client if db_client is not None else default_db_client
@@ -450,6 +472,26 @@ def delete_atom_keyword_doc(uid: str, memory_id: str, *, db_client: Any = None) 
         return False
 
 
+def user_has_indexed_memories(uid: str) -> bool:
+    """Whether the index still answers for this owner. Raises when it cannot be asked."""
+    if not typesense_configured():
+        raise RuntimeError("Typesense env is not configured; the memory index cannot be read")
+    result = _payload_or_empty(
+        _typesense_client()
+        .collections[memories_collection_name()]
+        .documents.search(
+            {
+                "q": "*",
+                "query_by": "userId",
+                "filter_by": f"userId:={_typesense_filter_literal(uid)}",
+                "include_fields": "id",
+                "per_page": 1,
+            }
+        )
+    )
+    return int(result["found"]) > 0
+
+
 def purge_user_atom_keyword_index(
     uid: str, *, db_client: Any = None, force: bool = False, raise_on_failure: bool = False
 ) -> int:
@@ -477,7 +519,7 @@ def sync_atom_keyword_index_for_item(item: MemoryItem, *, db_client: Any = None)
         # Exact deletion is therefore required; treating revocation as a
         # successful no-op would leave the prior provider document readable.
         return delete_atom_keyword_doc(item.uid, item.memory_id, db_client=db_client)
-    if is_indexable_long_term_atom(item):
+    if is_indexable_atom(item):
         return upsert_atom_keyword_doc(item, db_client=db_client)
     return delete_atom_keyword_doc(item.uid, item.memory_id, db_client=db_client)
 
@@ -491,23 +533,22 @@ def score_candidates_by_words(query: str, candidates: List[Dict[str, Any]]) -> N
     if not lexical_recall_enabled():
         return
     documents = [Document(str(index), "", candidate["content"]) for index, candidate in enumerate(candidates)]
-    for candidate, score in zip(candidates, score_documents(plan_query(query, ignore=_OWNER_WORDS), documents)):
+    for candidate, score in zip(candidates, score_documents(plan_query(query, ignore=OWNER_WORDS), documents)):
         candidate["vector_score"] = round(min(1.0, score), 6)
 
 
 def _recall_memory_ids(query: str, *, filter_by: str, limit: int) -> Optional[List[str]]:
     """Relevance-ranked memory ids, or None when the query has no searchable word."""
-    plan = plan_query(query, ignore=_OWNER_WORDS)
+    plan = plan_query(query, ignore=OWNER_WORDS)
     if not plan:
         return None
     rows = recall_documents(
-        _typesense_client(),
+        _typesense_search_client(),
         memories_collection_name(),
         plan,
         query_by="content,entity_terms,predicate",
         filter_by=filter_by,
         include_fields="id,memory_id,content,entity_terms,predicate,created_at",
-        want=limit,
     )
     documents = [
         Document(
@@ -521,6 +562,29 @@ def _recall_memory_ids(query: str, *, filter_by: str, limit: int) -> Optional[Li
     return [hit.id for hit in rank_documents(plan, documents)][:limit]
 
 
+def _plain_search_memory_ids(client: Any, query: str, *, filter_by: str, limit: int) -> List[str]:
+    """Memory ids from one newest-first search. A search the index cut short raises, like an outage."""
+    search_parameters = {
+        "q": query,
+        "query_by": "content,entity_terms,predicate",
+        "filter_by": filter_by,
+        "sort_by": "created_at:desc",
+        "per_page": max(1, min(limit, 60)),
+        "page": 1,
+        "search_cutoff_ms": PLAIN_SEARCH_CUTOFF_MS,
+    }
+    results = _payload_or_empty(client.collections[memories_collection_name()].documents.search(search_parameters))
+    if results.get("search_cutoff") is True:
+        raise LexicalRecallTimeout("search timed out in the index")
+    memory_ids: List[str] = []
+    for hit in _payload_list(results.get("hits")):
+        doc = _payload_or_empty(hit.get("document"))
+        memory_id = doc.get("memory_id") or doc.get("id")
+        if memory_id:
+            memory_ids.append(str(memory_id))
+    return memory_ids
+
+
 def keyword_search_memory_ids(
     uid: str,
     query: str,
@@ -532,15 +596,20 @@ def keyword_search_memory_ids(
 ) -> List[str]:
     """Typesense keyword search returning memory ids for hybrid retrieval.
 
-    Fail-open: any search error returns [] so callers can fall back to vector-only results.
+    Fail-open: any search error returns [] so callers can fall back to vector-only results,
+    and is reported to ``memory_search_coverage`` so that nobody reads it as "no such memory".
     """
     if not user_allows_atom_keyword_index(uid, db_client=db_client):
         return []
     if not (query or "").strip():
         return []
+    if not os.getenv("TYPESENSE_HOST") and not os.getenv("TYPESENSE_API_KEY"):
+        # No index was ever provisioned here, so none failed: the word scan is the whole search.
+        return []
     try:
+        # No layer clause: only searchable layers are ever written, and hydration rechecks the tier.
         filter_by = (
-            f"userId:={_typesense_filter_literal(uid)} && layer:={MemoryLayer.long_term.value} "
+            f"userId:={_typesense_filter_literal(uid)} "
             f"&& status:={MemoryItemStatus.active.value} && schema_version:=1"
         )
         if start_date is not None:
@@ -557,31 +626,16 @@ def keyword_search_memory_ids(
                 logger.warning("ranked memory keyword search failed uid=%s error_type=%s", uid, type(exc).__name__)
                 if is_typesense_transient_error(exc):
                     # The index is down, so a second search would only double the wait.
+                    mark_search_incomplete()
                     return []
                 record_fallback(
                     component="other", from_mode="none", to_mode="none", reason="other", outcome="degraded", log=logger
                 )
 
-        search_parameters = {
-            "q": query,
-            "query_by": "content,entity_terms,predicate",
-            "filter_by": filter_by,
-            "sort_by": "created_at:desc",
-            "per_page": max(1, min(limit, 60)),
-            "page": 1,
-        }
-        results = _payload_or_empty(
-            _typesense_client().collections[memories_collection_name()].documents.search(search_parameters)
-        )
-        memory_ids: List[str] = []
-        for hit in _payload_list(results.get("hits")):
-            doc = _payload_or_empty(hit.get("document"))
-            memory_id = doc.get("memory_id") or doc.get("id")
-            if memory_id:
-                memory_ids.append(str(memory_id))
-        return memory_ids
+        return _plain_search_memory_ids(_typesense_search_client(), query, filter_by=filter_by, limit=limit)
     except Exception as exc:
         logger.warning("keyword_search_memory_ids failed uid=%s, falling back to vector-only: %s", uid, exc)
+        mark_search_incomplete()
         return []
 
 
@@ -604,7 +658,8 @@ def keyword_search_ledger_memory_ids(
     if not user_allows_atom_keyword_index(uid, db_client=db_client) or not (query or "").strip():
         return []
     try:
-        ensure_ledger_keyword_schema()
+        client = _typesense_search_client()
+        ensure_ledger_keyword_schema(client)
         filter_by = (
             f"userId:={_typesense_filter_literal(uid)} && layer:={MemoryLayer.long_term.value} "
             f"&& status:={MemoryItemStatus.active.value} && schema_version:=1 "
@@ -613,27 +668,7 @@ def keyword_search_ledger_memory_ids(
             "&& ledger_row_state:=`open` "
             f"&& ledger_kind:=[{','.join(_typesense_filter_literal(kind) for kind in sorted(parsed_kinds))}]"
         )
-        results = _payload_or_empty(
-            _typesense_client()
-            .collections[memories_collection_name()]
-            .documents.search(
-                {
-                    "q": query,
-                    "query_by": "content,entity_terms,predicate",
-                    "filter_by": filter_by,
-                    "sort_by": "created_at:desc",
-                    "per_page": max(1, min(limit, 60)),
-                    "page": 1,
-                }
-            )
-        )
-        memory_ids: List[str] = []
-        for hit in _payload_list(results.get("hits")):
-            doc = _payload_or_empty(hit.get("document"))
-            memory_id = doc.get("memory_id") or doc.get("id")
-            if memory_id:
-                memory_ids.append(str(memory_id))
-        return memory_ids
+        return _plain_search_memory_ids(client, query, filter_by=filter_by, limit=limit)
     except Exception as exc:
         logger.warning("ledger keyword search failed closed uid=%s error_type=%s", uid, type(exc).__name__)
         return []
@@ -669,7 +704,7 @@ def rebuild_atom_keyword_index(uid: str, *, db_client: Any = None) -> AtomKeywor
         )
 
     items = fetch_authoritative_product_memory_items(uid=uid, db_client=client)
-    indexable = [item for item in items if is_indexable_long_term_atom(item)]
+    indexable = [item for item in items if is_indexable_atom(item)]
 
     indexed = 0
     for item in indexable:

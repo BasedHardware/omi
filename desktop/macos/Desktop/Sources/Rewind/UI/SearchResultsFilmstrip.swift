@@ -69,10 +69,22 @@ struct RewindSearchResultsPanel: View {
     return order.sorted { (counts[$0] ?? 0, $1) > (counts[$1] ?? 0, $0) }
   }
 
-  /// What the grid actually draws.
-  private var visibleGroups: [SearchResultGroup] {
-    guard let selectedApp else { return groups }
-    return groups.filter { $0.appName == selectedApp }
+  /// What the grid actually draws, as positions in `groups`: the page opens and selects by those.
+  private var visibleIndices: [Int] {
+    Self.visibleIndices(apps: groups.map(\.appName), selectedApp: selectedApp)
+  }
+
+  static func visibleIndices(apps: [String], selectedApp: String?) -> [Int] {
+    guard let selectedApp else { return Array(apps.indices) }
+    return apps.indices.filter { apps[$0] == selectedApp }
+  }
+
+  /// Where the keyboard lands when the row it moved to is filtered out: the next visible row in
+  /// the same direction, or back where it was.
+  static func visibleSelection(from old: Int, to new: Int, visible: [Int]) -> Int {
+    if visible.contains(new) { return new }
+    let next = new > old ? visible.first { $0 > new } : visible.last { $0 < new }
+    return next ?? (visible.contains(old) ? old : visible.first ?? new)
   }
 
   var body: some View {
@@ -108,7 +120,9 @@ struct RewindSearchResultsPanel: View {
         // …and the part that works at rest: overlay scrollers are invisible until something moves, so
         // the first impression of an overflowing panel is carried entirely by the bottom edge.
         .mask(RewindSearchScrollFade(fade: fade))
-        .onChange(of: selectedIndex) { _, index in
+        .onChange(of: selectedIndex) { old, new in
+          let index = Self.visibleSelection(from: old, to: new, visible: visibleIndices)
+          if index != new { selectedIndex = index }
           // Centred, not `.top`: the card the keyboard is on should have the cards either side of it
           // in view, because "the next best answer" is only meaningful next to the ones it beat.
           OmiMotion.withGated(.easeOut(duration: InkMotion.settle)) {
@@ -119,6 +133,9 @@ struct RewindSearchResultsPanel: View {
     }
     .frame(width: panelWidth, alignment: .top)
     .onPreferenceChange(RewindSearchPanelHeightKey.self) { contentHeight = $0 }
+    // A filter picked for the last answer would hide this one and read as "no match".
+    .onChange(of: query) { _, _ in selectedApp = nil }
+    .onChange(of: selectedApp) { _, _ in selectedIndex = visibleIndices.first ?? 0 }
   }
 
   // MARK: Header
@@ -160,7 +177,7 @@ struct RewindSearchResultsPanel: View {
 
       Spacer(minLength: 12)
 
-      if let count = Self.countLabel(groups: visibleGroups.count, screenshots: totalScreenshots) {
+      if let count = Self.countLabel(groups: visibleIndices.count, screenshots: totalScreenshots) {
         Text(count)
           .inkStyle(.statusLabel, color: Ink.secondary)
           .fixedSize()
@@ -235,7 +252,7 @@ struct RewindSearchResultsPanel: View {
 
   @ViewBuilder
   private var grid: some View {
-    if visibleGroups.isEmpty {
+    if visibleIndices.isEmpty {
       RewindSearchEmptyNote(
         query.isEmpty ? "Nothing captured matches that yet." : "No screens match “\(query)”.")
     } else {
@@ -243,7 +260,7 @@ struct RewindSearchResultsPanel: View {
         columns: Self.columns(panelWidth: panelWidth), alignment: .leading,
         spacing: InkLayout.rhythm[3]
       ) {
-        ForEach(Array(visibleGroups.enumerated()), id: \.element.id) { index, group in
+        ForEach(visibleIndices.map { ($0, groups[$0]) }, id: \.1.id) { index, group in
           RewindSearchResultCard(
             group: group,
             query: query,

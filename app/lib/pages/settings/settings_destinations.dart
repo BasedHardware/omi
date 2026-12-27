@@ -83,7 +83,7 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
       if (usage.subscription?.trialEligible == true && usage.subscription?.subscription.plan.isPaid != true) {
         if (await PaywallRouter.openSuperwallInstead(context, source: 'settings')) return;
         if (!context.mounted) return;
-        final bought = await routeToPage(context, const TrialPaywallPage(source: 'settings'));
+        final bought = await routeToPage(context, const TrialPaywallPage(source: 'settings'), fullWindow: true);
         if (bought != true && context.mounted) await NewOwnerCloseOffer.showAfterClose(context, source: 'settings');
       } else {
         await routeToPage(context, const UsagePage());

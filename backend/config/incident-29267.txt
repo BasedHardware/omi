@@ -14,7 +14,7 @@
 # Delete age 7, sole prefix batch-pipeline/batch_pipeline_prod/session-staging/.
 # At 2026-12-22 15:03:48 UTC, Delete age changed from 7 to 14 on that prefix.
 # Verified metageneration 22 and ready apid and workerd replicas on #29650.
-# Restore age 7 through SCA-10711, no earlier than 2027-01-05 18:00 UTC and after
+# Restore age 7 through SCA-10711, no earlier than 2027-01-11 18:00 UTC and after
 # lasting audio copies are verified. Services accept only age 7 from 2027-01-27 00:00 UTC.
 # Verify no dependent objects first. Preserve explicit erasure and Coldline.
 # Only a reviewed change to the last line can authorize a single increase.

@@ -5,8 +5,8 @@ something matches, and Omi's readers then sorted by date: "what did we say about
 returning the newest conversations containing "what". This module instead
 
 1. keeps the words that carry meaning (:func:`plan_query`),
-2. asks for all of them, then for each word and its everyday equivalents, in one
-   ``multi_search`` request of at most ``MAX_SEARCHES`` searches (:func:`recall_documents`),
+2. asks for the owner's documents that hold any of them or an everyday equivalent, documents
+   holding all of them first, in one filter-only search (:func:`recall_documents`),
 3. ranks the hits by how much of the question they cover, and returns nothing when they
    cover too little (:func:`rank_documents`). An empty answer is a retry prompt; a page of
    unrelated conversations is what a model turns into a confident wrong answer.
@@ -26,10 +26,13 @@ from utils.retrieval.search_lexicon import GROUPS, PHRASES, RECALL_WORDS, STOPWO
 
 MAX_QUERY_CHARS = 400
 MAX_CONCEPTS = 8
-# All words together, then pairs: room for every concept, and equivalents fill what a short question leaves.
-MAX_SEARCHES = 5
-MIN_POOL = 30
+# Candidates to rank. The same for every page, so pages cannot overlap.
 MAX_POOL = 100
+# Typesense works on a search for 30 s by default, long after the caller has gone, and index
+# writes wait behind it. The node is shared, so every search says when to stop.
+SEARCH_CUTOFF_MS = 2000
+# For a plain, unranked search: just under the client's read timeout.
+PLAIN_SEARCH_CUTOFF_MS = 4000
 
 # How strongly each kind of match counts as evidence for a query word.
 _EXACT, _PREFIX, _RELATED, _TYPO, _BROAD = 1.0, 0.8, 0.7, 0.6, 0.5
@@ -55,7 +58,11 @@ _LOST_E = re.compile(r'[^aeiou]*[aeiouy][^aeiouwxy]')
 
 
 class LexicalRecallError(Exception):
-    """No search in the request returned a usable result."""
+    """The search was rejected."""
+
+
+class LexicalRecallTimeout(LexicalRecallError):
+    """The index stopped at the search's time limit; what it found so far says nothing about the rest."""
 
 
 def fold(text: str) -> str:
@@ -99,6 +106,24 @@ def forms(word: str) -> FrozenSet[str]:
     if word.endswith('s') and not word.endswith('ss'):
         return frozenset({word[:-1]})
     return frozenset({word})
+
+
+def _spellings(word: str) -> List[str]:
+    """Every inflection that meets ``word``, for an engine that only looks up whole words.
+
+    Looking up a prefix instead costs the engine more and finds no more. Words outside
+    English inflect in ways :func:`forms` does not know, so those do go as a prefix.
+    """
+    if not word.isascii():
+        return [f'{word}*']
+    base = forms(word)
+    out = [word]
+    for form in sorted(base):
+        stems = (form[:-1],) if form.endswith('e') else (form, form + form[-1])
+        candidates = [form, f'{form}s', f'{form}es', f'{form[:-1]}ies']
+        candidates += [f'{stem}{ending}' for stem in stems for ending in ('ing', 'ed')]
+        out += [candidate for candidate in candidates if forms(candidate) & base]
+    return list(dict.fromkeys(out))
 
 
 def _related_index() -> Dict[str, Tuple[str, ...]]:
@@ -169,35 +194,41 @@ class QueryPlan:
     def __bool__(self) -> bool:
         return bool(self.concepts)
 
-    @property
-    def core_query(self) -> str:
-        return ' '.join(concept.word for concept in self.concepts)
-
-    def searches(self) -> List[Dict[str, Any]]:
-        """All words together, then an OR over single words and equivalents, best evidence first."""
-        out: List[Dict[str, Any]] = [{'q': self.core_query, 'num_typos': 2}]
-        # The engine matches a pair's last word as a prefix, so the shortest base form reaches
-        # every inflection; non-English words go as typed.
-        singles = [min(c.forms, key=len) if c.word.isascii() else c.word for c in self.concepts]
-        # Except that "price" is no prefix of "pricing", so a verb whose e was restored asks for both.
-        singles += [
-            stem[:-1] + 'ing'
-            for c, stem in zip(self.concepts, singles)
-            if c.key.endswith(('ing', 'ed')) and c.forms == frozenset((stem,)) and stem.endswith('e')
-        ]
-        # One equivalent per concept in turn, so the first word cannot use up the budget.
-        others = [(*c.related, *c.broad) for c in self.concepts]
-        depth = max(map(len, others), default=0)
-        related = [group[i] for i in range(depth) for group in others if i < len(group)]
-        terms = list(dict.fromkeys([*singles, *related]))
-        for at in range(0, len(terms), 2):
-            if len(out) >= MAX_SEARCHES:
-                break
-            # Dropping either word of a pair is an OR. A third word would be lost: the engine
-            # drops from the ends, so the middle word is never tried alone.
-            pair = terms[at : at + 2]
-            out.append({'q': ' '.join(pair), 'num_typos': 1 if at < len(singles) else 0, 'or': True})
+    def _clauses(self, fields: Sequence[str]) -> List[str]:
+        """Per query word, a filter for documents that hold it or an equivalent in any field."""
+        out: List[str] = []
+        for concept in self.concepts:
+            terms = [
+                term for word in (concept.word.lower(), *concept.related, *concept.broad) for term in _spellings(word)
+            ]
+            # Words are letters and digits only (see ``words``), so none can add filter syntax.
+            wanted = ','.join(dict.fromkeys(terms))
+            out.append('(' + ' || '.join(f'{field}:[{wanted}]' for field in fields) + ')')
         return out
+
+    def search(self, *, query_by: str, filter_by: str) -> Dict[str, Any]:
+        """One search for documents that hold any query word, those that hold every word first.
+
+        A filter only looks words up. Scoring text instead means typo and dropped-word passes
+        over every owner's vocabulary, repeated for each search.
+        """
+        clauses = self._clauses(query_by.split(','))
+        every = f'_eval([({" && ".join(clauses)}):1]):desc,' if len(clauses) > 1 else ''
+        return {
+            'q': '*',
+            'filter_by': f'{filter_by} && ({" || ".join(clauses)})',
+            'sort_by': f'{every}created_at:desc',
+        }
+
+    def typo_search(self, *, query_by: str, filter_by: str) -> Dict[str, Any]:
+        """For a query no document matches as spelled: every word, allowing one typo each."""
+        return {
+            'q': ' '.join(concept.word for concept in self.concepts),
+            'query_by': query_by,
+            'filter_by': filter_by,
+            'num_typos': 1,
+            'sort_by': '_text_match:desc,created_at:desc',
+        }
 
 
 def plan_query(query: str, *, ignore: Iterable[str] = ()) -> QueryPlan:
@@ -341,42 +372,32 @@ def recall_documents(
     query_by: str,
     filter_by: str,
     include_fields: str,
-    want: int,
 ) -> List[Dict[str, Any]]:
-    """Unique raw documents from one ``multi_search`` request, best search first.
+    """Raw candidate documents from one search, or from a second when nothing matches as spelled.
 
-    ``filter_by`` carries the owner scope and is applied to every search in the request.
+    ``filter_by`` carries the owner scope and is applied to both.
     """
-    per_page = max(MIN_POOL, min(want, MAX_POOL))
-    searches = []
-    for search in plan.searches():
-        either = search.pop('or', False)
-        searches.append(
-            {
-                'collection': collection,
-                'query_by': query_by,
-                'filter_by': filter_by,
-                'include_fields': include_fields,
-                'sort_by': '_text_match:desc,created_at:desc',
-                'per_page': per_page,
-                'page': 1,
-                **search,
-                **({'drop_tokens_threshold': per_page} if either else {}),
-            }
-        )
-    response = client.multi_search.perform({'searches': searches}, {})
-    results = response.get('results') if isinstance(response, Mapping) else None
-    usable = [r for r in results or [] if isinstance(r, Mapping) and isinstance(r.get('hits'), list)]
-    if not usable:
-        codes = sorted({str(r.get('code')) for r in results or [] if isinstance(r, Mapping)})
-        raise LexicalRecallError(f'multi_search returned no usable result codes={codes}')
-    found: Dict[str, Dict[str, Any]] = {}
-    for result in usable:
-        for hit in result['hits']:
-            document = hit.get('document') if isinstance(hit, Mapping) else None
-            if isinstance(document, dict) and document.get('id'):
-                found.setdefault(str(document['id']), document)
-    return list(found.values())
+    for search in (plan.search, plan.typo_search):
+        # multi_search because a filter this long does not fit in a GET query string.
+        request = {
+            'collection': collection,
+            'include_fields': include_fields,
+            'per_page': MAX_POOL,
+            'search_cutoff_ms': SEARCH_CUTOFF_MS,
+            **search(query_by=query_by, filter_by=filter_by),
+        }
+        response = client.multi_search.perform({'searches': [request]}, {})
+        results = response.get('results') if isinstance(response, Mapping) else None
+        result = results[0] if results and isinstance(results[0], Mapping) else {}
+        if result.get('search_cutoff'):  # Partial hits; with none at all the engine answers 408, which raises.
+            raise LexicalRecallTimeout('search timed out in the index')
+        if not isinstance(result.get('hits'), list):
+            raise LexicalRecallError(f'search rejected code={result.get("code")}')
+        documents = [hit.get('document') for hit in result['hits'] if isinstance(hit, Mapping)]
+        found = [document for document in documents if isinstance(document, dict) and document.get('id')]
+        if found:
+            return found
+    return []
 
 
 def missing_words(query: str, texts: Iterable[str]) -> List[str]:

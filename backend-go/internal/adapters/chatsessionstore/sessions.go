@@ -7,6 +7,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -16,7 +17,28 @@ func sessionRef(owner, id string) (docstore.Ref, error) {
 	return docstore.Doc("users", owner, sessions, id)
 }
 
-func projectSession(id string, fields map[string]any, now time.Time) chatsessions.Session {
+// protectedPreview holds the list line of an account at the enhanced level, sealed as
+// Python's chat.save_message stores it. The plain field is then empty.
+const protectedPreview = "preview_encrypted"
+
+// sessionPreview is Python's _session_preview: a plain line is newer than the sealed one
+// next to it, and a line that cannot be opened is left out.
+func (s *Store) sessionPreview(owner string, fields map[string]any) *string {
+	plain, sealed := optionalText(fields["preview"]), textOr(fields[protectedPreview], "")
+	if sealed == "" || (plain != nil && *plain != "") {
+		return plain
+	}
+	if !crypt.IsEnvelope(sealed) {
+		return nil
+	}
+	text, err := s.messageText(owner, sealed, "enhanced")
+	if err != nil {
+		return nil
+	}
+	return &text
+}
+
+func (s *Store) projectSession(owner, id string, fields map[string]any, now time.Time) chatsessions.Session {
 	title := textOr(fields["title"], defaultTitle)
 	count := integer(fields["message_count"])
 	if value, exists := fields["message_count"]; exists && value == nil {
@@ -36,8 +58,13 @@ func projectSession(id string, fields map[string]any, now time.Time) chatsession
 	}
 	app := aliases(fields)
 	starred := fields["starred"] == true
+	line := s.sessionPreview(owner, fields)
+	// A sealed line is written with a message, so one in an empty chat outlived a clear by an earlier version.
+	if stored, ok := fields["message_count"].(int64); ok && stored == 0 {
+		line = optionalText(fields["preview"])
+	}
 	return chatsessions.Session{
-		ID: id, Title: title, Preview: optionalText(fields["preview"]), CreatedAt: chatsessions.Timestamp{Time: created},
+		ID: id, Title: title, Preview: line, CreatedAt: chatsessions.Timestamp{Time: created},
 		UpdatedAt: chatsessions.Timestamp{Time: updated}, MessageCount: count, Starred: starred, AppID: app, PluginID: app,
 		Channel: optionalText(fields["channel"]), ChannelLink: optionalText(fields["channel_link_id"]),
 		Surface: optionalText(fields["surface"]),
@@ -64,7 +91,7 @@ func (s *Store) Create(ctx context.Context, call apix.Call, req chatsessions.Cre
 		"app_id": app, "plugin_id": app, "message_count": int64(0), "starred": false,
 	}
 	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error { return tx.Create(ref, fields) })
-	return projectSession(id, fields, now), storageError(err)
+	return s.projectSession(owner, id, fields, now), storageError(err)
 }
 
 // Get projects one session by document ID.
@@ -73,7 +100,7 @@ func (s *Store) Get(ctx context.Context, call apix.Call, id string) (chatsession
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		return sessionResult(tx.Get([]string{sessions, id}, &fields))
 	})
-	return projectSession(id, fields, s.now()), storageError(err)
+	return s.projectSession(call.Tenant(), id, fields, s.now()), storageError(err)
 }
 
 // Patch updates a session header in its deletion fence.
@@ -98,7 +125,7 @@ func (s *Store) Patch(ctx context.Context, call apix.Call, req chatsessions.Sess
 		maps.Copy(fields, updates)
 		return tx.Update(ref, updates)
 	})
-	return projectSession(req.ID, fields, now), storageError(err)
+	return s.projectSession(owner, req.ID, fields, now), storageError(err)
 }
 
 func sessionResult(exists bool, err error) error {
@@ -110,11 +137,11 @@ func sessionResult(exists bool, err error) error {
 
 // List pages the owner's sessions in app and star scope.
 func (s *Store) List(ctx context.Context, call apix.Call, req chatsessions.SessionList) ([]chatsessions.Session, error) {
-	now := s.now()
+	owner, now := call.Tenant(), s.now()
 	scan := docstore.GroupScan{
 		Collection: sessions, Filters: []docstore.Filter{messageFilter(chatsessions.MessageScope{AppID: req.AppID})},
 		Orders: []docstore.ScanOrder{{Field: "updated_at", Descending: true}}, DocumentIDDescending: true,
-		Fields: []string{"title", "preview", "created_at", "updated_at", "app_id", "plugin_id",
+		Fields: []string{"title", "preview", protectedPreview, "created_at", "updated_at", "app_id", "plugin_id",
 			"message_count", "message_ids", "starred", "channel", "channel_link_id", "surface"},
 	}
 	if req.Starred != nil {
@@ -123,14 +150,14 @@ func (s *Store) List(ctx context.Context, call apix.Call, req chatsessions.Sessi
 	var result []chatsessions.Session
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var readErr error
-		result, readErr = listSessions(tx, scan, req, now)
+		result, readErr = s.listSessions(tx, owner, scan, req, now)
 		return readErr
 	})
 	return result, storageError(err)
 }
 
-func listSessions(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatsessions.SessionList,
-	now time.Time) ([]chatsessions.Session, error) {
+func (s *Store) listSessions(tx docstore.TenantReadTx, owner string, scan docstore.GroupScan,
+	req chatsessions.SessionList, now time.Time) ([]chatsessions.Session, error) {
 	scan.Offset = min(req.Offset, 500)
 	offset := req.Offset - scan.Offset
 	budget := maxScanRows - scan.Offset
@@ -145,7 +172,7 @@ func listSessions(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatses
 		skip := min(offset, len(rows))
 		offset -= skip
 		for _, row := range rows[skip:] {
-			result = append(result, projectSession(rowID(row), row.Fields, now))
+			result = append(result, s.projectSession(owner, rowID(row), row.Fields, now))
 		}
 		if len(rows) < scan.Limit || len(result) == req.Limit {
 			return result, nil

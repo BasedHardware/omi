@@ -10,6 +10,7 @@ from urllib.parse import quote
 from pydantic import BaseModel
 from ulid import ULID
 
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.apps import (
     claim_username,
     username_owner_db,
@@ -204,6 +205,14 @@ async def upsert_persona_from_twitter_profile(username: str, handle: str, uid: s
     existing = await run_blocking(db_executor, get_persona_by_username_twitter_handle_db, username, canonical_handle)
     if existing is None and canonical_handle != handle:
         existing = await run_blocking(db_executor, get_persona_by_username_twitter_handle_db, username, handle)
+    if existing is not None:
+        existing_uid = existing.get('uid')
+        if isinstance(existing_uid, str) and existing_uid.strip():
+            try:
+                if await run_blocking(db_executor, account_deletion_blocks_user_work, existing_uid):
+                    existing = None
+            except Exception:
+                return None
     if existing is not None and existing.get('uid') != uid:
         return None
     # This publishes an existing private persona. The write decides whether its description is replaced too.

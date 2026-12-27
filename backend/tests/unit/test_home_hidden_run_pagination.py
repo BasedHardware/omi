@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+import re
 from threading import Event
 from types import SimpleNamespace
 
@@ -21,7 +22,10 @@ from google.api_core.exceptions import DeadlineExceeded
 from database import conversations as db
 from database import home_visibility_index
 from tests.unit.test_fsr_wq4_cursor import CountingQuery, budget, rows
+from utils import conversation_page_cursor
+from utils.conversations import list_telemetry
 from utils.home_feed import list_transcript
+from utils.other import list_budget
 from utils.other.list_budget import ListReadBudget
 
 PAGE = 50  # app/lib/providers/conversation_provider.dart _conversationPageSize
@@ -203,6 +207,194 @@ def call_route(routes, **kwargs):
     if isinstance(result, Response):
         return json.loads(result.body), result
     return result, response
+
+
+@pytest.fixture
+def timed_list(monkeypatch, routes, caplog):
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'off')
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-telemetry-secret-for-tests')
+    caplog.set_level('INFO', logger=routes.logger.name)
+    caplog.set_level('INFO', logger=list_telemetry.logger.name)
+
+    def run(seconds=11, **kwargs):
+        caplog.clear()
+        clock = iter((0, seconds, seconds))
+        monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+        monkeypatch.setattr(db, 'db', CountingQuery([]))
+        body, _ = call_route(routes, **kwargs)
+        assert body == []
+        (meter,) = [line for line in caplog.messages if line.startswith('conversation_list_read ')]
+        assert f' total_ms={int(seconds * 1000)} compact_rows=0' in meter
+        return [line for line in caplog.messages if line.startswith('event=slow_home_first_page ')]
+
+    return run
+
+
+def test_slow_home_empty_cursor_matches_first_page(timed_list):
+    assert len(timed_list(cursor='')) == 1
+
+
+def test_slow_home_meter_failure_preserves_page(monkeypatch, routes, caplog, timed_list):
+    def failure(*args):
+        raise RuntimeError('synthetic-internal-detail')
+
+    monkeypatch.setattr(list_telemetry, 'hmac', SimpleNamespace(digest=failure))
+    clock = iter((0, 11, 11))
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    data, visible = owner()
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    body, response = call_route(routes)
+    assert [row['id'] for row in body] == visible[:PAGE]
+    assert response.headers['X-Omi-Conversation-Page-Size'] == '200'
+    assert response.headers['X-Omi-Has-More'] == 'true'
+    assert 'synthetic-internal-detail' not in caplog.text
+    assert 'event=slow_home_first_page' not in caplog.text
+
+
+def test_slow_home_phase_totals_on_multiple_batches(monkeypatch, caplog, timed_list):
+    ticks = iter(range(0, 100_000_000_000, 1_000_000))
+    monkeypatch.setattr(db, 'perf_counter_ns', lambda: next(ticks))
+    data, visible = owner(before=1, hidden=310)
+    meter = budget()
+    result, _, _ = page(monkeypatch, data, budget=meter)
+    assert result == visible[:PAGE]
+    assert meter.list_scan_ns >= 3_000_000
+    assert 0 < meter.list_markers_ns <= meter.list_scan_ns
+    list_telemetry.record_slow_home_owner(
+        'synthetic', home=True, paging='first', total_ms=11000, budget=meter, hidden=310
+    )
+    assert (
+        f'hidden=310 scan_ms={meter.list_scan_ns // 1_000_000} marker_ms={meter.list_markers_ns // 1_000_000}'
+        in caplog.text
+    )
+
+
+def test_slow_home_counts_lean_stream_wait_before_hydration(monkeypatch):
+    tick = 0
+    original = db.budgeted_stream_iter
+    meter = budget()
+
+    def stream(*args, **kwargs):
+        nonlocal tick
+        for doc in original(*args, **kwargs):
+            tick += 1_000_000
+            yield doc
+
+    monkeypatch.setattr(db, 'perf_counter_ns', lambda: tick)
+    monkeypatch.setattr(db, 'budgeted_stream_iter', stream)
+    data, visible = owner()
+    result, _, counts = page(monkeypatch, data, budget=meter)
+    assert result == visible[:PAGE]
+    assert counts['lean'] == 150
+    assert meter.list_scan_ns == 200_000_000
+    assert meter.list_markers_ns == 0
+
+
+def test_slow_home_counts_wait_before_scan_budget_exhaustion(monkeypatch):
+    meter = budget()
+    tick = 0
+
+    def expired():
+        nonlocal tick
+        tick += 11_000_000_000
+        raise db.ListReadBudgetExhausted('documents')
+
+    monkeypatch.setattr(db, 'perf_counter_ns', lambda: tick)
+    with pytest.raises(db.ListReadBudgetExhausted):
+        list(db._checked_list_rows(iter(expired, None), 'u', bool, False, meter, 50))
+    assert meter.list_scan_ns == 11_000_000_000
+    assert meter.list_markers_ns == 0
+
+
+@pytest.mark.parametrize('lean', [False, True])
+def test_slow_home_snapshot_includes_stalled_scan(monkeypatch, routes, caplog, lean):
+    entered, release = Event(), Event()
+    worker = []
+    meter = budget()
+    tick = 0
+    stream = db.budgeted_stream_iter
+    wait = routes.wait
+
+    def stalled(query, *args, **kwargs):
+        nonlocal tick
+        if bool(query.fields) == lean:
+            entered.set()
+            assert release.wait(5)
+            raise db.ListReadBudgetExhausted('deadline')
+        yield from stream(query, *args, **kwargs)
+        tick = 2_000_000_000
+
+    def timeout(futures, **kwargs):
+        nonlocal tick
+        if worker:
+            return wait(futures, **kwargs)
+        worker.extend(futures)
+        assert entered.wait(3)
+        tick = 24_000_000_000
+        return set(), set(futures)
+
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'true')
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: tick / 1e9))
+    monkeypatch.setattr(routes, 'wait', timeout)
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: meter)
+    monkeypatch.setattr(db, 'db', CountingQuery(owner(before=0, hidden=100)[0]))
+    monkeypatch.setattr(db, 'perf_counter_ns', lambda: tick)
+    monkeypatch.setattr(list_budget, 'time', SimpleNamespace(perf_counter_ns=lambda: tick))
+    monkeypatch.setattr(db, 'budgeted_stream_iter', stalled)
+    caplog.set_level('INFO', logger=list_telemetry.logger.name)
+    try:
+        body, response = call_route(routes)
+        assert body == [] and response.headers['X-Omi-List-Truncated'] == 'true'
+        assert not worker[0].done()
+        assert 'scan_ms=24000 marker_ms=0 total_ms=24000' in caplog.text
+        assert meter.list_scan_ns == tick
+        tick = 25_000_000_000
+        assert meter.list_scan_ns == tick
+    finally:
+        release.set()
+        if worker:
+            worker[0].result(timeout=3)
+    tick = 26_000_000_000
+    assert meter.list_scan_ns == 25_000_000_000
+
+
+def test_slow_home_daily_alias(monkeypatch, caplog, timed_list):
+    from utils.observability import home_reads
+
+    monkeypatch.setattr(home_reads, 'perf_counter_ns', lambda: 1)
+    monkeypatch.setattr(db, 'perf_counter_ns', lambda: 1)
+    now = datetime(2026, 12, 23, 23, 59, 59, tzinfo=timezone.utc)
+    monkeypatch.setattr(list_telemetry, 'datetime', SimpleNamespace(now=lambda tz: now.astimezone(tz)))
+    uid = 'synthetic-owner@example.invalid'
+    (first,) = timed_list(uid=uid)
+    assert re.fullmatch(
+        r'event=slow_home_first_page utc_day=2026-12-23 owner_alias=[0-9a-f]{32} hidden=0 scan_ms=\d+ marker_ms=0 total_ms=11000 status=200 read_queue_ms=0 finish_queue_ms=0 read_count=0 longest_ms=0 marker_retries=0 omitted=0 reads=-',
+        first,
+    )
+    assert uid not in caplog.text and 'synthetic-telemetry-secret' not in caplog.text
+    assert timed_list(uid=uid) == [first]
+    (other,) = timed_list(uid='another-owner')
+    assert other != first
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'separate-synthetic-secret-for-tests')
+    (rotated,) = timed_list(uid=uid)
+    assert rotated != first
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-telemetry-secret-for-tests')
+    now += timedelta(seconds=1)
+    (second,) = timed_list(uid=uid)
+    assert 'utc_day=2026-12-24' in second
+    assert first.split('owner_alias=')[1] != second.split('owner_alias=')[1]
+
+
+def test_slow_home_excludes_other_pages_and_missing_secret(monkeypatch, timed_list):
+    assert timed_list(seconds=10) == []
+    assert timed_list(seconds=1) == []
+    assert timed_list(offset=1) == []
+    assert timed_list(cursor='synthetic-cursor') == []
+    assert timed_list(starred=True) == []
+    monkeypatch.delenv('ENCRYPTION_SECRET')
+    assert timed_list() == []
+    monkeypatch.setenv('ENCRYPTION_SECRET', ' ')
+    assert timed_list() == []
 
 
 def test_route_sets_storage_advance_and_has_more_headers(monkeypatch, routes):
@@ -545,18 +737,35 @@ def test_page_crossing_the_cutoff_fills_from_the_tail_and_keeps_the_boundary_row
     assert seen == legacy
 
 
-def test_cursor_from_another_cutoff_or_tampered_restarts_at_page_one(monkeypatch, routes, hybrid):
-    data, cutoff, legacy = recent_owner(recent_visible=80, recent_hidden=0, tail_visible=80, tail_hidden=0)
+@pytest.mark.parametrize('refused', ['expired', 'tampered', 'another cutoff', 'not a cursor'])
+@pytest.mark.parametrize('recent, tail', [(160, 40), (60, 140), (20, 180)])
+def test_refused_home_cursor_restarts_on_the_index_and_reaches_the_end(
+    monkeypatch, routes, hybrid, refused, recent, tail
+):
+    """Released apps append page one and follow its cursor only while the answer stays `indexed`."""
+    data, cutoff, legacy = recent_owner(recent_visible=recent, recent_hidden=0, tail_visible=tail, tail_hidden=0)
     hybrid['cutoff'] = cutoff
     monkeypatch.setattr(db, 'db', CountingQuery(data))
     _, response = call_route(routes, request=home_request('auto'))
-    issued = response.headers['X-Omi-Next-Cursor']
+    _, response = call_route(
+        routes, request=home_request('indexed'), cursor=response.headers['X-Omi-Next-Cursor'], offset=PAGE
+    )
+    cursor = response.headers['X-Omi-Next-Cursor']
+    if refused == 'expired':
+        issued = conversation_page_cursor.time.time()
+        monkeypatch.setattr(conversation_page_cursor.time, 'time', lambda: issued + 3601)
+    elif refused == 'another cutoff':
+        hybrid['cutoff'] = data[10]['created_at']
+    else:
+        cursor = cursor[:-2] + 'xx' if refused == 'tampered' else 'not-a-cursor'
 
-    hybrid['cutoff'] = data[10]['created_at']
-    for token in (issued, issued[:-2] + 'xx', 'not-a-cursor'):
-        body, response = call_route(routes, request=home_request('indexed'), cursor=token, offset=PAGE)
-        assert [row['id'] for row in body] == legacy[:PAGE]
-        assert response.headers['X-Omi-Home-Page-Mode'] == 'legacy'
+    seen = []
+    while cursor:
+        body, response = call_route(routes, request=home_request('indexed'), cursor=cursor, offset=2 * PAGE)
+        assert response.headers['X-Omi-Home-Page-Mode'] == 'indexed'
+        seen += [row['id'] for row in body]
+        cursor = response.headers['X-Omi-Has-More'] == 'true' and response.headers['X-Omi-Next-Cursor']
+    assert seen == legacy
 
 
 @pytest.mark.parametrize(
@@ -625,6 +834,23 @@ def test_home_gate_rollback_restarts_indexed_continuations(monkeypatch, routes):
     body, response = call_route(routes, request=home_request('indexed'), offset=1000, cursor='old-cursor')
     assert [row['id'] for row in body] == visible[:PAGE]
     assert response.headers['X-Omi-Home-Page-Mode'] == 'legacy'
+
+
+def test_only_a_refused_home_cursor_is_counted(monkeypatch, routes, hybrid):
+    refused = home_visibility_index.CURSOR_REFUSED
+    data, cutoff, _ = recent_owner(recent_visible=60, recent_hidden=0, tail_visible=60, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    before = refused._value.get()
+    _, responses = walk(routes)
+    assert len(responses) == 3 and refused._value.get() == before  # a recent and a tail cursor, both good
+
+    cursor = responses[0].headers['X-Omi-Next-Cursor']
+    call_route(routes, request=home_request('indexed'), cursor=cursor[:-4] + 'AAAA')
+    assert refused._value.get() == before + 1
+    monkeypatch.setattr('utils.conversation_page_cursor._ttl', lambda: -1)  # expired
+    call_route(routes, request=home_request('indexed'), cursor=cursor)
+    assert refused._value.get() == before + 2
 
 
 def test_legacy_audit_counts_rows_above_the_cutoff_without_a_true_bit(monkeypatch, routes):
@@ -804,6 +1030,29 @@ def test_finish_deadline_keeps_unprojected_rows_retryable(monkeypatch, routes):
     finally:
         release.set()
     assert exited.wait(2)
+
+
+@pytest.mark.parametrize('platform', ['macos', 'windows', 'web', None, 'ios', 'android'])
+def test_interrupted_read_with_no_rows_is_only_empty_to_the_phone(monkeypatch, routes, platform):
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    data, _ = owner(before=3, hidden=0, after=0)
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+
+    def exhausted(*_args, **_kwargs):
+        raise ListReadBudgetExhausted('deadline')
+
+    monkeypatch.setattr(routes.conversations_db, 'get_conversations_without_photos', exhausted)
+    headers = [(b'x-app-platform', platform.encode())] if platform else []
+    request = Request({'type': 'http', 'method': 'GET', 'path': '/v1/conversations', 'headers': headers})
+    if platform in {'ios', 'android'}:
+        body, response = call_route(routes, request=request)
+        assert body == [] and response.headers['X-Omi-List-Truncated'] == 'true'
+    else:
+        with pytest.raises(HTTPException) as failed:
+            call_route(routes, request=request)
+        assert failed.value.status_code == 503
+        assert failed.value.headers == {'Retry-After': '10'}
 
 
 @pytest.mark.parametrize('use_cursor', [False, True])
@@ -1049,6 +1298,37 @@ def test_stream_interrupted_with_unverified_candidates(monkeypatch, routes, hybr
     assert error.value.status_code == 503
 
 
+@pytest.mark.parametrize('at_once', [True, False])
+def test_tail_cut_by_the_budget_is_not_the_end_of_the_list(monkeypatch, routes, hybrid, at_once):
+    data, cutoff, legacy = recent_owner(recent_visible=6, recent_hidden=0, tail_visible=60, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    original, streams = CountingQuery.stream, []
+
+    def expired():
+        raise DeadlineExceeded('504')
+        yield
+
+    def stalled_tail(self, **kwargs):
+        streams.append(self)
+        if len(streams) != 2:
+            return original(self, **kwargs)
+        if at_once:
+            raise DeadlineExceeded('504')
+        return expired()  # Firestore reports it with the first row
+
+    monkeypatch.setattr(CountingQuery, 'stream', stalled_tail)
+    body, response = call_route(routes, request=home_request('auto'), limit=PAGE)
+    assert [row['id'] for row in body] == legacy[:6]
+    assert response.headers['X-Omi-Has-More'] == 'true'
+
+    rest, response = call_route(
+        routes, request=home_request('indexed'), cursor=response.headers['X-Omi-Next-Cursor'], limit=PAGE
+    )
+    assert response.headers['X-Omi-Home-Page-Mode'] == 'indexed'
+    assert [row['id'] for row in rest] == legacy[6 : 6 + PAGE]
+
+
 def test_empty_collection_check_is_not_reused_on_next_request(monkeypatch):
     data, visible = owner(before=60, hidden=0, after=0)
     query = CountingQuery(data)
@@ -1085,12 +1365,49 @@ def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes, limit
         return ref
 
     monkeypatch.setattr(query, 'collection', collections)
+    monkeypatch.setattr(query, 'get_all', lambda refs, **kwargs: failed(**kwargs))
     monkeypatch.setattr(db, 'db', query)
     with pytest.raises(HTTPException) as error:
         call_route(routes, limit=limit)
+    assert error.value.status_code == (429 if limit > 50 else 503)
+    assert error.value.__cause__.budget_or_timeout
+    assert probes == [4.0, 4.0]
+
+
+def test_slow_unavailable_page_reports_one_event_with_its_retry(monkeypatch, routes, caplog):
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '20')
+    data, _ = owner(before=PAGE, hidden=0, after=0)
+    query = CountingQuery(data)
+    collection = query.collection
+    probes = []
+
+    def failed(**kwargs):
+        probes.append(kwargs['timeout'])
+        raise TimeoutError()
+
+    def collections(name):
+        ref = collection(name)
+        if name == 'deleted_conversations':
+            ref.select = lambda fields: SimpleNamespace(limit=lambda count: SimpleNamespace(stream=failed))
+        return ref
+
+    monkeypatch.setattr(query, 'collection', collections)
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'off')
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-only')
+    clock = iter((0, 11))
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    caplog.set_level('INFO', logger=list_telemetry.logger.name)
+    with pytest.raises(HTTPException) as error:
+        call_route(routes, limit=PAGE)
     assert error.value.status_code == 503
     assert error.value.__cause__.budget_or_timeout
     assert probes == [4.0, 4.0]
+    assert caplog.text.count('event=slow_home_first_page') == 1
+    assert 'status=503' in caplog.text and 'marker_retries=1' in caplog.text
 
 
 @pytest.mark.parametrize('limit', [50, 51])
@@ -1113,7 +1430,8 @@ def test_marker_refill_timeout_at_large_page_boundary(monkeypatch, routes, limit
     if limit == 51:
         with pytest.raises(HTTPException) as error:
             call_route(routes, limit=limit)
-        assert error.value.status_code == 503
+        assert error.value.status_code == 429
+        assert error.value.headers == {'Retry-After': '2'}
     else:
         body, response = call_route(routes, limit=limit)
         assert [row['id'] for row in body] == visible[1:limit]
@@ -1601,6 +1919,129 @@ def test_large_page_verification_fits_slow_stream(
     assert 'X-Omi-List-Truncated' not in response.headers
 
 
+@pytest.mark.parametrize('timeout', [False, True])
+def test_large_page_rechecks_deadline_after_slow_probe(monkeypatch, timeout):
+    elapsed = 0.0
+    meter = ListReadBudget(deadline_monotonic=3.0, clock=lambda: elapsed)
+    meter.large_conversation_page = True
+    keys = [str(i) for i in range(100)]
+    query = CountingQuery([])
+    query.markers = {keys[0], keys[-1]}
+    markers = query.collection('deleted_conversations')
+    collection, get_all = query.collection, query.get_all
+
+    def probe(**kwargs):
+        nonlocal elapsed
+        elapsed += kwargs['timeout']
+        if timeout:
+            raise DeadlineExceeded('probe')
+        return [object()]
+
+    def batch(refs, **kwargs):
+        assert 0 < kwargs['timeout'] <= meter.remaining_seconds / 2
+        return get_all(refs, **kwargs)
+
+    markers.select = lambda fields: SimpleNamespace(limit=lambda count: SimpleNamespace(stream=probe))
+    monkeypatch.setattr(
+        query, 'collection', lambda name: markers if name == 'deleted_conversations' else collection(name)
+    )
+    monkeypatch.setattr(query, 'get_all', batch)
+    assert db.conversation_markers.deleted_ids('u', keys, client=query, budget=meter) == query.markers
+    assert query.marker_batches == [keys]
+    assert meter.docs_scanned == 101 and not meter.visibility_pending
+
+
+@pytest.mark.parametrize('compact', [False, True])
+@pytest.mark.parametrize('use_cursor', [False, True])
+@pytest.mark.parametrize('failure', ['first', 'later', 'refill', 'documents', 'incomplete'])
+def test_large_history_page_retries_without_advancing(monkeypatch, routes, compact, use_cursor, failure):
+    data, visible = owner(before=205, hidden=0, after=0)
+    if compact:
+        stamp_compact_rows(monkeypatch, data)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
+    query = CountingQuery(data)
+    monkeypatch.setattr(db, 'db', query)
+    params = dict(
+        request=home_request('legacy', compact=compact),
+        limit=100,
+        statuses='completed',
+        start_date=data[-1]['created_at'],
+    )
+    if use_cursor:
+        _, first = call_route(routes, **params)
+        params.update(cursor=first.headers['X-Omi-Next-Cursor'], offset=1900)
+    else:
+        params.update(offset=100)
+
+    # One deletion before the second group, one in the failed group. Both
+    # must be excluded and refilled before the indexer can accept the page.
+    query.markers = {visible[101], visible[134]}
+    collection, get_all = query.collection, query.get_all
+    batches = []
+
+    def collections(name):
+        ref = collection(name)
+        if name == 'deleted_conversations':
+            where = ref.where
+
+            def interrupted(*, filter):
+                key = filter.value[0].id
+                if failure == 'first' and key == visible[100]:
+                    raise DeadlineExceeded('first group')
+                if failure in {'later', 'incomplete'} and key == visible[130]:
+                    raise TimeoutError()
+                return where(filter=filter)
+
+            ref.where = interrupted
+        return ref
+
+    def batch_read(refs, **kwargs):
+        assert kwargs['field_paths'] == ['id']
+        batches.append([ref.id for ref in refs])
+        if failure in {'first', 'refill'}:
+            raise DeadlineExceeded('batch')
+        snapshots = list(get_all(refs, **kwargs))
+        if failure == 'incomplete':
+            return [doc for doc in snapshots if doc.id != visible[134]]
+        return snapshots
+
+    with monkeypatch.context() as fault:
+        fault.setattr(query, 'collection', collections)
+        fault.setattr(query, 'get_all', batch_read)
+        if failure == 'documents':
+            # The query and the first marker group fit, the second does not.
+            fault.setenv('OMI_LIST_READ_MAX_DOCUMENTS', str(140 if use_cursor else 240))
+        if failure == 'later':
+            page, response = call_route(routes, **params)
+            assert batches == [visible[130:200], visible[200:202]]
+        else:
+            with pytest.raises(HTTPException) as error:
+                call_route(routes, **params)
+            if failure == 'incomplete':
+                assert error.value.status_code == 503
+                assert batches == [visible[130:200]]
+                return
+            assert error.value.status_code == 429
+            assert error.value.headers == {'Retry-After': '2'}
+            if failure == 'refill':
+                assert batches == [visible[200:202]] * 2
+            elif failure == 'first':
+                assert batches == [visible[100:200]]
+            else:
+                assert not batches
+
+    if failure != 'later':
+        page, response = call_route(routes, **params)
+    assert [row['id'] for row in page] == [key for key in visible[100:202] if key not in query.markers]
+    assert ('home_list_transcript_evidence' in page[0]) == compact
+    assert response.headers['X-Omi-Conversation-Page-Size'] == '102'
+    assert 'X-Omi-List-Truncated' not in response.headers
+    params.update(cursor=response.headers['X-Omi-Next-Cursor'] if use_cursor else None, offset=202)
+    tail, response = call_route(routes, **params)
+    assert [row['id'] for row in tail] == visible[202:]
+    assert response.headers['X-Omi-Has-More'] == 'false'
+
+
 @pytest.mark.parametrize('size', [100, 200])
 def test_large_page_never_publishes_a_timed_out_prefix(monkeypatch, routes, size):
     from fastapi import HTTPException
@@ -1623,7 +2064,8 @@ def test_large_page_never_publishes_a_timed_out_prefix(monkeypatch, routes, size
     monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **k: meter)
     with pytest.raises(HTTPException) as error:
         call_route(routes, limit=size)
-    assert error.value.status_code == 503
+    assert error.value.status_code == 429
+    assert error.value.headers == {'Retry-After': '2'}
 
 
 @pytest.mark.parametrize('limit', [50, 100, 200])
@@ -1655,3 +2097,22 @@ def test_standard_page_retains_storage_advance_at_hidden_cap_near_deadline(monke
     assert [row['id'] for row in page] == visible[:49]
     assert response.headers['X-Omi-Has-More'] == 'true'
     assert int(response.headers['X-Omi-Conversation-Page-Size']) == 49 + db._HIDDEN_ROW_PAGE_SKIP_CAP
+
+
+def test_slow_lock_failure_keeps_existing_status_and_detail(monkeypatch, routes, caplog):
+    def unavailable(*args):
+        raise routes._PaidLockRecoveryUnavailable()
+
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'off')
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-only')
+    monkeypatch.setenv('CONVERSATIONS_LIST_LOCK_HEAL', 'off')
+    monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', unavailable)
+    monkeypatch.setattr(db, 'db', CountingQuery([]))
+    clock = iter((0, 11, 12))
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    caplog.set_level('INFO', logger=list_telemetry.logger.name)
+    with pytest.raises(routes._PaidLockRecoveryUnavailable) as error:
+        call_route(routes)
+    assert error.value.status_code == 503
+    assert error.value.detail == 'Saved conversation access could not be restored. Please retry.'
+    assert caplog.text.count('total_ms=12000 status=503') == 1

@@ -103,7 +103,7 @@ STAT_H = 3
 STRIP_H = 1
 WALL_H = 27
 # One value size and label size on every stat; sized so the widest value
-# ("10,287", "$72.4K") fits a three-value column at 1440 px.
+# ("10,000", "$10.0K") fits a three-value column at 1440 px.
 STAT_VALUE_SIZE, STAT_LABEL_SIZE = 26, 13
 
 
@@ -320,8 +320,8 @@ def rate_lines(title, description, frame, series="activation", time_from="95d", 
 
 USERS = ("Users are deduplicated persons with qualified use (v2 definitions): a capture, conversation, "
          "chat or ≥2 successful MCP calls on a UTC day, not just an app open. ")
-QUALIFIED_MAU = ("MAU here is qualified MAU (~10K). The \"Omi Cost vs Revenue\" artifact divides by any-event "
-                 "PostHog MAU (~22K, $3.41 in October), so its per-user cost is about half of this one. ")
+QUALIFIED_MAU = ("MAU here is qualified MAU. The \"Omi Cost vs Revenue\" artifact divides by any-event "
+                 "PostHog MAU, so its per-user cost is about half of this one. ")
 ALL_IN = (f"Cost comes from one ledger, omi_finops.spend_daily (read through the margin_daily view), "
           f"basis {LEDGER_BASIS}: settled days only, the newest non-provisional run per day and source. "
           "Real Prod COGS = 100% net prod GCP (usage plus the rest of the prod project, excluding prepaid Vertex "

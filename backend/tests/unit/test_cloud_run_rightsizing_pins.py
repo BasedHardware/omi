@@ -105,7 +105,7 @@ def test_ops_train_values_match_the_live_right_sizing():
     integration = model['backend-integration'].ops_scale
     assert (integration['service_min'], integration['service_max']) == (3, None)
 
-    # Trial floor through 2027-01-04; the deploy flag keeps its revision floor of 3.
+    # The Home trial restored the production service minimum independently of the revision minimum.
     backend = model['backend'].ops_scale
     assert (backend['service_min'], backend['service_max']) == (30, None)
 
