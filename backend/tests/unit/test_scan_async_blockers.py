@@ -1,4 +1,5 @@
 import importlib.util
+import shutil
 import textwrap
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -792,10 +793,29 @@ def test_unproven_or_blocking_with_target_stays_blocking(scanner, tmp_path, data
     assert len(results['async_helpers_with_blocking']) == 1
 
 
-def test_real_mcp_auth_budget_is_not_blocking(scanner):
-    results = scanner.scan_dirs([str(BACKEND_DIR / 'utils' / 'mcp_server')])
+BLOCKING_AUTH_BUDGET = '''
+@contextmanager
+def mcp_auth_budget():
+    open("planted")
+    yield
+'''
+
+
+@pytest.mark.parametrize('planted', ['', BLOCKING_AUTH_BUDGET], ids=['as it is', 'made blocking'])
+def test_real_mcp_auth_budget_is_not_blocking(scanner, tmp_path, planted):
+    (tmp_path / 'database').mkdir()
+    helper = shutil.copy(BACKEND_DIR / 'database' / 'mcp_auth_read.py', tmp_path / 'database')
+    with open(helper, 'a', encoding='utf-8') as module:
+        module.write(planted)
+    # Only a file that names it can call it. Scanning the whole folder takes about a second.
+    for path in (BACKEND_DIR / 'utils' / 'mcp_server').rglob('*.py'):
+        if 'mcp_auth_budget' in path.read_text(encoding='utf-8'):
+            shutil.copy(path, tmp_path)
+
+    results = scanner.scan_dirs([str(path) for path in sorted(tmp_path.glob('*.py'))])
+
     calls = [call['call'] for finding in results['async_helpers_with_blocking'] for call in finding['db_calls']]
-    assert 'mcp_auth_budget' not in calls
+    assert ('mcp_auth_budget' in calls) == bool(planted)
 
 
 def test_other_client_calls_stay_blocking(scanner, tmp_path):
