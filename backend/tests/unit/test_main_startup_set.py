@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -141,3 +142,7 @@ def test_run_fsr_loop_leases_the_loop(monkeypatch):
 
 def test_the_served_app_answers_a_held_account_gate():
     assert DestructiveOperationInProgress in main.app.exception_handlers
+
+
+def test_reimporting_main_reuses_the_initialized_firebase_app():
+    assert importlib.reload(main).app.exception_handlers[DestructiveOperationInProgress]

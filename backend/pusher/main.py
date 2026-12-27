@@ -35,14 +35,14 @@ from utils.env_loader import firebase_admin_options
 from utils.observability.pusher_http import PusherHTTPMetricsMiddleware
 from utils.stt.streaming import validate_streaming_stt_env
 
-if os.environ.get('SERVICE_ACCOUNT_JSON'):
-    service_account_info = json.loads(os.environ["SERVICE_ACCOUNT_JSON"])
-    firebase_credentials = credentials.Certificate(service_account_info)
-    firebase_admin_sdk: Any = firebase_admin
-    firebase_admin_sdk.initialize_app(firebase_credentials, options=firebase_admin_options())
-else:
-    firebase_admin_sdk = firebase_admin
-    firebase_admin_sdk.initialize_app(options=firebase_admin_options())
+firebase_admin_sdk: Any = firebase_admin
+if not firebase_admin_sdk._apps:  # noqa: SLF001 - the SDK's own registry of initialized apps
+    if os.environ.get('SERVICE_ACCOUNT_JSON'):
+        service_account_info = json.loads(os.environ["SERVICE_ACCOUNT_JSON"])
+        firebase_credentials = credentials.Certificate(service_account_info)
+        firebase_admin_sdk.initialize_app(firebase_credentials, options=firebase_admin_options())
+    else:
+        firebase_admin_sdk.initialize_app(options=firebase_admin_options())
 
 
 def _validate_static_capabilities(env: Mapping[str, str] | None = None) -> None:
