@@ -161,6 +161,15 @@ env:
     default: ''
     runtimes: *v3_closure_loaders
     equal: true
+  - id: v3-deleted-edge-except
+    why: >-
+      the owners for whom the edge rule of deleted conversations stays off (Secret Manager, never in Git); every
+      builder must read the same list, or one of them plans what another one left out
+    keys: [CONVERSATIONS_V3_DELETED_EDGE_EXCEPT]
+    # The code default: without a list the rule is off for everybody.
+    default: ''
+    runtimes: *v3_closure_loaders
+    equal: true
   - id: v3-gateway-endpoint
     why: >-
       v3 outline/notes run on the API (on-open) and the sync task handler; the Cloud Run deploy default

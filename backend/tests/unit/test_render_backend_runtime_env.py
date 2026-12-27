@@ -1031,6 +1031,8 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
     # version 3 is version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3
     # plus Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
     locked_owners = ('CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', 'CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', '4')
+    # #30399: the owners the edge rule of deleted conversations leaves alone, version 1 on every closure loader.
+    edge_except = ('CONVERSATIONS_V3_DELETED_EDGE_EXCEPT', 'CONVERSATIONS_V3_DELETED_EDGE_EXCEPT', '1')
     recovery_dsn = ('GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', 'GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', '2')
     # SCA-4373: Step 0 mounts both versioned secrets on the four managed API/sync roles.
     batch_step0 = {
@@ -1054,6 +1056,7 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             ('SHOPIFY_GRANT_RESEND_API_KEY', 'RESEND_API_KEY', 'latest'),
             settle_older,
             locked_owners,
+            edge_except,
             recovery_dsn,
             superwall_key,
         }
@@ -1061,6 +1064,7 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         ('services', 'backend-sync'): {
             settle_older,
             locked_owners,
+            edge_except,
             recovery_dsn,
             ('RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
             ('RECORD_WAL_ROLLOVER_S1_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
@@ -1068,16 +1072,17 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             ('POSTHOG_PERSON_ERASE_API_KEY', 'POSTHOG_PERSON_ERASE_API_KEY', '1'),
         }
         | batch_step0,
-        ('services', 'backend-sync-backfill'): {settle_older, locked_owners, recovery_dsn} | batch_step0,
+        ('services', 'backend-sync-backfill'): {settle_older, locked_owners, edge_except, recovery_dsn} | batch_step0,
         ('services', 'backend-integration'): {
             settle_older,
             locked_owners,
+            edge_except,
             recovery_dsn,
             superwall_key,
             parked_language_owners,
         }
         | batch_step0,
-        ('services', 'backend-projection-pump'): {settle_older, locked_owners, superwall_key},
+        ('services', 'backend-projection-pump'): {settle_older, locked_owners, edge_except, superwall_key},
     }
     prod = _MANIFEST['environments']['prod']
     for kind, baseline in (('services', service_baseline), ('jobs', job_baseline)):

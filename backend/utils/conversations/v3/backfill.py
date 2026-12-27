@@ -182,7 +182,7 @@ def estimate_partition(uid, partition, run_id, *, rederive=False, now=None):
         uid, since=partition['since'], until=partition['until'], run_id=run_id, rederive=rederive
     )
     eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
-    groups = outline.stretches(eligible, now, max_window=timedelta(seconds=max_window_seconds()))
+    groups = outline.stretches(eligible, now, max_window=timedelta(seconds=max_window_seconds()), owner=uid)
     est = {
         'sources': len(eligible),
         'stretches': len(groups),
@@ -695,10 +695,15 @@ def estimate_live_partition(uid, partition, run_id, *, now=None, historical_sitd
     eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
     if historical_sitdown:
         groups = service.historical_stretches(
-            eligible, now, since=partition['since'], until=partition['until'], internal_end=internal_end
+            eligible,
+            now,
+            since=partition['since'],
+            until=partition['until'],
+            internal_end=internal_end,
+            owner=uid,
         )
     else:
-        groups = outline.stretches(eligible, now, max_window=timedelta(seconds=max_window_seconds()))
+        groups = outline.stretches(eligible, now, max_window=timedelta(seconds=max_window_seconds()), owner=uid)
     protected = {cid for cid, row in existing.items() if row.get('_v3_protected')}
     outlines = [outline.fallback(group) for group in groups]
     if historical_sitdown:

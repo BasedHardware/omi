@@ -14,6 +14,7 @@ from difflib import SequenceMatcher
 
 from config.llm_spend import v3_outline_compact_reuse_enabled
 from config.conversations_v3 import (
+    deleted_edge_enabled,
     owner_perspective_guard_enabled,
     sitdown_at_default_enabled,
     surgical_cohesion_enabled,
@@ -468,17 +469,17 @@ def _timed_lines(members):
     return lines
 
 
-def _deleted(start, end, span):
+def _deleted(start, end, span, edge):
     """Whether a line belongs to a conversation the person deleted (one of its recording's ``deleted_spans``).
 
-    A line overlaps the span, or one of the two has no length and lies on its edge: recognizers give single words
-    no length. Such a word left over as the first one plans the deleted conversation's own id again, which every
-    commit refuses, and that can stop the account. As the last one it comes back as a card.
+    A line overlaps the span or, with ``edge``, one of the two has no length and lies on its edge: recognizers give
+    single words no length. Such a word left over as the first one plans the deleted conversation's own id again,
+    which every commit refuses, and that can stop the account. As the last one it comes back as a card.
     """
     first, last = utc(span['start']), utc(span['end'])
     if start < last and end > first:
         return True
-    return (start == end or first == last) and first - DELETED_EDGE <= start <= last + DELETED_EDGE
+    return edge and (start == end or first == last) and first - DELETED_EDGE <= start <= last + DELETED_EDGE
 
 
 def stretches(
@@ -493,6 +494,7 @@ def stretches(
     continuity=False,
     settle_older=False,
     settle_now=None,
+    owner=None,
 ):
     """``manual_cuts`` are owner-level end instants (experiment ``end_open_conversation``); empty is the baseline.
 
@@ -514,6 +516,7 @@ def stretches(
     lines = []
     seen = []
     starts = []
+    deleted_edge = deleted_edge_enabled(owner)
     covering, spent = [], []  # sync_repeats: lines that may hold a sync line's words; sync lines hidden here
     dedupe_sync_repeats = sync_repeats.enabled()
     receipt_pairs = receipt_copy.paired_sources(members) if dedupe_sync_repeats else {}
@@ -571,7 +574,7 @@ def stretches(
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
             if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment, row):
                 covering.append((start, end, text))
-            if any(_deleted(start, end, span) for span in row.get('deleted_spans') or []):
+            if any(_deleted(start, end, span, deleted_edge) for span in row.get('deleted_spans') or []):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
