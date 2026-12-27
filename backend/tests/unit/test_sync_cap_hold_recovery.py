@@ -957,9 +957,11 @@ async def test_two_sweeps_one_page_one_paid_dispatch_and_intact_source(state, mo
     get = ref.get
 
     def fresh(*args, **kwargs):
-        snap = get(*args, **kwargs)
-        snap.update_time = 1
-        return snap
+        if kwargs == {'timeout': 5, 'retry': None}:
+            # The transaction fixture only models <=3s reads. Supply the
+            # separate versioned manifest read used after settlement.
+            return SimpleNamespace(update_time=1, to_dict=lambda: dict(client.rows[key]))
+        return get(*args, **kwargs)
 
     ref.get = fresh
     ref.update = lambda fields, **kw: client.rows[key].update(fields)
