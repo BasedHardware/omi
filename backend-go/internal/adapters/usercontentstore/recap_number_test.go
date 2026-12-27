@@ -1,0 +1,17 @@
+package usercontentstore
+
+import "testing"
+
+func TestRecapWholeDoublesReadAsIntegers(t *testing.T) {
+	stats, ok := recapStats(record{"watching_minutes": 30.0}, false)
+	if !ok || stats["watching_minutes"] != int64(30) {
+		t.Fatalf("stats = %v, %v", stats, ok)
+	}
+	if _, valid := recapStats(record{"watching_minutes": 30.5}, false); valid {
+		t.Fatal("accepted a fraction")
+	}
+	rows, ok := projectList([]any{record{"latitude": 2.0, "duration_seconds": 3.0}}, []string{"latitude", "duration_seconds"})
+	if !ok || rows[0]["latitude"] != 2.0 || rows[0]["duration_seconds"] != int64(3) {
+		t.Fatalf("rows = %v, %v", rows, ok)
+	}
+}
