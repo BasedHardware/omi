@@ -55,6 +55,34 @@ async function renderGoals(): Promise<void> {
 }
 
 describe('Goals — error vs empty', () => {
+  it('blocks a progress edit until a failed rename rolls back', async () => {
+    localStorage.setItem('omi.lastSignedInUid', 'u1')
+    getMock.mockResolvedValue({ data: [goal({})] })
+    let fail!: () => void
+    patch.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = () => reject(new Error('offline'))
+      })
+    )
+    await renderGoals()
+    fireEvent.click(await screen.findByText('Read more'))
+    const input = screen.getByDisplayValue('Read more')
+    fireEvent.change(input, { target: { value: 'Unsaved' } })
+    fireEvent.blur(input)
+    fireEvent.click(screen.getByTitle('Update progress'))
+    const progress = screen.queryByRole('spinbutton')
+    if (progress) {
+      fireEvent.change(progress, { target: { value: '3' } })
+      fireEvent.blur(progress)
+    }
+    fail()
+    await screen.findByText('Read more')
+    expect(patch).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem('omi.cache.goals.u1')).not.toContain('Unsaved')
+    fireEvent.click(screen.getByTitle('Update progress'))
+    expect(screen.queryByRole('spinbutton')).not.toBeNull()
+  })
+
   it.each(['rename', 'progress', 'delete'])(
     'keeps a saved rename when a different goal’s %s fails later',
     async (action) => {

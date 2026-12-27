@@ -412,6 +412,7 @@ export function Goals(): React.JSX.Element {
                   setEditDraft(g.title)
                   setEditingId(g.id)
                 }}
+                disabled={isBusy}
                 title="Click to edit"
                 className={`block w-full text-left text-sm font-medium leading-relaxed ${
                   done ? 'text-white/40 line-through' : 'text-white/90'
@@ -451,6 +452,7 @@ export function Goals(): React.JSX.Element {
                       setProgressId(g.id)
                     }}
                     className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-white/5 hover:text-white/70"
+                    disabled={isBusy}
                     title="Update progress"
                   >
                     {progressLabel(g)}
@@ -477,6 +479,7 @@ export function Goals(): React.JSX.Element {
             <button
               onClick={() => void deleteGoal(g.id)}
               className="rounded-md p-1 text-white/30 transition-colors hover:bg-white/5 hover:text-rose-300/80"
+              disabled={isBusy}
               title="Delete goal"
               aria-label="Delete goal"
             >
