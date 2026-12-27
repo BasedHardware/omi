@@ -164,7 +164,9 @@ def test_schedule_unknown_price_remains_replayable(lane, monkeypatch, status):
         'type': f'subscription_schedule.{status}',
         'data': {'object': {'metadata': {'uid': 'fixture-user'}, 'status': status, 'subscription': 'sub-current'}},
     }
-    assert run(lane) == {'status': 'success'}
+    with pytest.raises(HTTPException) as error:
+        run(lane)
+    assert error.value.status_code == 503
     assert lane.calls == []
     stored = next(value for path, value in db.rows.items() if path[0] == ledger.EVENT_COLLECTION)
     assert stored['outcome'] == 'failed'

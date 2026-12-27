@@ -320,10 +320,14 @@ def test_stripe_checkout_after_play_is_cancelled_refunded_and_never_written(webh
 
 
 def test_stripe_subscription_created_after_play_is_refused_too(webhook):
+    from config.plan_catalog import RECOGNIZED_STRIPE_PRICE_PLAN_TYPES
+
+    price_id = next(k for k, v in RECOGNIZED_STRIPE_PRICE_PLAN_TYPES.items() if v == PlanType.plus)
     event = {
         'type': 'customer.subscription.created',
         'data': {'object': {'id': 'sub_new', 'status': 'active', 'customer': 'cus_1', 'metadata': {'uid': UID}}},
     }
+    event['data']['object']['items'] = {'data': [{'price': {'id': price_id}}]}
     asyncio.run(webhook.payment._handle_stripe_event(event, None))
     assert webhook.state.refused == ['sub_new'] and webhook.state.writes == []
 

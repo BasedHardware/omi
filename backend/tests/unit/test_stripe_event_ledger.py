@@ -295,7 +295,7 @@ def test_real_webhook_failed_write_remains_retryable(lane, monkeypatch):
         'checkout.session.completed',
     ],
 )
-def test_real_webhook_unknown_price_is_200_and_same_id_reenters(lane, monkeypatch, kind):
+def test_real_webhook_unknown_price_keeps_same_id_retryable(lane, monkeypatch, kind):
     db = StrictFirestore()
     monkeypatch.setenv('BILLING_WEBHOOK_LEDGER_ENABLED', 'true')
     monkeypatch.setattr(ledger, '_client', lambda client: db)
@@ -316,26 +316,22 @@ def test_real_webhook_unknown_price_is_200_and_same_id_reenters(lane, monkeypatc
             },
             'fixture',
         )
-    builds = []
-    build = payment._build_subscription_from_stripe_object
-
-    def tracking(obj, **kwargs):
-        builds.append(obj['id'])
-        return build(obj, **kwargs)
-
-    monkeypatch.setattr(payment, '_build_subscription_from_stripe_object', tracking)
-    assert run_lifecycle(lane) == {'status': 'success'}
-    assert not any(name == 'write' for name, _ in lane.calls)
-    assert receipt(db)['outcome'] == 'failed'
-    assert run_lifecycle(lane) == {'status': 'success'}
-    assert len(builds) == 2
-    assert receipt(db)['attempt'] == 2
+    for attempt in (1, 2):
+        if kind == 'checkout.session.completed':
+            assert run_lifecycle(lane) == {'status': 'success'}
+        else:
+            with pytest.raises(HTTPException) as error:
+                run_lifecycle(lane)
+            assert error.value.status_code == 503
+        assert not any(name == 'write' for name, _ in lane.calls)
+        assert receipt(db)['outcome'] == 'failed'
+        assert receipt(db)['attempt'] == attempt
     obj['items']['data'][0]['price']['id'] = 'price_plus'
     assert run_lifecycle(lane) == {'status': 'success'}
     assert receipt(db)['outcome'] == 'acknowledged'
     assert sum(name == 'write' for name, _ in lane.calls) == 1
     assert run_lifecycle(lane) == {'status': 'success'}
-    assert len(builds) == 3
+    assert sum(name == 'write' for name, _ in lane.calls) == 1
 
 
 def test_real_webhook_uncommitted_finish_replays_after_lease(lane, monkeypatch):
