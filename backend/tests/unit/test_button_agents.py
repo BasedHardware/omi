@@ -18,6 +18,7 @@ from google.cloud import firestore
 import database.button_agents as button_agents_db
 import database.lead_agent as lead_agent_db
 import database.voice_inbox as voice_inbox_db
+from config.agent_handoff import BUTTON_TO_AGENT_ENV
 from routers import voice_inbox as routes
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
@@ -526,6 +527,20 @@ def test_the_person_chooses_between_agents_that_are_set_up(app, db, outside):
     db.revoked.add('grant-1')  # The person disconnected ChatGPT, so Omi answers again.
     state = app.get('/v1/users/lead-agent').json()
     assert state['lead_agent_key_id'] is None and not state['hosted_agents'][0]['ready']
+
+
+def test_the_kill_switch_gives_every_press_back_to_omi(app, db, monkeypatch):
+    lead_agent_db.set_lead_agent_key_id(UID, KEY)
+
+    def lead():
+        agent = voice_inbox.resolve_lead_agent(UID)
+        return app.get('/v1/users/lead-agent').json()['lead_agent_key_id'], agent and agent.key_id
+
+    assert lead() == (KEY, KEY)
+    monkeypatch.setenv(BUTTON_TO_AGENT_ENV, 'false')
+    assert lead() == (None, None)
+    monkeypatch.delenv(BUTTON_TO_AGENT_ENV)
+    assert lead() == (KEY, KEY)  # The person's choice is still there.
 
 
 def test_the_app_can_test_a_hosted_agent(app, db, outside):
