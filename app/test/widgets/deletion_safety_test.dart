@@ -11,10 +11,12 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/delete_account.dart';
 import 'package:omi/pages/settings/restore_account.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/auth/deletion_answer.dart';
 import 'package:omi/utils/auth/finish_account_deletion.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -328,6 +330,51 @@ void main() {
     expect(find.text('Erase my account now'), findsOneWidget);
     expect(calls, 1);
   });
+
+  // An answer that confirms the deletion finishes it, so it must never replace a page the person is using.
+  for (final drawn in [false, true]) {
+    testWidgets(
+        'an answer that confirms the deletion waits while a question is open'
+        '${drawn ? '' : ', also one that is not drawn yet'}', (tester) async {
+      SharedPreferences.setMockInitialValues({'uid': 'owner'});
+      await SharedPreferencesUtil.init();
+      final wipeAt = DateTime.utc(2100);
+      await putOffDeletion('owner', '', wipeAt);
+      addTearDown(() => dropPutOffDeletion('owner'));
+      final confirmed =
+          AccountDeletionStatus(standing: AccountStanding.deleting, pendingDeletion: true, wipeAt: wipeAt);
+      expect(confirmsPutOffDeletion(confirmed), isTrue);
+      const unclear = AccountDeletionStatus(pendingDeletion: true);
+      var answer = Future<ApiResult<AccountDeletionStatus>>.value(const ApiSuccess(unclear));
+      Widget app() => deletionTestHost(AccountDeletionGate(
+            check: ({bool refresh = false}) => answer,
+            productBuilder: (_) => const Text('PRODUCT'),
+            onFinished: () => fail('the deletion was finished'),
+            onRestored: () {},
+          ));
+      await tester.pumpWidget(app());
+      await tester.pump();
+      void openQuestion() => unawaited(showDialog<void>(
+          context: tester.element(find.byType(RestoreAccount)), builder: (_) => const Text('QUESTION')));
+
+      final newer = Completer<ApiResult<AccountDeletionStatus>>();
+      answer = newer.future;
+      await tester.pumpWidget(app()); // The app asks again.
+      if (drawn) {
+        openQuestion();
+        await tester.pump();
+      }
+      newer.complete(ApiSuccess(confirmed));
+      await tester.idle();
+      if (!drawn) openQuestion();
+      await tester.pump();
+      await tester.pump(); // The page takes the answer one frame later.
+
+      expect(find.text('QUESTION'), findsOneWidget);
+      expect(find.byType(RestoreAccount, skipOffstage: false), findsOneWidget);
+      expect(find.byType(FinishPutOffDeletion, skipOffstage: false), findsNothing);
+    });
+  }
 
   testWidgets('pending gate never builds product; failed status offers retry', (tester) async {
     var productBuilds = 0;
