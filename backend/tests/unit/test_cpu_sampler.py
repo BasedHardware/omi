@@ -179,9 +179,13 @@ def test_probe_counts_only_active_threads(monkeypatch):
     clocks = Mock(side_effect=[{1: 0, 2: 0, 3: 0}, {1: 1000, 2: 500_000}])
     monkeypatch.setattr(cpu, '_clocks', clocks)
     ident = threading.get_ident()
-    before = REGISTRY.get_sample_value('omi_cpu_module_samples_total', {'module': 'none'}) or 0
+
+    def count():
+        return sum(s.value for m in cpu._MODULE.collect() for s in m.samples if s.name.endswith('_total'))
+
+    before = count()
     cpu._probe({1: ident, 2: ident, 3: ident})
-    assert REGISTRY.get_sample_value('omi_cpu_module_samples_total', {'module': 'none'}) == before + 1
+    assert count() == before + 1
 
 
 def burn(seconds):
