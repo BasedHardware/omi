@@ -26,6 +26,8 @@ from utils.mcp_server.helpers import CONVERSATION_KINDS, conversation_card
 from utils.mcp_server.payloads import json_safe, tool_response_serialized_chars
 from utils.mcp_server.registry import TOOLS_BY_NAME
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 OWNER = 'synthetic-sync-owner'
 T0 = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
 
@@ -265,7 +267,7 @@ def item_store(monkeypatch):
         state['list_calls'].append(offset)
         return [dict(i) for i in state['items'][offset : offset + limit]]
 
-    def sync_page(uid, *, updated_since, after, limit):
+    def sync_page(uid, *, updated_since, after, limit, budget):
         state['sync_calls'].append(after)
         rows = [i for i in state['items'] if after is None or (i['updated_at'], i['id']) > after]
         return [dict(i) for i in rows[:limit]], (

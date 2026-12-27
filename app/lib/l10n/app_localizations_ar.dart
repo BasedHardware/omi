@@ -38,7 +38,8 @@ class AppLocalizationsAr extends AppLocalizations {
       'تُحذف النسخ السحابية من حسابك وجميع أجهزتك المتزامنة. يصبح الحذف نهائيًا عند انتهاء مهلة التراجع.';
 
   @override
-  String get deleteConversationMessage => 'سيؤدي هذا أيضًا إلى حذف الذكريات والمهام وملفات الصوت المرتبطة.';
+  String get deleteConversationMessage =>
+      'تُحذف أيضًا المهام والتسجيلات الصوتية والذكريات المرتبطة. تبقى الذكريات التي كتبتها أو عدّلتها.';
 
   @override
   String get confirm => 'تأكيد';
@@ -9740,7 +9741,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'أوقف هذا الخيار لمنع إرسال الصوت الخام إلى Omi. قد يستمر إرسال النصوص والبيانات اللازمة للميزات السحابية إلى Omi.';
+      'عند إيقاف هذا الخيار، يتوقف إرسال نسخة مباشرة من الصوت مع النص الذي يقدمه مزوّد الخدمة. قد تظل الأسئلة الصوتية والميزات الأخرى ترسل الصوت إلى Omi.';
 
   @override
   String get findDevice => 'العثور';
@@ -9967,7 +9968,8 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'سيؤدي هذا أيضًا إلى حذف الذكريات والمهام وملفات الصوت الخاصة بها.';
+  String get deleteConversationsMessage =>
+      'تُحذف أيضًا المهام والتسجيلات الصوتية والذكريات المرتبطة. تبقى الذكريات التي كتبتها أو عدّلتها.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -15186,6 +15188,11 @@ class AppLocalizationsAr extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'لم تبدأ خطة Omi الخاصة بك. حدّث بطاقتك لتفعيلها.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'حدّث بطاقتك للاحتفاظ بـ $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'حدّث بطاقتك لاستعادة $plan';
   }
@@ -18280,4 +18287,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'تعذّر إرسال الاختبار. حاول مرة أخرى.';
+
+  @override
+  String get updatePaymentMethod => 'تحديث طريقة الدفع';
 }

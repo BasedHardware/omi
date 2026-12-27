@@ -38,7 +38,8 @@ class AppLocalizationsCa extends AppLocalizations {
       'Les còpies al núvol se suprimeixen del teu compte i de tots els dispositius sincronitzats. La supressió és permanent quan s’acaba el temps per desfer-la.';
 
   @override
-  String get deleteConversationMessage => 'Això també eliminarà els records, tasques i fitxers d\'àudio associats.';
+  String get deleteConversationMessage =>
+      'També se suprimeixen les tasques, l’àudio i els records associats. Es conserven els records que has escrit o editat.';
 
   @override
   String get confirm => 'Confirmar';
@@ -9856,7 +9857,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Desactiva-ho per impedir que l\'àudio sense processar s\'enviï a Omi. Les transcripcions i les dades necessàries per a les funcions al núvol encara es poden enviar a Omi.';
+      'Si desactives aquesta opció, es deixarà d’enviar una còpia de l’àudio en directe juntament amb la transcripció del teu proveïdor. Les preguntes de veu i altres funcions encara poden enviar àudio a Omi.';
 
   @override
   String get findDevice => 'Troba';
@@ -10085,7 +10086,8 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'També s\'eliminaran els seus records, tasques i fitxers d\'àudio.';
+  String get deleteConversationsMessage =>
+      'També se suprimeixen les tasques, l’àudio i els records associats. Es conserven els records que has escrit o editat.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -15352,6 +15354,11 @@ class AppLocalizationsCa extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'El teu pla d\'Omi no ha començat. Actualitza la targeta per activar-lo.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Actualitza-la per conservar $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Actualitza-la per recuperar $plan';
   }
@@ -18500,4 +18507,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'No s\'ha pogut enviar la prova. Torneu-ho a provar.';
+
+  @override
+  String get updatePaymentMethod => 'Actualitzar el mètode de pagament';
 }

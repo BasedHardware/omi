@@ -38,7 +38,8 @@ class AppLocalizationsSl extends AppLocalizations {
       'Kopije v oblaku se izbrišejo iz vašega računa in vseh sinhroniziranih naprav. Po izteku časa za razveljavitev je izbris dokončen.';
 
   @override
-  String get deleteConversationMessage => 'To bo tudi izbrisalo povezane spomine, naloge in zvočne datoteke.';
+  String get deleteConversationMessage =>
+      'Izbrišejo se tudi povezane naloge, zvočni posnetki in spomini. Spomini, ki ste jih napisali ali uredili, ostanejo.';
 
   @override
   String get confirm => 'Potrdi';
@@ -9828,7 +9829,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Izklopite, da preprečite pošiljanje neobdelanega zvoka v Omi. Prepisi in podatki, potrebni za funkcije v oblaku, se lahko še vedno pošiljajo v Omi.';
+      'Če to izklopite, se kopija zvoka v živo ne bo več pošiljala skupaj s prepisom vašega ponudnika. Glasovna vprašanja in druge funkcije lahko še vedno pošiljajo zvok v Omi.';
 
   @override
   String get findDevice => 'Poišči';
@@ -10057,7 +10058,8 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'S tem se izbrišejo tudi njihovi spomini, naloge in zvočne datoteke.';
+  String get deleteConversationsMessage =>
+      'Izbrišejo se tudi povezane naloge, zvočni posnetki in spomini. Spomini, ki ste jih napisali ali uredili, ostanejo.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -15300,6 +15302,11 @@ class AppLocalizationsSl extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Vaš paket Omi se ni začel. Posodobite kartico, da ga vklopite.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Posodobite kartico, da obdržite $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Posodobite kartico, da znova dobite $plan';
   }
@@ -18421,4 +18428,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Pošiljanje testa ni uspelo. Poskusite znova.';
+
+  @override
+  String get updatePaymentMethod => 'Posodobi način plačila';
 }

@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "আপনার অ্যাকাউন্ট ও সিঙ্ক করা সব ডিভাইস থেকে ক্লাউড কপি মুছে যাবে। পূর্বাবস্থায় ফেরার সময় শেষ হলে আর ফিরিয়ে আনা যাবে না।",
-    "deleteConversationMessage": "এটি সম্পর্কিত স্মৃতি, কাজ এবং অডিও ফাইলগুলিও মুছে ফেলবে।",
+    "deleteConversationMessage": "সংশ্লিষ্ট কাজ, অডিও ও স্মৃতিগুলোও মুছে যাবে। আপনি যেসব স্মৃতি লিখেছেন বা সম্পাদনা করেছেন, সেগুলো থাকবে।",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10477,7 +10477,7 @@
     "chatScopeAbout": "{title} সম্পর্কে",
     "askAboutThisConversation": "এটি সম্পর্কে জিজ্ঞাসা করুন",
     "sendRawAudioToOmi": "Omi-তে কাঁচা অডিও পাঠান",
-    "sendRawAudioToOmiDescription": "Omi-তে কাঁচা অডিও পাঠানো বন্ধ করতে এটি বন্ধ করুন। ট্রান্সক্রিপ্ট ও ক্লাউড ফিচারের প্রয়োজনীয় ডেটা এখনও Omi-তে পাঠানো হতে পারে।",
+    "sendRawAudioToOmiDescription": "এটি বন্ধ করলে আপনার পরিষেবা প্রদানকারীর প্রতিলিপির সঙ্গে সরাসরি অডিওর কপি পাঠানো বন্ধ হবে। ভয়েসে করা প্রশ্ন ও অন্যান্য ফিচার তখনও Omi-তে অডিও পাঠাতে পারে।",
     "findDevice": "খুঁজুন",
     "diagnosticsShareFailed": "ডায়াগনস্টিকস শেয়ার করা যায়নি। আবার চেষ্টা করুন।",
     "appDisabledTitle": "এই অ্যাপটি নিষ্ক্রিয় এবং ইনস্টল করা যাবে না।",
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "আপনার অসংরক্ষিত পরিবর্তনগুলি হারিয়ে যাবে।",
     "pause": "বিরতি",
     "deleteConversationsTitle": "{count, plural, =1{১টি কথোপকথন মুছবেন?} other{{count}টি কথোপকথন মুছবেন?}}",
-    "deleteConversationsMessage": "এটি সেগুলোর স্মৃতি, কাজ এবং অডিও ফাইলও মুছে ফেলবে।",
+    "deleteConversationsMessage": "সংশ্লিষ্ট কাজ, অডিও ও স্মৃতিগুলোও মুছে যাবে। আপনি যেসব স্মৃতি লিখেছেন বা সম্পাদনা করেছেন, সেগুলো থাকবে।",
     "conversationsDeletedCount": "{count, plural, =1{১টি কথোপকথন মুছে ফেলা হয়েছে} other{{count}টি কথোপকথন মুছে ফেলা হয়েছে}}",
     "conversationsMovedCount": "{count, plural, =1{১টি কথোপকথন সরানো হয়েছে} other{{count}টি কথোপকথন সরানো হয়েছে}}",
     "failedToMoveConversations": "কথোপকথনগুলো সরানো যায়নি",
@@ -12092,6 +12092,7 @@
     "monthlyMoveTitle": "আপনি এখন মাসিক প্ল্যানে আছেন",
     "monthlyMoveMessage": "{date} তারিখে {price} চার্জ করা হয়েছে এবং এটি প্রতি মাসে নবায়ন হবে। {settings} থেকে বাতিল করুন। রিফান্ডের জন্য লিখুন: {email}।",
     "trialChargeDeclinedMessage": "আপনার Omi প্ল্যান শুরু হয়নি। চালু করতে আপনার কার্ড আপডেট করুন।",
+    "paymentDeclinedKeepPlanMessage": "{plan} চালু রাখতে কার্ডটি আপডেট করুন",
     "paymentDeclinedMessage": "আবার {plan} পেতে কার্ডটি আপডেট করুন",
     "hasLinkedTasksLabel": "সংযুক্ত কাজ আছে",
     "hasTasksFilter": "কাজ আছে",
@@ -12957,5 +12958,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL প্রত্যাখ্যাত হয়েছে",
     "pendantButtonTestStatus": "Webhook {code} কোড ফেরত দিয়েছে",
     "pendantButtonTestRateLimited": "অনেক বেশি টেস্ট। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
-    "pendantButtonTestFailed": "টেস্ট পাঠানো যায়নি। আবার চেষ্টা করুন।"
+    "pendantButtonTestFailed": "টেস্ট পাঠানো যায়নি। আবার চেষ্টা করুন।",
+    "updatePaymentMethod": "পেমেন্ট পদ্ধতি আপডেট করুন"
 }

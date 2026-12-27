@@ -225,6 +225,8 @@ class ReviewProvider extends ChangeNotifier {
     _notify();
   }
 
+  int _serverCounts = 0;
+
   /// True when the last failed answer was a stale suggestion (409): it stays gone.
   bool lastAnswerConflict = false;
 
@@ -235,31 +237,38 @@ class ReviewProvider extends ChangeNotifier {
     final index = items.indexWhere((i) => i.itemId == item.itemId);
     if (index < 0) return false;
     if (playingItemId == item.itemId) await stopPlayback();
-    final before = items;
-    final beforeRemaining = remainingToday;
     items = [...items]..removeAt(index);
-    remainingToday = remainingToday > 0 ? remainingToday - 1 : 0;
+    final counted = remainingToday > 0;
+    if (counted) remainingToday--;
     _notify();
     final epoch = _loadEpoch;
+    final serverCounts = _serverCounts;
+    // A count the server sent meanwhile already includes this unanswered item.
+    void uncount() {
+      if (counted && serverCounts == _serverCounts) remainingToday++;
+    }
+
     final sent = await _sendAnswer(item, answer);
     // Signed out meanwhile: the answer belonged to the previous account's queue.
     if (epoch != _loadEpoch) return sent is ApiSuccess;
     switch (sent) {
       case ApiSuccess(:final data):
         remainingToday = data < items.length ? items.length : data;
+        _serverCounts++;
         _notify();
         return true;
       case ApiFailure(:final problem):
         Logger.debug('review answer failed: $problem');
         if (problem.statusCode == 409) {
           lastAnswerConflict = true;
-          remainingToday = beforeRemaining;
+          uncount();
           _notify();
           return false;
         }
         if (!items.any((i) => i.itemId == item.itemId)) {
-          items = before;
-          remainingToday = beforeRemaining;
+          // Only this one: another answer may have changed the list meanwhile.
+          items = [...items]..insert(index.clamp(0, items.length), item);
+          uncount();
         }
         _notify();
         return false;

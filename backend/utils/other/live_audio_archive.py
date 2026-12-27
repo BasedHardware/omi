@@ -90,6 +90,7 @@ class LiveAudioArchive:
         self._ends_at: float | None = None  # Set once the receiver has left.
         self._refusal: Exception | None = None  # A second fault on one pack, for a caller that needs proof.
         self._moving: Exception | None = None  # The same fault. It closes the socket even if storage recovers.
+        self._moving_stage: str | None = None
         self._lost = False
         self._deleted: set[str] = set()
         self._committed: set[int] = set()  # Packs with a receipt, even if a later step still fails.
@@ -238,6 +239,7 @@ class LiveAudioArchive:
         source_frame: dict | None = None,
     ) -> None:
         if self._ends_at is not None:
+            logger.warning('event=live_audio_hold outcome=closing stage=already_ended')
             raise RuntimeError('live audio archive already ended')
         self.audio.received += samples
         async with self.lock:
@@ -348,6 +350,7 @@ class LiveAudioArchive:
                 self._note_received_after = time.monotonic() + hold.RETRY_MAX_SECONDS
             else:
                 if not owned:
+                    logger.warning('event=live_audio_hold outcome=closing stage=first_frame_refused')
                     raise RuntimeError('server batch capture owner unavailable before first audio')
                 self._server_audio_marked.add(conversation_id)
                 self._note_faulted = False
@@ -377,6 +380,7 @@ class LiveAudioArchive:
         if self.failed or any(key not in self.running for key in self.uncommitted):
             self._ensure_settler()
         if self._moving is not None:
+            logger.warning('event=live_audio_hold outcome=closing stage=%s', self._moving_stage)
             raise self._moving
         if sum(self._charged.values()) > hold.SESSION_HELD_BYTES or hold.process_full():
             hold.HOLD_EVENTS.labels('limit').inc()
@@ -478,6 +482,8 @@ class LiveAudioArchive:
         """Try one pack through every storage fence. None means it is settled, not that it was stored."""
         key, uid, conversation_id = id(pack), self.host.request.uid, pack.conversation_id
         kind = None
+        window = self._windows[key]
+        window.stage = 'merge_check'
         try:
             # Storage refuses a deleted recording, but not one that was merged away after the session.
             # A lookup that fails is an ordinary refusal: the pack keeps waiting.
@@ -490,10 +496,11 @@ class LiveAudioArchive:
                 self._deleted.add(conversation_id)
                 self.pending_acks.pop(conversation_id, None)
             else:
+                window.stage = 'storage'
                 await self._write(pack, channel)
                 self._release(key)
         except Exception as error:
-            self._windows[key].failed(error)
+            window.failed(error)
             if await hold.deleted_by_user(self.host.request.uid, pack.conversation_id, error):
                 self._drop(key, 'user_deleted')
                 hold.HOLD_EVENTS.labels('deleted').inc()
@@ -508,7 +515,10 @@ class LiveAudioArchive:
                     self._refused |= {key} | (self.uncommitted.keys() - self.running if kind == 'gate' else set())
                 if not self.failed:
                     logger.warning(
-                        'event=live_audio_hold outcome=waiting reason=%s type=%s', kind, type(error).__name__
+                        'event=live_audio_hold outcome=waiting reason=%s type=%s stage=%s',
+                        kind,
+                        type(error).__name__,
+                        window.stage,
                     )
                     self.note_background_stt_risk()
                 self.failed = True
@@ -517,6 +527,7 @@ class LiveAudioArchive:
                 if kind != 'gate':
                     if key in self._faulted:
                         self._refusal = self._moving = error
+                        self._moving_stage = window.stage
                     self._faulted.add(key)
         self.running.discard(key)
         if kind is not None:
@@ -645,12 +656,11 @@ class LiveAudioArchive:
         lost = keys - self._committed
         samples = sum(frame['samples'] for key in lost for frame in self.frames.get(key, ()))
         logger.error(
-            'event=live_audio_hold outcome=expired reason=%s lost_packs=%d unlinked_packs=%d lost_seconds=%.1f uid=%s',
+            'event=live_audio_hold outcome=expired reason=%s lost_packs=%d unlinked_packs=%d lost_seconds=%.1f',
             reason,
             len(lost),
             len(keys) - len(lost),
             samples / self.host.request.sample_rate,
-            self.host.request.uid,
         )
         hold.HOLD_EVENTS.labels('merged' if reason == 'merged_away' else 'expired').inc(len(lost))
         for key in keys:
@@ -958,6 +968,7 @@ class LiveAudioArchive:
             raise ValueError('capture has no start clock')
         hour = int(pack.start // 3600)
         if self.durable:
+            window = self._windows[id(pack)]
             frames = self.frames.get(id(pack), [])
             first = frames[0]['sequence'] if frames else 0
             writer = self._writers.get(owner)
@@ -971,9 +982,9 @@ class LiveAudioArchive:
                     f'{owner}/{hour}/{channel}/{self.capture_session_id}/{first}',
                     metadata,
                     frames,
-                    observation=self._windows[id(pack)],
+                    observation=window,
                 )
-                self._windows[id(pack)].stored = True
+                window.stored = True
             linked = pack.conversation_id
             cid = (
                 linked
@@ -994,6 +1005,7 @@ class LiveAudioArchive:
                 # Failure keeps the exact pack/identity in uncommitted for retry.
                 # A successful mark covers every receipt known when this call started.
                 # A later receipt may arrive while it is in flight.
+                window.stage = 'projection_due'
                 observed = self._unmarked.get(cid)
                 await run_blocking(db_executor, record_projection_rebuild.mark_due, request.uid, cid)
                 if observed is not None and self._unmarked.get(cid) is observed:
@@ -1007,6 +1019,7 @@ class LiveAudioArchive:
                     if frame['samples'] > 0
                 ]
                 if spans:
+                    window.stage = 'batch_metadata'
                     outcome = await run_blocking(
                         db_executor,
                         note_server_batch_audio,
@@ -1022,10 +1035,13 @@ class LiveAudioArchive:
                         if receipt.conversation_id != pack.conversation_id or receipt.samples != sum(
                             frame['samples'] for frame in frames
                         ):
+                            window.stage = 'receipt_mismatch'
                             raise RuntimeError('late audio receipt does not match recording')
                         logging.getLogger(__name__).info('event=listen_batch_audio outcome=late_commit_retained')
                     elif outcome is not True:
+                        window.stage = 'batch_refused'
                         raise RuntimeError('desktop batch capture owner unavailable')
+            window.stage = 'client_receipt'
             # A failed/disconnected delivery leaves the producer unacknowledged;
             # receipt loss is safe because the immutable media remains indexed.
             query = getattr(request.websocket, 'query_params', {})

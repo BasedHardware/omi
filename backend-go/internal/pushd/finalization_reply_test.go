@@ -28,7 +28,7 @@ func TestLegacyFinalizationReplyMatchesPython(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := string(legacyFinalizationReply(tc.p)); got != "\xc9\x00\x00\x00"+tc.want {
+			if got := string(FinalizationReply(tc.p, "queued")); got != "\xc9\x00\x00\x00"+tc.want {
 				t.Fatalf("reply = %q, want opcode 201 + %q", got, tc.want)
 			}
 		})

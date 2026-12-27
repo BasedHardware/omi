@@ -38,7 +38,8 @@ class AppLocalizationsHi extends AppLocalizations {
       'क्लाउड में रखी कॉपियाँ आपके खाते और सिंक किए गए सभी डिवाइस से हट जाएँगी। पूर्ववत करने का समय खत्म होने के बाद इन्हें वापस नहीं लाया जा सकेगा।';
 
   @override
-  String get deleteConversationMessage => 'इससे संबंधित यादें, कार्य और ऑडियो फ़ाइलें भी हटा दी जाएंगी।';
+  String get deleteConversationMessage =>
+      'इससे जुड़े कार्य, ऑडियो और यादें भी हट जाएँगे। आपने जो यादें लिखी हैं या बदली हैं, वे बनी रहेंगी।';
 
   @override
   String get confirm => 'पुष्टि करें';
@@ -9783,7 +9784,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Omi को कच्चा ऑडियो भेजे जाने से रोकने के लिए इसे बंद करें। ट्रांसक्रिप्ट और क्लाउड सुविधाओं के लिए आवश्यक डेटा अभी भी Omi को भेजा जा सकता है।';
+      'इसे बंद करने पर आपके सेवा प्रदाता के ट्रांसक्रिप्ट के साथ लाइव ऑडियो की कॉपी भेजना बंद हो जाता है। आवाज़ से पूछे गए सवाल और अन्य सुविधाएँ अब भी Omi को ऑडियो भेज सकती हैं।';
 
   @override
   String get findDevice => 'ढूँढें';
@@ -10010,7 +10011,8 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'इससे उनकी यादें, कार्य और ऑडियो फ़ाइलें भी हट जाएंगी।';
+  String get deleteConversationsMessage =>
+      'इनसे जुड़े कार्य, ऑडियो और यादें भी हट जाएँगे। आपने जो यादें लिखी हैं या बदली हैं, वे बनी रहेंगी।';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -15258,6 +15260,11 @@ class AppLocalizationsHi extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'आपका Omi प्लान शुरू नहीं हुआ। इसे चालू करने के लिए अपना कार्ड अपडेट करें।';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan जारी रखने के लिए कार्ड अपडेट करें';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan वापस पाने के लिए कार्ड अपडेट करें';
   }
@@ -18379,4 +18386,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'टेस्ट नहीं भेजा जा सका। फिर से प्रयास करें।';
+
+  @override
+  String get updatePaymentMethod => 'भुगतान विधि अपडेट करें';
 }

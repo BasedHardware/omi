@@ -1,0 +1,637 @@
+{
+ "cases": [
+  {
+   "cid": "disabled",
+   "late": false,
+   "mode": "off",
+   "seed": {
+    "conversation_id": "disabled",
+    "owner_id": "owner",
+    "segment_id": "d27d530ab945d945138eb8c07ed7fdb43248e1ea39e28341a298bd4b23b41c32",
+    "state": "committed"
+   },
+   "stored": [
+    {
+     "finished_at": "1970-01-01T02:43:20Z",
+     "home_source_version": "<uuid4>",
+     "id": "disabled",
+     "private_cloud_sync_enabled": true,
+     "record_audio_closed": false,
+     "record_lane_owner": "batch_live_v1",
+     "record_pushd_tokens_held": true,
+     "record_upload_revision": 3,
+     "record_upload_sessions": {
+      "t": {
+       "pod": "pushd-test",
+       "process_started_at": 9900.0,
+       "producer_engine": "pushd"
+      }
+     }
+    },
+    {
+     "conversation_id": "disabled",
+     "owner_id": "owner",
+     "segment_id": "d27d530ab945d945138eb8c07ed7fdb43248e1ea39e28341a298bd4b23b41c32",
+     "state": "committed"
+    },
+    null,
+    {
+     "episode_id": "e",
+     "home_dirty": true
+    },
+    {
+     "generation": "<uuid4>",
+     "ready": false,
+     "schema": 1
+    }
+   ]
+  },
+  {
+   "cid": "shadow",
+   "late": true,
+   "mode": "shadow",
+   "seed": {
+    "conversation_id": "shadow",
+    "owner_id": "owner",
+    "segment_id": "ff07301864734c419784cfe9cb00c5335658edf3ddf4e0ee3d9ffae3c355a87f",
+    "state": "committed"
+   },
+   "stored": [
+    {
+     "finished_at": "1970-01-01T02:43:20Z",
+     "home_source_version": "<uuid4>",
+     "id": "shadow",
+     "private_cloud_sync_enabled": true,
+     "record_audio_closed": false,
+     "record_lane_owner": "batch_live_v1",
+     "record_pushd_tokens_held": true,
+     "record_upload_revision": 3,
+     "record_upload_sessions": {
+      "t": {
+       "append_late": true,
+       "last_signal_at": 10000.0,
+       "lease_expires_at": 13600.0,
+       "pod": "pushd-test",
+       "process_started_at": 9900.0,
+       "producer_engine": "pushd",
+       "signal_source": "frames"
+      }
+     }
+    },
+    {
+     "conversation_id": "shadow",
+     "owner_id": "owner",
+     "segment_id": "ff07301864734c419784cfe9cb00c5335658edf3ddf4e0ee3d9ffae3c355a87f",
+     "state": "committed"
+    },
+    null,
+    {
+     "episode_id": "e",
+     "home_dirty": true
+    },
+    {
+     "generation": "<uuid4>",
+     "ready": false,
+     "schema": 1
+    }
+   ]
+  },
+  {
+   "cid": "completed",
+   "late": true,
+   "mode": "serve",
+   "seed": {
+    "conversation_id": "completed",
+    "owner_id": "owner",
+    "segment_id": "37b8b32754cb3ff481ad0c2b3ef5df55f387f916defd7171ca1844de281b3ef7",
+    "state": "committed"
+   },
+   "stored": [
+    {
+     "finished_at": "1970-01-01T02:43:20Z",
+     "home_source_version": "<uuid4>",
+     "id": "completed",
+     "private_cloud_sync_enabled": true,
+     "record_audio_closed": false,
+     "record_audio_partial": {
+      "applied_generation": 0,
+      "finished_at": "1970-01-01T02:43:20Z",
+      "finished_partial_at": "1970-01-01T02:46:40Z",
+      "generation": 0,
+      "reason": "tail_lost_or_unproven",
+      "upload_revision": 3,
+      "version": 1
+     },
+     "record_lane_owner": "batch_live_v1",
+     "record_pushd_tokens_held": true,
+     "record_upload_revision": 3,
+     "record_upload_sessions": {
+      "t": {
+       "append_late": true,
+       "last_signal_at": 10000.0,
+       "lease_expires_at": 13600.0,
+       "pod": "pushd-test",
+       "process_started_at": 9900.0,
+       "producer_engine": "pushd",
+       "signal_source": "frames"
+      }
+     }
+    },
+    {
+     "conversation_id": "completed",
+     "owner_id": "owner",
+     "segment_id": "37b8b32754cb3ff481ad0c2b3ef5df55f387f916defd7171ca1844de281b3ef7",
+     "state": "committed"
+    },
+    {
+     "available_at": 10000.0,
+     "conversation_id": "completed",
+     "enqueued_at": 10000.0,
+     "lease_recovery": true,
+     "merge_pending": false,
+     "owner_id": "owner",
+     "owner_key": "4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581",
+     "partial_coordinator": true,
+     "partial_reason": "tail_lost_or_unproven",
+     "policy_source": "admission",
+     "priority": 0,
+     "privacy_generation": 0,
+     "record_content_id": "28d45162ae7d47fb39dfeeb11378ae0cefcf8cf2621f8e69519f4e99a759a51d",
+     "record_snapshot": {
+      "client_device_id": null,
+      "client_platform": null,
+      "data_protection_level": null,
+      "finished_at": "1970-01-01T02:43:20Z",
+      "id": "completed",
+      "language": null,
+      "source": null,
+      "started_at": null
+     },
+     "segment_id": "f8d35d6e85a3187edf07448fe62d989d600eebaa86ba5a7831065df38a9d994e",
+     "state": "record_pending"
+    },
+    {
+     "episode_id": "e",
+     "home_dirty": true
+    },
+    {
+     "generation": "<uuid4>",
+     "ready": false,
+     "schema": 1
+    }
+   ]
+  },
+  {
+   "cid": "leased",
+   "late": true,
+   "mode": "serve",
+   "seed": {
+    "conversation_id": "leased",
+    "owner_id": "owner",
+    "segment_id": "05db75d9ca52a7061eb3fc9ce0e7178e786053cb448a06b866cac81bcd3aa394",
+    "state": "leased"
+   },
+   "stored": [
+    {
+     "finished_at": "1970-01-01T02:43:20Z",
+     "home_source_version": "<uuid4>",
+     "id": "leased",
+     "private_cloud_sync_enabled": true,
+     "record_audio_closed": false,
+     "record_audio_partial": {
+      "applied_generation": 0,
+      "finished_at": "1970-01-01T02:43:20Z",
+      "finished_partial_at": "1970-01-01T02:46:40Z",
+      "generation": 0,
+      "reason": "tail_lost_or_unproven",
+      "upload_revision": 3,
+      "version": 1
+     },
+     "record_lane_owner": "batch_live_v1",
+     "record_pushd_tokens_held": true,
+     "record_upload_revision": 3,
+     "record_upload_sessions": {
+      "t": {
+       "append_late": true,
+       "last_signal_at": 10000.0,
+       "lease_expires_at": 13600.0,
+       "pod": "pushd-test",
+       "process_started_at": 9900.0,
+       "producer_engine": "pushd",
+       "signal_source": "frames"
+      }
+     }
+    },
+    {
+     "conversation_id": "leased",
+     "owner_id": "owner",
+     "segment_id": "05db75d9ca52a7061eb3fc9ce0e7178e786053cb448a06b866cac81bcd3aa394",
+     "state": "leased"
+    },
+    {
+     "available_at": 10000.0,
+     "conversation_id": "leased",
+     "enqueued_at": 10000.0,
+     "lease_recovery": true,
+     "merge_pending": false,
+     "owner_id": "owner",
+     "owner_key": "4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581",
+     "partial_coordinator": true,
+     "partial_reason": "tail_lost_or_unproven",
+     "policy_source": "admission",
+     "priority": 0,
+     "privacy_generation": 0,
+     "record_content_id": "f0463286deeca9f2e4166a703645d315c352e7c1dbcfda50f61fc659006754d2",
+     "record_snapshot": {
+      "client_device_id": null,
+      "client_platform": null,
+      "data_protection_level": null,
+      "finished_at": "1970-01-01T02:43:20Z",
+      "id": "leased",
+      "language": null,
+      "source": null,
+      "started_at": null
+     },
+     "segment_id": "cafb8653bf877bf91cbc802beb920db75c61882af2e341705d85d917f0924e29",
+     "state": "record_recovery_waiting"
+    },
+    {
+     "episode_id": "e",
+     "home_dirty": true
+    },
+    {
+     "generation": "<uuid4>",
+     "ready": false,
+     "schema": 1
+    }
+   ]
+  },
+  {
+   "cid": "pending",
+   "late": true,
+   "mode": "serve",
+   "seed": {
+    "conversation_id": "pending",
+    "owner_id": "owner",
+    "segment_id": "21374e7f6245fbd06b98500dc1c16f2bb197aed62e56b95f0a7b5690eeb8c0e9",
+    "state": "record_pending"
+   },
+   "stored": [
+    {
+     "finished_at": "1970-01-01T02:43:20Z",
+     "home_source_version": "<uuid4>",
+     "id": "pending",
+     "private_cloud_sync_enabled": true,
+     "record_audio_closed": false,
+     "record_lane_owner": "batch_live_v1",
+     "record_pushd_tokens_held": true,
+     "record_upload_revision": 3,
+     "record_upload_sessions": {
+      "t": {
+       "append_late": true,
+       "last_signal_at": 10000.0,
+       "lease_expires_at": 13600.0,
+       "pod": "pushd-test",
+       "process_started_at": 9900.0,
+       "producer_engine": "pushd",
+       "signal_source": "frames"
+      }
+     }
+    },
+    {
+     "conversation_id": "pending",
+     "owner_id": "owner",
+     "segment_id": "21374e7f6245fbd06b98500dc1c16f2bb197aed62e56b95f0a7b5690eeb8c0e9",
+     "state": "record_pending"
+    },
+    null,
+    {
+     "episode_id": "e",
+     "home_dirty": true
+    },
+    {
+     "generation": "<uuid4>",
+     "ready": false,
+     "schema": 1
+    }
+   ]
+  },
+  {
+   "cid": "current",
+   "late": true,
+   "mode": "serve",
+   "seed": {
+    "conversation_id": "current",
+    "owner_id": "owner",
+    "record_input_upload_revision": 3,
+    "segment_id": "2605bb6daec8f9f3481db3fbc2d1bc97b5cc1ab24e17a7543037d81f1b198865",
+    "state": "committed"
+   },
+   "stored": [
+    {
+     "finished_at": "1970-01-01T02:43:20Z",
+     "home_source_version": "<uuid4>",
+     "id": "current",
+     "private_cloud_sync_enabled": true,
+     "record_audio_closed": false,
+     "record_lane_owner": "batch_live_v1",
+     "record_pushd_tokens_held": true,
+     "record_upload_revision": 3,
+     "record_upload_sessions": {
+      "t": {
+       "append_late": true,
+       "last_signal_at": 10000.0,
+       "lease_expires_at": 13600.0,
+       "pod": "pushd-test",
+       "process_started_at": 9900.0,
+       "producer_engine": "pushd",
+       "signal_source": "frames"
+      }
+     }
+    },
+    {
+     "conversation_id": "current",
+     "owner_id": "owner",
+     "record_input_upload_revision": 3,
+     "segment_id": "2605bb6daec8f9f3481db3fbc2d1bc97b5cc1ab24e17a7543037d81f1b198865",
+     "state": "committed"
+    },
+    null,
+    {
+     "episode_id": "e",
+     "home_dirty": true
+    },
+    {
+     "generation": "<uuid4>",
+     "ready": false,
+     "schema": 1
+    }
+   ]
+  },
+  {
+   "cid": "previous",
+   "late": true,
+   "mode": "serve",
+   "seed": {
+    "conversation_id": "previous",
+    "owner_id": "owner",
+    "record_input_upload_revision": 2,
+    "segment_id": "da3ebd940408f6927078af059f99f6a2073dd099e6e77538d8ef88b56b2c01a0",
+    "state": "committed"
+   },
+   "stored": [
+    {
+     "finished_at": "1970-01-01T02:43:20Z",
+     "home_source_version": "<uuid4>",
+     "id": "previous",
+     "private_cloud_sync_enabled": true,
+     "record_audio_closed": false,
+     "record_audio_partial": {
+      "applied_generation": 0,
+      "finished_at": "1970-01-01T02:43:20Z",
+      "finished_partial_at": "1970-01-01T02:46:40Z",
+      "generation": 0,
+      "reason": "tail_lost_or_unproven",
+      "upload_revision": 3,
+      "version": 1
+     },
+     "record_lane_owner": "batch_live_v1",
+     "record_pushd_tokens_held": true,
+     "record_upload_revision": 3,
+     "record_upload_sessions": {
+      "t": {
+       "append_late": true,
+       "last_signal_at": 10000.0,
+       "lease_expires_at": 13600.0,
+       "pod": "pushd-test",
+       "process_started_at": 9900.0,
+       "producer_engine": "pushd",
+       "signal_source": "frames"
+      }
+     }
+    },
+    {
+     "conversation_id": "previous",
+     "owner_id": "owner",
+     "record_input_upload_revision": 2,
+     "segment_id": "da3ebd940408f6927078af059f99f6a2073dd099e6e77538d8ef88b56b2c01a0",
+     "state": "committed"
+    },
+    {
+     "available_at": 10000.0,
+     "conversation_id": "previous",
+     "enqueued_at": 10000.0,
+     "lease_recovery": true,
+     "merge_pending": false,
+     "owner_id": "owner",
+     "owner_key": "4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581",
+     "partial_coordinator": true,
+     "partial_reason": "tail_lost_or_unproven",
+     "policy_source": "admission",
+     "priority": 0,
+     "privacy_generation": 0,
+     "record_content_id": "af82887cf4c73496c92e9d10fc093ea47bb3ed59f72558f84f9d4351d8508ab2",
+     "record_snapshot": {
+      "client_device_id": null,
+      "client_platform": null,
+      "data_protection_level": null,
+      "finished_at": "1970-01-01T02:43:20Z",
+      "id": "previous",
+      "language": null,
+      "source": null,
+      "started_at": null
+     },
+     "segment_id": "ad54d13a0886a669811d7f13024c4dbb6308295cf32d9bbc8891fe3002c962a7",
+     "state": "record_pending"
+    },
+    {
+     "episode_id": "e",
+     "home_dirty": true
+    },
+    {
+     "generation": "<uuid4>",
+     "ready": false,
+     "schema": 1
+    }
+   ]
+  },
+  {
+   "cid": "partial",
+   "late": true,
+   "mode": "serve",
+   "seed": {
+    "conversation_id": "partial",
+    "owner_id": "owner",
+    "partial_coordinator": true,
+    "segment_id": "63ffae2560ea99c6f1524eb596f6b0dc9cecdb0be52689e10339d9ee1542e6fb",
+    "state": "committed"
+   },
+   "stored": [
+    {
+     "finished_at": "1970-01-01T02:43:20Z",
+     "home_source_version": "<uuid4>",
+     "id": "partial",
+     "private_cloud_sync_enabled": true,
+     "record_audio_closed": false,
+     "record_audio_partial": {
+      "applied_generation": 0,
+      "finished_at": "1970-01-01T02:43:20Z",
+      "finished_partial_at": "1970-01-01T02:46:40Z",
+      "generation": 0,
+      "reason": "tail_lost_or_unproven",
+      "upload_revision": 3,
+      "version": 1
+     },
+     "record_lane_owner": "batch_live_v1",
+     "record_pushd_tokens_held": true,
+     "record_upload_revision": 3,
+     "record_upload_sessions": {
+      "t": {
+       "append_late": true,
+       "last_signal_at": 10000.0,
+       "lease_expires_at": 13600.0,
+       "pod": "pushd-test",
+       "process_started_at": 9900.0,
+       "producer_engine": "pushd",
+       "signal_source": "frames"
+      }
+     }
+    },
+    {
+     "available_at": 10000.0,
+     "conversation_id": "partial",
+     "enqueued_at": 10000.0,
+     "lease_recovery": false,
+     "merge_pending": false,
+     "owner_id": "owner",
+     "owner_key": "4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581",
+     "partial_coordinator": true,
+     "partial_reason": "tail_lost_or_unproven",
+     "policy_source": "admission",
+     "priority": 0,
+     "privacy_generation": 0,
+     "record_content_id": "e512119650eebe2fd8262b41147dde3996b4847137f0fae8d1a31eba7c0d043a",
+     "record_snapshot": {
+      "client_device_id": null,
+      "client_platform": null,
+      "data_protection_level": null,
+      "finished_at": "1970-01-01T02:43:20Z",
+      "id": "partial",
+      "language": null,
+      "source": null,
+      "started_at": null
+     },
+     "segment_id": "63ffae2560ea99c6f1524eb596f6b0dc9cecdb0be52689e10339d9ee1542e6fb",
+     "state": "record_pending"
+    },
+    null,
+    {
+     "episode_id": "e",
+     "home_dirty": true
+    },
+    {
+     "generation": "<uuid4>",
+     "ready": false,
+     "schema": 1
+    }
+   ]
+  },
+  {
+   "cid": "retired",
+   "late": true,
+   "mode": "serve",
+   "seed": {
+    "conversation_id": "retired",
+    "owner_id": "owner",
+    "segment_id": "e6aa853d17d167ee4053ae62793d8612c6cd6dba342edf0a581208fe4737be55",
+    "state": "partial_retired"
+   },
+   "stored": [
+    {
+     "finished_at": "1970-01-01T02:43:20Z",
+     "home_source_version": "<uuid4>",
+     "id": "retired",
+     "private_cloud_sync_enabled": true,
+     "record_audio_closed": false,
+     "record_audio_partial": {
+      "applied_generation": 0,
+      "finished_at": "1970-01-01T02:43:20Z",
+      "finished_partial_at": "1970-01-01T02:46:40Z",
+      "generation": 0,
+      "reason": "tail_lost_or_unproven",
+      "upload_revision": 3,
+      "version": 1
+     },
+     "record_lane_owner": "batch_live_v1",
+     "record_pushd_tokens_held": true,
+     "record_upload_revision": 3,
+     "record_upload_sessions": {
+      "t": {
+       "append_late": true,
+       "last_signal_at": 10000.0,
+       "lease_expires_at": 13600.0,
+       "pod": "pushd-test",
+       "process_started_at": 9900.0,
+       "producer_engine": "pushd",
+       "signal_source": "frames"
+      }
+     }
+    },
+    {
+     "available_at": 10000.0,
+     "conversation_id": "retired",
+     "enqueued_at": 10000.0,
+     "lease_recovery": false,
+     "merge_pending": false,
+     "owner_id": "owner",
+     "owner_key": "4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581",
+     "partial_coordinator": true,
+     "partial_reason": "tail_lost_or_unproven",
+     "policy_source": "admission",
+     "priority": 0,
+     "privacy_generation": 0,
+     "record_content_id": "52f06167478adda7e9706fc52aeecef5c3bef1f79aa0ca7017995de9b355ec3e",
+     "record_snapshot": {
+      "client_device_id": null,
+      "client_platform": null,
+      "data_protection_level": null,
+      "finished_at": "1970-01-01T02:43:20Z",
+      "id": "retired",
+      "language": null,
+      "source": null,
+      "started_at": null
+     },
+     "segment_id": "e6aa853d17d167ee4053ae62793d8612c6cd6dba342edf0a581208fe4737be55",
+     "state": "record_pending"
+    },
+    null,
+    {
+     "episode_id": "e",
+     "home_dirty": true
+    },
+    {
+     "generation": "<uuid4>",
+     "ready": false,
+     "schema": 1
+    }
+   ]
+  }
+ ],
+ "policy": {
+  "batch_allowlisted": false,
+  "batch_enabled": false,
+  "batch_percent": 0.0,
+  "final_pass_authoritative": false,
+  "final_pass_enabled": false,
+  "live_admission_enabled": false,
+  "live_record_enabled": false,
+  "live_stt_retired": false,
+  "policy_id": "b5000fc32e8a95785bc67a6b982355492875c2759bc95668c54163e5c2fde880",
+  "provider_reason": "none",
+  "provider_service": "none",
+  "retire_percent": 0.0,
+  "schema_version": 1,
+  "source_role": "admission",
+  "stt_route": "parakeet"
+ }
+}

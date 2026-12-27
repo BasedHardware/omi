@@ -292,6 +292,39 @@ void main() {
     });
   }
 
+  test('a deadline during an in-flight probe keeps the last conclusive source reads', () {
+    fakeAsync((clock) {
+      final refreshes = <MergeRefreshReason>[];
+      Map<String, ServerConversation> released = const {};
+      var reads = 0;
+      Completer<ApiResult<ServerConversation>>? stalled;
+      late final ConversationMergeWatch watch;
+      watch = ConversationMergeWatch(
+          sourceIds: ['a', 'b'],
+          targetId: null,
+          fetch: (id) {
+            reads++;
+            if (reads <= 2) return Future.value(ApiSuccess(row(id)));
+            return (stalled ??= Completer<ApiResult<ServerConversation>>()).future;
+          },
+          isCurrent: () => true,
+          onCompleted: (_) async => fail('no target'),
+          onRefresh: (reason) async {
+            refreshes.add(reason);
+            released = watch.releasedSources;
+          },
+          interval: const Duration(seconds: 1),
+          limit: const Duration(seconds: 3));
+      clock.elapse(const Duration(seconds: 2));
+      expect(refreshes, isEmpty);
+      clock.elapse(const Duration(seconds: 1));
+      expect(refreshes, [MergeRefreshReason.sourcesReleased]);
+      expect(released.keys, unorderedEquals(['a', 'b']));
+      stalled?.complete(missing);
+      watch.cancel();
+    });
+  });
+
   test('older admission response without target ID remains decodable', () {
     final response = MergeConversationsResponse.fromJson({
       'status': 'merging',

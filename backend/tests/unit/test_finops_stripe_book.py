@@ -197,6 +197,7 @@ def test_loader_carries_customer_counts(stripe, tmp_path, monkeypatch):
         [sub("us", [usd]), sub("jp", [jpy])],
         plan_map(usd, plan="unlimited") | plan_map(jpy, plan="unlimited"),
     )
+    book["snapshot_date"] = "2026-10-22"
     (tmp_path / "stripe_plan_mrr.json").write_text(json.dumps(book))
 
     rows = loader.build_rows(tmp_path, tmp_path, "run-1", "t", None, "2026-10-22")[0]["plan_revenue_daily"]

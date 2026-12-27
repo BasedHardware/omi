@@ -9,7 +9,7 @@
     "actionItemsTab": "Задачи",
     "deleteConversationTitle": "Удалить разговор?",
     "conversationDeleteCloudWarning": "Облачные копии удаляются из вашего аккаунта и со всех синхронизированных устройств. Когда истечёт время на отмену, восстановить их будет нельзя.",
-    "deleteConversationMessage": "Это также удалит связанные воспоминания, задачи и аудиофайлы.",
+    "deleteConversationMessage": "Связанные задачи, аудиозаписи и воспоминания тоже удалятся. Воспоминания, которые вы написали или отредактировали, останутся.",
     "confirm": "Подтвердить",
     "cancel": "Отмена",
     "ok": "Ок",
@@ -3175,7 +3175,7 @@
     "chatScopeAbout": "О: {title}",
     "askAboutThisConversation": "Спросить об этом",
     "sendRawAudioToOmi": "Отправлять необработанный звук в Omi",
-    "sendRawAudioToOmiDescription": "Отключите, чтобы необработанный звук не отправлялся в Omi. Расшифровки и данные, необходимые облачным функциям, всё ещё могут отправляться в Omi.",
+    "sendRawAudioToOmiDescription": "Если отключить эту функцию, копия звука больше не будет отправляться в реальном времени вместе с расшифровкой от вашего провайдера. Голосовые вопросы и другие функции по-прежнему могут отправлять звук в Omi.",
     "findDevice": "Найти",
     "diagnosticsShareFailed": "Не удалось поделиться диагностикой. Попробуйте ещё раз.",
     "appDisabledTitle": "Это приложение отключено, и его нельзя установить.",
@@ -3252,7 +3252,7 @@
     "discardChangesMessage": "Несохранённые изменения будут потеряны.",
     "pause": "Пауза",
     "deleteConversationsTitle": "{count, plural, =1{Удалить 1 разговор?} other{Удалить разговоры ({count})?}}",
-    "deleteConversationsMessage": "Также будут удалены их воспоминания, задачи и аудиофайлы.",
+    "deleteConversationsMessage": "Связанные задачи, аудиозаписи и воспоминания тоже удалятся. Воспоминания, которые вы написали или отредактировали, останутся.",
     "conversationsDeletedCount": "{count, plural, =1{1 разговор удалён} other{Удалено разговоров: {count}}}",
     "conversationsMovedCount": "{count, plural, =1{1 разговор перемещён} other{Перемещено разговоров: {count}}}",
     "failedToMoveConversations": "Не удалось переместить разговоры",
@@ -4653,6 +4653,7 @@
     "monthlyMoveTitle": "Теперь у вас месячный тариф",
     "monthlyMoveMessage": "{date} списано {price}, подписка продлевается ежемесячно. Отменить можно в разделе {settings}. Чтобы вернуть деньги, напишите на {email}.",
     "trialChargeDeclinedMessage": "Ваш план Omi не начался. Обновите карту, чтобы включить его.",
+    "paymentDeclinedKeepPlanMessage": "Обновите карту, чтобы сохранить {plan}",
     "paymentDeclinedMessage": "Обновите карту, чтобы вернуть {plan}",
     "hasLinkedTasksLabel": "Есть связанные задачи",
     "hasTasksFilter": "С задачами",
@@ -5518,5 +5519,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL отклонён",
     "pendantButtonTestStatus": "Webhook вернул {code}",
     "pendantButtonTestRateLimited": "Слишком много тестов. Подождите минуту и попробуйте снова.",
-    "pendantButtonTestFailed": "Не удалось отправить тест. Попробуйте снова."
+    "pendantButtonTestFailed": "Не удалось отправить тест. Попробуйте снова.",
+    "updatePaymentMethod": "Обновить способ оплаты"
 }

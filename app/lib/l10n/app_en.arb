@@ -31,7 +31,7 @@
     "@conversationDeleteCloudWarning": {
         "description": "Warn before deleting a conversation from the cloud, after the list of related items. Undo is temporary."
     },
-    "deleteConversationMessage": "This also deletes its memories, tasks, and audio files.",
+    "deleteConversationMessage": "Its tasks, audio and memories are deleted too, except memories you wrote or edited.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -11648,7 +11648,7 @@
     "@sendRawAudioToOmi": {
         "description": "Toggle label controlling whether Custom STT raw audio is also sent to Omi"
     },
-    "sendRawAudioToOmiDescription": "Turn off to prevent raw audio from being sent to Omi. Transcripts and data needed by cloud features may still be sent to Omi.",
+    "sendRawAudioToOmiDescription": "Turning this off stops the live audio copy sent alongside your provider's transcript. Voice questions and other features can still send audio to Omi.",
     "@sendRawAudioToOmiDescription": {
         "description": "Explains that disabling raw audio forwarding preserves transcript-based cloud features"
     },
@@ -11922,7 +11922,7 @@
             }
         }
     },
-    "deleteConversationsMessage": "This also deletes their memories, tasks, and audio files.",
+    "deleteConversationsMessage": "Their tasks, audio and memories are deleted too, except memories you wrote or edited.",
     "@deleteConversationsMessage": {
         "description": "Message of the confirm dialog for deleting several selected conversations"
     },
@@ -18733,6 +18733,15 @@
     "@trialChargeDeclinedMessage": {
         "description": "Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price."
     },
+    "paymentDeclinedKeepPlanMessage": "Update it to keep {plan}",
+    "@paymentDeclinedKeepPlanMessage": {
+        "description": "Home row under 'Your card was declined' while the user still has access. It refers to the card. The plan is a product name such as Omi Pro.",
+        "placeholders": {
+            "plan": {
+                "type": "String"
+            }
+        }
+    },
     "paymentDeclinedMessage": "Update it to get {plan} back",
     "@paymentDeclinedMessage": {
         "description": "Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro"
@@ -22961,5 +22970,9 @@
     "pendantButtonTestFailed": "Couldn't send the test. Try again.",
     "@pendantButtonTestFailed": {
         "description": "Result of Send Test: it failed for another reason."
+    },
+    "updatePaymentMethod": "Update payment method",
+    "@updatePaymentMethod": {
+        "description": "Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid."
     }
 }

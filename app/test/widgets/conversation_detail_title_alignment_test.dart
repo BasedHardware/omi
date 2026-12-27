@@ -11,10 +11,13 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/widgets.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_header.dart';
+import 'package:omi/pages/conversations/widgets/conversation_list_item.dart' show conversationRowTitle;
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/ui/format/omi_date_format.dart';
 import 'package:omi/ui/ui.dart';
+
+import '../helpers/render_shells.dart';
 
 class _TitlePersistenceSpy extends ConversationDetailProvider {
   final savedTitles = <String>[];
@@ -27,6 +30,7 @@ class _TitlePersistenceSpy extends ConversationDetailProvider {
 }
 
 void main() {
+  setUpAll(loadFonts);
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
@@ -105,6 +109,48 @@ void main() {
       expectLines(3);
     });
   }
+
+  testWidgets('a recording still transcribing is titled by its time and length, as its Home row is', (tester) async {
+    final conversation = ServerConversation(
+      id: 'title-transcribing',
+      createdAt: DateTime(2026, 9, 28, 12),
+      startedAt: DateTime(2026, 9, 28, 12),
+      finishedAt: DateTime(2026, 9, 28, 12, 14),
+      status: ConversationStatus.processing,
+      structured: Structured('Transcribing…', ''),
+    );
+    final detail = _TitlePersistenceSpy()
+      ..selectedDate = conversationLocalDayKey(conversation.createdAt)
+      ..setCachedConversation(conversation)
+      ..titleController = TextEditingController(text: conversation.structured.title)
+      ..titleFocusNode = FocusNode();
+    final folders = FolderProvider(foldersFetcher: () async => []);
+    addTearDown(detail.dispose);
+    addTearDown(folders.dispose);
+    await pumpRenderApp(
+      tester,
+      Scaffold(body: SafeArea(child: ConversationDetailHeader(onOpenRecordings: (_) {}))),
+      includeDefaultProviders: false,
+      providers: [
+        ChangeNotifierProvider<ConversationDetailProvider>.value(value: detail),
+        ChangeNotifierProvider<FolderProvider>.value(value: folders),
+      ],
+    );
+    await captureRenderFrame(tester, 'detail-title-transcribing');
+    final context = tester.element(find.byType(ConversationTitleField));
+    final atRest = tester.widget<Text>(find.byKey(const Key('conversation_title_at_rest'))).data;
+    expect(atRest, conversationRowTitle(context, conversation));
+    expect(atRest, contains('14m'));
+    expect(find.byKey(const Key('conversation_when')), findsOneWidget);
+
+    // Leaving the field untouched keeps the stored title.
+    await tester.tap(find.byType(ConversationTitleField));
+    await tester.pump();
+    expect(detail.titleController!.text, 'Transcribing…');
+    detail.titleFocusNode!.unfocus();
+    await tester.pump();
+    expect(detail.savedTitles, isEmpty);
+  });
 
   testWidgets('a legacy title shows repaired at rest but edits from the stored title', (tester) async {
     final conversation = ServerConversation(

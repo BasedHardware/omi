@@ -31,6 +31,7 @@ from utils.metrics import (
     OMI_VAD_GATE_AUDIO_SECONDS_TOTAL,
     OMI_VAD_GATE_SESSIONS_TOTAL,
 )
+from utils.observability.demand_cohort import telemetry_call
 from utils.observability.fallback import record_fallback
 from utils.observability.listen_loop import listen_loop_metrics_enabled, record_vad_windows
 from config.live_stt_recovery import session_recovery_enabled
@@ -187,6 +188,7 @@ class VADStreamingGate:
         self.mode = mode
         self.uid = uid
         self.session_id = session_id
+        self.recording_stt: Any = None
         # All audio reaching the gate MUST be PCM16 LE (2 bytes/sample).
         self._sample_width = 2  # bytes per sample, always int16
 
@@ -411,6 +413,8 @@ class VADStreamingGate:
             vad_pcm = score_pcm
         self._last_vad_mixed = False
         is_speech = self._run_vad(vad_pcm)
+        if self.recording_stt is not None:
+            telemetry_call(self, 'recording_stt', 'score', n_samples, is_speech)
         if start_sample is not None and n_samples > 0:
             self._speech_frames.append(
                 (start_sample, start_sample + n_samples, None if self._last_vad_mixed else is_speech)
@@ -827,6 +831,7 @@ class GatedSTTSocket(STTSocket):
                 reason='other',
                 outcome='degraded',
             )
+            telemetry_call(self._gate, 'recording_stt', 'gate_lost')
             self._gate.mode = 'off'  # Disable timestamp remapping in stream_transcript wrapper
             self._gate = None  # Disable gate for rest of session
             set_cap_capture(self._conn, data, ((start_sample, len(data) // 2),) if start_sample is not None else ())
@@ -875,6 +880,10 @@ class GatedSTTSocket(STTSocket):
     @property
     def idle_close_enabled(self) -> bool:
         return getattr(self._conn, 'idle_close_enabled', False) is True
+
+    def note_dropped(self, start_sample: int, samples: int, *, resent: bool = False) -> None:
+        if self._send_tracker is not None:
+            self._send_tracker.note_dropped(start_sample, samples)
 
     async def complete_send(self) -> bool:
         offset = getattr(self._conn, 'set_resume_provider_offset', None)

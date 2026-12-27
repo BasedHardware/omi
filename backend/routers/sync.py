@@ -84,7 +84,7 @@ from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
 from utils.sync import capture_end, pre_connection_gate, upload_retry_mark as retry_mark
 from database import capture_end as capture_end_db
-from database import mobile_batch_guard, pipeline_ledger, record_wal_handoff
+from database import archive_links, mobile_batch_guard, pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
 from database import users as users_db
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -198,7 +198,11 @@ from utils.product_metrics import record_product_event, sanitize_app_build
 from utils.journey_metrics_contract import resolve_client_kind
 from utils.client_device import resolve_client_device, resolve_client_device_from_request
 from config.policy.kill_switches import cloud_admission_upload_scope
-from utils.observability.stt_cap_dispatch import record_cloud_admission_refusal, record_phone_first_upload
+from utils.observability.stt_cap_dispatch import (
+    DispatchReason,
+    record_cloud_admission_refusal,
+    record_phone_first_upload,
+)
 from config.firestore_read_levers import lever_enabled
 from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON
 from utils.subscription import (
@@ -211,6 +215,7 @@ from utils.sync.input_limits import BackfillInputLimitExceeded, validate_backfil
 from config.rollout_cohorts import warm_rollout_cohorts
 from utils.sync.recording_lineage import parse_s1_upload_claims
 from utils.batch_pipeline import early_session_conflict
+from utils.batch_pipeline.early_session_conflict import route_skip
 from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.batch_pipeline.record_wal_rollover import strict_s1
 from utils.batch_pipeline import record_wal_unsigned
@@ -245,6 +250,7 @@ from utils.sync.receipt_clock import (
     require_future_upload,
     retained_source_offsets,
 )
+from utils.stt.server_text import OFF_MESSAGE as SERVER_TEXT_OFF_MESSAGE, refusal_async as server_text_refusal
 from utils.stt.outcomes import TranscriptionOutcome, sync_failure_from_exception
 from utils.sync.rate_limit import (
     FAIR_USE_RATE_LIMIT_CODE,
@@ -296,6 +302,7 @@ from utils.sync.capture_manifest import (
 )
 from utils.sync.lanes import CaptureTimeTrust, SyncLane, classify_sync_lane
 from utils.sync import legacy_dark, stage as sync_stage
+from utils.sync.capture_receipt_telemetry import MARKER_ATTR
 from utils.sync.provenance import capture_matches_server_conversation as _capture_matches_server_conversation
 
 from utils.sync import batch_census, cap_hold_redrive, stuck_people, waiting_uploads
@@ -1003,6 +1010,24 @@ async def sync_local_files_v2(
         if stored := await pre_connection_gate.answer(uid, files, supplied_conversation_id, capture_received_at):
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
             return stored
+    stopped = await server_text_refusal(uid)
+    if stopped is not None:
+        future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+        # Every app that sends this route keeps its files and pauses the account's uploads for Retry-After.
+        # A 503 would also start the released apps' per-file wait, which some builds end after three days.
+        return JSONResponse(
+            status_code=429,
+            headers={
+                # Each new try sends sound that is thrown away here: a day is the longest pause the apps keep.
+                # A list this process could not read yet stops everyone, so it is asked again soon.
+                'Retry-After': '86400' if stopped is DispatchReason.SERVER_TEXT_OFF else '60',
+                'X-Omi-Rate-Limit-Reason': 'backfill_capacity',
+            },
+            content={
+                'code': 'backfill_capacity',
+                'detail': f'{SERVER_TEXT_OFF_MESSAGE}; local audio was not consumed',
+            },
+        )
 
     # Browser/mobile clients carry capture provenance in these request headers.
     # It must survive both the inline and Cloud Tasks pipeline branches.
@@ -1238,7 +1263,6 @@ async def sync_local_files_v2(
                 },
             )
 
-    # Detect source
     source = detect_source_from_filenames([f.filename for f in files])
 
     byok_enabled = has_byok_keys()
@@ -1246,10 +1270,10 @@ async def sync_local_files_v2(
     measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
     # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
     refusal = await early_session_conflict.refusal(
-        qualifies=repair_identity is None
-        and manifest_claims is None
-        and x_omi_wal_coverage_recovery is None
-        and not (recovery_hint or end_id or byok_enabled),
+        request_skip=route_skip(
+            repair_identity, manifest_claims, x_omi_wal_coverage_recovery, recovery_hint, end_id, byok_enabled
+        ),
+        scope=request.scope if request else None,
         uid=uid,
         conversation_id=conversation_id,
         recording_session_id=recording_session_id,
@@ -1487,13 +1511,14 @@ async def sync_local_files_v2(
             return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
 
         archive_paths = None
+        archived_at = 0.0
 
         async def erase_rejected_archives():
             if archive_paths:
                 await run_blocking(sync_executor, delete_rejected_upload_archives, uid, job_id, archive_paths)
 
         async def archive_originals(*, verified_cid: str | None = None, hint_cid: str | None = None):
-            nonlocal archive_paths
+            nonlocal archive_paths, archived_at
             if archive_paths is not None:
                 return
             # Keep original bytes before any 202, content-cache hit, decode or VAD.
@@ -1513,12 +1538,28 @@ async def sync_local_files_v2(
                 },
             )
 
+            archived_at = time.time()
             custody_lease.stored(paths, archive_paths)
             if archive_paths and recording_session_id and not (future_capture or estimated_capture or retained_capture):
 
                 await run_blocking(
                     db_executor, mobile_batch_guard.mark_archived, uid, recording_session_id, supplied_conversation_id
                 )
+
+        def track_archive_answer(response):
+            if archive_paths and isinstance(response, Response):
+                reason = getattr(response, MARKER_ATTR, (None,))[0]
+                if 200 <= response.status_code < 300:
+                    reason = 'answered_success'
+                elif getattr(response, 'archive_record_open', False):
+                    reason = 'deferred_open_record'
+                elif reason not in ('audio_coverage_unproven', 'record_jobs_missing', 'record_capture_conflict'):
+                    reason = 'other'
+                start_background_task(
+                    run_blocking(db_executor, archive_links.note_wait, uid, content_id, str(reason), archived_at),
+                    name='archive_wait_reason',
+                )
+            return response
 
         async def annotate_coverage_wait(response: JSONResponse) -> None:
             if recording_session_id:
@@ -1798,7 +1839,7 @@ async def sync_local_files_v2(
                     conversation_id,
                     audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                 )
-            return record_response
+            return track_archive_answer(record_response)
 
         if session_pin is None:
             await archive_originals(hint_cid=supplied_conversation_id)
@@ -1957,7 +1998,7 @@ async def sync_local_files_v2(
                         conversation_id,
                         audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                     )
-                return batch_response
+                return track_archive_answer(batch_response)
             if session_pin is not None:
                 raise sync_finalization_retrying()
             sequencer_registration_started = False
@@ -1993,7 +2034,7 @@ async def sync_local_files_v2(
         await run_blocking(sync_executor, shutil.rmtree, job_dir, True)
         if decision.ownership is legacy_dark.LegacyOwnership.OWNER_CANCELLED:
             await erase_rejected_archives()
-        return (
+        return track_archive_answer(
             legacy_dark.fence_response(decision, total_files=len(files), lane=lane_decision.lane.value)
             or legacy_dark.admission_refused_response()
         )
@@ -2952,7 +2993,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 @router.post('/v2/cap-hold-recovery/sweep', include_in_schema=False)
 @read_origin('job:cap_hold_recovery')
 async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    return await cap_hold_redrive.sweep_with_journal()
+    return await cap_hold_redrive.sweep()
 
 
 @router.post('/v2/batch-census/run', include_in_schema=False)

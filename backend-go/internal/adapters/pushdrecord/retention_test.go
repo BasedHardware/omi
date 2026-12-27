@@ -33,7 +33,7 @@ func TestRetainedRecovery(t *testing.T) {
 		if _, err := s.Renew(ctx, "owner", "capture", "held"); !errors.Is(err, ErrRetained) {
 			t.Fatalf("renew: %v", err)
 		}
-		if _, err := s.Seal(ctx, "owner", "capture"); !errors.Is(err, ErrRetained) {
+		if _, _, err := s.Seal(ctx, "owner", "capture"); !errors.Is(err, ErrRetained) {
 			t.Fatalf("seal: %v", err)
 		}
 		after, err := b.Raw.Doc(conversation).Get(ctx)

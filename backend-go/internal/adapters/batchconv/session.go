@@ -15,11 +15,13 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-const sessionBinding = "sync_batch_session_id"
+const (
+	sessionBinding  = "sync_batch_session_id"
+	sessionRevision = "sync_batch_session_revision"
+)
 
 // SessionWriter publishes session conversations with document and privacy fences.
 type SessionWriter struct {
-	CheckJournal       func(*docstore.Tx, string, int64) error
 	Docs               *docstore.Store
 	Codec              crypt.Codec
 	Clock              clock.Clock
@@ -105,8 +107,8 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 	version, err := s.txVersion(ctx, a, path, func(tx *docstore.Tx) error {
 		attempts++
 		target = session.Conversation{}
-		if fenceErr := s.journal(tx, row, path); fenceErr != nil {
-			return fenceErr
+		if row.Metadata.JournalGeneration != nil {
+			return session.ErrInvalid
 		}
 		if deletionErr := s.checkNeverDeleted(tx, path, row); deletionErr != nil {
 			return deletionErr
@@ -117,7 +119,7 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		}
 		if live != "" && !outsideNative(fields, row) {
 			target = session.Conversation{ID: live, Live: true, Protection: value[string](fields, "data_protection_level")}
-			return s.bindLive(tx, path, row, live)
+			return s.bindLive(tx, path, row, live, fields)
 		}
 		return s.createSessionPlaceholder(tx, path, user, row, fields, &target)
 	})
@@ -225,7 +227,7 @@ func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row sessio
 		},
 		Orders: []docstore.ScanOrder{{Field: "started_at", Descending: true}},
 		Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
-			"record_lane_owner", "record_audio_closed", "is_locked", "data_protection_level", sessionBinding}}
+			"record_lane_owner", "record_audio_closed", "is_locked", "data_protection_level", sessionBinding, sessionRevision}}
 	var id string
 	var fields map[string]any
 	reads := 0
@@ -402,6 +404,9 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 		"sync_content_revision":     value[int64](stored, "sync_content_revision") + 1,
 		"go_batch_last_accepted_at": row.LastChunkAt,
 		"data_protection_level":     value[string](stored, "data_protection_level"),
+	}
+	if stored["home_list_transcript"] != nil || stored["home_list_transcript_source_version"] != nil {
+		fields["home_list_transcript"], fields["home_list_transcript_source_version"] = docstore.DeleteField, docstore.DeleteField
 	}
 	switch {
 	case stored["recording"] != true:
