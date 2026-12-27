@@ -223,15 +223,24 @@ extension AppState {
     _ conversation: ServerConversation,
     polling: Bool = false,
     userOpen: Bool = false,
-    onCached: ((ServerConversation) -> Void)? = nil
+    onCached: ((ServerConversation) -> Void)? = nil,
+    onUnavailable: (() -> Void)? = nil
   ) async -> ServerConversation {
-    (try? await conversationRepository.detail(
-      id: conversation.id,
-      seed: conversation,
-      polling: polling,
-      userOpen: userOpen,
-      onCached: onCached
-    )) ?? conversation
+    do {
+      return try await conversationRepository.detail(
+        id: conversation.id,
+        seed: conversation,
+        polling: polling,
+        userOpen: userOpen,
+        onCached: onCached
+      )
+    } catch {
+      if error is ConversationUnavailableError {
+        conversationChanged.send((id: conversation.id, deleted: true))
+        onUnavailable?()
+      }
+      return conversation
+    }
   }
 
   /// Loads a conversation by id through the repository, for callers that hold

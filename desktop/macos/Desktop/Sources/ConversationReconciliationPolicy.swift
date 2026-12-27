@@ -173,13 +173,15 @@ enum ConversationReconciliationPolicy {
   /// "empty". A row that already holds a loaded transcript (local capture
   /// cache, or a detail fetch) keeps it so a processing row's provisional
   /// title does not flicker back to the clock on every list refresh.
+  /// An empty transcript doesn't prove silence either: the server also sends
+  /// one when it couldn't read the words.
   static func retainingLoadedTranscript(
     server: ServerConversation,
     current: ServerConversation?
   ) -> ServerConversation {
-    guard !server.transcriptSegmentsIncluded, let current, !current.transcriptSegments.isEmpty else {
-      return server
-    }
+    guard !server.transcriptSegmentsIncluded || answersWithoutWords(server),
+      let current, !current.transcriptSegments.isEmpty
+    else { return server }
     // A projected list row is bound to the server's current transcript. Do not attach a
     // previously loaded transcript unless its verified projection names the same bytes.
     if let projection = server.localSummary {
@@ -192,6 +194,11 @@ enum ConversationReconciliationPolicy {
     retained.transcriptSegmentsIncluded = true
     retained.localSummary?.transcriptVerified = true
     return retained
+  }
+
+  /// A transcript that came back empty, though the server neither locks nor deletes the conversation.
+  private static func answersWithoutWords(_ server: ServerConversation) -> Bool {
+    server.transcriptSegmentsIncluded && server.transcriptSegments.isEmpty && !server.isLocked && !server.deleted
   }
 
   static func apply(

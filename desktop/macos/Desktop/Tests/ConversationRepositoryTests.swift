@@ -174,7 +174,7 @@ final class ConversationRepositoryTests: XCTestCase {
     XCTAssertEqual(offline.updatedAt, sparse.updatedAt)
   }
 
-  func testSparseSearchAfterRestoreRetainsTranscriptButExplicitEmptyDetailWins() async throws {
+  func testSparseSearchAndEmptyDetailAfterRestoreRetainTranscript() async throws {
     let restored = makeConversation(revision: 2, transcript: "Retained transcript")
     let sparse = makeConversation(revision: 3)
     var empty = makeConversation(revision: 4)
@@ -190,9 +190,75 @@ final class ConversationRepositoryTests: XCTestCase {
     XCTAssertEqual(offline.transcriptSegments.first?.text, "Retained transcript")
     remote.detailResult = .success(empty)
     let canonical = try await repository.detail(id: restored.id)
-    XCTAssertTrue(canonical.transcriptSegments.isEmpty)
-    XCTAssertTrue(canonical.transcriptSegmentsIncluded)
+    XCTAssertEqual(canonical.transcriptSegments.first?.text, "Retained transcript")
     XCTAssertEqual(canonical.updatedAt, empty.updatedAt)
+  }
+
+  func testEmptyTranscriptFromTheServerKeepsTheWordsOnScreen() async throws {
+    let cached = makeConversation(revision: 1, transcript: "Words on this Mac")
+    var empty = makeConversation(title: "Fresh title", revision: 2)
+    empty.transcriptSegmentsIncluded = true
+    let remote = FakeConversationRemote(
+      listResult: .success([makeConversation(revision: 1)]), detailResult: .success(empty))
+    let local = FakeConversationLocal(detailResult: cached)
+    let repository = ConversationRepository(remote: remote, local: local)
+    await repository.load(query: .all)
+
+    let opened = try await repository.detail(id: cached.id)
+    XCTAssertEqual(opened.transcriptSegments.map(\.text), ["Words on this Mac"])
+    XCTAssertEqual(opened.title, "Fresh title")
+    XCTAssertEqual(repository.conversations.first?.transcriptSegments.map(\.text), ["Words on this Mac"])
+    XCTAssertEqual(local.stored.last?.transcriptSegments.isEmpty, true, "The server's own answer goes to the cache")
+
+    local.detailResult = nil
+    let again = try await repository.detail(id: cached.id)
+    XCTAssertEqual(again.transcriptSegments.map(\.text), ["Words on this Mac"], "The open row has them too")
+  }
+
+  func testEmptyTranscriptOfALockedOrDeletedConversationStaysEmpty() async throws {
+    let cached = makeConversation(revision: 1, transcript: "Words on this Mac")
+    var locked = makeConversation(revision: 2, locked: true)
+    locked.transcriptSegmentsIncluded = true
+    var deleted = makeConversation(revision: 2, deleted: true)
+    deleted.transcriptSegmentsIncluded = true
+    for answer in [locked, deleted] {
+      let repository = ConversationRepository(
+        remote: FakeConversationRemote(detailResult: .success(answer)),
+        local: FakeConversationLocal(detailResult: cached))
+      let opened = try await repository.detail(id: cached.id)
+      XCTAssertTrue(opened.transcriptSegments.isEmpty)
+    }
+  }
+
+  func testConversationTheServerNoLongerFindsLeavesTheScreenButNotTheDisk() async throws {
+    let row = makeConversation(revision: 1, transcript: "Words on this Mac")
+    let remote = FakeConversationRemote(
+      listResult: .success([row]), countResult: .success(1),
+      detailResult: .failure(APIError.httpError(statusCode: 404, detail: nil)))
+    let local = FakeConversationLocal(detailResult: row)
+    let repository = ConversationRepository(remote: remote, local: local)
+    await repository.load(query: .all)
+    XCTAssertEqual(repository.conversations.count, 1)
+    do {
+      _ = try await repository.detail(id: row.id, seed: row)
+      XCTFail("A conversation the server doesn't find must not open from the cache")
+    } catch {
+      XCTAssertTrue(error is ConversationUnavailableError)
+    }
+    XCTAssertTrue(repository.conversations.isEmpty)
+    XCTAssertTrue(local.deletedIds.isEmpty)
+  }
+
+  func testRecordingTheServerDoesNotKnowYetStaysOpen() async throws {
+    let live = makeConversation(status: .inProgress, revision: 1, transcript: "Still talking")
+    let unsent = makeConversation(revision: nil, transcript: "Not sent yet")
+    for row in [live, unsent] {
+      let repository = ConversationRepository(
+        remote: FakeConversationRemote(detailResult: .failure(APIError.httpError(statusCode: 404, detail: nil))),
+        local: FakeConversationLocal(detailResult: row))
+      let opened = try await repository.detail(id: row.id, seed: row)
+      XCTAssertEqual(opened.transcript, row.transcript)
+    }
   }
 
   func testSparseRestoreResponseDoesNotMaskCachedTranscriptOffline() async throws {
@@ -1327,7 +1393,8 @@ final class ConversationRepositoryTests: XCTestCase {
     revision: TimeInterval?,
     transcript: String? = nil,
     discarded: Bool = false,
-    deleted: Bool = false
+    deleted: Bool = false,
+    locked: Bool = false
   ) -> ServerConversation {
     let created = Date(timeIntervalSince1970: 100)
     let segments =
@@ -1370,7 +1437,7 @@ final class ConversationRepositoryTests: XCTestCase {
       homeStep: homeStep,
       discarded: discarded,
       deleted: deleted,
-      isLocked: false,
+      isLocked: locked,
       starred: starred,
       folderId: nil,
       inputDeviceName: nil
