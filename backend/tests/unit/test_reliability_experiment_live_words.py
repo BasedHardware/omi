@@ -586,3 +586,63 @@ async def test_header_stripped_opus_round_trip_and_fallback_kill(fallback, monke
     assert module.DISPLAY_ONLY_CONNECTED._value.get() > partial
     for sink in sinks:
         sink.assert_not_called()
+
+
+async def test_fallback_daily_limit_closes_active_session_and_refuses_reconnect(fallback, monkeypatch):
+    redis = FakeAsyncRedis()
+    monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=redis))
+    monkeypatch.setattr(module, 'FALLBACK_DAILY_MAX_SECONDS', 20)
+
+    phone = Phone()
+    task = start(phone)
+    phone.audio()
+    await until(lambda: fallback.raw.send.called)
+    session = module._sessions[('owner', module.device_key(phone))]
+    session.provider_opened_at -= 21
+    await asyncio.wait_for(task, timeout=2)
+    assert phone.closed == (1008, 'daily_limit')
+
+    reconnect = Phone(install='second')
+    with pytest.raises(WebSocketException) as error:
+        await start(reconnect)
+    assert error.value.code == 1008
+    assert error.value.reason == 'Daily limit reached'
+    assert not reconnect.accepted
+    assert fallback.dial.await_count == 1
+
+
+async def test_fallback_short_sessions_accumulate_daily_budget_on_shutdown(fallback, monkeypatch):
+    redis = FakeAsyncRedis()
+    monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=redis))
+    monkeypatch.setattr(module, 'FALLBACK_DAILY_MAX_SECONDS', 15)
+
+    for idx in range(2):
+        phone = Phone(install=f'short-{idx}')
+        task = start(phone)
+        phone.audio()
+        await until(lambda: fallback.raw.send.call_count >= idx + 1)
+        session = module._sessions[('owner', module.device_key(phone))]
+        session.provider_opened_at -= 8
+        phone.leave()
+        await asyncio.wait_for(task, timeout=2)
+        assert phone.closed == (1000, 'client')
+
+    third = Phone(install='third')
+    with pytest.raises(WebSocketException) as error:
+        await start(third)
+    assert error.value.code == 1008
+    assert error.value.reason == 'Daily limit reached'
+    assert not third.accepted
+
+
+async def test_fallback_daily_budget_redis_read_error_fails_closed(fallback, monkeypatch):
+    broken = AsyncMock()
+    broken.get = AsyncMock(side_effect=RuntimeError('redis down'))
+    monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=broken))
+
+    phone = Phone()
+    with pytest.raises(WebSocketException) as error:
+        await start(phone)
+    assert error.value.code == 1013
+    assert not phone.accepted
+    fallback.dial.assert_not_awaited()

@@ -33,6 +33,7 @@ leaves it on the incumbent through a stage instead of failing the listener prefl
 """
 
 import asyncio
+from datetime import datetime, timezone
 import hashlib
 import json
 import logging
@@ -93,6 +94,16 @@ SLOT_HANDOFF_SECONDS = 8
 SLOT_TTL_SECONDS = SLOT_HANDOFF_SECONDS - 1
 SLOT_RENEW_SECONDS = 2
 SLOT_CLOSE_MARGIN_SECONDS = 3  # Allow the two-second provider abort to finish before expiry.
+# Per-account daily cap on display-only fallback Soniox seconds (1 hour/day; fleet visible total is ~1 h/day).
+FALLBACK_DAILY_MAX_SECONDS = 3600
+FALLBACK_DAILY_TTL_SECONDS = 172800
+_DAILY_BUDGET_CONSUME = """
+local total = tonumber(redis.call('INCRBYFLOAT', KEYS[1], ARGV[1]))
+if redis.call('TTL', KEYS[1]) < 0 then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
+end
+return tostring(total)
+"""
 # Each active slot has a companion reservation. A reconnect reserves its own
 # install's slot and waits for provider cleanup before claiming it.
 _SLOT_ADMIT = """
@@ -238,14 +249,16 @@ class LineJoiner:
 
 
 class LiveWordsSession:
-    def __init__(self, websocket: WebSocket, uid: str, device: str, codec: str, language: str):
+    def __init__(self, websocket: WebSocket, uid: str, device: str, codec: str, language: str, redis: Any = None):
         self.websocket = websocket
         self.uid = uid
         self.device = device
         self.codec = codec
         self.language = language
+        self.redis = redis
         self.decoder: Any = None
         self.fallback_mode = False
+        self._daily_budget_charged = 0.0
         self.socket: Any = None
         self.opening: asyncio.Task[Any] | None = None
         self.sender: asyncio.Task[Any] | None = None
@@ -300,6 +313,9 @@ class LiveWordsSession:
                     break
                 if self.provider_opened_at is not None and now - self.provider_opened_at >= 10:
                     self._meter(now)
+                    await self._charge_daily_budget()
+                    if self.stop_reason is not None:
+                        break
             if now - self.last_audio_at >= IDLE_SECONDS:
                 self.stop('idle')
                 break
@@ -345,6 +361,7 @@ class LiveWordsSession:
                 await asyncio.gather(task, return_exceptions=True)
         self.opening = self.sender = None
         self._retire_provider(None)
+        await self._charge_daily_budget()
         self.pending.clear()
         self.pending_bytes = 0
         seconds = self.provider_seconds
@@ -370,6 +387,7 @@ class LiveWordsSession:
             'idle': CLOSE_IDLE,
             'client': 1000,
             'bad_frame': 1008,
+            'daily_limit': 1008,
             'disabled': 1008,
             'server_text_off': 1008,
         }.get(reason, 1011)
@@ -435,6 +453,29 @@ class LiveWordsSession:
         OMI_LISTEN_LIVE_WORDS_SECONDS_TOTAL.inc(seconds)
         if self.fallback_mode:
             DISPLAY_ONLY_CONNECTED.inc(seconds)
+
+    async def _charge_daily_budget(self) -> None:
+        if not self.fallback_mode:
+            return
+        if self.provider_seconds >= FALLBACK_DAILY_MAX_SECONDS:
+            self.stop('daily_limit')
+        delta = self.provider_seconds - self._daily_budget_charged
+        if delta <= 0 or self.redis is None:
+            return
+        try:
+            async with asyncio.timeout(3):
+                total_raw = await self.redis.eval(
+                    _DAILY_BUDGET_CONSUME,
+                    1,
+                    _fallback_daily_key(self.uid),
+                    f'{delta:.3f}',
+                    str(FALLBACK_DAILY_TTL_SECONDS),
+                )
+            self._daily_budget_charged += delta
+            if float(total_raw) >= FALLBACK_DAILY_MAX_SECONDS:
+                self.stop('daily_limit')
+        except Exception as error:
+            logger.warning('live words daily budget update failed type=%s', type(error).__name__)
 
     def _retire_provider(self, outcome: str | None) -> None:
         """Ask the open stream to finish and let go of it. The phone's connection is not touched."""
@@ -623,6 +664,10 @@ async def _release_account_slot(redis: Any, key: str, token: str) -> None:
         logger.warning('live words slot release failed type=%s', type(error).__name__)
 
 
+def _fallback_daily_key(uid: str) -> str:
+    return f"live_words:fallback_daily:{{{uid}}}:{datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
+
+
 def _admit_fallback(uid: str, websocket: WebSocket) -> None:
     if not display_only_live_words_fallback_enabled():
         raise WebSocketException(code=1008, reason='Live words are off')
@@ -670,6 +715,11 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
     try:
         async with asyncio.timeout(SLOT_HANDOFF_SECONDS):
             redis = await get_async_redis_client()
+            if fallback_mode:
+                async with asyncio.timeout(3):
+                    used_raw = await redis.get(_fallback_daily_key(uid))
+                if used_raw is not None and float(used_raw) >= FALLBACK_DAILY_MAX_SECONDS:
+                    raise WebSocketException(code=1008, reason='Daily limit reached')
             while True:
                 started = loop.time()
                 async with asyncio.timeout(3):
@@ -710,7 +760,7 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
             except RuntimeError as error:
                 logger.error('live words accept failed uid=%s error_type=%s', uid, type(error).__name__)
                 return
-            session = LiveWordsSession(websocket, uid, device, codec, language)
+            session = LiveWordsSession(websocket, uid, device, codec, language, redis=redis)
             session.fallback_mode = fallback_mode
             watcher = create_named_task(
                 _watch_account_slot(redis, key, pending, token, deadline, session), name='live_words_slot_watch'
