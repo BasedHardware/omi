@@ -2979,6 +2979,7 @@
     "syncCardPausedOnPhone": "音声はこのスマートフォンに保存されています。",
     "unableToDetermineFirmwareVersion": "現在のファームウェアバージョンを特定できません",
     "applyCodeToCurrentPlan": "現在のプランに適用",
+    "monthlyProCodeOnly": "このコードは Omi Pro の月額プラン用です。",
     "subscriptionCodeResult": "{result, select, applied{現在のプランにコードを適用しました。} refused{このコードは適用できません。コードと対象プランを確認してください。} conflict{コードが使用済みか、プランに割引が適用されています。} rateLimited{試行回数が多すぎます。しばらく待ってからお試しください。} other{コードを適用できませんでした。もう一度お試しください。}}",
     "promoCode": "プロモコード",
     "enterPromoCode": "プロモコードを入力",

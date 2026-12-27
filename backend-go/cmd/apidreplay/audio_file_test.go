@@ -19,7 +19,7 @@ func TestAudioFile(t *testing.T) {
 	replay(t, unpackCases(t, "audio-file"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		var f audioCase
-		if err := json.Unmarshal(e.Case, &f); err != nil {
+		if err := json.Unmarshal(e.Raw, &f); err != nil {
 			t.Fatal(err)
 		}
 		if opusdec.Version() == "" && (strings.Contains(f.ID, "-original") && len(f.Then.Effects) == 3 || strings.HasSuffix(f.ID, "-opus")) {

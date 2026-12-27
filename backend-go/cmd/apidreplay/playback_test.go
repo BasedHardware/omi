@@ -190,7 +190,7 @@ func (f audioCase) server(t *testing.T) *httptest.Server {
 func audioPorts(t *testing.T, e env) synchttp.AudioPorts {
 	t.Helper()
 	var f audioCase
-	decoder := json.NewDecoder(bytes.NewReader(e.Case))
+	decoder := json.NewDecoder(bytes.NewReader(e.Raw))
 	decoder.UseNumber()
 	if err := decoder.Decode(&f); err != nil {
 		t.Fatal(err)

@@ -38,6 +38,11 @@ Columns:
 | 20 | `omi-admin-stats-precompute` (`:271`) | `*/30 * * * *` | `https://admin.omi.me/api/internal/precompute` | web admin (TypeScript), not `backend/` | admin caches | no | n/a | n/a | telemetry | out of scope | none: not Python backend |
 | 21 | `omi-admin-wall-warm` (`:291`) | `*/10 * * * *` | `https://admin.omi.me/api/internal/wall-warm` | web admin | admin caches | no | n/a | n/a | telemetry | out of scope | none: not Python backend |
 
+Additional Python declaration after this snapshot: `conversations-v3-parts-sweep` (prod only,
+paused, every five minutes outside the full sweep's window) calls `POST /v1/conversations-v3/sweep-transcript-parts` on backend-sync.
+It runs only the transcript retirement step of job 8. The shared discovery checkpoint and a transaction
+per marker protect overlapping runs. See the [runbook](../../../../backend/docs/runbooks/conversations-v3.md#recovery-sweep).
+
 Notes on the table:
 - Every HTTP sweep authenticates with `verify_cloud_tasks_oidc` (`backend/utils/cloud_tasks.py:779-813`) against the audience `.../v2/sync-jobs/run`, except `enrichment-maintenance`, which has its own verifier (`enrichment.py:77`). In Go these routes do not exist (contracts D8): a job kind has no HTTP surface to authenticate.
 - All 21 have `retry.max_retry: 0s` with the default retry count, so Scheduler itself does not redeliver on failure; the "double fire" column is about platform redelivery, manual runs and the Cloud Run job's own `maxRetries`.

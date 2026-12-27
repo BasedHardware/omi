@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudkms/v1"
 	"google.golang.org/api/idtoken"
 	"google.golang.org/api/option"
@@ -67,7 +68,7 @@ type finalizationRuntime struct {
 	gateway   llmgateway.Replayable
 }
 
-func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger, accounting ...docstore.Accounting) (finalizationRuntime, error) {
+func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger, registry *prometheus.Registry) (finalizationRuntime, error) {
 	if !cfg.quietRecovery && !cfg.summaryRepair && cfg.privateArchive == "" && cfg.retractionOrigin == "" && cfg.objectBucket == "" &&
 		cfg.gateway.BaseURL == "" {
 		if cfg.statusAudience != "" {
@@ -75,7 +76,7 @@ func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.
 		}
 		return finalizationRuntime{}, nil
 	}
-	docs, err := docstore.Open(startup, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}, accounting...)
+	docs, err := docstore.Open(startup, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}, newFinalizationFirestoreAccounting(registry))
 	if err != nil {
 		return finalizationRuntime{}, errors.New("could not open finalization document store")
 	}
@@ -99,7 +100,7 @@ func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.
 		offload = reader
 	}
 	wireFinalizationDocuments(runtime.family, store, offload, cfg.notesDedupe)
-	if wireErr := runtime.bindIntegrationDelivery(clk); wireErr != nil {
+	if wireErr := runtime.bindIntegrationDelivery(clk, registry); wireErr != nil {
 		return finalizationRuntime{}, errors.Join(wireErr, runtime.close())
 	}
 	if wireErr := runtime.bindFinalizationGateway(cfg.gateway, clk); wireErr != nil {
@@ -211,15 +212,16 @@ func (m *finalizationRuntime) bindMaintenanceAdapters(ctx, startup context.Conte
 	return nil
 }
 
-func (m *finalizationRuntime) bindIntegrationDelivery(clk clock.Clock) error {
+func (m *finalizationRuntime) bindIntegrationDelivery(clk clock.Clock, registry *prometheus.Registry) error {
 	sender, err := integrations.NewSender(10*time.Second, clk)
 	if err != nil {
 		return err
 	}
 	m.sender = sender
-	m.family.Integrations = integrationDelivery{service: integrationfanout.Service{
-		Sender: sender, Receipts: integrations.Receipts{Store: m.docs},
-	}}
+	receipts := integrations.Receipts{Store: m.docs}
+	m.family.Integrations = newIntegrationDelivery(registry, integrationfanout.Service{
+		Sender: sender, Receipts: receipts, Conversations: receipts,
+	})
 	return nil
 }
 

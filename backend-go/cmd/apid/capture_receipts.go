@@ -33,7 +33,7 @@ func (b *batch) captureReceipts() (apix.Unit, error) {
 func (b *batch) openReceiptUnits(ctx context.Context, names []string) (bool, error) {
 	probe := slices.Contains(names, synchttp.CaptureReceiptsName) || slices.Contains(names, synchttp.CaptureUploadName)
 	wait := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if (probe || wait) && os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT") == "" {
+	if probe && os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT") == "" {
 		return false, errors.New("OMI_FLAGS_FIRESTORE_PROJECT required for sync receipt flags")
 	}
 	if !probe {

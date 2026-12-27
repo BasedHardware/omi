@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Jūsu audio ir saglabāts šajā tālrunī.",
     "unableToDetermineFirmwareVersion": "Nevar noteikt pašreizējo programmaparatūras versiju",
     "applyCodeToCurrentPlan": "Piemērot pašreizējam plānam",
+    "monthlyProCodeOnly": "Šis kods ir paredzēts Omi Pro mēneša plānam.",
     "subscriptionCodeResult": "{result, select, applied{Kods piemērots jūsu pašreizējam plānam.} refused{Šo kodu nevar piemērot. Pārbaudiet kodu un nepieciešamo plānu.} conflict{Kods jau izmantots vai jūsu plānam jau ir atlaide.} rateLimited{Pārāk daudz mēģinājumu. Uzgaidiet un mēģiniet vēlāk.} other{Kodu neizdevās piemērot. Mēģiniet vēlreiz.}}",
     "promoCode": "Reklāmas kods",
     "enterPromoCode": "Ievadiet reklāmas kodu",

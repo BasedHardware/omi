@@ -9069,6 +9069,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get applyCodeToCurrentPlan => '現在のプランに適用';
 
   @override
+  String get monthlyProCodeOnly => 'このコードは Omi Pro の月額プラン用です。';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

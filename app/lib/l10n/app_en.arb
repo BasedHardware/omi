@@ -10959,6 +10959,10 @@
     "@applyCodeToCurrentPlan": {
         "description": "Apply a code only to the existing subscription, regardless of highlighted checkout plan; never changes plans."
     },
+    "monthlyProCodeOnly": "This code is for the monthly Omi Pro plan.",
+    "@monthlyProCodeOnly": {
+        "description": "A code for monthly Omi Pro was entered on another plan. The code is still unused."
+    },
     "subscriptionCodeResult": "{result, select, applied{Code applied to your current plan.} refused{This code cannot be applied. Check the code and its required plan.} conflict{Code already used, or your plan already has a discount.} rateLimited{Too many tries. Please wait and try again later.} other{Could not apply this code. Please try again.}}",
     "@subscriptionCodeResult": {
         "description": "Existing-subscription code application result; never promises payment or entitlement. result: applied, refused, conflict, rateLimited, other.",

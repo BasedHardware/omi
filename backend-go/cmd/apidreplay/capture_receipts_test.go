@@ -112,7 +112,7 @@ func TestCaptureReceipts(t *testing.T) {
 func receiptReader(t *testing.T, e env) syncstore.Receipts {
 	t.Helper()
 	var f receiptCase
-	if err := json.Unmarshal(e.Case, &f); err != nil {
+	if err := json.Unmarshal(e.Raw, &f); err != nil {
 		t.Fatal(err)
 	}
 	percent := captureconfig.FramedPercent(func(k string) (string, bool) { v, ok := f.Given.Env[k]; return v, ok })

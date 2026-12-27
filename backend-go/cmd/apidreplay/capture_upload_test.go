@@ -79,7 +79,7 @@ func TestCaptureUpload(t *testing.T) {
 	replay(t, unpackCases(t, "capture-upload"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		var f parityCase
-		if err := json.Unmarshal(e.Case, &f); err != nil {
+		if err := json.Unmarshal(e.Raw, &f); err != nil {
 			t.Fatal(err)
 		}
 		if strings.HasSuffix(f.ID, "-flac") {
@@ -87,7 +87,7 @@ func TestCaptureUpload(t *testing.T) {
 		}
 		reader := receiptReader(t, e)
 		control = nil
-		expected := intakeControl(t, e.Case)
+		expected := intakeControl(t, e.Raw)
 		t.Cleanup(func() {
 			if expected != nil || control != nil {
 				t.Error("missing intake")

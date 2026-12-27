@@ -57,6 +57,7 @@ func (v *validation) optionalString(fields map[string]json.RawMessage, name stri
 	}
 	if utf8.RuneCountInString(value) > maxLen {
 		v.issue("string_too_long", "body", name, "String should have at most "+strconv.Itoa(maxLen)+" characters", value)
+		v.issues[len(v.issues)-1].Context = map[string]any{"max_length": maxLen}
 	}
 	return &value
 }
@@ -80,8 +81,10 @@ func (v *validation) queryInt(in apix.Input, name string, fallback, lower, upper
 		v.issues = append(v.issues, issues...)
 	case n < lower:
 		v.issue("greater_than_equal", "query", name, "Input should be greater than or equal to "+strconv.Itoa(lower), *raw)
+		v.issues[len(v.issues)-1].Context = map[string]any{"ge": lower}
 	case upper > 0 && n > upper:
 		v.issue("less_than_equal", "query", name, "Input should be less than or equal to "+strconv.Itoa(upper), *raw)
+		v.issues[len(v.issues)-1].Context = map[string]any{"le": upper}
 	}
 	return n
 }
