@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-day-show-more.png",
+      "platform": "mobile-ios",
+      "description": "The day has older conversations but the first page has no visible rows. Show more stays available.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
