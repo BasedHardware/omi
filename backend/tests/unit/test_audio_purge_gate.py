@@ -249,6 +249,9 @@ def test_an_original_is_only_left_when_another_conversation_may_need_it(metadata
         ('["c", "merged by hand"]', False),
         ('["c", "merged elsewhere"]', True),
         ('["c", "round"]', True),
+        ('["c", "deleted too"]', False),
+        ('["c", "deleted too", "other"]', True),
+        ('["c", "removed by a merge"]', True),
         ('["c", "unknown"]', True),
         ('not json', True),
         ('"c"', True),
@@ -262,6 +265,8 @@ def test_the_conversations_that_got_words_of_an_original_count(db, monkeypatch, 
     db.rows['users', UID, 'conversations', 'other'] = {'status': 'completed'}
     db.rows['users', UID, 'conversations', 'c'] = {'deleted': True}
     db.rows['users', UID, 'deleted_conversations', 'c'] = {'conversation_id': 'c'}
+    db.rows['users', UID, 'deleted_conversations', 'deleted too'] = {'conversation_id': 'deleted too'}
+    db.rows['users', UID, 'deleted_conversations', 'removed by a merge'] = {'kept_by_merge': True}
     monkeypatch.setattr(audio_purge, 'get_firestore_client', lambda: db)
     by_hand = {'merged by hand': 'c'}  # Its row is gone. The job of that merge says where it went.
     monkeypatch.setattr(audio_purge.archive_links, 'manual_target', lambda client, uid, cid, tx: by_hand.get(cid))
@@ -274,6 +279,43 @@ def test_the_conversations_that_got_words_of_an_original_count(db, monkeypatch, 
     assert item.delete.called is not kept
     audio_purge.delete_linked_originals(bucket, UID, 'c', real_gcs=False)
     assert item.delete.called, 'account erasure and operator erasures leave nothing'
+
+
+def test_a_merge_takes_the_original_of_what_it_joins(db, monkeypatch):
+    """Nobody deleted anything: the conversation it was joined to has the words and its own copy of the sound."""
+    db.rows['users', UID, 'conversations', 'joined'] = {'sync_merged_into': 'c'}
+    db.rows['users', UID, 'conversations', 'c'] = {'status': 'completed'}
+    monkeypatch.setattr(audio_purge, 'get_firestore_client', lambda: db)
+    item = blob('raw-mobile-batch/owner/original')
+    item.metadata = {'conversation_id': 'joined', 'final_conversation_ids': '["c", "joined"]'}
+    bucket = Mock()
+    bucket.list_blobs.side_effect = lambda prefix, **_: [item] if prefix.startswith('raw-mobile-batch/') else []
+
+    audio_purge.delete_linked_originals(bucket, UID, 'joined', real_gcs=False, keep_shared=True)
+    assert item.delete.called
+
+
+def test_a_link_that_cannot_be_looked_up_keeps_only_its_own_original(monkeypatch):
+    links = ['["c", "y"]', '["c", "x"]', '["c"]', '["c", "x"]']
+    items = [blob(f'raw-mobile-batch/owner/{at}') for at in range(len(links))]
+    for item, final in zip(items, links):
+        item.metadata = {'conversation_id': 'c', 'final_conversation_ids': final}
+    bucket = Mock()
+    bucket.list_blobs.side_effect = lambda prefix, **_: items if prefix.startswith('raw-mobile-batch/') else []
+    asked = []
+
+    def resolve(client, uid, cid):
+        asked.append(cid)
+        if cid == 'y':
+            raise ServiceUnavailable('down')
+        return cid, 'live'
+
+    monkeypatch.setattr(audio_purge, 'get_firestore_client', Mock())
+    monkeypatch.setattr(audio_purge.archive_links, 'resolve', resolve)
+    with pytest.raises(ServiceUnavailable):
+        audio_purge.delete_linked_originals(bucket, UID, 'c', real_gcs=False, keep_shared=True)
+    assert [item.delete.called for item in items] == [False, False, True, False]
+    assert asked.count('x') == 1, 'one look for each conversation'
 
 
 def test_stale_scan_cannot_send_next_delete_or_finish_successor(db):

@@ -1,5 +1,6 @@
 """Recover abandoned conversation prefix sweeps without timing out a GCS mutation."""
 
+import functools
 import json
 import logging
 import os
@@ -14,7 +15,7 @@ from google.cloud import firestore
 from google.cloud.storage.retry import DEFAULT_RETRY
 from prometheus_client import Counter
 
-from database import archive_links, legal_holds as holds
+from database import archive_links, conversation_tombstones, legal_holds as holds
 from database._client import get_firestore_client
 
 logger = logging.getLogger(__name__)
@@ -37,14 +38,19 @@ def recoverable() -> bool:
     return not (os.getenv('BUCKET_CANONICAL_AUDIO') or os.getenv('OMI_LOCAL_STORAGE_ROOT'))
 
 
-def _merged_into(uid, link, conversation_id):
+def _is_another(uid, conversation_id, link):
+    """Whether a final link is a conversation of its own that its owner did not delete."""
+    client = get_firestore_client()
     try:
-        return archive_links.resolve(get_firestore_client(), uid, link)[0] == conversation_id
+        end, state = archive_links.resolve(client, uid, link)
+        if end == archive_links.resolve(client, uid, conversation_id)[0]:
+            return False  # One was merged into the other.
     except archive_links.UnresolvedRedirect:
-        return False
+        return True
+    return state != 'deleted' or conversation_tombstones.deletion_of(client, uid, end) is None
 
 
-def _shared(uid, metadata, conversation_id):
+def _shared(metadata, conversation_id, is_another):
     """Whether an original may belong to another conversation. Links that cannot be read count as shared.
 
     The final links name every conversation that got words of it, also the one it was sent to when that was merged.
@@ -57,7 +63,7 @@ def _shared(uid, metadata, conversation_id):
         return True
     if not isinstance(links, list) or any(link != conversation_id for link in [*links, owner or conversation_id]):
         return True
-    return not all(_merged_into(uid, link, conversation_id) for link in final)
+    return any(is_another(link) for link in final)
 
 
 def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs, keep_shared=False):
@@ -65,6 +71,8 @@ def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs, keep_shar
     # conversation removes the shared original too, so its audio cannot
     # remain in another conversation's canonical object. ``keep_shared`` leaves
     # it for now: its links and the deletion tombstone still say what is owed.
+    is_another = functools.cache(functools.partial(_is_another, uid, conversation_id))
+    failed = None
     for prefix in ('raw-sync', 'raw-mobile-batch'):
         for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
             metadata = blob.metadata or {}
@@ -73,13 +81,20 @@ def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs, keep_shar
             except (TypeError, ValueError):
                 links = []
             if metadata.get('conversation_id') == conversation_id or conversation_id in links:
-                if keep_shared and _shared(uid, metadata, conversation_id):
+                try:
+                    shared = keep_shared and _shared(metadata, conversation_id, is_another)
+                except Exception as error:  # Its other files must not wait for this read.
+                    failed = error
+                    continue
+                if shared:
                     logger.info('event=conversation_audio_purge outcome=shared_original_kept')
                     continue
                 if real_gcs and holds.audio_purge_authority() is not None:
                     delete_generation(blob)
                 else:
                     blob.delete()
+    if failed is not None:
+        raise failed
 
 
 def _check_target(uid, path, generation, metageneration):
