@@ -6023,8 +6023,19 @@
         "type": "object"
       },
       "ButtonAgentSetup": {
-        "description": "What the person sends to the agent so that it answers the button, and the page to send it from.",
+        "description": "What the person sends to the agent so that it answers the button, and the page to send it from.\n\n``app_url`` opens that page in the agent's own app. It is missing when only the browser can do this step.",
         "properties": {
+          "app_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Url"
+          },
           "message": {
             "title": "Message",
             "type": "string"

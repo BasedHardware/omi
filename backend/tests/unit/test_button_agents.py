@@ -559,8 +559,16 @@ def test_setup_steps_come_from_the_server(app):
     typed = parse_qs(urlsplit(unquote(chat)).query)
     assert 'button.pressed' in chatgpt['message'] and typed['prompt'] == [chatgpt['message']]
     assert (typed['surface'], typed['no_universal_links']) == (['work'], ['1'])  # An iPhone stays in the browser.
+    in_app = urlsplit(chatgpt['app_url'])
+    assert (in_app.netloc, in_app.path) == ('chatgpt.com', '/')
+    assert parse_qs(in_app.query) == {'surface': ['work'], 'prompt': [chatgpt['message']]}  # The app takes this one.
+
     claude = app.get('/v1/users/button-agents/claude/setup').json()
-    assert 'routine-fire-payload' in claude['message'] and claude['url'].startswith(
-        'https://claude.ai/code/routines/new'
-    )
+    page = urlsplit(claude['url'])
+    assert 'routine-fire-payload' in claude['message']
+    # Claude's Android app claims links to /code/routines, but not the login page.
+    assert (page.netloc, page.path, page.fragment) == ('claude.ai', '/login', 'no_universal_links')
+    assert parse_qs(page.query) == {'returnTo': ['/code/routines/new#no_universal_links']}
+    assert claude['app_url'] is None  # The token is shown on the web only.
+
     assert app.get('/v1/users/button-agents/muse/setup').status_code == 404
