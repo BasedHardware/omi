@@ -21,8 +21,10 @@ import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -50,7 +52,10 @@ Future<ProviderLinkResult?> completeProviderLinkAndMigrate({
 }
 
 class AuthenticationProvider extends BaseProvider {
-  FirebaseAuth get _auth => FirebaseAuth.instance;
+  FirebaseAuth get _auth => firebaseAuth;
+
+  @visibleForTesting
+  FirebaseAuth get firebaseAuth => FirebaseAuth.instance;
 
   User? user;
   String? authToken;
@@ -102,8 +107,14 @@ class AuthenticationProvider extends BaseProvider {
     if (_auth.currentUser?.uid != uid) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
       final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
-      final changed = data.pendingDeletion ? pending.add(uid) : pending.remove(uid);
+      final changed = opensAccount(data) ? pending.remove(uid) : pending.add(uid);
       if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
+      if (const {AccountStanding.active, AccountStanding.billingFailed}.contains(data.standing)) {
+        // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
+        if (changed) AuthService.instance.accountReturned(uid);
+        await dropPutOffDeletion(uid);
+      }
+      await settleDeletedAccount(uid, data.standing);
     }
     return result;
   }
@@ -395,7 +406,7 @@ class AuthenticationProvider extends BaseProvider {
       }
       final deletion = await checkAccountDeletion(refresh: true);
       if (_auth.currentUser?.uid != newUid) return;
-      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when !status.pendingDeletion) {
+      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when opensAccount(status)) {
         NotificationService.instance.saveNotificationToken();
         try {
           final timeZone = (await FlutterTimezone.getLocalTimezone()).identifier;
