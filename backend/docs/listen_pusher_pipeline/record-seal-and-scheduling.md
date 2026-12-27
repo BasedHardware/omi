@@ -301,6 +301,9 @@ Prepared EOF/deadline recovery still blocks default-on admission. See the
 Admission is limited to consented `batch_live_v1` owners with matching source/device and a fresh privacy/deletion fence. It does not enable
 token leases or provider work.
 
+A session mismatch refusal returns HTTP 409 and leaves the original on the device. The retired
+[refusal experiment](../runbooks/record-wal-rollover-probe.md) no longer reads audio after this decision.
+
 Before negative coverage memos or decoding can discard upload paths, every original file is validated and retained create-only under
 `record-wal/{uid}/{conversation_id}/`. A versioned, all-file receipt pins its plaintext digest/size/name, codec/time, object generation and
 stored checksum. The same transaction advances the record upload revision and creates stable per-file obligations and outbox wakes. A
