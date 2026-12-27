@@ -6,10 +6,8 @@ import {
   useState,
   useCallback,
   useMemo,
-  useLayoutEffect,
   ReactNode,
 } from 'react';
-import { setVoiceThread } from './useVoiceDraft';
 import { useChat as useChatSession } from '@/hooks/useChat';
 
 type SharedChat = ReturnType<typeof useChatSession>;
@@ -62,10 +60,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     appId: selectedAppId ?? undefined,
     chatSessionId: selectedChatSessionId,
   });
-
-  useLayoutEffect(() => {
-    setVoiceThread(selectedAppId, selectedChatSessionId);
-  }, [selectedAppId, selectedChatSessionId]);
 
   const openChat = useCallback(() => setIsOpen(true), []);
   const closeChat = useCallback(() => setIsOpen(false), []);

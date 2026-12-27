@@ -179,27 +179,11 @@ describe('dictation across navigation', () => {
     expect(readChatDraft(chatDraftKeys.panel)).toBe('before');
   });
 
-  it('releases the recorder if the chat changes before stop', async () => {
-    render(
-      <ChatProvider>
-        <PanelControls />
-      </ChatProvider>,
-    );
-    await act(async () => void toggle());
-    await act(
-      async () => void fireEvent.click(screen.getByTitle('Click to start recording')),
-    );
-    await act(async () => void fireEvent.click(screen.getByText('Switch thread')));
-    fireEvent.click(screen.getByTitle('Click to stop and transcribe'));
-    expect(transcribeVoiceMessage).not.toHaveBeenCalled();
-    expect(screen.getByTitle('Click to start recording')).toBeEnabled();
-  });
-
-  it('drops words if the chat changes while the panel is closed', async () => {
+  it('keeps words in the shared draft if the chat changes', async () => {
     const finish = await closeDuringTranscription();
     fireEvent.click(screen.getByText('Switch thread'));
     await finish();
-    expect(readChatDraft(chatDraftKeys.panel)).toBe('before');
+    expect(readChatDraft(chatDraftKeys.panel)).toBe('before words');
   });
 
   it('appends to edits made after returning to Home', async () => {
