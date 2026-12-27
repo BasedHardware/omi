@@ -34,7 +34,6 @@ const _kept = <String, _Owner>{
   'omiButtonActionsEnabled': _Owner.pendant,
   'companionAssociationPrompted': _Owner.phone,
   'autoSyncOfflineRecordings': _Owner.pendant,
-  'batchAudioDir': _Owner.phone,
   'localRecordingJobs': _Owner.phone,
   'localRecordingJobsCorrupt': _Owner.phone,
   fcmRegistrationOrderKey: _Owner.phone,
@@ -132,6 +131,8 @@ void main() {
     SharedPreferences.setMockInitialValues({
       ...keptValues,
       'uid': 'first',
+      'batchAudioDir': '/Documents/.capture-first',
+      originalBatchDirectoryKey: '/Documents',
       'pairedDeviceIds:first': ['AA:BB', 'CC:DD'],
     });
     await SharedPreferencesUtil.init();
@@ -149,6 +150,8 @@ void main() {
 
     await clearPreferencesForSignOut();
     final store = await SharedPreferences.getInstance();
+    expect(store.containsKey('batchAudioDir'), isFalse);
+    expect(store.containsKey(originalBatchDirectoryKey), isFalse);
     expect(store.getKeys().difference(_kept.keys.toSet()), isEmpty, reason: 'undeclared values leave with the account');
     expect(prefs.accountSavedDevice.id, isEmpty, reason: 'nobody is signed in');
     expect(prefs.accountSavedDevices, isEmpty);
