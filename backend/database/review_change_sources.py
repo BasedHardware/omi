@@ -1,6 +1,6 @@
-"""Which review changes show words of a recording that carries the pre-pairing mark.
+"""The recordings behind review changes and questions: marked before pairing, or deleted.
 
-Mirrors changeConversations, changeTasks and shownMemories in backend-go/internal/adapters/reviewstore/changes.go.
+``without_marked`` mirrors changeConversations, changeTasks and shownMemories in backend-go/internal/adapters/reviewstore/changes.go.
 """
 
 from __future__ import annotations
@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping, Sequence
 
 from database import review_store as store
+from models.agent_refs import base_ref
 from models.pre_pairing_quarantine import (
     PAIRING_READ_FIELDS,
     WITHHELD_FIELDS,
@@ -78,6 +79,15 @@ def _stored(uid: str, collection: str, ids: Iterable[str], fields: Sequence[str]
         for snapshot in store.client().get_all(refs[start : start + 100], field_paths=fields)
         if snapshot.exists
     }
+
+
+def require_sources(uid: str, tx, refs: Iterable[str]) -> None:
+    """Deleting a conversation erases its questions once, so none may be stored after that."""
+    for path in sorted({base_ref(ref) for ref in refs if ref.startswith('conversations/')}):
+        collection, key = path.split('/', 1)
+        row = store.user(uid).collection(collection).document(key).get(field_paths=['deleted'], transaction=tx)
+        if not row.exists or (row.to_dict() or {}).get('deleted'):
+            raise store.ReviewStale('Question source deleted')
 
 
 def without_marked(uid: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -82,6 +82,7 @@ def harness(monkeypatch):
         'get_person',
         lambda uid, key, **kwargs: store.user(uid).collection('people').document(key).get().to_dict(),
     )
+    store.user(UID).collection('conversations').document('toy').set({'id': 'toy'})
     for key in ('a', 'b'):
         store.user(UID).collection('people').document(key).set({'name': key})
         store.user(UID).collection('knowledge_nodes').document('person:' + key).set(

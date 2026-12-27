@@ -102,7 +102,7 @@ class _FakeDocumentReference(StrictFirestoreDocument):
         ]
 
     def get(self, transaction=None, *, field_paths=None):
-        assert field_paths in (None, ['sync_batch_session_id'])
+        assert field_paths in (None, ['sync_batch_session_id'], ['started_at', 'created_at'])
         if transaction is not None:
             transaction._assert_reference_belongs(self)
             transaction._assert_read_allowed()

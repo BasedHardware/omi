@@ -16,7 +16,7 @@ from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_merge_policy
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
-from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
+from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger, review_erasure
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
@@ -63,6 +63,7 @@ from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, pyt
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus
 from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
+from models.review_context import spoken_at
 from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, project_card
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
@@ -4415,6 +4416,9 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
         logger.warning('capture group cleanup failed before delete conversation=%s', conversation_id)
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
+    started = conversation_ref.get(field_paths=['started_at', 'created_at']).to_dict() or {}
+    spoken = {conversation_id: spoken_at(started)}
+    review_erasure.erase_quotes(uid, spoken, firestore_client=db)
     for sub in conversation_ref.collections():
         if merge_claim is not None and sub.id == transcript_multipart.COLLECTION:
             continue  # The parent delete can still be refused. It takes the parts with it.
@@ -4433,6 +4437,7 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     # Corrections and the automatic summary retry marker are sibling owner documents, not children.
     user_ref.collection('transcript_corrections').document(conversation_id).delete()
     user_ref.collection('summary_auto_retry').document(conversation_id).delete()
+    review_erasure.erase_review(uid, spoken, firestore_client=db)
     # The in-flight ledger is also a sibling; the fence stops new writes but
     # does not remove the row that already exists.
     delete_pipeline_ledger_row(uid, conversation_id)
@@ -4494,7 +4499,7 @@ def delete_imported_limitless_conversations(
 
     full_delete_ids: List[str] = []
     batch_delete_refs: List[Any] = []
-    batch_delete_ids: List[str] = []
+    spoken: Dict[str, Optional[datetime]] = {}
     touched_folder_ids: set[str] = set()
 
     for doc in query.stream():
@@ -4511,12 +4516,15 @@ def delete_imported_limitless_conversations(
             full_delete_ids.append(cid)
         else:
             batch_delete_refs.append(doc.reference)
-            batch_delete_ids.append(cid)
+            spoken[cid] = spoken_at(raw)
 
     for cid in full_delete_ids:
         delete_conversation(uid, cid)
 
+    batch_delete_ids = list(spoken)
     if batch_delete_refs:
+        # First, because a retry no longer finds the rows that are already gone. Then for what was asked meanwhile.
+        review_erasure.erase_review(uid, spoken, firestore_client=client)
         batch = client.batch()
         pending = 0
         for ref in batch_delete_refs:
@@ -4528,6 +4536,7 @@ def delete_imported_limitless_conversations(
                 pending = 0
         if pending > 0:
             batch.commit()
+        review_erasure.erase_review(uid, spoken, firestore_client=client)
 
     deleted_ids = [*full_delete_ids, *batch_delete_ids]
     if deleted_ids:

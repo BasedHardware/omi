@@ -113,8 +113,10 @@ def enqueue_review_proposal(
     @firestore.transactional
     def enqueue(tx):
         from database.dream_effect_fence import assert_active
+        from database.review_change_sources import require_sources
 
         assert_active(uid, tx)
+        require_sources(uid, tx, [item.source_ref or '', *((source or {}).get('records') or {})])
         budget = (budget_ref.get(transaction=tx).to_dict() or {}) if is_agent or dream_run_id else {}
         current = decode_doc(uid, ref.get(transaction=tx).to_dict()) or {}
         if marker is not None and marker.get(transaction=tx).exists:
