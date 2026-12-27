@@ -484,7 +484,7 @@ class StatusBudget:
             self._remaining -= wait
             return wait
 
-    def refund(self, unused):
+    def refund(self, unused: float) -> None:
         if unused > 0:
             with self._lock:
                 self._remaining += unused
@@ -493,7 +493,7 @@ class StatusBudget:
 status_budget: ContextVar[StatusBudget | None] = ContextVar('cap_hold_status_budget', default=None)
 
 
-def _optional_status(uid, job):
+def _optional_status(uid: str, job: str) -> dict[str, Any] | None:
     budget = status_budget.get()
     wait = budget.reserve() if budget else 1.0
     if not wait:
