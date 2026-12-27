@@ -50,7 +50,7 @@ func (b *batch) memoryProduct() (*memorystore.Product, error) {
 		return b.memoryReader, nil
 	}
 	product := memorystore.NewProduct(b.memoryPages(), crypt.New(secret), os.Getenv("OMI_MEMORY_READ_RETRY_BURST"), os.Getenv("FIRESTORE_READ_LEVERS"))
-	product.IndexedListReads = b.conversationList.IndexedListReads
+	product.IndexedListReads = indexedListReads()
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("MEMORY_OWN_SENSITIVE_ENABLED"))) {
 	case "0", "false", "off", "no":
 		product.DisableOwnSensitive = true

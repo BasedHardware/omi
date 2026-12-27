@@ -31,7 +31,7 @@ const HistoryFailure apix.Reason = "history_unavailable"
 func HistoryUnit(reader HistoryReader) apix.Unit {
 	r := apix.Route{Method: "GET", Pattern: "/v3/memories/ledger-history", Policy: apix.Policy{
 		Effect: apix.EffectPureRead, AuthActivity: apix.AuthWithActivityHooks,
-		Auth:     []apix.AuthClass{apix.AuthFirebaseUser},
+		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		RateLimit: apix.NoRateLimit(), Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainMemories,
 	}, Handle: apix.Typed(historyQuery, reader.LedgerHistory, historyResponse)}
