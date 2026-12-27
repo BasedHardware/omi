@@ -8,6 +8,23 @@ abstract interface class PhoneMicDraft {
   Future<void> discard();
 }
 
+extension _DraftFinish on CaptureController {
+  // A notification or Live Activity can also ask to finish. A private take
+  // has no live conversation to process. Stop only its own input for review.
+  CaptureEvent _finishEvent(FinishRequested event) {
+    final key = _phoneDraft?.sessionKey;
+    if (key == null || (event.phoneSessionKey != null && key != event.phoneSessionKey) || !ownsPhoneMicSession(key)) {
+      return event;
+    }
+    return PhoneStopRequested(reason: 'user_stopped', userStop: true, sessionKey: key);
+  }
+
+  Future<void> _requestFinish(FinishRequested event) async {
+    final outcome = await _capture.dispatch(_finishEvent(event));
+    outcome.throwIfFailed();
+  }
+}
+
 class _PhoneDraft implements PhoneMicDraft {
   _PhoneDraft(this.controller, this.ledger, this.admits, this.onLevel, this.onStopped)
       : owner = controller._preferences.uid,
@@ -110,7 +127,7 @@ class _PhoneDraft implements PhoneMicDraft {
     if (!await pause() || !_current) return false;
     _latchPolicy();
     try {
-      _saved = await ledger.savePhoneDraft(
+      final wal = await ledger.savePhoneDraft(
         recording: recording,
         owner: owner,
         generation: generation,
@@ -119,8 +136,17 @@ class _PhoneDraft implements PhoneMicDraft {
         localOnly: localOnly,
         current: () => _current,
       );
-      if (_saved) retire();
-      return _saved;
+      if (wal == null) return false;
+      _saved = true;
+      retire();
+      // The committed take is already safe. A transient recovery failure must
+      // never turn Save into a second write. Use the capture owner's wake path.
+      if (isAutoUploadEligible(wal)) {
+        unawaited(controller._autoSyncSessionWals(trigger: WakeTrigger.liveTailDurable).catchError(
+              (Object e, StackTrace stack) => controller._reportDetachedCaptureError('phone draft recovery', e, stack),
+            ));
+      }
+      return true;
     } catch (e) {
       Logger.debug('First recording save failed: ${e.runtimeType}');
       return false;

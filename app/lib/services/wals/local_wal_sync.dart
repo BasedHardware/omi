@@ -2410,11 +2410,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         if (durableWals.any(
           (wal) => wal.totalFrames > 0 && wal.syncedFrameOffset == wal.totalFrames && isAutoUploadEligible(wal),
         )) {
-          unawaited(
-            RecordingTransferCoordinator.instance.wake(
-              WakeTrigger.liveTailDurable,
-            ),
-          );
+          unawaited(RecordingTransferCoordinator.instance.wake(WakeTrigger.liveTailDurable));
         }
       }
     }

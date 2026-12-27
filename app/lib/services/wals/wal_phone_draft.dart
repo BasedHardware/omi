@@ -3,7 +3,7 @@ part of 'local_wal_sync.dart';
 /// Commit a bounded, explicitly approved first recording. Until the index
 /// transaction succeeds neither the cloud nor on-device drains may see it.
 extension PhoneDraftCustody on LocalWalSyncImpl {
-  Future<bool> savePhoneDraft({
+  Future<Wal?> savePhoneDraft({
     required String recording,
     required String owner,
     required int generation,
@@ -14,13 +14,13 @@ extension PhoneDraftCustody on LocalWalSyncImpl {
   }) =>
       _enqueueBuffer(() async {
         bool valid() => _isCurrent(generation) && owner == _currentWalOwnerUid() && current();
-        if (!valid() || recording.isEmpty || frames.isEmpty) return false;
+        if (!valid() || recording.isEmpty || frames.isEmpty) return null;
         final bytes = encodeWalFrames(frames);
-        if (!await ensureStorageAdmission(bytes: bytes.length, admittedGeneration: generation)) return false;
+        if (!await ensureStorageAdmission(bytes: bytes.length, admittedGeneration: generation)) return null;
         File? reserved;
         var committed = false;
         try {
-          if (!valid()) return false;
+          if (!valid()) return null;
           final wal = Wal(
             codec: BleAudioCodec.opus,
             timerStart: started.millisecondsSinceEpoch ~/ 1000,
@@ -37,7 +37,7 @@ extension PhoneDraftCustody on LocalWalSyncImpl {
           );
           final name = await _uniqueStorageFileName(wal);
           final path = await Wal.getFilePath(name);
-          if (path == null || !valid()) return false;
+          if (path == null || !valid()) return null;
           wal.filePath = name;
           final file = File(path);
           await file.create(exclusive: true);
@@ -62,13 +62,10 @@ extension PhoneDraftCustody on LocalWalSyncImpl {
             if (saved) _wals.add(wal);
             _retiredWals.remove(wal);
           });
-          if (!committed || !valid()) return false;
+          if (!committed || !valid()) return null;
           _notifyUpdated(generation);
           if (wal.holdForUser) heldRevision.value++;
-          if (isAutoUploadEligible(wal)) {
-            unawaited(RecordingTransferCoordinator.instance.wake(WakeTrigger.liveTailDurable));
-          }
-          return true;
+          return wal;
         } finally {
           _releaseAdmission(bytes.length);
           if (!committed && reserved != null) await LiveWalReceipt.discardReceiptlessAudio(reserved);

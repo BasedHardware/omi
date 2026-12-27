@@ -3,6 +3,25 @@
 part of 'capture_controller.dart';
 
 extension _MicrophoneCapture on CaptureController {
+  Future<bool> _checkPhonePermission() async {
+    final intent = _micIntent;
+    final uid = _preferences.uid;
+    final draft = _phoneDraft;
+    if (!_phoneEnabled || draft?._current == false) return false;
+    if (!await _requestMicrophone()) {
+      _micPermissionDenied = intent == _micIntent && uid == _preferences.uid;
+      return false;
+    }
+    return draft?._current != false &&
+        intent == _micIntent &&
+        _micCallEpoch == _callCaptureEpoch &&
+        !_captureControllerDisposed &&
+        !_omiCallActive &&
+        _phoneEnabled &&
+        uid == _preferences.uid &&
+        _capture.stagedReadModel.state.active?.accountId == uid;
+  }
+
   Future<String> _startPhoneMicSession({_PhoneDraft? draft}) async {
     if (!canStartPhoneMic) throw StateError('Capture unavailable');
     _micIntent++;

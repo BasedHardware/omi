@@ -3635,21 +3635,6 @@ class CaptureController extends ChangeNotifier
   /// Finish the current device conversation.
   Future<void> finishCapture() => _requestFinish(FinishRequested(tappedAt: DateTime.now()));
 
-  // A notification or Live Activity can also ask to finish. A private take
-  // has no live conversation to process. Stop only its own input for review.
-  CaptureEvent _finishEvent(FinishRequested event) {
-    final key = _phoneDraft?.sessionKey;
-    if (key == null || (event.phoneSessionKey != null && key != event.phoneSessionKey) || !ownsPhoneMicSession(key)) {
-      return event;
-    }
-    return PhoneStopRequested(reason: 'user_stopped', userStop: true, sessionKey: key);
-  }
-
-  Future<void> _requestFinish(FinishRequested event) async {
-    final outcome = await _capture.dispatch(_finishEvent(event));
-    outcome.throwIfFailed();
-  }
-
   // -- Pendant suspension ------------------------------------------------------
 
   Future<void> _suspendPendantBody({required SuspendReason reason, required bool wasPaused}) async {
@@ -5140,24 +5125,7 @@ class CaptureController extends ChangeNotifier
           _recordingTelemetry.complete(reason: 'session_roll');
           return _recordingTelemetry.prepare(source: telemetrySource, requestOrigin: requestOrigin);
         },
-        checkPhonePermission: () async {
-          final intent = _micIntent;
-          final uid = _preferences.uid;
-          final draft = _phoneDraft;
-          if (!_phoneEnabled || draft?._current == false) return false;
-          if (!await _requestMicrophone()) {
-            _micPermissionDenied = intent == _micIntent && uid == _preferences.uid;
-            return false;
-          }
-          return draft?._current != false &&
-              intent == _micIntent &&
-              _micCallEpoch == _callCaptureEpoch &&
-              !_captureControllerDisposed &&
-              !_omiCallActive &&
-              _phoneEnabled &&
-              uid == _preferences.uid &&
-              _capture.stagedReadModel.state.active?.accountId == uid;
-        },
+        checkPhonePermission: _checkPhonePermission,
         readSnapshot: () => _preferences.getString(_captureSnapshotKey),
         persistSnapshot: (encoded) => _preferences.saveString(_captureSnapshotKey, encoded),
         runStage: _runCaptureStage,
