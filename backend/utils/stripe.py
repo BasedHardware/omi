@@ -12,7 +12,7 @@ from config import prepaid_year, subscription_end
 from database import redis_db
 from database.checkout_intents import AccountChanged
 from utils.checkout_guard import AlreadySubscribed, create as guarded_checkout
-from utils import local_currency, subscription_schedule_discounts
+from utils import local_currency, monthly_coupon, subscription_schedule_discounts
 from utils.trial_reminder import checkout_trial_terms
 import logging
 
@@ -327,7 +327,8 @@ def create_subscription_checkout_session(
             session_params['discounts'] = [{'coupon': coupon_id}]
         elif promotion_code_id:
             session_params['discounts'] = [{'promotion_code': promotion_code_id}]
-        else:
+        elif monthly_coupon.is_monthly_pro(price):
+            # Stripe scopes hosted codes to products. Monthly and yearly Pro share one product.
             session_params['allow_promotion_codes'] = True
 
         if customer_id:
@@ -411,16 +412,20 @@ def _extract_discount_coupon_id(discount: Mapping) -> Optional[str]:
     )
 
 
-def _prepaid_year_targets(phase: Mapping) -> set[Optional[str]]:
+def _prepaid_year_targets(phase: Mapping) -> set[tuple[Optional[str], int]]:
     """Return the prepaid item price IDs, with None for a phase-wide coupon."""
-    targets: set[Optional[str]] = set()
-    if subscription_schedule_discounts.discount_coupon_id(phase) in prepaid_year.COUPON_IDS:
-        targets.add(None)
+    targets: set[tuple[Optional[str], int]] = set()
+    coupon = subscription_schedule_discounts.discount_coupon_id(phase)
+    if coupon in prepaid_year.YEAR_MONTHS:
+        targets.add((None, prepaid_year.YEAR_MONTHS[coupon]))
     for target in (phase, *(phase.get('items') or [])):
         for discount in target.get('discounts') or []:
-            if isinstance(discount, Mapping) and _extract_discount_coupon_id(discount) in prepaid_year.COUPON_IDS:
+            coupon = _extract_discount_coupon_id(discount) if isinstance(discount, Mapping) else None
+            if coupon in prepaid_year.YEAR_MONTHS:
                 price = target.get('price')
-                targets.add(price.get('id') if isinstance(price, Mapping) else price)
+                targets.add(
+                    (price.get('id') if isinstance(price, Mapping) else price, prepaid_year.YEAR_MONTHS[coupon])
+                )
                 break
     return targets
 
@@ -482,8 +487,8 @@ def _cancel_schedule(
             continue
         if removed:
             start = retained[-1]['end_date']
-            # The coupon covers 12 calendar months, including any leap day in the new interval.
-            end_date = prepaid_year.anniversary(start)
+            months = max(months for _, months in _prepaid_year_targets(phase))
+            end_date = prepaid_year.add_months(start, months)
             if phase.get('trial_end') == phase['end_date']:
                 phase['trial_end'] = end_date
             elif phase.get('trial_end'):

@@ -273,6 +273,8 @@ def _prepaid_on_trial(uid: str, code: str, subscription_id: str) -> Optional[dic
     try:
         prepaid_code_redemption.redeem_locked(uid, code, subscription_id)
     except prepaid_code_redemption.PrepaidCodeError as error:
+        if error.reason == prepaid_code_redemption.MONTHLY_ONLY:
+            raise RedemptionError(400, monthly_coupon.WRONG_PLAN) from error
         if error.reason == prepaid_code_redemption.NOT_PREPAID:
             return None
         raise RedemptionError(

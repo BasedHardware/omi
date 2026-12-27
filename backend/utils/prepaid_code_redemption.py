@@ -47,10 +47,11 @@ INVALID = 'invalid_code'
 USED = 'code_used'
 EXPIRED = 'code_expired'
 HAS_PLAN = 'has_plan'
+MONTHLY_ONLY = 'monthly_only'
 NOT_PREPAID = 'not_prepaid'
 NOT_ELIGIBLE = 'not_eligible'
 TRY_AGAIN = 'try_again'
-REASONS = frozenset({INVALID, USED, EXPIRED, HAS_PLAN, NOT_PREPAID, NOT_ELIGIBLE, TRY_AGAIN})
+REASONS = frozenset({INVALID, USED, EXPIRED, HAS_PLAN, MONTHLY_ONLY, NOT_PREPAID, NOT_ELIGIBLE, TRY_AGAIN})
 
 CODE_KINDS = (
     ('OMIYEAR', re.compile(r'OMIYEAR[0-9]{0,4}')),
@@ -388,6 +389,13 @@ def _redeem(uid: str, raw_code: str, trial_subscription_id: Optional[str]) -> di
     monthly, months = _classify(promo, uid, now)
     coupon = promo.get('coupon') or {}
     trial = prepaid_trial.find(uid)
+    if trial and monthly_coupon.requires_monthly_pro(promo):
+        # The overlap path creates a new subscription before the normal plan checks.
+        live = stripe.Subscription.retrieve(trial['id'])
+        if not prepaid_trial.matches(uid, trial, live):
+            raise PrepaidCodeError(409, HAS_PLAN)
+        if not monthly_coupon.is_monthly(live['items']['data'][0]['price']):
+            raise PrepaidCodeError(400, MONTHLY_ONLY)
     if trial or trial_subscription_id:
         # A fixed yearly discount can exceed a monthly charge. Keep such offers on the
         # existing subscription form, where the original price and minimum are checked.

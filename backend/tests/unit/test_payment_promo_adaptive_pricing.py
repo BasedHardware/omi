@@ -79,7 +79,7 @@ def test_promo_free_checkout_disables_adaptive_pricing(trial_period_days, custom
         promotion_code_id=None, trial_period_days=trial_period_days, customer_id=customer_id
     )
 
-    assert params['allow_promotion_codes'] is True
+    assert 'allow_promotion_codes' not in params
     assert 'discounts' not in params
     assert params['adaptive_pricing'] == {'enabled': False}
     assert params['currency'] == 'usd'

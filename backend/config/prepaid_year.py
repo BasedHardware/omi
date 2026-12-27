@@ -1,14 +1,4 @@
-"""Shopify prepaid year: a year of Omi Pro bought on Shopify and redeemed in the app. Pure module: stdlib only.
-
-The buyer redeems the Sky Pilot code at Stripe Checkout (often behind a 7-day trial) or onto a running trial
-(``/v1/payments/redeem-code``). Either way the subscription carries a discount whose coupon is 100% off for 12
-months, and Stripe keeps that discount's ``start`` (the redemption) and ``end`` (12 months later) from then on.
-The discount's coupon id is the marker, not the code typed or any subscription metadata.
-
-A cancel stops the renewal after the year. A cancel at period end during the trial used to end the subscription at
-trial end, losing the paid year (Dec 2026). A period-end cancel of a prepaid year therefore ends it at the year's end
-instead (Stripe ``cancel_at``). A cancel that ends the subscription now (a refund) is never moved.
-"""
+"""Prepaid Pro terms on Stripe subscriptions. Refunds and earlier fixed ends always win."""
 
 from __future__ import annotations
 
@@ -16,9 +6,9 @@ from calendar import monthrange
 from datetime import datetime, timezone
 from typing import Mapping, Optional
 
-# Stripe coupon ids of the Shopify prepaid year (Stripe coupon metadata: channel shopify-skypilot). The older
-# PchpQw20 coupon is ``once`` with no end date and has had no active code since this one replaced it on Nov 2 2026.
-COUPON_IDS = frozenset({'omi_shopify_pro_year_20261102'})
+YEAR_MONTHS = {'omi_shopify_pro_year_20261102': 12, 'omi_shopify_pro_2year_20261227': 24}
+SHORT_MONTHS = {'31HHBoYp': 1, 'J772qq1M': 1, 'B5XN4vco': 3, '6Y0T3Rby': 3}
+COUPON_IDS = frozenset(YEAR_MONTHS) | frozenset(SHORT_MONTHS)
 
 # Support restores a cut-short year by extending the trial to about the year's end; a period that ends within a day
 # of it already covers the year and is left as it is.
@@ -37,24 +27,67 @@ def _coupon_id(discount: Mapping) -> object:
     return coupon.get('id') if isinstance(coupon, Mapping) else coupon
 
 
-def anniversary(start: int) -> int:
-    """End of a rescheduled prepaid year in UTC, clamping February 29 to February 28."""
+def add_months(start: int, months: int) -> int:
+    """Calendar months from a UTC anchor, clamped to the last day of the month."""
     date = datetime.fromtimestamp(start, timezone.utc)
-    year = date.year + 1
-    day = min(date.day, monthrange(year, date.month)[1])
-    return int(date.replace(year=year, day=day).timestamp())
+    years, month = divmod(date.month - 1 + months, 12)
+    year = date.year + years
+    day = min(date.day, monthrange(year, month + 1)[1])
+    return int(date.replace(year=year, month=month + 1, day=day).timestamp())
 
 
 def year_end(stripe_sub: Mapping) -> Optional[int]:
-    """When this subscription's prepaid year ends (its discount's end: redemption + 12 months), or None."""
+    """When this subscription's prepaid year or two years end, or None."""
     discounts = [stripe_sub.get('discount'), *(stripe_sub.get('discounts') or [])]
-    years = [d for d in discounts if isinstance(d, Mapping) and _coupon_id(d) in COUPON_IDS]
+    years = [d for d in discounts if isinstance(d, Mapping) and _coupon_id(d) in YEAR_MONTHS]
     return max((end for end in (_timestamp(d.get('end')) for d in years) if end is not None), default=None)
+
+
+def term_end(stripe_sub: Mapping) -> Optional[int]:
+    """Only extend billing through covered invoices. For an incompatible plan, cancellation
+    stays at period end and cancel_grace grants the purchased time without another invoice.
+    """
+    end = year_end(stripe_sub)
+    if end is not None or (stripe_sub.get('metadata') or {}).get('prepaid_days'):
+        return end
+    discounts = [stripe_sub.get('discount'), *(stripe_sub.get('discounts') or [])]
+    for discount in discounts:
+        if not isinstance(discount, Mapping):
+            continue
+        coupon = _coupon_id(discount)
+        if not isinstance(coupon, str) or coupon not in SHORT_MONTHS:
+            continue
+        items = (stripe_sub.get('items') or {}).get('data') or []
+        if len(items) != 1 or items[0].get('quantity', 1) != 1:
+            return None
+        price = items[0].get('price') or {}
+        recurring = price.get('recurring') or {}
+        if recurring.get('interval') != 'month' or recurring.get('interval_count', 1) != 1:
+            return None
+        if (
+            stripe_sub.get('currency', price.get('currency')) != 'usd'
+            or not 0 < (price.get('unit_amount') or 0) <= 2999
+        ):
+            return None
+        start = _timestamp(discount.get('start'))
+        trial = _timestamp(stripe_sub.get('trial_end'))
+        anchor = max(start or 0, trial or 0)
+        if not anchor:
+            return None
+        months = SHORT_MONTHS[coupon]
+        if months == 1:
+            # A once discount has no end. The first invoice after a trial uses it.
+            return add_months(anchor, 1)
+        # A long trial may outlast the discount before the third invoice.
+        expiry = _timestamp(discount.get('end'))
+        if expiry and expiry > add_months(anchor, months - 1):
+            return add_months(anchor, months)
+    return None
 
 
 def kept_end(stripe_sub: Mapping) -> Optional[int]:
     """The prepaid year's end when a cancel already ends the subscription there, or None."""
-    end = year_end(stripe_sub)
+    end = term_end(stripe_sub)
     if end is None or stripe_sub.get('status') not in _RUNNING or stripe_sub.get('cancel_at_period_end') is True:
         return None
     return end if stripe_sub.get('cancel_at') == end else None
@@ -64,14 +97,14 @@ def cancel_end(stripe_sub: Mapping, now: int) -> Optional[int]:
     """Where a cancel must end this subscription: the prepaid year's end, while a cancel at the period end would end
     the year early. None: cancel at the period end as usual (no prepaid year, the year is over, the period already
     reaches the year's end, or a cancel already ends it there), or a fixed earlier end (a refund) must stay."""
-    end = year_end(stripe_sub)
+    end = term_end(stripe_sub)
     if end is None or end <= now or stripe_sub.get('status') not in _RUNNING or kept_end(stripe_sub) is not None:
         return None
     fixed_end = _timestamp(stripe_sub.get('cancel_at'))
     if fixed_end is not None and fixed_end < end and stripe_sub.get('cancel_at_period_end') is not True:
         return None
     period_end = _timestamp(stripe_sub.get('current_period_end'))
-    if period_end is not None and period_end >= end - REACHES_YEAR_END_SECONDS:
+    if period_end is not None and period_end >= end - (REACHES_YEAR_END_SECONDS if year_end(stripe_sub) else 0):
         return None
     return end
 

@@ -531,3 +531,32 @@ def test_the_later_of_two_year_codes_is_the_year_end():
     for discounts in (years, years[::-1]):
         assert prepaid_year.year_end({'discount': None, 'discounts': discounts}) == YEAR_END + 30 * 86400
         assert prepaid_year.year_end({'discount': discounts[0], 'discounts': discounts}) == YEAR_END + 30 * 86400
+
+
+@pytest.mark.parametrize('coupon,months', [('31HHBoYp', 1), ('J772qq1M', 1), ('B5XN4vco', 3), ('6Y0T3Rby', 3)])
+def test_cancel_protects_short_monthly_terms_without_extending_annual_billing(cancellation, coupon, months):
+    sub = _sub(coupon=coupon)
+    sub['discount'].update(
+        coupon={'id': coupon, 'amount_off': 2999, 'currency': 'usd'},
+        end=prepaid_year.add_months(REDEEMED, 3) if months == 3 else None,
+    )
+    assert prepaid_year.cancel_end(sub, NOW) is None
+    sub['items']['data'][0]['price'] = {'recurring': {'interval': 'month'}, 'currency': 'usd', 'unit_amount': 2999}
+    end = prepaid_year.add_months(TRIAL_END, months)
+    assert prepaid_year.cancel_end(dict(sub, status='canceled'), NOW) is None
+    assert prepaid_year.cancel_end(dict(sub, cancel_at=NOW + DAY), NOW) is None
+    assert prepaid_year.cancel_end(dict(sub, cancel_at_period_end=True, cancel_at=TRIAL_END), NOW) == end
+    cancellation.retrieve.return_value = sub
+    cancellation.modify.return_value = dict(sub, cancel_at=end)
+    response = cancellation.client.delete('/v1/payments/subscription')
+    assert response.status_code == 200, response.text
+    cancellation.modify.assert_called_once_with('sub_year', cancel_at=end, proration_behavior='none')
+    assert prepaid_year.kept_end(cancellation.modify.return_value) == end
+
+
+def test_two_year_term_keeps_stripe_end_and_refund_wins():
+    sub = _sub(coupon='omi_shopify_pro_2year_20261227')
+    end = sub['discount']['end'] = prepaid_year.add_months(REDEEMED, 24)
+    assert prepaid_year.cancel_end(sub, NOW) == end
+    assert prepaid_year.cancel_end(dict(sub, status='canceled'), NOW) is None
+    assert prepaid_year.cancel_end(dict(sub, cancel_at=NOW + DAY), NOW) is None

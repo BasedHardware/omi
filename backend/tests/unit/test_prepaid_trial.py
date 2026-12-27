@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
-from tests.unit.test_prepaid_code_redemption import DAY, MONTHLY, NOW, UID, world  # noqa: F401
+from tests.unit.test_prepaid_code_redemption import DAY, FIRST_MONTH, MONTHLY, NOW, UID, promo, world  # noqa: F401
 from tests.unit.test_shopify_prepaid_grants import UID as BUYER, _one_grant, env  # noqa: F401
 from models.users import PlanType, Subscription
 from routers import redeem_code, users
@@ -348,3 +348,17 @@ def test_cancelled_get_finishes_unlock_and_stop_on_separate_workers(trial, shopi
     assert env.credits == [BUYER] and len(env.unlocks) == 3
     assert workers[0].startswith('db') and workers[1].startswith('stripe')
     trial.stop.assert_called_once()
+
+
+@pytest.mark.parametrize('coupon', ['31HHBoYp', 'J772qq1M', 'B5XN4vco', '6Y0T3Rby'])
+def test_annual_trial_is_not_replaced_by_a_monthly_code(trial, coupon):
+    trial.stripe.promos = [promo({**FIRST_MONTH, 'id': coupon})]
+    trial.live['items']['data'][0]['price'] = {**MONTHLY, 'recurring': {'interval': 'year', 'interval_count': 1}}
+    with pytest.raises(codes.PrepaidCodeError) as exc:
+        codes.redeem_prepaid_code(UID, CODE)
+    assert exc.value.reason == 'monthly_only'
+    with pytest.raises(promotion_redemption.RedemptionError) as err:
+        promotion_redemption.redeem_promotion_code(UID, CODE)
+    assert err.value.detail == 'This code is for the monthly Omi Pro plan.'
+    assert not trial.ledger.docs and not trial.stripe.created
+    trial.stop.assert_not_called()
