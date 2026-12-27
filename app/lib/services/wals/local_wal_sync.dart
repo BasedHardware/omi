@@ -798,6 +798,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     for (final wal in wals) {
       if (wal.status != WalStatus.miss) continue;
+      if (e.statusCode == 503 && !e.localWait && _walAdmittedAtLoad(wal) && !_isDiscardedRecording(wal)) {
+        wal.transcriptMatchedAfter503 ??= false;
+      }
       recordWait ? wal.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: longest) : wal.clearRecordWait();
     }
   }
@@ -4788,6 +4791,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
       _notifyUpdated(generation);
       var clockRecoveryAttempted = false;
+      Duration? serverPause;
       try {
         // Upload only — return as soon as the server acknowledges. We do NOT
         // wait for server-side processing here; the reconciler resolves the
@@ -5057,7 +5061,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             'streak': serverUnavailableStreak,
             'pauseSeconds': pause,
           });
-          if (!_isCancelled && _isCurrent(generation)) await _sleep(Duration(seconds: pause));
+          serverPause = Duration(seconds: pause);
         }
         if (authenticationFailed) {
           await _saveWalsToFile(generation);
@@ -5108,6 +5112,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       }
 
       await _saveWalsToFile(generation);
+      if (serverPause != null && !_isCancelled && _isCurrent(generation)) await _sleep(serverPause);
       await _refreshWatchCoverageFor(batchWals);
       _notifyUpdated(generation);
     }

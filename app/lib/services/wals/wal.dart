@@ -49,6 +49,8 @@ enum WalStatus {
 
 enum WalStorage { mem, disk, sdcard, flashPage }
 
+typedef WalRetryState = ({bool? matched, bool copy, int answers, int until});
+
 enum SyncMethod { ble }
 
 /// What the phone knows about the server holding a recording's sound. Persisted by name; absent on
@@ -277,6 +279,7 @@ class Wal implements CustodyIndexRow {
     // A row that returns to custody is no longer released by its transcript; the next release decides.
     if (value != WalStatus.synced && _audioEvidence == WalAudioEvidence.transcriptOnly) _audioEvidence = null;
     if (value != WalStatus.miss) {
+      _transcriptMatchedAfter503 = null;
       _recordWaitCopy = false;
       _recordWaitLongAnswers = 0;
       _recordWaitUntil = 0;
@@ -976,6 +979,16 @@ class Wal implements CustodyIndexRow {
   /// A failed job can leave uploadedAt set before text coverage later stamps syncedAt.
   bool get needsAudioProofForCleanup => _audioEvidence != WalAudioEvidence.serverAudio || _custodyDigest?.length != 64;
 
+  /// Null until an actual POST returns 503. A match then needs the original audio proof too.
+  bool? _transcriptMatchedAfter503;
+  bool? get transcriptMatchedAfter503 => _transcriptMatchedAfter503;
+  set transcriptMatchedAfter503(bool? value) {
+    if (_transcriptMatchedAfter503 == value) return;
+    _changing();
+    _transcriptMatchedAfter503 = value;
+    _changed();
+  }
+
   bool _keptForTranscriptRecovery;
   bool get keptForTranscriptRecovery => _keptForTranscriptRecovery;
   set keptForTranscriptRecovery(bool value) {
@@ -1035,6 +1048,26 @@ class Wal implements CustodyIndexRow {
     _recordWaitCopy = true;
     _recordWaitLongAnswers = longAnswers;
     _recordWaitUntil = until;
+    _changed();
+  }
+
+  /// A provisional transcript release clears these fields before the index commits.
+  WalRetryState? get retryState => _transcriptMatchedAfter503 == null && !_recordWaitCopy
+      ? null
+      : (
+          matched: _transcriptMatchedAfter503,
+          copy: _recordWaitCopy,
+          answers: _recordWaitLongAnswers,
+          until: _recordWaitUntil
+        );
+
+  void restoreRetryState(WalRetryState? state) {
+    if (state == null || _status != WalStatus.miss) return;
+    _changing();
+    _transcriptMatchedAfter503 = state.matched;
+    _recordWaitCopy = state.copy;
+    _recordWaitLongAnswers = state.answers;
+    _recordWaitUntil = state.until;
     _changed();
   }
 
@@ -1310,6 +1343,7 @@ class Wal implements CustodyIndexRow {
     bool speechDetectedNoText = false,
     WalAudioEvidence? audioEvidence,
     String? custodyDigest,
+    bool? transcriptMatchedAfter503,
     bool keptForTranscriptRecovery = false,
     String? clockRun,
     bool recordWaitCopy = false,
@@ -1380,6 +1414,7 @@ class Wal implements CustodyIndexRow {
         _speechDetectedNoText = speechDetectedNoText,
         _audioEvidence = audioEvidence,
         _custodyDigest = custodyDigest,
+        _transcriptMatchedAfter503 = status == WalStatus.miss ? transcriptMatchedAfter503 : null,
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
         _recordWaitCopy = status == WalStatus.miss && recordWaitCopy,
@@ -1472,6 +1507,7 @@ class Wal implements CustodyIndexRow {
       speechDetectedNoText: json['speech_detected_no_text'] == true,
       audioEvidence: WalAudioEvidence.parse(json['audio_evidence']),
       custodyDigest: json['custody_sha256'] is String ? json['custody_sha256'] as String : null,
+      transcriptMatchedAfter503: json.containsKey('transcript_after_503') ? json['transcript_after_503'] == true : null,
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
       recordWaitCopy: json['record_wait_copy'] == true,
@@ -1562,6 +1598,7 @@ class Wal implements CustodyIndexRow {
       if (speechDetectedNoText) 'speech_detected_no_text': true,
       if (audioEvidence != null) 'audio_evidence': audioEvidence!.wireName,
       if (custodyDigest != null) 'custody_sha256': custodyDigest,
+      if (transcriptMatchedAfter503 != null) 'transcript_after_503': transcriptMatchedAfter503,
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
       if (recordWaitCopy) 'record_wait_copy': true,
@@ -1651,6 +1688,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, serverHeld ? 1 : 0);
     if (audioEvidence != null) h = _mixFingerprint(h, audioEvidence!.index + 1);
     if (custodyDigest != null) h = _mixFingerprint(h, custodyDigest.hashCode);
+    if (transcriptMatchedAfter503 case final matched?) h = _mixFingerprint(h, matched ? 1 : 2);
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
     h = _mixFingerprint(h, recordWaitCopy ? 1 : 0);
