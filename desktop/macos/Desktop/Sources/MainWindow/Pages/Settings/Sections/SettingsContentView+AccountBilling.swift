@@ -35,7 +35,6 @@ extension SettingsContentView {
               Spacer()
 
               Button("Sign Out") {
-                appState.stopTranscription()
                 ProactiveAssistantsPlugin.shared.stopMonitoring(reason: .signOut)
                 Task {
                   try? await AuthService.shared.signOut()

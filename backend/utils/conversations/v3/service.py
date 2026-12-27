@@ -84,6 +84,7 @@ from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_fi
 from utils.conversations.v3 import adoption, silent_finish
 from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 from utils.conversations.v3 import (
+    park_observation,
     card_trace,
     wake_attribution,
     Conflict,
@@ -184,11 +185,18 @@ def redacted_cause(error):
     return ' '.join(filter(None, (f'{type(cause).__name__} limit={kind} bytes={sizes}', detail)))
 
 
-def _count_blocked(reason, since, on_open):
+def _observe_recent_park(reason, recordings):
+    if park_observation.recent_speech(recordings, datetime.now(timezone.utc)):
+        metrics.RECENT_SPEECH_BLOCKED.labels(reason).inc()
+
+
+def _count_blocked(reason, since, on_open, recordings):
     # An open skips the backoff: left out, or one person who opens the app often would count as several.
     counts = since and not on_open and reason != 'account_deletion'
     day = counts and datetime.now(timezone.utc) - since >= timedelta(days=1)
     metrics.safe_metric(lambda: metrics.BLOCKED.labels(reason, 'over_a_day' if day else 'under_a_day').inc())
+    if counts:
+        metrics.safe_metric(lambda: _observe_recent_park(reason, recordings))
 
 
 def _record_account_deletion_blocked(report):
@@ -721,6 +729,24 @@ def _quarantine_park(error, pending_limit, page, *, uid=None):
     # ... or one whose load pulled set-aside heads back in: record_blocked ends their hold.
     pulled = error.pulled if filtering else ()
     return {'pulled': pulled} if pulled else {}
+
+
+async def _record_park(uid, token, error, reason, pending_limit, page, recordings, *, on_open, derive):
+    since = None
+    if not derive:
+        # A backfill conflict must not park the owner's live builder.
+        evidence = await run_blocking(db_executor, _quarantine_park, error, pending_limit, page, uid=uid)
+        if not on_open and reason in ('document_too_large', 'request_too_large'):
+            commit, indirect = getattr(error, 'size_commit', None), evidence.get('size_head')
+            metrics.safe_metric(
+                lambda: evidence.update(
+                    rejected_kind=park_observation.rejected_kind(
+                        reason, commit, size_error_document(error.__cause__), indirect
+                    )
+                )
+            )
+        since = await run_blocking(db_executor, store.record_blocked, uid, token, reason, on_open=on_open, **evidence)
+    _count_blocked(reason, since, on_open, recordings)
 
 
 def _lane_without_seed(options, page):
@@ -1705,7 +1731,7 @@ async def _plan_projection(
                 if not derive:
                     await effect(partial(enqueue, source='self_transcribing', at=now + timedelta(minutes=1)), uid)
             first_finish = not was_ended or (prior or {}).get('tile_state') == 'transcribing'
-            if ended and not waiting and first_finish and not quarantined_row:
+            if ended and not quarantined_row and (first_finish and not waiting or quiet_late.first_owed(row, prior)):
                 quiet_late.mark(row, prior, recordings, now)
             if ended and not waiting and needs_processing and not quarantined_row:
                 if outline_recovered:
@@ -1923,6 +1949,7 @@ async def reconcile(
     key = store.BACKFILL_LEASE if derive else 'builder'
     blocked = None
     parked = None
+    recordings = {}  # A failed load may leave no speech witness.
     moved = set()
     deferred: dict[str, datetime] = {}
     # Experiment lean_builder_pass (the live builder only): the same pass with fewer database round trips.
@@ -2455,21 +2482,17 @@ async def reconcile(
                 )
             )
             report['blocked_reason'] = reason
-            since = None
-            if not derive:
-                # A backfill conflict must not park the owner's live builder.
-                since = await run_blocking(
-                    db_executor,
-                    store.record_blocked,
-                    uid,
-                    token,
-                    reason,
-                    on_open=on_open,
-                    **await run_blocking(
-                        db_executor, _quarantine_park, error, bounded_pending_limit, unlocked_page, uid=uid
-                    ),
-                )
-            _count_blocked(reason, since, on_open)
+            await _record_park(
+                uid,
+                token,
+                error,
+                reason,
+                bounded_pending_limit,
+                unlocked_page,
+                recordings,
+                on_open=on_open,
+                derive=derive,
+            )
             blocked = reason
             primary_failed = False
     except BaseException as error:

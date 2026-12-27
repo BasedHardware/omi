@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -164,6 +165,23 @@ func TestCalendarAndGroup(t *testing.T) {
 	}
 }
 
+func TestLeavingAGroupDropsAnEarlyRecording(t *testing.T) {
+	f := open(t, nil)
+	group := row{"id": "g", "members": []any{row{"id": "a"}, row{"id": "b"}, row{"id": "c"}, row{"id": "early"}}}
+	for _, id := range []string{"a", "b", "c"} {
+		f.seed(t, id, row{"capture_group": group})
+	}
+	f.seed(t, "early", row{"capture_group": group, "pre_pairing_quarantined": true})
+	f.send(t, "POST", "a/capture-group/separate", "", 200)
+	var left []string
+	for _, member := range list(obj(f.read(t, "b")["capture_group"])["members"]) {
+		left = append(left, str(obj(member)["id"]))
+	}
+	if !slices.Equal(left, []string{"b", "c"}) {
+		t.Fatal(left)
+	}
+}
+
 func TestDelete(t *testing.T) {
 	for _, outcome := range []string{"tombstoned", "accepted_deferred", "held_deferred"} {
 		t.Run(outcome, func(t *testing.T) {
@@ -204,6 +222,34 @@ func TestDelete(t *testing.T) {
 	}
 	if f.send(t, "DELETE", "gone", "", 204)["outcome"] != "already_deleted" {
 		t.Fatal("repeat")
+	}
+}
+
+// No change reaches a recording with the pre-pairing mark; only the owner's own deletion does.
+func TestAnEarlyRecordingIsNotThere(t *testing.T) {
+	f := open(t, nil)
+	f.seed(t, "later", row{"status": "completed"})
+	for id, mark := range map[string]row{"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}} {
+		mark["is_locked"], mark["transcript_segments"] = true, []any{row{"id": "a", "text": "private"}}
+		f.seed(t, id, mark)
+		before := f.read(t, id)
+		for _, r := range [][3]string{
+			{"DELETE", "calendar-event"}, {"POST", "calendar-event", `{"event_id":"e"}`}, {"POST", "calendar-event/auto-link"},
+			{"POST", "capture-group/separate"}, {"PATCH", "action-items", `{"items_idx":[0],"values":[true]}`},
+			{"PATCH", "action-items/0", `{"old_description":"a","description":"b"}`}, {"DELETE", "action-items", `{"description":"a","completed":false}`},
+			{"PATCH", "segments/text", `{"segment_id":"a","text":"b"}`}, {"PATCH", "segments/0/assign?assign_type=is_user&value=true"},
+			{"PATCH", "assign-speaker/0?assign_type=is_user&value=true"}, {"PATCH", "segments/assign-bulk", `{"assign_type":"is_user","value":"true","segment_ids":["a"]}`},
+			{"POST", "reprocess"}, {"POST", "share-email", `{"recipient_emails":["a@example.com"]}`},
+		} {
+			f.send(t, r[0], id+"/"+r[1], r[2], 404)
+		}
+		f.send(t, "POST", "merge", `{"conversation_ids":["later","`+id+`"]}`, 404)
+		if d := f.read(t, id); fmt.Sprint(d) != fmt.Sprint(before) {
+			t.Fatal(d)
+		}
+	}
+	if len(f.ports.effects) > 0 {
+		t.Fatal(f.ports.effects)
 	}
 }
 

@@ -337,27 +337,36 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
     FocusScope.of(context).unfocus();
     setState(() => _isDeleting = true);
     final details = _flow.detailsText;
+    final page = context;
+    AccountToDelete asked = (uid: '', signIn: 0);
+    // The page speaks only to the account that asked, and that one can be gone when the answer comes.
+    bool stillHere() => mounted && !accountToDeleteReplaced(asked);
 
     try {
+      asked = accountToDelete();
       final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details);
-      if (!mounted) return;
       if (!ok) {
+        if (!mounted || !stillHere()) return;
         OmiFeedback.error(context, context.l10n.deleteAccountFailed);
         setState(() => _isDeleting = false);
         return;
       }
-      PlatformManager.instance.analytics.deleteAccountConfirmed();
-      PlatformManager.instance.analytics.deleteAccountFeedbackSubmitted(
-        reason: _flow.reason ?? 'unspecified',
-        details: details,
-      );
-      PlatformManager.instance.analytics.deleteUser();
+      if (stillHere()) {
+        PlatformManager.instance.analytics.deleteAccountConfirmed();
+        PlatformManager.instance.analytics.deleteAccountFeedbackSubmitted(
+          reason: _flow.reason ?? 'unspecified',
+          details: details,
+        );
+        PlatformManager.instance.analytics.deleteUser();
+      }
       _flow.exit.finished = true;
-      await clearFinishedDeletion(context);
-      if (!mounted) return;
+      // An accepted deletion is finished on the phone, also when the page is gone. It checks the context itself.
+      // ignore: use_build_context_synchronously
+      await clearFinishedDeletion(page, asked);
+      if (!mounted || !stillHere()) return;
       routeToPage(context, const AppShell(), replace: true);
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || !stillHere()) return;
       OmiFeedback.error(context, context.l10n.deleteAccountFailed);
       setState(() => _isDeleting = false);
     }

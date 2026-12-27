@@ -9829,7 +9829,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Izklopite, da preprečite pošiljanje neobdelanega zvoka v Omi. Prepisi in podatki, potrebni za funkcije v oblaku, se lahko še vedno pošiljajo v Omi.';
+      'Če to izklopite, se kopija zvoka v živo ne bo več pošiljala skupaj s prepisom vašega ponudnika. Glasovna vprašanja in druge funkcije lahko še vedno pošiljajo zvok v Omi.';
 
   @override
   String get findDevice => 'Poišči';
@@ -18423,4 +18423,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Pošiljanje testa ni uspelo. Poskusite znova.';
+
+  @override
+  String get updatePaymentMethod => 'Posodobi način plačila';
 }

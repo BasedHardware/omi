@@ -14,7 +14,7 @@ Postgres migration checksums. The separate metrics listener serves `GET /metrics
 private scraper. Its stranded gauges count due jobs this replica cannot claim and give the
 age of the oldest. Compare across replicas before concluding that a job has no capable worker.
 A gauge whose database read fails or times out is left out of that scrape while every other
-metric is still served, and the session custody owner counts and customer-wait gauges come
+metric is still served, and the unpublished-session counts and customer-wait gauges come
 from a once-a-minute pass, never from the scrape itself.
 
 SIGTERM or SIGINT stops the listeners and calls `Workers.Stop` within the process shutdown
@@ -56,11 +56,39 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `GO_BATCH_KEEP_STAGED_AUDIO` | `on` | `on` or `off`. Settled chunks keep their staged source audio until the bucket lifecycle or a privacy purge removes it; `off` deletes it at settlement |
 | `GO_BATCH_AUDIO_SAVER_KEY` | unset | Separate key of at least 32 bytes for the ownerless audio claim and the three owner-scoped audio routes only. Required for pull. |
 | `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `pull` leases up to 64 owed sessions at a time to the saver, and sends a task only for those it hands back. With `on`, a published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
+| `GO_BATCH_CHUNK_RECOVERY` | `off` | Production uses `count`, which only counts older failures. Both `count` and a numeric recovery limit enable the extra try after two errors, with its own 10 h/24 h cap. `off` stops scheduling, reopening and granting it. |
 | `GO_BATCH_REPEAT_CHECK_ENABLED` | `on` | `on` or `off`. A metered iPhone file waits to be counted until its owner's live recordings can show it is a repeat; `off` counts new files at settlement. Files already waiting still resolve |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
 the worker Deployment.
+
+## Final try after two vendor errors
+
+The leader checks up to 32 due uploads each minute, or 46,080 pieces per day.
+A full rolling one-day budget stops the pass before any more Firestore reads.
+Each piece can read five documents for visibility and policy (owner deletion
+marker, owner, legal hold, conversation and claiming card), at most 230,400
+per day. The deletion check also reads a card and tombstone for up to three
+bindings over at most 16 hops. That gives a worst case of 4,654,080 document
+reads per day **plus** one per distinct uncached overlapping claim marker
+per check. Claim fan-out has no fixed limit in this reader. These are logical
+reads for this pass only, excluding transport retries and vendor dispatch.
+
+A final try refused before the grant counts as `before_grant` in
+`omi_go_batch_extra_try_outcomes_total`. The piece stays failed and its
+audio still counts against the rolling budget.
+
+For rollback, set `GO_BATCH_CHUNK_RECOVERY=off` on all workers first. Keep
+the current workers running until this read-only query returns zero, then
+roll back. Older workers can reopen finished notes when flushing late words.
+
+```sql
+SELECT count(*) AS remaining
+FROM session_chunks c JOIN sessions s USING (uid, session_id)
+WHERE c.metadata->>'vendor_resend' = 'second_error'
+  AND (c.state IN ('pending', 'reserved') OR c.result_revision > s.flushed);
+```
 
 ## Session BYOK funding
 
@@ -524,8 +552,9 @@ chunk with no attempt or resend left; its row keeps the cause as `failure_reason
 around each vendor send. `send_blocked` is speech of a deleted card that is not cut from
 its recording yet, `span_overlap` a chunk that a cut covers in part, `span_unknown` a cut
 that cannot be compared with the chunk because its bounds or the capture clock are not
-usable, and `invalid_binding` a broken merge chain. These chunks wait and are asked about
-again. `unavailable` is a check that could not be read.
+usable, and `invalid_binding` a broken merge chain. Ordinary sends wait for another check.
+For a final try, `send_blocked` also includes a definitive policy or binding refusal.
+The worker drops any reply immediately. `unavailable` is a check that could not be read.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and
@@ -607,7 +636,7 @@ the listener's acceptance and acknowledgement conditions.
 The endpoint depends on Lane B's queue-only operation and read-only marker reader. See
 [the deletion rollout](../../docs/account-deletion-erase.md) for activation and rollback.
 
-## Audio, custody and age metrics (SCA-10339)
+## Audio, publication and age metrics (SCA-10339)
 
 Counters count once per committed row change, after commit: a repeated upload, a duplicate
 settle, a replayed receipt and a repeated expiry sweep add nothing. A process that dies between
@@ -628,10 +657,7 @@ a Go term.
 | `omi_go_batch_held_audio_seconds`, `omi_go_batch_held_audio_truncated` | none | Leader only. Seconds parked for allowance or funding; a lower bound while truncated is 1 (500,000 rows read). |
 | `omi_go_batch_oldest_age_seconds` | `stage` (unpublished_session, ready_chunk, held_chunk) | Leader only. Age of the oldest session the publisher owes, oldest claimable pending chunk, and oldest held chunk. 0 when none waits. |
 | `omi_go_batch_age_observed_at_seconds`, `omi_go_batch_age_samples_total{outcome}` | | Leader only. Time of the last good age sample, and attempts. The age series disappear after three minutes without a sample. |
-| `omi_go_batch_sampler_leader` | none | 1 on the one replica holding the Postgres advisory lock (keys 1651733353, 1) that runs the custody and age passes. |
-| `omi_go_batch_custody_passes_total` | `outcome` (ok, error) | Custody passes. Leader only. |
-| `omi_go_batch_custody_last_success_timestamp_seconds`, `omi_go_batch_custody_pass_duration_seconds` | none | Last good pass. The two owner gauges above are withdrawn 15 minutes after it. |
+| `omi_go_batch_sampler_leader` | none | 1 on the one replica holding the Postgres advisory lock (keys 1651733353, 1) that runs the publication and age samples. |
+| `omi_go_batch_unpublished_sessions_over_1h` | `step` (create, update) | Sessions waiting over an hour for publication. |
 
-`CustodyCounts` walks outstanding chunks and unlinked sessions in pages of 5,000 rows by index,
-merging owner sets, and fails with an error beyond 1,200 pages (six million rows) instead of
-undercounting. The age queries are index range reads that stop at their first match.
+The age queries are index range reads that stop at their first match.

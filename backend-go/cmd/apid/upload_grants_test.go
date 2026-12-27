@@ -89,6 +89,8 @@ func TestUploadGrants(t *testing.T) {
 		"UPDATE sessions SET deleted_at=now()",
 		"UPDATE sessions SET closed_at=now()",
 		"UPDATE sessions SET conversation_id=NULL",
+		"UPDATE sessions SET summary_obligated_at=now()",
+		"UPDATE sessions SET summary_obligated_rev='other'",
 		"UPDATE session_chunks SET result=NULL",
 		"UPDATE queue_tenants SET check_after=now()",
 		"UPDATE session_external_receipts SET cancelled=true",

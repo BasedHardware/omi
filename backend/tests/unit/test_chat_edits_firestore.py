@@ -81,6 +81,18 @@ def test_exact_restore_including_missing_fields_and_timestamps(store, kind, coll
     assert ref.get().to_dict() == before
 
 
+def test_undo_leaves_a_hidden_recording_alone(store):
+    ref = store.user('owner').collection('conversations').document('target')
+    ref.set({'user_title': 'New', 'pre_pairing_quarantined': True})
+    after = ref.get().to_dict()
+    expected = chat_edits.snapshot('owner', 'conversation', 'target', firestore_client=store.db)
+    with pytest.raises(PermissionError):
+        chat_edits.restore(
+            'owner', 'conversation', 'target', expected, {'user_title': 'Old'}, firestore_client=store.db
+        )
+    assert ref.get().to_dict() == after
+
+
 @pytest.mark.parametrize('field', ['user_title', 'user_overview'])
 @pytest.mark.parametrize(
     'refused',
