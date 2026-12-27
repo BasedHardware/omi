@@ -109,6 +109,8 @@ export class LiveNotesMonitor {
   private generating = false
   private aiEnabled = true
   private currentSessionId: string | null = null
+  // False while a session holds only notes typed before anyone has spoken.
+  private sessionHasTranscript = false
   private accumulator = new LiveNotesAccumulator()
   private readonly subscribers = new Set<() => void>()
   private unsubscribeTranscript: (() => void) | null = null
@@ -180,8 +182,12 @@ export class LiveNotesMonitor {
     const saved = this.live.isSaved()
 
     // End: the conversation finalized (saved — keep its notes visible) or the
-    // session was torn down (segments cleared — clear the list too).
-    if (this.currentSessionId !== null && (saved || segments.length === 0)) {
+    // session was torn down (segments cleared — clear the list too). An empty
+    // transcript is no end when nobody has spoken yet: connecting and going live
+    // both land here, and must not clear a note typed before the first words.
+    if (segments.length > 0 && !saved) this.sessionHasTranscript = true
+    const tornDown = segments.length === 0 && this.sessionHasTranscript
+    if (this.currentSessionId !== null && (saved || tornDown)) {
       this.endSession(segments.length === 0 && !saved)
     }
 
@@ -231,6 +237,7 @@ export class LiveNotesMonitor {
    *  them on a hard teardown so the next session starts blank. */
   private endSession(clearNotes: boolean): void {
     this.currentSessionId = null
+    this.sessionHasTranscript = false
     this.generating = false
     this.accumulator.reset()
     if (clearNotes && this.notes.length) {
@@ -243,11 +250,14 @@ export class LiveNotesMonitor {
 
   /** Add a user-typed note. Mints a session if none is active yet (a note typed
    *  while connecting must not be lost — a safe improvement over Mac, which drops
-   *  it). Feeds the accumulator context so the AI won't repeat it. */
-  async addManualNote(text: string): Promise<void> {
+   *  it). A note typed right after a conversation was saved joins the notes still
+   *  on screen. Feeds the accumulator context so the AI won't repeat it. Resolves
+   *  false when the note could not be stored, so the panel can keep the text. */
+  async addManualNote(text: string): Promise<boolean> {
     const trimmed = text.trim()
-    if (!trimmed) return
-    const sessionId = this.ensureSession()
+    if (!trimmed) return true
+    const finished = this.currentSessionId === null && this.live.isSaved() ? this.notes[0] : null
+    const sessionId = finished?.sessionId ?? this.ensureSession()
     const now = Date.now()
     const note: LiveNote = {
       id: newId(),
@@ -263,28 +273,32 @@ export class LiveNotesMonitor {
       await this.storage.createNote(note)
     } catch (e) {
       console.warn('[live-notes] add manual note failed:', (e as Error).message)
-      return
+      return false
     }
-    if (this.currentSessionId !== sessionId) return // session changed mid-await
+    // Another conversation started mid-await: its notes are on screen now.
+    if (this.currentSessionId !== null && this.currentSessionId !== sessionId) return true
     this.notes = [...this.notes, note]
     this.accumulator.appendExistingNote(trimmed)
     this.notify()
+    return true
   }
 
-  /** Edit a note's text (explicit user action). Reseeds accumulator context. */
-  async updateNote(id: string, text: string): Promise<void> {
+  /** Edit a note's text (explicit user action). Reseeds accumulator context.
+   *  Resolves false when it could not be stored. */
+  async updateNote(id: string, text: string): Promise<boolean> {
     const trimmed = text.trim()
-    if (!trimmed) return
+    if (!trimmed) return true
     const now = Date.now()
     try {
       await this.storage.updateNote(id, trimmed, now)
     } catch (e) {
       console.warn('[live-notes] update note failed:', (e as Error).message)
-      return
+      return false
     }
     this.notes = this.notes.map((n) => (n.id === id ? { ...n, text: trimmed, updatedAt: now } : n))
     this.accumulator.seedExistingNotes(this.notes.map((n) => n.text))
     this.notify()
+    return true
   }
 
   /** Delete a note (explicit user action). Reseeds accumulator context. */

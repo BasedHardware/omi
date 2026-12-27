@@ -9,6 +9,7 @@ import inspect
 import logging
 import hashlib
 from dataclasses import dataclass, field
+from datetime import timedelta
 import threading
 import time
 
@@ -49,7 +50,7 @@ STATUS_SKIP = Counter(
 )
 DELETE_COMMITS = Counter(
     'omi_conversation_delete_commits_total',
-    'Conversation deletes by commit path and outcome; refused lost every retry, recording_full left the cut owed',
+    'Conversation deletes by commit path and outcome; refused lost every retry, recording_full left the cut owed, held changed nothing',
     ['path', 'outcome'],
 )
 DELETE_CONFLICTS = Counter(
@@ -102,6 +103,15 @@ POST_WINDOW_PENDING_OBSERVED_AT = Gauge(
     'Unix time of the last successful delayed erasure count by phase',
     ['phase'],
 )
+POST_WINDOW_OVERDUE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_overdue_seconds',
+    'How far the oldest delayed conversation erasure is past its planned time, 0 when none is; '
+    'people under a legal hold are left out',
+)
+POST_WINDOW_OVERDUE_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds',
+    'Unix time at which this replica last measured the oldest delayed conversation erasure',
+)
 # Late-sweep readback (SCA-6348). The FSR leader's reconcile tick publishes these
 # with a paired observation time, so a stale replica's values can be excluded.
 POST_WINDOW_OUTCOMES = Counter(
@@ -145,6 +155,13 @@ POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
 )
 
 
+ORIGINAL_DECISIONS = Counter('omi_sync_original_cleanup_total', 'Archive cleanup decisions', ['outcome'])
+ORIGINAL_STOCK = Gauge('omi_sync_original_cleanup_records', 'Archive cleanup records', ['state'])
+# The longest upload window plus one daily check.
+ORIGINAL_OPEN_LIMIT = 15 * 86400
+ORIGINAL_AGE = Gauge('omi_sync_original_cleanup_oldest_seconds', 'Oldest open archive cleanup age')
+
+
 SESSION_AUDIO_PURGE_PASSES = Counter(
     'omi_go_session_audio_purge_passes_total',
     'Dispatcher passes over the audio erasures owed by deletes and Go playable-audio saves, by whether one was overdue',
@@ -160,8 +177,19 @@ def observe_session_audio_overdue(collection, now) -> None:
 
     result = 'error'
     try:
-        late = collection.where(filter=FieldFilter('overdue_at', '<=', now)).limit(1)
-        result = 'overdue' if list(late.stream(timeout=5, retry=None)) else 'clear'
+        overdue = False
+        for field in ('overdue_at', 'original_overdue_at'):
+            late = collection.where(filter=FieldFilter(field, '<=', now)).limit(1)
+            overdue |= bool(list(late.stream(timeout=5, retry=None)))
+        active = collection.order_by('original_open')
+        oldest = next(iter(active.limit(1).stream(timeout=5, retry=None)), None)
+        age = (now - oldest.get('original_open')).total_seconds() if oldest else 0
+        ORIGINAL_AGE.set(max(0, age))
+        overdue |= age >= ORIGINAL_OPEN_LIMIT
+        shared = collection.where(filter=FieldFilter('last_outcome', '==', 'shared'))
+        for label, query in [('open', active), ('shared', shared)]:
+            ORIGINAL_STOCK.labels(label).set(query.count().get(timeout=5, retry=None)[0][0].value)
+        result = 'overdue' if overdue else 'clear'
     except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
         logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)
     SESSION_AUDIO_PURGE_PASSES.labels(result).inc()
@@ -170,6 +198,49 @@ def observe_session_audio_overdue(collection, now) -> None:
 def observe_session_audio_scan_failure() -> None:
     """Count a due-job scan that failed before the overdue check could run."""
     SESSION_AUDIO_PURGE_PASSES.labels('error').inc()
+
+
+ERASURE_PASSES = Counter(
+    'omi_sync_conversation_erasure_passes_total',
+    'Overdue erasure jobs by reason, or scans that are clear, held or failed',
+    ['result', 'reason'],
+)
+for _result in ('clear', 'overdue', 'held', 'error'):
+    ERASURE_PASSES.labels(_result, 'other')
+ERASURE_PASSES.labels('overdue', 'held_merge')
+ERASURE_PASSES.labels('overdue', 'hop_limit')
+# A runner starts within 15 minutes of a delete and tries again every 10. After three hours about 16 tries have failed.
+ERASURE_OVERDUE = timedelta(hours=3)
+_ERASURE_SCAN = 200
+
+
+def observe_erasures_overdue(collection, now) -> None:
+    """Count each overdue job by reason, or one scan if none is overdue. Age runs from ``accepted_at``, when the delete first owed the erasure or the cut."""
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    result, reason = 'error', 'other'
+    try:
+        old = FieldFilter('accepted_at', '<=', now - ERASURE_OVERDUE)
+        rows = list(
+            collection.where(filter=old).order_by('accepted_at').limit(_ERASURE_SCAN).stream(timeout=5, retry=None)
+        )
+        outcomes = [(row.to_dict() or {}).get('last_outcome') for row in rows]
+        overdue = [outcome for outcome in outcomes if outcome != 'held']
+        if overdue:
+            for outcome in overdue:
+                reason = outcome if outcome in ('held_merge', 'hop_limit') else 'other'
+                ERASURE_PASSES.labels('overdue', reason).inc()
+            return
+        if len(rows) < _ERASURE_SCAN:  # Held ones that fill the scan could hide another.
+            result = 'held' if rows else 'clear'
+    except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
+        logger.warning('conversation erasure check unavailable error_type=%s', type(error).__name__)
+    ERASURE_PASSES.labels(result, reason).inc()
+
+
+def observe_erasure_scan_failure() -> None:
+    """Count a due-job scan that failed before the overdue check could run."""
+    ERASURE_PASSES.labels('error', 'other').inc()
 
 
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
@@ -183,6 +254,11 @@ def observe_post_window_pending(collection, schedule_field: str, phase: str) -> 
         POST_WINDOW_PENDING_OBSERVED_AT.labels(phase).set(time.time())
     except (google_errors.GoogleAPICallError, TimeoutError, IndexError, TypeError, ValueError, AttributeError) as error:
         logger.warning('delayed privacy backlog count unavailable phase=%s error_type=%s', phase, type(error).__name__)
+
+
+def observe_post_window_overdue(seconds: float) -> None:
+    POST_WINDOW_OVERDUE.set(max(0.0, seconds))
+    POST_WINDOW_OVERDUE_OBSERVED_AT.set(time.time())
 
 
 ACCOUNT_AUTHORITY_WRITES = Counter(

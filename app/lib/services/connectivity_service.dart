@@ -124,13 +124,16 @@ class ConnectivityService with WidgetsBindingObserver {
   Timer? _offlineRetry;
   int _offlineRetryIndex = 0;
 
-  Future<void> init() {
+  /// Completes once the active interfaces are known and, unless [awaitProbe] is false, the first
+  /// reachability probe has answered. Launch does not wait for the probe: it can take three seconds
+  /// on a dead network, and [isConnected] stays true until it fails.
+  Future<void> init({bool awaitProbe = true}) {
     if (_disposed) return Future.error(StateError('ConnectivityService is disposed'));
     if (_isInitialized) return Future.value();
-    return _initializing ??= _initialize();
+    return _initializing ??= _initialize(awaitProbe);
   }
 
-  Future<void> _initialize() async {
+  Future<void> _initialize(bool awaitProbe) async {
     final revision = _networkRevision;
     try {
       if (_eventDriven && _readInterfaces == null) {
@@ -152,7 +155,10 @@ class ConnectivityService with WidgetsBindingObserver {
         );
       }
       final result = await _checkConnectivity();
-      if (_isCurrentNetwork(revision)) await _handleConnectivityChange(result);
+      if (_isCurrentNetwork(revision)) {
+        final probe = _handleConnectivityChange(result);
+        awaitProbe ? await probe : unawaited(probe);
+      }
       if (!_disposed) _isInitialized = true;
     } catch (_) {
       _invalidateNetworkWork();

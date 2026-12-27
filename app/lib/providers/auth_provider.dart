@@ -24,6 +24,7 @@ import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/quiet_repeat.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/startup_auth.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
 import 'package:omi/utils/auth/settle_deleted_account.dart';
@@ -147,6 +148,20 @@ class AuthenticationProvider extends BaseProvider {
     return _deletionStatus!;
   }
 
+  /// Whether [user] is the onboarded account this phone was last signed in to, with no deletion the
+  /// server has reported. Never a permission: only its checks let the account in.
+  static bool isKnownAccount(User? user) {
+    final prefs = SharedPreferencesUtil();
+    return user != null &&
+        !user.isAnonymous &&
+        canUseCachedAccountOffline(
+          uid: user.uid,
+          startupUid: prefs.uid,
+          pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(user.uid) ? user.uid : '',
+          onboardingCompleted: prefs.onboardingCompleted,
+        );
+  }
+
   void _endDeletionCheck() {
     _deletionCheck++;
     _deletionRepeat.reset();
@@ -154,6 +169,7 @@ class AuthenticationProvider extends BaseProvider {
 
   Future<ApiResult<AccountDeletionStatus>> _readDeletionStatusForOwner(String? uid, int check) async {
     if (uid == null || uid.isEmpty) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+    await keepReturnedAccount(uid);
     final prefs = SharedPreferencesUtil();
     final result = await _askDeletionStatus(
       uid,
@@ -196,7 +212,12 @@ class AuthenticationProvider extends BaseProvider {
 
   /// For the server's answer, at the start or later. Without one, nothing about the account's recordings changes.
   Future<void> _useDeletionAnswer(String uid, AccountDeletionStatus answer) async {
+    final wasDeleting = SharedPreferencesUtil().getStringList(_pendingDeletionUidsKey).contains(uid);
     await _rememberDeletion(uid, answer.pendingDeletion);
+    // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
+    if (wasDeleting && !answer.pendingDeletion && answer.standing != AccountStanding.deleting) {
+      AuthService.instance.accountReturned(uid);
+    }
     await settleDeletedAccount(uid, answer.standing);
   }
 

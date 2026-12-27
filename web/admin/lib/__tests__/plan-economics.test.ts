@@ -222,6 +222,20 @@ describe("plan economics snapshot", () => {
     }
   });
 
+  it("accepts a separate same-day capture only with settled inputs", () => {
+    const s = fixture();
+    s.revenue[0].snapshot_date = s.revenue[0].day;
+    s.revenue[0].run_id = "capture";
+    const result = buildPlanEconomics(s, "2026-09-18");
+    expect(result.rows.find((r) => r.plan === "operator")?.mrr).toBe(
+      s.revenue[0].mrr_usd
+    );
+    expect(PLAN_ECONOMICS_QUERY).toContain("trial_credit_usd_day IS NOT NULL");
+    expect(PLAN_ECONOMICS_QUERY).toContain(
+      "prepaid_revenue_usd_day IS NOT NULL"
+    );
+  });
+
   it("retains valid cost but never fabricates revenue or margin from a missing/stale revenue book", () => {
     for (const revenue of [
       [],

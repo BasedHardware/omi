@@ -81,6 +81,18 @@ final class ClientDeviceService {
     return memory.captureDeviceIds.contains(localId)
   }
 
+  #if DEBUG
+    /// Scope a synthetic installation to a test that also constructs WebSocket requests.
+    @discardableResult
+    func replaceInstallIdForTesting(_ id: String?) -> String? {
+      cacheLock.withLock {
+        let previous = cachedInstallId
+        cachedInstallId = id
+        return previous
+      }
+    }
+  #endif
+
   private func resolveInstallId() -> String {
     cacheLock.lock()
     defer { cacheLock.unlock() }

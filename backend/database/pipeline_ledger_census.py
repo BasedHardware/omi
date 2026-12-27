@@ -46,6 +46,7 @@ CONVERSATION_FIELDS = (
     'created_at',
     'started_at',
     'finished_at',
+    *home_step.WAIT_FIELDS,
     'structured.title',
     'structured.overview',
     'structured.title_provenance',

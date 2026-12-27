@@ -95,8 +95,26 @@ async def test_events_success_returns_event_payload(events_client):
             'location': 'Room 4',
             'description': 'Walk through the new connector flow.',
             'all_day': False,
+            'start_time_local': '2026-08-26T15:00:00Z',
+            'end_time_local': '2026-08-26T16:00:00Z',
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_evening_event_keeps_its_local_day_next_to_the_utc_instant(events_client):
+    client, provider = events_client
+    event = _timed_event(
+        start={'dateTime': '2026-08-26T20:00:00-05:00', 'timeZone': 'America/Chicago'},
+        end={'dateTime': '2026-08-26T21:00:00-05:00', 'timeZone': 'America/Chicago'},
+    )
+    provider.return_value = httpx.Response(200, json={'items': [event]})
+
+    [body] = (await client.get('/v1/calendar/google/events')).json()
+
+    assert body['start_time'] == '2026-08-27T01:00:00Z'
+    assert body['start_time_local'] == '2026-08-26T20:00:00-05:00'
+    assert body['end_time_local'] == '2026-08-26T21:00:00-05:00'
 
 
 def _timed_event(**overrides):
@@ -121,11 +139,16 @@ def test_timed_event_carries_location_and_description():
     assert response.all_day is False
 
 
-def test_all_day_event_is_flagged():
-    response = _event_to_response(_timed_event(start={'date': '2026-08-26'}, end={'date': '2026-08-27'}))
+@pytest.mark.parametrize('extra', [{}, {'dateTime': None}])
+def test_all_day_event_is_flagged(extra):
+    response = _event_to_response(
+        _timed_event(start={'date': '2026-08-26', **extra}, end={'date': '2026-08-27', **extra})
+    )
 
     assert response is not None
     assert response.all_day is True
+    assert response.start_time_local is None
+    assert response.end_time_local is None
 
 
 def test_missing_optional_fields_become_empty_strings():

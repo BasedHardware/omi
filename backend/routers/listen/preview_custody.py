@@ -13,6 +13,7 @@ from database.server_batch_audio import claim_server_batch_lane
 from utils.executors import db_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import PreviewCustodyFallbackReason, reason_label
+from utils.stt import server_text
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ def _needs_claim(receiver) -> bool:
         and not getattr(host, 'use_custom_stt', False)
         and getattr(host, 'server_batch_only', False) is not True
         and preview_batch_custody_enabled()
+        and not server_text.refused(getattr(getattr(host, 'request', None), 'uid', None))
         and conversation_id
         and conversation_id not in getattr(receiver, '_preview_batch_claims', ())
     )

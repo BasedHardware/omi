@@ -44,16 +44,25 @@ PY
   fi
 fi
 
+# libapp.so is Dart AOT (Dart reports symbolicate Dart stacks); full extraction hangs on it,
+# so emit only its Breakpad module header (-i).
+extra_args=()
+mode=full
+if [[ $# -gt 0 && "${1##*/}" == "libapp.so" ]]; then
+  extra_args=(-i)
+  mode=header-only
+fi
+
 ERR_FILE=$(mktemp "$tmp/dump_syms.stderr.XXXXXX")
 trap 'rm -f "$ERR_FILE"' EXIT
 start=$SECONDS
 set +e
-timeout "${CRASHLYTICS_DUMP_SYMS_TIMEOUT_SEC:-300}" "$REAL_BIN" "$@" 2>"$ERR_FILE"
+timeout "${CRASHLYTICS_DUMP_SYMS_TIMEOUT_SEC:-300}" "$REAL_BIN" ${extra_args[@]+"${extra_args[@]}"} "$@" 2>"$ERR_FILE"
 rc=$?
 set -e
 bytes=$(wc -c < "$ERR_FILE")
-printf '[dump_syms] lib=%s rc=%d elapsed=%ds stderr_bytes=%d\n' \
-  "${1##*/}" "$rc" "$((SECONDS - start))" "$bytes" >> "${CRASHLYTICS_DUMP_SYMS_LOG:-$tmp/dump_syms.log}" || :
+printf '[dump_syms] lib=%s rc=%d elapsed=%ds stderr_bytes=%d mode=%s\n' \
+  "${1##*/}" "$rc" "$((SECONDS - start))" "$bytes" "$mode" >> "${CRASHLYTICS_DUMP_SYMS_LOG:-$tmp/dump_syms.log}" || :
 if (( rc != 0 )); then
   tail -c 2048 "$ERR_FILE" >&2 || :
 fi

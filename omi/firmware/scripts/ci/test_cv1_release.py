@@ -614,6 +614,8 @@ class ReleaseTests(unittest.TestCase):
                 ),
             )
             self.assertEqual(gh.call_args.args[:3], ('release', 'edit', 'Omi_CV1_v3.0.21'))
+            self.assertIn('--draft=false', gh.call_args.args)
+            self.assertIn('--latest=false', gh.call_args.args)
             gh.reset_mock()
             (self.assets / release.asset_names('3.0.21')[1]).write_bytes(b'changed after promotion')
             with self.assertRaisesRegex(ValueError, 'checksum'):

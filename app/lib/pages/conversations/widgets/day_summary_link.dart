@@ -99,7 +99,7 @@ class _DaySummaryHeaderState extends State<DaySummaryHeader> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(label, style: OmiType.body.copyWith(fontWeight: FontWeight.w600)),
+                    Flexible(child: Text(label, style: OmiType.body.copyWith(fontWeight: FontWeight.w600))),
                     const SizedBox(width: 2),
                     SizedBox.square(
                       dimension: 20,

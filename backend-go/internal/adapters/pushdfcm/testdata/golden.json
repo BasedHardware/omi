@@ -44,6 +44,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -129,6 +130,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -167,6 +169,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -205,6 +208,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -243,6 +247,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -281,6 +286,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -319,6 +325,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -357,6 +364,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -395,6 +403,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -433,6 +442,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -471,6 +481,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -509,6 +520,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -547,6 +559,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -585,6 +598,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -659,6 +673,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -697,6 +712,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -735,6 +751,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -773,6 +790,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -811,6 +829,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -849,6 +868,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -887,6 +907,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -925,6 +946,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -963,6 +985,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1001,6 +1024,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1039,6 +1063,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1077,6 +1102,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1139,6 +1165,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1177,6 +1204,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1238,6 +1266,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1276,6 +1305,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1337,6 +1367,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1375,6 +1406,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1413,6 +1445,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1425,6 +1458,891 @@
     "unregistered#b"
    ],
    "uid": "uid-6"
+  },
+  {
+   "attempts": {
+    "empty_id#a": 1,
+    "empty_ok#a": 1,
+    "null_id#a": 1,
+    "null_ok#a": 1
+   },
+   "body": "no message id",
+   "codes": {
+    "empty_id#a": "OK",
+    "empty_ok#a": "UNKNOWN",
+    "null_id#a": "UNKNOWN",
+    "null_ok#a": "UNKNOWN"
+   },
+   "removed": [],
+   "requests": [
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "370b0c1d5d57a943",
+        "notification": {
+         "tag": "370b0c1d5d57a943"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "370b0c1d5d57a943"
+        }
+       },
+       "notification": {
+        "body": "no message id",
+        "title": "Webhook says"
+       },
+       "token": "empty_id#a",
+       "webpush": {
+        "headers": {
+         "Topic": "370b0c1d5d57a943",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "no message id",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "370b0c1d5d57a943",
+        "notification": {
+         "tag": "370b0c1d5d57a943"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "370b0c1d5d57a943"
+        }
+       },
+       "notification": {
+        "body": "no message id",
+        "title": "Webhook says"
+       },
+       "token": "empty_ok#a",
+       "webpush": {
+        "headers": {
+         "Topic": "370b0c1d5d57a943",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "no message id",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "370b0c1d5d57a943",
+        "notification": {
+         "tag": "370b0c1d5d57a943"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "370b0c1d5d57a943"
+        }
+       },
+       "notification": {
+        "body": "no message id",
+        "title": "Webhook says"
+       },
+       "token": "null_id#a",
+       "webpush": {
+        "headers": {
+         "Topic": "370b0c1d5d57a943",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "no message id",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "370b0c1d5d57a943",
+        "notification": {
+         "tag": "370b0c1d5d57a943"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "370b0c1d5d57a943"
+        }
+       },
+       "notification": {
+        "body": "no message id",
+        "title": "Webhook says"
+       },
+       "token": "null_ok#a",
+       "webpush": {
+        "headers": {
+         "Topic": "370b0c1d5d57a943",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "no message id",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    }
+   ],
+   "success": 1,
+   "title": "Webhook says",
+   "tokens": [
+    "empty_ok#a",
+    "null_ok#a",
+    "empty_id#a",
+    "null_id#a"
+   ],
+   "uid": "uid-10"
+  },
+  {
+   "attempts": {
+    "list_ok#x": 1,
+    "unregistered#old": 1
+   },
+   "body": "invalid shape",
+   "codes": {},
+   "removed": [],
+   "requests": [
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "495e6b67af15983a",
+        "notification": {
+         "tag": "495e6b67af15983a"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "495e6b67af15983a"
+        }
+       },
+       "notification": {
+        "body": "invalid shape",
+        "title": "Webhook says"
+       },
+       "token": "list_ok#x",
+       "webpush": {
+        "headers": {
+         "Topic": "495e6b67af15983a",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "invalid shape",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "495e6b67af15983a",
+        "notification": {
+         "tag": "495e6b67af15983a"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "495e6b67af15983a"
+        }
+       },
+       "notification": {
+        "body": "invalid shape",
+        "title": "Webhook says"
+       },
+       "token": "unregistered#old",
+       "webpush": {
+        "headers": {
+         "Topic": "495e6b67af15983a",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "invalid shape",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    }
+   ],
+   "success": 0,
+   "title": "Webhook says",
+   "tokens": [
+    "unregistered#old",
+    "list_ok#x"
+   ],
+   "uid": "uid-11"
+  },
+  {
+   "attempts": {
+    "retry_413#x": 2,
+    "retry_bad#x": 1,
+    "retry_empty#x": 1,
+    "retry_negative#x": 1
+   },
+   "body": "retry policy",
+   "codes": {
+    "retry_413#x": "OK",
+    "retry_bad#x": "UNKNOWN",
+    "retry_empty#x": "RESOURCE_EXHAUSTED",
+    "retry_negative#x": "UNKNOWN"
+   },
+   "removed": [],
+   "requests": [
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "87d36fde8775c502",
+        "notification": {
+         "tag": "87d36fde8775c502"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "87d36fde8775c502"
+        }
+       },
+       "notification": {
+        "body": "retry policy",
+        "title": "Webhook says"
+       },
+       "token": "retry_413#x",
+       "webpush": {
+        "headers": {
+         "Topic": "87d36fde8775c502",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "retry policy",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "87d36fde8775c502",
+        "notification": {
+         "tag": "87d36fde8775c502"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "87d36fde8775c502"
+        }
+       },
+       "notification": {
+        "body": "retry policy",
+        "title": "Webhook says"
+       },
+       "token": "retry_413#x",
+       "webpush": {
+        "headers": {
+         "Topic": "87d36fde8775c502",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "retry policy",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "87d36fde8775c502",
+        "notification": {
+         "tag": "87d36fde8775c502"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "87d36fde8775c502"
+        }
+       },
+       "notification": {
+        "body": "retry policy",
+        "title": "Webhook says"
+       },
+       "token": "retry_bad#x",
+       "webpush": {
+        "headers": {
+         "Topic": "87d36fde8775c502",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "retry policy",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "87d36fde8775c502",
+        "notification": {
+         "tag": "87d36fde8775c502"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "87d36fde8775c502"
+        }
+       },
+       "notification": {
+        "body": "retry policy",
+        "title": "Webhook says"
+       },
+       "token": "retry_empty#x",
+       "webpush": {
+        "headers": {
+         "Topic": "87d36fde8775c502",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "retry policy",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "87d36fde8775c502",
+        "notification": {
+         "tag": "87d36fde8775c502"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "87d36fde8775c502"
+        }
+       },
+       "notification": {
+        "body": "retry policy",
+        "title": "Webhook says"
+       },
+       "token": "retry_negative#x",
+       "webpush": {
+        "headers": {
+         "Topic": "87d36fde8775c502",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "retry policy",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    }
+   ],
+   "success": 1,
+   "title": "Webhook says",
+   "tokens": [
+    "retry_bad#x",
+    "retry_negative#x",
+    "retry_413#x",
+    "retry_empty#x"
+   ],
+   "uid": "uid-8"
+  },
+  {
+   "attempts": {
+    "bare404#new": 1,
+    "ok#fresh": 1,
+    "unregistered#boundary": 1,
+    "unregistered#new": 1
+   },
+   "body": "registration",
+   "codes": {
+    "bare404#new": "NOT_FOUND",
+    "ok#fresh": "OK",
+    "unregistered#boundary": "NOT_FOUND",
+    "unregistered#new": "NOT_FOUND"
+   },
+   "removed": [
+    "unregistered#boundary"
+   ],
+   "requests": [
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "b891fe6ea87f6db7",
+        "notification": {
+         "tag": "b891fe6ea87f6db7"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "b891fe6ea87f6db7"
+        }
+       },
+       "notification": {
+        "body": "registration",
+        "title": "Webhook says"
+       },
+       "token": "bare404#new",
+       "webpush": {
+        "headers": {
+         "Topic": "b891fe6ea87f6db7",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "registration",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "b891fe6ea87f6db7",
+        "notification": {
+         "tag": "b891fe6ea87f6db7"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "b891fe6ea87f6db7"
+        }
+       },
+       "notification": {
+        "body": "registration",
+        "title": "Webhook says"
+       },
+       "token": "ok#fresh",
+       "webpush": {
+        "headers": {
+         "Topic": "b891fe6ea87f6db7",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "registration",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "b891fe6ea87f6db7",
+        "notification": {
+         "tag": "b891fe6ea87f6db7"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "b891fe6ea87f6db7"
+        }
+       },
+       "notification": {
+        "body": "registration",
+        "title": "Webhook says"
+       },
+       "token": "unregistered#boundary",
+       "webpush": {
+        "headers": {
+         "Topic": "b891fe6ea87f6db7",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "registration",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "b891fe6ea87f6db7",
+        "notification": {
+         "tag": "b891fe6ea87f6db7"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "b891fe6ea87f6db7"
+        }
+       },
+       "notification": {
+        "body": "registration",
+        "title": "Webhook says"
+       },
+       "token": "unregistered#new",
+       "webpush": {
+        "headers": {
+         "Topic": "b891fe6ea87f6db7",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "registration",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    }
+   ],
+   "success": 1,
+   "title": "Webhook says",
+   "tokens": [
+    "unregistered#new",
+    "unregistered#boundary",
+    "bare404#new",
+    "ok#fresh"
+   ],
+   "uid": "uid-9"
+  },
+  {
+   "attempts": {},
+   "body": "pending",
+   "codes": {},
+   "marker": "pending",
+   "removed": [],
+   "requests": [],
+   "success": 0,
+   "title": "Webhook says",
+   "tokens": [
+    "unregistered#deleting"
+   ],
+   "uid": "uid-12"
+  },
+  {
+   "attempts": {
+    "unregistered#restored": 1
+   },
+   "body": "restored",
+   "codes": {
+    "unregistered#restored": "NOT_FOUND"
+   },
+   "marker": "cancelled",
+   "removed": [
+    "unregistered#restored"
+   ],
+   "requests": [
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "734cb42a2b04601a",
+        "notification": {
+         "tag": "734cb42a2b04601a"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "734cb42a2b04601a"
+        }
+       },
+       "notification": {
+        "body": "restored",
+        "title": "Webhook says"
+       },
+       "token": "unregistered#restored",
+       "webpush": {
+        "headers": {
+         "Topic": "734cb42a2b04601a",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "restored",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    }
+   ],
+   "success": 0,
+   "title": "Webhook says",
+   "tokens": [
+    "unregistered#restored"
+   ],
+   "uid": "uid-13"
+  },
+  {
+   "attempts": {
+    "ok#legacy": 1
+   },
+   "body": "legacy only",
+   "codes": {
+    "ok#legacy": "OK"
+   },
+   "legacy": "ok#legacy",
+   "removed": [],
+   "requests": [
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "687c4adee4c0c7b6",
+        "notification": {
+         "tag": "687c4adee4c0c7b6"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "687c4adee4c0c7b6"
+        }
+       },
+       "notification": {
+        "body": "legacy only",
+        "title": "Webhook says"
+       },
+       "token": "ok#legacy",
+       "webpush": {
+        "headers": {
+         "Topic": "687c4adee4c0c7b6",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "legacy only",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    }
+   ],
+   "success": 1,
+   "title": "Webhook says",
+   "tokens": [],
+   "uid": "uid-14"
+  },
+  {
+   "attempts": {
+    "ok#legacy": 1
+   },
+   "body": "legacy duplicate",
+   "codes": {
+    "ok#legacy": "OK"
+   },
+   "legacy": "ok#legacy",
+   "removed": [],
+   "requests": [
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "1281c3c1a3d7df03",
+        "notification": {
+         "tag": "1281c3c1a3d7df03"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "1281c3c1a3d7df03"
+        }
+       },
+       "notification": {
+        "body": "legacy duplicate",
+        "title": "Webhook says"
+       },
+       "token": "ok#legacy",
+       "webpush": {
+        "headers": {
+         "Topic": "1281c3c1a3d7df03",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "legacy duplicate",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    }
+   ],
+   "success": 1,
+   "title": "Webhook says",
+   "tokens": [
+    "ok#legacy"
+   ],
+   "uid": "uid-15"
+  },
+  {
+   "attempts": {},
+   "body": "no devices",
+   "codes": {},
+   "removed": [],
+   "requests": [],
+   "success": 0,
+   "title": "Webhook says",
+   "tokens": [],
+   "uid": "uid-16"
   },
   {
    "attempts": {
@@ -1469,6 +2387,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1507,6 +2426,7 @@
        }
       }
      },
+     "client": "fire-admin-python/6.5.0",
      "content_type": "application/json",
      "format": "2",
      "path": "/v1/projects/demo-proj/messages:send"
@@ -1519,6 +2439,274 @@
     "error_null#b"
    ],
    "uid": "uid-7"
+  },
+  {
+   "attempts": {
+    "disconnect#a": 2
+   },
+   "body": "connection then read",
+   "codes": {
+    "disconnect#a": "OK"
+   },
+   "fail_dials": 1,
+   "refused": 1,
+   "removed": [],
+   "requests": [
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "2bfe5ccee63c4482",
+        "notification": {
+         "tag": "2bfe5ccee63c4482"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "2bfe5ccee63c4482"
+        }
+       },
+       "notification": {
+        "body": "connection then read",
+        "title": "Webhook says"
+       },
+       "token": "disconnect#a",
+       "webpush": {
+        "headers": {
+         "Topic": "2bfe5ccee63c4482",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "connection then read",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "2bfe5ccee63c4482",
+        "notification": {
+         "tag": "2bfe5ccee63c4482"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "2bfe5ccee63c4482"
+        }
+       },
+       "notification": {
+        "body": "connection then read",
+        "title": "Webhook says"
+       },
+       "token": "disconnect#a",
+       "webpush": {
+        "headers": {
+         "Topic": "2bfe5ccee63c4482",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "connection then read",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    }
+   ],
+   "success": 1,
+   "title": "Webhook says",
+   "tokens": [
+    "disconnect#a"
+   ],
+   "uid": "uid-17"
+  },
+  {
+   "attempts": {
+    "no_headers#a": 2
+   },
+   "body": "no headers",
+   "codes": {
+    "no_headers#a": "UNAVAILABLE"
+   },
+   "removed": [],
+   "requests": [
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "ffb2a05241e24e10",
+        "notification": {
+         "tag": "ffb2a05241e24e10"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "ffb2a05241e24e10"
+        }
+       },
+       "notification": {
+        "body": "no headers",
+        "title": "Webhook says"
+       },
+       "token": "no_headers#a",
+       "webpush": {
+        "headers": {
+         "Topic": "ffb2a05241e24e10",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "no headers",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    },
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "ffb2a05241e24e10",
+        "notification": {
+         "tag": "ffb2a05241e24e10"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "ffb2a05241e24e10"
+        }
+       },
+       "notification": {
+        "body": "no headers",
+        "title": "Webhook says"
+       },
+       "token": "no_headers#a",
+       "webpush": {
+        "headers": {
+         "Topic": "ffb2a05241e24e10",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "no headers",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    }
+   ],
+   "success": 0,
+   "title": "Webhook says",
+   "tokens": [
+    "no_headers#a"
+   ],
+   "uid": "uid-18"
+  },
+  {
+   "attempts": {
+    "truncated#a": 1
+   },
+   "body": "truncated",
+   "codes": {
+    "truncated#a": "UNKNOWN"
+   },
+   "removed": [],
+   "requests": [
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "e6494db9d5eee877",
+        "notification": {
+         "tag": "e6494db9d5eee877"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "e6494db9d5eee877"
+        }
+       },
+       "notification": {
+        "body": "truncated",
+        "title": "Webhook says"
+       },
+       "token": "truncated#a",
+       "webpush": {
+        "headers": {
+         "Topic": "e6494db9d5eee877",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "truncated",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    }
+   ],
+   "success": 0,
+   "title": "Webhook says",
+   "tokens": [
+    "truncated#a"
+   ],
+   "uid": "uid-19"
+  },
+  {
+   "attempts": {},
+   "body": "offline",
+   "codes": {
+    "ok#a": "UNAVAILABLE"
+   },
+   "fail_dials": 3,
+   "refused": 2,
+   "removed": [],
+   "requests": [],
+   "success": 0,
+   "title": "Webhook says",
+   "tokens": [
+    "ok#a"
+   ],
+   "uid": "uid-20"
   }
  ],
  "plain_text": [
@@ -17807,6 +18995,32 @@
     "nope"
    ]
   ],
+  "disconnect": [
+   [
+    0,
+    {},
+    ""
+   ],
+   [
+    200,
+    {},
+    "{\"name\": \"after retry\"}"
+   ]
+  ],
+  "empty_id": [
+   [
+    200,
+    {},
+    "{\"name\": \"\"}"
+   ]
+  ],
+  "empty_ok": [
+   [
+    200,
+    {},
+    "{}"
+   ]
+  ],
   "error_null": [
    [
     400,
@@ -17833,6 +19047,13 @@
     "{\"error\": {\"code\": 400, \"message\": \"not a valid FCM registration token\", \"status\": \"INVALID_ARGUMENT\", \"details\": [{\"@type\": \"type.googleapis.com/google.firebase.fcm.v1.FcmError\", \"errorCode\": \"INVALID_ARGUMENT\"}]}}"
    ]
   ],
+  "list_ok": [
+   [
+    200,
+    {},
+    "[1]"
+   ]
+  ],
   "mismatch": [
    [
     403,
@@ -17840,11 +19061,32 @@
     "{\"error\": {\"code\": 403, \"message\": \"SenderId mismatch\", \"status\": \"PERMISSION_DENIED\", \"details\": [{\"@type\": \"type.googleapis.com/google.firebase.fcm.v1.FcmError\", \"errorCode\": \"SENDER_ID_MISMATCH\"}]}}"
    ]
   ],
+  "no_headers": [
+   [
+    0,
+    {},
+    ""
+   ]
+  ],
   "not_json_ok": [
    [
     200,
     {},
     "not json"
+   ]
+  ],
+  "null_id": [
+   [
+    200,
+    {},
+    "{\"name\": null}"
+   ]
+  ],
+  "null_ok": [
+   [
+    200,
+    {},
+    "null"
    ]
   ],
   "ok": [
@@ -17889,6 +19131,62 @@
     "{\"name\": \"m\"}"
    ]
   ],
+  "retry_413": [
+   [
+    413,
+    {
+     "Retry-After": "0"
+    },
+    "{}"
+   ],
+   [
+    200,
+    {},
+    "{\"name\":\"ok\"}"
+   ]
+  ],
+  "retry_bad": [
+   [
+    503,
+    {
+     "Retry-After": "later"
+    },
+    "{}"
+   ],
+   [
+    200,
+    {},
+    "{}"
+   ]
+  ],
+  "retry_empty": [
+   [
+    429,
+    {
+     "Retry-After": ""
+    },
+    "{}"
+   ],
+   [
+    200,
+    {},
+    "{}"
+   ]
+  ],
+  "retry_negative": [
+   [
+    429,
+    {
+     "Retry-After": "-1"
+    },
+    "{}"
+   ],
+   [
+    200,
+    {},
+    "{}"
+   ]
+  ],
   "status_invalid_token": [
    [
     400,
@@ -17915,6 +19213,15 @@
     418,
     {},
     ""
+   ]
+  ],
+  "truncated": [
+   [
+    200,
+    {
+     "Content-Length": "50"
+    },
+    "{\"name\":"
    ]
   ],
   "unregistered": [

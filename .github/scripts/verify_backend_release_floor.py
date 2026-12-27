@@ -17,10 +17,12 @@ def is_sha(value):
     return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{40}', value) and value != '0' * 40
 
 
-def read_floor():
+def read_floor(workerd=False):
     try:
         raw = subprocess.check_output(['git', 'show', FLOOR_FILE], stderr=subprocess.PIPE)
         config = json.loads(raw)
+        if workerd and isinstance(config, dict):
+            config = config.get('workerd')
         if not (
             isinstance(config, dict)
             and is_sha(config.get('floor'))
@@ -32,7 +34,8 @@ def read_floor():
             raise ValueError('invalid floor metadata')
         return config['floor']
     except (OSError, subprocess.CalledProcessError, ValueError) as exc:
-        raise ValueError(f'Cannot read a valid backend release floor from {FLOOR_FILE}.') from exc
+        service = 'workerd' if workerd else 'backend'
+        raise ValueError(f'Cannot read a valid {service} release floor from {FLOOR_FILE}.') from exc
 
 
 def revision_sha(revision, project, region):
@@ -65,32 +68,79 @@ def revision_sha(revision, project, region):
     return stamps[0]
 
 
+def stored_image(revision):
+    import yaml
+
+    if not re.fullmatch(r'[1-9][0-9]*', revision):
+        raise ValueError('Expected a positive Helm revision.')
+    release = os.environ['RELEASE']
+    manifest = subprocess.check_output(
+        ['helm', '-n', os.environ['NAMESPACE'], 'get', 'manifest', release, '--revision', revision]
+    )
+    try:
+        deployment, = (
+            doc for doc in yaml.safe_load_all(manifest)
+            if doc and doc['kind'] == 'Deployment' and doc['metadata']['name'] == release
+        )
+        container, = deployment['spec']['template']['spec']['containers']
+        return container['image']
+    except (yaml.YAMLError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f'Cannot identify one image in {release} revision {revision}.') from exc
+
+
+def workerd_sha(image):
+    if not isinstance(image, str) or not re.fullmatch(r'gcr[.]io/based-hardware/workerd@sha256:[0-9a-f]{64}', image):
+        raise ValueError('Expected a digest-pinned production workerd image.')
+    return subprocess.check_output(
+        ['docker', 'buildx', 'imagetools', 'inspect', image, '--format',
+         '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}'], text=True
+    ).strip()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument('--sha')
     target.add_argument('--revision')
+    target.add_argument('--workerd-sha')
+    target.add_argument('--workerd-image')
+    target.add_argument('--workerd-revision')
     parser.add_argument('--project')
     parser.add_argument('--region')
     args = parser.parse_args()
     if args.revision and (not args.project or not args.region):
         parser.error('--revision requires --project and --region')
+    workerd = args.sha is None and args.revision is None
+    service = 'Workerd' if workerd else 'Backend'
+    floor = sha = None
     try:
-        floor = read_floor()
-        sha = args.sha if args.sha is not None else revision_sha(args.revision, args.project, args.region)
+        floor = read_floor(workerd)
+        if args.workerd_revision is not None:
+            sha = workerd_sha(stored_image(args.workerd_revision))
+        elif args.workerd_image is not None:
+            sha = workerd_sha(args.workerd_image)
+        elif args.revision is not None:
+            sha = revision_sha(args.revision, args.project, args.region)
+        else:
+            sha = args.workerd_sha if workerd else args.sha
         if not is_sha(sha):
-            raise ValueError('Backend release SHA must be a nonzero, lowercase, full commit SHA.')
+            raise ValueError(f'{service} release SHA must be a nonzero, lowercase, full commit SHA.')
         object_type = subprocess.check_output(['git', 'cat-file', '-t', sha], stderr=subprocess.PIPE, text=True)
         if object_type.strip() != 'commit':
-            raise ValueError(f'Backend release {sha} is not a commit.')
+            raise ValueError(f'{service} release {sha} is not a commit.')
         if subprocess.run(['git', 'merge-base', '--is-ancestor', floor, sha]).returncode:
+            if workerd:
+                raise ValueError('Deploy a fix on top of the workerd floor.')
             raise ValueError(
                 f'Backend release {sha} does not satisfy release floor {floor}. '
                 'For purge recovery, deploy a floor-qualified release with '
                 'CONVERSATION_BATCH_PURGE_COALESCING_ENABLED=false.'
             )
-    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
-        message = f'ERROR: Backend release floor rejected the target. {exc}'
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as exc:
+        message = f'ERROR: {service} release floor rejected the target. {exc}'
+        if workerd and floor:
+            target_sha = sha if is_sha(sha) else 'unknown (unreadable identity)'
+            message = f'ERROR: Workerd release {target_sha} refused by floor {floor}. {exc}'
         print(message, file=sys.stderr)
         if path := os.getenv('GITHUB_STEP_SUMMARY'):
             with open(path, 'a', encoding='utf-8') as summary:

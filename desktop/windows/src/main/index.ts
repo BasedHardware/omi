@@ -338,6 +338,11 @@ app.on('child-process-gone', (_e, details) => {
 // and auto-killing a wedged-but-recoverable UI is a heavier behavior change out of
 // scope here.
 app.on('web-contents-created', (_e, wc) => {
+  const { id } = wc
+  const stopped = (): void => windowStoppedSending(id)
+  wc.on('render-process-gone', stopped)
+  wc.on('did-navigate', stopped) // a load or reload, not a route change
+  wc.on('destroyed', stopped)
   const urlOf = (): string => {
     try {
       return wc.getURL()
@@ -468,9 +473,12 @@ import {
 import {
   beginUpload,
   endUpload,
+  markBeingSent,
   mayUpload,
   pauseUploads,
-  resumeUploads
+  resumeUploads,
+  stoppedSending,
+  windowStoppedSending
 } from './ipc/uploadGate'
 
 // The first time the user closes the window to the tray, tell them Omi is still
@@ -734,7 +742,14 @@ app.whenReady().then(async () => {
       // `*` does NOT cover Authorization even for non-credentialed requests, so
       // list it (and content-type) explicitly alongside the wildcard.
       'access-control-allow-headers': ['authorization, content-type, *'],
-      'access-control-allow-methods': ['GET, POST, PUT, PATCH, DELETE, OPTIONS']
+      'access-control-allow-methods': ['GET, POST, PUT, PATCH, DELETE, OPTIONS'],
+      // The renderer can read only the headers named here. Keep what the server names.
+      'access-control-expose-headers': [
+        ...Object.entries(details.responseHeaders ?? {})
+          .filter(([name]) => name.toLowerCase() === 'access-control-expose-headers')
+          .flatMap(([, value]) => value),
+        'X-Omi-Has-More, X-Omi-Conversation-Page-Size, X-Omi-List-Truncated'
+      ]
     }
     // Preflight gotcha (surfaces only with webSecurity ON): a CORS preflight
     // OPTIONS must get a 2xx carrying the allow-* headers or the browser blocks
@@ -827,12 +842,18 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     'db:claimConversationForPosting',
-    async (_e, id: string, resetAttempts?: boolean) =>
-      claimConversationForPosting(id, resetAttempts)
+    async (e, id: string, resetAttempts?: boolean) => {
+      const won = claimConversationForPosting(id, resetAttempts)
+      if (won) markBeingSent(id, e.sender.id)
+      return won
+    }
   )
   ipcMain.handle('uploads:begin', async () => beginUpload())
   ipcMain.handle('uploads:may', async (_e, ticket: number | null) => mayUpload(ticket))
-  ipcMain.handle('uploads:end', async () => endUpload())
+  ipcMain.handle('uploads:end', async (e, id: string) => {
+    stoppedSending(id, e.sender.id)
+    endUpload()
+  })
   ipcMain.handle('uploads:pause', async () => pauseUploads())
   ipcMain.handle('uploads:resume', async () => resumeUploads())
   // PR8: LiveNotes — AI + manual notes during a live recording (local-only).
@@ -885,7 +906,7 @@ app.whenReady().then(async () => {
   registerMemoryImportHandlers()
   registerMemoryExportHandlers()
   registerChatFilesHandlers()
-  registerKgHandlers()
+  registerKgHandlers(() => mainWindow?.webContents)
   // Google sign-in (system browser + loopback). On success, surface the main
   // window OVER the browser: Windows blocks background apps from stealing
   // foreground focus, so a plain show()/focus() only flashes the taskbar —
@@ -924,6 +945,12 @@ app.whenReady().then(async () => {
   // What's-new toast (Phase 8): the renderer pulls the pending payload on mount
   // (push-during-load race), and opens the release notes in the system browser.
   ipcMain.handle('whatsnew:getPending', async () => getCurrentWhatsNew())
+  // The main window asks a few seconds after startup, unless a kill switch makes the
+  // text untrue. No-op on a fresh install or an unchanged version.
+  ipcMain.on('whatsnew:show', () => {
+    const whatsNew = maybeGetWhatsNew()
+    if (whatsNew) showWhatsNewToast(whatsNew)
+  })
   ipcMain.on('whatsnew:openNotes', () => void shell.openExternal(releaseNotesUrl()))
   // Onboarding mic-permission recovery: deep-link straight to Windows Settings →
   // Privacy & security → Microphone. The target is a fixed literal (never a
@@ -1279,13 +1306,6 @@ app.whenReady().then(async () => {
     // cold-spawn cost. Deferred off first paint; a silent no-op when the helper
     // binary was never built (no .NET SDK) — PTT then simply doesn't mute.
     setTimeout(() => systemAudioMuteBridge.warm(), 4000)
-    // Post-update "what's new" (Phase 8): a few seconds after startup (once the
-    // toast window has loaded), surface the changelog for the version we just
-    // updated into. No-op on a fresh install or an unchanged version.
-    setTimeout(() => {
-      const whatsNew = maybeGetWhatsNew()
-      if (whatsNew) showWhatsNewToast(whatsNew)
-    }, 6000)
   })
 
   // Bar (replaces the old floating overlay): wire IPC + the global summon

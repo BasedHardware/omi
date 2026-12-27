@@ -22,6 +22,8 @@ internal data class NativeBleStreamConfig(
     val characteristicUuid: String,
     val deviceType: String,
     val geolocation: String?,
+    /** Account that wrote the config; empty in configs saved by older builds. */
+    val uid: String = "",
     val recordingSessionId: String? = null,
 )
 
@@ -44,9 +46,12 @@ internal class NativeBleStreamSettingsReader(private val prefs: NativeBlePrefere
     private var policyRaw: String? = null
     private var allowsForwarding = false
 
+    fun config(): NativeBleStreamConfig? =
+        if (prefs.boolean("nativeBleStreamingEnabled")) forwardableConfig() else null
+
+    /** The config if raw audio may leave the phone at all, whatever the streaming switch says. */
     @Synchronized
-    fun config(): NativeBleStreamConfig? {
-        if (!prefs.boolean("nativeBleStreamingEnabled")) return null
+    fun forwardableConfig(): NativeBleStreamConfig? {
         val policy = prefs.string("customSttConfig")
         if (policyRaw != policy) {
             allowsForwarding = CustomSttRawAudioPolicy.allowsForwarding(policy)
@@ -87,6 +92,7 @@ internal class NativeBleStreamSettingsReader(private val prefs: NativeBlePrefere
                 deviceId, json.optString("codec", "pcm8"), json.optInt("sampleRate", 16000),
                 json.optString("source"), json.optString("apiBaseUrl"), serviceUuid, characteristicUuid,
                 json.optString("deviceType"), json.optJSONObject("geolocation")?.toString(),
+                json.optString("uid"),
                 json.optString("recordingSessionId").takeIf { it.isNotBlank() },
             )
         }

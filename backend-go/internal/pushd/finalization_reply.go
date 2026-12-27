@@ -7,9 +7,9 @@ import (
 	"unicode/utf16"
 )
 
-// legacyFinalizationReply leaves the durable job with Python. A missing job ID
+// FinalizationReply leaves the durable job with Python. A missing job ID
 // or generation uses the same rejection as Python's inline finalizer.
-func legacyFinalizationReply(p Process) []byte {
+func FinalizationReply(p Process, status string) []byte {
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
 	encoder.SetEscapeHTML(false)
@@ -32,10 +32,20 @@ func legacyFinalizationReply(p Process) []byte {
 			fmt.Fprintf(&body, `\u%04x\u%04x`, hi, lo)
 		}
 	}
-	if p.FinalizationJobID == "" || p.DispatchGeneration == nil {
+	switch {
+	case p.FinalizationJobID == "" || p.DispatchGeneration == nil:
 		body.WriteString(`, "error": "durable_job_required"}`)
-	} else {
-		body.WriteString(`, "error": "job_queued", "terminal": false}`)
+	case status == "completed":
+		body.WriteString(`, "success": true}`)
+	case status == "fenced":
+		body.WriteString(`, "fenced": true}`)
+	default:
+		terminal := status == "finalization_owned_elsewhere" || status == "dead_letter"
+		fmt.Fprintf(&body, `, "error": %q, "terminal": %t`, "job_"+status, terminal)
+		if status == "stale_generation" && p.ResultProtocol >= 2 {
+			fmt.Fprintf(&body, `, "dispatch_generation": %d`, *p.DispatchGeneration)
+		}
+		body.WriteByte('}')
 	}
 	return FinalizationResultFrame(body.Bytes())
 }

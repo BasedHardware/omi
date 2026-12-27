@@ -15,6 +15,7 @@ import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
+import 'package:omi/services/wals/wal_history_summary.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
@@ -33,6 +34,8 @@ import 'wal_index_rebase.dart';
 import '../services/wals/wal_index_inventory.dart';
 import 'package:omi/utils/wal_index_save_meter.dart';
 import 'package:omi/startup/boot_journal.dart';
+
+part 'wal_history_reader.dart';
 
 class WalFileManager {
   static const String _walFileName = 'wals.json';
@@ -729,16 +732,7 @@ class WalFileManager {
     coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return (rows: const <(String, Wal)>[], scanned: 0, last: null);
-    return _sqliteIsolate<WalColdRead>(WalSqliteOp.coldRows, path, _coldArguments(before, query, exclude));
-  }
-
-  /// `[coldBefore, where, args, limit, exclude, dropOwnerless]`: the query as SQL text and values, and
-  /// the ledger's own row keys as a list, which the worker's SQL skips without decoding. Ownerless rows
-  /// drop while a sign-out stamp failed in this process or is still pending ([pendingOwnerStamp]).
-  static List<Object?> _coldArguments(int before, WalColdQuery query, Set<String> exclude) {
-    final (where, args) = query.sql();
-    final dropOwnerless = _ownerStampFailed || pendingOwnerStamp.isNotEmpty;
-    return [before, where, args, query.limit, exclude.toList(), dropOwnerless];
+    return _sqliteIsolate<WalColdRead>(WalSqliteOp.coldRows, path, WalHistoryReader.arguments(before, query, exclude));
   }
 
   /// Runs after each cold reference read, before its caller sees it (tests change the cold set mid-read).
@@ -769,7 +763,8 @@ class WalFileManager {
     coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return null;
-    return _sqliteIsolate<T>(WalSqliteOp.coldSummary, path, [..._coldArguments(before, query, exclude), summarize]);
+    return _sqliteIsolate<T>(
+        WalSqliteOp.coldSummary, path, [...WalHistoryReader.arguments(before, query, exclude), summarize]);
   }
 
   static List<Wal> _identity(List<Wal> rows) => rows;

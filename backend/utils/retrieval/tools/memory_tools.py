@@ -21,6 +21,7 @@ from utils.messaging.memory_privacy import (
     omit_channel_private,
 )
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
+from utils.retrieval.transcript_recall import register_sources
 from utils.retrieval.turn_refs import register_record_ref
 from utils.retrieval.memory_evidence import MAX_MEMORY_EVIDENCE_CHARS, format_memory_evidence, render_memory_evidence
 from utils.retrieval.tools.result_bounds import cap_items_for_llm
@@ -52,6 +53,7 @@ def _publish_memory_refs(configurable, memories):
     for memory in memories:
         memory_id = getattr(memory, 'id', None)
         register_record_ref(configurable, 'memories', memory_id)
+        register_sources(configurable, memory)
         if memory_id and isinstance(channel_items, list):
             channel_items.append({'kind': 'memory', 'id': memory_id, 'title': memory.content[:100]})
 
@@ -259,9 +261,8 @@ def get_memories_tool(
         while scan_offset < max_scan and len(visible) < target_end:
             window = target_end if scan_offset == 0 else max(scan_offset + 500, scan_offset * 4)
             fetch_limit = min(window, max_scan) - scan_offset
-            batch = service.read(uid, limit=fetch_limit, offset=scan_offset)
-            if not batch:
-                break
+            with track_search_coverage() as coverage:
+                batch = service.read(uid, limit=fetch_limit, offset=scan_offset)
             scan_offset += len(batch)
             for memory in batch:
                 if memory.is_locked or getattr(memory, 'user_review', None) is False:
@@ -270,8 +271,10 @@ def get_memories_tool(
                     continue
                 visible.append(memory)
             if len(batch) < fetch_limit:
+                scan_truncated = not coverage.complete
                 break
-        scan_truncated = scan_offset >= max_scan and len(visible) < target_end
+        else:
+            scan_truncated = scan_offset >= max_scan and len(visible) < target_end
         memories = omit_channel_private(visible[max(offset, 0) : target_end], configurable)
     except Exception as e:
         logger.error("get_memories_tool retrieval failed error_type=%s", type(e).__name__, exc_info=True)

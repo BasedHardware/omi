@@ -8,9 +8,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from backend_import_graph import cached_import_graph
+from backend_import_graph import _scan_file, cached_import_graph
 
 BACKEND = Path(__file__).resolve().parents[1]
+PUSHD_PROOF = 'scripts/pushd_recordings_emulator_test.py'
+PUSHD_INPUTS = ('backend-go/cmd/pushd/testdata/', 'backend-go/parity/port_goldens/')
 PROTECTED = re.compile(
     r'privac|custod|deletion|delete_account|delete_user|erasur|erase|purge|wipe|owner_data|destructive gate|'
     r'record nojob|record replay|lifecycle properties|memory visibility|sealed capture|record dead-letter',
@@ -31,6 +33,18 @@ def inventory():
                 files.add(path)
             elif path.startswith(('scripts.', 'testing.')):
                 files.add(path.replace('.', '/') + '.py')
+        if PUSHD_PROOF in files:
+            files.add('routers/pusher.py')  # Backend unit shards omit the Go tree.
+            # The subprocess lives outside the backend graph. Seed it with the
+            # backend modules imported by the recorder and its helpers.
+            for source in (BACKEND.parent / PUSHD_INPUTS[0]).glob('*.py'):
+                _, _, eager, lazy = _scan_file((str(source), source.name, source.stem, False))
+                if eager is None:
+                    raise ValueError(f'Cannot parse {source}')
+                for module in eager | lazy:
+                    target = module.replace('.', '/') + '.py'
+                    if (BACKEND / target).is_file():
+                        files.add(target)
         yield label, files, command
 
 
@@ -60,8 +74,10 @@ def select(changed, proofs):
         return ''
     candidates = set().union(*(files for _, files, _ in proofs))
     affected = set()
-    graph = None
+    python_paths = []
     for path in changed:
+        if path.startswith(PUSHD_INPUTS):
+            affected.add(PUSHD_PROOF)
         if not path.startswith('backend/'):
             if path in {
                 'firebase.json',
@@ -77,7 +93,12 @@ def select(changed, proofs):
             or relative in {'scripts/backend_import_graph.py', 'scripts/select_emulator_proofs.py'}
         ):
             return ''
-        graph = graph or cached_import_graph(BACKEND)
+        python_paths.append(relative)
+    # A later path can force the full suite. Resolve those cases before
+    # parsing the backend, regardless of the order of the group's diff.
+    if python_paths:
+        graph = cached_import_graph(BACKEND)
+    for relative in python_paths:
         if relative not in graph.path_modules or relative in graph.unparseable:
             return ''
         affected.update(graph.dependent_tests(relative, candidates))

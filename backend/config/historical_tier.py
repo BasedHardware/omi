@@ -108,8 +108,12 @@ def applies(capture_start: Any, trust: Any, now: Any = None) -> bool:
     return current - started > boundary
 
 
+def release_transcript_only(entry: Mapping[str, Any]) -> bool:
+    return entry.get('backlog_release') is True and default_on(BATCH_ONLY_ENV)
+
+
 def batch_historical_only(entry: Mapping[str, Any], item: Any, now: float) -> bool:
-    """A release mark (``backlog_release.mark``) carries its own proof, whatever the clock says."""
+    """A metered release carries its own proof, even with an untrusted or recent clock."""
     return default_on(BATCH_ONLY_ENV) and (
         entry.get('backlog_release') is True or applies(item.capture_at, item.capture_time_trust, now)
     )

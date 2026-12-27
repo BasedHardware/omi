@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import os
 
 /// Service for real-time speech-to-text transcription.
 /// Conversation capture: Python backend `/v4/listen` WebSocket (speech profiles, speaker assignment, memory events).
@@ -96,7 +97,7 @@ class TranscriptionService: @unchecked Sendable {
   // MARK: - Properties
 
   private let apiKey: String
-  private var webSocketTask: URLSessionWebSocketTask?
+  private(set) var webSocketTask: URLSessionWebSocketTask?
   /// Main-actor owned; see attachClientState().
   private var clientStateSubscription: AnyCancellable?
   private var urlSession: URLSession?
@@ -119,7 +120,7 @@ class TranscriptionService: @unchecked Sendable {
   private let channels = 1  // Always mono for Python backend streaming
   private let streamingMode: StreamingMode
   private let contextKeywords: [String]
-  private let clientConversationId: String?
+  let clientConversationId: String?
   private let conversationRole: MeetingConversationBoundaryPolicy.Role
 
   /// Python backend base URL for transcription endpoints.
@@ -170,15 +171,19 @@ class TranscriptionService: @unchecked Sendable {
   }
 
   // Reconnection (internal for @testable import)
+  var socketOpenedAt: SuspendingClock.Instant?
   var reconnectAttempts = 0
   let maxReconnectAttempts = 10
   private var reconnectTask: Task<Void, Never>?
+  /// Fetches the token and opens the socket for the current connection attempt.
+  private(set) var connectTask: Task<Void, Never>?
 
   // Watchdog: detect stale connections where WebSocket dies silently
   private var watchdogTask: Task<Void, Never>?
-  private var lastDataReceivedAt: Date?
+  // The URLSession receive callback and watchdog task run on different queues.
+  private let lastDataReceivedAt = OSAllocatedUnfairLock(initialState: SuspendingClock.now)
   private let watchdogInterval: TimeInterval = 30.0  // Check every 30 seconds
-  private let staleThreshold: TimeInterval = 60.0  // Reconnect if no data for 60 seconds
+  private let staleThreshold: Duration = .seconds(60)
 
   // Audio buffering
   private var audioBuffer = Data()
@@ -205,6 +210,8 @@ class TranscriptionService: @unchecked Sendable {
     let sendCompletionQueueForTesting = DispatchQueue(label: "TranscriptionService.sendCompletionForTesting")
     /// Test seam: when set, `connect()` calls this instead of fetching auth and opening a socket.
     var connectHookForTesting: (() -> Void)?
+    /// Test seam: replaces the auth token fetch that precedes opening a socket.
+    var authHeaderForTesting: (@Sendable () async throws -> String)?
     /// Test seam: replaces the exponential reconnect backoff delay.
     var reconnectDelayOverrideForTesting: TimeInterval?
   #endif
@@ -234,6 +241,9 @@ class TranscriptionService: @unchecked Sendable {
     return batch.generation != socketGeneration
   }
 
+  /// Only this session may open a new socket or receive buffered speech.
+  let account: RuntimeOwnerAuthorizationSnapshot?
+
   // MARK: - Initialization
 
   /// Initialize the transcription service for streaming.
@@ -245,8 +255,10 @@ class TranscriptionService: @unchecked Sendable {
     mode: StreamingMode = .conversation,
     contextKeywords: [String] = [],
     clientConversationId: String? = nil,
-    conversationRole: MeetingConversationBoundaryPolicy.Role = .ambient
+    conversationRole: MeetingConversationBoundaryPolicy.Role = .ambient,
+    account: RuntimeOwnerAuthorizationSnapshot? = nil
   ) throws {
+    self.account = account
     self.apiKey = ""  // Not needed — Python backend uses Firebase auth
     self.language = language
     self.streamingMode = mode
@@ -264,6 +276,7 @@ class TranscriptionService: @unchecked Sendable {
   ///   - language: Language code
   ///   - forBatchOnly: Must be true
   init(apiKey: String? = nil, language: String = "en", forBatchOnly: Bool) throws {
+    self.account = nil
     guard forBatchOnly else {
       throw TranscriptionError.webSocketError("Use init(language:) for streaming mode")
     }
@@ -320,7 +333,7 @@ class TranscriptionService: @unchecked Sendable {
     self.onError = onError
     self.onConnected = onConnected
     self.onDisconnected = onDisconnected
-    self.shouldReconnect = true
+    audioBufferLock.withLock { shouldReconnect = true }
     self.reconnectAttempts = 0
 
     connect()
@@ -336,6 +349,8 @@ class TranscriptionService: @unchecked Sendable {
     // `isConnected`: a connected stop must still send on this socket.
     let unsent = discardBufferedAudio ? Data() : flushOrTakePendingAudio()
     shouldReconnect = false
+    connectTask?.cancel()
+    connectTask = nil
     reconnectTask?.cancel()
     reconnectTask = nil
     watchdogTask?.cancel()
@@ -392,8 +407,7 @@ class TranscriptionService: @unchecked Sendable {
     audioBufferLock.lock()
     defer { audioBufferLock.unlock() }
     guard !isConnected else { return }
-    RealtimeOmniService.appendBoundedAudio(
-      data, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
+    deferAudioLocked(data)
   }
 
   /// Tell the live listen session why this recording is being closed before the
@@ -515,8 +529,14 @@ class TranscriptionService: @unchecked Sendable {
     audioBuffer = Data()
     for chunk in [partial, data] where !chunk.isEmpty {
       let expectedBytes = pendingAudioBytes + chunk.count
-      RealtimeOmniService.appendBoundedAudio(
-        chunk, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
+      // A rotation flattens the entire outage into one Data. A mixer catching up
+      // after a stall can also deliver seconds at once. Evict in 100 ms units.
+      for start in stride(from: chunk.startIndex, to: chunk.endIndex, by: audioBufferSize) {
+        let end = min(start + audioBufferSize, chunk.endIndex)
+        let piece = chunk.count <= audioBufferSize ? chunk : chunk.subdata(in: start..<end)
+        RealtimeOmniService.appendBoundedAudio(
+          piece, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
+      }
       let dropped = expectedBytes - pendingAudioBytes
       if dropped > 0 {
         if pendingAudioTruncatedBytes == 0 {
@@ -683,7 +703,34 @@ class TranscriptionService: @unchecked Sendable {
 
   // MARK: - Private Methods (Connection)
 
+  private func authHeaderForConnect() async throws -> String {
+    #if DEBUG
+      if let authHeaderForTesting { return try await authHeaderForTesting() }
+    #endif
+    let authService = await MainActor.run { AuthService.shared }
+    if let account {
+      return try await authService.getAuthHeader(
+        forceRefresh: self.reconnectAttempts > 0, expectedUserId: account.ownerID)
+    }
+    return try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
+  }
+
+  /// False once the recording's account has signed out or been replaced. Ends the service then: the
+  /// error is final, and no one but that account may receive the audio held here.
+  private func accountIsCurrent() -> Bool {
+    guard let account, !RuntimeOwnerIdentity.isAuthorizationCurrent(account) else { return true }
+    guard shouldReconnect else { return false }
+    audioBufferLock.lock()
+    let heldBytes = pendingAudioBytes + audioBuffer.count
+    audioBufferLock.unlock()
+    log("TranscriptionService: audio_dropped_on_account_change bytes=\(heldBytes)")
+    stop(discardBufferedAudio: true)
+    onError?(AuthError.userChangedDuringRequest)
+    return false
+  }
+
   private func connect() {
+    guard accountIsCurrent() else { return }
     #if DEBUG
       if let hook = connectHookForTesting {
         hook()
@@ -698,15 +745,31 @@ class TranscriptionService: @unchecked Sendable {
       return
     }
     // Always use Firebase auth for Python backend
-    Task { [weak self] in
+    connectTask = Task { [weak self] in
       guard let self = self else { return }
       do {
-        let authService = await MainActor.run { AuthService.shared }
-        let authHeader = try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
-        self.connectToBackend(authHeader: authHeader)
+        let authHeader = try await self.authHeaderForConnect()
+        await MainActor.run {
+          // `stop()` also runs on the main actor, possibly while the token was being fetched.
+          guard self.accountIsCurrent(), self.shouldReconnect else { return }
+          self.connectToBackend(authHeader: authHeader)
+        }
       } catch {
-        logError("TranscriptionService: Failed to get auth token", error: error)
-        self.onError?(TranscriptionError.connectionFailed(error))
+        await MainActor.run {
+          guard self.accountIsCurrent(), self.shouldReconnect else { return }
+          logError("TranscriptionService: Failed to get auth token", error: error)
+          switch error {
+          case AuthError.notSignedIn:
+            // The same recording can still hand its held audio to on-device recognition.
+            self.onError?(TranscriptionError.connectionFailed(error))
+          case AuthError.userChangedDuringRequest:
+            self.stop(discardBufferedAudio: true)
+            self.onError?(TranscriptionError.connectionFailed(error))
+          default:
+            // A transient token refresh failure uses the same budget as an unreachable socket.
+            self.cleanupAndReconnect()
+          }
+        }
       }
     }
   }
@@ -909,10 +972,14 @@ class TranscriptionService: @unchecked Sendable {
   #endif
 
   func handleWebSocketOpen() {
-    guard !isConnected else { return }
+    guard !isConnected, accountIsCurrent() else { return }
+    // Preserve the backoff across short connections, but an open socket earns
+    // another retry. Only consecutive failures to open can exhaust the budget.
+    reconnectAttempts = min(reconnectAttempts, maxReconnectAttempts - 1)
+    let openedAt = SuspendingClock.now
+    socketOpenedAt = openedAt
+    lastDataReceivedAt.withLock { $0 = openedAt }
     openAndFlushPendingAudio()
-    reconnectAttempts = 0
-    lastDataReceivedAt = Date()
     log("TranscriptionService: WebSocket opened (handshake complete)")
     startWatchdog()
     if streamingMode == .conversation {
@@ -929,16 +996,18 @@ class TranscriptionService: @unchecked Sendable {
         try? await Task.sleep(nanoseconds: UInt64(self?.watchdogInterval ?? 30.0) * 1_000_000_000)
         guard !Task.isCancelled, let self = self, self.isConnected else { break }
 
-        if let lastData = self.lastDataReceivedAt,
-          Date().timeIntervalSince(lastData) > self.staleThreshold
-        {
-          log(
-            "TranscriptionService: Watchdog detected stale connection (no data for \(String(format: "%.0f", Date().timeIntervalSince(lastData)))s) - forcing reconnect"
-          )
-          self.handleDisconnection()
-        }
+        self.checkWatchdog()
       }
     }
+  }
+
+  func checkWatchdog(at now: SuspendingClock.Instant = .now) {
+    let idle = lastDataReceivedAt.withLock { $0.duration(to: now) }
+    guard idle > staleThreshold else { return }
+    log(
+      "TranscriptionService: Watchdog detected stale connection (no data for \(idle.components.seconds)s) - forcing reconnect"
+    )
+    handleDisconnection()
   }
 
   private func disconnect() {
@@ -956,8 +1025,13 @@ class TranscriptionService: @unchecked Sendable {
   }
 
   func handleDisconnection() {
-    guard isConnected else { return }
+    guard accountIsCurrent(), isConnected else { return }
 
+    // A stable connection resets the backoff completely.
+    if let socketOpenedAt, socketOpenedAt.duration(to: .now) >= .seconds(120) {
+      reconnectAttempts = 0
+    }
+    socketOpenedAt = nil
     isConnected = false
     Task { @MainActor [weak self] in self?.detachClientState() }
     watchdogTask?.cancel()
@@ -990,6 +1064,7 @@ class TranscriptionService: @unchecked Sendable {
   /// Cleanup a failed/pending connection and schedule reconnect.
   /// Unlike handleDisconnection(), this works even when isConnected is false (pre-handshake failures).
   func cleanupAndReconnect() {
+    guard accountIsCurrent() else { return }
     isConnected = false
     webSocketTask?.cancel(with: .abnormalClosure, reason: nil)
     webSocketTask = nil
@@ -1044,9 +1119,9 @@ class TranscriptionService: @unchecked Sendable {
     }
   }
 
-  private func handleMessage(_ message: URLSessionWebSocketTask.Message) {
+  func handleMessage(_ message: URLSessionWebSocketTask.Message, at now: SuspendingClock.Instant = .now) {
     // Track that we received data (for watchdog stale detection)
-    lastDataReceivedAt = Date()
+    lastDataReceivedAt.withLock { $0 = now }
 
     switch message {
     case .string(let text):

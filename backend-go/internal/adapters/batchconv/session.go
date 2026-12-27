@@ -3,6 +3,7 @@ package batchconv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -14,16 +15,22 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-const sessionBinding = "sync_batch_session_id"
+const (
+	sessionBinding  = "sync_batch_session_id"
+	sessionRevision = "sync_batch_session_revision"
+)
 
 // SessionWriter publishes session conversations with document and privacy fences.
 type SessionWriter struct {
-	CheckJournal       func(*docstore.Tx, string, int64) error
 	Docs               *docstore.Store
 	Codec              crypt.Codec
 	Clock              clock.Clock
 	Count              func(path, operation string, n int)
 	ObserveAmbientText func(seconds float64)
+	// ObserveCaptureText gets the wait from the end of the sound to its words,
+	// and how old the sound was when it arrived. Both are negative or zero for a
+	// phone clock ahead of the server's.
+	ObserveCaptureText func(wait, late time.Duration)
 	// WakeV3 asks for a builder pass after words reach a v3 source. The pending mark is
 	// already stored, so a lost wake waits for Python's sweep.
 	WakeV3 V3Waker
@@ -104,8 +111,8 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 	version, err := s.txVersion(ctx, a, path, func(tx *docstore.Tx) error {
 		attempts++
 		target = session.Conversation{}
-		if fenceErr := s.journal(tx, row, path); fenceErr != nil {
-			return fenceErr
+		if row.Metadata.JournalGeneration != nil {
+			return session.ErrInvalid
 		}
 		if deletionErr := s.checkNeverDeleted(tx, path, row); deletionErr != nil {
 			return deletionErr
@@ -116,7 +123,7 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		}
 		if live != "" && !outsideNative(fields, row) {
 			target = session.Conversation{ID: live, Live: true, Protection: value[string](fields, "data_protection_level")}
-			return s.bindLive(tx, path, row, live)
+			return s.bindLive(tx, path, row, live, fields)
 		}
 		return s.createSessionPlaceholder(tx, path, user, row, fields, &target)
 	})
@@ -196,7 +203,11 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 		return "", nil, nil
 	}
 	if id := row.Metadata.ConversationID; id != "" {
-		return s.namedSessionLive(tx, row, id)
+		live, fields, err := s.namedSessionLive(tx, row, id)
+		if errors.Is(err, errTargetMissing) && s.neverDeletedTarget(row) {
+			return "", nil, s.checkMissingTarget(tx, row, id)
+		}
+		return live, fields, err
 	}
 	// Without a target, time overlap alone cannot identify the recording device.
 	if row.Metadata.ClientDeviceID == "" {
@@ -220,7 +231,7 @@ func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row sessio
 		},
 		Orders: []docstore.ScanOrder{{Field: "started_at", Descending: true}},
 		Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
-			"record_lane_owner", "record_audio_closed", "is_locked", "data_protection_level", sessionBinding}}
+			"record_lane_owner", "record_audio_closed", "is_locked", "data_protection_level", sessionBinding, sessionRevision}}
 	var id string
 	var fields map[string]any
 	reads := 0
@@ -236,6 +247,20 @@ func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row sessio
 	})
 	s.count(path, "read", max(1, reads))
 	return id, fields, err
+}
+
+var errTargetMissing = fmt.Errorf("named conversation is missing: %w", session.ErrInitializeRefused)
+
+// neverDeletedTarget reports that a missing conversation is recent enough for its owner's
+// deletion to have left a tombstone, which is kept for 30 days. The server removes a live
+// conversation that stayed empty and leaves none. checkMissingTarget reads the records of
+// other deletions. The hour lets a slow live row still appear. A start later than the audio's
+// arrival comes from a wrong phone clock, which would hide the recording's age.
+func (s SessionWriter) neverDeletedTarget(row session.Session) bool {
+	kind, _ := row.Kind.Normalize()
+	now, start := s.Clock.Now(), partTime(row.CaptureStart)
+	return kind == session.ExternalUpload && !row.LastChunkAt.IsZero() && now.Sub(row.LastChunkAt) >= time.Hour &&
+		!start.After(row.LastChunkAt.Add(phoneClockLead)) && now.Sub(start) <= lostMatchAge
 }
 
 func (s SessionWriter) namedSessionLive(tx *docstore.Tx, row session.Session, id string) (string, map[string]any, error) {
@@ -255,7 +280,7 @@ func (s SessionWriter) namedSessionLive(tx *docstore.Tx, row session.Session, id
 		}
 	}
 	if !found {
-		return "", nil, session.ErrInitializeRefused
+		return "", nil, errTargetMissing
 	}
 	if current["deleted"] == true {
 		if merged(current) {
@@ -297,7 +322,7 @@ func relativeConversation(path string) string {
 
 // newScopes collects a write's new speaker scopes, or is nil when nobody observes them.
 func (s SessionWriter) newScopes(row session.Session) map[string]bool {
-	if s.ObserveAmbientText == nil || row.Finish != nil || row.Metadata.UntrustedCapture {
+	if row.Metadata.UntrustedCapture || s.ObserveCaptureText == nil && s.ObserveAmbientText == nil {
 		return nil
 	}
 	return make(map[string]bool)
@@ -312,22 +337,28 @@ func (s SessionWriter) readBoundSession(tx *docstore.Tx, ref docstore.Ref, row s
 	kind, _ := row.Kind.Normalize()
 	follows := merged(stored) && kind != session.NativeRecord
 	if !found || (truthy(stored["deleted"]) && !follows) || value[string](stored, sessionBinding) != row.ID {
-		return nil, session.ErrDeleted
+		return nil, lostSession(row, found, stored)
 	}
 	return stored, nil
 }
 
-func (s SessionWriter) observeFlush(chunks []session.Chunk, added map[string]bool, err error) error {
+func (s SessionWriter) observeFlush(row session.Session, chunks []session.Chunk, added map[string]bool, err error) error {
 	if err != nil || len(added) == 0 {
 		return err
 	}
 	now := s.Clock.Now()
 	for _, c := range chunks {
-		if !added["final:batch:"+string(c.Key)] || c.ReceivedAt.IsZero() || now.Before(c.ReceivedAt) {
+		// A vendor result without speaker turns gets the "sync:" scope (BuildAssignmentSegments).
+		turns, words := added["final:batch:"+string(c.Key)], added["sync:"+string(c.Key)]
+		if !turns && !words || c.ReceivedAt.IsZero() || now.Before(c.ReceivedAt) {
 			continue
 		}
-		lag := c.ReceivedAt.Sub(partTime(c.CaptureEnd))
-		if lag >= 0 && lag <= 15*time.Minute {
+		captured := partTime(c.CaptureEnd)
+		lag := c.ReceivedAt.Sub(captured)
+		if s.ObserveCaptureText != nil {
+			s.ObserveCaptureText(now.Sub(captured), lag)
+		}
+		if s.ObserveAmbientText != nil && turns && row.Finish == nil && lag >= 0 && lag <= 15*time.Minute {
 			s.ObserveAmbientText(now.Sub(c.ReceivedAt).Seconds())
 		}
 	}
@@ -384,10 +415,14 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 		"go_batch_last_accepted_at": row.LastChunkAt,
 		"data_protection_level":     value[string](stored, "data_protection_level"),
 	}
+	if stored["home_list_transcript"] != nil || stored["home_list_transcript_source_version"] != nil {
+		fields["home_list_transcript"], fields["home_list_transcript_source_version"] = docstore.DeleteField, docstore.DeleteField
+	}
 	switch {
 	case stored["recording"] != true:
 		completeFirstText(fields, row, stored, s.Clock.Now())
 		rules.RearmSummary(stored, fields, s.Clock.Now())
+		announceNewWords(fields, stored, value[[]any](logical, transcriptField), wireSegments)
 	case len(segments) > 0 || row.Live:
 		rules.PublishSessionV3(fields, stored, !row.Live, s.Clock.Now())
 	}

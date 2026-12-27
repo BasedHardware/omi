@@ -103,33 +103,59 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     trial = _trial_config()
     sync = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
     assert trial['spec']['limits'] == sync['spec']['limits']
-    # Only backend-sync consumes C1 telemetry. Its two counters, two wake histograms
-    # and four finish histograms add 2 + 2*23 + 4*24 = 144 samples under the same cap.
+    # Only backend-sync consumes C1 telemetry. Conversation counts, wake and age histograms,
+    # and three finish events plus seconds per arm/class add 2 + 2*23 + 4*24 + 4*4 = 160 samples.
     # The shared Sync profile also keeps long Finish telemetry as a fallback.
     trial_regex = trial['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
     sync_regex = sync['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
     assert (
         trial_regex
-        == '(process_resident_memory_bytes|'
+        == '(process_resident_memory_bytes|list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
         + sync_regex.replace('|pending_age_seconds|', '|pending_age_seconds|live_pending_age_seconds|', 1)
         .replace(
             '|late_follow_up_presence)_total|',
-            '|late_follow_up_presence|c1_conversations)_total|c1_(wake|finish)_seconds_(bucket|sum|count)|',
+            '|late_follow_up_presence|c1_conversations|c1_finish_events|c1_finish_delay_seconds)_total|'
+            'c1_(wake|finish)_seconds_(bucket|sum|count)|',
             1,
         )
         .replace('|batch_pipeline_.*|', '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|', 1)
         .replace(
             'conversations_v3_fast_finish_(scrape_ready|provider_audio_seconds_total|provider_requests_total)|', '', 1
         )
+        # The audio resend paths run only on backend-sync.
+        .replace(
+            'omi_(batch_orphaned_receipts_total|',
+            'omi_(batch_orphaned_receipts_total|audio_resend_(pieces|windows)_total|',
+            1,
+        )
         + ')'
     )
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
-@pytest.mark.parametrize('name', ['omi_conversations_v3_blocked_total', 'omi_conversations_v3_set_aside_total'])
+@pytest.mark.parametrize(
+    'name',
+    [
+        'omi_conversations_v3_park_decisions_total',
+        'omi_conversations_v3_backoff_owners_total',
+        'omi_conversations_v3_recent_speech_blocked_total',
+        'omi_conversations_v3_blocked_total',
+        'omi_conversations_v3_set_aside_total',
+    ],
+)
 def test_v3_park_and_set_aside_counters_fit_the_scrape_allowlist(profile, name):
     # The builder runs on the sync services: a counter outside the keep rule never reaches Prometheus (#27655).
     assert _kept(name, _relabels(profile))
+
+
+@pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
+def test_v3_final_refusals_export_only_the_declared_counter(profile):
+    relabels = _relabels(profile)
+    name = 'omi_conversations_v3_reconcile_final_refusals'
+    assert _kept(f'{name}_total', relabels)
+    assert not _kept(f'{name}_created', relabels)
+    inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text(encoding='utf-8'))
+    assert f'{name}_total' in inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
@@ -521,3 +547,21 @@ def test_main_starts_the_sampler_from_the_maintenance_path():
     assert 'staging_telemetry_enabled()' in maintenance[:400]
     assert 'start_staging_sampler()' in maintenance[:400]
     assert '\n    _start_maintenance()\n' in source
+
+
+@pytest.mark.parametrize('profile', ['sidecar', 'backend_sync', 'backend_integration'])
+def test_conversation_list_metrics_are_scraped(profile):
+    rules = _relabels(BACKEND / 'deploy' / f'cloud_run_gmp_{profile}.yaml')
+    for suffix in ('requests_total', 'documents_total', 'seconds_bucket', 'seconds_count', 'seconds_sum'):
+        assert _kept('list_read_' + suffix, rules)
+    assert not _kept('list_read_seconds_created', rules)
+    assert _kept('omi_mcp_get_conversations_read_failures_total', rules) == (profile != 'backend_sync')
+    if profile == 'backend_integration':
+        assert not _kept('omi_mcp_get_conversations_read_failures_created', rules)
+    if profile != 'backend_sync':
+        assert _kept('omi_external_list_http_requests_total', rules)
+        assert _kept('omi_external_list_conversation_503_total', rules)
+    if profile == 'backend_integration':
+        assert _kept('omi_mcp_tool_calls_total', rules)
+        assert _kept('omi_mcp_get_conversations_results_total', rules)
+        assert not _kept('omi_mcp_get_conversations_results_created', rules)

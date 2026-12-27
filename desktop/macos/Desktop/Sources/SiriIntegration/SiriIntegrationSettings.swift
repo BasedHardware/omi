@@ -59,6 +59,7 @@ enum SiriPendingConversationSearch {
   final class SiriIndexLifecycle {
     static let shared = SiriIndexLifecycle()
     func start(launchMode: String) {}
+    func ownerTransitionFailed() {}
     static func suspendForOwnerTransition() async {
       await RewindIndexer.shared.suspendForOwnerTransition()
     }

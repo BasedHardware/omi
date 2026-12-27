@@ -217,6 +217,11 @@ approved `migrate-only:<rendered_sha256>` dispatch. Add the exact filename to
 `manualOnly` in `cmd/workerd/install_schema.go` for a reviewed exception to the Go lint.
 That entry always blocks automatic application while pending.
 
+The session privacy SQL has no ledger row. Its hash is a comment on `session_publication_targets`, and an
+unchanged hash skips the replay. A build older than #31041 replays its own SQL without updating that comment.
+After running `migrate` from such a build, clear the comment before migrating forward again:
+`COMMENT ON FUNCTION session_publication_targets(timestamptz,integer) IS NULL;`
+
 For manual rendering, run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
 Render and run only the migration Job before installing or updating the Deployment.
 

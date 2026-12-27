@@ -116,6 +116,20 @@ extension _ConversationHomeFetch on ConversationProvider {
     _conversationPagingRestarts++;
   }
 
+  /// Whether a list read is in flight that Home has no place in the list without.
+  bool get _readingFirstPage => _isLoadingConversationList && _conversationPagingKey == null;
+
+  /// A confirmed delete or a merge makes the list answer in flight outdated, so it is dropped. A first
+  /// page dropped that way is read again like a failed one, or Home would have no older rows. A read
+  /// that starts later goes on: only one that carries the returned revision was dropped.
+  int _dropListRead() {
+    if (_readingFirstPage) {
+      conversationsLoadFailed = true;
+      _scheduleInitialFetchRetry();
+    }
+    return _conversationFetchRevision++;
+  }
+
   /// The newest page, or a failed read when the server's time ran out before it got past any row.
   /// Such an answer says nothing about the list, so it is handled as a 503: the rows on screen stay,
   /// and so does the paging position under the same filters.

@@ -31,6 +31,18 @@ class Scope(unittest.TestCase):
     def decide(self, files, event="pull_request", text=TEXT, pr="7", code=0, group_files=None):
         return scope.decide(event, text, "BasedHardware/omi", pr, gh(files, code), merge_group_files=group_files)
 
+    def test_app_reader_scope(self):
+        for event in ("pull_request", "merge_group"):
+            for path, expected in (
+                ("app/lib/pages/home/home_deep_links.dart", True),
+                ("app/lib/pages/settings/about_page.dart", False),
+            ):
+                with self.subTest(event=event, path=path):
+                    applies, reason = self.decide([path], event, group_files=[path])
+                    self.assertEqual(applies, expected, reason)
+                    if applies:
+                        self.assertIn("app path referenced by backend unit test", reason)
+
     def test_reads_the_workflows_own_push_paths(self):
         paths = scope.workflow_paths(TEXT, "push")
         self.assertIn("backend/**", paths)
@@ -261,7 +273,7 @@ class Workflow(unittest.TestCase):
             )
             self.assertIsNotNone(block, job_name)
             self.assertIn(draft_guard, block.group(1))
-        self.assertEqual(TEXT.count("needs.ci-tier.outputs.applies == 'true'"), 3)
+        self.assertEqual(TEXT.count("needs.ci-tier.outputs.applies == 'true'"), 4)
         gate = TEXT[TEXT.index("  backend-unit-suite:"):]
         self.assertIn("always() && !cancelled()", gate)
         self.assertIn('[ "$TIER_RESULT" = "success" ] && [ "$APPLIES" = "false" ]', gate)
@@ -373,10 +385,12 @@ class EmulatorWorkflow(unittest.TestCase):
         return [step for step in self.JOBS["scope"]["steps"]
                 if "if" not in step or emulator_condition(step["if"], event)]
 
-    def gate(self, scope, applies, proofs):
+    def gate(self, scope, applies, proofs, event="merge_group", **outputs):
         (step,) = self.JOBS["emulator-proofs-gate"]["steps"]
-        return subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True, env=dict(
-            os.environ, SCOPE_RESULT=scope, APPLIES=applies, PROOFS_RESULT=proofs)).returncode
+        env = dict(os.environ, GITHUB_EVENT_NAME=event, SCOPE_RESULT=scope, APPLIES=applies, PROOFS_RESULT=proofs,
+                   TIMING="passed:full", ODD="passed:full", EVEN="passed:full")
+        env.update(outputs)
+        return subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True, env=env).returncode
 
     def test_a_pull_request_reports_success_without_running_the_proofs(self):
         (step,) = self.steps("pull_request")        # no checkout, diff or proof setup
@@ -396,7 +410,7 @@ class EmulatorWorkflow(unittest.TestCase):
         for job in ("scope", "emulator-proofs-gate"):
             self.assertTrue(emulator_condition(self.JOBS[job]["if"], "pull_request"))
         self.assertNotIn("paths", yaml.load(EMULATOR, Loader=yaml.BaseLoader)["on"]["pull_request"])
-        self.assertEqual(self.gate("success", "false", "skipped"), 0)
+        self.assertEqual(self.gate("success", "false", "skipped", "pull_request", TIMING="", ODD="", EVEN=""), 0)
 
     def test_merge_groups_and_nightly_still_run_the_proofs(self):
         proofs = self.JOBS["emulator-proofs"]
@@ -415,12 +429,20 @@ class EmulatorWorkflow(unittest.TestCase):
         self.assertIn("ubuntu-slim", self.JOBS["scope"]["runs-on"])
         self.assertIn("vars.EMULATOR_AFFECTED_ONLY || 'on'", EMULATOR)
         self.assertIn("steps.proofs.outputs.selection", EMULATOR)
-        self.assertLess(EMULATOR.index("if ! run_deal timing"), EMULATOR.index("for deal in 1 2 3"))
+        self.assertEqual(proofs["strategy"], {"fail-fast": False, "matrix": {"slice": ["timing", "odd", "even"]}})
+        self.assertIn("${{ matrix.slice }}", proofs["name"])
+        self.assertNotIn("continue-on-error", proofs)
+        selector = next(step for step in proofs["steps"] if step.get("id") == "proofs")
+        self.assertEqual(selector["env"]["GROUP_PATHS"], "${{ needs.scope.outputs.paths }}")
+        self.assertEqual(selector["if"], "github.event_name == 'merge_group' && needs.scope.outputs.paths != ''")
+        self.assertNotIn("continue-on-error", selector)
         self.assertIn("steps.merge-group-diff.outputs.changed_files_file", EMULATOR)
 
     def test_the_gate_fails_closed(self):
         self.assertEqual(self.gate("success", "true", "success"), 0)
-        for case in (("failure", "false", "skipped"), ("success", "", "skipped"), ("success", "true", "skipped"),
+        self.assertEqual(self.gate("success", "", "success", "schedule"), 0)
+        for case in (("success", "false", "skipped"), ("success", "true", ""), ("success", "true", "timed_out"),
+                     ("failure", "false", "skipped"), ("success", "", "skipped"), ("success", "true", "skipped"),
                      ("success", "true", "failure"), ("success", "true", "cancelled"), ("success", "false", "failure")):
             self.assertNotEqual(self.gate(*case), 0, case)
 
@@ -470,39 +492,21 @@ class EmulatorWorkflow(unittest.TestCase):
         self.assertIn("github.event_name != 'pull_request' || !github.event.pull_request.draft", condition)
         self.assertIn("github.event_name == 'merge_group' || !cancelled()", condition)
 
+    def test_gate_requires_every_runner_to_finish_the_same_selection(self):
+        proofs = self.JOBS["emulator-proofs"]
+        gate = self.JOBS["emulator-proofs-gate"]["steps"][0]
+        self.assertEqual(gate["env"]["PROOFS_RESULT"], "${{ needs.emulator-proofs.result }}")
+        for leg in ("timing", "odd", "even"):
+            self.assertEqual(proofs["outputs"][leg], "${{ steps.run.outputs." + leg + " }}")
+            self.assertEqual(gate["env"][leg.upper()], "${{ needs.emulator-proofs.outputs." + leg + " }}")
+            for value in ("", "passed:1,3"):
+                with self.subTest(leg=leg, value=value):
+                    self.assertNotEqual(self.gate("success", "true", "success", **{leg.upper(): value}), 0)
+
     def test_gate_fails_closed_on_cancelled_scope_or_shards(self):
-        document = yaml.safe_load(EMULATOR)
-        run = document["jobs"]["emulator-proofs-gate"]["steps"][0]["run"]
-
-        def run_gate(scope_result, applies, proofs_result):
-            return subprocess.run(
-                ["bash", "-e", "-c", run],
-                env={
-                    "PATH": os.environ["PATH"],
-                    "SCOPE_RESULT": scope_result,
-                    "APPLIES": applies,
-                    "PROOFS_RESULT": proofs_result,
-                },
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-
-        # A job killed by its timeout reports `cancelled` without cancelling
-        # the run; the gate must not turn that into a green required check.
-        for scope_result, proofs_result in (
-            ("cancelled", "cancelled"),
-            ("success", "cancelled"),
-            ("cancelled", "skipped"),
-        ):
-            with self.subTest(scope=scope_result, proofs=proofs_result):
-                result = run_gate(scope_result, "", proofs_result)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-
-        self.assertEqual(run_gate("failure", "", "skipped").returncode, 1)
-        self.assertEqual(run_gate("success", "true", "failure").returncode, 1)
-        self.assertEqual(run_gate("success", "false", "skipped").returncode, 0)
-        self.assertEqual(run_gate("success", "true", "success").returncode, 0)
+        # A job killed by its timeout can report cancelled without cancelling the run.
+        for scope, proofs in (("cancelled", "cancelled"), ("success", "cancelled"), ("cancelled", "skipped")):
+            self.assertEqual(self.gate(scope, "", proofs), 1)
 
 
 if __name__ == "__main__":

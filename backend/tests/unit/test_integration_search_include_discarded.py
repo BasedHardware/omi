@@ -24,7 +24,9 @@ import routers.integration as integration
 
 def _patch_auth(monkeypatch):
     monkeypatch.setattr(integration, 'verify_api_key', lambda app_id, api_key: True)
-    monkeypatch.setattr(integration.apps_db, 'get_app_by_id_db', lambda app_id: {'id': app_id, 'name': 'test'})
+    monkeypatch.setattr(
+        integration.apps_utils, 'get_available_app_by_id', lambda app_id, uid, **kw: {'id': app_id, 'name': 'test'}
+    )
     monkeypatch.setattr(integration.redis_db, 'get_enabled_apps', lambda uid: ['app-1'])
     apps_utils_stub = MagicMock()
     apps_utils_stub.app_can_read_conversations.return_value = True

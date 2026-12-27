@@ -253,6 +253,7 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   Future<void> _abandonTranscriptionSocket({required String reason, bool userStop = false}) async {
+    _liveRecovery.listenWatch?.cancel();
     final previousSocket = _socket;
     _releaseEndBarrier();
     _socket = null;
@@ -403,6 +404,7 @@ extension _CaptureUplinkPolicy on CaptureController {
       if (!custody.canHandLiveToNativePark(device.id, provedThrough: cut)) return refusedForNow('proof');
       final codec = _localPreview.pendantCodec;
       final config = buildNativeBleStreamConfig(
+        uid: uid,
         deviceId: device.id,
         codec: codec.toString(),
         sampleRate: mapCodecToSampleRate(codec),

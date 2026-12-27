@@ -303,7 +303,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'short_term': _DERIVED,  # retired shadow of memory_items
     'files': Export(decode=_chat_file),
     # A model-context cache, and the start of the last message, which has its own place in the file.
-    'chat_sessions': Export(drop=('shaped_context', 'preview')),
+    'chat_sessions': Export(drop=('shaped_context', 'preview', 'preview_encrypted')),
     'x_posts': _OTHER,
     'memory_graph_assertions': Export(deleted='prove'),
     'dream_vocabulary': Export(decode=_review, speech='source', deleted='prove'),
@@ -334,6 +334,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'channel_link_proofs': _SECRET,
     'realtime_sessions': _SECRET,
     'api_keys': _SECRET,
+    'button_agents': _SECRET,
     'chat_receipt_payloads': _UNSURE,
     'chat_receipts': _UNSURE,
     'chat_edit_audit': _UNSURE,
@@ -370,6 +371,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'account_cutover': _INTERNAL,
     'account_operations': _RECEIPT,
     'agentVmMigrations': _INTERNAL,
+    'audio_resend': _OUTBOX,
     'backfill_state': _INTERNAL,
     'candidate_idempotency_aliases': _RECEIPT,
     'candidate_integration_outbox': _OUTBOX,
@@ -466,12 +468,10 @@ NOT_UNDER_USERS = frozenset(
     {
         'assignments',  # experiments
         'attempts',  # processing attention
-        'batch_inputs',  # pendant journal
         'chat_agent_turns',  # usage rows
         'cost_events',  # LLM gateway accounting
         'delivery_chats',
         'dirty',  # dream scheduler
-        'epochs',  # pendant journal
         'history',  # rollout cohorts
         'inbound',
         'inbound_chat_heads',
@@ -486,8 +486,6 @@ NOT_UNDER_USERS = frozenset(
         'operational_hold_releases',
         'operations',
         'pages',
-        'pendant_journal_prior_attempts',
-        'pendant_journal_work',
         'quota',
         'receipts',
         'record_custody_recoveries',

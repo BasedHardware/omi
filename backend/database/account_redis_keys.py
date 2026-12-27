@@ -1,9 +1,7 @@
-"""One account's Redis keys that have no expiry, and its waiting uploads, which would outlive the wipe by weeks:
-the account wipe erases them and its recheck looks for them.
+"""Erase and verify one account's Redis keys and its fields in shared speech sums.
 
-Their writers are in ``redis_db.py`` and ``waiting_uploads.py``. Other keys with an expiry are left to it.
-Every key here is either named after the account (or its hash) or, for the two lookups named after something
-else, holds the account id as its value and is erased only while it still does.
+The account owns each whole key except for reverse lookups, which must still point to it.
+For shared hashes, remove only the field written by sync_record_wait_cache for this owner.
 """
 
 from typing import Any, Iterable
@@ -12,6 +10,7 @@ from database import redis_db, waiting_uploads
 from database._client import get_firestore_client
 from database.apps import APP_SUBSCRIPTION_IDS_FIELD
 from database.stuck_people import owner_key
+from database.sync_record_wait_cache import SPEECH_GENERATION, SPEECH_SUMS
 from models.users import WebhookType
 
 _LOOKUP_CHUNK = 500
@@ -26,6 +25,7 @@ def _account_keys(uid: str) -> list[str]:
         f'user:{uid}:preferred_app',
         f'user:{uid}:data_protection_level',
         f'uid:{uid}:usernames',
+        f'dev_webhook_dlq:{uid}',
         waiting_uploads.key_of(uid),
         *(f'users:{uid}:developer:webhook:{name}' for name in webhooks),
         *(f'users:{uid}:developer:webhook_status:{name}' for name in webhooks),
@@ -45,6 +45,23 @@ def _lookups_to(uid: str, keys: list[str]) -> list[str]:
     return found
 
 
+def _remaining_speech_sums(uid: str, *, erase: bool) -> list[str]:
+    field = owner_key(uid)
+    try:
+        with redis_db.r.pipeline(transaction=True) as pipe:
+            if erase:
+                pipe.delete(SPEECH_GENERATION)
+                for key in SPEECH_SUMS:
+                    pipe.hdel(key, field)
+            for key in SPEECH_SUMS:
+                pipe.hexists(key, field)
+            found = pipe.execute()[-len(SPEECH_SUMS) :]
+    except Exception:
+        # Redis pipeline errors can contain the arguments, including the owner hash.
+        raise RuntimeError('refused speech erasure could not be verified') from None
+    return [key for key, present in zip(SPEECH_SUMS, found) if present]
+
+
 def delete_account_keys(uid: str, *, bought_app_ids: Iterable[str] = (), firestore_client: Any = None) -> None:
     """Erase them. Runs before the Firestore wipe, which removes the recap and purchase ids read here.
 
@@ -62,14 +79,16 @@ def delete_account_keys(uid: str, *, bought_app_ids: Iterable[str] = (), firesto
         *_customer_id_keys(uid, app_ids),
         *_lookups_to(uid, lookups),
     )
+    if _remaining_speech_sums(uid, erase=True):
+        raise RuntimeError('refused speech sums remain after erasure')
 
 
 def remaining_account_keys(uid: str, *, bought_app_ids: Iterable[str] = ()) -> list[str]:
-    """The keys named after the account that exist, with the account id left out of the names."""
+    """Report remaining keys or shared hashes containing this owner without exposing the account."""
     keys = [*_account_keys(uid), *_customer_id_keys(uid, bought_app_ids)]
     pipe = redis_db.r.pipeline(transaction=False)
     for key in keys:
         pipe.exists(key)
     found = zip(keys, pipe.execute())
     names = (key.replace(uid, '{uid}').replace(owner_key(uid), '{owner_key}') for key, exists in found if exists)
-    return sorted(names)
+    return sorted([*names, *_remaining_speech_sums(uid, erase=False)])

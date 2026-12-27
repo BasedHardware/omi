@@ -108,8 +108,12 @@ def project_legacy_authority(transaction, client, reference, before, patch, merg
     transaction.set(owner, {**fields, 'go_owner_key': key}, merge=True)
 
 
-def write_user_with_projection(client, uid: str, patch: dict, *, merge: bool | None = None) -> None:
-    """Keep the legacy user mutation and the Go projection atomic."""
+def write_user_with_projection(client, uid: str, patch: dict, *, account_check, merge: bool | None = None) -> None:
+    """Keep the legacy user mutation and the Go projection atomic.
+
+    ``account_check(transaction, client, uid)`` raises when the account may not be written. The caller passes it
+    because the GPU batch image imports this module and must not import the account fence.
+    """
     from database._client import run_transactional
     from database.batch_account_authority import write_account_authority
 
@@ -118,6 +122,7 @@ def write_user_with_projection(client, uid: str, patch: dict, *, merge: bool | N
 
     @firestore.transactional
     def commit(transaction):
+        account_check(transaction, client, uid)
         write_account_authority(transaction, user, patch, operation_id=operation_id, merge=merge, client=client)
 
     run_transactional(client, commit, transient=True)

@@ -3436,7 +3436,7 @@
           "gridPos": {
             "x": 0,
             "y": 70,
-            "w": 24,
+            "w": 12,
             "h": 7
           },
           "targets": [
@@ -3476,6 +3476,120 @@
               "displayMode": "list",
               "placement": "bottom",
               "showLegend": false
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 112,
+          "type": "timeseries",
+          "title": "End of sound \u2192 its words in the conversation (7 days)",
+          "description": "Go and Python measure the same wait with the same buckets. Go is split by how old the sound was when it reached the server: fresh is at most 10 minutes. Python has no split, so its lines include late uploads. Pieces still waiting are not in any line.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "interval": "6h",
+          "timeFrom": "7d",
+          "hideTimeOverride": true,
+          "gridPos": {
+            "x": 12,
+            "y": 70,
+            "w": 12,
+            "h": 7
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "gmp-cloud-run"
+              },
+              "refId": "A",
+              "expr": "histogram_quantile(0.5, sum by (le) (increase(omi_go_batch_capture_to_text_seconds_bucket{arrival=\"on_time\"}[$__interval])))",
+              "format": "time_series",
+              "instant": false,
+              "range": true,
+              "legendFormat": "Go fresh p50",
+              "interval": "6h"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "gmp-cloud-run"
+              },
+              "refId": "B",
+              "expr": "histogram_quantile(0.95, sum by (le) (increase(omi_go_batch_capture_to_text_seconds_bucket{arrival=\"on_time\"}[$__interval])))",
+              "format": "time_series",
+              "instant": false,
+              "range": true,
+              "legendFormat": "Go fresh p95",
+              "interval": "6h"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "gmp-cloud-run"
+              },
+              "refId": "C",
+              "expr": "histogram_quantile(0.95, sum by (le) (increase(omi_go_batch_capture_to_text_seconds_bucket{arrival=~\"late|backlog\"}[$__interval])))",
+              "format": "time_series",
+              "instant": false,
+              "range": true,
+              "legendFormat": "Go late p95",
+              "interval": "6h"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "gmp-cloud-run"
+              },
+              "refId": "D",
+              "expr": "histogram_quantile(0.5, sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket[$__interval])))",
+              "format": "time_series",
+              "instant": false,
+              "range": true,
+              "legendFormat": "Python p50",
+              "interval": "6h"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "gmp-cloud-run"
+              },
+              "refId": "E",
+              "expr": "histogram_quantile(0.95, sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket[$__interval])))",
+              "format": "time_series",
+              "instant": false,
+              "range": true,
+              "legendFormat": "Python p95",
+              "interval": "6h"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "drawStyle": "line",
+                "lineWidth": 2,
+                "fillOpacity": 0,
+                "showPoints": "never",
+                "spanNulls": true,
+                "scaleDistribution": {
+                  "type": "log",
+                  "log": 10
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
             },
             "tooltip": {
               "mode": "multi",
@@ -3935,7 +4049,7 @@
           "id": 122,
           "type": "stat",
           "title": "Playback repair markers",
-          "description": "Markers waiting to rebuild a conversation's playback index, and their oldest age. About 1.99M, +98k/day on 12-03, 64% stale. Pending #27242 (marker gauges and dispositions from the record-projection-rebuild CronJob scrape) and #27249 (playback index derive counters): empty until those serve.",
+          "description": "Markers waiting to rebuild a conversation's playback index, and their oldest age. About 1.99M, +98k/day on 12-03, 64% stale. Pending #27242 (marker gauges and dispositions from the record-projection-rebuild CronJob scrape): empty until it serves.",
           "datasource": {
             "type": "prometheus",
             "uid": "gmp-cloud-run"
@@ -3974,7 +4088,7 @@
           ],
           "fieldConfig": {
             "defaults": {
-              "noValue": "pending #27242 / #27249",
+              "noValue": "pending #27242",
               "unit": "short",
               "color": {
                 "mode": "fixed",
@@ -4006,63 +4120,6 @@
               ],
               "fields": "",
               "values": false
-            }
-          }
-        },
-        {
-          "id": 123,
-          "type": "timeseries",
-          "title": "Playback index derives per hour, by outcome",
-          "description": "omi_playback_index_derive_total{mode,caller,outcome}. Pending #27249: empty until it serves.",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "gmp-cloud-run"
-          },
-          "interval": "1h",
-          "gridPos": {
-            "x": 8,
-            "y": 93,
-            "w": 16,
-            "h": 5
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "gmp-cloud-run"
-              },
-              "refId": "A",
-              "expr": "sum by (outcome) (increase(omi_playback_index_derive_total[$__interval]))",
-              "format": "time_series",
-              "instant": false,
-              "range": true,
-              "legendFormat": "{{outcome}}",
-              "interval": "1h"
-            }
-          ],
-          "fieldConfig": {
-            "defaults": {
-              "noValue": "pending #27249",
-              "unit": "short",
-              "custom": {
-                "drawStyle": "bars",
-                "fillOpacity": 60,
-                "stacking": {
-                  "mode": "normal"
-                }
-              }
-            },
-            "overrides": []
-          },
-          "options": {
-            "legend": {
-              "displayMode": "list",
-              "placement": "bottom",
-              "showLegend": true
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
             }
           }
         }

@@ -460,9 +460,9 @@ async def run_step(uid, run_id, index, phase):
             expected_drain_seq=previous_seq,
         ):
             return {'outcome': 'stopped', 'remaining': drained['remaining']}
-        # Keep the partition open through handback, or while a delete releases its claims, without rapid task churn.
+        # Keep the partition open through handback or while a pass cannot start, without rapid task churn.
         schedule = {}
-        waiting = drained.get(service.DELETION_WAIT, 0)
+        waiting = drained.get(service.DELETION_WAIT, 0) + drained.get(service.NOT_BEGUN, 0)
         if not drained.get('scan_pending') and drained.get('ownership_blocked', 0) + waiting >= drained['remaining']:
             schedule['schedule_at'] = int(time.time()) + (
                 DELETION_RECHECK_SECONDS if waiting else OWNERSHIP_RECHECK_SECONDS

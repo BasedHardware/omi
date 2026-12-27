@@ -71,6 +71,16 @@ def _collection(firestore_client: Any = None) -> Any:
     return client.collection('account_deletions')
 
 
+def _handed_back_at(data: dict[str, Any]) -> datetime | None:
+    """When a finished wipe became open again: the T+7 check that found leftovers, else its completion."""
+    completed_at = data.get('wipe_completed_at')
+    if not is_aware_datetime(completed_at):
+        return None
+    check = data.get('post_delete_t7_check')
+    checked_at = check.get('checked_at') if isinstance(check, dict) else None
+    return max(completed_at, checked_at) if is_aware_datetime(checked_at) else completed_at
+
+
 def _last_start(data: dict[str, Any], requested_at: datetime) -> datetime:
     """When the wipe last became free to run: the request, its due time, a hold release or a T+7 re-wipe."""
     completed_at = data.get('grace_actions_completed_at')
@@ -82,7 +92,7 @@ def _last_start(data: dict[str, Any], requested_at: datetime) -> datetime:
         or (is_aware_datetime(completed_at) and completed_at > requested_at)
     )
     due_at = data.get('wipe_due_at') if owns_due_time else None
-    times = (due_at, data.get('wipe_blocked_at'), data.get('wipe_completed_at'))
+    times = (due_at, data.get('wipe_blocked_at'), _handed_back_at(data))
     return max([requested_at, *(value for value in times if is_aware_datetime(value))])
 
 
@@ -102,7 +112,8 @@ def scan_overdue_deletions(*, firestore_client: Any = None, now: datetime | None
                 found.undated += 1
                 continue
             requested_at = min(fallbacks)
-        age = ts - requested_at
+        # A wipe that finished and was handed back starts a new age.
+        age = ts - max(requested_at, _handed_back_at(data) or requested_at)
         kind = (
             'blocked'
             if wipe_blocked_by_legal_hold(data)
@@ -139,6 +150,7 @@ def record_t0_recheck(
                     'post_delete_t7_status': RECHECK_STATUS_PENDING,
                     'post_delete_t7_due_at': due_at,
                     'post_delete_t7_attempts': 0,
+                    'post_delete_t7_pending_residual_since': firestore.DELETE_FIELD,
                 }
             )
         transaction.update(doc_ref, patch)
@@ -147,7 +159,9 @@ def record_t0_recheck(
     return bool(run_transactional(client, _write, transient=True))
 
 
-def defer_t7_recheck(uid: str, *, retry_at: datetime, firestore_client: Any = None) -> bool:
+def defer_t7_recheck(
+    uid: str, *, retry_at: datetime, residual_seen_at: datetime | None = None, firestore_client: Any = None
+) -> bool:
     """Push a pending T+7 check back so an unconfigured service does not starve newer rows."""
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     doc_ref = client.collection('account_deletions').document(uid)
@@ -162,9 +176,22 @@ def defer_t7_recheck(uid: str, *, retry_at: datetime, firestore_client: Any = No
             transaction.update(doc_ref, {'post_delete_t7_due_at': firestore.DELETE_FIELD})
             return False
         current_due = data.get('post_delete_t7_due_at')
-        if is_aware_datetime(current_due) and current_due >= retry_at:
+        patch: dict[str, Any] = {}
+        if not is_aware_datetime(current_due) or current_due < retry_at:
+            patch['post_delete_t7_due_at'] = retry_at
+        # A concurrent deferral may already have pushed the retry out. Keep the first observation
+        # for this wipe without moving a later retry forward or carrying it into a new wipe.
+        completed = data.get('wipe_completed_at')
+        first = data.get('post_delete_t7_pending_residual_since')
+        if (
+            residual_seen_at is not None
+            and (not is_aware_datetime(completed) or completed <= residual_seen_at)
+            and (not is_aware_datetime(first) or residual_seen_at < first)
+        ):
+            patch['post_delete_t7_pending_residual_since'] = residual_seen_at
+        if not patch:
             return False
-        transaction.update(doc_ref, {'post_delete_t7_due_at': retry_at})
+        transaction.update(doc_ref, patch)
         return True
 
     return bool(run_transactional(client, _write, transient=True))
@@ -214,17 +241,17 @@ def record_t7_recheck(
             status = RECHECK_STATUS_ERROR
         else:
             status = RECHECK_STATUS_PENDING
-        transaction.update(
-            doc_ref,
-            {
-                'post_delete_t7_check': check_result,
-                'post_delete_t7_status': status,
-                'post_delete_t7_attempts': attempts,
-                'post_delete_t7_due_at': (
-                    ts + RECHECK_RETRY_DELAY if status == RECHECK_STATUS_PENDING else firestore.DELETE_FIELD
-                ),
-            },
-        )
+        patch: dict[str, Any] = {
+            'post_delete_t7_check': check_result,
+            'post_delete_t7_status': status,
+            'post_delete_t7_attempts': attempts,
+            'post_delete_t7_due_at': (
+                ts + RECHECK_RETRY_DELAY if status == RECHECK_STATUS_PENDING else firestore.DELETE_FIELD
+            ),
+        }
+        if status != RECHECK_STATUS_PENDING:
+            patch['post_delete_t7_pending_residual_since'] = firestore.DELETE_FIELD
+        transaction.update(doc_ref, patch)
         return status
 
     return str(run_transactional(client, _write, transient=True))

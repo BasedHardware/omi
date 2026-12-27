@@ -25,7 +25,8 @@ so a changed or released conversation is never answered from an old refusal.
 **Uploads other changes may keep** always take the full route:
 - A changed device id fails the device check. `RECORD_WAL_DEVICE_SHADOW_ENABLED` and #29935's save step depend on that.
 - `late_session_may_act(uid)` in `config/batch_pipeline_record_wal_handoff.py` is `True` for the 5% of accounts the
-  refused-speech count samples (`go_account_selected`), and `False` for everyone else. Any change that
+  refused-speech count samples (`go_account_selected`) and for the accounts that `late_rollover_upload` admits
+  ([late uploads](2026-12-25-late-rollover-upload.md)), and `False` for everyone else. Any change that
   accepts, saves or measures late session-mismatched uploads (#29719, for example) must return `True` there for its
   accounts. They then fall through as `late_session`. The parity tests open #29719's cohort, so a change that starts
   accepting these uploads without updating the hook fails them.
@@ -35,8 +36,7 @@ matrix. A qualifying upload whose binding matches costs one extra read, and a la
 
 **Measurements:** the [refused-speech count](2026-12-24-refused-speech.md) measures 5% of accounts pinned to Go. All their
 uploads take the full route, so the saving is about 5% smaller until the count ends (2027-01-09 at the latest) or
-`RECORD_REFUSED_SPEECH_MEASURE_ENABLED=false`. Then they are answered early with no code change. The rollover
-probe selects by content hash, so the early check stands aside while `RECORD_WAL_ROLLOVER_SHADOW_PERMILLE` is set.
+`RECORD_REFUSED_SPEECH_MEASURE_ENABLED=false`. Then they are answered early with no code change.
 
 **Switch:** `SYNC_EARLY_SESSION_CONFLICT_ENABLED` (ops kill, default on). Set it to `false` on backend-sync to stop
 the check. `CAPTURE_CLOCK_PREFIX_PROBE_ENABLED=false` also stops it, before it reads anything, because it needs that

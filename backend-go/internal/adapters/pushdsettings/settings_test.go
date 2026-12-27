@@ -2,6 +2,7 @@ package pushdsettings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -152,32 +153,56 @@ func TestAudioAppsCountEnabledAudioAppsThirtyAtATime(t *testing.T) {
 	}
 }
 
-// get_user_private_cloud_sync_enabled defaults to true for a missing user or field and
-// otherwise uses the field's truthiness.
-func TestPrivateCloudSyncDefaultsOnAndUsesPythonTruthiness(t *testing.T) {
+func TestPythonSocketSettings(t *testing.T) {
 	t.Parallel()
+	data, err := os.ReadFile("../../../cmd/pushd/testdata/settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Doc      map[string]any  `json:"doc"`
+		Status   string          `json:"status"`
+		Interval *string         `json:"interval"`
+		IDs      []string        `json:"ids"`
+		Result   json.RawMessage `json:"result"`
+	}
+	if err = json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
 	b := open(t)
-	for _, tc := range []struct {
-		name   string
-		fields map[string]any
-		want   bool
-	}{
-		{"no user document", nil, true},
-		{"field absent", map[string]any{"name": "x"}, true},
-		{"false", map[string]any{"private_cloud_sync_enabled": false}, false},
-		{"true", map[string]any{"private_cloud_sync_enabled": true}, true},
-		{"null", map[string]any{"private_cloud_sync_enabled": nil}, false},
-		{"zero", map[string]any{"private_cloud_sync_enabled": int64(0)}, false},
-		{"empty string", map[string]any{"private_cloud_sync_enabled": ""}, false},
-		{"non-empty string", map[string]any{"private_cloud_sync_enabled": "no"}, true},
-	} {
-		uid := redistest.Unique(t, "u")
-		if tc.fields != nil {
-			b.seed("users/"+uid, tc.fields)
+	for id, trigger := range map[string]string{"voice": "audio_bytes", "text": "transcript_processed"} {
+		b.seed("plugins_data/"+id, map[string]any{"id": id, "external_integration": map[string]any{"triggers_on": trigger}})
+	}
+	for i, tc := range cases {
+		uid := redistest.Unique(t, "socket")
+		if tc.Doc != nil {
+			b.seed("users/"+uid, tc.Doc)
 		}
-		got, err := b.settings.Settings(t.Context(), uid)
-		if err != nil || got.PrivateCloudSync != tc.want {
-			t.Errorf("%s: %v, %v; want %v", tc.name, got.PrivateCloudSync, err, tc.want)
+		if tc.Status == "invalid" {
+			tc.Status = "\xff"
+		}
+		if tc.Status != "" {
+			b.set(t, webhookkeys.EnumStatusKey(uid, webhookkeys.AudioBytes), tc.Status)
+		}
+		if tc.Interval != nil {
+			b.set(t, webhookkeys.EnumSettingKey(uid, webhookkeys.AudioBytes), *tc.Interval)
+		}
+		if len(tc.IDs) > 0 {
+			args := append([]string{"SADD", "users:" + uid + ":enabled_plugins"}, tc.IDs...)
+			if _, doErr := b.redis.Do(t.Context(), args...); doErr != nil {
+				t.Fatal(doErr)
+			}
+		}
+		got, readErr := b.settings.Settings(t.Context(), uid)
+		if string(tc.Result) == "null" {
+			if e, ok := errors.AsType[*ReadError](readErr); !ok || e.Source != SourceRedis {
+				t.Errorf("case %d: expected Redis read failure, got %v", i, readErr)
+			}
+			continue
+		}
+		encoded, err := json.Marshal([]any{got.WebhookSeconds, got.AudioApps, got.PrivateCloudSync})
+		if readErr != nil || err != nil || string(encoded) != string(tc.Result) {
+			t.Errorf("case %d: got %s (%v, %v), Python %s", i, encoded, readErr, err, tc.Result)
 		}
 	}
 }
@@ -204,5 +229,17 @@ func TestEveryFailedReadFailsTheSessionWithATypedError(t *testing.T) {
 	cancel()
 	if _, err := b.settings.Settings(cancelled, redistest.Unique(t, "u")); err == nil {
 		t.Fatal("a cancelled read succeeded")
+	}
+}
+
+func TestDeliveryOnlySkipsProfile(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	uid := redistest.Unique(t, "socket")
+	b.set(t, webhookkeys.EnumStatusKey(uid, webhookkeys.AudioBytes), "true")
+	b.set(t, webhookkeys.EnumSettingKey(uid, webhookkeys.AudioBytes), "x,3")
+	got, err := b.settings.DeliverySettings(t.Context(), uid)
+	if err != nil || seconds(got.WebhookSeconds) != "3" || b.reads.list() != "" {
+		t.Fatalf("delivery settings %+v, %v, reads %s", got, err, b.reads.list())
 	}
 }

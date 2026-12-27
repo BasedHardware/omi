@@ -160,13 +160,6 @@ func (s Session) MatchesDevice() bool {
 		s.Metadata.ConversationID == "" && s.Metadata.ClientDeviceID != ""
 }
 
-// OwnerUsage is incremented in the same transaction that settles a chunk.
-type OwnerUsage struct {
-	UID           string
-	SpeechSeconds float64
-	PaidCalls     int64
-}
-
 // Conversation identifies the document selected for a session.
 type Conversation struct {
 	ID         string
@@ -184,6 +177,8 @@ type Result struct {
 	Failed               bool
 	// FailureReason is a closed cause kept on a failed chunk.
 	FailureReason string
+	// VendorError identifies a transport error, rate limit or server failure independently of billing.
+	VendorError bool
 }
 
 // InitializationDeletionError identifies a witnessed deletion before SQL saved the binding.
@@ -215,6 +210,9 @@ var (
 	ErrLease = errors.New("session: reservation absent or superseded")
 	// ErrDeleted indicates that the target conversation was deleted.
 	ErrDeleted = errors.New("session: conversation deleted")
+	// ErrUnlinked is an ErrDeleted that may be the session's own empty cleanup, whose
+	// SQL commit was lost. Only recovery can tell it from an owner's deletion.
+	ErrUnlinked = fmt.Errorf("%w or unlinked", ErrDeleted)
 	// ErrCopyGone means that the bucket no longer has the staged copy a chunk names.
 	ErrCopyGone = errors.New("session: staged copy gone")
 	// ErrMissingBinding leaves an ambiguous initialization pending for recovery.
@@ -270,6 +268,9 @@ type Metadata struct {
 
 // ResendRecovered marks a chunk an old worker failed and the one-time rescue sent again.
 const ResendRecovered = "recovered"
+
+// ResendFinal marks the one delayed send after two vendor errors.
+const ResendFinal = "second_error"
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
 func (m Metadata) StoreOnly() bool {

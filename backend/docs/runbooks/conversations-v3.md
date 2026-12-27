@@ -77,7 +77,7 @@ Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3
 `omi_conversations_v3_end_to_summary_seconds` by `end`.
 
 Rollback by deactivating the rule. Existing summary and memory tasks still serve their committed obligations.
-The five-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
+The 30-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
 regardless of the flag. Claims and stale sweeps retire markers transactionally while deletion still fences
 the source (`fenced`). Its task names are separate from normal hand-offs, so retention of an exhausted task
 name cannot block recovery.
@@ -437,7 +437,7 @@ it may set work aside in `v3_size_quarantine` on the builder lease (all or nothi
   following wake.
 - **Skipping.** Seeding is the only thing that skips quarantined ids: closures still load them, so claims
   are never filtered. Seeding skips them only on a bounded pass (`CONVERSATIONS_V3_BOUNDED_PENDING` on), and
-  the pass chain and the 5-minute sweep don't wake an owner whose only stale pending rows are quarantined
+  the pass chain and the 30-minute sweep don't wake an owner whose only stale pending rows are quarantined
   under exactly that condition. A failed lease read in the sweep counts as not quarantined and wakes the owner,
   recorded as `omi_fallback_total{component="conversations_v3",to_mode="unfiltered_wake",outcome="recovered"}`.
 - **Pruning.** While seeding skips held ids (the switch and bounded pending on), each size park first drops held ids that are no longer `v3_pending`
@@ -501,8 +501,10 @@ audio lists already fill the document is refused on every pass that loads it, wh
 - **Add and remove.** Before adding an owner, set `v3_set_aside_reason` to `full_card` for each id on their
   `v3_size_quarantine` that has no reason, feeds a full card and is `completed`: without it the recording is loaded with
   its claimed lines only, and another copy of its talk gets its own card. Leave a recording that is itself at the limit
-  without a reason. Start with one parked owner (`scripts/rollout_cohort.py`). Expect that log line, a cleared park and
-  a falling pending count. Removing the member restores the owner-wide park after the cache refresh. So does turning
+  without a reason. Start with one parked owner (`scripts/rollout_cohort.py`). Look at the list again a minute after
+  adding them, once every process has read the new membership: an ordinary pass in between can list a recording without
+  the reason. Expect that log line, a cleared park and a falling pending count.
+  Removing the member restores the owner-wide park after the cache refresh. So does turning
   the transcript size cap off or storing the owner's cards in parts. Passes then read entries with the reason `full_card`
   as ordinary size holds at once, so no stored row needs a repair. With `CONVERSATIONS_V3_HEAD_SET_ASIDE` off as well
   (it is on in production), the sweep retries such an owner as if nothing were held; the cards come out the same.
@@ -517,7 +519,8 @@ list also takes a pending recording whose own closure keeps tripping a closure b
 `v3_source_closure_budget`) at the head of an owner's backlog:
 - **Attribution.** The pass's lane with that one pending seed overflowed the budget while it held nothing
   but the seed's closure, and the same pass's lane without a pending seed loaded nothing at all: no open
-  window, no unlocked row. Beside an open window no head is named and the owner parks as before. Owners on
+  window, no unlocked row. Beside an open window no head is named and the owner parks as before. A window that
+  the self-heal sweep closed while the owner was parked no longer counts as open. Owners on
   the locked-closure allowlist are never set aside. No extra load is made.
 - **Run.** `v3_blocked_head` on the builder lease holds the run (`id`, `reason`, `passes`, `since`). The head
   is due on the fifth park pinned on it for the same reason, once the first is 75 minutes old: the backoff
@@ -579,12 +582,21 @@ list also takes a pending recording whose own closure keeps tripping a closure b
 - **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
   (a stored row, a patched neighbour, or a window fed by more than one recording).
 - **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,
-  `unproven` or `pulled_back`, one count per park) and
+  `unproven` or `pulled_back`, one count per park; `reason="source_deleted"` is not a park and counts each
+  recording its owner deleted while a pass was placing it) and
   `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`. `set_aside` without a
   `pulled_back` soon after is a release that held. An owner still parked on a budget whose
   `v3_blocked_head` does not advance holds an open window or an unlocked row, or is on the allowlist. One
   whose run is past five parks with nothing set aside has a head marked `pulled_back`, or one counted as
   `overlap` or `unproven`.
+- **A deleted recording.** A bare marker blocks new use but does not establish who requested deletion. Check the
+  original request, merge lineage, pending erasure work and holds before treating a marker as mistaken. If evidence
+  is missing, keep it blocked. Never remove a marker to resolve a builder retry.
+  Only after explicit approval, recheck those conditions and the exact marker and recording revisions in a transaction.
+  Remove the erroneous marker and any `v3_owner_deleted` flag together and set `v3_pending` to true and
+  `v3_pending_since` to server time for a live recording. A legacy source stays on its backfill path.
+  If the queue fields would exceed the document limit, stop before writing and arrange headroom first.
+  Read back the flags and check the next pass. This does not recover anything already erased.
 - **Rollback.** Set the switch off on live builders: ids named in `v3_set_aside_reason` stop being skipped
   at once and leave the list on the next size park. Size quarantine ids are unaffected.
 
@@ -684,10 +696,25 @@ for ids no earlier round read, at most three rounds per plan and only while a ro
 or still unadopted id parks the owner.
 In `omi_conversations_v3_deliveries_total`, `writes="lease_only"` means lease claim, renewal and release only;
 backoff or cursor state stored on the lease document is `work`.
-Watch `omi_conversations_v3_blocked_total{reason}` and `omi_conversations_v3_adopted_total`; an owner
-blocked for hours needs investigation. With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
+Watch `omi_conversations_v3_blocked_total{reason,stopped}` and `omi_conversations_v3_adopted_total`; an owner
+blocked for hours needs investigation. An owner whose builder has committed nothing for a day parks about once an hour
+with `stopped="over_a_day"`, so this is about how many owners stand still, by reason:
+`sum by (reason) (increase(omi_conversations_v3_blocked_total{stopped="over_a_day"}[24h])) / 24`. This is a lower
+estimate: an app open that commits starts the day again, and one that is refused delays the hourly retry. An owner who no
+longer records counts too while an old recording waits. See the
+[change note](../listen_pusher_pipeline/changes/2026-12-25-v3-stopped-people-count.md). With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
 closure-budget or document-size park gets an early background attempt. A closure-budget park
 starts with eight seeds and can fall back to one. A document-size park starts with one seed.
+
+For recent unplaced speech, check `sum by (reason) (increase(omi_conversations_v3_recent_speech_blocked_total[75m]))`.
+The alert fires above zero for five minutes. This counts background park events, including retries.
+Failed loads and bounded pages can hide newer rows. Compare `omi_conversations_v3_park_decisions_total`
+by decision and rejected kind with the [last lease observation](../listen_pusher_pipeline/changes/2026-12-26-v3-background-park-evidence.md).
+
+For sustained back-off, check `sum by (reason) (increase(omi_conversations_v3_backoff_owners_total[75m]))`.
+A positive increase for five minutes signals a builder parked over two hours with speech from the last seven days.
+The [owner sampling window](../listen_pusher_pipeline/changes/2026-12-26-v3-backoff-owners.md) suppresses retries across reasons. Use the daily census for exact totals.
+
 The final commit remembers a successful smaller page on the builder lease. Before loading
 the projection, the builder can clear discarded or deleted markers within the oldest 50
 pending rows under that lease. A pass loads owner-wide unlocked windows one page at a time and,
@@ -832,7 +859,7 @@ See the [locked-closure allowance change note](../listen_pusher_pipeline/changes
 
 A new failed bounded pass records `v3_bounded_pending_attempted` (and, with unlocked windows,
 `v3_unlocked_paging_attempted`) on the builder lease and observes the usual backoff. An operator
-clears the park by deleting `v3_blocked_count`, `v3_blocked_reason`, `v3_backoff_until`,
+clears the park by deleting `v3_blocked_count`, `v3_blocked_since`, `v3_blocked_reason`, `v3_backoff_until`,
 `v3_bounded_pending_attempted` and `v3_unlocked_paging_attempted` on
 `users/{uid}/conversation_v3_leases/builder`. After repairing a size-quarantined recording, retry it at once
 by also deleting `v3_size_quarantine` and `v3_size_quarantine_at` on that lease (or only the repaired ids
@@ -916,11 +943,18 @@ The daily gauge refuses a truncated scan rather than publishing a partial count.
 
 ## Recovery sweep
 
-Cloud Scheduler calls `POST /v1/conversations-v3/sweep` every five minutes with a 600 s
+Cloud Scheduler calls `POST /v1/conversations-v3/sweep` every 30 minutes with a 600 s
 attempt deadline. Client setup has 15 s, stale owners 240 s, owed summaries 90 s, audio
 purges 60 s, transcript parts 45 s, memory 75 s and planned backfills 30 s. This leaves
 45 s for request overhead. A phase timeout stops further dispatch from that phase.
 An in-flight executor call can still finish under its own RPC deadline.
+
+The full sweep also has a transcript parts phase, so `conversations-v3-parts-sweep` stays paused while
+multipart writes are off for every account. Enable it for the first account that gets them, and only when backend-sync serves
+`POST /v1/conversations-v3/sweep-transcript-parts`, reclamation is on and you need
+[separate cleanup results](../listen_pusher_pipeline/changes/2026-12-27-v3-parts-sweep.md).
+Pause it again after the clean runs, on repeated failures or before rolling back the route,
+leaving the full sweep enabled.
 
 Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
 
@@ -933,6 +967,13 @@ Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive
   `stopped` records three consecutive failed wakes. Later phases still run and
   `SweepIncomplete` produces HTTP 500. A clean deferral alone allows HTTP 200.
   A failed purge retains its own pending marker, attempt count and five-minute retry.
+- `paused` counts a run that skipped `audio_purges` because `CONVERSATIONS_V3_AUDIO_PURGE_PAUSED`
+  is on, its default. `v3_audio_purge_pending` stays set, holds are untouched and
+  `omi_conversations_v3_audio_purges_total{outcome="erased"}` stops growing. The same switch makes
+  a conversation delete leave an upload original that names other conversations in its
+  `conversation_ids`; that list and the deletion tombstone say what is owed. Account erasure and
+  operator erasures ignore the switch. To resume, set it to `false` on backend, backend-sync and
+  backend-integration. The next sweep runs every owed purge. Shared originals do not resume by themselves.
 
 After rollout, check 24 hours of backend-sync request logs for HTTP 200 under 600 s,
 zero 504s and zero sweep 500s. Check for recurring `stale_owners` failures, especially
@@ -1011,7 +1052,7 @@ PYTHONPATH=backend backend/.venv/bin/python $S run --owners-file $O --since 2026
 - **Run.** The script writes `users/{uid}/conversations_v3_backfill_runs/{run_id}`: operator,
   window, planned and served code SHA, per-partition counts and outcome, and no content. It also
   writes a start marker in `users/{uid}/conversations_v3_backfill_starts` (account deletion purges
-  it with the owner's data). The five-minute sweep starts the run
+  it with the owner's data). The 30-minute sweep starts the run
   when the switch is on. Each partition then runs as one task on the `conversations-v3-backfill`
   queue, one dispatch at a time: an outline pass under its own `backfill-builder` lease (never the
   live builder's), then notes through the live `_process` until a 20-minute step deadline. Notes for

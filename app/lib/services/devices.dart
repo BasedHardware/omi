@@ -6,6 +6,7 @@ import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/saved_pendant_reconnect.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
+import 'package:omi/services/devices/transports/watch_transport.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -254,7 +255,13 @@ class DeviceService {
     }
   }
 
+  /// The app ends this link by itself: what an Apple Watch records goes on.
+  static void _leaveRecording(DeviceConnection? connection) {
+    if (connection?.transport case final WatchTransport watch) watch.leaveRecording = true;
+  }
+
   Future<void> _connectToDevice(String id) async {
+    _leaveRecording(_connections[id]);
     await _teardownConnection(id);
 
     var device = _devices.firstWhereOrNull((f) => f.id == id);
@@ -315,6 +322,7 @@ class DeviceService {
         // initialization (for example, a protected Limitless write) fails.
         // Tear that partial connection down so the UI cannot retain a ghost
         // "connected" device and the next user attempt starts cleanly.
+        _leaveRecording(connection);
         try {
           await connection.disconnect();
         } catch (e) {
@@ -514,6 +522,7 @@ class DeviceService {
   /// transport stays registered for native events and would swallow the next
   /// device-ready, leaving the UI disconnected over a live link.
   Future<void> recoverConnection(String deviceId, {required bool Function() shouldRetry}) async {
+    _leaveRecording(_connections[deviceId]);
     await disconnectDevice(deviceId);
     if (!shouldRetry() || SharedPreferencesUtil().btDevice.id != deviceId) return;
     await ensureConnection(deviceId, force: true);

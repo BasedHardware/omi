@@ -28,6 +28,11 @@ import { getCacheUid } from '../lib/persistentCache'
 
 type GoalPatch = Partial<Pick<Goal, 'title' | 'target_value' | 'unit'>>
 
+// Requests outlive the page. A remount must see the lock and the eventual rollback.
+const busy = new Set<string>()
+const goalListeners = new Set<() => void>()
+const busyKey = (uid: string | null, id: string): string => JSON.stringify([uid, id])
+
 function apiError(e: unknown): string {
   return (
     (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ??
@@ -94,7 +99,13 @@ export function Goals(): React.JSX.Element {
   const [editDraft, setEditDraft] = useState('')
   const [progressId, setProgressId] = useState<string | null>(null)
   const [progressDraft, setProgressDraft] = useState('')
-  const [busy, setBusy] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    const sync = (): void => setGoals([...(cache.goals ?? [])])
+    goalListeners.add(sync)
+    return () => {
+      goalListeners.delete(sync)
+    }
+  }, [])
   // The goal whose completion is currently being celebrated (full-screen
   // confetti overlay). Set when progress reaches the target; cleared when the
   // celebration finishes.
@@ -142,32 +153,39 @@ export function Goals(): React.JSX.Element {
   // or the manual button did). Keeps an open Goals page live with the auto job.
   useEffect(() => window.omi?.onGoalsChanged?.(() => void load()), [load])
 
-  const markBusy = (id: string, on: boolean): void =>
-    setBusy((s) => {
-      const next = new Set(s)
-      if (on) next.add(id)
-      else next.delete(id)
-      return next
-    })
+  const finishSave = (uid: string | null, id: string): void => {
+    busy.delete(busyKey(uid, id))
+    if (uid === getCacheUid()) goalListeners.forEach((sync) => sync())
+  }
 
-  // Optimistic PATCH /v1/goals/{id}. On failure restore the prior list.
+  // Other goals can change while this request is pending. Undo only our row,
+  // and leave a newer replacement from another write or refresh alone.
+  const rollback = (uid: ReturnType<typeof getCacheUid>, id: string, next: Goal[]): void => {
+    const current = cache.goals
+    if (!current || getCacheUid() !== uid) return
+    const index = goals.findIndex((g) => g.id === id)
+    const optimistic = next.find((g) => g.id === id)
+    if (index < 0 || current.find((g) => g.id === id) !== optimistic) return
+    const restored = current.slice()
+    if (optimistic) restored[restored.indexOf(optimistic)] = goals[index]
+    else restored.splice(index, 0, goals[index])
+    writeCache(restored)
+  }
+
   const updateGoal = async (id: string, patch: GoalPatch): Promise<void> => {
     const originUid = getCacheUid()
     const prev = goals
     const next = prev.map((g) => (g.id === id ? { ...g, ...patch } : g))
     setGoals(next)
     writeCache(next)
-    markBusy(id, true)
+    busy.add(busyKey(originUid, id))
     try {
       await omiApi.patch(`/v1/goals/${id}`, patch)
     } catch (e) {
-      setGoals(prev)
-      // Don't persist the restore under a different account if the user switched
-      // while the request was in flight (see fetchAll's account-switch guard).
-      if (getCacheUid() === originUid) writeCache(prev)
+      rollback(originUid, id, next)
       toast('Could not update goal', { tone: 'error', body: apiError(e) })
     } finally {
-      markBusy(id, false)
+      finishSave(originUid, id)
     }
   }
 
@@ -183,16 +201,15 @@ export function Goals(): React.JSX.Element {
     const next = prev.map((x) => (x.id === g.id ? { ...x, current_value: value } : x))
     setGoals(next)
     writeCache(next)
-    markBusy(g.id, true)
+    busy.add(busyKey(originUid, g.id))
     try {
       await omiApi.patch(`/v1/goals/${g.id}/progress`, null, { params: { current_value: value } })
       if (reachedTarget) setCelebrating({ ...g, current_value: value })
     } catch (e) {
-      setGoals(prev)
-      if (getCacheUid() === originUid) writeCache(prev)
+      rollback(originUid, g.id, next)
       toast('Could not update progress', { tone: 'error', body: apiError(e) })
     } finally {
-      markBusy(g.id, false)
+      finishSave(originUid, g.id)
     }
   }
 
@@ -221,8 +238,8 @@ export function Goals(): React.JSX.Element {
     try {
       await omiApi.delete(`/v1/goals/${id}`)
     } catch (e) {
-      setGoals(prev)
-      if (getCacheUid() === originUid) writeCache(prev)
+      rollback(originUid, id, next)
+      if (originUid === getCacheUid()) goalListeners.forEach((sync) => sync())
       toast('Could not delete goal', { tone: 'error', body: apiError(e) })
     }
   }
@@ -354,8 +371,9 @@ export function Goals(): React.JSX.Element {
       )
   }, [goals, filter])
 
+  const account = getCacheUid()
   const renderCard = (g: Goal): React.JSX.Element => {
-    const isBusy = busy.has(g.id)
+    const isBusy = busy.has(busyKey(account, g.id))
     const done = isCompleted(g)
     const pct = progressPct(g)
     return (
@@ -403,6 +421,7 @@ export function Goals(): React.JSX.Element {
                   setEditDraft(g.title)
                   setEditingId(g.id)
                 }}
+                disabled={isBusy}
                 title="Click to edit"
                 className={`block w-full text-left text-sm font-medium leading-relaxed ${
                   done ? 'text-white/40 line-through' : 'text-white/90'
@@ -442,6 +461,7 @@ export function Goals(): React.JSX.Element {
                       setProgressId(g.id)
                     }}
                     className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-white/5 hover:text-white/70"
+                    disabled={isBusy}
                     title="Update progress"
                   >
                     {progressLabel(g)}
@@ -468,6 +488,7 @@ export function Goals(): React.JSX.Element {
             <button
               onClick={() => void deleteGoal(g.id)}
               className="rounded-md p-1 text-white/30 transition-colors hover:bg-white/5 hover:text-rose-300/80"
+              disabled={isBusy}
               title="Delete goal"
               aria-label="Delete goal"
             >
