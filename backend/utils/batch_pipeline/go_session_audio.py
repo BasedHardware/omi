@@ -372,7 +372,7 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         own = [(place, blob) for blob in earlier if (place := piece_audio.place_in(blob, pcm, start))]
         good = [place for place, _ in own if not piece_audio.reaches(place, gone)]
         replaced = [(place, blob) for place, blob in own if piece_audio.reaches(place, gone)]
-        if own:
+        if good:
             parts = piece_audio.without(parts or [], good)
         if not lines or (own and not parts):
             if not save.take_back(key, [blob for _, blob in replaced]):
@@ -466,7 +466,11 @@ class Save:
         return piece_audio.store(self.uid, self.target, start, pcm, self.level, lambda _blob: None)
 
     def on_hold(self) -> bool:
-        hold = legal_holds.read_legal_hold(self.uid, firestore_client=self.client)
+        """Whether nothing may be erased. A hold that cannot be read counts as one."""
+        try:
+            hold = legal_holds.read_legal_hold(self.uid, firestore_client=self.client)
+        except legal_holds.LegalHoldAuthorityUnavailable:
+            return True
         return hold is not None and hold['active']
 
     def owe(self) -> None:

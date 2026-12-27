@@ -371,6 +371,38 @@ def test_a_hold_keeps_what_was_stored_and_the_rest_waits_for_its_end(world):
     assert save()['saved'] == 1 and _seconds(world) == set(range(6, 12))
 
 
+UNREADABLE = {'active': True}
+ENDED = {**HOLD, 'active': False}
+
+
+@pytest.mark.parametrize('hold', [HOLD, UNREADABLE])
+@pytest.mark.parametrize('stored', ['in the card', 'and beside it', 'and no words are left beside it'])
+def test_nothing_is_erased_nor_called_saved_while_a_hold_stands_or_cannot_be_read(world, stored, hold):
+    _pieces(world, (0, 24, FOUR if stored != 'and no words are left beside it' else FOUR[:2]))
+    if stored == 'in the card':
+        world.row['transcript_segments'].pop(1)  # The lines are stored one by one, the first is all in the card.
+    _dies(world)
+    names = set(world.bucket.names)
+    _delete(world, (0, 12) if stored == 'and no words are left beside it' else (0, 6))
+    world.client.rows[('legal_holds', UID)] = hold
+    assert save() == {'held': 1, 'blocked': 1}
+    assert world.bucket.names == names and world.states == {} and world.finished == 0
+    world.client.rows[('legal_holds', UID)] = ENDED
+    assert save()['saved'] == 1 and not _seconds(world) & set(range(6))
+
+
+def test_a_hold_placed_while_the_new_object_is_written_keeps_the_old_one_and_the_piece_open(world):
+    _pieces(world, (0, 24, FOUR))
+    _dies(world)
+    _delete(world)
+    world.bucket.after = lambda *_args: world.client.rows.update({('legal_holds', UID): HOLD})
+    assert save() == {'held': 1, 'blocked': 1}
+    assert _seconds(world) == set(range(24)) and world.states == {}
+    world.bucket.after = None
+    world.client.rows[('legal_holds', UID)] = ENDED
+    assert save()['saved'] == 1 and _seconds(world) == set(range(6, 24)) and _length(world) == 18
+
+
 @pytest.mark.parametrize('when', ['before', 'during', 'after'])
 def test_a_list_that_went_bad_costs_the_neighbour_nothing_it_had(world, when):
     _pieces(world, (0, 24, FOUR))
@@ -484,6 +516,13 @@ def test_a_cut_between_two_samples_leaves_a_good_object_alone(world):
     assert save() == {'present': 1, 'saved': 1} and world.bucket.generations == before
 
 
+@pytest.mark.parametrize('past, holds', [(-0.5, False), (0.5, False), (2, True), (800, True)])
+def test_an_object_holds_deleted_time_from_the_second_sample_on(past, holds):
+    """The sample at the edge can belong to either side. Two samples or a twentieth of a second cannot."""
+    assert piece_audio.reaches((0.0, 6 + past / RATE), [(6.0, 12.0)]) is holds
+    assert piece_audio.reaches((6 - past / RATE, 24.0), [(0.0, 6.0)]) is holds
+
+
 @pytest.mark.parametrize('fraction, first', [(0.4, 96000), (0.6, 96001)])
 def test_a_deleted_time_ends_at_the_nearest_sample(fraction, first):
     left = piece_audio.without([(0.0, 24.0)], [(0.0, 6 + fraction / RATE)])
@@ -524,6 +563,21 @@ def test_another_device_s_sound_of_the_deleted_card_goes_too_and_that_of_the_nex
     assert {name.removeprefix(folder) for name in world.bucket.names} == {
         f'{START + start:.3f}.opus' for start in (5, 6, 24)
     }
+
+
+@pytest.mark.parametrize('span', [{}, {'v2_start': repr(START + 8), 'v2_samples': '16000', 'v2_sample_rate': '16000'}])
+def test_another_device_s_sound_stays_when_only_a_hidden_line_or_its_name_puts_it_in_deleted_time(
+    world, monkeypatch, span
+):
+    """Of no length nobody can say where it ends, and a line hidden beside the card is not the card."""
+    _pieces(world, (0, 24, FOUR))
+    _delete(world)
+    left = go_session_audio.Save.left_of
+    monkeypatch.setattr(go_session_audio.Save, 'left_of', lambda *a: [s for s in left(*a) if s['start'] != 7])
+    name = f'chunks/{UID}/{CID}/{START + (8 if span else 1):.3f}.opus'
+    world.bucket.names.add(name)
+    world.bucket.metadata[name] = {'rendition': 'sync-pcm-reencode', 'pcm_sha256': 'another device', **span}
+    assert save()['saved'] == 1 and name in world.bucket.names
 
 
 @pytest.mark.parametrize('moved, goes', [(0.005, True), (0.02, False)])

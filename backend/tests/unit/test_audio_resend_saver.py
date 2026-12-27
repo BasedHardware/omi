@@ -5,7 +5,7 @@ import hashlib
 import pytest
 
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
-from tests.unit.test_audio_resend import SECOND, _deleted, _sound, phone  # noqa: F401
+from tests.unit.test_audio_resend import SECOND, _broken_off, _deleted, _sound, phone  # noqa: F401
 from tests.unit.test_go_session_audio import CID, START, UID, world  # noqa: F401
 from utils.batch_pipeline import go_session_audio, resent_audio
 from utils.other import storage
@@ -163,3 +163,30 @@ def test_other_sound_after_a_shorter_beginning_keeps_the_rest_out(phone, start):
     phone.send()
     assert phone.world.bucket.names == {name, other, BASE + '1790000015.000.opus'}
     assert phone.world.states[phone.pieces[0]['key']] == 'staged_missing'
+
+
+def test_an_erased_object_no_longer_counts_as_other_sound(phone, monkeypatch):
+    """The list of stored sound was read for the first piece. The second one erases an object from it."""
+    _broken_off(phone, monkeypatch)
+    bucket = phone.world.bucket
+    first, second = sorted(bucket.names)
+    bucket.names -= {first, second}
+    old = f'{BASE}{START + 15.005:.3f}.opus'  # It lies in the deleted card, moved on by some milliseconds.
+    fields = {'v2_start': repr(START + 15.005), 'v2_samples': str(2 * SECOND), 'v2_sample_rate': '16000'}
+    bucket.metadata[old] = {**fields, 'rendition': 'sync-pcm-reencode', 'pcm_sha256': 'x'}
+    bucket.names.add(old)
+    bucket.generations[old] = 7
+    phone.world.row['deleted_spans'] = _deleted(15, 17)
+    phone.world.row['transcript_segments'][1].update(start=18.0, end=19.0)
+    assert phone.send() == 'stored' and phone.asked == 0
+    assert phone.world.stored == {'1790000000.000': (15.0, 'standard'), '1790000017.000': (9.0, 'standard')}
+
+
+def test_what_changes_between_two_new_objects_stops_the_second(phone, monkeypatch):
+    """The old object is erased only after both, so nothing is lost by the stop."""
+    _broken_off(phone, monkeypatch)
+    before = set(phone.world.bucket.names)
+    phone.world.row['deleted_spans'] = _deleted(5, 10)
+    phone.world.bucket.after = lambda *_args: phone.world.user.update(private_cloud_sync_enabled=False)
+    assert phone.send() == 'not_needed'  # Sync is off.
+    assert before <= phone.world.bucket.names and len(phone.world.bucket.names - before) == 1

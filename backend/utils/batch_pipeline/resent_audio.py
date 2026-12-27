@@ -314,7 +314,6 @@ class _ResentSave(go_session_audio.Save):
         """Without a look at other sound: an earlier save put this beside it already."""
         if self.policy()[0]:
             raise BatchPrivacyBlocked('target_changed')
-        self._taken = None
         return super().store_again(key, start, pcm)
 
     def _names(self, at: float) -> tuple[str, str]:
