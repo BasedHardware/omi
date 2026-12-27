@@ -59,6 +59,22 @@ def _spoil(store):
     store._rows['whole']['structured'] = None
 
 
+def _spoil_the_words(store):
+    store._rows['whole'].update(transcript_segments=b'broken', transcript_segments_compressed=True)
+
+
+def _spoil_the_sealed_words(store):
+    _spoil_the_words(store)
+    store._rows['whole'].update(transcript_segments='broken', data_protection_level='enhanced')
+
+
+def _spoil_the_corrections(store):
+    store._rows['whole'].update(user_corrections=b'broken', user_corrections_compressed=True)
+
+
+spoiled = pytest.mark.parametrize('spoil', [_spoil, _spoil_the_words, _spoil_the_sealed_words, _spoil_the_corrections])
+
+
 def _becomes(field, value):
     def change(store):
         store._rows['whole'][field] = value
@@ -116,7 +132,7 @@ def test_the_caller_can_refuse_the_stored_row(made, store):
 
 def test_a_missing_row_is_a_deletion_only_if_it_says_so(made, store, monkeypatch):
     conversation = made()
-    monkeypatch.setattr('database.conversations.get_conversation', lambda *_: None)
+    monkeypatch.setattr('database.conversations.get_conversation', lambda *_, **__: None)
     with pytest.raises(ConversationMarkersUnavailable):
         as_sent(UID, conversation)
     _delete_whole(store)
@@ -135,6 +151,15 @@ UNREAD = [ServiceUnavailable('synthetic'), MultipartPointerReadExpired('syntheti
 def test_a_conversation_that_cannot_be_read_now_is_neither_sent_nor_given_up(made, monkeypatch, error):
     conversation = made()
     monkeypatch.setattr('database.conversations.get_conversation', MagicMock(side_effect=error))
+    with pytest.raises(ConversationMarkersUnavailable):
+        as_sent(UID, conversation)
+
+
+@spoiled
+def test_a_conversation_that_cannot_be_decoded_is_neither_sent_nor_given_up(made, store, spoil):
+    """Without its lines it would look like one in which nothing was said."""
+    conversation = made()
+    spoil(store)
     with pytest.raises(ConversationMarkersUnavailable):
         as_sent(UID, conversation)
 
@@ -339,10 +364,22 @@ def test_a_recap_that_cannot_be_checked_does_not_count_against_the_receiver(rece
     receiver.breaker.endpoint_failed.assert_not_called()
 
 
-def test_what_a_closed_address_would_have_got_is_queued_by_its_id(receiver, made, reads):
+def test_a_refused_recap_that_cannot_be_checked_again_does_not_count_against_the_receiver(receiver, monkeypatch):
+    receiver.answers = [400]
+    checks = MagicMock(side_effect=[[{'id': 'day'}], ConversationMarkersUnavailable()])
+    monkeypatch.setattr(webhooks, 'visible_records', checks)
+    asyncio.run(webhooks.day_summary_webhook(UID, 'synthetic', {'id': 'day'}))
+    assert len(receiver.bodies) == 1 and receiver.queued == []
+    receiver.breaker.release_unused_probe.assert_called_once_with()
+    receiver.breaker.record_failure.assert_not_called()
+    receiver.breaker.endpoint_failed.assert_not_called()
+
+
+@pytest.mark.parametrize('error', [UNREAD[0], ValueError('synthetic')])
+def test_what_a_closed_address_would_have_got_is_queued_by_its_id(receiver, made, reads, error):
     receiver.breaker.allow_request.return_value = False
     conversation = made()
-    reads(UNREAD[0])
+    reads(error)
     _to_the_webhook(conversation)
     assert receiver.queued == [{'id': 'whole'}]
 
@@ -354,9 +391,10 @@ def test_a_reference_that_can_never_be_read_is_not_tried_again(receiver, made, r
     assert receiver.bodies == receiver.queued == []
 
 
-def test_a_stored_conversation_that_cannot_be_parsed_does_not_count_against_the_receiver(receiver, made, store):
+@spoiled
+def test_a_stored_conversation_that_is_broken_does_not_count_against_the_receiver(receiver, made, store, spoil):
     conversation = made()
-    _spoil(store)
+    spoil(store)
     _to_the_webhook(conversation)
     assert receiver.bodies == [] and receiver.queued == [{'id': 'whole'}]
     with pytest.raises(RuntimeError):

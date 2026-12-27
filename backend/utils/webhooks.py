@@ -301,7 +301,7 @@ async def _post_dev_webhook(
     try:
         await check_source()
     except ConversationMarkersUnavailable as error:
-        if _is_privacy_blocked(error):
+        if _is_privacy_blocked(error) or build_json is None:
             raise
         request_kwargs['json'] = None
     if source_id and not request_kwargs.get('json'):

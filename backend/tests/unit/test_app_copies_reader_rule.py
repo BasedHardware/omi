@@ -80,6 +80,20 @@ def test_a_delivery_that_cannot_be_checked_stays_owed(deliver, unreadable):
     assert state.sent == [] and state.finished == [{'delivered': False}] and state.wakes == ['created_retry']
 
 
+def test_a_delivery_whose_words_cannot_be_decoded_stays_owed(deliver, store):
+    store._rows['whole'].update(transcript_segments=b'broken', transcript_segments_compressed=True)
+    state = deliver('whole')
+    assert state.sent == [] and state.finished == [{'delivered': False}] and state.wakes == ['created_retry']
+
+
+def test_a_delivery_that_needs_too_many_reads_stays_owed(deliver, monkeypatch):
+    """Its own check stops, before any app is asked for."""
+    monkeypatch.setattr(created, 'trigger_external_integrations', Mock(side_effect=AssertionError))
+    monkeypatch.setattr(outgoing, 'MAX_DOCUMENTS', 1)
+    assert deliver('whole').finished == [{'delivered': False}]
+    created.trigger_external_integrations.assert_not_called()
+
+
 def test_a_conversation_no_app_is_sent_costs_no_check(deliver, store, monkeypatch):
     monkeypatch.setattr(created, 'visible_cards', Mock(side_effect=AssertionError))
     store._rows['whole']['home_hidden'] = True

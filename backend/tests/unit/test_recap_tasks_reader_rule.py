@@ -15,6 +15,7 @@ from tests.unit.test_share_email_reader_rule import cards, unreadable  # noqa: F
 from utils.conversations import outgoing, recap_cards
 from utils.conversations.media_disclosure import visible_cards
 from utils.other import recap_window
+from utils.other.list_budget import ListReadBudget
 
 
 def _task(cid):
@@ -62,6 +63,18 @@ def test_the_tasks_of_a_recap_share_one_limit_of_reads(cards, monkeypatch):
     monkeypatch.setattr(recap_cards, 'visible_cards', checked)
     assert recap_window.tasks_as_shown(UID, [_task('whole')]) == [_task('whole')]
     assert len(budgets) == 2 and budgets[0] is budgets[1]
+
+
+def test_the_conversations_and_the_tasks_of_a_recap_share_the_documents_of_one_limit(cards, monkeypatch):
+    allowed = []
+    monkeypatch.setattr(
+        outgoing, 'ListReadBudget', lambda **limits: allowed.append(limits['max_documents']) or ListReadBudget(**limits)
+    )
+    monkeypatch.setattr(recap_cards, 'visible_cards', lambda uid, rows, budget: rows)
+    monkeypatch.setattr(conversations_db, 'get_conversations_by_id_without_photos', lambda uid, ids, **_: cards(*ids))
+    recap_window.as_shown(UID, cards('whole'))
+    recap_window.tasks_as_shown(UID, [_task('whole')])
+    assert len(allowed) == 2 and sum(allowed) == outgoing.MAX_DOCUMENTS
 
 
 def test_the_tasks_of_a_recap_need_no_more_reads_than_the_limit(cards, monkeypatch):

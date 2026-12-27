@@ -2,8 +2,10 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+import logging
 import time
 from typing import Any
+import zlib
 
 from pydantic import ValidationError
 
@@ -13,6 +15,8 @@ from models.conversation import Conversation
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.media_disclosure import READ_ERRORS, visible_cards
 from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget, ListReadBudgetExhausted
+
+logger = logging.getLogger(__name__)
 
 # A day of a thousand conversations takes about three small documents each.
 MAX_DOCUMENTS = 10_000
@@ -28,23 +32,35 @@ _TAKEN_BACK = (
 )
 
 
-def read_budget() -> ListReadBudget:
-    """What one question about an account's conversations may read."""
+def read_budget(questions: int = 1) -> ListReadBudget:
+    """What one question about an account's conversations may read. Several of one job share the documents."""
     deadline = time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS
-    return ListReadBudget(deadline_monotonic=deadline, max_documents=MAX_DOCUMENTS)
+    return ListReadBudget(deadline_monotonic=deadline, max_documents=MAX_DOCUMENTS // questions)
 
 
 @contextmanager
 def ask_again_if_unread() -> Iterator[None]:
-    """A read that failed says nothing about the conversation. It raises ConversationMarkersUnavailable."""
+    """A read that failed says nothing about the conversation. It raises ConversationMarkersUnavailable.
+
+    So does a stored field that cannot be decoded: whoever would receive the conversation has no part in it.
+    """
     try:
         yield
-    except (
-        *READ_ERRORS,
-        conversations_db.transcript_pointer.TranscriptPointerFetchError,
-        ListReadBudgetExhausted,
-    ) as error:
+    except (*READ_ERRORS, conversations_db.transcript_pointer.TranscriptPointerError, ListReadBudgetExhausted) as error:
         raise ConversationMarkersUnavailable('Conversation unavailable') from error
+    except (TypeError, ValueError, zlib.error) as error:
+        logger.warning('event=conversation_read outcome=undecodable exception_type=%s', type(error).__name__)
+        raise ConversationMarkersUnavailable('Conversation undecodable') from error
+
+
+def stored_row(uid: str, conversation_id: str) -> dict[str, Any] | None:
+    """The stored conversation with all of its words, or ConversationMarkersUnavailable. None: there is none."""
+    with ask_again_if_unread():
+        row = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
+    if row is not None and row.pop('_recovery_transcript_decoded', None) is False:
+        # The reader gives such a row without its lines, as if nothing had been said.
+        raise ConversationMarkersUnavailable('Conversation undecodable')
+    return row
 
 
 def as_sent(
@@ -56,13 +72,13 @@ def as_sent(
     ``still_owed`` is the caller's own rule for the stored row. Raises ConversationMarkersUnavailable when the
     conversation cannot be read.
     """
-    with ask_again_if_unread():
-        row = conversations_db.get_conversation(uid, conversation.id)
-        if row is None:
+    row = stored_row(uid, conversation.id)
+    if row is None:
+        with ask_again_if_unread():
             if deleted_ids(uid, [conversation.id]):
                 return None
-            # The caller has seen it, so this is a failed read.
-            raise ConversationMarkersUnavailable('Conversation unreadable')
+        # The caller has seen it, so this is a failed read.
+        raise ConversationMarkersUnavailable('Conversation unreadable')
     if still_owed is not None and not still_owed(row):
         return None
     if row.get('is_locked') or any(
