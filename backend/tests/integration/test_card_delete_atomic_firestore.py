@@ -134,6 +134,23 @@ def _assert_untouched(plane):
     assert not jobs.erasure_job_ref(plane.client, plane.uid, 'gone').get().exists
 
 
+def test_changed_revision_then_retry_of_the_accepted_delete_counts_once(cards, route):
+    ref = _rows(cards).document('gone')
+    stale = ref.get().update_time
+    current = ref.update({'title': 'synthetic change'}).update_time
+    headers = {'X-App-Platform': 'android', 'X-Omi-Expected-Updated-At': stale.isoformat()}
+    url = '/v1/conversations/gone?cascade=true'
+    counts = [metrics.OWNER_DELETE_AGE.labels(key)._value for key in 'ROU']
+    before = sum(c.get() for c in counts)
+    with TestClient(route.app) as client:
+        assert client.delete(url, headers=headers).status_code == 412
+        assert sum(c.get() for c in counts) == before and not _mark(cards).exists
+        headers['X-Omi-Expected-Updated-At'] = current.isoformat()
+        assert client.delete(url, headers=headers).status_code == 204
+        assert client.delete(url, headers=headers).status_code == 204
+    assert sum(c.get() for c in counts) == before + 1
+
+
 @pytest.mark.parametrize('path', ['direct', 'non_cascade', 'queued', 'held', 'automatic'])
 def test_only_the_first_committed_owner_delete_counts(monkeypatch, cards, route, path):
     if path == 'queued':
