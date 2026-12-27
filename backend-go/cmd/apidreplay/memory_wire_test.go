@@ -17,7 +17,7 @@ func ownerCase(id string) bool {
 }
 
 func memoryCase(id string) bool {
-	return ownerCase(id) || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
+	return ownerCase(id) || strings.HasPrefix(id, "developer-keys-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
 }
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
@@ -46,6 +46,9 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 		if taskIntegrationCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("task integration reads exceed Python budget")
 		}
+		if strings.HasPrefix(id, "developer-keys-") && reads.Load() > int64(c.Then.Cost.Reads) {
+			t.Errorf("inventory reads exceed Python")
+		}
 		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
 	})
 	return []docstore.Accounting{{
@@ -66,6 +69,14 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 		for h := range got.Header() {
 			if _, ok := want.Headers[strings.ToLower(h)]; !ok && !strings.EqualFold(h, "Content-Length") {
 				t.Errorf("unexpected response header %s", h)
+			}
+		}
+	}
+	if strings.HasPrefix(id, "developer-keys-") {
+		for name, values := range got.Header() {
+			key := strings.ToLower(name)
+			if key != "content-length" && (len(values) != 1 || want.Headers[key] != values[0]) {
+				t.Errorf("unexpected inventory header %s", name)
 			}
 		}
 	}

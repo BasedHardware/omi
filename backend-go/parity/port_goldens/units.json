@@ -364,6 +364,27 @@
         "GET /v1/x/oauth-url",
         "POST /v1/x/disconnect"
       ]
+    },
+    "developer-keys": {
+      "python_sources": [
+        "backend/routers/api_key_management.py",
+        "backend/database/api_key_metadata.py",
+        "backend/database/dev_api_key.py",
+        "backend/database/mcp_api_key.py",
+        "backend/config/mcp_scopes.py",
+        "backend/dependencies.py",
+        "backend/database/lead_agent.py",
+        "backend/models/connector_access.py",
+        "backend/models/dev_api_key.py",
+        "backend/models/mcp_api_key.py",
+        "backend/utils/mcp_scopes.py",
+        "backend/utils/scopes.py"
+      ],
+      "routes": [
+        "GET /v1/dev/keys",
+        "GET /v1/mcp/keys",
+        "GET /v1/mcp/keys/scopes"
+      ]
     }
   },
   "version": 1

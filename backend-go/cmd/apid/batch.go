@@ -433,26 +433,6 @@ func (denyAdmin) Authenticate(context.Context, apix.AuthClass, apix.Input) (apix
 	return apix.Principal{}, &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Unauthorized"}
 }
 
-type firebaseVerifier struct{ v *firebaseauth.Verifier }
-
-func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
-	authorization := in.Header("Authorization")
-	if authorization == "" {
-		return apix.Principal{}, &apix.Error{Status: http.StatusUnauthorized, Reason: apix.ReasonUnauthenticated, Detail: "Authorization header not found"}
-	}
-	scheme, token, ok := strings.Cut(authorization, " ")
-	if len(in.HeaderValues("Authorization")) == 1 && ok && strings.EqualFold(scheme, "Bearer") && token != "" {
-		uid, err := f.v.Verify(ctx, token)
-		if err == nil {
-			return apix.Principal{Tenant: uid}, nil
-		}
-		if errors.Is(err, firebaseauth.ErrKeysUnavailable) {
-			return apix.Principal{}, &apix.Error{Status: 503, Reason: apix.ReasonAuthUnavailable, Detail: "Authorization temporarily unavailable"}
-		}
-	}
-	return apix.Principal{}, &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Invalid authorization token"}
-}
-
 func (b *batch) Status(ctx context.Context, tenant string) (apix.Marker, error) {
 	if state, ok := ctx.Value(mcpScopeKey{}).(*mcpAdmission); ok {
 		return b.mcpGate(ctx, tenant, state)

@@ -10,10 +10,17 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/devapistore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
+	mcpscopes "github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 )
+
+func (b *batch) developerKeys() (apix.Unit, error) {
+	return developer.Inventory(devapistore.New(b.docs, clock.System{}, 0).ListAdmittedKeys, mcpscopes.ReadOnlyScopes(), developer.Fences{
+		Cutover: developerFence("ACCOUNT_CUTOVER_ENFORCEMENT"), Directory: developerFence("DIRECTORY_ROUTING_MODE"),
+	}), nil
+}
 
 type developerAuth struct{ verifier *devapistore.Authenticator }
 

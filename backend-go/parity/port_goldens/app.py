@@ -638,6 +638,15 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                 random.token_urlsafe.return_value = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
             if unit in ('task-oauth', 'integration-url'):
                 stack.enter_context(patch('secrets.token_urlsafe', return_value='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))
+            if unit == 'developer-keys':
+                from firebase_admin import auth
+
+                def fixture_identity(token):
+                    if token != 'fixture-uid-test-w1':
+                        raise ValueError('unknown test token')
+                    return {'uid': 'uid-test-w1'}
+
+                stack.enter_context(patch.object(auth, 'verify_id_token', fixture_identity))
             if unit == 'telemetry':
                 from database import csat
 
