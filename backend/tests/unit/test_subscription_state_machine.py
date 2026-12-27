@@ -55,13 +55,19 @@ def test_current_state_cross_product_preservation(status, plan, same_id):
     assert decision.next_state.model_dump_json() == (current if preserved else candidate).model_dump_json()
 
 
-def test_schedule_cancel_is_copy_and_checkout_duplicate_has_no_effects():
-    candidate = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-one')
-    event = ResolvedStripeEvent('subscription_schedule.canceled', 'sub-one', candidate, 100, schedule_status='canceled')
+def test_schedule_cancel_preserves_cancel_flag_and_checkout_duplicate_has_no_effects():
+    candidate_active = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-one', cancel_at_period_end=False)
+    event = ResolvedStripeEvent(
+        'subscription_schedule.canceled', 'sub-one', candidate_active, 100, schedule_status='canceled'
+    )
     decision = transition(None, event)
-    assert decision.next_state.cancel_at_period_end is True
-    assert candidate.cancel_at_period_end is False
-    decision = transition(candidate, ResolvedStripeEvent('checkout.session.completed', 'sub-one', None, 100))
+    assert decision.next_state.cancel_at_period_end is False
+    candidate_canceling = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-one', cancel_at_period_end=True)
+    event_canceling = ResolvedStripeEvent(
+        'subscription_schedule.canceled', 'sub-one', candidate_canceling, 100, schedule_status='canceled'
+    )
+    assert transition(None, event_canceling).next_state.cancel_at_period_end is True
+    decision = transition(candidate_active, ResolvedStripeEvent('checkout.session.completed', 'sub-one', None, 100))
     assert decision.outcome == 'duplicate_checkout'
     assert decision.effects == ()
 

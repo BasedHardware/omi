@@ -118,12 +118,12 @@ def transition(current: Subscription | None, event: ResolvedStripeEvent) -> Tran
     }:
         if event.candidate is None or event.schedule_status not in {'completed', 'canceled'}:
             return Transition(current)
+        if preserves_current_paid_subscription(current, event.subscription_id, event.now):
+            return Transition(current, outcome='preserved_current')
         candidate = event.candidate
-        if event.schedule_status == 'canceled':
-            candidate = candidate.model_copy(update={'cancel_at_period_end': True})
         effects = ('persist_subscription', 'invalidate_credits', 'clear_trial_cache')
         if event.schedule_status == 'completed' and candidate.plan in PAID_PLAN_TYPES:
-            effects += ('clear_fair_use',)
+            effects += ('unlock_paid_content', 'clear_fair_use')
         return Transition(candidate, effects, 'projected')
     if event.event_type not in SUBSCRIPTION_EVENTS or event.candidate is None:
         return Transition(current)
@@ -155,10 +155,15 @@ def transition(current: Subscription | None, event: ResolvedStripeEvent) -> Tran
     return Transition(candidate, effects, 'adopted' if adopted else 'projected', adopted)
 
 
-def schedule_transition(event: Mapping[str, Any], candidate: Subscription, now: int) -> Transition:
+def schedule_transition(
+    event: Mapping[str, Any],
+    candidate: Subscription,
+    now: int,
+    current: Subscription | None = None,
+) -> Transition:
     """Resolve the shared schedule projection with an adapter-supplied clock."""
     return transition(
-        None,
+        current,
         ResolvedStripeEvent(
             event['type'],
             candidate.stripe_subscription_id,
