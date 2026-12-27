@@ -340,6 +340,19 @@ def test_sound_that_a_phone_sends_again_stays_until_that_is_recorded(phone, monk
     assert ran == ['unrecorded'] and set(world.states.values()) == {'saved'} and world.bucket.names == names
 
 
+def test_sound_that_a_phone_sends_again_keeps_what_it_found_under_another_protection_level(phone, monkeypatch):
+    """The earlier objects are of pieces that are gone since, so only a note can keep them."""
+    world = phone.world
+    _dies_before_the_record(world, monkeypatch, phone.send)
+    names = set(world.bucket.names)
+    for metadata in world.bucket.metadata.values():
+        metadata['piece'] = '9' * 64
+    world.user['data_protection_level'] = 'enhanced'
+    phone.send()
+    assert set(world.states.values()) == {'saved'}
+    assert _run(world) == 'kept' and world.bucket.names == names
+
+
 def _short_then_long(world, monkeypatch, act=save):
     """The first save knows only the shorter piece and dies with it stored. Then its staged copy expires."""
     _pieces(world, SHORT, LONG)
