@@ -6,6 +6,7 @@ applies Firestore's two size limits with Firestore's own wording, and the servic
 """
 
 import asyncio
+import json
 import random
 from collections import Counter, deque
 from copy import deepcopy
@@ -19,6 +20,7 @@ from google.api_core.exceptions import InvalidArgument
 from database import conversations as db, listen_continuations
 from routers.listen import conversations as controller_module, transcripts
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
+from utils.observability import recording_stt
 
 PROPERTY_LIMIT = 1_048_487
 DOCUMENT_LIMIT = 1_048_576
@@ -215,6 +217,10 @@ def _session(monkeypatch, store):
 async def test_a_day_of_private_speech_is_stored_word_for_word(monkeypatch):
     store = SizedFirestore()
     host, clock, finalized, load = _session(monkeypatch, store)
+    events = []
+    monkeypatch.setattr(recording_stt.logger, 'info', lambda line: events.append(json.loads(line)))
+    host.request.sample_rate = 16000
+    host.recording_stt = recording_stt.RecordingSTT(host)
     await host.conversations.prepare()
     spoken = list(_day_of_speech(hours=24, words_per_minute=200))
     waiting = deque(spoken)
@@ -248,5 +254,9 @@ async def test_a_day_of_private_speech_is_stored_word_for_word(monkeypatch):
     assert saved == said
     # The day did not fit one private row, so this went through real refusals and more than one successor.
     assert store.refusals and len(owners) >= 3
+    host.recording_stt.finish()
+    assert [row['words'] for row in events] == [
+        sum(len(segment['text'].split()) for segment in load(owner)['transcript_segments']) for owner in owners
+    ]
     assert finalized == owners[:-1]
     assert store.rows[ROOT]['live_continuation']['conversation_id'] == host.state.current_conversation_id == owners[-1]

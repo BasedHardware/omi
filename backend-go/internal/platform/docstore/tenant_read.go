@@ -346,3 +346,16 @@ func (t TenantReadTx) RecentPendingAudio(stage string, since float64, limit int)
 	})
 	return rows, err
 }
+
+// HoldClear reads the legal hold in this same deletion-fenced snapshot.
+func (t TenantReadTx) HoldClear() (bool, error) {
+	ref, err := Doc("legal_holds", t.tx.owner)
+	if err != nil {
+		return false, err
+	}
+	var state DeletionState
+	if _, err = t.tx.Get(ref, &state.Hold); err != nil {
+		return false, err
+	}
+	return state.HoldClear(), nil
+}

@@ -19,6 +19,7 @@ os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
 from database import conversations as conversations_db
+from database.conversation_tombstones import DeleteScope
 from routers import developer as dev_routes
 from routers.developer import UpdateConversationRequest
 
@@ -139,9 +140,13 @@ class TestDevApiDeletedConversationGuard:
 
         result = dev_routes.delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
         assert result == {"success": True}
-        mock_record_deletion.assert_called_once_with('test-uid', 'conv-1', expected_exists=True)
+        mock_record_deletion.assert_called_once_with(
+            'test-uid', 'conv-1', expected_exists=True, owes=DeleteScope.CONVERSATION
+        )
         mock_prompt_cache.assert_called_once_with('test-uid', 'conv-1')
-        mock_audio.assert_called_once_with('test-uid', 'conv-1', source_ids=['donor-1'], keep_shared_originals=True)
+        mock_audio.assert_called_once_with(
+            'test-uid', 'conv-1', source_ids=['donor-1'], owner_delete=True, keep_shared_originals=True
+        )
         mock_frames.assert_called_once_with('test-uid', 'conv-1')
         mock_delete_evidence.assert_called_once_with('test-uid', 'conv-1')
 
@@ -278,7 +283,9 @@ class TestDevApiDeletedConversationGuard:
         assert result == {'success': True}
         assert get_raw.call_count == 1
         assert mock_audio.call_count == 2
-        mock_audio.assert_called_with('test-uid', 'conv-1', source_ids=['donor-1'], keep_shared_originals=True)
+        mock_audio.assert_called_with(
+            'test-uid', 'conv-1', source_ids=['donor-1'], owner_delete=True, keep_shared_originals=True
+        )
 
     def test_delete_conversation_defers_batch_purges_inside_gate(self, monkeypatch):
         """Developer delete enters deferred_batch_purges so record_deletion arms jobs instead of scanning inline."""

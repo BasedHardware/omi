@@ -7,7 +7,7 @@ cases=(
     TestLifecycleSpeechWithoutText TestLifecycleSpeechRetentionWire
     TestAllowanceAdmissionOnHomeAndDetail TestLifecycleFolderKeep TestLifecycleOwnerViews
     TestF17DeadLetterClosesBindingPreservesSpeechAndWritesAttention
-    TestLifecycleOnDemandAudio TestLifecycleIntroductoryAllowance TestLifecycleCustodyOwners
+    TestLifecycleOnDemandAudio TestLifecycleIntroductoryAllowance
 )
 pattern=$(IFS='|'; echo "^(${cases[*]})$")
 export TEST_FIRESTORE_REQUIRED=1

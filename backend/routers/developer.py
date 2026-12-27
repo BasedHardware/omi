@@ -2873,13 +2873,18 @@ def delete_conversation_endpoint(
         destructive_operation_gate,
     )
     from services.conversation_frame_evidence import delete_conversation_and_frame_evidence
-    from utils.conversations.deletion_batch_purge import deferred_batch_purges
+    from utils.conversations.deletion_batch_purge import deferred_batch_purges, settle_interrupted_delete
     from utils.log_sanitizer import sanitize
     from utils.other import object_lake
     from utils.other.account_gate_http import account_gate_busy_http_exception
     from utils.other.storage import delete_owner_prompt_embedding_cache, delete_privacy_conversation_audio
     from utils.screen_frames.store import delete_conversation_screen_frames
 
+    scope = (
+        conversation_tombstones.DeleteScope.WITH_MEMORIES
+        if cascade
+        else conversation_tombstones.DeleteScope.CONVERSATION
+    )
     try:
         with deferred_batch_purges(uid):
             if cascade:
@@ -2896,7 +2901,7 @@ def delete_conversation_endpoint(
                     peer_kinds=frozenset({'audio_conversation_deletion'}),
                 ):
                     cascade_sources = conversation_tombstones.record_deletion(
-                        uid, conversation_id, expected_exists=True
+                        uid, conversation_id, expected_exists=True, owes=scope
                     )
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                     if not retraction_can_be_skipped(
@@ -2919,7 +2924,7 @@ def delete_conversation_endpoint(
                 peer_kinds=frozenset({'explicit_memory_deletion'}),
             ):
                 if not cascade:
-                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True)
+                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True, owes=scope)
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                 source_ids = list(conversation.get('sync_merged_from') or [])
                 if os.getenv('BUCKET_CANONICAL_AUDIO'):
@@ -2937,6 +2942,7 @@ def delete_conversation_endpoint(
                         uid,
                         conversation_id,
                         source_ids=source_ids,
+                        owner_delete=True,
                         keep_shared_originals=released_audio_purge_paused(),
                     )
                 except StoragePrefixPurgeError as error:
@@ -2987,6 +2993,7 @@ def delete_conversation_endpoint(
         raise account_gate_busy_http_exception() from error
     vector_db.delete_vector(uid, conversation_id)
     vector_db.delete_transcript_chunk_vectors(uid, conversation_id)
+    settle_interrupted_delete(uid, conversation_id, scope)
     return {"success": True}
 
 

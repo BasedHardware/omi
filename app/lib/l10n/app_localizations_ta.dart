@@ -18553,4 +18553,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'தேர்வை அனுப்ப முடியவில்லை. மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get updatePaymentMethod => 'பணம் செலுத்தும் முறையைப் புதுப்பிக்க';
 }

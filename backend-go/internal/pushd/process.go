@@ -3,6 +3,7 @@ package pushd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"unicode/utf8"
 )
@@ -34,6 +35,7 @@ type Process struct {
 	RequestID          string
 	Phase              ClosePhase
 	Watermark          int64
+	SourceTailDurable  bool
 }
 
 func parseProcess(body []byte) (Process, error) {
@@ -53,6 +55,17 @@ func parseProcess(body []byte) (Process, error) {
 	}
 	// The sender may hold credentials. Only their presence is relevant to pushd.
 	p.HasBYOK = !falsy(fields["byok_keys"])
+	if p.HasBYOK {
+		keys, err := object(fields["byok_keys"])
+		if err != nil {
+			return Process{}, protocolError("byok_keys must be an object")
+		}
+		for _, value := range keys {
+			if firstByte(value) != '"' {
+				return Process{}, protocolError("byok_keys must be an object")
+			}
+		}
+	}
 	route, _ := optionalString(fields["finalization_route"])
 	p.External = route == "external"
 	if err := parseFinalizationFields(&p, fields); err != nil {
@@ -88,6 +101,9 @@ func parseFinalizationFields(p *Process, fields map[string]json.RawMessage) erro
 	return nil
 }
 
+// ErrUnhashablePhase mirrors the TypeError from testing a Python list or dict for set membership.
+var ErrUnhashablePhase = errors.New("pushd: unhashable close phase")
+
 func parseCloseControl(p Process, fields map[string]json.RawMessage) (Process, error) {
 	p.CloseOnly = true
 	invalid := protocolError("invalid close-v2 control")
@@ -96,6 +112,9 @@ func parseCloseControl(p Process, fields map[string]json.RawMessage) (Process, e
 	}
 	if n := utf8.RuneCountInString(p.RequestID); n == 0 || n > 64 {
 		return Process{}, invalid
+	}
+	if kind := firstByte(fields["phase"]); kind == '[' || kind == '{' {
+		return Process{}, ErrUnhashablePhase
 	}
 	var phase string
 	if firstByte(fields["phase"]) != '"' || json.Unmarshal(fields["phase"], &phase) != nil {
@@ -112,6 +131,7 @@ func parseCloseControl(p Process, fields map[string]json.RawMessage) (Process, e
 		return Process{}, invalid
 	}
 	p.Watermark = watermark
+	p.SourceTailDurable = bytes.Equal(bytes.TrimSpace(fields["source_tail_durable"]), []byte("true"))
 	return p, nil
 }
 

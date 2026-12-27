@@ -208,6 +208,7 @@ from utils.other.storage import (
     get_speech_sample_signed_urls,
     delete_user_person_speech_samples,
     delete_user_person_speech_sample,
+    sweep_originals,
 )
 from utils.people_stats import apply_people_stats, collect_people_stats
 from utils.webhooks import button_event_webhook, webhook_first_time_setup
@@ -460,7 +461,7 @@ async def run_conversation_batch_purge(
         kind = payload.get('kind', 'batch_purge') if isinstance(payload, dict) else None
         if not isinstance(job_id, str) or not job_id or not isinstance(generation, int) or generation < 1:
             raise ValueError('job_id and a positive generation are required')
-        if kind not in {'batch_purge', 'erasure', 'session_audio'}:
+        if kind not in {'batch_purge', 'erasure', 'partial_erasure', 'session_audio'}:
             raise ValueError('unknown obligation kind')
     except Exception as e:
         logger.error(f'conversation_batch_purge handler: invalid payload, dropping task: {sanitize(str(e))}')
@@ -469,12 +470,26 @@ async def run_conversation_batch_purge(
     if kind == 'erasure':
         # An accepted delete's cascade erasure; the eraser is the delete route's own cascade.
         from routers.conversations import erase_accepted_conversation
+        from utils.conversations.merge_conversations import hide_held_voice_samples
 
-        run = functools.partial(conversation_batch_purge_jobs.run_erasure_job, erase=erase_accepted_conversation)
+        run = functools.partial(
+            conversation_batch_purge_jobs.run_erasure_job,
+            erase=erase_accepted_conversation,
+            hide=hide_held_voice_samples,
+        )
+    elif kind == 'partial_erasure':
+        # A delete whose request did not finish and that keeps the tasks.
+        from routers.conversations import erase_interrupted_delete
+
+        run = functools.partial(
+            conversation_batch_purge_jobs.run_erasure_job,
+            erase=erase_interrupted_delete,
+            collection=conversation_batch_purge_jobs.PARTIAL_ERASURE_COLLECTION,
+        )
     elif kind == 'session_audio':
         from utils.batch_pipeline.go_session_audio import erase_saved_audio
 
-        run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio)
+        run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio, sweep_originals=sweep_originals)
     else:
         run = batch_pipeline_conversation_purge_scans.run_job
     try:

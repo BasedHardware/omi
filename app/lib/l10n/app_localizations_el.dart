@@ -18541,4 +18541,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Δεν ήταν δυνατή η αποστολή της δοκιμής. Δοκιμάστε ξανά.';
+
+  @override
+  String get updatePaymentMethod => 'Ενημέρωση μεθόδου πληρωμής';
 }
