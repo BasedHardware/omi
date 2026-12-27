@@ -679,13 +679,14 @@ def reviewed_app_ids_by_uid(uid: str, client: Any) -> List[str]:
 
     Reviews are keyed by reviewer uid (plugins_data/{app_id}/reviews/{uid}). There are far more apps
     than reviews, so this reads the name of every marketplace review instead of one document per app.
-    The bounds sit on either side of plugins_data and leave out Dream's unrelated `reviews`
-    subcollections.
+    The bounds are the collection names just before and just after plugins_data, so every app id is
+    inside them and Dream's unrelated `reviews` subcollections are not.
     """
+    before, after = 'plugins_dat', 'plugins_data~'
     reviews = (
         client.collection_group('reviews')
-        .where(filter=FieldFilter('__name__', '>', client.document(f'{apps_collection[:-1]}/_/reviews/_')))
-        .where(filter=FieldFilter('__name__', '<', client.document(f'{apps_collection}~/_/reviews/_')))
+        .where(filter=FieldFilter('__name__', '>', client.document(f'{before}/_/reviews/_')))
+        .where(filter=FieldFilter('__name__', '<', client.document(f'{after}/_/reviews/_')))
         .select([])
     )
     app_reviews = ((review.reference.parent.parent, review.id) for review in reviews.stream())

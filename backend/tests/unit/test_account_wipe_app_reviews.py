@@ -178,12 +178,12 @@ def test_reviewed_app_ids_read_the_reviews_and_not_the_apps(stores):
     for i in range(50):
         firestore.docs[("plugins_data", f"app-{i}")] = {"uid": "creator"}
     # An app whose own document is gone, and ids at both ends of the key order.
-    for app_id in ("app-gone", "!", "~zz", "\u5e94\u7528"):
+    for app_id in ("app-gone", "!", "01JZX4K7M8N9P0QRSTVWXYZABC", "~zz", "\u5e94\u7528"):
         firestore.docs[("plugins_data", app_id, "reviews", UID)] = {"uid": UID}
 
     found = apps_db.reviewed_app_ids_by_uid(UID, firestore)
 
-    assert sorted(found) == sorted(["app-other", "app-gone", "!", "~zz", "\u5e94\u7528"])
-    # One read per marketplace review: this user's five and the other reviewer's one. No app, no Dream row.
-    assert len(firestore.reads) == 6 and all(path[0] == "plugins_data" for path in firestore.reads)
+    assert sorted(found) == sorted(["app-other", "app-gone", "!", "01JZX4K7M8N9P0QRSTVWXYZABC", "~zz", "\u5e94\u7528"])
+    # One read per marketplace review: this user's six and the other reviewer's one. No app, no Dream row.
+    assert len(firestore.reads) == 7 and all(path[0] == "plugins_data" for path in firestore.reads)
     assert apps_db.reviewed_app_ids_by_uid("uid-nobody", firestore) == []
