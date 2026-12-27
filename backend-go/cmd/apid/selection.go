@@ -59,19 +59,13 @@ type registry []UnitDescriptor
 
 // Cache approvals are scoped to a single unit and exact GET pattern.
 func registeredUnits() registry {
-	return slices.Concat(registeredUnitsAToM(), registeredUnitsNToZ())
-}
-
-func registeredUnitsAToM() registry {
 	catalog := appscatalog.Unit(appscatalog.Ports{})
 	catalog.Name = "appscatalog"
 	return registry{
 		// Sorted by unit name (TestRegistrySorted): a unit added on another branch lands on another line.
 		readUnit(userstail.AccountReadsDeclaration(), (*batch).accountReads),
 		mixed((*batch).actionItems),
-		readUnit(catalog, (*batch).catalog,
-			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
-			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
+		readUnit(catalog, (*batch).catalog, catalogCachePaths()...),
 		full((*batch).sessions),
 		full((*batch).createCandidate),
 		mixed((*batch).chatData, "/v2/messages"),
@@ -103,11 +97,6 @@ func registeredUnitsAToM() registry {
 		full((*batch).memoryList),
 		full((*batch).memorySearch),
 		full((*batch).messagingProofs),
-	}
-}
-
-func registeredUnitsNToZ() registry {
-	return registry{
 		full((*batch).pendingWork),
 		full((*batch).phone),
 		reads((*batch).review),
@@ -133,10 +122,7 @@ func registeredUnitsNToZ() registry {
 		full((*batch).taskProvider),
 		full((*batch).taskSettings),
 		mixed((*batch).telemetry),
-		readUnit(updates.Declaration(), (*batch).updates,
-			"/v2/firmware/latest", "/v2/firmware/stable", "/v2/firmware/version",
-			"/v2/desktop/appcast.xml", "/v2/desktop/download/latest", "/v2/desktop/download/beta",
-			"/v2/desktop/update-feed/windows", "/v2/desktop/download/windows"),
+		readUnit(updates.Declaration(), (*batch).updates, updatesCachePaths()...),
 		readUnit(userstail.UsageQuotaDeclaration(), (*batch).usageQuota),
 		mixed((*batch).content),
 		full((*batch).userMigration),
@@ -149,6 +135,21 @@ func registeredUnitsNToZ() registry {
 		full((*batch).workstreamDetail),
 		full((*batch).workstreams),
 		full((*batch).xAccount),
+	}
+}
+
+func catalogCachePaths() []string {
+	return []string{
+		"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
+		"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}",
+	}
+}
+
+func updatesCachePaths() []string {
+	return []string{
+		"/v2/firmware/latest", "/v2/firmware/stable", "/v2/firmware/version",
+		"/v2/desktop/appcast.xml", "/v2/desktop/download/latest", "/v2/desktop/download/beta",
+		"/v2/desktop/update-feed/windows", "/v2/desktop/download/windows",
 	}
 }
 
