@@ -16149,6 +16149,23 @@ class AppLocalizationsVi extends AppLocalizations {
   String get activityOnThisPhone => 'Trên điện thoại này';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Không xác định được tài khoản đã tạo $count bản ghi âm trên điện thoại này. Các bản ghi âm vẫn còn trên điện thoại.',
+      many:
+          'Không xác định được tài khoản đã tạo $count bản ghi âm trên điện thoại này. Các bản ghi âm vẫn còn trên điện thoại.',
+      few:
+          'Không xác định được tài khoản đã tạo $count bản ghi âm trên điện thoại này. Các bản ghi âm vẫn còn trên điện thoại.',
+      one:
+          'Không xác định được tài khoản đã tạo $count bản ghi âm trên điện thoại này. Bản ghi âm vẫn còn trên điện thoại.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

@@ -4791,6 +4791,7 @@
     "homeTakingLonger": "Está tardando más de lo habitual",
     "homeFinishingOpensWhenReady": "Se abre en cuanto esté lista",
     "activityOnThisPhone": "En este teléfono",
+    "activityUnlinkedRecordings": "{count, plural, one{No pudimos determinar con qué cuenta se hizo {count} grabación en este teléfono. Se queda en el teléfono.} few{No pudimos determinar con qué cuenta se hicieron {count} grabaciones en este teléfono. Se quedan en el teléfono.} many{No pudimos determinar con qué cuenta se hicieron {count} grabaciones en este teléfono. Se quedan en el teléfono.} other{No pudimos determinar con qué cuenta se hicieron {count} grabaciones en este teléfono. Se quedan en el teléfono.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 grabación, conservada solo en este teléfono} other{{count} grabaciones, conservadas solo en este teléfono}}",
     "activityTranscribeAll": "Transcribir todo",
     "homeRowCouldNotFinish": "No se pudo completar “{title}”",

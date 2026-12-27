@@ -15897,6 +15897,19 @@ class AppLocalizationsJa extends AppLocalizations {
   String get activityOnThisPhone => 'この端末のみ';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'このスマートフォンの録音$count件について、録音したアカウントを特定できませんでした。録音はこのスマートフォンに残ります。',
+      many: 'このスマートフォンの録音$count件について、録音したアカウントを特定できませんでした。録音はこのスマートフォンに残ります。',
+      few: 'このスマートフォンの録音$count件について、録音したアカウントを特定できませんでした。録音はこのスマートフォンに残ります。',
+      one: 'このスマートフォンの録音$count件について、録音したアカウントを特定できませんでした。録音はこのスマートフォンに残ります。',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

@@ -4791,6 +4791,7 @@
     "homeTakingLonger": "Trunka ilgiau nei įprasta",
     "homeFinishingOpensWhenReady": "Atsidarys, kai tik bus paruošta",
     "activityOnThisPhone": "Šiame telefone",
+    "activityUnlinkedRecordings": "{count, plural, one{Nepavyko nustatyti, su kuria paskyra šiame telefone padarytas {count} įrašas. Jis lieka telefone.} few{Nepavyko nustatyti, su kuria paskyra šiame telefone padaryti {count} įrašai. Jie lieka telefone.} many{Nepavyko nustatyti, su kuria paskyra šiame telefone padaryta {count} įrašų. Jie lieka telefone.} other{Nepavyko nustatyti, su kuria paskyra šiame telefone padaryta {count} įrašų. Jie lieka telefone.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 įrašas, saugomas tik šiame telefone} other{{count} įrašų, saugomų tik šiame telefone}}",
     "activityTranscribeAll": "Transkribuoti visus",
     "homeRowCouldNotFinish": "Nepavyko užbaigti „{title}“",

@@ -4791,6 +4791,7 @@
     "homeTakingLonger": "يستغرق وقتًا أطول من المعتاد",
     "homeFinishingOpensWhenReady": "ستُفتح بمجرد أن تجهز",
     "activityOnThisPhone": "على هذا الهاتف",
+    "activityUnlinkedRecordings": "{count, plural, one{تعذّر تحديد الحساب الذي أنشأ هذا التسجيل على الهاتف ({count}). سيبقى على هذا الهاتف.} few{تعذّر تحديد الحساب الذي أنشأ هذه التسجيلات على الهاتف وعددها {count}. ستبقى على هذا الهاتف.} many{تعذّر تحديد الحساب الذي أنشأ هذه التسجيلات على الهاتف وعددها {count}. ستبقى على هذا الهاتف.} other{تعذّر تحديد الحساب الذي أنشأ هذه التسجيلات على الهاتف وعددها {count}. ستبقى على هذا الهاتف.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 تسجيل، محفوظ على هذا الهاتف فقط} other{{count} تسجيلات، محفوظة على هذا الهاتف فقط}}",
     "activityTranscribeAll": "تحويل الكل إلى نص",
     "homeRowCouldNotFinish": "تعذّر إكمال «{title}»",

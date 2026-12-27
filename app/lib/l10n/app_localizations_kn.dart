@@ -16201,6 +16201,22 @@ class AppLocalizationsKn extends AppLocalizations {
   String get activityOnThisPhone => 'ಈ ಫೋನ್‌ನಲ್ಲಿ';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'ಈ ಫೋನ್‌ನಲ್ಲಿರುವ $count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಯಾವ ಖಾತೆಯಿಂದ ಮಾಡಲಾಗಿದೆ ಎಂದು ತಿಳಿಯಲಿಲ್ಲ. ಅವು ಈ ಫೋನ್‌ನಲ್ಲೇ ಉಳಿಯುತ್ತವೆ.',
+      many:
+          'ಈ ಫೋನ್‌ನಲ್ಲಿರುವ $count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಯಾವ ಖಾತೆಯಿಂದ ಮಾಡಲಾಗಿದೆ ಎಂದು ತಿಳಿಯಲಿಲ್ಲ. ಅವು ಈ ಫೋನ್‌ನಲ್ಲೇ ಉಳಿಯುತ್ತವೆ.',
+      few:
+          'ಈ ಫೋನ್‌ನಲ್ಲಿರುವ $count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಯಾವ ಖಾತೆಯಿಂದ ಮಾಡಲಾಗಿದೆ ಎಂದು ತಿಳಿಯಲಿಲ್ಲ. ಅವು ಈ ಫೋನ್‌ನಲ್ಲೇ ಉಳಿಯುತ್ತವೆ.',
+      one: 'ಈ ಫೋನ್‌ನಲ್ಲಿರುವ $count ರೆಕಾರ್ಡಿಂಗ್ ಯಾವ ಖಾತೆಯಿಂದ ಮಾಡಲಾಗಿದೆ ಎಂದು ತಿಳಿಯಲಿಲ್ಲ. ಅದು ಈ ಫೋನ್‌ನಲ್ಲೇ ಉಳಿಯುತ್ತದೆ.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

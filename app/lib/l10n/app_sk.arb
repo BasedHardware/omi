@@ -4791,6 +4791,7 @@
     "homeTakingLonger": "Trvá to dlhšie ako zvyčajne",
     "homeFinishingOpensWhenReady": "Otvorí sa hneď, ako bude hotová",
     "activityOnThisPhone": "V tomto telefóne",
+    "activityUnlinkedRecordings": "{count, plural, one{Nepodarilo sa zistiť, z ktorého účtu vznikla {count} nahrávka v tomto telefóne. Zostáva v telefóne.} few{Nepodarilo sa zistiť, z ktorého účtu vznikli {count} nahrávky v tomto telefóne. Zostávajú v telefóne.} many{Nepodarilo sa zistiť, z ktorého účtu vzniklo {count} nahrávok v tomto telefóne. Zostávajú v telefóne.} other{Nepodarilo sa zistiť, z ktorého účtu vzniklo {count} nahrávok v tomto telefóne. Zostávajú v telefóne.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 nahrávka, uložená len v tomto telefóne} other{{count} nahrávok, uložených len v tomto telefóne}}",
     "activityTranscribeAll": "Transkribovať všetko",
     "homeRowCouldNotFinish": "Nepodarilo sa dokončiť „{title}“",

@@ -4791,6 +4791,7 @@
     "homeTakingLonger": "सामान्य से ज़्यादा समय लग रहा है",
     "homeFinishingOpensWhenReady": "तैयार होते ही खुल जाएगी",
     "activityOnThisPhone": "इस फ़ोन पर",
+    "activityUnlinkedRecordings": "{count, plural, one{इस फ़ोन पर {count} रिकॉर्डिंग किस खाते से की गई, इसका पता नहीं चला। यह इसी फ़ोन पर रहेगी।} few{इस फ़ोन पर {count} रिकॉर्डिंग किस खाते से की गईं, इसका पता नहीं चला। ये इसी फ़ोन पर रहेंगी।} many{इस फ़ोन पर {count} रिकॉर्डिंग किस खाते से की गईं, इसका पता नहीं चला। ये इसी फ़ोन पर रहेंगी।} other{इस फ़ोन पर {count} रिकॉर्डिंग किस खाते से की गईं, इसका पता नहीं चला। ये इसी फ़ोन पर रहेंगी।}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 रिकॉर्डिंग, केवल इस फ़ोन पर सहेजी गई} other{{count} रिकॉर्डिंग, केवल इस फ़ोन पर सहेजी गईं}}",
     "activityTranscribeAll": "सभी ट्रांसक्राइब करें",
     "homeRowCouldNotFinish": "“{title}” पूरा नहीं हो सका",

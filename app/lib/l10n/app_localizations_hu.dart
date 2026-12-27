@@ -16208,6 +16208,23 @@ class AppLocalizationsHu extends AppLocalizations {
   String get activityOnThisPhone => 'Ezen a telefonon';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Nem tudtuk megállapítani, hogy melyik fiókkal készült $count felvétel ezen a telefonon. A felvételek a telefonon maradnak.',
+      many:
+          'Nem tudtuk megállapítani, hogy melyik fiókkal készült $count felvétel ezen a telefonon. A felvételek a telefonon maradnak.',
+      few:
+          'Nem tudtuk megállapítani, hogy melyik fiókkal készült $count felvétel ezen a telefonon. A felvételek a telefonon maradnak.',
+      one:
+          'Nem tudtuk megállapítani, hogy melyik fiókkal készült $count felvétel ezen a telefonon. A felvétel a telefonon marad.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

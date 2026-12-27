@@ -25,6 +25,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 // ignore: unnecessary_import
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/wals/native_recording_directory.dart' show purgeNativeRecordings;
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/storage_clear.dart' show StorageClearScope, walSafeForFreeUpSpace;
 import 'package:omi/services/wals/watch_live_coverage.dart';
@@ -2904,6 +2905,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       if (wal.fileBasename.contains('omibatch')) {
         final sidecar = File(nativeBatchGeolocationSidecarPath(fullPath));
         try {
+          final owner = File('$fullPath.owner.json');
+          if (await owner.exists()) await owner.delete();
           if (await sidecar.exists()) await sidecar.delete();
         } catch (_) {}
       }
@@ -3439,6 +3442,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           } else if (stamp?.type != FileSystemEntityType.notFound) {
             await file.delete();
             if (wal.liveFileWriteId != null) await LiveWalReceipt.retireAfterFileDeletion(file, wal);
+            if (wal.fileBasename.startsWith('audio_omibatch')) {
+              final owner = File('$fullPath.owner.json');
+              if (await owner.exists()) await owner.delete();
+            }
             final sidecar = File(nativeBatchGeolocationSidecarPath(fullPath));
             if (await sidecar.exists()) await sidecar.delete();
             if (!_isCurrent(generation)) return false;

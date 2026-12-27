@@ -16202,6 +16202,20 @@ class AppLocalizationsBg extends AppLocalizations {
   String get activityOnThisPhone => 'На този телефон';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Не успяхме да определим от кой профил са направени $count записа на този телефон. Те остават на телефона.',
+      many: 'Не успяхме да определим от кой профил са направени $count записа на този телефон. Те остават на телефона.',
+      few: 'Не успяхме да определим от кой профил са направени $count записа на този телефон. Те остават на телефона.',
+      one: 'Не успяхме да определим от кой профил е направен $count запис на този телефон. Той остава на телефона.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

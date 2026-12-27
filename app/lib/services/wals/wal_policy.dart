@@ -667,6 +667,9 @@ extension UnacknowledgedDiskWals on LocalWalSyncImpl {
 }
 
 extension NativeCustodyInventory on LocalWalSyncImpl {
+  bool recordingQueueMatches(String uid) =>
+      [_wals, _foreignWals, _retiredWals].every((rows) => rows.every((row) => row.ownerUid == uid));
+
   /// The first row whose file path, or its basename (a row may keep an old container's absolute
   /// path), is [name], looking at active, then foreign, then retired rows. Native
   /// intake asks once per audio file on disk, so the rows are indexed by path once and the index is reused

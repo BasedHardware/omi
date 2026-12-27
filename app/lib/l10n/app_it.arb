@@ -4791,6 +4791,7 @@
     "homeTakingLonger": "Richiede più tempo del solito",
     "homeFinishingOpensWhenReady": "Si aprirà appena sarà pronta",
     "activityOnThisPhone": "Su questo telefono",
+    "activityUnlinkedRecordings": "{count, plural, one{Non siamo riusciti a stabilire con quale account è stata fatta {count} registrazione su questo telefono. Rimane sul telefono.} few{Non siamo riusciti a stabilire con quale account sono state fatte {count} registrazioni su questo telefono. Rimangono sul telefono.} many{Non siamo riusciti a stabilire con quale account sono state fatte {count} registrazioni su questo telefono. Rimangono sul telefono.} other{Non siamo riusciti a stabilire con quale account sono state fatte {count} registrazioni su questo telefono. Rimangono sul telefono.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 registrazione, conservata solo su questo telefono} other{{count} registrazioni, conservate solo su questo telefono}}",
     "activityTranscribeAll": "Trascrivi tutto",
     "homeRowCouldNotFinish": "Impossibile completare «{title}»",

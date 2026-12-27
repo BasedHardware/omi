@@ -117,6 +117,7 @@ import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
+import 'package:omi/services/wals/native_recording_directory.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_words_coordinator.dart';
 import 'package:omi/services/live_preview/local_preview_admission.dart';
@@ -1859,10 +1860,11 @@ class CaptureController extends ChangeNotifier
       return false;
     }
     _lockedPark.unpark('batch_mode_changed');
+    final session = _preferences.accountSession;
+    await configureNativeRecordingDirectory();
+    if (session != _preferences.accountSession) return false;
     _preferences.batchModeEnabled = enabled;
     PlatformManager.instance.analytics.transcribeLaterToggled(enabled: enabled);
-    final docs = await getApplicationDocumentsDirectory();
-    await _preferences.saveString('batchAudioDir', docs.path);
     // Only re-enable native streaming when turning batch OFF, a device with a
     // native BLE route is connected, and background mode is opted in.
     final enableNativeStreaming = _shouldEnableNativeBackgroundStreaming;
@@ -3192,6 +3194,9 @@ class CaptureController extends ChangeNotifier
       return;
     }
 
+    final session = _preferences.accountSession;
+    await configureNativeRecordingDirectory();
+    if (session != _preferences.accountSession) return;
     await _preferences.saveString(
       'nativeBleStreamConfig',
       jsonEncode(
@@ -3209,17 +3214,13 @@ class CaptureController extends ChangeNotifier
         ),
       ),
     );
-    // Batch (offline) capture: tell the native writer where to store .bin files
-    // and ensure the native realtime socket is disabled while batch mode is on
-    // (batch mode takes precedence over background streaming).
+    if (session != _preferences.accountSession) return;
     final batchMode = _preferences.batchModeEnabled;
-    final docsDir = await getApplicationDocumentsDirectory();
-    await _preferences.saveString('batchAudioDir', docsDir.path);
 
     await _preferences.saveBool('nativeBleForegroundReady', false);
     await _preferences.saveBool('nativeBleStreamingEnabled', _shouldEnableNativeBackgroundStreaming);
     Logger.debug(
-      '[batch] config saved: batchMode=$batchMode dir=${docsDir.path} '
+      '[batch] config saved: batchMode=$batchMode '
       'deviceId=${device.id} svc=${audioTarget.key} char=${audioTarget.value} type=${device.type.name}',
     );
   }

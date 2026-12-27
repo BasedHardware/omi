@@ -713,6 +713,18 @@ class WalFileManager {
     return stamp;
   }
 
+  /// Inspect the authoritative index, including cold rows. Never fall back to
+  /// a backup or silently repair a damaged snapshot for an ownership decision.
+  static Future<bool> hasOnlyRecordingOwner(String uid) => _withIndex(() async {
+        if (_ownerStampFailed || uid.isEmpty || uid == 'legacy') return false;
+        final sqlite = _sqlitePath;
+        if (sqlite != null) return _sqliteIsolate<bool>(WalSqliteOp.singleOwner, sqlite, [uid]);
+        final result = await _readIndexFile(
+            _walFile!.path, (rows) => rows.isNotEmpty && rows.every((row) => row.ownerUid == uid),
+            includeBindings: false, strict: true);
+        return result.repair == null && result.value;
+      });
+
   /// Whether a stored row of any owner, cold history included, names [fileName].
   static Future<bool> fileIndexed(String fileName) {
     final sqlite = _sqlitePath;
@@ -978,11 +990,12 @@ class WalFileManager {
   // Capture only sendable inputs in the isolate closure.
   static Future<({T value, List<Wal>? repair, RetirementBindings? bindings, String stamp})> _readIndexFile<T>(
       String path, T Function(List<Wal>) project,
-      {required bool includeBindings}) {
+      {required bool includeBindings, bool strict = false}) {
     indexReadsForTesting++;
     return offUiIsolate(() {
       // Journal first, snapshot second: see readWalJournalSync.
       final journal = readWalJournalSync(walIndexJournalPath(path));
+      if (strict && journal?.torn == true) throw const FormatException('Incomplete recording index');
       // The raw bytes are dropped before the text is decoded: the length and fingerprint bind the journal to the same bytes.
       final (text, byteLength, fingerprint) = (() {
         // omi-perf-allow: sync-file-io -- runs inside wal_index_decode with a zero threshold.

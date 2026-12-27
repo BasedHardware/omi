@@ -16276,6 +16276,19 @@ class AppLocalizationsDe extends AppLocalizations {
   String get activityOnThisPhone => 'Auf diesem Telefon';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Wir konnten $count Aufnahmen auf diesem Telefon keinem Konto zuordnen. Sie bleiben auf dem Telefon.',
+      many: 'Wir konnten $count Aufnahmen auf diesem Telefon keinem Konto zuordnen. Sie bleiben auf dem Telefon.',
+      few: 'Wir konnten $count Aufnahmen auf diesem Telefon keinem Konto zuordnen. Sie bleiben auf dem Telefon.',
+      one: 'Wir konnten $count Aufnahme auf diesem Telefon keinem Konto zuordnen. Sie bleibt auf dem Telefon.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

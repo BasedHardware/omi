@@ -134,6 +134,11 @@ bool reclaimConfirmedCopy(String fullPath, String? writeId, FileStat stamp) {
     }
     // omi-perf-allow: sync-file-io -- Worker or rollback's original bounded export and playback fence.
     file.deleteSync();
+    if (name.startsWith('audio_omibatch') &&
+        FileSystemEntity.typeSync('$fullPath.owner.json', followLinks: false) == FileSystemEntityType.file) {
+      // omi-perf-allow: sync-file-io -- same bounded worker pass as the audio and location.
+      File('$fullPath.owner.json').deleteSync();
+    }
     return true;
   } on FileSystemException {
     return false;

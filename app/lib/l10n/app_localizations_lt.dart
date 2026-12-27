@@ -16174,6 +16174,19 @@ class AppLocalizationsLt extends AppLocalizations {
   String get activityOnThisPhone => 'Šiame telefone';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nepavyko nustatyti, su kuria paskyra šiame telefone padaryta $count įrašų. Jie lieka telefone.',
+      many: 'Nepavyko nustatyti, su kuria paskyra šiame telefone padaryta $count įrašų. Jie lieka telefone.',
+      few: 'Nepavyko nustatyti, su kuria paskyra šiame telefone padaryti $count įrašai. Jie lieka telefone.',
+      one: 'Nepavyko nustatyti, su kuria paskyra šiame telefone padarytas $count įrašas. Jis lieka telefone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

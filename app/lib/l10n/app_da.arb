@@ -4833,6 +4833,7 @@
     "homeTakingLonger": "Tager længere tid end sædvanligt",
     "homeFinishingOpensWhenReady": "Åbner, så snart den er klar",
     "activityOnThisPhone": "På denne telefon",
+    "activityUnlinkedRecordings": "{count, plural, one{Vi kunne ikke afgøre, hvilken konto der lavede {count} optagelse på denne telefon. Den bliver på telefonen.} few{Vi kunne ikke afgøre, hvilken konto der lavede {count} optagelser på denne telefon. De bliver på telefonen.} many{Vi kunne ikke afgøre, hvilken konto der lavede {count} optagelser på denne telefon. De bliver på telefonen.} other{Vi kunne ikke afgøre, hvilken konto der lavede {count} optagelser på denne telefon. De bliver på telefonen.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 optagelse, som kun er gemt på denne telefon} other{{count} optagelser, som kun er gemt på denne telefon}}",
     "activityTranscribeAll": "Transskriber alle",
     "homeRowCouldNotFinish": "Kunne ikke fuldføre ”{title}”",
