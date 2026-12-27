@@ -188,10 +188,15 @@ async def test_gemini_retries_only_a_temporary_refusal(listing, stream, availabl
     assert _unread() == before + (not available)
 
 
-async def test_gemini_text_and_pictures_skip_db_workers_during_an_outage(unread, monkeypatch):
-    monkeypatch.setattr(desktop_proxy, '_path_parts', Mock(side_effect=HTTPException(418)))
+@pytest.fixture
+def db_submissions(monkeypatch):
     submitted = Mock(wraps=executors.db_executor.submit)
     monkeypatch.setattr(executors.db_executor, 'submit', submitted)
+    return submitted
+
+
+async def test_gemini_text_and_pictures_skip_db_workers_during_an_outage(unread, monkeypatch, db_submissions):
+    monkeypatch.setattr(desktop_proxy, '_path_parts', Mock(side_effect=HTTPException(418)))
     before = _unread()
 
     async def ask(route, body):
@@ -207,15 +212,13 @@ async def test_gemini_text_and_pictures_skip_db_workers_during_an_outage(unread,
             for kind in ('text', 'picture')
         )
     )
-    submitted.assert_not_called()
+    db_submissions.assert_not_called()
     assert _unread() == before
 
 
-async def test_gemini_uses_a_loaded_list_and_refreshes_it_without_a_db_worker(listing, monkeypatch):
+async def test_gemini_uses_a_loaded_list_and_refreshes_it_without_a_db_worker(listing, db_submissions):
     bound = listing(reader=Reader([], [LISTED], OUTAGE))
     assert bound.owners.current() == frozenset()
-    submitted = Mock(wraps=executors.db_executor.submit)
-    monkeypatch.setattr(executors.db_executor, 'submit', submitted)
     check = desktop_proxy.server_text_send.request_with_sound_refusal
     assert await check(LISTED, SOUND['sound']) is None
     for _ in range(2):
@@ -224,7 +227,7 @@ async def test_gemini_uses_a_loaded_list_and_refreshes_it_without_a_db_worker(li
         assert await check(LISTED, SILENT['picture']) is None
         assert await check(OTHER, SOUND['sound']) is None
     assert bound.reader.calls == 3
-    submitted.assert_not_called()
+    db_submissions.assert_not_called()
 
 
 # --- a video in a chat ---
