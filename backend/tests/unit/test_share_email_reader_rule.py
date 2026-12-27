@@ -29,7 +29,6 @@ def cards(store, monkeypatch):
     def rows(*ids):
         return [conversations_db.prepare_conversation_for_read(dict(store._rows[cid]), UID) for cid in ids]
 
-    monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid, **_: rows(cid)[0])
     monkeypatch.setattr(conversations_db, 'get_conversations_by_id', lambda uid, ids, **_: rows(*ids))
     monkeypatch.setattr(conversations_db, 'get_conversations', lambda *_, **__: rows('card', 'whole', 'gone'))
     return rows

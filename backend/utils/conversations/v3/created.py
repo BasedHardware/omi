@@ -7,14 +7,16 @@ through the existing `trigger_external_integrations`, with a stable idempotency 
 a lost acknowledgement deduplicates at the receiver, as the legacy durable finalizer does.
 """
 
+import functools
 import logging
 from datetime import datetime, timedelta, timezone
 
-from database import conversations as conversations_db, conversations_v3_processing as writers
+from database import conversations_v3_processing as writers
 from models.finalization_owner import python_owns_finalization
 from utils.app_integrations import ExternalIntegrationFanoutError, trigger_external_integrations
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.media_disclosure import visible_cards
+from utils.conversations.outgoing import read_budget, stored_row
 from utils.conversations.v3 import metrics, pass_budget, policy
 from utils.conversations.v3.triggers import enqueue
 from utils.executors import db_executor, run_blocking
@@ -39,7 +41,7 @@ async def deliver(uid):
         if not attempt:
             continue
         try:
-            data = await run_blocking(db_executor, conversations_db.get_conversation, uid, cid)
+            data = await run_blocking(db_executor, stored_row, uid, cid)
             if data is None:
                 # The claim saw the row, so an empty read is a failed decode, not an absence: retry it
                 # (the attempt cap bounds a row that never reads back).
@@ -49,7 +51,8 @@ async def deliver(uid):
             if not python_owns_finalization(data):
                 continue
             # An app is sent what it can read with its key. A failed check is retried like a failed send.
-            cards = await run_blocking(db_executor, visible_cards, uid, [data]) if policy.created_eligible(data) else []
+            check = functools.partial(visible_cards, uid, [data], budget=read_budget())
+            cards = await run_blocking(db_executor, check) if policy.created_eligible(data) else []
             if not cards:
                 # Re-checked on the payload actually sent: a row that turned private, hidden, locked or
                 # deleted after the claim must never reach an external integration.

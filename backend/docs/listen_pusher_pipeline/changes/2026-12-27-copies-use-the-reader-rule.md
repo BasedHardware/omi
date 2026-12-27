@@ -8,8 +8,8 @@ What is made from a conversation asks the same rule as the page of that conversa
 - A conversation that is sent to an app or to the developer webhook is read again right before each send, each
   retry and before it is put in the queue of failed sends (`utils/conversations/outgoing.py`). It carries what an
   app can read with its key at that moment. One that no app can read is not sent, nor one that was discarded, hidden,
-  made private or put under repair while the send waited. A read that fails is tried again like a send that failed.
-  After the last try the queue keeps the id of the conversation.
+  made private or put under repair while the send waited. A read that fails, or a stored field that cannot be decoded,
+  is tried again like a send that failed. After the last try the queue keeps the id of the conversation.
 - A persona is built from what an app could read, in the daily refresh too. The refresh reads the conversations once
   for all personas of an account and before it generates anything. One that could not read them does not count as
   today's.
@@ -18,8 +18,6 @@ What is made from a conversation asks the same rule as the page of that conversa
   It lists the tasks of conversations that are shown whole.
 - The shared page, and all that shows a stranger one conversation, asks about the conversations that were merged
   into it as the lists for apps do. It follows 16 merges in a row and asks about 500 conversations at most.
-  A card that knows which words came with which conversation still shows a stranger the words of the others, without
-  title and summary.
 
 A check that cannot be read stops each of these, and a request answers 503. It costs the reads of the page: about two
 small documents for each recording, and the conversation itself before each send.

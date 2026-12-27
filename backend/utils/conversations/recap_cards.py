@@ -13,6 +13,9 @@ from utils.conversations.outgoing import ask_again_if_unread, read_budget
 from utils.conversations.user_authority import protected_from_stored_media
 from utils.other.list_budget import ListReadBudget
 
+# A recap asks about its conversations, then about those its tasks are from.
+QUESTIONS = 2
+
 
 def app_cards(uid: str, rows: List[Dict[str, Any]], budget: Optional[ListReadBudget] = None) -> List[Dict[str, Any]]:
     """The rows as an app could read them now. A row that does not hold its own id is left out.
@@ -21,7 +24,7 @@ def app_cards(uid: str, rows: List[Dict[str, Any]], budget: Optional[ListReadBud
     """
     rows = [row for row in rows if row.get('id')]
     with ask_again_if_unread():
-        cards = {card['id']: card for card in visible_cards(uid, rows, budget=budget or read_budget())}
+        cards = {card['id']: card for card in visible_cards(uid, rows, budget=budget or read_budget(QUESTIONS))}
 
     def usable(row: Dict[str, Any]) -> bool:
         card = cards.get(row['id'])
@@ -48,7 +51,7 @@ def whole_ids(uid: str, ids: List[str], may_read: Callable[[Dict[str, Any]], boo
     """
     if not ids:
         return set()
-    budget = read_budget()
+    budget = read_budget(QUESTIONS)
     with ask_again_if_unread():
         rows = conversations_db.get_conversations_by_id_without_photos(
             uid, ids, include_discarded=True, read_budget=budget

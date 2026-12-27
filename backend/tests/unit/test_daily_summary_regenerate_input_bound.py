@@ -207,7 +207,7 @@ def test_regenerate_can_be_retried_at_once_after_an_empty_day():
     ), patch.object(
         users_router, 'set_generic_cache', side_effect=lambda key, data, ttl: cache.update({key: data})
     ), patch.object(
-        users_router, 'delete_generic_cache', side_effect=cache.pop, create=True
+        users_router, 'release_generic_cache', side_effect=lambda key, data: cache.pop(key)
     ):
         summaries_db.get_daily_summary.return_value = {'id': 's1', 'date': '2026-09-01'}
         notif_db.get_user_time_zone.return_value = 'UTC'

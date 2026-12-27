@@ -185,6 +185,12 @@ def delete_generic_cache(path: str) -> None:
     r.delete(_generic_cache_key(path))
 
 
+@try_catch_decorator
+def release_generic_cache(path: str, data: object) -> None:
+    """Delete the entry only while it still holds what the caller wrote."""
+    release_token_lock(_generic_cache_key(path), json.dumps(data, default=str))
+
+
 _PUBLISH_BETA_POINTER_CACHE = r.register_script("""
 local generation, pending = tonumber(ARGV[1]), cjson.decode(ARGV[2]).pending
 local newer = nil

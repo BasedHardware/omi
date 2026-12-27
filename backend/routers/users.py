@@ -65,8 +65,8 @@ from database.redis_db import (
     set_user_preferred_app,
     clear_user_preferred_app,
     set_user_data_protection_level,
-    delete_generic_cache,
     get_generic_cache,
+    release_generic_cache,
     set_generic_cache,
     get_daily_summary_uid,
     store_daily_summary_to_uid,
@@ -2445,7 +2445,8 @@ def regenerate_daily_summary(
     # window was wide enough that two concurrent requests could both pass
     # the guard and double-bill the LLM. This isn't atomic SETNX, but the
     # eager set closes the practical race for accidental double-taps.
-    set_generic_cache(cooldown_key, {'at': datetime.utcnow().isoformat()}, ttl=_REGENERATE_COOLDOWN_SECONDS)
+    attempt = {'at': datetime.utcnow().isoformat(), 'attempt': uuid.uuid4().hex}
+    set_generic_cache(cooldown_key, attempt, ttl=_REGENERATE_COOLDOWN_SECONDS)
 
     # Resolve the user's local day boundaries the same way the scheduled job
     # does, so the regenerated payload uses the identical conversation set.
@@ -2483,12 +2484,12 @@ def regenerate_daily_summary(
             else:
                 start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
     except ConversationMarkersUnavailable:
-        delete_generic_cache(cooldown_key)  # nothing was generated, so a retry need not wait
+        release_generic_cache(cooldown_key, attempt)  # nothing was generated, so a retry need not wait
         raise
     if conversations_data:
         conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
     if not conversations_data:
-        delete_generic_cache(cooldown_key)  # nothing was generated, so a retry need not wait
+        release_generic_cache(cooldown_key, attempt)  # nothing was generated, so a retry need not wait
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
     conversations = deserialize_conversations(conversations_data)
@@ -2504,7 +2505,7 @@ def regenerate_daily_summary(
             memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
         )
     except ConversationMarkersUnavailable:
-        delete_generic_cache(cooldown_key)  # its tasks could not be read, and nothing was generated yet
+        release_generic_cache(cooldown_key, attempt)  # its tasks could not be read, and nothing was generated yet
         raise
     # Preserve fields readers care about that the generator silently resets:
     # - visibility: sharing state shouldn't toggle off on regenerate
