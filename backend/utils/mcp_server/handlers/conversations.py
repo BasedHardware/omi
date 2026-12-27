@@ -28,7 +28,7 @@ from utils.conversations.search import keyword_search_conversation_ids, conversa
 from utils.observability import transcript_omissions
 from utils.observability.fallback import record_fallback
 from utils.conversations.render import redact_conversation_for_list
-from utils.conversations.list_rows import decoded_transcript, readable_list_transcript
+from utils.conversations.list_rows import has_transcript_list, readable_list_transcript
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.external_read_contract import utc_window
 from utils.memory.product_authorization import ProductAuthorizationContext
@@ -449,7 +449,7 @@ def require_available_transcript(conversation: Dict[str, Any]) -> None:
     if (
         conversation.get('_mcp_transcript_unavailable')
         or (deadline is not None and deadline.expired())
-        or not decoded_transcript(conversation)
+        or not has_transcript_list(conversation)
     ):
         raise ToolExecutionError('Transcript revision is temporarily unavailable.', code=-32603, http_status=503)
 
@@ -1157,7 +1157,7 @@ def get_conversations_by_ids(
                     'message': 'A paid plan is required to access this conversation.',
                 },
             }
-        if not decoded_transcript(conversation):
+        if not has_transcript_list(conversation):
             return {'id': cid, 'error': {'code': 'transcript_unavailable', 'message': 'Transcript unavailable.'}}
         item: Dict[str, Any] = {
             'id': cid,
