@@ -205,7 +205,6 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 		blobAbsent = l.blobAbsent
 	}
 	cards := disclosure.New(tx, owner)
-	cards.Hidden = l.metrics.hiddenParts
 	stored, err := detailread.Resolve(sub, owner, q, now, blobAbsent, cards.Allowed)
 	if err != nil {
 		return nil, sub.lockAnswer(err)
