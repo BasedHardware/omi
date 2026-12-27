@@ -134,27 +134,33 @@ def lines(place):
     return deleted_time.LEFT_OUT_LINES.labels(place)._value.get()
 
 
-async def settled(real, passes=3):
-    await real.run(passes)
-    assert real.refusals == [] and owed(real.rows) == set()
+async def checked(real, *waiting):
+    assert await real.run(3) == ['committed'] * 3
+    assert real.refusals == [] and owed(real.rows) == set(waiting)
+    for rid in waiting:
+        row = real.rows[C + rid]
+        assert row[deleted_time.WAIT_UNTIL] == row['v3_pending_since'] > datetime.now(timezone.utc)
+        assert not row.get('v3_audio_purge_pending')
+        assert not TRANSIENT & row.keys()
+    assert not service.has_pending('u')
 
 
-async def test_the_words_of_a_copy_that_comes_after_the_deletion_are_not_shown_and_nothing_waits(real):
-    dead, before = deleted(real.rows), (lines('inside'), lines('beside'))
+async def test_a_possible_copy_keeps_its_audio_and_words_and_enters_wait_once(real):
+    dead, before = deleted(real.rows), (lines('inside'), lines('beside'), lines('waiting'))
     said = [(0, DELETED), (30, DELETED)]
     recording(real.rows, 'a', 5, said)
     stored = deepcopy(real.rows[C + 'a'])
-    await settled(real)
+    await checked(real, 'a')
     assert list(cards(real.rows)) == [('c',)] and C + dead not in real.rows and not shown(real.rows, DELETED)
-    # Its own row keeps its words, its sound and no mark, and it has left the queue once.
+    # Waiting does not create a cut on the source.
     kept = real.rows[C + 'a']
     assert kept['transcript_segments'] == stored['transcript_segments'] and not kept.get('claims')
     assert not any(kept.get(mark) for mark in ('deleted', 'deleted_spans', 'v3_audio_purge_pending'))
     assert not TRANSIENT & kept.keys()
-    assert (lines('inside'), lines('beside')) == (before[0] + 2, before[1])
+    assert (lines('inside'), lines('beside'), lines('waiting')) == (*before[:2], before[2] + 2)
 
 
-TRANSIENT = {deleted_time.LEFT_OUT, deleted_time.LINES}
+TRANSIENT = {deleted_time.LEFT_OUT, deleted_time.LINES, deleted_time.WAIT, deleted_time.CHECK}
 
 
 @pytest.mark.parametrize('begins', [-900, 0], ids=['words before it', 'nothing before it'])
@@ -170,10 +176,10 @@ async def test_all_other_speech_of_the_recording_is_shown_and_no_card_claims_the
         said,
         audio_files=[{'id': 'f', 'started_at': at(begins), 'duration': 910 - begins, 'chunk_timestamps': []}],
     )
-    await settled(real)
+    await checked(real, 'a')
     assert shown(real.rows, KEPT) and not shown(real.rows, DELETED) and shown(real.rows, BEFORE) == bool(begins)
     assert claimed(real.rows, 'a') and all(end <= 0 or start >= 60 for start, end in claimed(real.rows, 'a'))
-    assert 'a' not in owed(real.rows) and not TRANSIENT & real.rows[C + 'a'].keys()
+    assert real.rows[C + 'a']['audio_files'][0]['duration'] == 910 - begins
 
 
 async def test_speech_on_both_sides_of_the_deleted_time_in_one_card_leaves_its_sound_out(real):
@@ -181,7 +187,7 @@ async def test_speech_on_both_sides_of_the_deleted_time_in_one_card_leaves_its_s
     deleted(real.rows)
     sound = {'id': 'f', 'started_at': at(-60), 'duration': 190.0, 'chunk_timestamps': []}
     recording(real.rows, 'a', -60, [(0, BEFORE), (60, DELETED), (110, DELETED), (180, KEPT)], audio_files=[sound])
-    await settled(real)
+    await checked(real, 'a')
     (found,) = [row for rids, row in cards(real.rows).items() if rids == ('a',)]
     words = [segment['text'] for segment in found['transcript_segments']]
     assert BEFORE in words and KEPT in words and not shown(real.rows, DELETED)
@@ -193,11 +199,11 @@ async def test_speech_on_both_sides_of_the_deleted_time_in_one_card_leaves_its_s
 async def test_words_that_come_later_into_the_deleted_gap_of_a_card_are_checked_again(real):
     deleted(real.rows)
     recording(real.rows, 'a', -60, [(0, BEFORE), (180, KEPT)])
-    await settled(real)
+    await checked(real)
     row = real.rows[C + 'a']
     late = {'id': 'late', 'text': DELETED, 'start': 70, 'end': 80}
     row.update(v3_pending=True, transcript_segments=[*row['transcript_segments'], late])
-    await settled(real)
+    await checked(real, 'a')
     assert not shown(real.rows, DELETED) and shown(real.rows, BEFORE) and shown(real.rows, KEPT)
 
 
@@ -211,15 +217,15 @@ BESIDE = {
 
 @pytest.mark.parametrize('start, end, near', BESIDE.values(), ids=BESIDE.keys())
 @pytest.mark.parametrize('speaks_inside', [True, False])
-async def test_a_line_beside_it_belongs_to_it_only_in_a_copy_of_the_same_talk(real, start, end, near, speaks_inside):
-    """Two devices time one line differently. Without a word inside, it is somebody else's speech."""
+async def test_short_speech_can_shift_wholly_beyond_the_marker_and_still_wait(real, start, end, near, speaks_inside):
+    """An entire short line can lie outside the marker when the clocks disagree."""
     deleted(real.rows)
     inside = [(20, DELETED)] if speaks_inside else []
-    before = lines('beside')
+    before = lines('waiting')
     recording(real.rows, 'a', -10, sorted([(start + 10, KEPT), *((second + 10, text) for second, text in inside)]))
-    await settled(real)
-    assert shown(real.rows, KEPT) != (near and speaks_inside) and not shown(real.rows, DELETED)
-    assert lines('beside') - before == (near and speaks_inside)
+    await checked(real, *(['a'] if speaks_inside or near else []))
+    assert shown(real.rows, KEPT) != near and not shown(real.rows, DELETED)
+    assert lines('waiting') - before == int(speaks_inside) + int(near)
 
 
 @pytest.mark.parametrize('ended', [True, False], ids=['new marker', 'marker without an end'])
@@ -229,7 +235,7 @@ async def test_the_conversation_s_own_recording_shows_what_it_says_beside_it(rea
     if not ended:
         del real.rows[MARKERS + dead]['finished_at'], real.rows[MARKERS + dead]['v3_derived']
     recording(real.rows, 'a', 0, [(0, DELETED), (50, AGAIN), (60, KEPT)], deleted_spans=[interval(dead, 0, 60)])
-    await settled(real)
+    await checked(real)
     assert shown(real.rows, KEPT) and not shown(real.rows, DELETED) and not shown(real.rows, AGAIN)
 
 
@@ -244,17 +250,17 @@ async def test_an_own_recording_with_an_incomplete_old_mark_does_not_bring_the_c
         [(0, DELETED), (60, AGAIN), (120, KEPT)],
         deleted_spans=[interval(dead, 60, 120)],
     )
-    await settled(real)
+    await checked(real, 'a')
     assert C + dead not in real.rows and not shown(real.rows, DELETED) and not shown(real.rows, AGAIN)
     assert shown(real.rows, KEPT)
 
 
-async def test_another_recording_of_a_conversation_with_an_old_marker_is_refused_by_its_id_as_before(real):
+async def test_another_recording_with_an_old_marker_waits_without_parking_the_builder(real):
     dead = deleted(real.rows)
     del real.rows[MARKERS + dead]['finished_at'], real.rows[MARKERS + dead]['v3_derived']
     recording(real.rows, 'a', 0, [(0, DELETED)])
-    await real.run(1)
-    assert real.refusals == ['target_deleted'] and 'a' in owed(real.rows) and C + dead not in real.rows
+    await checked(real, 'a')
+    assert list(cards(real.rows)) == [('c',)] and C + dead not in real.rows
 
 
 @pytest.mark.parametrize('shift', [-5, 5], ids=['begins earlier', 'begins later'])
@@ -263,9 +269,9 @@ async def test_a_copy_whose_clock_differs_does_not_bring_the_words_back_under_an
     dead = deleted(real.rows)
     recording(real.rows, 'a', 0, [(0, DELETED), (50, DELETED)], deleted_spans=[interval(dead, 0, 60)])
     if not together:
-        await settled(real)
+        await checked(real)
     recording(real.rows, 'b', shift, [(0, AGAIN), (50, AGAIN), (400, KEPT)])
-    await settled(real)
+    await checked(real, 'b')
     assert not shown(real.rows, DELETED) and not shown(real.rows, AGAIN) and shown(real.rows, KEPT)
 
 
@@ -274,7 +280,7 @@ async def test_speech_of_another_device_before_the_deleted_time_does_not_take_it
     deleted(real.rows)
     recording(real.rows, 'a', 0, [(0, DELETED), (50, DELETED)])
     recording(real.rows, 'b', -40, [(0, BEFORE), (10, OTHER)])
-    await settled(real)
+    await checked(real, 'a')
     assert shown(real.rows, BEFORE) and shown(real.rows, OTHER) and not shown(real.rows, DELETED)
     assert not claimed(real.rows, 'a')
 
@@ -286,20 +292,20 @@ async def test_a_deletion_between_the_load_and_the_save_is_seen_by_the_next_pass
     await real.run(1)
     assert real.refusals == ['target_deleted'] and not shown(real.rows, DELETED) and 'a' in owed(real.rows)
     real.refusals.clear()
-    await settled(real)
+    await checked(real, 'a')
     assert not shown(real.rows, DELETED) and list(cards(real.rows)) == [('c',)]
 
 
 async def test_what_a_card_already_has_stays_there_and_is_still_claimed(real):
     """Deleted with one device's card, the words can be on another card of the same minutes that the owner kept."""
     recording(real.rows, 'a', 0, [(0, KEPT), (50, OTHER)])
-    await settled(real)
+    await checked(real)
     ((_, kept),) = [item for item in cards(real.rows).items() if item[0] == ('a',)]
     claims = claimed(real.rows, 'a')
     # The other one began a little later, so its id is another one.
     deleted(real.rows, 3, 58)
     real.rows[C + 'a']['v3_pending'] = True
-    await settled(real)
+    await checked(real)
     assert claimed(real.rows, 'a') == claims and C + kept['id'] in real.rows
     assert shown(real.rows, KEPT) and shown(real.rows, OTHER)
 
@@ -307,7 +313,7 @@ async def test_what_a_card_already_has_stays_there_and_is_still_claimed(real):
 async def test_a_claim_of_the_deleted_conversation_that_is_not_cut_yet_does_not_place_its_words(real):
     dead = deleted(real.rows)
     recording(real.rows, 'a', 0, [(0, DELETED), (900, KEPT)], claims=[interval(dead, 0, 60)])
-    await settled(real)
+    await checked(real)
     assert not shown(real.rows, DELETED) and shown(real.rows, KEPT) and C + dead not in real.rows
 
 
@@ -319,14 +325,17 @@ MERGES = {
 
 
 @pytest.mark.parametrize('mark', MERGES.values(), ids=MERGES.keys())
-def test_the_times_of_a_merged_conversation_leave_nothing_out(mark):
-    """They come from one of its sources and say nothing about the others."""
+def test_a_deleted_merge_protects_its_speech_but_redirects_do_not(mark):
     rows = {}
     deleted(rows, **mark)
     recording(rows, 'a', 0, [(0, KEPT)])
     loaded = {'a': deepcopy(rows[C + 'a'])}
     deleted_time.leave_out(MemoryQuery(rows), 'u', loaded)
-    assert loaded == {'a': rows[C + 'a']}
+    if mark.get('has_merged_sources'):
+        assert loaded['a'][deleted_time.WAIT] and not loaded['a']['transcript_segments']
+    else:
+        loaded['a'].pop(deleted_time.CHECK)
+        assert loaded['a'] == rows[C + 'a']
 
 
 @pytest.mark.parametrize('mark', [MERGES['it went into another one'], MERGES['it stayed as the merge']])
@@ -347,11 +356,11 @@ async def test_a_recording_that_is_still_going_on_leaves_the_deleted_time_out_an
 
 async def test_a_refused_save_counts_nothing(real):
     deleted(real.rows)
-    before = lines('inside')
+    before = lines('inside'), lines('waiting')
     recording(real.rows, 'a', 0, [(0, DELETED), (400, KEPT)])
     real.before_commit = lambda: deleted(real.rows, 400, 410)
     await real.run(1)
-    assert real.refusals == ['target_deleted'] and lines('inside') == before
+    assert real.refusals == ['target_deleted'] and (lines('inside'), lines('waiting')) == before
 
 
 @pytest.mark.parametrize('said', [True, False], ids=['only deleted speech', 'nothing'])
@@ -360,7 +369,7 @@ async def test_a_finished_recording_with_only_deleted_speech_gets_no_card_that_s
     recording(real.rows, 'a', 0, [(0, DELETED)], v3_manual_end=True, v3_manual_finish_empty=not said)
     if not said:
         real.rows[C + 'a']['transcript_segments'] = []
-    await settled(real)
+    await checked(real, *(['a'] if said else []))
     assert not shown(real.rows, DELETED) and shown(real.rows, NO_SPEECH_TITLE) != said
 
 
@@ -433,13 +442,16 @@ UNUSABLE = {
 
 
 @pytest.mark.parametrize('mark', UNUSABLE.values(), ids=UNUSABLE.keys())
-def test_a_marker_without_usable_times_leaves_the_save_to_refuse_it(mark):
+def test_a_marker_with_no_usable_end_cannot_settle_a_line_from_its_time_alone(mark):
     rows = {}
     deleted(rows, **mark)
     recording(rows, 'a', 0, [(0, DELETED)])
     loaded = {'a': deepcopy(rows[C + 'a'])}
     deleted_time.leave_out(MemoryQuery(rows), 'u', loaded)
-    assert loaded == {'a': rows[C + 'a']}
+    if 'created_at' in mark:
+        assert loaded['a']['transcript_segments'] and deleted_time.WAIT not in loaded['a']
+    else:
+        assert not loaded['a']['transcript_segments'] and loaded['a'][deleted_time.WAIT]
 
 
 def test_a_line_without_length_counts_where_it_stands():
@@ -475,35 +487,35 @@ def test_only_a_line_that_lies_whole_in_a_card_stays_with_it():
     rows = {}
     deleted(rows)
     said(rows, (0, 10), (20, 30), claims=[interval('card', 0, 25), {'conversation_id': 'card', 'start': at(40)}])
-    assert left_out(rows) == (['0'], [(25, 60)], {'inside': 1, 'beside': 0})
+    assert left_out(rows) == (['0'], [(25, 60)], {'inside': 0, 'beside': 0, 'waiting': 1})
 
 
 def test_the_time_of_a_line_across_the_edge_goes_whole_and_another_line_keeps_its_own():
     rows = {}
     deleted(rows)
     said(rows, (-20, 5), (55, 90), (75, 80), begins=-20)
-    assert left_out(rows) == (['75'], [(-20, 75), (80, 90)], {'inside': 2, 'beside': 0})
+    assert left_out(rows) == (['75'], [(-20, 75), (80, 90)], {'inside': 0, 'beside': 0, 'waiting': 2})
 
 
 def test_a_line_that_an_earlier_deletion_hides_is_not_taken_out_again():
     rows = {}
     deleted(rows)
     said(rows, (0, 10), (20, 30), deleted_spans=[interval('other', 0, 10)])
-    assert left_out(rows) == (['0'], [(0, 60)], {'inside': 1, 'beside': 0})
+    assert left_out(rows) == (['0'], [(0, 60)], {'inside': 0, 'beside': 0, 'waiting': 1})
 
 
 def test_the_mark_of_another_conversation_does_not_tell_when_this_one_ended():
     rows = {}
     deleted(rows, finished_at=None)
     said(rows, (20, 30), deleted_spans=[interval('other', 40, 50)])
-    assert left_out(rows) == (['20'], [], None)
+    assert left_out(rows) == ([], [(0, 60)], {'inside': 0, 'beside': 0, 'waiting': 1})
 
 
 def test_the_last_of_its_own_marks_tells_when_a_conversation_without_an_end_ended():
     rows = {}
     dead = deleted(rows, finished_at=None)
     said(rows, (20, 30), (70, 80), deleted_spans=[interval(dead, 0, 20), interval(dead, 40, 60)])
-    assert left_out(rows) == (['70'], [(0, 60)], {'inside': 1, 'beside': 0})
+    assert left_out(rows) == (['70'], [(0, 60)], {'inside': 0, 'beside': 0, 'waiting': 1})
 
 
 def test_a_line_inside_one_deleted_conversation_and_beside_another_counts_once():
@@ -511,21 +523,21 @@ def test_a_line_inside_one_deleted_conversation_and_beside_another_counts_once()
     deleted(rows)
     deleted(rows, 66, 120)
     said(rows, (20, 30), (56, 60), (80, 90))
-    assert left_out(rows) == ([], [(0, 60), (56, 120)], {'inside': 3, 'beside': 0})
+    assert left_out(rows) == ([], [(0, 60), (56, 120)], {'inside': 0, 'beside': 0, 'waiting': 3})
 
 
 def test_a_line_without_an_end_counts_where_it_starts():
     rows = {}
     deleted(rows)
     said(rows, (30, None), (75, None))
-    assert left_out(rows) == (['75'], [(0, 60)], {'inside': 1, 'beside': 0})
+    assert left_out(rows) == (['75'], [(0, 60)], {'inside': 0, 'beside': 0, 'waiting': 1})
 
 
 def test_a_short_line_within_a_long_one_does_not_shorten_the_search():
     rows = {}
     deleted(rows, 300, 360)
     said(rows, (0, 600), (10, 20))
-    assert left_out(rows) == (['10'], [(0, 10), (20, 600)], {'inside': 1, 'beside': 0})
+    assert left_out(rows) == (['10'], [(0, 10), (20, 600)], {'inside': 0, 'beside': 0, 'waiting': 1})
 
 
 def test_the_search_ends_with_the_speech_and_takes_a_conversation_that_began_right_there():
@@ -538,11 +550,11 @@ def test_the_search_ends_with_the_speech_and_takes_a_conversation_that_began_rig
 
 async def test_a_pass_that_leaves_the_queue_alone_counts_nothing(real, monkeypatch):
     deleted(real.rows)
-    before, commit = lines('inside'), service._commit
+    before, commit = (lines('inside'), lines('waiting')), service._commit
     monkeypatch.setattr(service, '_commit', lambda *args, **kw: commit(*args, **{**kw, 'clear_pending': False}))
     recording(real.rows, 'a', 0, [(0, DELETED), (400, KEPT)])
     await real.run(1)
-    assert real.refusals == [] and 'a' in owed(real.rows) and lines('inside') == before
+    assert real.refusals == [] and 'a' in owed(real.rows) and (lines('inside'), lines('waiting')) == before
 
 
 def test_only_a_recording_that_leaves_the_queue_with_this_save_is_counted():
@@ -555,7 +567,7 @@ def test_only_a_recording_that_leaves_the_queue_with_this_save_is_counted():
 
 async def test_a_recording_that_got_words_during_the_save_is_counted_by_the_pass_that_takes_them(real, monkeypatch):
     deleted(real.rows)
-    before, commit = lines('inside'), service._commit
+    before, commit = lines('waiting'), service._commit
     recording(real.rows, 'a', 0, [(0, DELETED), (400, KEPT)])
 
     def late(uid, token, recordings, *args, **kw):
@@ -567,6 +579,22 @@ async def test_a_recording_that_got_words_during_the_save_is_counted_by_the_pass
 
     monkeypatch.setattr(service, '_commit', late)
     await real.run(1)
-    assert real.refusals == [] and 'a' in owed(real.rows) and lines('inside') == before
-    await settled(real)
-    assert shown(real.rows, OTHER) and lines('inside') == before + 1
+    assert real.refusals == [] and 'a' in owed(real.rows) and lines('waiting') == before
+    await checked(real, 'a')
+    assert shown(real.rows, OTHER) and lines('waiting') == before + 1
+
+
+@pytest.mark.parametrize('case', ['live', 'missing', 'deleted', 'additional speech', 'waiting'])
+def test_only_a_complete_live_claim_can_skip_the_marker_read(case):
+    rows = {}
+    recording(rows, 'a', 0, [(0, KEPT), (10, KEPT)])
+    card(rows, 'owner', 0, 10 if case == 'additional speech' else 20, 'a')
+    source = rows[C + 'a']
+    if case == 'waiting':
+        source[deleted_time.WAIT_UNTIL] = at(20)
+    owner = rows[C + 'owner']
+    owner['deleted'] = case == 'deleted'
+    client = MemoryQuery(rows)
+    deleted_time.leave_out(client, 'u', {'a': source}, existing={} if case == 'missing' else {'owner': owner})
+    assert len(client.calls) == (0 if case == 'live' else 1)
+    assert (deleted_time.CHECK in source) == (case != 'live')

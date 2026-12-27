@@ -11,6 +11,7 @@ It also supports the direct-document is_locked projection used at dispatch,
 and equality-only, document-id projections with a positive limit,
 proven by daily_memory_sweep_emulator_test.py for legacy window fence admission.
 Live V3 undo also uses a bounded conversation_id projection of linked tasks.
+V3 deletion checks read a time range of content-free markers before and inside the save.
 Projected client BatchGet of folder membership is covered by
 test_folder_delete_concurrency_emulator.py; all of its reads obey the same
 read-before-write rule. BatchGet does not promise request-order results.
@@ -339,6 +340,8 @@ class StrictFirestoreDocument:
                     'v3_recording_ids',
                     'recording_pieces',
                     'v3_claims_transferred_to',
+                    'terminal_no_derived_effects',
+                    'structured.title',
                 ],
                 _CUT_FIELDS[1:],  # 'recording' is filtered out above
                 ['sync_batch_session_id'],
@@ -609,7 +612,16 @@ class StrictFirestoreIdQuery:
 
     def where(self, *, filter: Any) -> StrictFirestoreIdQuery:
         task_query = self._path[-1] == 'action_items' and filter.field_path == 'conversation_id'
-        if filter.op_string != '==' and not (task_query and filter.op_string == 'in' and 1 <= len(filter.value) <= 30):
+        marker = (
+            self._path[-1] == 'deleted_conversations'
+            and filter.field_path == 'created_at'
+            and filter.op_string in ('>=', '<=')
+        )
+        if (
+            not marker
+            and filter.op_string != '=='
+            and not (task_query and filter.op_string == 'in' and 1 <= len(filter.value) <= 30)
+        ):
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         result = self._copy()
         result._filters += ((filter.field_path, filter.op_string, filter.value),)
@@ -636,6 +648,19 @@ class StrictFirestoreIdQuery:
         if fields and not (
             (self._path[-1] == 'action_items' and fields == ('conversation_id',))
             or (self._any is not None and fields == ('status', 'engine'))
+            or (
+                self._path[-1] == 'deleted_conversations'
+                and fields
+                == (
+                    'created_at',
+                    'deleted_at',
+                    'finished_at',
+                    'v3_derived',
+                    'has_merged_sources',
+                    'sync_merged_into',
+                    'kept_by_merge',
+                )
+            )
         ):
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         result = self._copy()
@@ -652,16 +677,31 @@ class StrictFirestoreIdQuery:
     def stream(self, *, transaction: StrictFirestoreTransaction | None = None):
         # A rewrite of a conversation's tasks reads them whole, in its transaction.
         whole = transaction is not None and self._path[-1] == 'action_items' and self._projection is None
-        if not (self._filters or self._any) or (self._projection is None and not whole) or self._limit is None:
+        markers = self._path[-1] == 'deleted_conversations' and [(k, op) for k, op, _ in self._filters] == [
+            ('created_at', '>='),
+            ('created_at', '<='),
+        ]
+        if (
+            not (self._filters or self._any)
+            or (self._projection is None and not whole)
+            or (self._limit is None and not markers)
+        ):
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         if transaction is not None:
             if transaction._database is not self._database:
                 raise ForeignTransactionError('Firestore transaction and query must belong to the same store')
             transaction._assert_read_allowed()
-        elif self._projection != ('conversation_id',):
+        elif self._projection != ('conversation_id',) and not markers:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         rows = []
         for path, value in sorted(self._database.rows.items()):
+            if markers:
+                stamp = value.get('created_at')
+                if path[:-1] == self._path and stamp and self._filters[0][2] <= stamp <= self._filters[1][2]:
+                    snapshot = StrictFirestoreSnapshot({k: value[k] for k in self._projection if k in value})
+                    snapshot.reference = StrictFirestoreDocument(self._database, path)
+                    rows.append(snapshot)
+                continue
             if (
                 path[:-1] == self._path
                 and self._matches_any(value)

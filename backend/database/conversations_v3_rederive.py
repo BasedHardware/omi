@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from database import conversations_v3 as store
+from database import conversations_v3 as store, conversations_v3_deleted_time as deleted_time
 from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database import conversations_v3_backfill_runs as runs
 from database import conversations_v3_leases as leases
@@ -276,6 +276,7 @@ def load_live_rederive(uid, *, since, until, run_id, firestore_client=None):
             if not row.get('home_hidden'):
                 count('visible_before')
             existing[cid] = _rederive_live_prior(row, raw)
+    deleted_time.leave_out(client, uid, recordings, rebuilding=True)
     state = leases.lease_ref(client, uid, store.BACKFILL_LEASE).get().to_dict() or {}
     cache = json.loads(store.decrypt(state['outline_cache'], uid)) if state.get('outline_cache') else []
     return recordings, existing, cache, counts

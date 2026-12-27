@@ -56,7 +56,7 @@ def _settlement_held(client, combo, trial):
         [
             client.snapshot(
                 f'users/{SHAPE_UID}/conversations/held',
-                {'v3_pending': True, 'v3_pending_since': FROZEN_LATER, 'v3_settle_until': FROZEN_LATER},
+                {'v3_pending': True, 'v3_pending_since': FROZEN_LATER, 'v3_deletion_wait_until': FROZEN_LATER},
             )
         ]
     )
@@ -210,14 +210,32 @@ def entries():
         ),
         DriverEntry(
             'database.conversations_v3_deleted_time._markers',
-            base={'client': CLIENT, 'uid': SHAPE_UID, 'times': [(FROZEN_NOW, FROZEN_LATER)]},
+            base={'client': CLIENT, 'uid': SHAPE_UID, 'windows': [(FROZEN_NOW, FROZEN_LATER)]},
+            domains={'transaction': [None, ref_transaction()]},
         ),
-        CoveredByEntry(
+        DriverEntry(
             'database.conversations_v3_deleted_time.leave_out',
-            covered_by=('database.conversations_v3_deleted_time._markers',),
-            reason='Reads the markers of deleted conversations around the loaded lines through _markers, no other query.',
-            expect_observed=False,
-            body_digest='71efa937dbf791f546eb24635d0c3ad650920d0d1ed3022cca6b3b5d7c1df6cd',
+            base={
+                'client': CLIENT,
+                'uid': SHAPE_UID,
+                'recordings': {
+                    'source': {
+                        'id': 'source',
+                        'started_at': FROZEN_NOW,
+                        'transcript_segments': [{'text': 'test', 'start': 0, 'end': 1}],
+                    }
+                },
+            },
+            domains={'rebuilding': [True, False], 'existing': [None, {}]},
+        ),
+        DriverEntry(
+            'database.conversations_v3_deleted_time.verify',
+            base={
+                'client': CLIENT,
+                'uid': SHAPE_UID,
+                'recordings': {'source': {'_v3_deletion_check': ([(FROZEN_NOW, FROZEN_LATER)], {})}},
+                'transaction': ref_transaction(),
+            },
         ),
         DriverEntry(
             'database.conversations_v3._head_check',
@@ -449,12 +467,6 @@ def entries():
             base={'uid': SHAPE_UID},
             # FROZEN_NOW is before the held source's deadline (its owed-work read runs); None is the clock, after it.
             domains={'deferred': [(), ('preview-source',)], 'now': [None, FROZEN_NOW]},
-            setup=_settlement_held,
-        ),
-        DriverEntry(
-            'utils.conversations.v3.service._has_owed_work',
-            base={'uid': SHAPE_UID, 'now': FROZEN_NOW},
-            domains={'deferred': [(), ('preview-source',)]},
             setup=_settlement_held,
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),

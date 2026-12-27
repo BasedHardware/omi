@@ -563,8 +563,10 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   It stays `v3_pending`. After the hold it is seeded again and stays listed, unheld; if it overflows the
   same way it is set aside on that attempt. Heads take at most 32 of the 64 slots. The skips and the
   pruning are the size quarantine's.
-- **Deleted time.** Recordings are planned without the time of the deleted conversations around them, so a
-  `target_deleted` park is left for markers without an end and for merges. See the
+- **Deleted speech.** A source with unproven overlap keeps `v3_pending` and `v3_deletion_wait_until`.
+  It is reconsidered by the pending sweep. The deadline never authorizes publication. Count entries with
+  `omi_conversations_v3_set_aside_total{reason="deleted_time",outcome="waiting"}`. A manual rebuild
+  refuses an undecided partition before planning. See the
   [change note](../listen_pusher_pipeline/changes/2026-12-27-v3-deleted-time.md).
 - **Deleted target.** A `target_deleted` park is set aside the same way when its commit names the head:
   every tombstoned id in the plan is a new window and one pending recording alone feeds them. The head

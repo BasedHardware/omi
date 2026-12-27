@@ -385,7 +385,7 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
         if row is not None:
             row['_v3_fence'] = source_fence(raw)
             return row
-    return {
+    row = {
         **raw,
         'id': snapshot.id,
         '_v3_revision': snapshot.update_time,
@@ -393,6 +393,9 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
         '_v3_fence': source_fence(raw),
         collisions.FIELDS_KEY: collisions.fingerprint(raw),
     }
+    if raw.get(deleted_time.WAIT_UNTIL) and not terminal_recording(raw):
+        deleted_time.wait(row)
+    return row
 
 
 def speech_end(row):
@@ -1997,7 +2000,7 @@ def load(
         metrics.safe_metric(
             lambda: logger.info('event=v3_size_held_frozen recordings=%d owed_lines=%d', len(frozen), owed)
         )
-    deleted_time.leave_out(client, uid, recordings)
+    deleted_time.leave_out(client, uid, recordings, existing=existing)
     return {**recordings, **unreadable}, existing, cache
 
 
@@ -2636,6 +2639,10 @@ def commit_projection(
     dropped = {*existing, *([unlocked_page.closed_window] if unlocked_page is not None else ())}
     planned_unlocked = {r['id'] for r in rows if r.get('v3_unlocked') and not r.get('deleted')}
     deferred_wakes = preview_wakes(rows, recordings, now=datetime.now(timezone.utc)) if key == 'builder' else {}
+    if key == 'builder':
+        for rid, recording in recordings.items():
+            if due := recording.get(deleted_time.WAIT):
+                deferred_wakes[rid] = min(due, deferred_wakes.get(rid, due))
     # One merge per pass, with all donor redirects in the survivor's batch.
     all_absorbed = [cid for row in rows for cid in row.get('_v3_absorbed', ())]
     absorption_writes = 2 * len(all_absorbed)  # Redirect and task-link marker per donor.
@@ -2909,6 +2916,7 @@ def commit_projection(
             raise conflict
         if not written_only:
             refuse_deleted([*(row['id'] for row in batch_rows), *patched, *deleting])
+        deleted_time.verify(client, uid, recordings, tx)
         removed_parts = []
         if deleting:
             part_writes = sum(
@@ -3183,6 +3191,12 @@ def commit_projection(
                 and recording.get('status') == 'completed',
                 **(backfill_conversion(recording) if recording.get('_v3_derive') else {}),
             }
+            if key == 'builder' and final and clear_pending:
+                due = recording.get(deleted_time.WAIT)
+                if due != observed[rid].get(deleted_time.WAIT_UNTIL):
+                    update[deleted_time.WAIT_UNTIL] = due
+                if due:
+                    update['v3_audio_purge_pending'] = False
             if recording.get('_v3_rederive_live'):
                 # A live re-derive loads only settled sources (never pending) and changes nothing but their
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.
@@ -3440,8 +3454,15 @@ def commit_projection(
                         collisions.FIELDS_KEY: collisions.fingerprint(current),
                     }
     metrics.projection_writes('commit_projection', len(written_rows), len(skipped_rows - written_rows))
-    if clear_pending:
-        deleted_time.count(row for rid, row in recordings.items() if rid not in moved)
+    if clear_pending and key == 'builder':
+        deleted_time.count(
+            row
+            for rid, row in recordings.items()
+            if rid not in moved
+            and not row.get(SIZE_HELD)
+            and not terminal_recording(row)
+            and (rid not in deferred_wakes or row.get(deleted_time.WAIT))
+        )
     return moved
 
 
@@ -3606,6 +3627,7 @@ def load_derive(uid, *, since, until, run_id, rederive=False, firestore_client=N
     # Re-deriving without a parked donor could retire or overwrite its published copies.
     if parked and (claimed & existing.keys() or any(parked & _direct_documents(row) for row in existing.values())):
         raise Conflict('backfill_source_unreadable')
+    deleted_time.leave_out(client, uid, recordings, rebuilding=True)
     state = leases.lease_ref(client, uid, BACKFILL_LEASE).get().to_dict() or {}
     cache = json.loads(decrypt(state['outline_cache'], uid)) if state.get('outline_cache') else []
     return recordings, existing, cache

@@ -38,6 +38,8 @@ CARD_FIELDS = (
     'v3_recording_ids',
     'recording_pieces',
     'v3_claims_transferred_to',
+    'terminal_no_derived_effects',
+    'structured.title',
 )
 # Released apps stop reading after 30 s, and a delete can first wait 20 s for the account gate.
 DELETE_ATTEMPTS = 12
