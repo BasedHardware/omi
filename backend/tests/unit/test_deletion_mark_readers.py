@@ -7,9 +7,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from fastapi import HTTPException
+from google.api_core.exceptions import ServiceUnavailable
 import pytest
 
 from database import chat, conversations_v3_context, conversations_v3_live, processing_attention, summary_ready_push
+from database import vector_db
 from database.conversation_disclosure import CLEANED_AT, UNMARKED
 from routers import conversations as app_routes
 from routers import folders, users
@@ -27,7 +29,7 @@ from tests.unit.test_history_gate_surfaces import (  # noqa: F401
     refused,
     world,
 )
-from utils import ai_profile_refresh, entity_pages, recording_speakers, review, speaker_voice_matches
+from utils import ai_profile_refresh, entity_pages, recording_speakers, review, review_projection, speaker_voice_matches
 from utils.agent_capabilities import reads
 from utils.conversations import historical_summary, meeting_context_pack
 from utils.conversations.meeting_participants import MeetingRoster, RosterEntry
@@ -408,7 +410,11 @@ def _live_tile(world):
 
 def _opened(world):
     world.rows['new']['processing_tier'] = 'historical'
-    return historical_summary.open_summary(UID, 'new')
+    try:
+        return historical_summary.open_summary(UID, 'new')
+    except HTTPException as error:  # It had no other line, so its page is gone too.
+        assert error.status_code == 404
+        return error.detail
 
 
 def _asked_again_too_early(world):
@@ -450,6 +456,91 @@ def test_finish_makes_nothing_of_a_line_that_is_deleted_and_tells_no_app(world):
     world.rows['new'][UNMARKED] = NAMED
     answer = _ended_here(world)
     assert world.made == world.told == [] and answer.conversation.status == 'in_progress'
+
+
+def _recorded(world, readable=True):
+    """The conversation with a second line, as one recording has both. The returned call deletes the time of the first,
+    or of both: only the recording says so."""
+    row = world.rows['new']
+    start = row['created_at']
+    first = dict(id='s1', text='Fresh words', start=0.0, end=1.0, is_user=True)
+    row.update(
+        started_at=start,
+        finished_at=start + timedelta(seconds=10),
+        v3_recording_ids=['rec'],
+        transcript_segments=[first, dict(first, id='s2', text='Other words', start=5.0, end=6.0)],
+    )
+    span = dict(start=start, end=start + timedelta(seconds=10))
+    source = dict(id='rec', recording=True, claims=[dict(span, conversation_id='new')], updated_at=None)
+    source.update(started_at=span['start'], finished_at=span['end'])
+
+    def load(*_a, **_k):
+        if not readable:
+            raise ServiceUnavailable('synthetic')
+        return {'rec': (source, False)}
+
+    world.patch(app_routes.media_disclosure, _load=load)
+    world.source = source
+    return lambda seconds=2: source.update(
+        deleted_spans=[dict(conversation_id='gone', start=start, end=start + timedelta(seconds=seconds))]
+    )
+
+
+@pytest.mark.parametrize('when', ['before', 'when taken', 'while it writes', 'after it wrote'])
+def test_finish_makes_nothing_of_a_time_that_only_the_recording_says_is_deleted(world, when):
+    delete = _recorded(world)
+    calls = {'when taken': 'taken', 'while it writes': 'during', 'after it wrote': 'after'}
+
+    def deleted():
+        delete()
+        world.rows['new']['sync_content_revision'] = 1
+        return when == 'when taken'
+
+    if when == 'before':
+        delete()
+    answer = _ended_here(world, **({calls[when]: deleted} if when in calls else {}))
+    assert world.made == (['new'] if when in ('while it writes', 'after it wrote') else []) and world.told == []
+    assert answer.conversation.status == 'in_progress' and 'Other words' in str(answer)
+    assert not [note for note in NOTES if note in str(answer)]
+
+
+def test_finish_shows_no_word_when_the_whole_time_is_deleted(world):
+    _recorded(world)(seconds=10)
+    answer = _ended_here(world)
+    assert world.made == world.told == [] and answer.conversation.status == 'in_progress'
+    assert not [note for note in (*NOTES, 'Other words') if note in str(answer)]
+
+
+def test_finish_writes_the_notes_beside_a_recording_that_the_plan_locks(world):
+    """Its lines are withheld on the page, and nobody deleted them."""
+    _recorded(world)
+    world.source['is_locked'] = True
+    _ended_here(world)
+    assert world.made == ['new'] and len(world.told) == 1
+
+
+def test_finish_can_be_asked_again_while_the_deletions_cannot_be_read(world):
+    _recorded(world, readable=False)
+    with pytest.raises(HTTPException) as refusal:
+        _ended_here(world)
+    assert refusal.value.status_code == 503 and world.made == world.told == []
+    assert world.rows['new']['status'] == 'in_progress'
+
+
+@pytest.mark.parametrize('how', ['named', 'only the recording says so'])
+def test_no_search_vector_is_made_from_a_deleted_line(world, how):
+    delete, made = _recorded(world), []
+    world.patch(vector_db, index=object(), delete_transcript_chunk_vectors=lambda *_a: None)
+    world.patch(vector_db, upsert_transcript_chunk_vectors=lambda _uid, _cid, chunks: made.append(str(chunks)))
+    world.patch(review_projection, pinecone_enabled=lambda: True)
+    store = MagicMock()
+    ref = store.collection.return_value.document.return_value.collection.return_value.document.return_value
+    ref.get.return_value.to_dict = lambda: world.one(UID, 'new')
+    review_projection.sync_transcript_chunks(UID, 'new', firestore_client=store)
+    assert 'Fresh words' in made[0] and 'Other words' in made[0]
+    delete() if how != 'named' else world.rows['new'].update({UNMARKED: NAMED})
+    review_projection.sync_transcript_chunks(UID, 'new', firestore_client=store)
+    assert 'Fresh words' not in made[1] and 'Other words' in made[1]
 
 
 @pytest.mark.parametrize('mark', [{UNMARKED: NAMED}, {CLEANED_AT: datetime.now(timezone.utc)}])

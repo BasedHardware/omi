@@ -875,6 +875,12 @@ def without_named_lines(row: dict[str, Any], *, one_hidden: bool = False) -> dic
     }
 
 
+def without_words(row: dict[str, Any]) -> dict[str, Any]:
+    """A row of which nothing that was said may be shown."""
+    kept = {key: value for key, value in row.items() if key not in _RETELLS}
+    return {**kept, 'transcript_segments': [], 'structured': {'title': '', 'overview': ''}}
+
+
 def _marked_now(uid: str, cid: str, row: dict[str, Any]) -> dict[str, Any]:
     """The row with what its stored copy says by now of the deletions beside it."""
     client = get_firestore_client()
@@ -884,8 +890,8 @@ def _marked_now(uid: str, cid: str, row: dict[str, Any]) -> dict[str, Any]:
 
 
 def text_is_whole(uid: str, cid: str, row: dict[str, Any]) -> bool:
-    """Whether a model may read this row. False: it can hold what was deleted, and the summary made without that owes
-    the same work again. Raises CardUnreadable when that is not known yet."""
+    """Whether a model may read this row. False: it can hold what was deleted, and nothing is made of it. Raises
+    CardUnreadable when that is not known yet."""
     card = read_card(uid, cid, row, owner=True)
     if card.holds_deleted and card.releasing:
         raise CardUnreadable  # A line that stays can seem deleted until then. The next attempt looks again.

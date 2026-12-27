@@ -200,8 +200,20 @@ async def test_finished_notes_are_withheld_like_on_the_page(page, state):
     """Written before the deletion, so they can name what it took away."""
     STATES[state](page.rows)
     page.rows[KEPT]['summary_covers_through'] = at(60)
-    frames = await page.open(False)
-    assert not page.read and SECRET not in json.dumps(told(frames))
+    done = told(await page.open(False))
+    assert not page.read and SECRET not in json.dumps(done) and done['summary_covers_through'] == str(at(60))
+
+
+@pytest.mark.parametrize('why', ['only what is stored', 'no notes are paid for', 'finished meanwhile'])
+async def test_a_stored_title_is_withheld_whatever_ends_the_stream_early(page, monkeypatch, why):
+    STATES['a deleted time'](page.rows)
+    if why == 'no notes are paid for':
+        monkeypatch.setattr(summary, 'paid_notes_refused', lambda *_: True)
+    frames = summary.stream('u', page.stored('u', 'kept'), allow_generation=why != 'only what is stored')
+    if why == 'finished meanwhile':
+        page.rows[KEPT]['summary_covers_through'] = at(60)
+    shown = told([frame async for frame in frames])['structured']
+    assert not page.read and shown == {'title': '', 'overview': ''}
 
 
 async def test_a_finished_live_recap_is_withheld_too(page):

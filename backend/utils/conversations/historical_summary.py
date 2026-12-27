@@ -31,7 +31,7 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations import history_gate, transcribing_hold
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.factory import deserialize_conversation
-from utils.conversations.media_disclosure import refuse_deleted_text, without_named_lines
+from utils.conversations.media_disclosure import CardUnreadable, read_card, refuse_deleted_text, text_is_whole
 from utils.conversations.process_conversation import process_conversation, save_structured_vector
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.summary_delivery import present
@@ -253,6 +253,24 @@ def _reread(uid: str, conversation_id: str, operation: dict, slots: list) -> dic
     return current
 
 
+def _existing(uid: str, conversation_id: str, row: dict[str, Any]) -> tuple[Any, str]:
+    """A summary that is stored already, as the page of the conversation shows it."""
+    try:
+        shown = read_card(uid, conversation_id, row, owner=True).view
+    except CardUnreadable as error:
+        raise _retry(error) from error
+    if shown is None:
+        raise _refuse(Outcome.NOT_FOUND, 404, 'not_found', 'Conversation not found')
+    _count(Outcome.EXISTING)
+    return transcribing_hold.project(shown), Outcome.EXISTING.value
+
+
+def _ready(uid: str, conversation_id: str, row: dict[str, Any]) -> bool:
+    """No other writer owns the row, and the model would read no deleted line in it. It is ready once it is written
+    without those. Raises CardUnreadable when that is not known yet."""
+    return python_owns_finalization(row) and text_is_whole(uid, conversation_id, row)
+
+
 def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
     """Return ``(wire body, outcome)`` or raise the typed refusal."""
     row = conversations_db.get_conversation(uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID)
@@ -267,24 +285,26 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
     if not historical_tier.is_historical(row):
         raise _refuse(Outcome.NOT_HISTORICAL, 409, 'not_historical', 'Use reprocess for this conversation')
     if present(row.get('structured')):
-        _count(Outcome.EXISTING)
-        return transcribing_hold.project(without_named_lines(row)), Outcome.EXISTING.value
-    if not python_owns_finalization(row) or without_named_lines(row) is not row:
-        # The model would read a deleted line. The row is ready once it is written without it.
+        return _existing(uid, conversation_id, row)
+    try:
+        ready = _ready(uid, conversation_id, row)
+    except CardUnreadable as error:
+        raise _retry(error) from error
+    if not ready:
         raise _retry(outcome=Outcome.FENCED)
     slots = admit(uid, conversation_id)
     operation = _claim(uid, conversation_id, row, slots)
     current = _reread(uid, conversation_id, operation, slots)
     if present(current.get('structured')):
         # Another open landed the summary between our read and our claim.
-        _count(Outcome.EXISTING)
-        return transcribing_hold.project(without_named_lines(current)), Outcome.EXISTING.value
+        return _existing(uid, conversation_id, current)
     started = time.monotonic()
     try:
-        if not python_owns_finalization(current) or without_named_lines(current) is not current:
+        if not _ready(uid, conversation_id, current):
             raise FinalizationOwnedElsewhere()
         processed, persisted = _generate(uid, current)
-    except FinalizationOwnedElsewhere as error:
+    except (FinalizationOwnedElsewhere, CardUnreadable, ProcessingPersistenceFenced) as error:
+        # Also when a piece was deleted while the model read. The text is asked for again, so this one does not count.
         attention_db.finish(uid, operation, 'failed')
         release(slots)
         raise _retry(outcome=Outcome.FENCED) from error
@@ -298,11 +318,6 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
             release(slots)
             raise HTTPException(status_code=403, detail='account_deletion_in_progress') from error
         raise _retry(error) from error
-    except ProcessingPersistenceFenced as error:
-        # A piece was deleted while the model read. The text is asked for again, so this one does not count.
-        attention_db.finish(uid, operation, 'failed')
-        release(slots)
-        raise _retry(outcome=Outcome.FENCED) from error
     except Exception as error:
         attention_db.finish(uid, operation, 'failed')
         raise _retry(error) from error

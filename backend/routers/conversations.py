@@ -370,6 +370,15 @@ def _finish_answer(row: dict[str, Any], conversation: Conversation | None = None
     return CreateConversationResponse(conversation=conversation, messages=[])
 
 
+def _finish_held_back(uid: str, row: dict[str, Any]) -> CreateConversationResponse | None:
+    """The answer while the stored lines can hold a deleted one: the row with what its page shows. Nothing may be made
+    of them. The stale recording sweep takes the recording once it is written without them. None: they hold none."""
+    card = read_card(uid, row['id'], row)
+    if not card.holds_deleted:
+        return None
+    return _finish_answer(card.view or media_disclosure.without_words(row))
+
+
 def _get_valid_conversation_by_id(
     uid: str,
     conversation_id: str,
@@ -979,9 +988,8 @@ def process_in_progress_conversation(
         )
         return v3_end_title.answer(uid, cut_id, answered, live_tail, v3_manual_cuts.parse_ended_at(ended_at))
 
-    if media_disclosure.without_named_lines(conversation) is not conversation:
-        # Nothing may be made of a deleted line. The stale recording sweep takes it once it is written without it.
-        return _finish_answer(conversation)
+    if held_back := _finish_held_back(uid, conversation):
+        return held_back
     before_persist = media_disclosure.refuse_deleted_text(uid, conversation['id'], conversation)
     conversation = deserialize_conversation(conversation)
 
@@ -1060,7 +1068,7 @@ def process_in_progress_conversation(
         owned = (
             row.status == ConversationStatus.processing and not row.discarded and not latest.get('finalization_job_id')
         )
-        if owned and media_disclosure.without_named_lines(latest) is not latest:
+        if owned and read_card(uid, conversation_id, latest).holds_deleted:
             raise ProcessingPersistenceFenced(media_disclosure.PIECE_DELETED)
         before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, latest)
         return latest, row, owned
@@ -1103,7 +1111,8 @@ def process_in_progress_conversation(
                 client_projection = None
     except ProcessingPersistenceFenced:
         # A piece was deleted while the model read it. The recording is in progress again.
-        return _finish_answer(_get_valid_conversation_by_id(uid, conversation_id, allow_recording=True))
+        latest = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
+        return _finish_held_back(uid, latest) or _finish_answer(latest)
     # A terminal free-tier minimum persists successfully but must not fan out
     # apps/webhooks — the same decision the durable finalizer already honours
     # via derived_effects_disposition_observer (section 1.7). The conversation
