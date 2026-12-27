@@ -149,6 +149,16 @@ def test_v3_park_and_set_aside_counters_fit_the_scrape_allowlist(profile, name):
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
+def test_v3_final_refusals_export_only_the_declared_counter(profile):
+    relabels = _relabels(profile)
+    name = 'omi_conversations_v3_reconcile_final_refusals'
+    assert _kept(f'{name}_total', relabels)
+    assert not _kept(f'{name}_created', relabels)
+    inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text(encoding='utf-8'))
+    assert f'{name}_total' in inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']
+
+
+@pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
 def test_native_finish_metrics_fit_the_scrape_allowlist(profile):
     relabels = _relabels(profile)
     for suffix in ('bucket', 'count', 'sum'):

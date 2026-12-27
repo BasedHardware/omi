@@ -10,4 +10,8 @@ attempts and the user queue allows 25, with no additional retry duration. Update
 when that policy changes. Unknown queues, failures before dispatch and missing samples are unmeasured.
 The counter describes handler refusals, not unique tasks or proof of removal by Cloud Tasks.
 
+Both sync scrape profiles keep the counter. Only the reconcile handler reports it. Deliveries to
+`/memory` and cancellations before a response or exception are unmeasured. Label pairs appear on
+first use, so `increase()` can miss the first refusal before a baseline is scraped.
+
 Boundary and response tests live in `tests/unit/test_conversations_v3_tasks_retryable.py`.
