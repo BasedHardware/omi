@@ -21,7 +21,7 @@ func TestDreamCohortSelection(t *testing.T) {
 		t.Fatalf("full selection: %v", err)
 	}
 	r := selected[0].Declaration.Routes[0]
-	if !slices.Equal(r.Policy.Auth, []apix.AuthClass{apix.AuthFirebaseUser}) || r.Policy.Deletion != apix.GateEnforced || r.Policy.AuthActivity != apix.AuthWithActivityHooks {
+	if !slices.Equal(r.Policy.Auth, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}) || r.Policy.Deletion != apix.GateEnforced || r.Policy.AuthActivity != apix.AuthWithActivityHooks {
 		t.Fatal("release channel admission changed")
 	}
 	const root = "../../deploy/apid/"

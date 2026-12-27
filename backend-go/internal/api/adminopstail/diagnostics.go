@@ -43,7 +43,7 @@ func (q *request) device(body []byte) *apix.Error {
 		return fault(413, "Diagnostics bundle is too large")
 	}
 	if len(encoded) != utf8.RuneCountInString(encoded) {
-		return errNonASCIIBase64
+		return errBundleInternal
 	}
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil || strings.ContainsAny(encoded, "\r\n") {
@@ -52,13 +52,8 @@ func (q *request) device(body []byte) *apix.Error {
 	if len(data) > bundleLimit {
 		return fault(413, "Diagnostics bundle is too large")
 	}
-	var doc any
-	if !utf8.Valid(data) || json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &doc) != nil {
-		return fault(400, "Diagnostics bundle must be JSON")
-	}
-	version := object(doc)["schema_version"]
-	if version != float64(2) && version != float64(3) {
-		return fault(400, "Unsupported diagnostics schema")
+	if problem := validateBundle(data); problem != nil {
+		return problem
 	}
 	q.payload = data
 	return nil

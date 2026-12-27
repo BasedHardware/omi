@@ -389,6 +389,25 @@ def redis_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, An
     return out
 
 
+@emitter('fair_use_metrics')
+def _fair_use_metrics(run: Run):
+    if not run.case['given'].get('observe_fair_use'):
+        return lambda: None
+    from utils.metrics import OMI_FALLBACK_TOTAL
+    from utils.observability.fair_use import STAGE_DECAY_TOTAL, STAGE_DWELL_SECONDS
+
+    def finish():
+        return [
+            {'name': sample.name, 'labels': sample.labels, 'value': sample.value}
+            for metric in (STAGE_DWELL_SECONDS, STAGE_DECAY_TOTAL, OMI_FALLBACK_TOTAL)
+            for family in metric.collect()
+            for sample in family.samples
+            if sample.value and not sample.name.endswith('_created')
+        ]
+
+    return finish
+
+
 @emitter('diagnostic_objects')
 def _diagnostic_objects(run: Run):
     if run.case['unit'] != 'device-diagnostics':

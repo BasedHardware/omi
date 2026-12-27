@@ -159,6 +159,7 @@ func (e endpoint) policy() apix.Policy {
 	}
 	switch e.name {
 	case "bundle":
+		p.Auth = append(p.Auth, apix.AuthAdminKeyUID)
 		p.MaxBodyBytes = encodedLimit + 1024
 		p.RateLimit = uploadLimit("memories:modify", 120)
 	case "chunk":

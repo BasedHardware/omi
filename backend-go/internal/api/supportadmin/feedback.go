@@ -90,7 +90,7 @@ func (s service) feedbackContext(ctx context.Context, call apix.Call, req reques
 // FairStateProjection is the Firestore field mask and the response allowlist.
 func FairStateProjection() []string {
 	return []string{"stage", "violation_count_7d", "violation_count_30d", "last_violation_at", "throttle_until",
-		"restrict_until", "last_classifier_score", "last_classifier_type", "reset_by", "reset_at",
+		"restrict_until", "last_classifier_score", "last_classifier_type", "reset_by", "reset_at", "cleared_by", "cleared_at",
 		"stage_entered_at", "warning_until", "last_case_ref", "updated_at"}
 }
 

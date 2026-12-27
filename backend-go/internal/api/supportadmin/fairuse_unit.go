@@ -52,6 +52,27 @@ type FairReads interface {
 	LookupCase(context.Context, apix.Call, string) (CaseLocator, map[string]any, error)
 }
 
+// FairObservation describes the pre-expiry snapshot and its committed transition.
+type FairObservation struct {
+	From, To                   string
+	DwellSeconds               float64
+	HasDwell, Decay, Malformed bool
+}
+
+func fairObservation(row FairState, now time.Time, decay bool) FairObservation {
+	o := FairObservation{From: stage(row), Decay: decay}
+	for _, key := range []string{"stage_entered_at", "last_violation_at", "updated_at"} {
+		if entered := storedTime(row.Fields[key]); entered != nil {
+			o.DwellSeconds = max(0, now.Sub(*entered).Seconds())
+			o.HasDwell = true
+			break
+		}
+	}
+	// A legacy warning derives its deadline from last_violation_at or now.
+	o.Malformed = (o.From == "restrict" || o.From == "throttle") && storedTime(row.Fields[o.From+"_until"]) == nil
+	return o
+}
+
 // FairUseUnit registers the dashboard reads and signed-in status.
 func FairUseUnit(cfg Config, p Ports, reads FairReads) apix.Unit {
 	s := service{cfg: cfg, ports: p}
@@ -98,24 +119,38 @@ func FairUseUnit(cfg Config, p Ports, reads FairReads) apix.Unit {
 			}
 			return s.flaggedOutput(rows)
 		}),
-		{Method: "GET", Pattern: "/v1/fair-use/status", Policy: user, Handle: apix.Typed(emptyRequest, func(ctx context.Context, c apix.Call, _ request) (apix.Output, error) {
-			uid, ok := ParseTarget(c.Tenant())
-			if !ok {
-				return apix.Output{}, invalid("Invalid target uid")
-			}
-			now := p.Clock.Now().UTC()
-			state, changed, err := reads.Status(ctx, c, func(row FairState) map[string]any { return expiryPatch(row, now, cfg) })
-			if err != nil {
-				return apix.Output{}, unavailable("Fair-use state unavailable")
-			}
-			var reason apix.Reason
-			if changed {
-				reason = s.invalidate(ctx, c, uid)
-			}
-			if invalidField(state.Fields, "stage") || invalidField(state.Fields, "last_case_ref") {
-				return invalidFairResponse()
-			}
-			return apix.Output{Reason: reason, Body: s.statusBody(ctx, c, uid, state, textField(state.Fields, "last_case_ref"), p.Meter.Speech(ctx, c, uid))}, nil
-		}, identity)},
+		{Method: "GET", Pattern: "/v1/fair-use/status", Policy: user, Handle: apix.Typed(emptyRequest, s.readStatus(reads), identity)},
 	}}
+}
+
+func (s service) readStatus(reads FairReads) handler {
+	p, cfg := s.ports, s.cfg
+	return func(ctx context.Context, c apix.Call, _ request) (apix.Output, error) {
+		uid, ok := ParseTarget(c.Tenant())
+		if !ok {
+			return apix.Output{}, invalid("Invalid target uid")
+		}
+		now := p.Clock.Now().UTC()
+		var observation FairObservation
+		state, changed, err := reads.Status(ctx, c, func(row FairState) map[string]any {
+			// The transaction may retry. Emit once, from the winning snapshot.
+			observation = fairObservation(row, now, cfg.DecayEnabled)
+			return expiryPatch(row, now, cfg)
+		})
+		if err != nil {
+			return apix.Output{}, unavailable("Fair-use state unavailable")
+		}
+		var reason apix.Reason
+		if changed {
+			reason = s.invalidate(ctx, c, uid)
+			observation.To = stage(state)
+		}
+		if p.ObserveFair != nil && state.Fields != nil {
+			p.ObserveFair(observation)
+		}
+		if invalidField(state.Fields, "stage") || invalidField(state.Fields, "last_case_ref") {
+			return invalidFairResponse()
+		}
+		return apix.Output{Reason: reason, Body: s.statusBody(ctx, c, uid, state, textField(state.Fields, "last_case_ref"), p.Meter.Speech(ctx, c, uid))}, nil
+	}
 }

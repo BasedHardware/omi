@@ -391,6 +391,6 @@ func (b *batch) dreamCohort() (apix.Unit, error) {
 	return dreamcohort.Unit(dreamcohortstore.New(b.docs, clock.System{}, enabled)), nil
 }
 
-func releaseChannelAuth(firebase apix.Authenticator) apix.Authenticator {
+func supportUserAuth(firebase apix.Authenticator) apix.Authenticator {
 	return dreamcohort.Firebase{Authenticator: firebase}
 }

@@ -49,7 +49,11 @@ func TestDeviceDiagnosticsPython(t *testing.T) {
 		}
 		// Owner isolation rewrites paths, but cannot see inside the base64 index.
 		for _, pair := range record.When.Headers {
-			if uid, ok := strings.CutPrefix(pair[1], "Bearer synthetic-"); ok {
+			uid, ok := strings.CutPrefix(pair[1], "Bearer synthetic-")
+			if !ok {
+				uid, ok = strings.CutPrefix(pair[1], "Bearer "+apitest.TestAdminKey)
+			}
+			if ok {
 				for key, data := range record.Then.Objects {
 					if strings.HasPrefix(key, "diagnostics/tickets/") {
 						record.Then.Objects[key] = bytes.ReplaceAll(data, []byte(caseUID), []byte(uid))
@@ -116,8 +120,5 @@ func TestDeviceDiagnosticsPython(t *testing.T) {
 		}
 		store := adminopstailstore.DeviceStorage{Docs: e.Docs, Objects: service.Objects, Bucket: bucket, Clock: e.Clock, Ticket: func() string { return record.Given.Ticket }}
 		return adminopstail.DeviceDiagnostics(store.Upload)
-	}, func(d *apitest.Deps) {
-		d.Auth = make(apix.Authenticators)
-		d.Auth[apix.AuthFirebaseUser] = cohortIdentity{}
 	})
 }

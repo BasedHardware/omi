@@ -7,8 +7,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// Python catches binascii.Error, but non-ASCII input raises ValueError.
-var errNonASCIIBase64 = fault(500, "Internal Server Error")
+// Non-ASCII base64 and Python decoder limits escape the route as plain 500s.
+var errBundleInternal = fault(500, "Internal Server Error")
 
 func deviceUpload() endpoint {
 	return endpoint{"bundle", "POST", "/v1/mobile/device-diagnostics", apix.AuthFirebaseUser, apix.DomainMetrics}
@@ -31,7 +31,7 @@ func DeviceDiagnostics(upload func(context.Context, apix.Call, []byte) (string, 
 		})
 		route.Handle = func(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
 			out, err := handle(ctx, c, in)
-			if errors.Is(err, errNonASCIIBase64) {
+			if errors.Is(err, errBundleInternal) {
 				return apix.Output{Status: 500, Reason: "ops_unavailable", Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}, Raw: []byte("Internal Server Error")}, nil
 			}
 			return out, err

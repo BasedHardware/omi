@@ -32,7 +32,7 @@ func Enabled(value, coverage string) bool {
 
 // Unit binds the release channel mutation independently of Dream execution.
 func Unit(store Store) apix.Unit {
-	policy := apix.FirstPartyReadPolicy(apix.DomainUserProfile, []apix.AuthClass{apix.AuthFirebaseUser}, apix.NoRateLimit())
+	policy := apix.FirstPartyReadPolicy(apix.DomainUserProfile, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, apix.NoRateLimit())
 	policy.Effect = apix.EffectMutation
 	policy.AuthActivity = apix.AuthWithActivityHooks
 	// FastAPI treats an untyped body as bytes, even if it looks like JSON.
@@ -153,7 +153,7 @@ const (
 	path   = "/v1/users/release-channel"
 )
 
-// Firebase preserves the normal verifier outside the release-channel endpoint.
+// Firebase checks key families only on the three get_current_user_uid routes in this slice.
 type Firebase struct{ apix.Authenticator }
 
 // Authenticate rejects mismatched key families before invoking the verifier.
@@ -166,7 +166,9 @@ func (f Firebase) Authenticate(ctx context.Context, class apix.AuthClass, in api
 
 // wrongKey mirrors the family-specific refusal before Firebase verification.
 func wrongKey(in apix.Input) *apix.Error {
-	if in.Method != method || in.URLPath != path {
+	switch in.Method + " " + in.URLPath {
+	case method + " " + path, "POST /v1/mobile/device-diagnostics", "GET /v1/fair-use/status":
+	default:
 		return nil
 	}
 	_, token, ok := strings.Cut(in.Header("Authorization"), " ")

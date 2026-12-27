@@ -183,6 +183,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	fixed := clock.Fixed{T: c.Given.Clock}
 	e := env{Raw: raw, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
+	if supportCase(c.ID) || strings.HasPrefix(c.ID, "dream-cohort-") {
+		deps.Auth = supportAuth(t, c)
+	}
 	for _, option := range options {
 		option(&deps)
 	}

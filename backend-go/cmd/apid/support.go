@@ -53,39 +53,43 @@ func (b *batch) deviceDiagnostics() (apix.Unit, error) {
 
 func (b *batch) fairUse() (apix.Unit, error) {
 	cfg := supportadmin.FairUseConfig()
-	bucket := int64(60)
-	if b.docs != nil {
-		cfg.FairUseEnabled = strings.EqualFold(os.Getenv("FAIR_USE_ENABLED"), "true")
-		switch strings.ToLower(os.Getenv("FAIR_USE_THROTTLE_DECAY_ENABLED")) {
-		case "false", "off", "0":
-			cfg.DecayEnabled = false
-		}
-		for key, dst := range map[string]*int64{
-			"FAIR_USE_DAILY_SPEECH_MS": &cfg.DailyMS, "FAIR_USE_3DAY_SPEECH_MS": &cfg.ThreeDayMS,
-			"FAIR_USE_WEEKLY_SPEECH_MS": &cfg.WeeklyMS, "FAIR_USE_RESTRICT_DAILY_DG_MS": &cfg.DGBudgetMS, "FAIR_USE_BUCKET_SECONDS": &bucket,
-		} {
-			if raw, ok := os.LookupEnv(key); ok {
-				n, err := strconv.ParseInt(raw, 10, 64)
-				if err != nil {
-					return apix.Unit{}, err
-				}
-				*dst = n
-			}
-		}
-	}
 	clk := clock.System{}
 	ports := supportadmin.Ports{Clock: clk}
-	var store *supportadminstore.Store
-	if b.docs != nil {
-		var err error
-		store, err = supportadminstore.New(b.docs, nil)
+	if b.docs == nil {
+		return supportadmin.FairUseUnit(cfg, ports, nil), nil
+	}
+	bucket := int64(60)
+	cfg.FairUseEnabled = strings.EqualFold(os.Getenv("FAIR_USE_ENABLED"), "true")
+	switch strings.ToLower(os.Getenv("FAIR_USE_THROTTLE_DECAY_ENABLED")) {
+	case "false", "off", "0":
+		cfg.DecayEnabled = false
+	}
+	for key, dst := range map[string]*int64{
+		"FAIR_USE_DAILY_SPEECH_MS": &cfg.DailyMS, "FAIR_USE_3DAY_SPEECH_MS": &cfg.ThreeDayMS,
+		"FAIR_USE_WEEKLY_SPEECH_MS": &cfg.WeeklyMS, "FAIR_USE_RESTRICT_DAILY_DG_MS": &cfg.DGBudgetMS, "FAIR_USE_BUCKET_SECONDS": &bucket,
+	} {
+		if raw, ok := os.LookupEnv(key); ok {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				return apix.Unit{}, err
+			}
+			*dst = n
+		}
+	}
+	var err error
+	if b.metrics != nil {
+		ports.ObserveFair, err = supportadminstore.NewFairMetrics(b.metrics)
 		if err != nil {
 			return apix.Unit{}, err
 		}
-		ports.Meter, err = supportadminstore.NewMeter(b.redis, clk, cfg.FairUseEnabled, bucket)
-		if err != nil {
-			return apix.Unit{}, err
-		}
+	}
+	store, err := supportadminstore.New(b.docs, nil)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	ports.Meter, err = supportadminstore.NewMeter(b.redis, clk, cfg.FairUseEnabled, bucket)
+	if err != nil {
+		return apix.Unit{}, err
 	}
 	return supportadmin.FairUseUnit(cfg, ports, store), nil
 }

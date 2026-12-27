@@ -6,17 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/supportadminstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/supportadmin"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
 
 func TestFairUsePython(t *testing.T) {
-	admin, err := apix.NewAdminKey(apitest.TestAdminKey, true)
-	if err != nil {
-		t.Fatal(err)
-	}
 	replay(t, unpackCases(t, "fair-use"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		seedSpeech(t, e)
@@ -31,12 +28,13 @@ func TestFairUsePython(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return supportadmin.FairUseUnit(cfg, supportadmin.Ports{Clock: e.Clock, Meter: meter}, store)
-	}, func(d *apitest.Deps) {
-		d.Auth = make(apix.Authenticators)
-		d.Auth[apix.AuthFirebaseUser] = cohortIdentity{}
-		d.Auth[apix.AuthAdminKeyUID] = admin
-		d.Auth[apix.AuthAdminKey] = supportadmin.FairUseAdmin{Authenticator: admin}
+		reg := prometheus.NewRegistry()
+		observe, err := supportadminstore.NewFairMetrics(reg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { checkFairMetrics(t, e.Raw, reg) })
+		return supportadmin.FairUseUnit(cfg, supportadmin.Ports{Clock: e.Clock, Meter: meter, ObserveFair: observe}, store)
 	})
 }
 
@@ -79,4 +77,56 @@ func seedSpeech(t *testing.T, e env) {
 
 func supportCase(id string) bool {
 	return strings.HasPrefix(id, "fair-use-") || strings.HasPrefix(id, "device-diagnostics-")
+}
+
+func checkFairMetrics(t *testing.T, raw []byte, registry *prometheus.Registry) {
+	t.Helper()
+	type sample struct {
+		Name   string            `json:"name"`
+		Labels map[string]string `json:"labels"`
+		Value  float64           `json:"value"`
+	}
+	var record struct {
+		Then struct {
+			Metrics []sample `json:"fair_use_metrics"`
+		} `json:"then"`
+	}
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.Then.Metrics == nil {
+		return
+	}
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]sample{}
+	for _, family := range families {
+		if !strings.HasPrefix(family.GetName(), "omi_fair_use_") && family.GetName() != "omi_fallback_total" {
+			continue
+		}
+		for _, metric := range family.Metric {
+			value := metric.GetGauge().GetValue() + metric.GetCounter().GetValue()
+			if value == 0 {
+				continue
+			}
+			labels := map[string]string{}
+			for _, pair := range metric.Label {
+				labels[pair.GetName()] = pair.GetValue()
+			}
+			s := sample{family.GetName(), labels, value}
+			got[compact(t, s)] = s
+		}
+	}
+	for _, want := range record.Then.Metrics {
+		key := compact(t, want)
+		if _, ok := got[key]; !ok {
+			t.Errorf("missing Python metric %s", key)
+		}
+		delete(got, key)
+	}
+	if len(got) > 0 {
+		t.Errorf("extra metrics %v", got)
+	}
 }
