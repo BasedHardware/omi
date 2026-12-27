@@ -19,7 +19,7 @@ FAILURES = reuse_or_create(
     ['outcome', 'reason'],
 )
 for _outcome in ('error', 'partial'):
-    for _reason in (
+    for _reason_label in (
         'deadline',
         'budget',
         'rpc_timeout',
@@ -31,7 +31,7 @@ for _outcome in ('error', 'partial'):
         'transcript',
         'other',
     ):
-        FAILURES.labels(_outcome, _reason)
+        FAILURES.labels(_outcome, _reason_label)
 
 
 def _reason(error: BaseException) -> str:
