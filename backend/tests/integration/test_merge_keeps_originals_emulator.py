@@ -153,10 +153,11 @@ def test_the_record_of_an_earlier_delete_waits_no_more(plane, bucket, merge, out
     blob = original(plane, bucket, cid='a')
     jobs.owe_originals(plane.uid, 'a', 'shared' if outcome == 'shared' else 'open')
     (ref,) = records(plane)
-    ref.update({'last_outcome': outcome, 'dispatched_at': jobs._now()})
+    held = {'original_held': jobs._now()} if outcome == 'held' else {}
+    ref.update({'last_outcome': outcome, 'dispatched_at': jobs._now(), **held})
     before, decided = ref.get().to_dict(), decisions()
     merge.delete_merged_source(plane.uid, 'a', 'm')
-    clocks = {'original_due', 'original_overdue_at', 'original_open', 'dispatched_at'}
+    clocks = {'original_due', 'original_overdue_at', 'original_open', 'original_held', 'dispatched_at'}
     kept = {field: value for field, value in before.items() if field not in clocks}
     assert [row.id for row in records(plane)] == [ref.id] and blob.exists() and left(plane) == {'a': 'm'}
     assert ref.get().to_dict() == {**kept, 'last_outcome': 'shared', 'original_merged_into': 'm'}

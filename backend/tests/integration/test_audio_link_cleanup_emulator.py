@@ -261,7 +261,8 @@ def test_hold_busy_and_resume(plane, bucket, sent, monkeypatch):
     legal_holds.place_legal_hold(plane.uid, issuer='legal_hold_service')
     due(job)
     assert '"held"' in _pass(sent)[0][1] and blob.exists()
-    assert 'original_open' not in job.get().to_dict()
+    row = job.get().to_dict()
+    assert 'original_open' not in row and row['original_held'] == row['armed_at']
     job.update({'armed_at': jobs._now() - timedelta(days=20), 'original_held': jobs._now() - timedelta(days=20)})
     assert not _pass(sent)
     owed = {
@@ -950,7 +951,10 @@ def test_an_original_that_names_only_sources_goes_with_them(
     blob = original(plane, bucket, **names)
     alone = original(plane, bucket, cid='z', name='alone')
     link = left_waiting(plane, blob, 'waiting', 30) if open_link else None
+    earlier = Mock(wraps=jobs.shared_originals)
+    monkeypatch.setattr(jobs, 'shared_originals', earlier)
     tap('n', **how)
+    assert earlier.call_count == 1  # For the whole account, and not again for each source.
     if link:
         assert blob.exists()
         assert {row.get().get('original_id') for row in records(plane)} <= {'d', 'e'} and records(plane)
@@ -1019,3 +1023,32 @@ def test_a_new_look_keeps_what_a_merge_and_a_delete_wrote(plane, bucket):
     sweep(plane)
     found = row.get().to_dict()
     assert found['last_outcome'] == 'open' and found['original_open'] and says.items() <= found.items()
+
+
+def test_every_look_for_a_living_conversation_has_a_limit(plane, monkeypatch):
+    """The account is held meanwhile, so none of its reads may wait or repeat for long."""
+    whole(plane, 'x', v3_recording_ids=['lost'], sync_merged_into='y', deleted=True, merge_job_id='job')
+    whole(plane, 'y', sync_merged_into='n', deleted=True)
+    limits, asked = storage.audio_purge._LOOKUP, []
+    for kind, read in ((firestore.Query, 'stream'), (firestore.DocumentReference, 'get')):
+
+        def look(self, *args, _read=getattr(kind, read), _kind=kind, **options):
+            asked.append((_kind, {name: options.get(name, 'not said') for name in limits}))
+            return _read(self, *args, **options)
+
+        monkeypatch.setattr(kind, read, look)
+    assert not merged_sources.listed_by_a_living(plane.client, plane.uid, 'lost', 'n', **limits)
+    assert {kind for kind, _ in asked} == {firestore.Query, firestore.DocumentReference}
+    assert len(asked) > 2 * len(merged_sources.LISTS) and all(said == limits for _, said in asked)
+
+
+def test_a_merged_source_leaves_what_it_shares_with_the_switch_off(plane, bucket, tap, monkeypatch):
+    monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', 'false')
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
+    whole(plane, 'c')
+    whole(plane, 'n', sync_merged_from=['d'])
+    whole(plane, 'd', sync_merged_into='n', deleted=True)
+    both = original(plane, bucket, cid='d', conversation_ids='["c","d"]')
+    own = original(plane, bucket, cid='d', name='own')
+    tap('n')
+    assert both.exists() and not own.exists()
