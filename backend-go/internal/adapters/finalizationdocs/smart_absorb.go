@@ -107,11 +107,12 @@ func absorbProtected(row document) bool {
 }
 
 func sameAbsorbPartition(target, donor document) bool {
+	decision := field[map[string]any](target, "relevance_decision")
 	device := field[string](donor, "client_device_id")
 	level := field[string](target, "data_protection_level")
 	donorLevel := field[string](donor, "data_protection_level")
 	compatible := (level == "standard" || level == "enhanced") && (donorLevel == "standard" || donorLevel == "enhanced")
-	return compatible &&
+	return compatible && decision["trigger"] != "client_finalize" &&
 		field[string](target, "status") == string(rules.Completed) && field[string](donor, "status") == string(rules.Completed) &&
 		field[string](donor, "source") == field[string](target, "source") && device != "" && device == field[string](target, "client_device_id")
 }

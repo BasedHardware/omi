@@ -119,6 +119,7 @@ func TestAbsorbPreservesConversationBoundaries(t *testing.T) {
 		{"v3 survivor", document{"v3_derived": true}, nil},
 		{"recording donor", nil, document{"recording": true}},
 		{"recording survivor", document{"recording": true}, nil},
+		{"explicit stop", document{"relevance_decision": document{"trigger": "client_finalize"}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
