@@ -28,6 +28,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -46,6 +47,7 @@ const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
+	receiptPacks  *syncstore.Receipts
 	memoryReader  *memorystore.Product
 	jobs          *queue.Store
 	audioPool     *pgxpool.Pool
@@ -179,7 +181,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err = b.configureProxies(&cfg, opt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(cfg, auth, b, b, b.metrics, clock.System{}, slog.Default())
+	server, err := apix.New(cfg, auth, b, synchttp.InlineCoverage{Limiter: b}, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -356,15 +358,13 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	}
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
-	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
+	receipts, err := b.openReceiptUnits(ctx, names)
+	if err != nil {
+		return err
+	}
 	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || receipts {
 		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
 		fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT")
-		// receipt_long_poll is decided per account by the flag store; without one every account
-		// would silently read off.
-		if receipts && fp == "" {
-			return errors.New("OMI_FLAGS_FIRESTORE_PROJECT required for synchttp-receipts-wait")
-		}
 		if fp != "" {
 			if emulator != "" && !demoProject.MatchString(fp) {
 				return errors.New("require demo flag project for emulation")

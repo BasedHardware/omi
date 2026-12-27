@@ -142,6 +142,9 @@ allowlist before any client opens.
 | speakers | 5 | 4 | 4 | 4 | 4 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
+| synchttp-capture-end | 1 | 0 | 0 | 0 | 0 |
+| synchttp-capture-manifest | 1 | 0 | 0 | 0 | 0 |
+| synchttp-capture-receipts | 1 | 0 | 0 | 0 | 0 |
 | synchttp-held-manifest | 1 | 1 | 1 | 1 | 1 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |

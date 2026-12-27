@@ -118,6 +118,42 @@
         "GET /v3/memories"
       ]
     },
+    "synchttp-capture-end": {
+      "python_sources": [
+        "backend/routers/sync.py",
+        "backend/models/sync_job_status.py",
+        "backend/database/capture_end.py",
+        "backend/utils/sync/capture_end.py",
+        "backend/database/pipeline_ledger.py"
+      ],
+      "routes": [
+        "POST /v2/sync-capture-end"
+      ]
+    },
+    "synchttp-capture-manifest": {
+      "python_sources": [
+        "backend/routers/sync.py",
+        "backend/models/sync_job_status.py",
+        "backend/utils/sync/provenance.py",
+        "backend/utils/sync/capture_manifest.py",
+        "backend/database/sync_record_wait_cache.py"
+      ],
+      "routes": [
+        "POST /v2/sync-capture-manifest"
+      ]
+    },
+    "synchttp-capture-receipts": {
+      "python_sources": [
+        "backend/utils/capture/shared_receipt_http.py",
+        "backend/utils/capture/shared_receipts.py",
+        "backend/utils/capture/coverage_endpoint.py",
+        "backend/utils/other/audio_frame_table.py",
+        "backend/database/batch_pipeline_privacy.py"
+      ],
+      "routes": [
+        "POST /v2/capture-receipts"
+      ]
+    },
     "memory-search": {
       "python_sources": [
         "backend/routers/memory_product.py",

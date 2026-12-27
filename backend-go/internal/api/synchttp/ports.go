@@ -20,6 +20,7 @@ type Metadata interface {
 
 // Cache reserves a poll or claims a manifest fingerprint.
 type Cache interface {
+	WaitHint(context.Context, apix.Call, string) (bool, error)
 	Poll(context.Context, apix.Call) (bool, error)
 	Coverage(context.Context, apix.Call) (int, error)
 	Manifest(context.Context, apix.Call, string, string) (bool, error)
@@ -173,6 +174,7 @@ type Auxiliary interface {
 
 // Ports holds dependencies and feature switches. Construction has no effects.
 type Ports struct {
+	LeaseServing func(string) bool
 	OrdinaryOnly bool
 	RecordLog    func(string)
 	Store        Metadata

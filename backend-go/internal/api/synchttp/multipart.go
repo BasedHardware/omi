@@ -133,12 +133,8 @@ func (p Ports) expand(ctx context.Context, c apix.Call, in apix.Input, files []c
 	if len(descriptor) > 1024 {
 		return invalid("header", "X-Omi-Shared-Receipt", "string_too_long", "String should have at most 1024 characters", descriptor)
 	}
-	retry, e := p.Cache.Coverage(ctx, c)
-	if e != nil {
-		return detail(503, "Coverage rate limiter unavailable")
-	}
-	if retry > 0 {
-		return retryAfter(detail(429, "Coverage query rate exceeded"), retry)
+	if o := coverageLimit(ctx, c, p.Cache); o.Status != 0 {
+		return o
 	}
 	miss := detail(409, "Capture receipt unavailable")
 	miss.Header = headers{"X-Omi-Shared-Receipt": "miss"}

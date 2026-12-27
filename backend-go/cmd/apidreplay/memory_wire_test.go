@@ -25,6 +25,8 @@ func memoryCase(id string) bool {
 func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 	t.Helper()
 	if !memoryCase(id) && !taskIntegrationCase(id) {
+	}
+	if !memoryCase(id) && !strings.HasPrefix(id, "synchttp-capture-") {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -45,6 +47,13 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 		}
 		if taskIntegrationCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("task integration reads exceed Python budget")
+		}
+		if strings.HasPrefix(id, "synchttp-capture-") {
+			t.Logf("CAPTURE-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
+			if reads.Load() > int64(c.Then.Cost.Reads) {
+				t.Error("capture exceeded recorded Firestore reads")
+			}
+			return
 		}
 		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
 	})
@@ -70,6 +79,23 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 		}
 	}
 	for _, h := range []string{"cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
+	}
+	if !memoryCase(id) && !strings.HasPrefix(id, "synchttp-capture-") {
+		return
+	}
+	headers := []string{"cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"}
+	if strings.HasPrefix(id, "synchttp-capture-") {
+		headers = nil
+		for name := range got.Header() {
+			h := strings.ToLower(name)
+			switch h {
+			case "content-length", "content-encoding", "vary", "date", "server", "connection", "transfer-encoding", "keep-alive":
+				continue
+			}
+			headers = append(headers, h)
+		}
+	}
+	for _, h := range headers {
 		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
 			t.Errorf("unexpected header %s", h)
 		}

@@ -50,6 +50,8 @@ func applyManifestPolicy(r *apix.Route) {
 		"POST /v1/users/desktop-usage/daily",
 		"POST /v1/workstreams/{workstream_id}/artifacts",
 		"POST /v1/workstreams/{workstream_id}/events",
+		"POST /v2/sync-capture-end",
+		"POST /v2/sync-capture-manifest",
 		"PUT /v1/workstreams/{workstream_id}/checkpoints/{runtime_id}":
 		r.Policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 	}

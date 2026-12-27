@@ -282,6 +282,12 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
     import database._client as db_client
 
     app = hermetic._create_backend_app(db_client.db, fake_redis, None)
+    if unit == 'synchttp-capture-receipts':
+        from google.cloud.storage.client import Client
+        from utils.other import storage
+
+        storage.storage_client = Client.create_anonymous_client()
+        storage.storage_client._connection.API_BASE_URL = stub.url
     # The harness relinks `redis_db.r` but not the bounded client that deadline-bound
     # requests use (`request_deadline_redis_client`), which would keep its own fake: a
     # write through it would be invisible to the case. Both name one store in production.

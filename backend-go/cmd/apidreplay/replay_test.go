@@ -77,6 +77,7 @@ type outcome struct {
 type env struct {
 	IDSeed       int
 	Objects      map[string]any
+	Case         json.RawMessage
 	Variables    map[string]string
 	Docs         *docstore.Store
 	Redis        *redisx.Client
@@ -140,9 +141,13 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
 	// Signed continuations and sealed transcripts are bound to the recorded owner.
-	if route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
+	if route == "/v2/sync-capture-manifest" || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
 		id == "owner-people-people-encrypted-assignment" {
 		uid = caseUID
+	}
+	// Storage object names and checksums are bound to the recorded owner.
+	if route == "/v2/capture-receipts" {
+		uid = "uid-test-receipt"
 	}
 	raw = renameOwner(raw, uid)
 	var c parityCase
@@ -190,7 +195,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
+	e := env{Case: raw, IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
 	if marker := c.Given.DeletionAtExpiryCheck; len(marker) != 0 {
 		e.Clock, e.ProviderCall = taskDeletionAtExpiry(t, fixed, func() { emulator.seed(t, marker) })

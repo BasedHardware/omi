@@ -51,3 +51,41 @@ UploadUnit binds just the multipart POST in apid as
 It shares parsing and validation with Unit, then submits the original bytes
 directly to the session intake. TestSyncUploadRecorded in cmd/apid checks
 the response against the Python decoder and upload handle.
+
+## Capture marker, manifest and receipt probe
+
+The three standalone POST units in cmd/apid leave upload, playback and held
+recordings on their existing paths. They have no audio write or delete port.
+The marker updates an existing session, with a separate best-effort ledger
+transaction. Manifest retries keep the first claim's six-hour Redis expiry.
+The probe charges the coverage counter after validation and checks committed
+frame tables before returning any ranges. Keep the units outside deployed
+allowlists until separate route and grant review.
+
+For a local replay from backend-go, run
+
+    scripts/with-postgres.sh scripts/with-firestore.sh scripts/with-redis.sh go test -count=1 -v ./cmd/apid ./cmd/apidreplay -run '^TestCapture'
+
+To check a Python recording, set u to capture-end, capture-manifest or
+capture-receipts and run from backend-go with the backend virtualenv installed.
+
+    d=$(mktemp -d)
+    tar -xzf cmd/apidreplay/testdata/$u.tar.gz -C "$d"
+    (cd ../backend && ../backend-go/scripts/with-firestore.sh env PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --jobs 3 --unit synchttp-$u --dir "$d" --check)
+
+To refresh after reviewing a Python change, omit --check, repeat with --check,
+then repack the case files and their manifest with GNU tar.
+
+    tar --sort=name --mtime=@0 --owner=0 --group=0 --mode=644 --numeric-owner -C "$d" -cf - $(ls "$d" | sort) | gzip -n >cmd/apidreplay/testdata/$u.tar.gz
+
+The replay fails on any case exceeding Python's Firestore reads. Examples
+are 5/5 (Go/Python) for a stored marker, 3/4 for a duplicate, 7/9 for a
+manifest and 6/9 for paged receipts. These exclude cold flag cache loads.
+The storage stub checks expected GETs, including pagination and generation.
+The recordings exercise the private bucket and default capture clock policy.
+
+Rollout needs the existing Firebase verification and activity grants, account
+and conversation point reads, session and ledger updates for end, Redis,
+matching stage, clock, lease and cohort settings, and the same signing and
+encryption keys as Python. The probe also needs flag project reads and
+private bucket list/get. No new composite index or SQL grant is needed.
