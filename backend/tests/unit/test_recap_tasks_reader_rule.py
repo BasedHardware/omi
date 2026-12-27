@@ -98,4 +98,4 @@ def test_a_recap_whose_tasks_cannot_be_read_can_be_asked_for_again_at_once(recap
     monkeypatch.setattr(users, 'bound_daily_summary_conversations', lambda uid, day, rows: rows)
     with pytest.raises(ConversationMarkersUnavailable):
         _regenerated(_refs(), monkeypatch)
-    assert recap.waits == [] and recap.waited == [f'daily_summary_regen:{UID}:s']
+    assert recap.waits == [] and [key for key, _ in recap.waited] == [f'daily_summary_regen:{UID}:s']
