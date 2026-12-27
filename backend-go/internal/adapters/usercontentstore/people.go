@@ -116,12 +116,10 @@ func (s *Store) readPerson(ctx context.Context, tx docstore.TenantReadTx, owner 
 		return nil, usercontent.ErrUnavailable
 	}
 	pointer := storedField[record](row["voice_learning_job"])
-	if pyvalue.Truthy(pointer["job_id"]) && pyvalue.Truthy(pointer["conversation_id"]) {
-		state, err := s.learningState(ctx, tx, owner, cache, pointer, id)
-		if err != nil {
-			return nil, err
-		}
-		row["voice_learning_state"] = state
+	hasJob := pyvalue.Truthy(pointer["job_id"]) && pyvalue.Truthy(pointer["conversation_id"])
+	if hasJob {
+		// The ledger supersedes any state cached on the person.
+		delete(row, "voice_learning_state")
 	} else {
 		delete(row, "voice_learning_job")
 	}
@@ -129,13 +127,23 @@ func (s *Store) readPerson(ctx context.Context, tx docstore.TenantReadTx, owner 
 	if err != nil {
 		return nil, usercontent.ErrMissing
 	}
+	if hasJob {
+		state, readErr := s.learningState(ctx, tx, owner, cache, pointer, id, view["voice_readiness"] == "ready")
+		if readErr != nil {
+			return nil, readErr
+		}
+		view["voice_learning_state"] = state
+	}
+	if view["voice_learning_state"] != "needs_more_speech" {
+		view["voice_needed_seconds"] = nil
+	}
 	return view, nil
 }
 
 // Resolve each referenced learning ledger once in the person snapshot.
 // This read-only route projects the terminal outcome without closing jobs.
 // Python owns the ledger transaction, including concurrent claims and trimming.
-func (s *Store) learningState(ctx context.Context, tx docstore.TenantReadTx, owner string, cache map[string]record, pointer record, id string) (string, error) {
+func (s *Store) learningState(ctx context.Context, tx docstore.TenantReadTx, owner string, cache map[string]record, pointer record, id string, ready bool) (string, error) {
 	conversation, ok := pointer["conversation_id"].(string)
 	jobID, valid := pointer["job_id"].(string)
 	if !ok || !valid || !docstore.StorableID(conversation) || jobID == "" {
@@ -150,6 +158,11 @@ func (s *Store) learningState(ctx context.Context, tx docstore.TenantReadTx, own
 	}
 	if value, set := cache[""]["save_other_voice_profiles"]; set && !pyvalue.Truthy(value) {
 		return "disabled", nil
+	}
+	// Only the current setting overrides a usable profile. A terminal
+	// "disabled" outcome may belong to an earlier setting.
+	if ready {
+		return "learned", nil
 	}
 	if _, read := cache[conversation]; !read {
 		var ledger record

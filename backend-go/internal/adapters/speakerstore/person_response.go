@@ -298,9 +298,6 @@ func ReadPerson(row map[string]any, id string) (map[string]any, error) {
 	if !truthy(row["voice_learning_job"]) && view["voice_learning_state"] == "pending" {
 		view["voice_learning_state"] = "unknown"
 	}
-	if view["voice_learning_state"] != "needs_more_speech" {
-		view["voice_needed_seconds"] = nil
-	}
 	for _, k := range []string{"voice_speech_seconds", "voice_needed_seconds", "talk_seconds"} {
 		switch v := view[k].(type) {
 		case nil:

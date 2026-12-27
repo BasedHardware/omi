@@ -208,7 +208,7 @@ func (s *Store) Recap(ctx context.Context, c apix.Call, id string) (usercontent.
 		if len(visible) == 0 {
 			return usercontent.ErrMissing
 		}
-		projected, ok := recapProjection(row, false)
+		projected, ok := ownerRecap.project(row)
 		if !ok {
 			return usercontent.ErrRecap
 		}

@@ -154,3 +154,9 @@ func requestListBudget(override, httpGet string) time.Duration {
 	}
 	return time.Duration(seconds * float64(time.Second))
 }
+
+// quietSuccess drops successful request lines (SCA-3664). Counts and latency
+// remain in metrics. Errors and undeclared reasons still log.
+func quietSuccess(getenv func(string) string) bool {
+	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
+}

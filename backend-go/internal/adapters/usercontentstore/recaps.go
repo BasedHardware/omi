@@ -108,7 +108,7 @@ func (page *recapPage) candidate(row record) bool {
 		return false
 	}
 	if !page.search {
-		if _, ok := recapProjection(row, false); !ok {
+		if _, ok := ownerRecap.project(row); !ok {
 			page.invalid++
 			return false
 		}
@@ -138,7 +138,7 @@ func (page *recapPage) flush(tx docstore.TenantReadTx, limit int) (bool, error) 
 }
 
 func (page *recapPage) add(raw record) {
-	projected, ok := recapProjection(raw, false)
+	projected, ok := ownerRecap.project(raw)
 	if !ok {
 		page.invalid++
 		return
@@ -219,15 +219,23 @@ func (s *Store) Shared(ctx context.Context, c apix.Call, id string) (usercontent
 	if err != nil {
 		return nil, usercontent.ErrUnavailable
 	}
-	result, ok := recapProjection(row, true)
+	result, ok := publicRecap.project(row)
 	if !ok {
 		return nil, usercontent.ErrMissing
 	}
 	return result, nil
 }
 
-func recapProjection(row record, public bool) (record, bool) {
-	result, ok := recapFields(row, public)
+type recapView uint8
+
+const (
+	ownerRecap recapView = iota
+	publicRecap
+	mcpRecap
+)
+
+func (v recapView) project(row record) (record, bool) {
+	result, ok := v.fields(row)
 	if !ok {
 		return nil, false
 	}
@@ -245,13 +253,13 @@ func recapProjection(row record, public bool) (record, bool) {
 		{"conversation_refs", "id title emoji started_at duration_seconds", true},
 	} {
 		raw, present := row[schema.name]
-		if !public && schema.name == "memories_learned" && present && raw == nil {
+		if v != publicRecap && schema.name == "memories_learned" && present && raw == nil {
 			return nil, false
 		}
-		if public && schema.private {
+		if v == publicRecap && schema.private {
 			raw = nil
 		}
-		items, ok := projectList(raw, strings.Fields(schema.fields))
+		items, ok := v.projectList(raw, strings.Fields(schema.fields))
 		if !ok {
 			return nil, false
 		}
@@ -270,17 +278,17 @@ func recapProjection(row record, public bool) (record, bool) {
 	return result, true
 }
 
-func recapFields(row record, public bool) (record, bool) {
+func (v recapView) fields(row record) (record, bool) {
 	result := record{}
-	if !public {
-		if _, valid := recapValue("visibility", row["visibility"]); !valid {
+	if v != publicRecap {
+		if _, valid := v.value("visibility", row["visibility"]); !valid {
 			return nil, false
 		}
 		result["visibility"] = row["visibility"]
 		for k := range strings.FieldsSeq("status generated_at regenerated_at window_basis covers_until coverage_basis read_contract_version action_items_coverage memories_learned_count memories_learned_coverage") {
 			if value, ok := row[k]; ok {
 				// Extra fields are untyped in Python. Only actual timestamps are serialized.
-				if stamp, isTime := value.(time.Time); isTime {
+				if stamp, isTime := value.(time.Time); isTime && v == ownerRecap {
 					value = pyvalue.DateTime(stamp)
 				}
 				result[k] = value
@@ -289,21 +297,21 @@ func recapFields(row record, public bool) (record, bool) {
 	}
 	for _, name := range []string{"id", "date", "headline", "overview", "day_emoji", "created_at", "window_start", "window_end"} {
 		value := row[name]
-		if public && (name == "created_at" || strings.HasPrefix(name, "window_")) {
+		if v == publicRecap && (name == "created_at" || strings.HasPrefix(name, "window_")) {
 			value = nil
 		}
-		value, valid := recapValue(name, value)
+		value, valid := v.value(name, value)
 		if !valid {
 			return nil, false
 		}
 		result[name] = value
 	}
-	stats, ok := recapStats(row["stats"], public)
+	stats, ok := v.stats(row["stats"])
 	result["stats"] = stats
 	return result, ok
 }
 
-func recapStats(value any, public bool) (record, bool) {
+func (v recapView) stats(value any) (record, bool) {
 	if value == nil {
 		return nil, true
 	}
@@ -315,25 +323,25 @@ func recapStats(value any, public bool) (record, bool) {
 	for key := range strings.FieldsSeq("total_conversations total_duration_minutes action_items_count memories_created action_items_created watching_minutes proactive_moments memories_learned_count summarized_conversations watching_minutes_basis watching_coverage reported_device_watching_minutes watching_by_hour") {
 		value := raw[key]
 		if key == "watching_by_hour" {
-			if public || value == nil {
+			if v == publicRecap || value == nil {
 				stats[key] = nil
 				continue
 			}
-			items, valid := projectList(value, []string{"hour", "minutes"})
+			items, valid := v.projectList(value, []string{"hour", "minutes"})
 			if !valid {
 				return nil, false
 			}
 			stats[key] = items
 			continue
 		}
-		value, valid := recapValue(key, value)
+		value, valid := v.value(key, value)
 		if !valid {
 			return nil, false
 		}
 		stats[key] = value
 	}
 	if unit, ok := raw["watching_minutes_unit"]; ok {
-		if _, valid := recapValue("watching_minutes_unit", unit); !valid {
+		if _, valid := v.value("watching_minutes_unit", unit); !valid {
 			return nil, false
 		}
 		stats["watching_minutes_unit"] = unit
@@ -341,7 +349,7 @@ func recapStats(value any, public bool) (record, bool) {
 	return stats, true
 }
 
-func projectList(raw any, fields []string) ([]record, bool) {
+func (v recapView) projectList(raw any, fields []string) ([]record, bool) {
 	if raw == nil {
 		return nil, true
 	}
@@ -361,11 +369,11 @@ func projectList(raw any, fields []string) ([]record, bool) {
 			if field == "category" && !present {
 				value = ""
 			}
-			value, valid := recapValue(field, value)
+			value, valid := v.value(field, value)
 			if !valid {
 				return nil, false
 			}
-			if field == "latitude" || field == "longitude" {
+			if v == ownerRecap && (field == "latitude" || field == "longitude") {
 				value = coordinate(value)
 			}
 			item[field] = value
@@ -375,7 +383,7 @@ func projectList(raw any, fields []string) ([]record, bool) {
 	return items, true
 }
 
-func recapValue(key string, value any) (any, bool) {
+func (v recapView) value(key string, value any) (any, bool) {
 	if value == nil {
 		return nil, key != "memory_id" && key != "content" && key != "category" && key != "watching_minutes_unit"
 	}
@@ -395,20 +403,40 @@ func recapValue(key string, value any) (any, bool) {
 		_, ok := value.(bool)
 		return value, ok
 	case "created_at", "window_start", "window_end", "captured_at", "started_at", "hour":
-		stamp := pyvalue.DateTime(value)
-		return stamp, stamp != ""
+		// MCP resolves offsets after computing generated_at and covers_until.
+		// Keep strings and timestamps intact until then, including legacy rows.
+		if v == ownerRecap {
+			stamp := pyvalue.DateTime(value)
+			return stamp, stamp != ""
+		}
+		switch value.(type) {
+		case time.Time, string:
+			return value, true
+		}
 	case "latitude", "longitude":
 		switch value.(type) {
 		case float64, int64:
 			return value, true
 		}
 	case "duration_seconds", "total_conversations", "total_duration_minutes", "action_items_count", "memories_created", "action_items_created", "watching_minutes", "proactive_moments", "memories_learned_count", "summarized_conversations", "reported_device_watching_minutes", "minutes":
-		return pyvalue.Integer(value)
+		return v.count(value)
 	default:
 		_, ok := value.(string)
 		return value, ok
 	}
 	return nil, false
+}
+
+// Only the owner response model coerces text and booleans to counts.
+func (v recapView) count(value any) (int64, bool) {
+	switch value.(type) {
+	case int64, float64:
+		return pyvalue.Integer(value)
+	}
+	if v == ownerRecap {
+		return pyvalue.Integer(value)
+	}
+	return 0, false
 }
 
 func recapMatches(row record, terms []string, fold cases.Caser) bool {
@@ -445,50 +473,4 @@ func recapMatches(row record, terms []string, fold cases.Caser) bool {
 		}
 	}
 	return len(terms) > 0
-}
-
-// RecapTime accepts both Firestore timestamps and the ISO strings written by
-// the recap window producer. Legacy dates without an offset are UTC.
-func RecapTime(value any) (time.Time, bool) {
-	return pyvalue.Timestamp(value)
-}
-
-// MCPRecap projects a read-masked recap. Memory fields require both the
-// credential's scope and its current persisted grant, including on legacy rows.
-func MCPRecap(raw map[string]any, memories bool) (map[string]any, bool) {
-	row, ok := recapProjection(raw, false)
-	if !ok {
-		return nil, false
-	}
-	delete(row, "visibility")
-	stats, valid := row["stats"].(record)
-	if !valid || stats == nil {
-		stats = record{}
-		row["stats"] = stats
-	}
-	if !memories {
-		for _, key := range []string{"memories_learned", "memories_learned_count", "memories_learned_coverage"} {
-			delete(row, key)
-		}
-		delete(stats, "memories_learned_count")
-		delete(stats, "memories_created")
-	} else {
-		learned, valid := row["memories_learned"].([]record)
-		if !valid {
-			return nil, false
-		}
-		row["memories_learned_count"] = len(learned)
-		if row["memories_learned_coverage"] == nil {
-			row["memories_learned_coverage"] = "not_recorded_by_legacy_producer; creations_not_reconstructed"
-			if _, found := raw["memories_learned"]; found {
-				row["memories_learned_coverage"] = "legacy_review_selection; coverage_unknown; not all stored memories"
-			}
-		}
-		stats["memories_learned_count"] = len(learned)
-		stats["stored_memories_created"] = stats["memories_created"]
-		stats["fetchable_memories_created"] = nil
-		stats["fetchable_memory_count_status"] = "not_measured; storage total is not a visible-memory count"
-		stats["memory_count_basis"] = "storage_created_in_window; may include memories ineligible for review"
-	}
-	return row, true
 }

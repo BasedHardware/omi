@@ -33,7 +33,7 @@ func TestPeopleProfileRetriesTransientFailure(t *testing.T) {
 
 func TestUserContentRequiresCodec(t *testing.T) {
 	var b batch
-	opt := options{names: []string{"user-content"}}
+	opt := options{mode: ModeFull, names: []string{"user-content"}}
 	t.Setenv("ENCRYPTION_SECRET", "")
 	if b.configure(opt) == nil {
 		t.Fatal("accepted missing people encryption key")
@@ -53,5 +53,26 @@ func TestRecapListBudget(t *testing.T) {
 	b.bindPeople(&store)
 	if store.RecapMaxDocuments != 31 || store.RecapReadBudget != 32*time.Second {
 		t.Fatalf("recap list budget = %d documents, %v", store.RecapMaxDocuments, store.RecapReadBudget)
+	}
+}
+
+// Wave 2B has the public shared recap, without an owner encryption key.
+func TestSharedRecapWithoutOwnerCodec(t *testing.T) {
+	t.Setenv("ENCRYPTION_SECRET", "")
+	opt := options{names: []string{"user-content"}, mode: ModeReadOnly}
+	selected, err := registeredUnits().resolve(opt.mode, opt.names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b batch
+	if err = b.configure(opt); err != nil {
+		t.Fatal(err)
+	}
+	unit, err := selected[0].bind(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unit.Routes) != 1 || unit.Routes[0].Pattern != "/v1/daily-summaries/{summary_id}/shared" {
+		t.Fatal("unexpected read-only user-content routes")
 	}
 }
