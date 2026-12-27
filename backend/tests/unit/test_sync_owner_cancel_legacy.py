@@ -137,8 +137,8 @@ def test_held_legacy_upload_is_fenced_and_every_copy_erased():
     assert sorted(eraser.erased) == [f'chunks/{OWNER}/cap-held/10.wav.enc', f'chunks/{OWNER}/cap-held/30.wav.enc']
     assert eraser.archives == [(OWNER, JOB)]
     assert ('hold', OWNER, 'h1') not in store.rows and ('hold', OWNER, 'h2') not in store.rows
-    # Both unprocessed holds leave the owner's pending total.
-    assert store.rows[('summary', OWNER, 'current')] == {'version': 2, 'seconds': 60.0, 'count': 3}
+    # Ordinary retained audio already left the pending total. Only held seconds are deducted.
+    assert store.rows[('summary', OWNER, 'current')] == {'version': 2, 'seconds': 70.0, 'count': 4}
     ledger = store.rows[('ledger', OWNER, CONTENT)]
     assert ledger['status'] == 'owner_cancelled' and ledger['pending_cap_hold_ids'] == []
     assert ledger['owner_cancel_erased_at'] == NOW and ledger['expires_at'] is not None
