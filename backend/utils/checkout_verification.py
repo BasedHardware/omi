@@ -194,6 +194,19 @@ def linked_plans(uid: str, customer: str, *, ending: bool = False) -> Iterator[A
         uncertain('checkout_customer', 'unavailable')
 
 
+def prevents_reactivation(uid: str, customer: str | None) -> bool:
+    """Reactivating an ending plan can duplicate an existing renewal without opening Checkout."""
+    if not verifying_checkout(uid):
+        return False
+    if valid_id(customer, 'cus_') and any(linked_plans(uid, customer)):
+        return True
+    try:
+        check_owner(uid)
+    except AlreadySubscribed:
+        return True
+    return False
+
+
 def check_owner(uid: str) -> None:
     try:
         for hit in stripe_uid_heal.search_hits(uid, all_pages=True):

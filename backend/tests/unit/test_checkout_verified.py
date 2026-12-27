@@ -11,6 +11,7 @@ import pytest
 import stripe
 
 from database import checkout_intents
+from models.users import PlanType
 from routers import payment
 from tests.unit.test_checkout_before_webhook import buy, buyer  # noqa: F401
 from tests.unit.test_checkout_first_subscription import PRICE, UID, checkout  # noqa: F401
@@ -447,6 +448,47 @@ def test_verified_pending_cancel_still_uses_existing_reactivation(verified, monk
     assert buy(verified).json()['status'] == 'reactivated'
     verified.modify.assert_called_once_with('sub_existing', cancel_at_period_end=False)
     verified.create.assert_not_called()
+
+
+@pytest.mark.parametrize('stored', [False, True])
+@pytest.mark.parametrize('other', ['linked', 'other-payer', 'stale', 'unavailable', 'off'])
+def test_check_other_renewing_plan_before_reactivation(verified, monkeypatch, stored, other):
+    verified.store.rows['users', UID]['stripe_customer_id'] = 'cus_other'
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda _: 'cus_other')
+    if stored:
+        verified.stored.stripe_subscription_id = 'sub_existing'
+        verified.stored.plan = PlanType.unlimited_v2
+        verified.stored.current_price_id = PRICE
+        verified.stored.cancel_at_period_end = True
+        verified.stored.current_period_end = verified.payload['current_period_end']
+    if other == 'off':
+        del verified.store.rows[RULE]['verified_checkout']
+    ending = dict(verified.payload, cancel_at_period_end=True, cancel_at=verified.payload['current_period_end'])
+    second = dict(verified.payload, id='sub_second', customer='cus_other' if other == 'linked' else 'cus_second')
+    listing = [ending, second] if other == 'linked' else [ending]
+    verified.list_subscriptions.return_value.data = [stripe.Subscription.construct_from(r, 'fake') for r in listing]
+    if other == 'unavailable':
+        verified.search.side_effect = stripe.APIConnectionError('down')
+    elif other != 'linked':
+        verified.search.return_value.data = [ending, second]
+    live = {'sub_existing': ending, 'sub_second': second}
+    if other == 'stale':
+        live['sub_second'] = dict(second, metadata={'uid': 'different-owner'})
+    verified.retrieve.side_effect = lambda sid: stripe.Subscription.construct_from(live[sid], 'fake')
+    response = buy(verified)
+    verified.create.assert_not_called()
+    if other in ('linked', 'other-payer'):
+        assert response.status_code in (400, 409), response.text
+        verified.modify.assert_not_called()
+        verified.renewal_write.assert_not_called()
+        verified.writes.assert_not_called()
+    else:
+        assert response.json()['status'] == 'reactivated'
+        verified.modify.assert_called_once_with('sub_existing', cancel_at_period_end=False)
+        if other == 'off':
+            verified.search.assert_not_called()
+        else:
+            assert verified.signal.called
 
 
 def test_opaque_customer_and_identity_change_never_reuse_a_prior_url(verified, monkeypatch):

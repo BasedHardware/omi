@@ -717,6 +717,8 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
             # If resubscribing to the same plan, just remove cancellation
             current_interval = stripe_sub_dict['items']['data'][0]['price'].get('recurring', {}).get('interval')
             if price_ids_match_plan_and_interval(current_price_id, target_price_id, current_interval):
+                if checkout_verification.prevents_reactivation(uid, stripe_sub_dict.get('customer')):
+                    raise HTTPException(status_code=409, detail=EXISTING_SUBSCRIPTION_DETAIL)
                 resumed = stripe.Subscription.modify(
                     current_subscription.stripe_subscription_id, cancel_at_period_end=False
                 )

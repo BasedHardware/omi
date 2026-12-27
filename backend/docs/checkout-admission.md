@@ -127,8 +127,11 @@ retrieves candidates by ID and requires the same customer and owner, a current
 billing period, automatic collection, and a positive recurring paid catalog
 price. Active, trialing and past-due plans qualify while still renewing.
 Creator apps, paused collection, fixed ends, prepaid codes, scheduled cancellations
-and terminal plans cannot establish a duplicate. A recovered same-plan scheduled
-cancellation still goes through reactivation. The stored-ID rules above, Play
+and terminal plans cannot establish a duplicate. Before resuming a stored or
+recovered cancellation on the same plan, check the customer and owner for an
+existing renewal. A verified match takes the management path before any
+subscription modification. An inconclusive probe emits a signal and preserves
+the existing reactivation path. The stored-ID rules above, Play
 eligibility, price validation and trial restrictions remain in force.
 
 A completed Checkout also needs a live verified plan. A verified recent plan or
