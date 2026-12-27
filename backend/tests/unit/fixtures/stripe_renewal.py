@@ -108,7 +108,9 @@ def env(monkeypatch):
         {USER: dict(stripe_customer_id=CUSTOMER, subscription=row), SWITCH: dict(enabled=True, percent=100)},
         require_begun=True,
     )
-    e = SimpleNamespace(now=END - 10, db=db, user=db.rows[USER], tasks={}, provider=Mock(return_value=live()))
+    e = SimpleNamespace(
+        now=END - 10, db=db, user=db.rows[USER], tasks={}, enqueue_delay=0, provider=Mock(return_value=live())
+    )
     clock = SimpleNamespace(time=lambda: e.now)
     monkeypatch.setattr(renewal, 'time', clock)
     monkeypatch.setattr(receipts, 'time', clock)
@@ -132,6 +134,7 @@ def env(monkeypatch):
         assert queue == 'synthetic' and audience == url and timeout == 1
         assert not any(value in name for value in (UID, SID, CUSTOMER))
         e.tasks.setdefault(name, (schedule_at, payload))
+        e.now += e.enqueue_delay
 
     monkeypatch.setattr(renewal.cloud_tasks, 'enqueue_named_task', schedule)
     return e

@@ -733,15 +733,13 @@ def test_pending_reference_vetoes_reenrollment(env, kind):
     assert env.db.rows[PROOF]['stopped']
 
 
-def test_worker_keeps_retry_when_next_due_crossed_before_write(env, monkeypatch):
+def test_worker_keeps_retry_when_next_due_crossed_before_write(env):
     enroll(env)
-    real = renewal._schedule
-
-    def slow(*args):
-        real(*args)
-        env.now = END + 120
-
-    monkeypatch.setattr(renewal, '_schedule', slow)
+    env.enqueue_delay = 120
     with pytest.raises(HTTPException) as exc:
         wake(env)
     assert exc.value.status_code == 503
+    assert env.db.rows[PROOF]['due'] == END
+    env.enqueue_delay = 0
+    assert asyncio.run(renewal.reconcile(UID, SID, END, due=END))
+    assert env.db.rows[PROOF]['due'] == END + 600
