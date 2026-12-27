@@ -151,6 +151,22 @@ def _checked(conversation_id: str) -> Iterator[None]:
         raise retryable_processing_response('from_segments_text_unreadable') from error
 
 
+@contextmanager
+def counted_if_damaged(conversation_id: str) -> Iterator[None]:
+    """Count a stored row that can't be decoded, for example its list of corrections. Nobody can open it, so a
+    retry fails, and words that its owner deleted since stay in it until they delete it."""
+    try:
+        yield
+    except READ_ERRORS:
+        raise
+    except Exception:
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='left_alone', reason='unreadable').inc()
+        logger.warning(
+            'from_segments_text_left_alone reason=unreadable upload=%s', hash_log_identifier(conversation_id)
+        )
+        raise
+
+
 def untouched_passages(uid: str, conversation_id: str, recording_id: str, passages: list[Passage]) -> list[Passage]:
     """The passages from which the owner removed nothing. Without one there is nothing to store."""
     with _checked(conversation_id):
