@@ -160,6 +160,7 @@ def action_items_sync_page_core(
             updated_since=updated_since,
             after=after,
             limit=limit,
+            budget=budget,
         )
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)

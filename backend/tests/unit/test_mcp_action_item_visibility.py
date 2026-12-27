@@ -218,3 +218,32 @@ def test_rest_complete_task_page_records_budget(monkeypatch, reads, arguments):
     monkeypatch.setattr(ListReadBudget, 'observe', observe)
     assert mcp.get_action_items(Response(), uid='u', **arguments) == []
     observe.assert_called_once_with('complete')
+
+
+def test_rest_sync_refill_uses_remaining_budget(monkeypatch):
+    now = [0]
+    budget = ListReadBudget(deadline_monotonic=10, clock=lambda: now[0])
+    monkeypatch.setattr(mcp, 'list_read_budget_for_request', lambda *args, **kwargs: budget)
+    query = MagicMock()
+    monkeypatch.setattr(action_items.action_item_sync_db, 'get_firestore_client', lambda: query)
+    for method in ('collection', 'document', 'where', 'order_by', 'select', 'limit', 'start_after'):
+        getattr(query, method).return_value = query
+
+    def stream(**kwargs):
+        if not now[0]:
+            now[0] = 3
+            return [SimpleNamespace(id=uid, to_dict=lambda: {'hidden': True}) for uid in ('a', 'b')]
+        raise DeadlineExceeded('slow refill')
+
+    query.stream.side_effect = stream
+    response = Response()
+    with pytest.raises(HTTPException) as error:
+        mcp.get_action_items(response, updated_since=START.isoformat(), limit=1, uid='u')
+    assert error.value.status_code == 503
+    assert error.value.headers['Retry-After'] == mcp._REST_RETRY_AFTER
+    assert 'X-Next-Cursor' not in response.headers
+    assert [call.kwargs for call in query.stream.call_args_list] == [
+        {'timeout': 10, 'retry': FIRESTORE_NO_RETRY},
+        {'timeout': 7, 'retry': FIRESTORE_NO_RETRY},
+    ]
+    assert budget.docs_scanned == 2
