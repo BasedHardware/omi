@@ -611,6 +611,32 @@ def load_profiles(root: Path) -> dict[str, Rules]:
     return {path: profile_rules((root / path).read_text(encoding='utf-8')) for path in SYNC_FAMILY_PROFILES}
 
 
+def unused_keep_files(root: Path) -> list[str]:
+    deploy = root / 'backend/deploy'
+    files = sorted(deploy.rglob('*.keep'))
+    if not files:
+        return []
+
+    def items(mapping, key):
+        value = mapping.get(key) if isinstance(mapping, dict) else None
+        return value if isinstance(value, list) else []
+
+    referenced = set()
+    for profile in deploy.glob('cloud_run_gmp_*.yaml'):
+        document = yaml.safe_load(profile.read_text(encoding='utf-8'))
+        spec = document.get('spec') if isinstance(document, dict) else None
+        for endpoint in items(spec, 'endpoints'):
+            for rule in items(endpoint, 'metricRelabeling'):
+                referenced.update(name for name in items(rule, 'keepDirs') if isinstance(name, str))
+
+    return [
+        f'{file.relative_to(root)}: no backend/deploy/cloud_run_gmp_*.yaml profile reads this file via '
+        'keepDirs. Add the metric patterns to the inline keep regexes instead and remove the .keep file.'
+        for file in files
+        if file.is_file() and (file.parent.parent != deploy or file.parent.name not in referenced)
+    ]
+
+
 def run(root: Path) -> list[str]:
     profiles = load_profiles(root)
     defined: list[Metric] = []
@@ -621,7 +647,7 @@ def run(root: Path) -> list[str]:
             found, unresolved = metrics(source, file.relative_to(root).as_posix(), root)
             defined.extend(found)
             problems.extend(unresolved)
-    return problems + findings(defined, profiles) + redundant_keep_branches(profiles)
+    return problems + findings(defined, profiles) + redundant_keep_branches(profiles) + unused_keep_files(root)
 
 
 def main(argv: list[str] | None = None) -> int:
