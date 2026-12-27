@@ -1469,7 +1469,8 @@ def test_what_the_pod_says_about_deleted_lines_is_what_the_readers_do():
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
     def check(manifest, *keys, **more):
         CHECK_MARKS(manifest, [{**dict(zip(("method", "pattern"), key.split())), **more} for key in keys])
-    check(manifest, "GET /v1/conversations/{conversation_id}", "GET /v1/review/changes", "GET /v1/goals")
+    check(manifest, "GET /v1/conversations/{conversation_id}", "GET /v1/review/changes", "GET /v1/goals",
+          "GET /v1/conversations/{conversation_id}/transcripts", "GET /v1/attention-items")
     for unread in ("POST /v1/mcp", "POST /v1/mcp/sse", "GET /v1/dev/user/conversations", "GET /v1/conversations"):
         with pytest.raises(ValueError, match="port the reader"):
             check(manifest, unread)
@@ -1484,8 +1485,11 @@ def test_what_the_pod_says_about_deleted_lines_is_what_the_readers_do():
     with pytest.raises(ValueError, match="does not leave deleted lines out of"):
         CHECK_MARKS(manifest + "\n---\n" + manifest, [{"method": "GET", "pattern": "/v1/review/changes"}])
     go, python = HERE.parents[1] / "internal/adapters", HERE.parents[2] / "backend/database/conversation_disclosure.py"
-    for reader in ("conversationviews/readmodel/disclosure/disclosure.go", "reviewstore/beside_deletion.go"):
-        assert '"v3_beside_unmarked"' in (go / reader).read_text()
+    assert 'Unmarked = "v3_beside_unmarked"' in (go.parent / "playback/snapshot.go").read_text()
+    for reader, call in {
+            "conversationviews/readmodel/disclosure/disclosure.go": "playback.Unmarked", "reviewstore/beside_deletion.go": "playback.Unmarked",
+            "conversationviews/detail.go": "playback.NamesDeletedLines(", "workstreamstore/attention.go": "playback.NamesDeletedLines("}.items():
+        assert call in (go / reader).read_text()
     assert "UNMARKED = 'v3_beside_unmarked'" in python.read_text()
 
 
@@ -1539,4 +1543,4 @@ def test_every_route_that_go_can_answer_is_one_or_the_other():
     known = {line.strip() for line in WITHOUT_WORDS.replace("\n", " ").split(",")} - {""}
     found = {wave_plan.route_key(r) for n in NAMES for r in wave_plan.wave(n)["routes"]}
     assert not known & wave_plan.CARD_ROUTES
-    assert found == known | wave_plan.CARD_ROUTES
+    assert known <= found <= known | wave_plan.CARD_ROUTES

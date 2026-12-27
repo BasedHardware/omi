@@ -605,8 +605,8 @@ def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None) -> 
 # The routes that answer with the words of a stored conversation. A deletion marks lines on the conversation beside it
 # (`v3_beside_unmarked`, backend/database/conversation_disclosure.py), and a reader that does not know the field shows them.
 CARD_ROUTES = frozenset({
-    'GET /v1/conversations', 'GET /v1/conversations/{conversation_id}', 'GET /v1/dev/user/conversations', 'GET /v1/review/changes',
-    'POST /v1/mcp', 'POST /v1/mcp/sse',
+    'GET /v1/conversations', 'GET /v1/conversations/{conversation_id}', 'GET /v1/conversations/{conversation_id}/transcripts',
+    'GET /v1/dev/user/conversations', 'GET /v1/review/changes', 'GET /v1/attention-items', 'POST /v1/mcp', 'POST /v1/mcp/sse',
 })
 
 
@@ -715,7 +715,8 @@ def restore(saved: dict, live: dict, apid_manifest: str | None = None) -> dict:
     put back from the saved pre-conversion map. Everything else, other hosts' changes since the
     conversion included, stays as it is live. Keeps the live fingerprint, so the PUT is fenced.
     Refuses unless the same hosts select that matcher in both maps, and if the saved matcher would
-    send a graduated route back to Python, or a conversation to an apid that would show deleted lines."""
+    send a graduated route back to Python, a request to apid outside every reviewed stage, or a
+    conversation to an apid that would show deleted lines."""
     if saved.get('name') != live.get('name'):
         raise ValueError('the saved map is for another URL map')
     name = canary._matcher(saved)['name']
@@ -738,6 +739,7 @@ def restore(saved: dict, live: dict, apid_manifest: str | None = None) -> dict:
     if lost:
         raise ValueError(f'the saved map sends graduated routes back to Python in {lost}, which no longer '
                          'serves them (README, Graduated routes)')
+    routed_units(out)  # As before an install: every rule to apid is a reviewed stage of a wave.
     check_deletion_marks(apid_manifest, routed_words(out))
     return out
 

@@ -81,6 +81,9 @@ def _loaded_notifications(*, real_backoff=False) -> Iterator[Tuple[ModuleType, M
             'models.notification_message',
             NotificationMessage=notification_message,
         ),
+        'utils.conversations.media_disclosure': _module(
+            'utils.conversations.media_disclosure', without_named_lines=lambda row: row
+        ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',
             deserialize_conversation=lambda v: v,

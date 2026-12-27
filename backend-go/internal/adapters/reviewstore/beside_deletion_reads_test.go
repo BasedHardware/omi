@@ -116,7 +116,7 @@ func (n manyUnchecked) ScanChildren(_ []string, scan docstore.GroupScan) ([]docs
 }
 
 func TestDeletedBesideReadsEveryUncheckedDeletion(t *testing.T) {
-	for _, n := range []int{markerPage, maxBeside - 1} {
+	for _, n := range []int{markerPage, maxBeside} {
 		living := onRecording("first")
 		living["of "+strconv.Itoa(n-1)] = living["kept"]
 		found, err := deletedBeside(manyUnchecked(n), living)
@@ -124,7 +124,7 @@ func TestDeletedBesideReadsEveryUncheckedDeletion(t *testing.T) {
 			t.Errorf("%d: %v, %v; want the last one to count", n, found, err)
 		}
 	}
-	if found, err := deletedBeside(manyUnchecked(maxBeside), onRecording("first")); !errors.Is(err, docstore.ErrDeletionsUnread) || found != nil {
+	if found, err := deletedBeside(manyUnchecked(maxBeside+1), onRecording("first")); !errors.Is(err, docstore.ErrDeletionsUnread) || found != nil {
 		t.Errorf("too many: %v, %v; want the refusal", found, err)
 	}
 }

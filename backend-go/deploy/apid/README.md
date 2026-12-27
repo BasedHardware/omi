@@ -94,6 +94,7 @@ deletion marks lines on the conversation beside it (`v3_beside_unmarked`), and o
 knows the field leaves them out. `CARD_ROUTES` names the routes that answer with a conversation's
 words; the pod annotation `omi.ai/deletion-marks` names the ones whose reader is ported. Add a route
 there together with its reader; a test wants every route of every wave named as one or the other.
+The provider transcripts and the attention items are named although no wave has them yet.
 MCP and the Developer list are not ported, so they stay at 0. The app's list counts too, unless its
 route asks for `statuses=in_progress`, as P1 does: those are recordings, not conversations. A backend that writes the marks needs
 this apid first; on the way back the writer goes first.
@@ -192,7 +193,9 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   on those waves cannot be planned.
 - `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
   a graduated route to a Python that no longer serves it, or, without `--apid-manifest`, any
-  conversation to apid.
+  conversation to apid. It also refuses one with a rule to apid that is no reviewed stage. A wave
+  that is bound to a query or a header, as P1 is, has no carried form: without them the rule
+  would move the whole path.
 - Their app-client contract lives in `backend/scripts/openapi_go_app_client.json`. A contract
   change is made there and in Go.
 - The dev project's own Python backend and local Python return 404 or 405 for these routes.

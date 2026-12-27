@@ -121,8 +121,9 @@ func TestJournalHidesOldChangesOfAConversationBesideADeletion(t *testing.T) {
 		}, none},
 		"a time is named": {func(b *besideJournal) { b.card["v3_beside_unmarked"] = []any{b.span("gone", 3, 9)} }, none},
 		"a time is named as text": {func(b *besideJournal) {
-			b.card["v3_beside_unmarked"] = []any{map[string]any{"start": b.said(3).Format(time.RFC3339), "end": b.said(9).Format(time.RFC3339)}}
-		}, none},
+			b.card["v3_beside_unmarked"] = []any{map[string]any{"conversation_id": "gone", "start": b.said(3).Format(time.RFC3339), "end": b.said(9)}}
+		}, newChanges},
+		"a time of no deletion is named": {func(b *besideJournal) { b.card["v3_beside_unmarked"] = []any{b.span("", 3, 9), b.span("a/b", 3, 9)} }, newChanges},
 		"a line is named and the rest not cleaned": {func(b *besideJournal) {
 			b.card = map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{"s"}}}}
 		}, none},
@@ -147,7 +148,27 @@ func TestJournalHidesOldChangesOfAConversationBesideADeletion(t *testing.T) {
 		"the recording was merged into another": {func(b *besideJournal) {
 			b.card["v3_recording_ids"] = []any{"first"}
 			b.card["v3_clean_of_deletions"] = nil
+			b.rec["sync_merged_from"] = []any{"first"}
 		}, newChanges},
+		"the recording says it was merged, and the other one does not": {func(b *besideJournal) {
+			b.card["v3_recording_ids"] = []any{"first"}
+			b.card["v3_clean_of_deletions"] = nil
+		}, none},
+		"a merged recording still holds a deleted part": {func(b *besideJournal) {
+			b.card["v3_recording_ids"] = []any{"holds"}
+			b.card["v3_clean_of_deletions"] = nil
+			b.rec["sync_merged_from"] = []any{"holds"}
+		}, none},
+		"a merged recording is still there": {func(b *besideJournal) {
+			b.card["v3_recording_ids"] = []any{"lives"}
+			b.card["v3_clean_of_deletions"] = nil
+			b.rec["sync_merged_from"] = []any{"lives"}
+		}, none},
+		"a merged recording gave its claims to a third one": {func(b *besideJournal) {
+			b.card["v3_recording_ids"] = []any{"moved"}
+			b.card["v3_clean_of_deletions"] = nil
+			b.rec["sync_merged_from"] = []any{"moved"}
+		}, none},
 		"nobody knows which one was deleted": {func(b *besideJournal) {
 			b.rec["deleted_spans"] = []any{map[string]any{"start": b.said(60), "end": b.said(90)}}
 		}, none},
@@ -175,6 +196,29 @@ func TestJournalHidesOldChangesOfAConversationBesideADeletion(t *testing.T) {
 		"the end of the deleted part is not known": {func(b *besideJournal) {
 			delete(b.card, "v3_clean_of_deletions")
 			b.rec["deleted_spans"] = []any{map[string]any{"conversation_id": "gone", "start": b.said(60)}}
+		}, none},
+		"the deleted part ends before it starts": {func(b *besideJournal) {
+			delete(b.card, "v3_clean_of_deletions")
+			b.rec["deleted_spans"] = []any{b.span("gone", 70, 20)}
+		}, none},
+		"the deleted part has no length": {func(b *besideJournal) {
+			delete(b.card, "v3_clean_of_deletions")
+			b.rec["deleted_spans"] = []any{b.span("gone", 70, 70)}
+		}, none},
+		"a claim is one word far away": {func(b *besideJournal) {
+			delete(b.card, "v3_clean_of_deletions")
+			b.rec["deleted_spans"] = nil
+			b.rec["claims"] = []any{b.span("gone", 80, 80)}
+		}, newChanges},
+		"the name on a claim is none": {func(b *besideJournal) { b.rec["claims"] = []any{b.span("kept", 0, 60), b.span("a/b", 61, 90)} }, none},
+		"a clean proof without a readable name proves nothing": {func(b *besideJournal) {
+			b.card["v3_clean_of_deletions"] = []any{"a/b", ""}
+			delete(b.card, "v3_cleaned_at")
+			delete(b.rec, "deleted_spans")
+		}, allChanges},
+		"nor does it for a part with that name": {func(b *besideJournal) {
+			b.card["v3_clean_of_deletions"] = []any{"a/b"}
+			b.rec["deleted_spans"] = []any{b.span("a/b", 50, 90)}
 		}, none},
 		"nothing was deleted beside it": {func(b *besideJournal) {
 			delete(b.card, "v3_clean_of_deletions")
@@ -214,11 +258,17 @@ func TestJournalHidesOldChangesOfAConversationBesideADeletion(t *testing.T) {
 			b.rec["deleted_spans"] = []any{map[string]any{
 				"conversation_id": "gone", "start": b.said(60).Format(time.RFC3339), "end": b.said(90).Format(time.RFC3339),
 			}}
-		}, newChanges},
+		}, none}, // The backend stores timestamps. What another reader could take for another time is no time here.
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := openBesideJournal(t)
-			b.seed(t, "users/"+journalOwner+"/conversations/first", map[string]any{"recording": true, "deleted": true, "sync_merged_into": "rec"})
+			for id, other := range map[string]map[string]any{
+				"first": {}, "lives": {"deleted": false}, "holds": {"deleted_spans": []any{b.span("gone", 0, 9)}}, "moved": {"v3_claims_transferred_to": "third"},
+			} {
+				merged := map[string]any{"recording": true, "deleted": true, "sync_merged_into": "rec"}
+				maps.Copy(merged, other)
+				b.seed(t, "users/"+journalOwner+"/conversations/"+id, merged)
+			}
 			tc.change(&b)
 			b.write(t)
 			got, body := b.shown(t)
@@ -291,6 +341,10 @@ func TestJournalWaitsForTheComparisonWithAnotherDevice(t *testing.T) {
 		"it began in the last line":          {check: map[string]any{"start": 179, "end": 300}, want: none},
 		"it began after":                     {check: map[string]any{"start": 181, "end": 300}, want: allChanges},
 		"when it was said is not known":      {check: map[string]any{"end": 5}, want: none},
+		"it ended before it began":           {check: map[string]any{"start": 400, "end": 300}, want: none},
+		"it lies far away on its recording":  {check: map[string]any{"recordings": []any{"other", "rec"}, "start": 400, "end": 420}, want: none},
+		"it lies on one merged into it":      {check: map[string]any{"recordings": []any{"absorbed"}, "start": 400, "end": 420}, want: none},
+		"it lies on one its own went into":   {card: map[string]any{"v3_recording_ids": []any{"absorbed"}}, check: map[string]any{"recordings": []any{"rec"}, "start": 400, "end": 420}, want: none},
 		"a merge took it, nobody deleted it": {check: map[string]any{"left": []any{"kept"}}, marker: map[string]any{"sync_merged_into": "kept"}, want: allChanges},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -298,6 +352,8 @@ func TestJournalWaitsForTheComparisonWithAnotherDevice(t *testing.T) {
 			b.card["v3_clean_of_deletions"] = nil
 			maps.Copy(b.card, tc.card)
 			delete(b.rec, "deleted_spans")
+			b.rec["sync_merged_from"] = []any{"absorbed"}
+			b.seed(t, "users/"+journalOwner+"/conversations/absorbed", map[string]any{"recording": true, "deleted": true, "sync_merged_into": "rec"})
 			check := map[string]any{"recordings": []any{"another"}, "until": b.deleted}
 			for field, value := range tc.check {
 				if second, ok := value.(int); ok {
@@ -322,6 +378,7 @@ func TestJournalHidesOldTasksAndMemoriesOfAConversationBesideADeletion(t *testin
 	b := openBesideJournal(t)
 	owner := "users/" + journalOwner
 	b.seed(t, owner+"/conversations/apart", map[string]any{"title": "x"})
+	b.seed(t, owner+"/action_items/missing", map[string]any{"conversation_id": "missing"})
 	b.seed(t, owner+"/action_items/kept", map[string]any{"conversation_id": "kept"})
 	b.seed(t, owner+"/action_items/apart", map[string]any{"conversation_id": "apart"})
 	b.write(t)
@@ -338,11 +395,15 @@ func TestJournalHidesOldTasksAndMemoriesOfAConversationBesideADeletion(t *testin
 			change("rewrite-"+id, map[string]any{"before": closedMemory("one", "Words", id)})
 		}
 		change("merge", map[string]any{"before": []any{closedMemory("one", "Words", "apart"), closedMemory("two", "Words", "kept")}})
+		// The conversation behind them is stored no longer, as after a merge by hand: nothing says what was deleted beside it.
+		change("task-missing", map[string]any{"edits": []any{map[string]any{"collection": "action_items", "document_id": "missing"}}})
+		change("rewrite-missing", map[string]any{"before": closedMemory("one", "Words", "missing")})
+		change("both-missing", map[string]any{"before": closedMemory("one", "Words", "missing", "apart")})
 		change("both", map[string]any{"before": closedMemory("one", "Words", "kept", "apart")})
 	}
 	want := []string{
-		"new-both", "new-label", "new-line", "new-merge", "new-rewrite-apart", "new-rewrite-kept", "new-task-apart", "new-task-kept", "new-title",
-		"old-both", "old-rewrite-apart", "old-task-apart",
+		"new-both", "new-both-missing", "new-label", "new-line", "new-merge", "new-rewrite-apart", "new-rewrite-kept", "new-rewrite-missing",
+		"new-task-apart", "new-task-kept", "new-task-missing", "new-title", "old-both", "old-both-missing", "old-rewrite-apart", "old-task-apart",
 	}
 	if got, _ := b.shown(t); !slices.Equal(got, want) {
 		t.Errorf("shown = %v, want %v", got, want)

@@ -39,7 +39,7 @@ import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index, speaker_assignment_access
 from database.conversation_markers import ConversationMarkersUnavailable
-from database.conversation_disclosure import disclose
+from database.conversation_disclosure import disclose, unmarked_lines
 from database.conversation_merge_policy import source_has_merge_receipt
 from database.conversation_markers import deleted_ids
 from database.conversations_v3_fence import ProcessingPersistenceFenced
@@ -2613,8 +2613,12 @@ def get_conversation_photos(
     tags=['conversations'],
 )
 def get_conversation_transcripts_by_models(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    _get_valid_conversation_by_id(uid, conversation_id)
-    return conversations_db.get_conversation_transcripts_by_model(uid, conversation_id)
+    conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    results = conversations_db.get_conversation_transcripts_by_model(uid, conversation_id)
+    if unmarked_lines(conversation):
+        # These lines have other ids than the ones that were deleted, so nothing tells which of them to leave out.
+        return {provider: [] for provider in results}
+    return results
 
 
 @router.delete("/v1/conversations/{conversation_id}", status_code=204, tags=['conversations'])

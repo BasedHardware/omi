@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // offsets are a line's start and end in seconds from the card's start.
@@ -19,8 +18,8 @@ func lineOffsets(line any) (offsets, bool) {
 	if !ok {
 		return offsets{}, false
 	}
-	start, okA := pyvalue.Number(fields["start"])
-	end, okB := pyvalue.Number(fields["end"])
+	start, okA := number(fields["start"])
+	end, okB := number(fields["end"])
 	finite := func(f float64) bool { return !math.IsInf(f, 0) && !math.IsNaN(f) }
 	return offsets{start, end}, okA && okB && finite(start) && finite(end)
 }
@@ -89,23 +88,27 @@ func noSpeech(row readmodel.Row) bool {
 // A line across a cut has no trustworthy word boundary, and the title, the summary and every
 // other text about the whole card may retell what was deleted, so none of them is kept. Where the
 // card is in the pipeline is: without it a client shows a recording that is still going as finished.
-func cut(row readmodel.Row, cuts, owned []window) (readmodel.Row, error) {
+// With points a word at a single instant stays, too, if that lies inside an owned window and outside every cut.
+func cut(row readmodel.Row, cuts, owned []window, points bool) (readmodel.Row, error) {
 	switch row["started_at"].(type) {
 	case time.Time, string:
 	default:
 		return nil, ErrHidden // _instant reads no epoch seconds
 	}
-	origin, _ := pyvalue.Instant(row["started_at"])
+	origin, _ := instant(row["started_at"])
 	var kept []any
 	for _, line := range as[[]any](row["transcript_segments"]) {
 		at, ok := lineOffsets(line)
-		if !ok || at.start < 0 || at.start >= at.end {
+		point := points && 0 < at.start && at.start == at.end
+		if !ok || !point && (at.start < 0 || at.start >= at.end) {
 			continue
 		}
 		if slices.ContainsFunc(cuts, func(w window) bool {
-			return at.start < seconds(origin, w.end) && at.end > seconds(origin, w.start)
+			left, right := seconds(origin, w.start), seconds(origin, w.end)
+			return at.start < right && at.end > left || point && (at.start == left || at.start == right)
 		}) || !slices.ContainsFunc(owned, func(w window) bool {
-			return w.start.Before(w.end) && seconds(origin, w.start) <= at.start && at.end <= seconds(origin, w.end)
+			left, right := seconds(origin, w.start), seconds(origin, w.end)
+			return w.start.Before(w.end) && left <= at.start && at.end <= right && !(point && (at.start == left || at.start == right))
 		}) {
 			continue
 		}

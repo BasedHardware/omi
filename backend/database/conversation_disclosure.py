@@ -26,9 +26,10 @@ MARKS_BESIDE = (CLEAN_OF, CLEANED_AT, UNMARKED)  # what the reader needs of a co
 
 
 def unmarked_lines(row: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The entries of ``UNMARKED`` that say which lines they mean: by id, by a time, or both.
+    """The entries of ``UNMARKED`` that say which lines they mean: by id, by a time of a named deletion, or both.
 
-    One that says neither hides nothing. The living words of the conversation must not go with it.
+    One that says neither hides nothing. The living words of the conversation must not go with it. A time is a stored
+    timestamp, as the writer puts it there. Text is none, so that this reader and Go's cannot read it differently.
     """
     stored = row.get(UNMARKED)
     if not stored:
@@ -42,9 +43,13 @@ def unmarked_lines(row: Mapping[str, Any]) -> list[dict[str, Any]]:
         named = (
             {'ids': known} if (known := [one for one in ids if isinstance(one, str) and one and '/' not in one]) else {}
         )
-        whose = {'conversation_id': str(mark.get('conversation_id'))}
-        start, end = utc_datetime(mark.get('start')), utc_datetime(mark.get('end'))
-        if start is not None and end is not None and start < end:
+        gone = mark.get('conversation_id')
+        whose = {'conversation_id': str(gone)}
+        start, end = (
+            utc_datetime(at) if isinstance(at := mark.get(key), datetime) else None for key in ('start', 'end')
+        )
+        known = bool(named) or isinstance(gone, str) and bool(gone) and '/' not in gone
+        if known and start is not None and end is not None and start < end:
             said = {'text': mark['text']} if named and mark.get('text') else {}
             found.append({**whose, **named, 'start': start, 'end': end, **said})
         elif named:
@@ -150,8 +155,13 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
     return project_intervals(row, spans, claims=claims if pending else None)
 
 
-def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None) -> Disclosure:
-    """Filter a decoded transcript after the reader has verified deletion intent on every claim."""
+def project_intervals(
+    row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None, points: bool = False
+) -> Disclosure:
+    """Filter a decoded transcript after the reader has verified deletion intent on every claim.
+
+    With ``points`` a word at a single instant stays, too, if that lies inside a claim and outside every cut.
+    """
     pending = claims is not None
     if not isinstance(spans, list) or not isinstance(row.get('transcript_segments'), list):
         return Disclosure(None, True)
@@ -174,13 +184,15 @@ def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[s
     incomplete = False
     for segment in row['transcript_segments']:
         try:
-            start, end = _interval(segment)
+            start, end = _interval(segment, point_limit=math.inf if points else None)
         except (ValueError, OverflowError):
             incomplete = True
             continue
-        if any(start < right and end > left for left, right in removed):
+        point = start == end
+        if any(start < right and end > left or point and start in (left, right) for left, right in removed):
             continue
-        if pending and not any(left <= start < end <= right for left, right in active):
+        held = (left < start < right if point else left <= start and end <= right for left, right in active)
+        if pending and not any(held):
             incomplete = True
             continue
         kept.append({k: segment[k] for k in ('id', 'start', 'end', 'text', 'speaker', 'is_user') if k in segment})

@@ -114,8 +114,10 @@ def read_transcript_search_page(
                     if owner_view:
                         batch.append(entry)
                         bookmark = BookmarkDict({'created_at': raw['created_at'], '__name__': doc.id})
-                    else:
+                    elif conversation is None:
                         rows.append(entry)
+                    else:
+                        rows.append(TranscriptScanRow(media_disclosure.without_named_lines(conversation), token))
             finally:
                 close = getattr(stream, 'close', None)
                 if callable(close):

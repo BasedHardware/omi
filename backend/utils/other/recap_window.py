@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import database.conversations as conversations_db
 import database.daily_summaries as daily_summaries_db
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.conversations.media_disclosure import without_named_lines
 
 LOOKBACK = timedelta(days=3)
 MAX_ROWS = 1000
@@ -96,7 +97,7 @@ def read_started_between(
     )
     ids = [str(row['id']) for row in index if keep(row)]
     rows = conversations_db.get_conversations_by_id(uid, ids) if ids else []
-    rows = [row for row in rows if _may_cover(row)]
+    rows = [without_named_lines(row) for row in rows if _may_cover(row)]
     return sorted(rows, key=lambda row: parse_utc(row.get('started_at')) or end)
 
 
@@ -140,7 +141,7 @@ def recorded_rows(uid: str, summary: Dict[str, Any]) -> Optional[List[Dict[str, 
     if not ids or not (summary.get('window_start') or summary.get('coverage_basis') == COVERAGE_BASIS):
         return None
     rows = conversations_db.get_conversations_by_id(uid, ids) or []
-    return [row for row in rows if _may_cover(row)]
+    return [without_named_lines(row) for row in rows if _may_cover(row)]
 
 
 def stored_fields(summary: Dict[str, Any]) -> Dict[str, Any]:

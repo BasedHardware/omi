@@ -12,6 +12,7 @@ from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import (
     CLEAN_OF,
+    UNMARKED,
     disclose,
     project_intervals,
     recorded_no_speech,
@@ -156,6 +157,16 @@ PIECE_DELETED = 'conversation_piece_deleted'
 STATE_FIELDS = ('tile_state', 'home_step', 'v3_derived')
 # What the notes of a card say, without the tasks, events and claims that other readers act on.
 _NOTES = ('title', 'overview', 'sections', 'emoji', 'category')
+# Every other text a stored row has about the whole card. Each can retell a deleted line.
+_RETELLS = (
+    'apps_results',
+    'plugins_results',
+    'user_title',
+    'user_overview',
+    'user_corrections',
+    'user_corrections_compressed',
+    'live_summary',
+)
 
 
 class IntervalView(dict[str, Any]):
@@ -432,7 +443,8 @@ def _project(
         )
     ):
         return row
-    result = project_intervals(row, spans(cuts), claims=spans([w for w in intervals if w[0] < w[1]]))
+    owned = spans([w for w in intervals if w[0] < w[1]])
+    result = project_intervals(row, spans(cuts), claims=owned, points=bool(row.get(UNMARKED)))
     if not result.row:
         return None
     view = IntervalView(result.row, structured={'title': '', 'overview': ''})
@@ -629,8 +641,11 @@ def read_card(
     that only they can tell.
     """
     ids = row.get('v3_recording_ids')
+    ids_out, times_out = _unmarked(row)
     if ids is None or ids == []:
-        return CardRead(row)
+        if not ids_out and not times_out:
+            return CardRead(row)
+        ids = []
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
         return CardRead(None, holds_deleted=True)
     releasing = False
@@ -638,10 +653,13 @@ def read_card(
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
-        sources = page[0] if page else _load(client, user, ids)
+        sources = page[0] if page else _load(client, user, ids) if ids else {}
         anchors = page[2] if page else None
         others: dict[str, list[dict[str, Any]]] = {}
-        allowed: list[_Window] = []
+        # A card without recordings is its own authority: only the lines it names itself are taken from it.
+        allowed: list[_Window] = (
+            [] if ids else [_interval(dict(start=row.get('started_at'), end=row.get('finished_at')))]
+        )
         deleted: list[_Window] = []
         unavailable: list[_Window] = []
         reach: list[_Window] = []
@@ -672,7 +690,6 @@ def read_card(
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
-        ids_out, times_out = _unmarked(row)
         stored = row.get('transcript_segments')
         # Lines that were not read, or not decoded, could still hold a named one.
         named = ids_out & set(map(_line_id, stored)) if isinstance(stored, list) else ids_out
@@ -709,7 +726,7 @@ def read_card(
         _, holds_deleted = _reaching(row, deleted)
         # A deletion elsewhere in the same recording says nothing about this card.
         clear = not withheld and not cuts and not named
-        if page and owner and clear:
+        if clear and (page and owner or not ids):
             return CardRead(row)
         if uncertain:
             view = _owner_text(row) if owner and clear else None
@@ -745,12 +762,12 @@ def without_named_lines(row: dict[str, Any]) -> dict[str, Any]:
     kept = None if stored is None else [line for line in stored if _line_id(line) not in ids]
     reached, said = _reaching({**row, 'transcript_segments': kept}, times)
     if said and kept:
-        shown = project_intervals({**row, 'transcript_segments': kept}, [dict(start=a, end=b) for a, b in times]).row
+        cuts = [dict(start=a, end=b) for a, b in times]
+        shown = project_intervals({**row, 'transcript_segments': kept}, cuts, points=True).row
         kept = shown['transcript_segments'] if shown else []
     if not reached and (not ids if kept is None else kept == stored):
         return row
-    # Every text about the whole card can retell them.
-    rest = {key: value for key, value in row.items() if key not in ('apps_results', 'plugins_results')}
+    rest = {key: value for key, value in row.items() if key not in _RETELLS}
     return {
         **rest,
         **({} if kept is None else {'transcript_segments': kept}),
@@ -866,7 +883,7 @@ def visible_cards(
         if (
             budget is None
             and len(listed) == len(rows)
-            and all('v3_recording_ids' not in row for row in rows)
+            and not any('v3_recording_ids' in row or UNMARKED in row for row in rows)
             and not has_markers(uid, client=client)
         ):
             return [row for row in rows if is_visible(uid, row.get('id'), row, marked=False, anchors=anchors)]

@@ -45,7 +45,14 @@ def rw(store):
     summaries.get_daily_summaries = lambda uid, limit, start_date: [
         r for r in sorted(store.recaps, key=lambda r: r['date'], reverse=True) if r['date'] >= start_date
     ][:limit]
-    with stub_modules({'database.conversations': conversations, 'database.daily_summaries': summaries}):
+    disclosure = ModuleType('utils.conversations.media_disclosure')
+    disclosure.without_named_lines = lambda row: row
+    stubs = {
+        'database.conversations': conversations,
+        'database.daily_summaries': summaries,
+        disclosure.__name__: disclosure,
+    }
+    with stub_modules(stubs):
         yield load_module_fresh('utils.other.recap_window', 'utils/other/recap_window.py')
 
 

@@ -70,7 +70,15 @@ def test_the_line_a_mark_names_is_left_out_with_the_notes(store, mark, owner):
 @pytest.mark.parametrize(
     'mark',
     [None, [], _mark(ids=['gone-too']), 'x', 7, [7], [{}], _mark(ids='c'), _mark(ids=['a/c', '']), _mark(start=_at(2))]
-    + [_mark(start=_at(3), end=_at(2)), _mark(start='x', end='y'), dict(ids=['c'])],
+    + [_mark(start=_at(3), end=_at(2)), _mark(start='x', end='y'), dict(ids=['c'])]
+    # A time counts only as the timestamp the writer stores, and only with the deletion that took its words.
+    + [_mark(start=_at(2).isoformat(), end=_at(3)), _mark(start=_at(2), end=_at(3).timestamp())]
+    + [_mark(start='0001-01-01T00:00:00+01:00', end=_at(3))]
+    + [
+        [dict(start=_at(2), end=_at(3), **whose)]
+        for whose in ({}, dict(conversation_id=''), dict(conversation_id='a/b'))
+    ]
+    + [[dict(start=_at(2), end=_at(3), conversation_id=whose)] for whose in (None, 7)],
 )
 def test_a_mark_that_names_no_stored_line_hides_nothing(store, mark, owner, caplog):
     """The living words of the conversation stay, also when nobody can tell what a mark means. That is counted."""
@@ -258,3 +266,51 @@ def test_a_mark_with_words_says_so_to_nobody(store):
     """The words are there for the builder. No reader returns them, nor the mark itself."""
     card = _read(store, _mark(ids=['c'], start=_at(2), end=_at(3), text='sealed'), **{CLEAN_OF: ['gone']})
     assert _ids(card) == ['a'] and not {UNMARKED, CLEAN_OF} & set(card) and 'sealed' not in str(card)
+
+
+@pytest.mark.parametrize(
+    'mark, second, stays',
+    [(_mark(ids=['c']), 6, True), (_mark(ids=['c', 'word']), 6, False), (_mark(start=_at(2), end=_at(3)), 6, True)]
+    + [(_mark(start=_at(2), end=_at(3)), second, False) for second in (2, 2.5, 3)]
+    + [(_mark(ids=['c']), second, False) for second in (0, 10, 11)],
+)
+def test_a_word_at_a_single_instant_stays_unless_the_deleted_time_reaches_it(store, mark, second, stays):
+    """Speech recognition can time a word so. On an edge nobody can tell on which side it was said."""
+    word = dict(SPEECH[0], id='word', start=second, end=second)
+    row = _stored(store, mark, lines=[*LINES, word])
+    page = media_disclosure.project_card(UID, 'card', deepcopy(row), owner=True)
+    assert ('word' in _ids(page)) is stays and 'c' not in _ids(page)
+    if mark[0].get('ids') == ['c']:
+        return  # A list takes only the named lines, whatever their times are.
+    assert ('word' in _ids(media_disclosure.without_named_lines(row))) is stays
+
+
+@pytest.mark.parametrize('owner', [True, False])
+@pytest.mark.parametrize('sources', [None, []])
+@pytest.mark.parametrize(
+    'mark, left',
+    [(_mark(ids=['c']), ['a']), (_mark(start=_at(2), end=_at(3)), ['a']), (_mark(ids=['gone-too']), None)]
+    + [(_mark(start=_at(50), end=_at(60)), None), (_mark(ids=['a', 'c']), [])],
+)
+def test_a_card_without_recordings_leaves_out_the_lines_it_names(store, mark, left, sources, owner):
+    row = _stored(store, mark, external_data={}, sync_merged_from=[])
+    row['v3_recording_ids'] = sources
+    page = media_disclosure.project_card(UID, 'card', row, owner=owner)
+    listed = media_disclosure.visible_cards(UID, [row], owner=owner)
+    if left is None:
+        assert page is row and listed == [row]
+    elif not left:
+        assert page is None and 'every line' not in str(listed)
+    else:
+        assert _ids(page) == left and 'every line' not in str(page)
+        assert [_ids(card) for card in listed] == [left] and 'every line' not in str(listed)
+
+
+def test_a_list_drops_every_text_about_the_whole_card(store):
+    told = {
+        'user_title': 'from every line', 'user_overview': 'from every line', 'user_corrections': [{'x': 'from every line'}],
+        'user_corrections_compressed': b'from every line', 'plugins_results': ['from every line'],
+        'apps_results': ['from every line'], 'live_summary': {'x': 'from every line'},
+    }  # fmt: skip
+    shown = media_disclosure.without_named_lines(_stored(store, _mark(ids=['c']), **told))
+    assert 'every line' not in str(shown) and not set(told) & set(shown)

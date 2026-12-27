@@ -198,7 +198,7 @@ spec:
         # The routes whose reader leaves out the lines that a deletion marked on the conversation beside it
         # (v3_beside_unmarked). Chart and image come from one tree (gcp_backend.yml apid-install), so this says what the
         # image does. wave_plan.py sends no other route with a conversation's words to apid. Add a route with its reader.
-        omi.ai/deletion-marks: GET /v1/conversations/{conversation_id}, GET /v1/review/changes
+        omi.ai/deletion-marks: GET /v1/conversations/{conversation_id}, GET /v1/conversations/{conversation_id}/transcripts, GET /v1/review/changes, GET /v1/attention-items
         {{- with $.Values.chartSourceCommit }}
         omi.ai/chart-source-commit: {{ . | quote }}
         {{- end }}

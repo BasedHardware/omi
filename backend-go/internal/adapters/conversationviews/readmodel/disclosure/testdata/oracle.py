@@ -79,12 +79,7 @@ def stamp(rng, seconds):
         return at(seconds)
     if kind < 0.99:
         return at(seconds).isoformat()
-    if kind < 0.995:
-        text = at(seconds).isoformat()
-        plain = text.replace('-', '').replace(':', '')
-        zones = [text.replace('+00:00', zone) for zone in ('Z', '+0000', '+00', '+00:00:00', '')]
-        return rng.choice([*zones, plain, plain.replace('+0000', 'Z'), text.replace('T', ' '), text.replace('T', 'x')])
-    return rng.choice([None, '', 'soon', '2026-12-01T', at(seconds).timestamp(), True])
+    return rng.choice([None, '', 'soon', at(seconds).isoformat().replace('+00:00', 'Z'), at(seconds).timestamp(), True])
 
 
 def edges(rng, inside=True):
@@ -265,8 +260,9 @@ def beside(rng):
         ]),
     }  # fmt: skip
     if rng.random() < 0.2:
-        a, b = rng.choice([(0, 5), (25, 35), (70, 80)])
-        card[UNMARKED] = [{'conversation_id': 'gone', 'start': stamp(rng, a), 'end': stamp(rng, b)}]
+        a, b = rng.choice([(0, 5), (25, 35), (70, 80), (35, 25), (20, 20)])
+        whose = rng.choice([*['gone'] * 6, None, '', 'a/b', 7])
+        card[UNMARKED] = [{'conversation_id': whose, 'start': stamp(rng, a), 'end': stamp(rng, b)}]
     if rng.random() < 0.3:
         # Lines the card names by their ids, stored or not, now and then in no readable form.
         ids = rng.choice(
@@ -282,7 +278,15 @@ def beside(rng):
     elif rng.random() < 0.06:
         broken = rng.choice([None, 's1', 7, {}, {'id': ['s1'], 'start': 1, 'end': 2}, {'id': None, 'text': 'Synthetic.'}])
         card['transcript_segments'].insert(rng.choice([0, len(kept)]), broken)
-    if rng.random() < 0.06:
+    if rng.random() < 0.25:
+        second = rng.choice([0, 10, 25, 28, 40, 55, LENGTH, 65])  # one word at a single instant, also on the edge of a cut
+        card['transcript_segments'] = [
+            *(card['transcript_segments'] if isinstance(card['transcript_segments'], list) else []),
+            {'id': 'word', 'start': float(second), 'end': float(second), 'text': 'Synthetic.', 'speaker': 'SPEAKER_00'},
+        ]
+    if rng.random() < 0.1:
+        card['v3_recording_ids'] = rng.choice([None, []])  # its own authority: only its own marks take lines from it
+    elif rng.random() < 0.06:
         for rid in card['v3_recording_ids']:  # no recording names it: an older card, or one the claims have not reached
             source = store[('users', UID, 'conversations', rid)]
             source['claims'] = [claim for claim in source['claims'] if claim.get('conversation_id') != 'c']

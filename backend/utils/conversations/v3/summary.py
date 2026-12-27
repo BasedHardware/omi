@@ -26,6 +26,7 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.admission import excluded_by_r20261026_02
 from utils.conversations import quality_levers
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.v3 import Conflict, models, planner, policy, recap_telemetry, visibility
 from utils.conversations.v3.triggers import enqueue
 from utils.observability.fallback import record_fallback
@@ -60,6 +61,7 @@ def summary_eligible(row):
 
 
 def done(row):
+    row = without_named_lines(row)
     content = {'structured': row.get('structured') or {}, 'summary_covers_through': row.get('summary_covers_through')}
     return 'done: ' + base64.b64encode(json.dumps(content, default=str).encode()).decode() + '\n\n'
 

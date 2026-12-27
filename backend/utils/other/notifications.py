@@ -25,6 +25,7 @@ from models.notification_message import NotificationMessage
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import mass_sends
 from utils.conversations.factory import deserialize_conversations
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.summary_selection import select_primary_summary
 from utils.daily_summary_validation import require_daily_summary
 from utils.other.daily_recap import delivery_allowed, finish_legacy_stub
@@ -224,7 +225,7 @@ def _generate_and_store_daily_summary(
                 date_field='started_at',
             )
         conversations_data = [
-            convo_data
+            without_named_lines(convo_data)
             for convo_data in (conversations_data or [])
             if not convo_data.get('v3_quiet_repair') and not is_pre_pairing_quarantined(convo_data)
         ]

@@ -22,6 +22,7 @@ from database._client import db as firestore_db, get_firestore_client
 from database.auth import get_user_from_uid
 from utils.memory.memory_service import MemoryService
 from utils.conversations.meeting_context import stored_meeting_window
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.meeting_participants import MeetingRoster
 from utils.conversations.meeting_context_render import (
     MeetingContextPack,
@@ -291,6 +292,7 @@ def _gather_prior_meetings(
 
     notes: list[PriorMeetingNote] = []
     for sort_key, record in candidates[:MAX_PRIOR_MEETINGS]:
+        record = without_named_lines(dict(record))
         structured = record.get('structured')
         title = ''
         if isinstance(structured, Mapping) and isinstance(structured.get('title'), str):

@@ -211,6 +211,8 @@ sys.modules["database.notifications"].get_user_time_zone = MagicMock(return_valu
 sys.modules["database.notifications"].get_token_only = MagicMock(return_value=None)
 sys.modules["database._client"].db = MagicMock()
 
+_stub_module("utils.conversations.media_disclosure").without_named_lines = lambda row: row
+
 # --- Don't stub models — it's a real package on disk ---
 # Only add missing attributes if the real modules can't be loaded
 

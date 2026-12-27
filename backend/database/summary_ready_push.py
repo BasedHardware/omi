@@ -49,6 +49,7 @@ def _fields(doc: Any) -> Dict[str, Any]:
 
 
 def _early_conversation(doc_id: str, fields: Dict[str, Any]) -> Optional[EarlyConversation]:
+    from .conversation_disclosure import unmarked_lines
     from .conversations import is_visible_conversation
 
     if is_pre_pairing_quarantined(fields):
@@ -60,6 +61,8 @@ def _early_conversation(doc_id: str, fields: Dict[str, Any]) -> Optional[EarlyCo
     structured = structured if isinstance(structured, dict) else {}
     user_title = fields.get('user_title')
     title = user_title if isinstance(user_title, str) and user_title.strip() else structured.get('title')
+    if unmarked_lines(fields):
+        title = ''
     sections, action_items = structured.get('sections'), structured.get('action_items')
     completed_at = fields.get('summary_completed_at')
     completed_at = float(completed_at) if isinstance(completed_at, (int, float)) and completed_at > 0 else None
