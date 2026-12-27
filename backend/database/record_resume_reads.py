@@ -5,7 +5,10 @@ from typing import Any
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from config.capture_retention import RETAINED_AT
+
 NEARBY_LIMIT = 32
+UNSETTLED_FIELDS = ('record_upload_sessions', 'record_upload_failed', 'record_audio_partial', 'record_seal_refused_at')
 AUDIO_END_FIELDS = (
     'record_sealed_at',
     'server_batch_audio_end',
@@ -42,7 +45,7 @@ def nearby_cards(
         .collection('conversations')
         .where(filter=FieldFilter('started_at', '>=', start))
         .where(filter=FieldFilter('started_at', '<=', end))
-        .select(['finished_at', 'status', 'record_lane_owner', 'record_audio_closed', *AUDIO_END_FIELDS])
+        .select(['finished_at', 'status', 'record_audio_closed', RETAINED_AT, *UNSETTLED_FIELDS, *AUDIO_END_FIELDS])
         .limit(NEARBY_LIMIT)
     )
     return [(doc.id, doc.to_dict() or {}) for doc in query.stream(transaction=transaction, timeout=timeout, retry=None)]

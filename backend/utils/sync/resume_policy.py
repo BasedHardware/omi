@@ -1,6 +1,7 @@
 """Recheck a parked file's policy without receiving audio or issuing a receipt."""
 
 from datetime import datetime, timedelta, timezone
+from math import isfinite
 from typing import TYPE_CHECKING, TypeGuard
 
 from prometheus_client import Counter
@@ -124,25 +125,32 @@ def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> boo
     return result.startswith('allowed')
 
 
-def _ended_before(card: dict, low: datetime) -> bool:
-    """Listen sets finished_at on creation. A seal need not move it when later audio lands."""
+def _sealed_end(card: dict) -> float | None:
+    """A provisional end or an old seal while another upload is pending cannot establish separation."""
+    if (
+        card.get('status') != 'completed'
+        or card.get('record_audio_closed') is not True
+        or 'record_sealed_at' not in card
+        or RETAINED_AT in card
+        or any(card.get(key) for key in record_resume_reads.UNSETTLED_FIELDS)
+    ):
+        return None
     finish = card.get('finished_at')
-    if card.get('status') != 'completed' or not isinstance(finish, datetime) or not finish.tzinfo or finish >= low:
-        return False
-    if card.get('record_lane_owner') or 'record_audio_closed' in card:
-        if card.get('record_audio_closed') is not True or 'record_sealed_at' not in card:
-            return False
+    if not isinstance(finish, datetime) or not finish.tzinfo or finish.timestamp() <= 0:
+        return None
+    latest = finish.timestamp()
     for field in record_resume_reads.AUDIO_END_FIELDS:
         if field not in card:
             continue
         value = card[field]
         if isinstance(value, datetime) and value.tzinfo:
             value = value.timestamp()
-        if type(value) not in (int, float) or not 0 < value < low.timestamp():
-            return False
+        if type(value) not in (int, float) or not isfinite(value) or value <= 0:
+            return None
         if field == 'record_sealed_at' and value < finish.timestamp():
-            return False
-    return True
+            return None
+        latest = max(latest, value)
+    return latest
 
 
 def _isolated_interval(view: 'FirestoreTransaction', uid: str, first: str, row: dict, body: ResumeCheck) -> bool:
@@ -155,7 +163,7 @@ def _isolated_interval(view: 'FirestoreTransaction', uid: str, first: str, row: 
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
     left = epoch + timedelta(milliseconds=body.audio_start_ms)
     right = epoch + timedelta(milliseconds=body.audio_end_ms)
-    if row.get('status') != 'completed' or not start < left < right < end:
+    if not start < left < right < end:
         return False
     margin = timedelta(seconds=CLOCK_SKEW_SECONDS)
     low, high = left - margin, right + margin
@@ -167,8 +175,12 @@ def _isolated_interval(view: 'FirestoreTransaction', uid: str, first: str, row: 
     nearby = record_resume_reads.nearby_cards(*args, low - timedelta(hours=12), high, timeout(2))
     if len(nearby) >= record_resume_reads.NEARBY_LIMIT:
         return False
-    if any(cid != first and not _ended_before(card, low) for cid, card in nearby):
-        return False
+    for cid, card in nearby:
+        if cid == first:
+            continue
+        latest = _sealed_end(card)
+        if latest is None or latest >= low.timestamp():
+            return False
     markers = late_rollover_reads.deletions_since(
         view.client, uid, low, transaction=view.transaction, timeout=timeout(2)
     )
@@ -218,6 +230,8 @@ def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
     ):
         return 'refused'
     rows = authority['conversations']
+    if not body.conversation_id and _sealed_end(rows[first]) is None:
+        raise LookupError('Recording seal unavailable')
     if not all(_eligible(rows[key], uid, key) for key in {first, cid}):
         return 'refused'
     origin, target = rows[first], rows[cid]
