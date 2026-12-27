@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// ValidBackfillAttempt checks the format of the content key and the bp_go_ attempt handle.
 func ValidBackfillAttempt(content, handle string) bool {
 	digest, ok := strings.CutPrefix(handle, "bp_go_")
 	return ok && ValidKey(session.IdempotencyKey(content)) && ValidKey(session.IdempotencyKey(digest))
