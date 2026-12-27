@@ -62,6 +62,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
       final token = restoring ? '' : await tokenToDelete();
       if (accountToDelete().uid != asked.uid) return;
       asked = accountToDelete(); // Getting the token can be what makes this sign-in known.
+      if (restoring) await chooseToRestore();
       final result = restoring
           ? await (widget.restore ?? const AccountDeletionApi().restore)()
           : await (widget.finish ?? const AccountDeletionApi().finishDeleting)();
@@ -245,6 +246,11 @@ class AccountDeletionGate extends StatefulWidget {
 
 class _AccountDeletionGateState extends State<AccountDeletionGate> {
   late Future<ApiResult<AccountDeletionStatus>> _status = widget.check();
+  final _restorePage = GlobalKey<_RestoreAccountState>();
+
+  /// Whether the person is doing something on the restore page. An answer that comes meanwhile must not replace it:
+  /// it would finish the deletion while the account is being restored.
+  bool get _restorePageInUse => !(_restorePage.currentState?._idle() ?? true);
 
   /// Unlike [_retry] it leaves the page as it is when there is no answer.
   Future<void> _askAgain(bool Function() idle) async {
@@ -277,11 +283,13 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
         builder: (context, snapshot) {
           final result = snapshot.data;
           if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
-            if (confirmsPutOffDeletion(data)) {
+            // Asked here too: "Restore my account" can be tapped before this answer is drawn.
+            if (confirmsPutOffDeletion(data) && !_restorePageInUse) {
               return FinishPutOffDeletion(checkAgain: _retry, onFinished: widget.onFinished);
             }
             if (opensAccount(data)) return widget.productBuilder(context);
             return RestoreAccount(
+              key: _restorePage,
               status: data,
               onRestored: () {
                 _status = widget.check(refresh: true);
