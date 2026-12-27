@@ -55,7 +55,7 @@ const privacyCurrent = `SELECT
         IS NOT DISTINCT FROM $1
     AND to_regclass('session_privacy_refresh') IS NOT NULL
     AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid=to_regclass('sessions')
-        AND tgname='session_privacy_deleted' AND tgenabled <> 'D')
+        AND tgname='session_privacy_deleted' AND tgenabled IN ('O','A'))
     AND NOT EXISTS (
         SELECT FROM (VALUES
             ('session_owner_privacy','purge_staging'),

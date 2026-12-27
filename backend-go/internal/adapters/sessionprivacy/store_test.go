@@ -174,6 +174,7 @@ func TestMigrateRestoresTheDeletionTrigger(t *testing.T) {
 	for _, change := range []string{
 		"DROP TRIGGER session_privacy_deleted ON sessions",
 		"ALTER TABLE sessions DISABLE TRIGGER session_privacy_deleted",
+		"ALTER TABLE sessions ENABLE REPLICA TRIGGER session_privacy_deleted",
 	} {
 		if _, err := s.pool.Exec(ctx, change); err != nil {
 			t.Fatal(err)
