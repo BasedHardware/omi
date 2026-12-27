@@ -20,13 +20,9 @@ extension AssistantSettings {
   /// starts next reads the mode, and a sign-in alone must not start capture.
   func handOverAudioRecordingMode(from previousOwner: String?, to nextOwner: String?) {
     let defaults = UserDefaults.standard
-    // Empty: nobody's. Missing: from before modes had an account. Then the account that finished setup
-    // here chose the mode in place. One that is still in setup may have found it here: it keeps an Off,
-    // which records nothing, and no other mode.
-    let mayBeOwn = defaults.bool(forKey: .hasCompletedOnboarding) || audioRecordingMode == .off
+    // Empty: nobody's. Missing: from before modes had an account.
     let holder =
-      defaults.string(forKey: Self.recordingModeHolderDefaultsKey)
-      ?? OnboardingFlow.completionOwner(in: defaults) ?? (mayBeOwn ? previousOwner : nil)
+      defaults.string(forKey: Self.recordingModeHolderDefaultsKey) ?? holderFromBeforeAccounts(previousOwner)
     guard holder != (nextOwner ?? "") else {
       defaults.set(holder, forKey: Self.recordingModeHolderDefaultsKey)
       return
@@ -48,6 +44,17 @@ extension AssistantSettings {
     defaults.set(nextOwner ?? "", forKey: Self.recordingModeHolderDefaultsKey)
     // Only setup offers the kept mode again, and this account has finished it.
     if let nextOwner, nextOwner == OnboardingFlow.completionOwner(in: defaults) { keptModes[nextOwner] = nil }
+  }
+
+  /// The account that finished setup here chose the mode in place. One that is still in setup may have
+  /// found it here: it keeps an Off, which records nothing, but not the mode an on/off control turns on.
+  private func holderFromBeforeAccounts(_ previousOwner: String?) -> String? {
+    let defaults = UserDefaults.standard
+    if let finished = OnboardingFlow.completionOwner(in: defaults) { return finished }
+    if defaults.bool(forKey: .hasCompletedOnboarding) { return previousOwner }
+    guard audioRecordingMode == .off else { return nil }
+    defaults.removeObject(forKey: Self.lastEnabledAudioRecordingModeDefaultsKey)
+    return previousOwner
   }
 
   /// The mode, then the last one that was not off, by account.

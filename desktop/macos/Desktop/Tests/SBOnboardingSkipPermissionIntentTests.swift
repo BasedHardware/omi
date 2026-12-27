@@ -98,6 +98,36 @@ final class SBOnboardingSkipPermissionIntentTests: XCTestCase {
       "Going Back and allowing the mic must not leave an earlier skip's durable off in place")
   }
 
+  func testAllowMicKeepsAnOffChosenAfterAnEarlierSkip() {
+    let model = makeModel()
+    AssistantSettings.shared.audioRecordingMode = .always
+    model.step = .mic
+    model.micState = .ask
+    model.answerMic()
+    // In the menu bar, while setup is still open.
+    AssistantSettings.shared.audioRecordingMode = .onlyMeetings
+    AssistantSettings.shared.audioRecordingMode = .off
+    model.step = .mic
+    model.micState = .on
+
+    model.answerMic()
+
+    XCTAssertEqual(AssistantSettings.shared.audioRecordingMode, .off)
+  }
+
+  func testAnOffFromASkipStaysOnceSetupIsFinished() {
+    let model = makeModel()
+    AssistantSettings.shared.audioRecordingMode = .always
+    model.step = .mic
+    model.micState = .ask
+    model.answerMic()
+
+    model.finishOnboardingHandoff(clearOnboardingChatFlag: true)
+
+    XCTAssertEqual(AssistantSettings.shared.audioRecordingMode, .off)
+    XCTAssertFalse(UserDefaults.standard.bool(forKey: .onboardingMicTurnedRecordingOff), "A later setup can't undo it")
+  }
+
   func testAllowMicKeepsAnOffFromBeforeThisSetup() {
     let model = makeModel()
     AssistantSettings.shared.audioRecordingMode = .off
