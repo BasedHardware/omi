@@ -522,6 +522,9 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
     namespace = _main_loop_functions()
     calls = []
     namespace['reconcile_audio_purges'] = lambda: calls.append(('audio_purges', current_read_origin()))
+    namespace['import_removals'] = SimpleNamespace(
+        finish_owed=lambda: calls.append(('import_removals', current_read_origin()))
+    )
     namespace['reconcile_batch_privacy_late_sweeps'] = lambda: calls.append(('late_sweeps', current_read_origin()))
     replicas = [{}, {}]
     current = [0]
@@ -580,7 +583,7 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
                 '_drain_conversation_batch_purges',
             ):
                 namespace[function]()
-    for sweep in ('audio_purges', 'late_sweeps'):
+    for sweep in ('audio_purges', 'import_removals', 'late_sweeps'):
         assert [origin for name, origin in calls if name == sweep] == ['job:reconcile_conversation_batch_purges']
         calls = [(name, origin) for name, origin in calls if name != sweep]
     # No startup drain for these: their loops start only where workerd or the PostHog erase key is configured.

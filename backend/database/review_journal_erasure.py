@@ -1,7 +1,7 @@
 """Edit-journal entries go with the conversation whose words they hold."""
 
 import logging
-from typing import Any, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from google.api_core.exceptions import InvalidArgument
 from google.cloud import firestore
@@ -186,9 +186,13 @@ def _remove_quotes(uid: str, refs: list[Any], conversation_ids: list[str], clien
         commit(client.transaction(), ref)
 
 
-def _delete_named(uid: str, owner: Any, conversation_ids: list[str], client: Any) -> set[str]:
+def _delete_named(
+    uid: str, owner: Any, conversation_ids: list[str], client: Any, before_page: Callable[[], None] | None = None
+) -> set[str]:
     done = set()
     for page in _pages(owner, conversation_ids):
+        if before_page is not None:
+            before_page()
         gone, quoting, moved = _sorted_out(page, conversation_ids)
         _write(client, gone, lambda batch, ref: batch.delete(ref))
         _remove_quotes(uid, quoting, conversation_ids, client)
@@ -196,9 +200,11 @@ def _delete_named(uid: str, owner: Any, conversation_ids: list[str], client: Any
     return done
 
 
-def release_conversations(uid: str, conversation_ids: list[str], *, client: Any) -> None:
+def release_conversations(
+    uid: str, conversation_ids: list[str], *, client: Any, before_page: Callable[[], None] | None = None
+) -> None:
     """Remove the words of deleted conversations that have no transcript corrections."""
-    _delete_named(uid, client.collection('users').document(uid), conversation_ids, client)
+    _delete_named(uid, client.collection('users').document(uid), conversation_ids, client, before_page)
 
 
 def delete_with_entries(uid: str, conversations: list[Any], *, client: Any) -> None:
@@ -206,6 +212,7 @@ def delete_with_entries(uid: str, conversations: list[Any], *, client: Any) -> N
 
     While a conversation is there, so are the Undo of its edits and the quotes from it.
     """
+    from database import import_removal_jobs
     from database.conversation_batch_purge_jobs import transaction_too_big
 
     owner = client.collection('users').document(uid)
@@ -231,10 +238,9 @@ def delete_with_entries(uid: str, conversations: list[Any], *, client: Any) -> N
             delete_with_entries(uid, conversations[:half], client=client)
             delete_with_entries(uid, conversations[half:], client=client)
             return
-        # Hidden first, so that no visible conversation is without its Undo. Another try finds the hidden row.
-        conversations[0].update({'deleted': True})
-        release_conversations(uid, ids, client=client)
-        conversations[0].delete()
+        # Hidden first, so that no visible conversation is without its Undo. The job finishes it if this dies.
+        import_removal_jobs.hide(uid, conversations[0], client=client)
+        import_removal_jobs.finish(uid, ids[0], client=client)
 
 
 def has_entries(uid: str, conversation_id: str, *, client: Any) -> bool:

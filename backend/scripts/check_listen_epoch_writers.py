@@ -367,6 +367,18 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) import_jobs/{job_id} doc, never conversations (import_jobs.py)',
     ),
+    'backend/database/import_removal_jobs.py::finish': _writer(
+        NOT_LIVE,
+        'Deletes the import card that hide() hid, and the import_removal_jobs row. No socket writes to an import.',
+    ),
+    'backend/database/import_removal_jobs.py::hide': _writer(
+        NOT_LIVE,
+        'Hides only a finished Limitless import card chosen by delete_imported_limitless_conversations. No socket writes to an import.',
+    ),
+    'backend/database/import_removal_jobs.py::still_hidden': _writer(
+        NOT_LIVE,
+        '(1) deletes an import_removal_jobs row only',
+    ),
     'backend/database/listen_batch_reconnect.py::answer_handover': _writer(
         BUMP,
         "Holder answers a connection that asked for its recording: writes listen_batch_producer.handover on its own open row; the token, phase and lease stay",
@@ -472,10 +484,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/redis_db.py::set_migration_status': _writer(
         NOT_LIVE,
         '(1) Redis migration_status:{uid} (redis_db.py:915)',
-    ),
-    'backend/database/review_journal_erasure.py::delete_with_entries': _writer(
-        NOT_LIVE,
-        'Hides or deletes only the finished Limitless import cards chosen by delete_imported_limitless_conversations. No socket writes to an import.',
     ),
     'backend/database/review_memory_hygiene.py::record_change': _writer(
         NOT_LIVE,

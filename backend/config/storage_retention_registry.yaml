@@ -79,6 +79,7 @@ firestore_collections:
   conversation_batch_purge_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   conversation_erasure_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   conversation_partial_erasure_jobs: {"retention_class": "user_data", "owner": "backend conversation deletion", "notes": "Interrupted deletes that keep the tasks. No text: ids, times, merged audio source ids. A finished delete removes its row in the same request, otherwise the erasure runner removes it. A legal hold keeps it until release."}
+  import_removal_jobs: {"retention_class": "user_data", "owner": "backend conversation deletion", "notes": "The rest of an import removal that one commit cannot take. No text: account and conversation id, next look. The last commit of the removal deletes it. A legal hold keeps it until release. After an account deletion it goes at its next look, within an hour."}
   conversation_finalization_projection_shards: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   conversation_recovery_state: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   counts: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

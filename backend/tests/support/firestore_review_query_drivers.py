@@ -48,6 +48,7 @@ def entries():
         DriverEntry(
             'database.review_journal_erasure.release_conversations',
             base={'uid': UID, 'conversation_ids': ['conversation']},
+            neutrals={'before_page': (None, 'called before each page; it never changes the query')},
         ),
         DriverEntry('utils.entity_pages.project_refs', base={'uid': UID}),
         DriverEntry(
@@ -94,14 +95,14 @@ _JOURNAL_HELPERS = (
         _JOURNAL_DRIVERS,
         'only calls _page, which records the query',
         expect_observed=False,
-        body_digest='ff1c23b8f775a0ecfa1a613cd96bf8ff0ac6891cb13b218a3cbcc6f33ab4095d',
+        body_digest='81e34e5fe2f2a4baf6c99063f5b53c37029b3605da4bb1e1b8b95398a27c6bcb',
     ),
     CoveredByEntry(
         _JOURNAL + 'delete_with_entries',
         _JOURNAL_DRIVERS,
         'the query of _page, inside the commit that deletes',
         expect_observed=False,
-        body_digest='6b22890b10800d64e44905af383ee219d765d57fcece0d4b0ce43ac8aa3e377e',
+        body_digest='9d7f20bf85004b39b05dc3ab074a1ca548b49ef59da60b6d7596db8f95bdcbca',
     ),
     CoveredByEntry(
         _JOURNAL + 'has_entries',
