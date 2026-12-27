@@ -791,6 +791,38 @@ describe('tracking the merge target', () => {
     expect(server.checks).toBe(2)
   })
 
+  it.each(['detail', 'list', 'undo', 'failure'])(
+    'keeps only successful deletes across a failed merge and reopening the list (%s)',
+    async (action) => {
+      server.result = 'failed'
+      await open()
+      await mergePair()
+      await tick()
+      server.rows = make(3)
+      expect(titles()).toContain('Talk 1')
+
+      if (action === 'detail') {
+        await act(async () => nav.go('/conversations/c1'))
+        fireEvent.click(screen.getByTitle('Delete conversation'))
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+        })
+      } else {
+        server.deleteFails = action === 'failure'
+        fireEvent.click(screen.getByTitle('Select conversations'))
+        fireEvent.click(screen.getByText('Talk 1'))
+        fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+        if (action === 'undo') fireEvent.click(screen.getByText('Undo'))
+        await tick(5600)
+      }
+      cleanup()
+      await open(true)
+      const deleted = action === 'detail' || action === 'list'
+      expect(server.rows.some((r) => r.id === 'c1')).toBe(!deleted)
+      expect(titles()).toEqual(deleted ? ['Talk 2', 'Talk 3'] : ['Talk 1', 'Talk 2', 'Talk 3'])
+    }
+  )
+
   it('hides an unfinished result, stops at six checks, then settles on a normal refresh', async () => {
     server.result = 'processing'
     locals = [local({ syncState: 'done', cloudId: 'c1' })]

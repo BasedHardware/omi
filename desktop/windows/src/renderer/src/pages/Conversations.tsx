@@ -820,6 +820,7 @@ export function Conversations(): React.JSX.Element {
   // Runs after the 5s undo window. `targets` is the snapshot captured at schedule
   // time — we can't look rows up here because they were optimistically removed.
   const executeDeletion = async (targets: ConversationRow[]): Promise<void> => {
+    const originUid = getCacheUid()
     setDeleting(true)
     let anyCloud = false
     const failed: string[] = []
@@ -831,6 +832,7 @@ export function Conversations(): React.JSX.Element {
           await deleteCloudConversation(row.id)
           anyCloud = true
         }
+        if (getCacheUid() === originUid) mergeStore.removed.add(row.id)
       } catch (e) {
         console.error('Delete failed:', row.id, e)
         failed.push(row.id)

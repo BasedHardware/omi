@@ -1,4 +1,4 @@
-import { clearMerges } from './conversations/optimistic'
+import { clearMerges, mergeStore } from './conversations/optimistic'
 import type { Conversation } from './omiApi.generated'
 import type { NextPage } from './conversations/cloudPages'
 import { readPersistedCache, writePersistedCache } from './persistentCache'
@@ -191,7 +191,10 @@ export function subscribeConversationRowChange(
 
 export function notifyConversationRowChange(id: string, change: RowChange): void {
   // A deleted cloud copy no longer proves that the local one can go.
-  if (change === null) completedUploads.delete(id)
+  if (change === null) {
+    completedUploads.delete(id)
+    mergeStore.removed.add(id)
+  }
   const { rows, loaded } = conversationsCache
   if (rows) {
     publishConversationsCache(
