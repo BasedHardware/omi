@@ -85,7 +85,8 @@ class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         return _AutoMock(spec.name)
 
     def exec_module(self, module):
-        pass
+        if module.__name__ == 'utils.observability':
+            module.transcript_omissions = types.SimpleNamespace(reader=lambda _site: lambda read: read)
 
 
 _finder = _Finder()
