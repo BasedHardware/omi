@@ -56,6 +56,10 @@ def _disabled() -> JSONResponse:
     return _refusal(503, 'sync_job_cancel_disabled', 'Deleting server copies is paused; retry later', 3600)
 
 
+def _processing() -> JSONResponse:
+    return _refusal(409, 'sync_job_processing', 'The recording is being processed; retry later', 300)
+
+
 def _count(job_id: str, outcome: str) -> None:
     """``outcome`` is a member of ``owner_cancel.Outcome`` or one of the literals in this module."""
     queue = 'batch' if job_id.startswith(owner_cancel.JOB_PREFIX) else 'legacy'
@@ -114,7 +118,7 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
         raise account_gate_busy_http_exception() from error
     _count(job_id, 'erasure_pending' if result.erasure == 'pending' else result.outcome.value)
     if result.outcome is owner_cancel.Outcome.IN_PROGRESS:
-        return _refusal(409, 'sync_job_processing', 'The recording is being processed; retry later', 300)
+        return _processing()
     if result.outcome is owner_cancel.Outcome.NOT_CANCELLABLE:
         message = 'This upload will be processed; delete its conversation afterwards'
         return _refusal(409, 'sync_job_not_cancellable', message)
