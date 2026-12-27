@@ -70,6 +70,7 @@ from utils.conversations.teaching_placement import (
     recover_teaching_clip,
     teaching_source,
     require_same_source,
+    source_refuses_teaching,
 )
 from utils.manual_speaker_assignments import teaching_segment_ids
 from utils.speaker_learning_jobs import run_authorized_owner_learning, run_authorized_person_learning
@@ -179,7 +180,9 @@ def _deleted(uid: str, conversation: Mapping[str, Any]) -> bool:
         if conversation.get('recording') or conversation.get('claims'):
             require_same_source(uid, conversation['id'], conversation)
             return False
-        return source_deleted(get_firestore_client(), uid, conversation['id'], conversation)
+        return source_deleted(get_firestore_client(), uid, conversation['id'], conversation) or source_refuses_teaching(
+            uid, conversation['id']
+        )
     except Exception as error:
         raise ConversationMarkersUnavailable() from error
 

@@ -33,8 +33,10 @@ from database import conversations
 from database._client import get_firestore_client
 from database.speaker_profile_authority import (
     RECORDING_FIELDS,
+    TEACHING_STATE_FIELDS,
     present_segments,
     recording_snapshot,
+    refuses_teaching,
     same_recording,
     source_deleted,
 )
@@ -107,22 +109,24 @@ def _has_unplaced_overlap(conversation: Mapping[str, Any], start: float, end: fl
     return False
 
 
+def source_refuses_teaching(uid: str, conversation_id: str) -> bool:
+    """Whether the stored row's own state rules out teaching now. A failed read raises."""
+    return refuses_teaching(
+        conversations.get_conversation_raw_snapshot(uid, conversation_id, field_paths=list(TEACHING_STATE_FIELDS))
+    )
+
+
 def require_same_source(uid: str, conversation_id: str, row: Mapping[str, Any]) -> None:
-    """Raise if the source changed or was deleted since ``row`` was read, or if that cannot be read."""
-    state = ['deleted', 'v3_audio_erased', 'v3_audio_purge_pending']
+    """Raise if the source changed or stopped being usable since ``row`` was read, or if that cannot be read."""
     versioned = row.get('updated_at') is not None  # every row that Firestore returns
     if versioned:
         current = conversations.get_conversation_raw_snapshot(
-            uid, conversation_id, field_paths=[*state, *RECORDING_FIELDS]
+            uid, conversation_id, field_paths=[*TEACHING_STATE_FIELDS, *RECORDING_FIELDS]
         )
     else:
         # Unversioned readers use their original view for both sides of the comparison.
         current = conversations.get_conversation(uid, conversation_id)
-    if (
-        current is None
-        or any(current.get(key) != row.get(key) for key in state)
-        or not same_recording(current, recording_snapshot(row))
-    ):
+    if current is None or refuses_teaching(current) or not same_recording(current, recording_snapshot(row)):
         raise RuntimeError('Voice teaching source changed')
     if not versioned:
         return

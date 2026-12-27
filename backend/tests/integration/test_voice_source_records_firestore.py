@@ -121,6 +121,24 @@ def test_ordinary_conversation_with_a_delete_record(recording, monkeypatch, targ
 
 
 @pytest.mark.parametrize('target', ['owner', 'person'])
+@pytest.mark.parametrize('field', [None, 'discarded', 'is_locked'])
+def test_source_state_is_checked_before_each_request(recording, monkeypatch, target, field):
+    w = recording
+    w.ordinary('plain', (0, 40, 7))
+    files = w.rows['plain'].pop('audio_files')
+    save(w, 'plain', [0], audio_files=[])
+    models = Models(monkeypatch, target)
+    label(w, 'plain', target, ['0'])
+    job, _ = claim(w, 'plain')
+    w.documents.document('plain').update({'audio_files': files})
+    if field:
+        models.on_verify = lambda: w.documents.document('plain').update({field: True})
+    asyncio.run(learning._execute_job(w.uid, 'plain', job))
+    assert models.heard == (['first'] if field else ['first', 'embedding'])
+    assert bool(taught(w, target)) is (field is None)
+
+
+@pytest.mark.parametrize('target', ['owner', 'person'])
 def test_card_of_a_full_recording(recording, monkeypatch, target):
     """Use the recording fixture at its size limit."""
     w = recording
@@ -198,6 +216,19 @@ def test_tag_prompt_check_of_a_deleted_conversation(recording, monkeypatch, when
     text = owner.clip_expected_text(row, 1, 9)
     pcm = owner.verified_clip_pcm(w.uid, row, 1, 9, text)
     assert bool(models.heard) is (when == 'never')
+
+
+@pytest.mark.parametrize('field', [None, 'discarded', 'is_locked'])
+def test_tag_prompt_check_reads_the_current_state(recording, monkeypatch, field):
+    w = recording
+    w.ordinary('plain', (0, 40, 7))
+    save(w, 'plain', [0], audio_files=w.rows['plain']['audio_files'])
+    models = Models(monkeypatch, 'owner')
+    row = conversations_db.get_conversation(w.uid, 'plain')
+    if field:
+        w.documents.document('plain').update({field: True})
+    owner.verified_clip_pcm(w.uid, row, 1, 9, owner.clip_expected_text(row, 1, 9))
+    assert bool(models.heard) is (field is None)
 
 
 @pytest.mark.parametrize('target', ['owner', 'person'])

@@ -6,6 +6,8 @@ from database import conversation_tombstones, recording_cuts, transcript_pointer
 from utils.owner_voice_evidence import authorized_owner_segments
 from utils.speaker_learning_policy import authorized_teaching_segments
 
+_UNAVAILABLE = ('deleted', 'v3_audio_erased', 'v3_audio_purge_pending')
+TEACHING_STATE_FIELDS = (*_UNAVAILABLE, 'discarded', 'is_locked')
 RECORDING_FIELDS = ('claims', 'deleted_spans', recording_cuts.SEND_BLOCKED)
 
 
@@ -49,7 +51,12 @@ def source_deleted(client, uid, conversation_id, row, *, transaction=None):
 
 
 def _unavailable(raw):
-    return raw.get('deleted') or raw.get('v3_audio_erased') or raw.get('v3_audio_purge_pending')
+    return any(raw.get(key) for key in _UNAVAILABLE)
+
+
+def refuses_teaching(raw) -> bool:
+    """True when the row's own state rules out teaching. Shared by the check before a send and by publication."""
+    return not raw or any(raw.get(key) for key in TEACHING_STATE_FIELDS)
 
 
 def present_segments(raw, segments):
@@ -87,7 +94,7 @@ def current_source(
     raw = user_ref.collection('conversations').document(conversation_id).get(transaction=transaction).to_dict()
     # A conversation locked or discarded after extraction left the retry coordinator's
     # scope; its speech must not publish either.
-    if not raw or _unavailable(raw) or raw.get('discarded') or raw.get('is_locked'):
+    if refuses_teaching(raw):
         return None
     if checked_recording is not None and not same_recording(raw, checked_recording):
         raise RuntimeError('Voice teaching source changed')
