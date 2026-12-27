@@ -1830,7 +1830,8 @@ class LiveConversationController:
             logger.info('event=v3_recording_rotation conversation=%s', conversation_id)
             await self._rotate_recording(conversation_id)
         elif plan.action in {'rollover', ConversationLifecycleAction.create_new}:
-            await self.create_new_in_progress_conversation(rollover=True)
+            if self.host.state.current_conversation_id == conversation_id:
+                await self.create_new_in_progress_conversation(rollover=True)
         elif plan.action == ConversationLifecycleAction.process_and_create_new:
             if server_batch_owned(plan.row or {}) and getattr(self.host, 'server_batch_only', False) is True:
                 # A socket-wide close cannot fence receive_data during the dispatch awaits.
@@ -1840,7 +1841,8 @@ class LiveConversationController:
                 return True
             await self.host.transcripts.flush_speaker_assignments(conversation_id)
             await self._finalize_isolated(self.process_conversation, conversation_id, stage='lifecycle_rollover')
-            await self.create_new_in_progress_conversation(rollover=True)
+            if self.host.state.current_conversation_id == conversation_id:
+                await self.create_new_in_progress_conversation(rollover=True)
         return True
 
     async def send_last_conversation(self) -> None:
