@@ -2603,7 +2603,6 @@ class AuthService {
     // The recording mode was put aside for this account by the owner transition above.
 
     if acceptedAccountDeletion {
-      if let signingOutUserID { AssistantSettings.shared.forgetAudioRecordingMode(of: signingOutUserID) }
       UserDefaults.standard.removeObject(forKey: .acceptedAccountDeletionOwnerId)
     }
 

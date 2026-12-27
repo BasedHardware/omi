@@ -11,6 +11,7 @@ final class AccountRecordingModeTests: XCTestCase {
     AssistantSettings.audioRecordingModeDefaultsKey, AssistantSettings.lastEnabledAudioRecordingModeDefaultsKey,
     AssistantSettings.recordingModeHolderDefaultsKey, AssistantSettings.keptRecordingModesDefaultsKey,
     DefaultsKey.hasCompletedOnboarding.rawValue, OnboardingFlow.completionOwnerKey,
+    DefaultsKey.onboardingMicTurnedRecordingOff.rawValue, DefaultsKey.acceptedAccountDeletionOwnerId.rawValue,
   ]
   // omi-test-quality: shared-defaults -- integration: AssistantSettings reads standard defaults
   private let defaults = UserDefaults.standard
@@ -92,46 +93,101 @@ final class AccountRecordingModeTests: XCTestCase {
   }
 
   func testAnExchangeCutShortAnywhereLosesNoMode() {
-    change("b", "b")
-    settings.audioRecordingMode = .off
-    change("b", "a")
-    settings.audioRecordingMode = .always
+    for target in ["b", nil] {
+      change("b", "b")
+      settings.audioRecordingMode = .off
+      change("b", "a")
+      settings.audioRecordingMode = .always
 
-    // What a quit after each of the writes would leave behind.
-    var left: [[String: Any]] = []
-    let watching = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).sink { [defaults] _ in
-      left.append(Self.keys.reduce(into: [:]) { $0[$1] = defaults.persistentValue(forKey: $1) })
-    }
-    change("a", "b")
-    watching.cancel()
-    XCTAssertGreaterThan(left.count, 2)
+      // What a quit after each of the writes would leave behind.
+      var left: [[String: Any]] = []
+      let changes = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+      let watching = changes.sink { [defaults] _ in
+        left.append(Self.keys.reduce(into: [:]) { $0[$1] = defaults.persistentValue(forKey: $1) })
+      }
+      change("a", target)
+      watching.cancel()
+      XCTAssertGreaterThan(left.count, 2)
 
-    for state in left {
-      for next in ["a", "b"] {
-        for key in Self.keys { defaults.set(state[key], forKey: key) }
-        change(next, next)
-        change(next, nil)
-        XCTAssertEqual(settings.keptAudioRecordingMode(of: "a"), .always)
-        XCTAssertEqual(settings.keptAudioRecordingMode(of: "b"), .off)
+      for state in left {
+        for next in ["a", "b", nil] {
+          for key in Self.keys { defaults.set(state[key], forKey: key) }
+          change(next, next)
+          change(next, nil)
+          XCTAssertEqual(settings.keptAudioRecordingMode(of: "a"), .always)
+          XCTAssertEqual(settings.keptAudioRecordingMode(of: "b"), .off)
+        }
       }
     }
   }
 
   func testAfterAnUpdateTheModeStaysWithWhoFinishedSetup() {
+    for windowCameFirst in [false, true] {
+      for key in Self.keys { defaults.removeObject(forKey: key) }
+      settings.audioRecordingMode = .always
+      defaults.set(true, forKey: DefaultsKey.hasCompletedOnboarding.rawValue)
+      OnboardingFlow.markCompleted(for: "a")
+
+      // The window notices that setup belongs to another account, and forgets whose it was.
+      if windowCameFirst { OnboardingFlow.reconcileCompletionOwner(currentOwnerID: "b") }
+      change("b", "b")
+
+      XCTAssertEqual(settings.audioRecordingMode, .onlyMeetings, "the first account chose Always On")
+      XCTAssertEqual(settings.keptAudioRecordingMode(of: "a"), .always)
+      XCTAssertNil(settings.keptAudioRecordingMode(of: "b"))
+    }
+  }
+
+  func testAfterAnUpdateAnAccountStillInSetupTakesOverNoRecording() {
+    settings.audioRecordingMode = .always  // Perhaps of an account that was here before.
+    change("b", "b")
+    XCTAssertEqual(settings.audioRecordingMode, .onlyMeetings)
+  }
+
+  func testAfterAnUpdateAnAccountStillInSetupKeepsAnOff() {
+    settings.audioRecordingMode = .off
+    change("b", "b")
+    XCTAssertEqual(settings.audioRecordingMode, .off)
+  }
+
+  func testSetupLeftHalfwayKeepsTheModeFromBeforeItAndDoesNotReachTheNextAccount() {
+    change("b", "b")
+    settings.audioRecordingMode = .off
+    change("b", "a")
     settings.audioRecordingMode = .always
+    // The first account skips the microphone, and its session ends before setup does.
+    defaults.set(true, forKey: DefaultsKey.onboardingMicTurnedRecordingOff.rawValue)
+    settings.audioRecordingMode = .off
+    change("a", "b")
+
+    XCTAssertEqual(settings.audioRecordingMode, .off)
+    XCTAssertFalse(
+      defaults.bool(forKey: DefaultsKey.onboardingMicTurnedRecordingOff.rawValue),
+      "The second account turned recording off by itself")
+    XCTAssertEqual(settings.keptAudioRecordingMode(of: "a"), .always)
+  }
+
+  func testAnAccountThatFinishedSetupHasNoOldModeToOfferLater() {
     defaults.set(true, forKey: DefaultsKey.hasCompletedOnboarding.rawValue)
     OnboardingFlow.markCompleted(for: "a")
-
-    change("b", "b")
-
-    XCTAssertEqual(settings.audioRecordingMode, .onlyMeetings, "the first account chose Always On")
+    change("a", "a")
+    settings.audioRecordingMode = .always
+    change("a", "b")
     XCTAssertEqual(settings.keptAudioRecordingMode(of: "a"), .always)
+    change("b", "a")
+    XCTAssertEqual(settings.audioRecordingMode, .always)
+    XCTAssertNil(settings.keptAudioRecordingMode(of: "a"))
   }
 
   func testADeletedAccountLeavesNoMode() {
     settings.audioRecordingMode = .always
     change("a", nil)
-    settings.forgetAudioRecordingMode(of: "a")
+    XCTAssertEqual(settings.keptAudioRecordingMode(of: "a"), .always)
+    change(nil, "a")
+    defaults.set("a", forKey: DefaultsKey.acceptedAccountDeletionOwnerId.rawValue)
+    change("a", nil)
+    XCTAssertNil(settings.keptAudioRecordingMode(of: "a"))
+    defaults.removeObject(forKey: DefaultsKey.acceptedAccountDeletionOwnerId.rawValue)
     change(nil, "a")
     XCTAssertEqual(settings.audioRecordingMode, .onlyMeetings)
     XCTAssertEqual(defaults.dictionary(forKey: AssistantSettings.keptRecordingModesDefaultsKey)?.count, 0)

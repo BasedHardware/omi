@@ -20,25 +20,34 @@ extension AssistantSettings {
   /// starts next reads the mode, and a sign-in alone must not start capture.
   func handOverAudioRecordingMode(from previousOwner: String?, to nextOwner: String?) {
     let defaults = UserDefaults.standard
-    // Empty: nobody's. Missing: from before modes had an account. Then the account that finished
-    // onboarding here, or that was signed in, is the one that chose the mode in place.
+    // Empty: nobody's. Missing: from before modes had an account. Then the account that finished setup
+    // here chose the mode in place. One that is still in setup may have found it here: it keeps an Off,
+    // which records nothing, and no other mode.
+    let mayBeOwn = defaults.bool(forKey: .hasCompletedOnboarding) || audioRecordingMode == .off
     let holder =
       defaults.string(forKey: Self.recordingModeHolderDefaultsKey)
-      ?? OnboardingFlow.completionOwner(in: defaults) ?? previousOwner
+      ?? OnboardingFlow.completionOwner(in: defaults) ?? (mayBeOwn ? previousOwner : nil)
     guard holder != (nextOwner ?? "") else {
       defaults.set(holder, forKey: Self.recordingModeHolderDefaultsKey)
       return
     }
     let lastEnabled = defaults.string(forKey: Self.lastEnabledAudioRecordingModeDefaultsKey)
     if let holder, !holder.isEmpty {
-      keptModes[holder] = [audioRecordingMode.rawValue] + [lastEnabled].compactMap { $0 }
+      // Setup that was left halfway had turned recording off for want of a permission.
+      let turnedOffBySetup = defaults.bool(forKey: .onboardingMicTurnedRecordingOff)
+      let mode = turnedOffBySetup ? audioRecordingModeWhenEnabled : audioRecordingMode
+      let isDeleted = holder == defaults.string(forKey: .acceptedAccountDeletionOwnerId)
+      keptModes[holder] = isDeleted ? nil : [mode.rawValue] + [lastEnabled].compactMap { $0 }
     }
     // Nobody's until the exchange is complete. If the app quits in between, the next start does not
     // take a half-written mode for one that this account chose.
     defaults.set("", forKey: Self.recordingModeHolderDefaultsKey)
+    defaults.removeObject(forKey: .onboardingMicTurnedRecordingOff)
     let own = nextOwner.flatMap { keptModes[$0] } ?? []
     replaceAudioRecordingMode(own.first.flatMap(AudioRecordingMode.init(rawValue:)), lastEnabled: own.dropFirst().first)
     defaults.set(nextOwner ?? "", forKey: Self.recordingModeHolderDefaultsKey)
+    // Only setup offers the kept mode again, and this account has finished it.
+    if let nextOwner, nextOwner == OnboardingFlow.completionOwner(in: defaults) { keptModes[nextOwner] = nil }
   }
 
   /// The mode, then the last one that was not off, by account.

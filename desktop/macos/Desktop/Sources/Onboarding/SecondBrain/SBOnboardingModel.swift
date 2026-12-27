@@ -836,6 +836,7 @@ final class SBOnboardingModel: ObservableObject {
   /// From here on the mode in place is the account's choice. The one it came back with would only
   /// be offered again, out of date, when setup is reset later.
   func forgetKeptRecordingMode() {
+    UserDefaults.standard.removeObject(forKey: .onboardingMicTurnedRecordingOff)
     guard let owner = RuntimeOwnerIdentity.currentOwnerId() else { return }
     AssistantSettings.shared.forgetAudioRecordingMode(of: owner)
   }
