@@ -1,7 +1,7 @@
 """Erase held content, retaining only allowlisted v4 publication/audit evidence."""
 
 import hashlib
-from typing import Any
+from typing import Any, Callable
 
 from google.api_core.exceptions import NotFound
 
@@ -97,7 +97,7 @@ def erase(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
         raise
 
 
-def erase_retained(uid: str, snapshot: Any, authorized) -> bool:
+def erase_retained(uid: str, snapshot: Any, authorized: Callable[[str, dict[str, Any]], bool]) -> bool:
     """Recheck this exact version under the same hold gate as automatic cleanup."""
     with legal_holds.background_erase_gate(uid):
         fresh = snapshot.reference.get(timeout=5, retry=None)
@@ -110,7 +110,7 @@ def erase_retained(uid: str, snapshot: Any, authorized) -> bool:
         return True
 
 
-def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any], *, checked=False) -> None:
+def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any], *, checked: bool = False) -> None:
     if row.get('cleanup_pending'):
         # A rotating sweep can hold a stale snapshot. Never act on a replaced or retained manifest.
         row = snapshot.reference.get().to_dict() or {}

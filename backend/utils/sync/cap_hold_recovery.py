@@ -438,7 +438,7 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
         await run_blocking(storage_executor, directory.cleanup)
 
 
-def _storage_disabled(uid: str) -> bool:
+def storage_disabled(uid: str) -> bool:
     owner = cap_hold.get_firestore_client().collection('users').document(uid)
     data = owner.get(field_paths=['private_cloud_sync_enabled'], timeout=2, retry=None).to_dict() or {}
     return data.get('private_cloud_sync_enabled') is False
@@ -537,7 +537,7 @@ def _erase_after_processing(uid: str, snapshot: Any, row: dict, receipt: dict | 
             saved = None
         if saved is not True:
             try:
-                disabled = _storage_disabled(uid)
+                disabled = storage_disabled(uid)
             except Exception:
                 disabled, saved = False, None
             if not disabled:

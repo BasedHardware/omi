@@ -2,9 +2,11 @@
 
 from collections import Counter
 from datetime import datetime, timezone
+from typing import Any
 import logging
 import time
 
+from google.api_core.exceptions import FailedPrecondition
 from google.cloud import firestore
 
 from database import cap_hold_redrive as store, conversation_sources
@@ -17,7 +19,7 @@ PAGE = 800
 SECONDS = 30
 
 
-def _settled(row):
+def _settled(row: dict[str, Any]) -> bool:
     return (
         row.get('state') == 'retained'
         and row.get('retain_audio') is True
@@ -28,7 +30,7 @@ def _settled(row):
     )
 
 
-def _links(row):
+def _links(row: dict[str, Any]) -> set[str]:
     # A destination for one gap or one of several units cannot authorize erasing
     # the rest. Older admissions have no proof of the untrimmed input.
     ids = row.get('retained_conversation_ids')
@@ -50,10 +52,10 @@ def _links(row):
     return set(ids)
 
 
-def _authorized(uid, row):
+def _authorized(uid: str, row: dict[str, Any]) -> bool:
     if not _settled(row) or account_deletion_blocks_user_work(uid, fresh=True):
         return False
-    if cap_hold_recovery._storage_disabled(uid):
+    if cap_hold_recovery.storage_disabled(uid):
         return True
     ids = _links(row)
     # The app sends DELETE only after Undo ends. A pending marker, merge
@@ -61,7 +63,7 @@ def _authorized(uid, row):
     return bool(ids) and conversation_sources.deletions_carried_out(uid, ids) == ids
 
 
-def _visit(snap, choices, deleted, owner=None):
+def _visit(snap: Any, choices: dict[str, bool], deleted: dict[str, dict[str, bool]], owner: str | None = None) -> str:
     path = snap.reference.path.split('/')
     if len(path) != 4 or path[0] != 'users' or path[2] != cap_hold.COLLECTION or not path[1]:
         return 'invalid'
@@ -72,7 +74,7 @@ def _visit(snap, choices, deleted, owner=None):
     if not _settled(row):
         return 'other'
     if uid not in choices:
-        choices[uid] = cap_hold_recovery._storage_disabled(uid)
+        choices[uid] = cap_hold_recovery.storage_disabled(uid)
     if not choices[uid]:
         ids = _links(row)
         if not ids:
@@ -87,7 +89,7 @@ def _visit(snap, choices, deleted, owner=None):
     return 'erased' if cap_hold_erasure.erase_retained(uid, snap, _authorized) else 'changed'
 
 
-def _check(rows, owner=None):
+def _check(rows: list[Any], owner: str | None = None) -> Any:
     counts, choices, deleted = Counter(), {}, {}
     deadline = time.monotonic() + SECONDS
     last = None
@@ -96,7 +98,7 @@ def _check(rows, owner=None):
             counts[_visit(snap, choices, deleted, owner)] += 1
         except Exception:
             counts['deferred'] += 1
-        last = snap.reference.path
+        last = snap
         if time.monotonic() >= deadline:
             break
     logger.info(
@@ -110,14 +112,14 @@ def _check(rows, owner=None):
     return last
 
 
-def owner_rows(uid, conversation_id):
+def owner_rows(uid: str, conversation_id: str | None) -> list[Any]:
     field = firestore.FieldFilter('retained_at', '<=', datetime.now(timezone.utc))
     if conversation_id:
         field = firestore.FieldFilter('retained_conversation_ids', 'array_contains', conversation_id)
     return list(cap_hold.holds(uid).where(filter=field).limit(50).stream(timeout=10))
 
 
-def recheck_owner(uid, conversation_id=None):
+def recheck_owner(uid: str, conversation_id: str | None = None) -> None:
     """Best effort after the response. The daily rotation catches failures and overflow."""
     try:
         _check(owner_rows(uid, conversation_id), uid)
@@ -132,13 +134,21 @@ def daily_page():
         cursor = client.collection('cap_hold_redrive').document('retained')
         progress = cursor.get(timeout=5, retry=None)
         previous = progress.to_dict() or {}
-        today = datetime.now(timezone.utc).date().isoformat()
+        now = datetime.now(timezone.utc)
+        today = now.date().isoformat()
         if previous.get('completed') == today:
             return
-        rows = store.page('retained', after=previous.get('after'), firestore_client=client, limit=PAGE)
+        # Freeze the high-water mark so arrivals cannot keep the rotation open.
+        before = previous.get('before') or now
+        try:
+            rows = store.retained_page(before, after=previous.get('after'), firestore_client=client, limit=PAGE)
+        except FailedPrecondition:
+            logger.error('event=cap_retained_recheck trigger=daily outcome=index_unavailable')
+            return
         last = _check(rows)
-        done = len(rows) < PAGE and (not rows or last == rows[-1].reference.path)
-        fields = {'after': None if done else last, 'completed': today if done else None}
+        done = len(rows) < PAGE and (not rows or last is rows[-1])
+        after = None if done else {'path': last.reference.path, 'at': last.to_dict()['retained_at']}
+        fields = {'after': after, 'completed': today if done else None, 'before': None if done else before}
         # A crash replays the last page. A slower overlapping pass cannot rewind it.
         if progress.exists:
             cursor.update(fields, option=firestore.LastUpdateOption(progress.update_time), timeout=5, retry=None)

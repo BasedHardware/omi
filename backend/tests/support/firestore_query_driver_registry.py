@@ -5358,10 +5358,18 @@ _add(
 
 _add(
     DriverEntry(
+        'database.cap_hold_redrive.retained_page',
+        base={'before': T0},
+        neutrals={'limit': (800, 'bounded daily retention page; does not affect filters')},
+        domains={'after': [None, {'at': T0, 'path': 'users/synthetic/stt_cap_holds/h1'}]},
+    )
+)
+_add(
+    DriverEntry(
         'database.cap_hold_redrive.page',
         neutrals={'limit': _LIMIT},
         domains={
-            'kind': ['choices', 'staging', 'cleanup', 'handoff', 'retained'],
+            'kind': ['choices', 'staging', 'cleanup', 'handoff'],
             'after': [None, 'users/synthetic/processing_backlog/current'],
         },
     )
@@ -5370,7 +5378,7 @@ _add(
     DriverEntry(
         'database.cap_hold_redrive.discover',
         neutrals={'limit': _LIMIT},
-        domains={'kind': ['choices', 'staging', 'cleanup', 'handoff', 'retained']},
+        domains={'kind': ['choices', 'staging', 'cleanup', 'handoff']},
     )
 )
 _add(

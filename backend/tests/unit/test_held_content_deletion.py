@@ -328,7 +328,7 @@ def test_v4_purge_reads_new_ingest_proofs_and_repeated_tombstone_keeps_barrier(a
 def test_recovery_keeps_source_and_manifest_when_deletion_is_blocked(artifacts, authority, monkeypatch, condition):
     row, _, _, _, snapshot = artifacts
     path = row['audio_path']
-    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
+    monkeypatch.setattr(recovery, 'storage_disabled', lambda _: True)
     row = {'state': 'completed', 'audio_path': path, 'settled': True}
     bucket = _VersionedBucket([(path, 1, True)])
     listing = bucket.list_blobs
@@ -410,7 +410,7 @@ def test_background_cleanup_refuses_a_new_hold_but_not_the_owners_live_audio(art
 )
 def test_refused_object_does_not_block_the_owners_next_cleanup(authority, monkeypatch, error, answered):
     # These two cleanups are authorized. Exercise the storage gate after that decision.
-    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
+    monkeypatch.setattr(recovery, 'storage_disabled', lambda _: True)
     first, second = ('chunks/synthetic/cap-held/' + name for name in ('a.enc', 'b.enc'))
     bucket = _VersionedBucket([(first, 1, True), (second, 2, True)])
     listing, original = bucket.list_blobs, bucket._delete
@@ -485,7 +485,7 @@ async def test_hold_after_batch_projection_does_not_report_erasure_or_repeat_rec
     artifacts, authority, monkeypatch
 ):
     row, paths, objects, _, snapshot = artifacts
-    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
+    monkeypatch.setattr(recovery, 'storage_disabled', lambda _: True)
     row.update(state='batch_admitted', batch_job_id='bp_done')
     snapshot.id = 'synthetic'
     monkeypatch.setattr(recovery.cap_hold_admission, 'projected_result', lambda *_: {'new_memories': ['conversation']})
@@ -505,7 +505,7 @@ async def test_hold_after_batch_projection_does_not_report_erasure_or_repeat_rec
 def test_deferred_cleanup_counter_and_rolling_threshold(artifacts, authority, monkeypatch, caplog):
     row, _, _, _, snapshot = artifacts
     legal_holds.place_legal_hold('synthetic', issuer='admin')
-    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
+    monkeypatch.setattr(recovery, 'storage_disabled', lambda _: True)
     monkeypatch.setattr(held_content, '_deferred_times', deque(maxlen=10))
     monkeypatch.setattr(held_content, 'time', SimpleNamespace(monotonic=Mock(side_effect=[0] + [901] * 10)))
     count = held_content.ERASURE.labels(outcome='deferred')
@@ -520,7 +520,7 @@ def test_deferred_cleanup_counter_and_rolling_threshold(artifacts, authority, mo
 
 async def test_settled_cleanup_resumes_through_sweep_after_release(artifacts, authority, monkeypatch):
     row, paths, objects, _, snapshot = artifacts
-    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
+    monkeypatch.setattr(recovery, 'storage_disabled', lambda _: True)
     row.update(state='completed', finalized=True)
     snapshot.reference.path = 'users/synthetic/stt_cap_holds/hold'
     snapshot.reference.update.side_effect = row.update
@@ -558,7 +558,7 @@ async def test_settled_cleanup_resumes_through_sweep_after_release(artifacts, au
     ],
 )
 async def test_stale_cleanup_discovery_cannot_erase_retained_audio(artifacts, change, monkeypatch):
-    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
+    monkeypatch.setattr(recovery, 'storage_disabled', lambda _: True)
     row, paths, objects, _, snapshot = artifacts
     row.update(state='completed', settled=True, cleanup_pending=True)
     stale = dict(row)
@@ -731,7 +731,7 @@ def retained_case(artifacts, monkeypatch):
     snap.to_dict = lambda: dict(row)
     disabled = Mock(return_value=False)
     deleted = Mock(return_value=set())
-    monkeypatch.setattr(recovery, '_storage_disabled', disabled)
+    monkeypatch.setattr(recovery, 'storage_disabled', disabled)
     monkeypatch.setattr(retained.conversation_sources, 'deletions_carried_out', deleted)
     monkeypatch.setattr(retained, 'account_deletion_blocks_user_work', lambda uid, **kw: False)
     return SimpleNamespace(
@@ -818,7 +818,7 @@ def test_daily_recheck_resumes_after_interrupted_owner_pass(retained_case, monke
     progress = cursor.get.return_value
     progress.to_dict.return_value = {'after': 'users/synthetic/stt_cap_holds/h0'}
     page = Mock(return_value=[c.snap])
-    monkeypatch.setattr(c.module.store, 'page', page)
+    monkeypatch.setattr(c.module.store, 'retained_page', page)
     monkeypatch.setattr(c.module.cap_hold, 'get_firestore_client', lambda: client)
     c.module.daily_page()
     assert not c.objects
@@ -856,8 +856,25 @@ def test_daily_cursor_does_not_skip_unvisited_rows(retained_case, monkeypatch):
     second = Mock()
     second.reference.path = 'users/synthetic/stt_cap_holds/h2'
     monkeypatch.setattr(c.module, 'SECONDS', 0)
-    monkeypatch.setattr(c.module.store, 'page', lambda *a, **kw: [c.snap, second])
+    monkeypatch.setattr(c.module.store, 'retained_page', lambda *a, **kw: [c.snap, second])
     monkeypatch.setattr(c.module.cap_hold, 'get_firestore_client', lambda: client)
     c.module.daily_page()
-    assert cursor.update.call_args.args[0] == {'after': c.snap.reference.path, 'completed': None}
+    fields = cursor.update.call_args.args[0]
+    assert fields['after'] == {'path': c.snap.reference.path, 'at': c.row['retained_at']}
+    assert fields['before'] and fields['completed'] is None
     second.to_dict.assert_not_called()
+
+
+def test_daily_index_not_ready_does_not_advance_or_fail_recovery(retained_case, monkeypatch, caplog):
+    c = retained_case
+    client = Mock()
+    cursor = client.collection.return_value.document.return_value
+    cursor.get.return_value.to_dict.return_value = {}
+    page = Mock(side_effect=c.module.FailedPrecondition('missing index'))
+    monkeypatch.setattr(c.module.store, 'retained_page', page)
+    monkeypatch.setattr(c.module.cap_hold, 'get_firestore_client', lambda: client)
+    c.module.daily_page()
+    assert 'outcome=index_unavailable' in caplog.text
+    cursor.update.assert_not_called()
+    cursor.create.assert_not_called()
+    assert c.objects
