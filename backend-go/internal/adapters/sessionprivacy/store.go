@@ -48,11 +48,14 @@ type Store struct {
 func New(pool *pgxpool.Pool) Store { return Store{pool: pool} }
 
 // Check the Ready and PurgeReady dependencies in the catalogs. Even LIMIT 0
-// would take read locks on the application tables before the advisory lock.
+// would take read locks on the application tables before the advisory lock. A missing
+// deletion trigger would go unnoticed, so its absence always replays.
 const privacyCurrent = `SELECT
     obj_description(to_regprocedure('session_publication_targets(timestamptz,integer)'), 'pg_proc')
         IS NOT DISTINCT FROM $1
     AND to_regclass('session_privacy_refresh') IS NOT NULL
+    AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid=to_regclass('sessions')
+        AND tgname='session_privacy_deleted' AND tgenabled <> 'D')
     AND NOT EXISTS (
         SELECT FROM (VALUES
             ('session_owner_privacy','purge_staging'),

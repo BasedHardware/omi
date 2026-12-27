@@ -168,6 +168,27 @@ func TestMigrateReplaysUnrecordedPrivacySQL(t *testing.T) {
 	}
 }
 
+func TestMigrateRestoresTheDeletionTrigger(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	for _, change := range []string{
+		"DROP TRIGGER session_privacy_deleted ON sessions",
+		"ALTER TABLE sessions DISABLE TRIGGER session_privacy_deleted",
+	} {
+		if _, err := s.pool.Exec(ctx, change); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var active bool
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='sessions'::regclass
+			AND tgname='session_privacy_deleted' AND tgenabled='O')`).Scan(&active); err != nil || !active {
+			t.Fatalf("after %s: active=%t, err=%v", change, active, err)
+		}
+	}
+}
+
 func TestMigrateRepairsMissingPrivacyColumn(t *testing.T) {
 	s := openTestStore(t)
 	ctx := t.Context()
