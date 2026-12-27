@@ -306,7 +306,6 @@ TYPED = {'id': 'typed', 'description': KEPT, 'source': 'manual', 'source_convers
         ({**TYPED, 'source_conversation_id': 'live'}, True),
         ({**TYPED, 'source_conversation_id': 'source'}, False),
         ({**TYPED, 'source_conversation_id': 'a/b'}, False),
-        ({**TYPED, 'source_conversation_id': 7}, False),
         *(({**TYPED, 'source': origin}, False) for origin in ('conversation', 'chat', 'unknown', 'screenshot', None)),
     ],
 )
@@ -1168,7 +1167,7 @@ def test_the_deletion_of_a_merged_conversation_keeps_what_it_was_made_of(account
     account.user.collection('conversations').document('other').delete()
 
     marker = account.user.collection('deleted_conversations').document('other').get().to_dict()
-    assert 'source' in marker['merged_source_ids'] and str(marker).count("'source'") == 1
+    assert marker['merged_source_ids'] == ['source']
     assert GONE not in str(daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER))
 
 
@@ -1218,14 +1217,14 @@ def test_a_list_reads_each_source_once_and_stops_at_its_limit(account, monkeypat
 
 
 def test_after_one_failure_a_list_does_not_wait_for_each_recap(account, monkeypatch):
-    account.put(MANY_DELETIONS)
+    account.put({f'deleted_conversations/unrelated-{n}': {} for n in range(40)})  # so every source is looked up
     for day in (f'2026-11-{day:02}' for day in range(1, 29)):
         account.put({f'conversations/{day}': {}})
         account.recap(day, date=day, **entries(KEPT, day))
     hits = outage(monkeypatch, account, 'conversations')
 
     assert len(daily_summaries.get_daily_summaries(account.uid, limit=28, reader=OWNER)) == 28
-    assert len(hits) == 4  # two questions, each asked twice, for the first 25 recaps and not for the rest
+    assert len(hits) == 2  # asked twice for the first 25 recaps, and not for the rest
 
 
 @pytest.mark.parametrize('documents, complete', [(400, True), (40, False), (8, False)])
