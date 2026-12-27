@@ -583,6 +583,7 @@ class WalSqliteStore {
           final payload = jsonDecode(row['payload_json'] as String) as Map<String, dynamic>;
           final file = payload['file_path'];
           if (file is String && file.split('/').last.startsWith('audio_omibatch')) continue;
+          if (payload['playback_copy'] == true) continue;
           payload['owner_uid'] = uid;
           final next = rowKey(payload);
           delete.execute([key]);

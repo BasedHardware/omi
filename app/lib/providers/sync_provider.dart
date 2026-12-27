@@ -1640,7 +1640,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   Future<List<double>?> getWaveformForWal(String walId) async {
     final wal = _allWals.firstWhere((w) => w.id == walId, orElse: () => throw Exception('WAL not found'));
 
-    String? wavFilePath = _audioPlayerUtils.getCachedAudioPath(walId);
+    String? wavFilePath = _audioPlayerUtils.getCachedAudioPath(wal);
     if (wavFilePath == null && canPlayOrShareWal(wal)) {
       wavFilePath = await _audioPlayerUtils.ensureAudioFileExists(wal);
     }

@@ -106,7 +106,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     await _retentionSweepInFlight?.then<void>((_) {}, onError: (Object _) {});
     if (!_isCurrent(generation)) return 0;
     final ownerless = _ownerlessOwnerUid();
-    bool owned(Wal wal) => (wal.ownerUid ?? ownerless) == uid;
+    bool owned(Wal wal) => wal.playbackCopy ? wal.isPlaybackCopyOf(uid) : (wal.ownerUid ?? ownerless) == uid;
     if (_coldBefore != null) {
       // The account's cold history goes too: read all of it in by owner_uid.
       await _hydrateCold(WalColdQuery(owners: [uid, if (uid == ownerless) null]));

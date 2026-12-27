@@ -16,11 +16,20 @@ import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/services/pendant_journal/store.dart';
+import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../support/recording_analytics.dart';
+import '../support/refactor_flag_adapter.dart';
+
+class _ReclaimAllowed extends RefactorFlagAdapter implements AnalyticsResolvedFlagAdapter {
+  _ReclaimAllowed() : super({'orphan_audio_reclaim_off': false});
+
+  @override
+  Future<bool?> resolvedFeatureEnabled(String key) async => flags[key];
+}
 
 class _Listener implements IWalSyncListener {
   @override
@@ -96,6 +105,38 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
+  });
+
+  test('the release policy keeps old unindexed audio even if the remote switch allows reclaim', () async {
+    AnalyticsManager.resetForTesting();
+    addTearDown(AnalyticsManager.resetForTesting);
+    PackageInfo.setMockInitialValues(
+        appName: 'Test', packageName: 'test', version: '1', buildNumber: '1', buildSignature: '');
+    AnalyticsManager.configure(_ReclaimAllowed());
+    await AnalyticsManager.init();
+    AnalyticsManager().bindIdentity('owner-a');
+    await Future<void>.delayed(Duration.zero);
+    expect(await AnalyticsManager().isFeatureEnabled('orphan_audio_reclaim_off', fallback: true), isFalse);
+    final file = await audio(name(old));
+    final before = await file.readAsBytes();
+    final clock = DateTime.fromMillisecondsSinceEpoch(now * 1000);
+    expect((await census()).orphans.single.reclaimSkipReason(clock), isNull);
+    final events = <Map<String, Object?>>[];
+    final sync = LocalWalSyncImpl(_Listener(),
+        now: () => clock,
+        orphanForeground: () => true,
+        orphanReclaimTelemetry: events.add,
+        orphanRecoveryOff: () async => true,
+        persistWals: (rows) => WalFileManager.saveWals(rows));
+    sync.start();
+    addTearDown(() async {
+      await sync.stop();
+      (await sync.indexWorkerForTesting)?.close();
+    });
+    await sync.walReady;
+    await sync.reclaimOrphanAudio();
+    expect(events.last['result'], 'kill_switch');
+    expect(await file.readAsBytes(), before);
   });
 
   test('SQLite reserves all owners and statuses while unrelated orphans still drain', () async {
