@@ -103,12 +103,15 @@ The full-mode `desktop-control` unit also accepts the `Secret-Key` header
 for `ADMIN_KEY` operators. Keep the unit out of deployed allowlists.
 The operations are global and have no account scope, list or paging options.
 
-Registration is blocked by TestRegisteredDeclarations. FastAPI combines
-required header and body validation before checking the operator key.
-Only the signed verifier receives the bounded request body in apix. It
-delegates the key check to AdminKey.Authenticate, while the route manifest
-expects the admin_key class itself. Resolve that contract in apix before
-enabling these routes.
+The admin authenticator accepts only Secret-Key on these routes. The shell
+combines required header and body validation before the key check, like FastAPI.
+
+Both runtimes read BETA_CANDIDATE_MAX_AGE_SECONDS as a positive freshness
+interval (default 604800 seconds). This duration is outside the feature flag registry.
+Installer downloads allow 15 seconds per read, 10 minutes and 1 GiB per file,
+and 25 minutes for the whole breakglass request. Post-commit cache deletions
+are best effort. Rollback still requires the pending fence and publication,
+and a concurrent pending marker cannot replace the published generation.
 
 Use the same GitHub token, age setting, control and manifest grants as
 candidate promotion. Emergency rollout also downloads the two installers

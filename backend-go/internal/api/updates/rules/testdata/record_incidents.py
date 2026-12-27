@@ -129,6 +129,8 @@ def record_incidents(client, redis, emulator, offline):
         rollout = dict(body, operation='rollout', normal_path_unavailable='incident')
         fresh = {CONTROL: ready[CONTROL], POINTER: seed[POINTER]}
         emergency = record('rollout', fresh, rollout, incident=True)
+        moved = record('redis_down_rollout', fresh, rollout, incident=True)
+        record('retry_after_down_rollout', moved, rollout, incident=True)
         record('repeat_rollout', emergency, rollout, incident=True)
         record('collision', seed, rollout, incident=True)
         higher = deepcopy(fresh)
@@ -226,6 +228,8 @@ def record_incidents(client, redis, emulator, offline):
             payloads.clear()
             outcomes.clear()
             documents.clear()
+            published = record('redis_down_publish')
+            record('retry_after_down_publish', published)
             incidents(committed)
     finally:
         stub.close()

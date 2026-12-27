@@ -12,26 +12,14 @@ import (
 )
 
 // FastAPI collects required header and body errors before the operator check.
-func operator(ctx context.Context, admin *apix.AdminKey, path string) apix.SignedVerifier {
-	return func(in apix.Input, _ time.Time) (apix.Principal, *apix.Error) {
+func operator(path string) func(apix.Input) *apix.Error {
+	return func(in apix.Input) *apix.Error {
 		var issues []apix.Issue
 		if path != admissionPath && len(in.HeaderValues("Secret-Key")) == 0 {
 			issues = append(issues, apix.Issue{Type: "missing", Loc: []any{"header", "secret-key"}, Msg: "Field required"})
 		}
-		if _, err := controlBody(path, issues...)(in); err != nil {
-			return apix.Principal{}, err
-		}
-		if admin == nil {
-			return apix.Principal{}, &apix.Error{Status: 403, Reason: apix.ReasonForbidden, Detail: "You are not authorized to perform this action"}
-		}
-		header := in.Header
-		in.Header = func(name string) string {
-			if strings.EqualFold(name, "X-Admin-Key") {
-				return ""
-			}
-			return header(name)
-		}
-		return admin.Authenticate(ctx, apix.AuthAdminKey, in)
+		_, err := controlBody(path, issues...)(in)
+		return err
 	}
 }
 
@@ -66,9 +54,7 @@ func (u control) promote(ctx context.Context, c apix.Call, r controlRequest) (ob
 	if err != nil {
 		return nil, registryError(err)
 	}
-	if err = u.publisher.InvalidateStable(ctx, c); err != nil {
-		return nil, registryError(err)
-	}
+	u.publisher.InvalidateStable(ctx, c)
 	p = pointerFields(p, "platform", "channel", "release_id", "version", "build_number", "generation", "updated_at", "serving_backends")
 	if observed, ok := p["serving_backends"].(object); ok {
 		serving := pointerFields(observed, "captured_at", "desktop_backend", "api_backend")

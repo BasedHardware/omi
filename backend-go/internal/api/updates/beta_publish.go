@@ -29,7 +29,7 @@ type CandidateSource interface {
 
 // BetaCache expires release metadata and the live beta pointer together.
 type BetaCache interface {
-	InvalidateBeta(context.Context, apix.Call) error
+	InvalidateBeta(context.Context, apix.Call)
 }
 
 type betaWriter struct {
@@ -143,8 +143,6 @@ func (w betaWriter) promote(ctx context.Context, c apix.Call, tag string) (objec
 	if err != nil {
 		return nil, promotionError(err)
 	}
-	if err = w.cache.InvalidateBeta(ctx, c); err != nil {
-		return nil, registryError(err)
-	}
+	w.cache.InvalidateBeta(ctx, c)
 	return object{"tag": tag, "release_id": m.ReleaseID(), "generation": n, "idempotent": retry}, nil
 }

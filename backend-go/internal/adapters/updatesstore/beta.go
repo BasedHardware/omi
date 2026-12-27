@@ -108,16 +108,9 @@ func retainedBeta(tx *docstore.GlobalTx, ref docstore.Ref, m rules.Manifest) (bo
 }
 
 // InvalidateBeta refreshes the release projection before expiring the live pointer.
-func (p *PointerCache) InvalidateBeta(ctx context.Context, call apix.Call) error {
-	for _, path := range []string{"github_releases_desktop", pointerPath(rules.MacOS, rules.Beta)} {
-		if err := call.Err(); err != nil {
-			return err
-		}
-		if _, err := p.cache.redis.Del(ctx, p.cache.key(path)); err != nil {
-			return err
-		}
-	}
-	return nil
+func (p *PointerCache) InvalidateBeta(ctx context.Context, call apix.Call) {
+	p.invalidate(ctx, call, "github_releases_desktop")
+	p.invalidate(ctx, call, pointerPath(rules.MacOS, rules.Beta))
 }
 
 // ReserveCandidate advances only the reservation, leaving admission policy unchanged.

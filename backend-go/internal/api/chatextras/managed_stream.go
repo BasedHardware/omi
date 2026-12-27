@@ -8,6 +8,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -126,14 +127,20 @@ func (p ManagedChat) stream(r GatewayRequest, execution string) func(context.Con
 	return func(ctx context.Context, c apix.Call, w apix.StreamWriter) error {
 		var meter streamUsage
 		var writeErr error
-		accepted := func(live apix.Call) error { return p.Store.Question(ctx, live, execution, r.Platform, r.Plan) }
+		accepted := func(live apix.Call) error {
+			ledger, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			return p.Store.Question(ledger, apix.AccountingCall(ledger, live), execution, r.Platform, r.Plan)
+		}
 		receive := func(live apix.Call, chunk []byte) error {
 			usage, found, err := meter.observe(chunk)
 			if err != nil {
 				return err
 			}
 			if found {
-				if err = p.account(ctx, live, r.Plan, usage); err != nil {
+				ledger, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				defer cancel()
+				if err = p.account(ledger, apix.AccountingCall(ledger, live), r.Plan, usage); err != nil {
 					return err
 				}
 			}

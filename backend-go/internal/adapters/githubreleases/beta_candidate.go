@@ -35,7 +35,10 @@ func NewCandidates(token string, age *string, transport http.RoundTripper) *Cand
 		}
 		maxAge = value
 	}
-	return &Candidates{token: token, maxAge: maxAge, client: &http.Client{Transport: transport, Timeout: defaultTimeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	if transport == nil {
+		transport = candidateTransport(defaultTimeout)
+	}
+	return &Candidates{token: token, maxAge: maxAge, client: &http.Client{Transport: transport, Timeout: installerTimeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) != 1 || via[0].URL.Host != "github.com" || req.URL.Scheme != "https" || req.URL.Host != "release-assets.githubusercontent.com" || req.URL.User != nil {
 			return http.ErrUseLastResponse
 		}
@@ -69,6 +72,8 @@ func (c *Candidates) open(ctx context.Context, url string) io.ReadCloser {
 }
 
 func (c *Candidates) read(ctx context.Context, url string) []byte {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
 	stream := c.open(ctx, url)
 	if stream == nil {
 		return nil

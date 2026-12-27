@@ -150,7 +150,7 @@ func (v betaFixtures) source(t *testing.T, row betaVector) *githubreleases.Candi
 }
 
 func TestDesktopBeta(t *testing.T)      { replayBeta(t, "beta", 55) }
-func TestDesktopIncidents(t *testing.T) { replayBeta(t, "incidents", 60) }
+func TestDesktopIncidents(t *testing.T) { replayBeta(t, "incidents", 64) }
 func replayBeta(t *testing.T, file string, count int) {
 	t.Helper()
 	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
@@ -182,7 +182,7 @@ func replayBeta(t *testing.T, file string, count int) {
 			if file == "incidents" {
 				mount = operatorMount(source)
 			}
-			replayOne(t, host, redis, v.expand(t, row), row.Path, mount, nil)
+			replayOne(t, host, redis, v.expand(t, row), row.Path, "desktop-control-beta-"+row.Name, mount, nil)
 		})
 	}
 }

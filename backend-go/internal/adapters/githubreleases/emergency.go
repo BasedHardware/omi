@@ -35,8 +35,9 @@ func (c *Candidates) Emergency(ctx context.Context, call apix.Call, tag string, 
 			return rules.Manifest{}, false
 		}
 		hash := sha256.New()
-		_, err := io.Copy(hash, stream)
-		if closeErr := stream.Close(); closeErr != nil || err != nil {
+		const maxInstallerBytes = 1 << 30
+		n, err := io.Copy(hash, io.LimitReader(stream, maxInstallerBytes+1))
+		if closeErr := stream.Close(); closeErr != nil || err != nil || n > maxInstallerBytes {
 			return rules.Manifest{}, false
 		}
 		if "sha256:"+hex.EncodeToString(hash.Sum(nil)) != candidate.Digest(name) {

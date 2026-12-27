@@ -27,7 +27,7 @@ func TestDesktopRealtimeUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Run(c.ID, func(t *testing.T) {
-			replayOne(t, host, rdb, raw, c.When.Path, func(_ *testing.T, e env) apix.Unit {
+			replayOne(t, host, rdb, raw, c.When.Path, c.ID, func(_ *testing.T, e env) apix.Unit {
 				return chatextras.RealtimeUsage(chatextras.Ports{Clock: e.Clock, Store: &chatextrasstore.Store{DB: e.Docs, Clock: e.Clock}, Billing: usagequotastore.New(e.Docs, e.Clock)})
 			}, nil)
 		})

@@ -21,6 +21,7 @@ type ManagedStore interface {
 type GatewayRequest struct {
 	Plan               string
 	Body               object
+	raw                []byte
 	Feature, RequestID string
 	Platform           *string
 	Streaming          bool
@@ -60,7 +61,8 @@ func (p ManagedChat) prepare(in apix.Input) (GatewayRequest, apix.Output) {
 		return r, fieldError("", "dict_type", "Input should be a valid dictionary", string(in.Body))
 	}
 	var raw any
-	if !decode(bytes.TrimPrefix(in.Body, []byte{0xef, 0xbb, 0xbf}), &raw, false) || raw == nil {
+	r.raw = bytes.TrimPrefix(in.Body, []byte{0xef, 0xbb, 0xbf})
+	if !decode(r.raw, &raw, false) || raw == nil {
 		return r, fieldError("", "missing", "Field required", nil)
 	}
 	body, ok := raw.(object)
@@ -166,6 +168,8 @@ func (p ManagedChat) complete(ctx context.Context, c apix.Call, in apix.Input) (
 		serve := p.stream(r, execution)
 		return apix.Output{Header: headers, StreamWithCall: serve}, nil
 	}
+	ctx, c, cancel := apix.ProviderCall(ctx, c)
+	defer cancel()
 	var response object
 	accepted := func(live apix.Call) error { return p.Store.Question(ctx, live, execution, r.Platform, r.Plan) }
 	receive := func(live apix.Call, raw []byte) error {

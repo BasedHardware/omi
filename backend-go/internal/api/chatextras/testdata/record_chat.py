@@ -1,6 +1,7 @@
 """Record the managed desktop route against FastAPI, a local gateway, Redis and Firestore."""
 
 import ast
+import asyncio
 import gzip
 import json
 import os
@@ -11,6 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID
+
+from record_disconnect import charges
 
 from parity.port_goldens import app as harness
 from parity.port_goldens.snapshot import Emulator, changed_documents, loopback_emulator_host
@@ -133,6 +136,12 @@ def requests():
         ]
     ):
         yield 'content-' + str(i), dict(messages=[dict(msg, content=content)]), {}
+    schema = dict(type='object', properties=dict(reasoning=dict(type='string'), answer=dict(type='string')))
+    yield 'ordered', dict(
+        messages=[dict(content=[dict(type='text', text='hi', annotation=dict(z=1, a=2))], role='assistant'), msg],
+        tools=[dict(type='function', function=dict(name='plan', parameters=schema))],
+        response_format=dict(type='json_schema', json_schema=dict(name='plan', schema=schema)),
+    ), {}
     yield 'params', dict(
         base,
         model='omi-sonnet',
@@ -226,7 +235,7 @@ def main():
             payload = wire
             effects.append(
                 dict(
-                    body=json.loads(self.rfile.read(int(self.headers['Content-Length']))),
+                    body=self.rfile.read(int(self.headers['Content-Length'])).decode(),
                     headers={
                         k.lower(): v
                         for k, v in self.headers.items()
@@ -320,7 +329,8 @@ def main():
             if 'text' in options:
                 when['text'] = options['text']
             elif body is not None:
-                when['json'] = body
+                when['text'] = json.dumps(body)
+                when['headers'].append(('Content-Type', 'application/json'))
             target = down if options.get('offline') else redis
             started = time.time()
             cost.counts.clear()
@@ -380,6 +390,9 @@ def main():
                     ),
                 )
             )
+            if name in ('first', 'stream-2', 'stream-4'):
+                with patch.dict(os.environ, settings):
+                    rows[-1]['disconnect'] = asyncio.run(charges(desktop_chat, body, wire))
         packed = gzip.compress(json.dumps(rows, separators=(',', ':'), sort_keys=True).encode(), mtime=0)
         Path(__file__).with_name('chat.json.gz').write_bytes(packed)
     finally:

@@ -34,7 +34,9 @@ scripts/with-firestore.sh scripts/with-redis.sh env PYTHONPATH="$PWD:$PWD/../bac
 ## Managed desktop completions
 
 POST /v2/chat/completions is a full-mode unit outside deployed allowlists.
-Keep direct chat, BYOK, release probes, funded compute and non-default quota
+Before any chat traffic moves, routing must keep all own-key (BYOK)
+headers on Python. Go cannot serve those credentials and returns 503.
+Keep direct chat, release probes, funded compute and non-default quota
 overlays on Python. The gateway must support both regular and streaming
 completions. Serving requires OMI_LLM_GATEWAY_FEATURE_MODE=gateway,
 OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE=true, OMI_LLM_CHAT_AGENT_ROUTE=gateway,
@@ -44,8 +46,8 @@ gateway. Use the same customer project and grants as realtime, plus assistant
 settings reads and Redis rate counters with script execution. No extra index
 or SQL access is needed. Keep STT_CAP_DISPATCH_ENFORCEMENT off.
 
-TestDesktopChat compares 127 FastAPI responses, outbound requests to a
-loopback gateway, Firestore and Redis changes, and per-request read counts.
+TestDesktopChat compares 128 FastAPI responses, outbound request bytes at
+a loopback gateway, Firestore and Redis changes, and per-request read counts.
 A typical completion reads five documents in Go and six in Python. A search
 reads six and seven respectively. A blocked request at quota reads three in
 both. The first request with an app platform reads seven and eight including
@@ -53,8 +55,11 @@ activity. Repeating that execution reads seven in both. The question uses an
 atomic create precondition and the server execution ID. Token accounting
 remains a separate write. Client request IDs correlate retries and do not
 deduplicate questions. Streaming relays the gateway bytes and meters the
-first complete usage frame. Single replies expose the declared completion
-fields. A new gateway response extension needs an explicit field and replay.
+first complete usage frame. Disconnects stop the stream, while already
+accepted charges finish with bounded writes. Non-streaming calls retain
+the earlier of the request deadline and 45 seconds, including accounting.
+TestDesktopDisconnect checks charges against Python at three disconnect
+points. Single replies expose the declared completion fields. A new gateway response extension needs an explicit field and replay.
 
 Regenerate with disposable loopback stores from backend-go.
 

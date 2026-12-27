@@ -2,7 +2,9 @@ package apidreplay
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,31 +21,34 @@ import (
 )
 
 type chatVector struct {
-	Name      string            `json:"name"`
-	Execution string            `json:"execution"`
-	Case      json.RawMessage   `json:"case"`
-	Status    int               `json:"status"`
-	Wire      string            `json:"wire"`
-	Calls     []json.RawMessage `json:"calls"`
+	Disconnect *disconnectCharges `json:"disconnect"`
+	Name       string             `json:"name"`
+	Execution  string             `json:"execution"`
+	Case       json.RawMessage    `json:"case"`
+	Status     int                `json:"status"`
+	Wire       string             `json:"wire"`
+	Calls      []json.RawMessage  `json:"calls"`
 }
 
 func TestDesktopChat(t *testing.T) {
 	host, redis := desktopStores(t)
 	var rows []chatVector
 	desktopRecording(t, "chat", &rows)
-	if len(rows) != 127 {
+	if len(rows) != 128 {
 		t.Fatalf("cases %d", len(rows))
 	}
 	for _, row := range rows {
 		t.Run(row.Name, func(t *testing.T) {
-			replayOne(t, host, redis, row.Case, "/v2/chat/completions", row.mount(), nil)
+			replayOne(t, host, redis, row.Case, "/v2/chat/completions", "desktop-chat-"+row.Name, row.mountDisconnect(false), nil)
 		})
 	}
 }
 
-func (row chatVector) mount() build {
+func (row chatVector) mountDisconnect(leave bool) build {
 	return func(t *testing.T, e env) apix.Unit {
 		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
 		expected := row.Calls
 		var calls atomic.Int32
 		var warm atomic.Int32
@@ -59,11 +64,9 @@ func (row chatVector) mount() build {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
-			var body any
-			decoder := json.NewDecoder(r.Body)
-			decoder.UseNumber()
-			if err := decoder.Decode(&body); err != nil {
-				t.Error(err)
+			body, readErr := io.ReadAll(r.Body)
+			if readErr != nil {
+				t.Error(readErr)
 			}
 			headers := map[string]string{}
 			for k := range r.Header {
@@ -72,15 +75,18 @@ func (row chatVector) mount() build {
 					headers[name] = r.Header.Get(k)
 				}
 			}
-			got := map[string]any{"body": body, "headers": headers}
+			got := map[string]any{"body": string(body), "headers": headers}
 			var want any
-			decoder = json.NewDecoder(bytes.NewReader(expected[index]))
+			decoder := json.NewDecoder(bytes.NewReader(expected[index]))
 			decoder.UseNumber()
 			if err := decoder.Decode(&want); err != nil {
 				t.Error(err)
 			}
 			if !same(t, got, want) {
 				t.Errorf("gateway %s, Python %s", compact(t, got), compact(t, want))
+			}
+			if leave && row.Name == "first" {
+				cancel()
 			}
 			w.WriteHeader(row.Status)
 			if _, err := w.Write([]byte(row.Wire)); err != nil {
@@ -108,7 +114,20 @@ func (row chatVector) mount() build {
 				t.Fatal("wrong failure threshold")
 			}
 		}
-		store := &chatextrasstore.Store{DB: e.Docs, Redis: e.Redis, Clock: e.Clock}
-		return chatextras.ManagedChat{Store: store, Gateway: gateway, Billing: usagequotastore.New(e.Docs, e.Clock), NewID: func() (string, error) { return row.Execution, nil }, BYOK: userstail.BYOKHeaders()}.Unit()
+		var store chatextras.ManagedStore = &chatextrasstore.Store{DB: e.Docs, Redis: e.Redis, Clock: e.Clock}
+		if leave {
+			meter := &disconnectMeter{ManagedStore: store, cancel: cancel, step: row.Name}
+			t.Cleanup(func() {
+				if meter.got != *row.Disconnect {
+					t.Errorf("disconnect charges %+v, Python %+v", meter.got, *row.Disconnect)
+				}
+			})
+			store = meter
+		}
+		unit := chatextras.ManagedChat{Store: store, Gateway: gateway, Billing: usagequotastore.New(e.Docs, e.Clock), NewID: func() (string, error) { return row.Execution, nil }, BYOK: userstail.BYOKHeaders()}.Unit()
+		if leave {
+			unit.Routes[0].Handle = disconnectHandler(ctx, unit.Routes[0].Handle)
+		}
+		return unit
 	}
 }

@@ -80,7 +80,7 @@ func (g *ChatGateway) observe(success bool) {
 }
 
 func (g *ChatGateway) request(ctx context.Context, c apix.Call, r chatextras.GatewayRequest) (*http.Request, error) {
-	body, err := json.Marshal(r.Body)
+	body, err := r.MarshalGateway()
 	if err != nil {
 		return nil, err
 	}

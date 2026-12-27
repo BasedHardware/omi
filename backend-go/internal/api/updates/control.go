@@ -15,7 +15,7 @@ type operatorStore interface {
 }
 type operatorCache interface {
 	Incident(context.Context, apix.Call, object, rules.Manifest, time.Time) (any, error)
-	InvalidateStable(context.Context, apix.Call) error
+	InvalidateStable(context.Context, apix.Call)
 }
 type emergencySource interface {
 	Emergency(context.Context, apix.Call, string, time.Time) (rules.Manifest, bool)
@@ -34,13 +34,14 @@ const (
 )
 
 // WithOperators adds the three Secret-Key operations to the publisher unit.
-func WithOperators(ctx context.Context, unit apix.Unit, store operatorStore, cache operatorCache, source emergencySource, c clock.Clock, admin *apix.AdminKey) apix.Unit {
+func WithOperators(unit apix.Unit, store operatorStore, cache operatorCache, source emergencySource, c clock.Clock) apix.Unit {
 	u := control{source, cache, store, c}
-	signed := publisherPolicy()
+	policy := publisherPolicy()
+	policy.Auth = []apix.AuthClass{apix.AuthAdminKey}
 	unit.Routes = append(unit.Routes, []apix.Route{
-		{Method: "POST", Pattern: incidentPath, Policy: signed, Verify: operator(ctx, admin, incidentPath), Handle: apix.Typed(controlBody(incidentPath), u.breakglass, encodeObject)},
-		{Method: "POST", Pattern: stablePath, Policy: signed, Verify: operator(ctx, admin, stablePath), Handle: apix.Typed(controlBody(stablePath), u.promote, encodeObject)},
-		{Method: "PUT", Pattern: admissionPath, Policy: signed, Verify: operator(ctx, admin, admissionPath), Handle: apix.Typed(controlBody(admissionPath), u.admission, encodeObject)},
+		{Method: "POST", Pattern: incidentPath, Policy: policy, ValidateSecretKeyRequest: operator(incidentPath), Handle: apix.Typed(controlBody(incidentPath), u.breakglass, encodeObject)},
+		{Method: "POST", Pattern: stablePath, Policy: policy, ValidateSecretKeyRequest: operator(stablePath), Handle: apix.Typed(controlBody(stablePath), u.promote, encodeObject)},
+		{Method: "PUT", Pattern: admissionPath, Policy: policy, ValidateSecretKeyRequest: operator(admissionPath), Handle: apix.Typed(controlBody(admissionPath), u.admission, encodeObject)},
 	}...)
 	return unit
 }

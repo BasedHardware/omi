@@ -83,10 +83,16 @@ func (d *Documents) PromoteStable(ctx context.Context, call apix.Call, change ru
 }
 
 // InvalidateStable preserves the fallback copy and the independent Beta channel.
-func (p *PointerCache) InvalidateStable(ctx context.Context, call apix.Call) error {
-	if err := call.Err(); err != nil {
-		return err
+func (p *PointerCache) InvalidateStable(ctx context.Context, call apix.Call) {
+	p.invalidate(ctx, call, pointerPath(rules.MacOS, rules.Stable))
+}
+
+// Each post-commit deletion is independent. A miss can be repaired on retry.
+func (p *PointerCache) invalidate(ctx context.Context, call apix.Call, path string) {
+	if call.Err() != nil {
+		return
 	}
-	_, err := p.cache.redis.Del(ctx, p.cache.key(pointerPath(rules.MacOS, rules.Stable)))
-	return err
+	if _, err := p.cache.redis.Del(ctx, p.cache.key(path)); err != nil {
+		p.observe(EventCacheWriteFailed)
+	}
 }

@@ -5,13 +5,11 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"os"
-	"strconv"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 func publisherMount(source updates.CandidateSource) build {
@@ -56,20 +54,22 @@ func readPublisherCases(t *testing.T, name string, out any) {
 }
 
 func TestDesktopPublisherValidation(t *testing.T) {
-	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
-	if host == "" && os.Getenv("TEST_FIRESTORE_REQUIRED") != "1" {
-		t.Skip("run through scripts/with-firestore.sh")
-	}
-	if host == "" {
-		t.Fatal("missing Firestore emulator")
-	}
-	redis := redistest.Open(t, os.Getenv)
+	replayDesktopValidation(t, "validation", 108, publisherMount(nil))
+}
+
+func replayDesktopValidation(t *testing.T, fixture string, count int, mount build) {
+	t.Helper()
+	host, redis := desktopStores(t)
 	var cases []json.RawMessage
-	readPublisherCases(t, "validation", &cases)
-	if len(cases) != 108 {
+	readPublisherCases(t, fixture, &cases)
+	if len(cases) != count {
 		t.Fatalf("validation cases %d", len(cases))
 	}
-	for i, raw := range cases {
-		t.Run(strconv.Itoa(i), func(t *testing.T) { replayOne(t, host, redis, raw, "", publisherMount(nil), nil) })
+	for _, raw := range cases {
+		var c parityCase
+		if err := json.Unmarshal(raw, &c); err != nil {
+			t.Fatal(err)
+		}
+		t.Run(c.ID, func(t *testing.T) { replayOne(t, host, redis, raw, c.When.Path, c.ID, mount, nil) })
 	}
 }

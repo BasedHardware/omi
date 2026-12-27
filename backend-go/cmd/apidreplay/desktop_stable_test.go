@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strconv"
 	"testing"
 	"time"
 
@@ -30,6 +29,7 @@ type stableVectors struct {
 	Groups []stableGroup `json:"groups"`
 }
 type stableGroup struct {
+	Down    bool     `json:"down"`
 	Auth    string   `json:"auth"`
 	Current string   `json:"current"`
 	Target  string   `json:"target"`
@@ -40,6 +40,7 @@ func (v stableVectors) expand(t *testing.T, row stableGroup, pair [2]int) []byte
 	t.Helper()
 	result := v.Results[pair[1]]
 	c := parityCase{ID: "desktop-control-stable", Then: &result.outcome}
+	c.Given.RedisDown = row.Down
 	c.Given.Clock = time.Date(2026, 12, 26, 3, 4, 5, 125000000, time.UTC)
 	c.Given.Variables = map[string]string{"namespace": caseUID}
 	c.Given.Firestore = map[string]json.RawMessage{}
@@ -97,12 +98,12 @@ func TestDesktopStable(t *testing.T) {
 	for _, row := range v.Groups {
 		for _, pair := range row.Pairs {
 			t.Run(fmt.Sprintf("%d-%s-%s", i, row.Current, row.Target), func(t *testing.T) {
-				replayOne(t, host, redis, v.expand(t, row, pair), "/v2/desktop/channels/promote", mount, nil)
+				replayOne(t, host, redis, v.expand(t, row, pair), "/v2/desktop/channels/promote", "desktop-control-stable", mount, nil)
 			})
 			i++
 		}
 	}
-	if i != 533 {
+	if i != 535 {
 		t.Fatalf("stable vectors %d", i)
 	}
 }
@@ -110,32 +111,13 @@ func TestDesktopStable(t *testing.T) {
 func operatorMount(source *githubreleases.Candidates) build {
 	return func(t *testing.T, e env) apix.Unit {
 		t.Helper()
-		admin, err := apix.NewAdminKey(apitest.TestAdminKey, false)
-		if err != nil {
-			t.Fatal(err)
-		}
 		cache, err := updatesstore.NewPointerCache(e.Redis, e.Clock, e.Variables["namespace"], nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return updates.WithOperators(t.Context(), publisherMount(source)(t, e), updatesstore.NewDocuments(e.Docs), updatesstore.NewPublisher(e.Docs, cache), source, e.Clock, admin)
+		return updates.WithOperators(publisherMount(source)(t, e), updatesstore.NewDocuments(e.Docs), updatesstore.NewPublisher(e.Docs, cache), source, e.Clock)
 	}
 }
 func TestDesktopOperatorValidation(t *testing.T) {
-	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
-	if host == "" && os.Getenv("TEST_FIRESTORE_REQUIRED") != "1" {
-		t.Skip("run through scripts/with-firestore.sh")
-	}
-	if host == "" {
-		t.Fatal("missing Firestore emulator")
-	}
-	redis := redistest.Open(t, os.Getenv)
-	var cases []json.RawMessage
-	readPublisherCases(t, "operator_validation", &cases)
-	if len(cases) != 98 {
-		t.Fatalf("validation cases %d", len(cases))
-	}
-	for i, raw := range cases {
-		t.Run(strconv.Itoa(i), func(t *testing.T) { replayOne(t, host, redis, raw, "", operatorMount(nil), nil) })
-	}
+	replayDesktopValidation(t, "operator_validation", 98, operatorMount(nil))
 }

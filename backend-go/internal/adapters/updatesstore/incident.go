@@ -129,18 +129,12 @@ func (d *Publisher) Incident(ctx context.Context, call apix.Call, request map[st
 	if err = call.Err(); err != nil {
 		return nil, err
 	}
-	return pointer["generation"], d.publishIncident(ctx, request, pointer, target)
-}
-
-func (d *Publisher) publishIncident(ctx context.Context, request, pointer map[string]any, target rules.Manifest) error {
-	if request["operation"] == "rollback" {
-		if !d.rollback(ctx, pointer, target.Fields()) {
-			return updates.ErrBetaPublish
-		}
-		return nil
+	if request["operation"] == "rollout" {
+		d.invalidate(ctx, call, pointerPath(rules.MacOS, rules.Beta))
+	} else if !d.rollback(ctx, pointer, target.Fields()) {
+		return nil, updates.ErrBetaPublish
 	}
-	_, err := d.cache.redis.Del(ctx, d.cache.key(pointerPath(rules.MacOS, rules.Beta)))
-	return err
+	return pointer["generation"], nil
 }
 
 func (p *PointerCache) rollback(ctx context.Context, pointer, manifest map[string]any) bool {

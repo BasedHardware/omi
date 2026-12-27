@@ -8,7 +8,9 @@ from parity.port_goldens import app as harness
 from parity.port_goldens.snapshot import Emulator, loopback_emulator_host
 
 
-def record_stable(client, redis, emulator, vectors):
+def record_stable(client, redis, emulator, vectors, offline):
+    from database import redis_db
+    from unittest.mock import patch
     from database.redis_db import _generic_cache_key
     from google.cloud.firestore_v1._helpers import encode_dict
     from google.cloud.firestore_v1.types import Document
@@ -26,7 +28,7 @@ def record_stable(client, redis, emulator, vectors):
     keys = [_generic_cache_key(p) for p in paths]
     default = {'platform': 'macos', 'channel': 'stable', 'release_id': pointers['targets']['newer']['release_id']}
 
-    def record(current, target, body, auth='ok'):
+    def record(current, target, body, auth='ok', down=False):
         emulator.clear()
         seed = {}
         if current in currents:
@@ -45,7 +47,8 @@ def record_stable(client, redis, emulator, vectors):
             'bad': {'secret-key': 'bad'},
             'alternate': {'x-admin-key': harness.TEST_ADMIN_KEY},
         }[auth]
-        response = client.post('/v2/desktop/channels/promote', json=body, headers=headers)
+        with patch.object(redis_db, 'r', offline if down else redis):
+            response = client.post('/v2/desktop/channels/promote', json=body, headers=headers)
         after = emulator.dump()
         changes = {k: after.get(k) for k in before.keys() | after.keys() if after.get(k) != before.get(k)}
         deleted = [p for p, k in zip(paths, keys) if not redis.exists(k)]
@@ -64,7 +67,8 @@ def record_stable(client, redis, emulator, vectors):
             results.append(result)
         if body not in requests:
             requests.append(body)
-        cases.setdefault((current, target, auth), []).append([requests.index(body), results.index(result)])
+        cases.setdefault((current, target, auth, down), []).append([requests.index(body), results.index(result)])
+        return after
 
     for op, current, target, gen, rid, _ in pointers['cases']:
         if op == 'breakglass':
@@ -121,7 +125,10 @@ def record_stable(client, redis, emulator, vectors):
         record('stored', 'newer', default, auth)
     record('stored', 'absent', default)
     record('stored', 'newer', {})
-    groups = [dict(current=c, target=t, auth=a, pairs=pairs) for (c, t, a), pairs in cases.items()]
+    moved = record('stored', 'newer', default, down=True)
+    currents['after_down'] = moved['desktop_update_channels/macos-stable']
+    record('after_down', 'newer', default)
+    groups = [dict(current=c, target=t, auth=a, down=d, pairs=pairs) for (c, t, a, d), pairs in cases.items()]
     data = dict(currents=currents, manifests=manifests, results=results, groups=groups, requests=requests, paths=paths)
     import base64
     import gzip
@@ -273,7 +280,7 @@ def main():
         client.request = measured
         record_validation(client, redis, emulator)
         record_incidents(client, private, emulator, offline)
-        record_stable(client, redis, emulator, vectors)
+        record_stable(client, redis, emulator, vectors, offline)
         assert not blocked.attempts and not stub.calls
     finally:
         stub.close()
