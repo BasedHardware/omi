@@ -6,8 +6,10 @@ import logging
 
 import pytest
 import stripe
+from google.api_core.exceptions import ServiceUnavailable
 
 import omi_logging
+from database import auth as auth_db
 from tests.unit.test_play_billing import UID, env  # noqa: F401
 from tests.unit.test_play_prepaid_code_entry import ANDROID_PLAY, REDEEM, client, real_redeem  # noqa: F401
 from tests.unit.test_prepaid_code_redemption import world  # noqa: F401
@@ -102,6 +104,41 @@ def test_a_lookup_failure_is_counted_as_try_again(real_redeem, output, monkeypat
     assert (response.status_code, response.json()) == (503, {'detail': 'try_again'})
     assert _refusals(output) == ['kind=other reason=try_again']
     assert 'jane@example.com' not in output.getvalue() and UID not in output.getvalue()
+
+
+def test_a_failed_release_after_a_stripe_refusal_keeps_stripe_text_out(real_redeem, output, monkeypatch):
+    real_redeem.world.stripe.fail_create = stripe.InvalidRequestError(f'No such code jane@example.com {UID}', 'x')
+
+    def fail(_promotion_code_id):
+        raise ServiceUnavailable(f'documents/users/{UID}')
+
+    monkeypatch.setattr(redemption.redemptions_db, 'release', fail)
+    response = _refuse(real_redeem, 'OMI-TRYBE-ABCD1234')
+    assert (response.status_code, response.json()) == (400, {'detail': 'invalid_code'})
+    assert _refusals(output) == ['kind=OMI- reason=invalid_code']
+    assert 'claim release failed: ServiceUnavailable' in output.getvalue()
+    assert 'jane@example.com' not in output.getvalue() and UID not in output.getvalue()
+
+
+def test_a_storage_failure_asks_to_retry_without_naming_the_reader(real_redeem, output, monkeypatch):
+    def fail(*_, **__):
+        raise ServiceUnavailable(f'documents/users/{UID}')
+
+    monkeypatch.setattr(redemption.users_db, 'get_existing_user_subscription_and_fields', fail)
+    response = _refuse(real_redeem, 'OMI-TRYBE-ABCD1234')
+    assert (response.status_code, response.json()) == (503, {'detail': 'try_again'})
+    assert _refusals(output) == ['kind=OMI- reason=try_again']
+    assert 'Storage error redeeming prepaid code: ServiceUnavailable' in output.getvalue()
+    assert UID not in output.getvalue() and 'ABCD1234' not in output.getvalue()
+
+
+def test_a_failed_firebase_read_does_not_name_the_reader(output, monkeypatch):
+    def fail(uid):
+        raise ValueError(f'No user record found for the provided user ID: {uid}.')
+
+    monkeypatch.setattr(auth_db, '_firebase_get_user', fail)
+    assert auth_db.get_user_from_uid(UID) is None
+    assert 'Firebase user read failed: ValueError' in output.getvalue() and UID not in output.getvalue()
 
 
 def test_a_redeemed_code_writes_no_refusal(real_redeem, output):

@@ -27,6 +27,7 @@ from database import users as users_db
 from models.users import PlanType, SubscriptionStatus
 from utils import monthly_coupon, play_stripe_guard, prepaid_trial, subscription_mutation
 from utils import stripe as stripe_utils
+from utils.promotion_lookup import typed_code_lookup
 from utils.subscription import (
     PLAY_CHECK_UNAVAILABLE_REASON,
     play_admission_refusal,
@@ -126,7 +127,8 @@ def prepaid_months(coupon: dict, monthly: dict, annual_amount: Optional[int]) ->
 
 
 def _promotion(code: str) -> dict:
-    promos = stripe.PromotionCode.list(code=code, limit=1, expand=['data.coupon']).data
+    with typed_code_lookup():
+        promos = stripe.PromotionCode.list(code=code, limit=1, expand=['data.coupon']).data
     if not promos:
         raise PrepaidCodeError(400, INVALID)
     return promos[0].to_dict()
@@ -438,7 +440,7 @@ def _redeem(uid: str, raw_code: str, trial_subscription_id: Optional[str]) -> di
     except stripe.InvalidRequestError as error:
         # Stripe refused the code itself: nothing was created, so the claim is released.
         logger.warning(f"Prepaid code refused by Stripe: {type(error).__name__}")
-        redemptions_db.release(promo['id'])
+        _release_before_create(promo['id'], uid)
         raise PrepaidCodeError(400, _stripe_reason(error)) from error
     except stripe.StripeError as error:
         # Unknown outcome: keep the claim so a retry replays the same idempotent create.
