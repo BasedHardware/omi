@@ -3,6 +3,7 @@
 from database import conversations_v3_leases as leases, summary_auto_retry_arm
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversations_v3_fence import permits_native_source, wake_repairs
+from database.home_feed_fields import COMMIT_STAMPED_FIELDS
 from utils.conversations.v3.finish_stamp import (
     FINALIZATION_FINISH_OBSERVED_AT,
     FINALIZATION_JOB_PATH,
@@ -212,7 +213,41 @@ def admit_native_summary(uid, cid, token, revision, *, firestore_client=None):
     return result
 
 
-def store_summary(uid, cid, token, revision, structured, covers, *, live_input=None, firestore_client=None):
+def _only_title_changed(original_snapshot, current):
+    """Allow exactly update_conversation_title's patch and the stamps added by the commit hook."""
+    if original_snapshot is None:
+        return False
+    before = original_snapshot.to_dict() or {}
+    title = conversations.effective_user_title(current.get('user_title'))
+    if title:
+        before.update(user_title=title, summary_due_at=None)
+    elif current.get('title_locked'):
+        title = conversations.effective_user_title((current.get('structured') or {}).get('title'))
+        before['title_locked'] = True
+    if not title:
+        return False
+    before['structured'] = {**(before.get('structured') or {}), 'title': title}
+    missing = object()
+    return all(
+        before.get(k, missing) == current.get(k, missing)
+        for k in (before.keys() | current.keys()) - COMMIT_STAMPED_FIELDS
+    )
+
+
+def store_summary(
+    uid,
+    cid,
+    token,
+    revision,
+    structured,
+    covers,
+    *,
+    live_input=None,
+    original_snapshot=None,
+    verify=None,
+    firestore_client=None,
+):
+    """``verify(client, transaction)`` raises if the text these notes were made from may no longer be used."""
     client = firestore_client or store.get_firestore_client()
     ref, held = store.user_conversations(client, uid).document(cid), leases.lease_ref(client, uid, 'summary-' + cid)
     live_cache = None
@@ -260,6 +295,8 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             or lease['until'] <= datetime.now(timezone.utc)
         ):
             raise Conflict('summary_source_changed')
+        if verify is not None:
+            verify(client, tx)
         if live_input is not None:
             if not policy.live_summary_target(current) or (
                 snapshot.update_time != revision
@@ -268,7 +305,7 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
                 raise Conflict('summary_source_changed')
             tx.update(ref, {policy.LIVE_SUMMARY_FIELD: live_cache})
             return False
-        if snapshot.update_time != revision:
+        if snapshot.update_time != revision and not _only_title_changed(original_snapshot, current):
             raise Conflict('summary_source_changed')
         end_repair = conversations.end_record_repair(uid, current)
         if end_repair is None:
@@ -287,6 +324,8 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
                 overview=patch['structured'].get('overview') or '',
             )
             patch['structured']['emoji'] = (current.get('structured') or {}).get('emoji', '')
+        if title := conversations.effective_user_title(current.get('user_title')):
+            patch['structured']['title'] = title
         # The scoped reconcile may time out while its outline is still running.
         # A successful scoped reconcile can also have locked the card before notes are written.
         # Finish either explicit Open path here while retaining any other owed processing.

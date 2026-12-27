@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 import pytest
 
+from utils.conversations.media_disclosure import CardRead
 from utils.conversations.v3 import summary
 from utils.conversations import process_conversation as process
 from utils.conversations import llm_input_dedupe as dedupe
@@ -29,6 +30,8 @@ AT = datetime(2026, 11, 16, tzinfo=timezone.utc)
 def no_first_open_stamp(monkeypatch):
     """An explicit open is counted off the request path (first_open.py); keep that out of these tests."""
     monkeypatch.setattr(routes.v3_first_open, 'note', lambda uid, row: None)
+    # These stream tests use synthetic rows without the backing card or its recording documents.
+    monkeypatch.setattr(summary.media_disclosure, 'read_card', lambda uid, cid, row, **kwargs: CardRead(row))
 
 
 @pytest.fixture
@@ -104,7 +107,7 @@ def test_on_open_summary_refresh_threshold():
 @pytest.mark.asyncio
 async def test_stored_summary_returns_chat_done_without_a_writer(monkeypatch):
     monkeypatch.setattr(leases, 'acquire', lambda *a: pytest.fail('fresh summary acquired a writer'))
-    row = {'structured': {'title': 'Stable'}, 'summary_covers_through': AT, 'finished_at': AT}
+    row = {'id': 'c', 'structured': {'title': 'Stable'}, 'summary_covers_through': AT, 'finished_at': AT}
     frames = [frame async for frame in summary.stream('synthetic', row)]
     assert len(frames) == 1 and frames[0].startswith('done: ')
     payload = json.loads(base64.b64decode(frames[0][6:].strip()))
@@ -780,6 +783,8 @@ def catchup(strict, monkeypatch):
     monkeypatch.setattr(routes, 'run_blocking', blocking)
     monkeypatch.setattr(summary, 'run_blocking', blocking)
     monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: strict)
+    # Deleted pieces: test_summary_open_cut_card.py.
+    monkeypatch.setattr(summary.media_disclosure, 'read_card', lambda uid, cid, row, **kwargs: CardRead(row))
     monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', exact_row)
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)

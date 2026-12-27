@@ -505,6 +505,20 @@ def test_a_hidden_note_can_be_unshared_but_not_shared(world):
     assert write.call_count == 3
 
 
+def test_an_open_summary_cannot_return_a_card_hidden_since_the_first_read(world):
+    world.user = PAID
+    row = world.one(UID, 'old')
+    world.patch(media_disclosure, _load=lambda *_a, **_kw: {'old': (world.one(UID, 'old'), False)})
+
+    def view():
+        return media_disclosure.read_card(UID, 'old', row, owner=True, current=True, firestore_client=MagicMock()).view
+
+    assert view()['structured'] == row['structured']
+    world.user = FREE
+    assert view() is None
+    assert world.rows['old'] == row
+
+
 def test_only_user_facing_reads_know_the_gate():
     """A job that loaded a withheld copy could save it over the note. Add a reader here only if it never writes one."""
     root = Path(__file__).parents[2]
@@ -528,6 +542,7 @@ def test_only_user_facing_reads_know_the_gate():
         'routers/sync.py',
         'utils/app_integrations.py',
         'utils/conversations/historical_summary.py',
+        'utils/conversations/media_disclosure.py',  # Only refuses a read. It never returns a locked copy.
         'utils/conversations/transcript_chunks.py',
         'utils/developer_item_reads.py',
         'utils/entity_pages.py',

@@ -171,6 +171,7 @@ async def test_opening_a_conversation_does_not_wait_for_a_long_save(closure, mon
     with monkeypatch.context() as patched:
         patched.setattr(routes, '_get_valid_conversation_by_id', lambda *a: dict(row))
         patched.setattr(routes, 'require_generated_compute', lambda *a: None)
+        patched.setattr(routes.media_disclosure, 'read_card', lambda *a, **kw: routes.media_disclosure.CardRead(row))
         patched.setattr(routes.v3_first_open, 'note', lambda *a: None)
         patched.setattr(summary, 'prepare', AsyncMock(return_value=None))
         patched.setattr(service, 'reconcile', reconcile)

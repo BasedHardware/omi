@@ -39,6 +39,9 @@ def notes(monkeypatch):
     snapshot = SimpleNamespace(exists=True, to_dict=lambda: row, update_time=now)
     reference = SimpleNamespace(document=lambda cid: SimpleNamespace(get=lambda: snapshot))
     monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: None)
+    monkeypatch.setattr(
+        summary.media_disclosure, 'read_card', lambda uid, cid, row, **kw: summary.media_disclosure.CardRead(row)
+    )
     monkeypatch.setattr(summary.store, 'user_conversations', lambda *args: reference)
     monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snap: dict(row))
     monkeypatch.setattr(summary.leases, 'acquire', acquire)
@@ -46,7 +49,7 @@ def notes(monkeypatch):
     monkeypatch.setattr(
         summary.writers,
         'store_summary',
-        lambda uid, cid, token, revision, structured, covers: lane.stored.append((token, structured)),
+        lambda uid, cid, token, revision, structured, covers, **kwargs: lane.stored.append((token, structured)),
     )
     monkeypatch.setattr(summary, 'write', write)
     yield lane

@@ -8,9 +8,14 @@ import pytest
 
 from database import agent_reader, mcp_conversation_pages
 from database import conversations_v3_leases as leases, conversations_v3_processing as writers
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from routers import conversations as routes
+from tests.support.summary_open import opened  # noqa: F401
 from tests.unit.test_conversations_v3_review import builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
+from tests.unit.test_cut_card_rebuild import LINES, _claim, _set_lines, _undelete, card  # noqa: F401
+from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
+from utils.conversations import lifecycle, process_conversation
 from utils.conversations.v3 import policy, service, size_check, triggers, unopened
 from utils.mcp_server import auth as mcp_auth
 
@@ -311,6 +316,7 @@ def deferred_route(monkeypatch):
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
     monkeypatch.setattr(routes.v3_first_open, 'note', Mock())
     monkeypatch.setattr(routes.v3_summary, 'prepare', prepare)
+    monkeypatch.setattr(routes.media_disclosure, 'read_card', lambda *a, **kw: routes.media_disclosure.CardRead(row))
     return row, prepare
 
 
@@ -383,3 +389,38 @@ async def test_failed_promotion_releases_writer_and_stops_stream(deferred_route,
     assert error.value.status_code == 409
     release.assert_called_once_with('u', 'summary-c', 'token')
     stream.assert_not_called()
+
+
+@pytest.mark.parametrize('when', ['before dispatch', 'before save', 'unchanged'])
+def test_a_promoted_summary_checks_the_owner_view_again_in_the_worker(
+    store, card, opened, monkeypatch, when
+):  # noqa: F811
+    _undelete(store)
+    _set_lines(card, [dict(line, text=(line['text'] + ' ') * 40) for line in LINES])
+    card.update(v3_unopened=False, v3_process_pending=True, tile_state='writing')
+    row = routes._get_valid_conversation_by_id(UID, 'visible')
+    settle = Mock()
+    monkeypatch.setattr(lifecycle, 'complete', Mock())
+    monkeypatch.setattr(writers, 'settle_processing', settle)
+    monkeypatch.setattr(writers, 'begin_processing', Mock(return_value=True))
+
+    def shorten():
+        store._rows['source']['claims'] = [_claim('visible', 0.5, 10)]
+
+    def write(uid, language, conversation, **kwargs):
+        if when == 'before save':
+            shorten()
+        kwargs['before_persist'](conversation)
+        raise StopIteration
+
+    process = Mock(side_effect=write)
+    monkeypatch.setattr(process_conversation, 'process_conversation', process)
+    if when == 'before dispatch':
+        shorten()
+        service._process(UID, row, 'token')
+        process.assert_not_called()
+        assert settle.call_args.kwargs['skipped']
+    else:
+        with pytest.raises(ProcessingPersistenceFenced if when == 'before save' else StopIteration):
+            service._process(UID, row, 'token')
+        process.assert_called_once()
