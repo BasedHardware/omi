@@ -157,24 +157,30 @@ func replayEvent(stored workstreams.Event, proposal workstreams.EventProposal) e
 func (s *Store) ListEvents(ctx context.Context, call apix.Call, page workstreams.EventPage) ([]workstreams.Event, error) {
 	var events []workstreams.Event
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		events = []workstreams.Event{}
-		rows, scanErr := tx.ScanChildren([]string{workstreamCollection, page.WorkstreamID}, docstore.GroupScan{
-			Collection: "events", Filters: []docstore.Filter{{Field: "sequence", Operator: ">", Value: page.After}},
-			Orders: []docstore.ScanOrder{{Field: "sequence"}}, Limit: page.Limit,
-			Fields: []string{"event_id", "workstream_id", "sequence", "kind", "summary", "evidence_refs", "sensitivity", "created_at"},
-		})
-		if scanErr != nil {
-			return scanErr
-		}
-		for _, row := range rows {
-			event, ok := decodeEventRow(row.Fields)
-			if ok {
-				events = append(events, event)
-			}
-		}
-		return nil
+		var err error
+		events, err = listEvents(tx, page)
+		return err
 	})
 	return events, err
+}
+
+func listEvents(tx docstore.TenantReadTx, page workstreams.EventPage) ([]workstreams.Event, error) {
+	var events = []workstreams.Event{}
+	rows, scanErr := tx.ScanChildren([]string{workstreamCollection, page.WorkstreamID}, docstore.GroupScan{
+		Collection: "events", Filters: []docstore.Filter{{Field: "sequence", Operator: ">", Value: page.After}},
+		Orders: []docstore.ScanOrder{{Field: "sequence"}}, Limit: page.Limit,
+		FullDocument: true, // Extra fields invalidate a stored model.
+	})
+	if scanErr != nil {
+		return nil, scanErr
+	}
+	for _, row := range rows {
+		event, ok := decodeEventRow(row.Fields)
+		if ok {
+			events = append(events, event)
+		}
+	}
+	return events, nil
 }
 
 func decodeEventRow(fields map[string]any) (workstreams.Event, bool) {
@@ -184,7 +190,9 @@ func decodeEventRow(fields map[string]any) (workstreams.Event, bool) {
 	}
 	var event workstreams.Event
 	event.Evidence = []workstreams.EvidenceRef{}
-	if err := json.Unmarshal(raw, &event); err != nil || !event.Valid() {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&event); err != nil || !event.Valid() {
 		return workstreams.Event{}, false
 	}
 	return event, true

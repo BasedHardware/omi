@@ -72,6 +72,7 @@ from utils.memory.index_window_cursor import (
     encode_cursor as encode_memory_window_cursor,
     query_scope as memory_window_scope,
 )
+from database import merged_sources
 from database.folders import FirestoreFolders
 from database.action_items import FirestoreActionItems
 from database.goals import FirestoreGoals
@@ -1319,7 +1320,7 @@ _add(
     DriverEntry(
         'database.calendar_meetings.list_meetings',
         base={'uid': UID},
-        domains={'start_date': [None, T0], 'end_date': [None, T1]},
+        domains={'start_date': [None, T0], 'end_date': [None, T1], 'newest_first': [False, True]},
         neutrals={'limit': _LIMIT},
     )
 )
@@ -1670,7 +1671,13 @@ for _queue_age_read, _queue_age_reason in (
             _queue_age_reason,
         )
     )
-_add(DriverEntry('database.transcript_part_retirement.sweep_due_parts', base={'now': T0}))
+_add(
+    DriverEntry(
+        'database.transcript_part_retirement.sweep_due_parts',
+        base={'now': T0},
+        domains={'raise_on_error': [False, True]},
+    )
+)
 
 _add(
     DriverEntry(
@@ -5125,6 +5132,15 @@ _add(
 
 _add(
     DriverEntry(
+        'utils.enrichment.tail_repair.due_markers',
+        neutrals={'now': (T0.timestamp(), 'retry clock operand only'), 'limit': _LIMIT},
+        domains={'after': [None, (T0.timestamp(), 'tail-synthetic')]},
+    )
+)
+
+
+_add(
+    DriverEntry(
         'utils.enrichment.outbox.due_rows',
         neutrals={
             'now': (T0.timestamp(), 'operand clock only'),
@@ -5904,7 +5920,7 @@ for _entry in (
     DriverEntry(
         'database.merged_sources.listed_by_a_living',
         base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
-        domains={'tx': [None, ref_transaction()]},
+        domains={'tx': [None, ref_transaction()], 'lists': [merged_sources.LISTS, merged_sources.NAMES]},
     ),
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',

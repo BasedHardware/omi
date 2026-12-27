@@ -313,34 +313,9 @@ _EARLY_SKIPS = frozenset("""
     repair manifest coverage_recovery recovery_hint end_checkpoint byok
     conversation_id session_id conversation_placeholder file_count duplicate_name filename mixed_recordings
     clock_run early_capture not_expired unsigned_owner old_original_owner wal_positions token_lease
-    mobile_late_guard rollover_sampling step0_cohort session_log_unconfigured go_intake_disabled
+    mobile_late_guard step0_cohort session_log_unconfigured go_intake_disabled
     disabled owner binding record late_session receipt clock_anchor error
     """.split())
-
-
-ROLLOVER_PROBE = Counter(
-    'omi_record_wal_handoff_rollover_probe_total',
-    'Sampled session refusals by read-only exact proof outcome',
-    ['outcome'],
-)
-_PROBE_RESULTS = frozenset(
-    {
-        'exact_packets',
-        'exact_pcm',
-        'audio_bytes_differ',
-        'wal_audio_outside_record',
-        'record_unit_exhausted',
-        'wal_audio_past_record',
-        'unproven',
-        'excluded',
-        'unsupported',
-        'authority_refused',
-        'over_limit',
-        'busy',
-        'timeout',
-        'unknown',
-    }
-)
 
 
 def _record_refusal(
@@ -364,11 +339,6 @@ def _record_refusal(
         'reason': bounded_reason(reason),
         'branch': branch if branch in _LOG_BRANCHES else UNKNOWN,
     }
-    if status == 409 and branch == 'session_mismatch':
-        probe = getattr(answer, 'rollover_probe', None)
-        if type(probe) is str and probe in _PROBE_RESULTS:
-            event['rollover_probe'] = probe
-            ROLLOVER_PROBE.labels(probe).inc()
     if rollover == 's1_not_attested':
         proof = getattr(answer, 's1_proof', None)
         if type(proof) is str and proof in _S1_PROOF_REASONS:
