@@ -24,7 +24,16 @@ class Doc:
 
     def get(self, *args, **kwargs):
         data = self.store.data.get(self.path)
-        return type('Snap', (), {'to_dict': lambda _: dict(data) if data is not None else None})()
+        version = self.store.versions.get(self.path, 0)
+        return type(
+            'Snap', (), {'update_time': version, 'to_dict': lambda _: dict(data) if data is not None else None}
+        )()
+
+    def update(self, data, *, option):
+        with LOCK:
+            if option != self.store.versions.get(self.path, 0):
+                raise go_usage.FailedPrecondition('cursor changed')
+            self.set(data, merge=True)
 
     def set(self, data, merge=False):
         self.store.write(self.path, data, merge)
@@ -45,6 +54,10 @@ class Coll:
 class Store:
     def __init__(self):
         self.data = {}
+        self.versions = {}
+
+    def write_option(self, *, last_update_time):
+        return last_update_time
 
     def collection(self, name):
         return Coll(self, name)
@@ -52,6 +65,7 @@ class Store:
     def write(self, path, data, merge):
         current = self.data.setdefault(path, {}) if merge else {}
         self.data[path] = merged(current, data)
+        self.versions[path] = self.versions.get(path, 0) + 1
 
 
 def merged(current, data):
