@@ -76,3 +76,23 @@ func TestSharedRecapWithoutOwnerCodec(t *testing.T) {
 		t.Fatal("unexpected read-only user-content routes")
 	}
 }
+
+func TestSpeakerUnitsRequireCodecForWrites(t *testing.T) {
+	const key = "test-encryption-secret-for-e2e-testing-32chars!"
+	for _, unit := range []string{"speakers", "speakerstail"} {
+		opt := options{mode: ModeFull, names: []string{unit}}
+		var b batch
+		t.Setenv("ENCRYPTION_SECRET", "")
+		if b.configure(opt) == nil {
+			t.Errorf("%s accepted missing speech encryption key", unit)
+		}
+		t.Setenv("ENCRYPTION_SECRET", key)
+		if err := b.configure(opt); err != nil || b.secret != key {
+			t.Errorf("%s codec not configured", unit)
+		}
+	}
+	t.Setenv("ENCRYPTION_SECRET", "")
+	if err := (&batch{}).configure(options{mode: ModeReadOnly, names: []string{"speakers"}}); err != nil {
+		t.Fatal(err)
+	}
+}
