@@ -1143,7 +1143,7 @@ class TestRestDetailManualSpeakers:
         )
         import utils.conversations.render as render
 
-        monkeypatch.setattr(render, "get_user_name", lambda uid, use_default=True: "Me")
+        monkeypatch.setattr(render, "get_user_name", lambda uid, use_default=True, **kwargs: "Me")
         monkeypatch.setattr(
             render.users_db,
             "get_people_by_ids",
