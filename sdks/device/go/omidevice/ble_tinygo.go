@@ -128,9 +128,9 @@ func listen(ctx context.Context, deviceID string, onData func([]byte), strip boo
 		return fmt.Errorf("omidevice: enable notifications: %w", err)
 	}
 
-	<-ctx.Done()
+	err = waitDisconnect(ctx, time.Second, dev.Connected)
 	_ = chars[0].EnableNotifications(nil)
-	return ctx.Err()
+	return err
 }
 
 func readCodec(ctx context.Context, deviceID string) (CodecID, error) {

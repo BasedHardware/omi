@@ -3,6 +3,7 @@ package omidevice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -16,6 +17,10 @@ import (
 // Chosen over go-ble/ble and paypal/gatt because it compiles cleanly on
 // darwin/arm64 desktop without extra CGO toolchains.
 var ErrBLEDisabled = errors.New("omidevice: BLE disabled; rebuild with -tags ble")
+
+// ErrDisconnected is returned (possibly wrapped) by Listen/ListenPayload when
+// the device drops the connection, so callers can reconnect.
+var ErrDisconnected = errors.New("omidevice: device disconnected")
 
 // Device is a discovered BLE peripheral (Python print_devices surface).
 type Device struct {
@@ -31,7 +36,8 @@ func Scan(ctx context.Context, timeout time.Duration) ([]Device, error) {
 }
 
 // Listen connects to deviceID and invokes onPacket for each raw audio notify
-// (Python listen_to_omi). Blocks until ctx is done. Requires -tags ble.
+// (Python listen_to_omi). Blocks until ctx is done or the device disconnects,
+// which returns ErrDisconnected. Requires -tags ble.
 func Listen(ctx context.Context, deviceID string, onPacket func([]byte)) error {
 	return listen(ctx, deviceID, onPacket, false)
 }
@@ -45,4 +51,27 @@ func ListenPayload(ctx context.Context, deviceID string, onPayload func([]byte))
 // Requires -tags ble.
 func ReadCodec(ctx context.Context, deviceID string) (CodecID, error) {
 	return readCodec(ctx, deviceID)
+}
+
+// waitDisconnect blocks until ctx is done or connected reports a lost link.
+// It polls because BlueZ does not tell a central about a dropped connection
+// through the adapter's connect handler.
+func waitDisconnect(ctx context.Context, interval time.Duration, connected func() (bool, error)) error {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			up, err := connected()
+			if err != nil {
+				// BlueZ removes the device object some time after a disconnect.
+				return fmt.Errorf("%w: %w", ErrDisconnected, err)
+			}
+			if !up {
+				return ErrDisconnected
+			}
+		}
+	}
 }

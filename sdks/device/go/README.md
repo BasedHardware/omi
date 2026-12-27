@@ -37,6 +37,9 @@ devices, err := omidevice.Scan(ctx, 5*time.Second)
 err = omidevice.ListenPayload(ctx, devices[0].ID, func(payload []byte) {
     // Opus/PCM frames with 3-byte header stripped
 })
+if errors.Is(err, omidevice.ErrDisconnected) {
+    // out of range or powered off: call ListenPayload again to reconnect
+}
 ```
 
 Mirrors Python `print_devices` / `listen_to_omi` in `sdks/python/omi/bluetooth.py`.
