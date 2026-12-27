@@ -4004,7 +4004,7 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
             donors = [d for d in retained if isinstance(d, str) and d and '/' not in d and d != rid]
         # Every read precedes the first write. Rows without custody or donors read nothing more.
         donor_rows = {donor: conversations_ref.document(donor).get(transaction=tx) for donor in donors}
-        donor_intents = {donor: tombstones.document(donor).get(transaction=tx).exists for donor in donors}
+        donor_intents = {donor: tombstones.document(donor).get(transaction=tx) for donor in donors}
         # A donor another target now retains is not this recording's to erase.
         donors = [
             donor
@@ -4026,13 +4026,36 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
             if not later:
                 deleted_cards = [span.get('conversation_id') for span in row.get('deleted_spans') or []]
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
+        unsettled = [source for source in dict.fromkeys([*go_sources, *go_audio]) if source not in settled]
+        batch = unsettled[:AUDIO_PURGE_SOURCE_BATCH]
+        notices = []
+        for source in batch:
+            if source not in go_sources:
+                continue
+            # A recording and each of its sources can have independent deletion receipts.
+            receipt = intent if source == rid else donor_intents.get(source)
+            if receipt is None:
+                receipt = tombstones.document(source).get(transaction=tx)
+            notices.append(
+                go_conversation_purge.prepare_notice(
+                    tx,
+                    client,
+                    uid,
+                    source,
+                    go_sources[source],
+                    owner_deleted=True,
+                    marker=receipt.to_dict(),
+                )
+            )
+        for notice in notices:
+            go_conversation_purge.arm(tx, notice)
         now = datetime.now(timezone.utc)
         if not intent.exists:
             tx.set(tombstones.document(rid), deletion_metadata(rid, row, now))
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}
-            if not donor_intents[donor]:
+            if not donor_intents[donor].exists:
                 # The donor's own deletion intent: its batch purge requires it, and handoff,
                 # live upload and merge publication refuse a tombstoned donor.
                 tx.set(tombstones.document(donor), deletion_metadata(donor, donor_row, now))
@@ -4049,12 +4072,7 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         if lineage:
             # The erased donor leaves its successor's lineage, so no later delete or merge resolves it.
             tx.update(successor_ref, lineage)
-        unsettled = [source for source in dict.fromkeys([*go_sources, *go_audio]) if source not in settled]
-        batch = unsettled[:AUDIO_PURGE_SOURCE_BATCH]
         for source in batch:
-            if source in go_sources:
-                # Go Batch keeps its own copy of the words it published to each of these.
-                go_conversation_purge.arm(tx, client, uid, source, go_sources[source], owner_deleted=True)
             if source in go_audio and not proven[source].get('v3_audio_erased'):
                 tx.update(conversations_ref.document(source), {'v3_audio_erased': True})
         go_audio += go_audio_unowned

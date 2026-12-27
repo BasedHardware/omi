@@ -240,7 +240,8 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     tombstones.record_deletion('u', 'c')
     row = store.rows['users/u/deleted_conversations/c']
     times = {'deleted_at', 'created_at', 'started_at'}
-    assert set(row) == {'conversation_id', 'client_session_id', 'erases_voice_samples', *times}
+    assert set(row) == {'conversation_id', 'client_session_id', 'erases_voice_samples', 'deleted_by_person', *times}
+    assert row['deleted_by_person'] is False
     assert row['started_at'] == 'original-start'
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
@@ -739,6 +740,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
         'routers/developer.py',
         'delete_conversation_endpoint',
         {
+            'delete_was_tapped': delete_was_tapped,
             'conversation_tombstones': tombstones,
             'HTTPException': HTTPException,
             'is_pre_pairing_quarantined': is_pre_pairing_quarantined,
@@ -757,7 +759,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
             'services.conversation_frame_evidence': frame_evidence,
         }
     ):
-        result = delete('c', False, 'u')
+        result = delete('c', False, 'u', None)
 
     assert result == {"success": True}
     assert calls == ['prompt', 'audio', 'frames', 'parent']
@@ -794,6 +796,7 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
         'routers/developer.py',
         'delete_conversation_endpoint',
         {
+            'delete_was_tapped': delete_was_tapped,
             'conversation_tombstones': tombstones,
             'HTTPException': HTTPException,
             'is_pre_pairing_quarantined': is_pre_pairing_quarantined,
@@ -812,7 +815,7 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
         }
     ):
         with pytest.raises(RuntimeError, match='cleanup failed'):
-            delete('c', False, 'u')
+            delete('c', False, 'u', None)
     assert tombstones.is_deleted('u', 'c')
 
 

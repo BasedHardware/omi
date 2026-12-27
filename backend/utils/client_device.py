@@ -93,12 +93,14 @@ def resolve_client_device(
 _DELETES_BY_TAP_ONLY = frozenset({"ios", "android", "macos", "web"})
 
 
-def delete_was_tapped(request: Optional[Request]) -> bool:
+def delete_was_tapped(request: Optional[Request], *, developer_api: bool = False) -> bool:
     """Whether a person asked for this conversation delete. A client that says neither counts as no."""
     if request is None:
         return False
     by_person = request.headers.get("x-delete-intent") == "person"
-    return by_person or resolve_client_device_from_request(request).platform in _DELETES_BY_TAP_ONLY
+    return by_person or (
+        not developer_api and resolve_client_device_from_request(request).platform in _DELETES_BY_TAP_ONLY
+    )
 
 
 def resolve_client_device_from_request(request: Request) -> ClientDeviceContext:

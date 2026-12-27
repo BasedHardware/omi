@@ -45,6 +45,7 @@ from database.privacy_check_metrics import (
     PURGE_COMPLETED,
     observe_erasure_scan_failure,
     observe_erasures_overdue,
+    observe_go_deletes,
     observe_post_window_pending,
     observe_session_audio_overdue,
     observe_session_audio_scan_failure,
@@ -277,6 +278,7 @@ def due_jobs(
         raise
     if collection == COLLECTION and not post_window:
         observe_post_window_pending(queue, 'post_window_due_at', 'conversation_execution')
+        observe_go_deletes(queue, now or _now())
     if session_audio:
         observe_session_audio_overdue(queue, now or _now())
     if collection in (ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION):
@@ -922,26 +924,34 @@ def run_job(
 
         try:
             tombstone = client.collection('users').document(uid).collection(TOMBSTONES).document(conversation_id)
-            if not tombstone.get().exists:
+            root = tombstone.get()
+            if not root.exists:
                 # Account wipe removed the subtree after erasing every batch row it owned.
                 # A saved batch was only partly covered: those jobs run on their own.
                 _drop_segment_records(client, job)
                 return 'no_tombstone' if finish('completed', release_batch=True) else 'superseded'
             # Cheap preflight so a held obligation does not rescan; every unit re-checks under the gate.
             assert_account_deletion_permitted(uid)
+            markers = {conversation_id: root.to_dict() or {}}
             members: dict[str, Any] = {conversation_id: progress}
             if post_window:
                 for member in owner_batch(job, token, row, firestore_client=client).values():
                     cid = member['conversation_id']
-                    if client.collection('users').document(uid).collection(TOMBSTONES).document(cid).get().exists:
+                    source = client.collection('users').document(uid).collection(TOMBSTONES).document(cid).get()
+                    if source.exists:
+                        markers[cid] = source.to_dict() or {}
                         members[cid] = _SharedJournal(progress)
                 purge_conversations(uid, members, progress, clock=clock, post_window=True)
             else:
                 purge_conversation(uid, conversation_id, progress, clock=clock)
             if _owes_segments(client, job):
                 raise RuntimeError('batch purge finished with segment erasure still recorded')
-            # Every covered conversation owes its own notice; one failure keeps all the jobs.
+            # Resolve each member independently, including members of a delayed coalesced batch.
+            from database.go_conversation_purge import defer_unconfirmed
+
             for cid in members:
+                if defer_unconfirmed(client, uid, cid, markers[cid]):
+                    continue
                 if not push_conversation_deletion(uid, cid):
                     raise RuntimeError('Go session purge notice unavailable')
             completed = finish('completed')

@@ -238,7 +238,7 @@ def test_a_person_still_deletes_a_bound_row_and_go_is_told(monkeypatch):
     monkeypatch.setattr('database.legal_holds.assert_account_deletion_permitted', lambda uid: None)
     assert clean(store) is False
 
-    conversation_tombstones.accept_deletion('u', 'c', firestore_client=store)
+    conversation_tombstones.accept_deletion('u', 'c', firestore_client=store, deleted_by_person=True)
     assert store.rows[ROW]['deleted'] is True
     assert ('users', 'u', 'deleted_conversations', 'c') in store.rows
     ref = store.collection('users').document('u').collection('conversations').document('c')
@@ -246,3 +246,4 @@ def test_a_person_still_deletes_a_bound_row_and_go_is_told(monkeypatch):
     assert ROW not in store.rows
     notices = [row for path, row in store.rows.items() if path[0] == purge_jobs.COLLECTION and 'go_owner' in row]
     assert [(n['go_owner'], n['conversation_id']) for n in notices] == [('u', 'c')]
+    assert notices[0]['deleted_by_person'] is True and 'go_notice_due_at' in notices[0]

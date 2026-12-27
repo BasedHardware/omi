@@ -459,10 +459,10 @@ def _reconcile(monkeypatch):
     return sent
 
 
-def _delete(plane, route, cid):
+def _delete(plane, route, cid, *, headers=None):
     _conversation(plane, cid)
     with TestClient(route.app) as client:
-        assert client.delete(f'/v1/conversations/{cid}?cascade=true').status_code == 204
+        assert client.delete(f'/v1/conversations/{cid}?cascade=true', headers=headers).status_code == 204
 
 
 def _quick(job, generation, **kwargs):
@@ -964,7 +964,7 @@ def test_delayed_pass_notifies_every_member_and_keeps_all_jobs_if_the_last_notic
 
     cids = ['notice-a', 'notice-b', 'notice-c']
     for cid in cids:
-        _delete(plane, route, cid)
+        _delete(plane, route, cid, headers={'x-app-platform': 'ios'})
     for immediate, generation in _reconcile(monkeypatch):
         assert _quick(immediate, generation) == 'purged'
     sent, fail = [], [True]

@@ -49,7 +49,7 @@ from models.folder import Folder
 from models.goal import GoalHistoryEntryResponse, GoalMetric
 from models.daily_summary import DailySummariesResponse, DailySummaryResponse
 from utils.daily_summary_validation import DailySummaryUnavailable, read_daily_summary_page, require_daily_summary
-from utils.client_device import resolve_client_device_from_request
+from utils.client_device import delete_was_tapped, resolve_client_device_from_request
 from utils.product_metrics import extract_app_build, extract_client_kind, record_product_event
 from utils.goals_response import list_developer_goals, normalize_goal_history_entry, normalize_goal_response
 from models.memories import MemoryCategory, Memory, MemoryDB
@@ -2818,6 +2818,7 @@ def delete_conversation_endpoint(
     conversation_id: str,
     cascade: bool = False,
     uid: ApiKeyAuth = Depends(get_auth_for_conversation_delete),
+    http_request: Request = None,  # type: ignore[assignment]
 ):
     """
     Delete a conversation by ID.
@@ -2856,6 +2857,9 @@ def delete_conversation_endpoint(
         # with 503; fall back to the raw parent row so retries can finish cleanup.
         try:
             conversation = conversations_db.get_conversation_raw_snapshot(uid, conversation_id)
+            if conversation is None and delete_was_tapped(http_request, developer_api=True):
+                if conversation_tombstones.confirm_prior_delete(uid, conversation_id):
+                    return {'success': True}
         except Exception as error:
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
@@ -2909,7 +2913,11 @@ def delete_conversation_endpoint(
                     peer_kinds=frozenset({'audio_conversation_deletion'}),
                 ):
                     cascade_sources = conversation_tombstones.record_deletion(
-                        uid, conversation_id, **observed, owes=scope
+                        uid,
+                        conversation_id,
+                        **observed,
+                        owes=scope,
+                        deleted_by_person=delete_was_tapped(http_request, developer_api=True),
                     )
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                     if not retraction_can_be_skipped(
@@ -2932,7 +2940,13 @@ def delete_conversation_endpoint(
                 peer_kinds=frozenset({'explicit_memory_deletion'}),
             ):
                 if not cascade:
-                    conversation_tombstones.record_deletion(uid, conversation_id, **observed, owes=scope)
+                    conversation_tombstones.record_deletion(
+                        uid,
+                        conversation_id,
+                        **observed,
+                        owes=scope,
+                        deleted_by_person=delete_was_tapped(http_request, developer_api=True),
+                    )
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                 source_ids = merged_sources.named_by(conversation)
                 if os.getenv('BUCKET_CANONICAL_AUDIO'):

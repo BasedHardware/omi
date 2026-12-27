@@ -388,10 +388,13 @@ def test_go_notice_survives_mixed_consumers_and_lost_ack(monkeypatch, world, old
 
     monkeypatch.setattr(batch_go_privacy, '_send', send)
     if consumer == 'direct':
+        world.client.document(f'users/{world.uid}/deleted_conversations/{cid}').set({'deleted_by_person': True})
         go_conversation_purge.delete_document(world.client, ref, world.uid, cid)
         assert not ref.get().exists
     elif consumer == 'accepted-old':
-        conversation_tombstones.accept_deletion(uid=world.uid, conversation_id=cid, firestore_client=world.client)
+        conversation_tombstones.accept_deletion(
+            uid=world.uid, conversation_id=cid, firestore_client=world.client, deleted_by_person=True
+        )
         obligation = jobs.erasure_job_ref(world.client, world.uid, cid)
         generation, _ = jobs.claim_dispatch(
             obligation.id, collection=jobs.ERASURE_COLLECTION, firestore_client=world.client
@@ -404,7 +407,7 @@ def test_go_notice_survives_mixed_consumers_and_lost_ack(monkeypatch, world, old
         )
     else:
         with conversation_tombstones.defer_batch_purges(world.uid):
-            conversation_tombstones.record_deletion(world.uid, cid, expected_exists=True)
+            conversation_tombstones.record_deletion(world.uid, cid, expected_exists=True, deleted_by_person=True)
         job = jobs.job_id(world.uid, cid)
         if consumer == 'old':
             [(dispatched, generation)] = _redrive(monkeypatch, old, world)
@@ -436,7 +439,7 @@ def test_go_merge_redirect_owes_no_notice_until_its_survivor_is_deleted(world):
 
     def notices():
         jobs_ref = world.client.collection(jobs.COLLECTION).stream()
-        return [row.get('conversation_id') for row in jobs_ref if 'go_notice_due_at' in row.to_dict()]
+        return [row.get('conversation_id') for row in jobs_ref if 'go_waiting_since' in row.to_dict()]
 
     go_conversation_purge.delete_document(world.client, source, world.uid, 'source', 'survivor')
     assert notices() == []
@@ -462,7 +465,7 @@ def test_go_merge_redirect_owes_no_notice_until_its_survivor_is_deleted(world):
 
 
 @pytest.mark.parametrize('path', ['accepted', 'deferred', 'direct', 'merge'])
-def test_every_deletion_by_the_owner_owes_a_go_notice(monkeypatch, world, path):
+def test_every_person_delete_owes_a_go_notice(monkeypatch, world, path):
     """Go names the live recording it holds audio for only in its own ledger, so the row has no binding."""
     from database import conversation_tombstones
 
@@ -472,13 +475,15 @@ def test_every_deletion_by_the_owner_owes_a_go_notice(monkeypatch, world, path):
     for _ in range(2):  # a retried delete owes it once
         if path == 'accepted':
             conversation_tombstones.accept_deletion(
-                uid=world.uid, conversation_id='live', firestore_client=world.client
+                uid=world.uid, conversation_id='live', firestore_client=world.client, deleted_by_person=True
             )
         elif path == 'deferred':
             with conversation_tombstones.defer_batch_purges(world.uid):
-                conversation_tombstones.record_deletion(world.uid, 'live', expected_exists=True)
+                conversation_tombstones.record_deletion(world.uid, 'live', expected_exists=True, deleted_by_person=True)
         else:
-            conversation_tombstones.record_deletion(world.uid, 'live', kept_by_merge=path == 'merge')
+            conversation_tombstones.record_deletion(
+                world.uid, 'live', kept_by_merge=path == 'merge', deleted_by_person=True
+            )
     owed = [
         row.get('conversation_id')
         for row in world.client.collection(jobs.COLLECTION).stream()

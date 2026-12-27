@@ -2694,6 +2694,8 @@ def delete_conversation(
             # An app removed it by itself and left the voice samples. Now a person asks.
             if deleted and observed_row is None and voice_samples_too:
                 asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
+            if deleted and observed_row is None and not asked_again and delete_was_tapped(http_request):
+                conversation_tombstones.confirm_prior_delete(uid, conversation_id)
         except Exception as error:
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
@@ -2939,6 +2941,7 @@ def _accept_held_conversation_delete(
     conversation_tombstones.accept_deletion(
         uid,
         conversation_id,
+        deleted_by_person=delete_was_tapped(http_request),
         legal_hold_deferred=True,
         arm_erasure=cascade,
         expected_exists=expected_exists,
@@ -2977,6 +2980,7 @@ def _accept_conversation_delete(
         conversation_tombstones.accept_deletion(
             uid,
             conversation_id,
+            deleted_by_person=delete_was_tapped(http_request),
             expected_exists=expected_exists,
             seen_open=seen_open,
             voice_samples_too=voice_samples_too,
@@ -3120,6 +3124,7 @@ def _delete_conversation_under_gate(
         cascade_sources = conversation_tombstones.record_deletion(
             uid,
             conversation_id,
+            deleted_by_person=delete_was_tapped(http_request),
             expected_exists=expected_exists,
             seen_open=seen_open,
             voice_samples_too=voice_samples_too,
@@ -3221,6 +3226,7 @@ def _delete_conversation_under_gate(
             cascade_sources = conversation_tombstones.record_deletion(
                 uid,
                 conversation_id,
+                deleted_by_person=delete_was_tapped(http_request),
                 expected_exists=expected_exists,
                 seen_open=seen_open,
                 voice_samples_too=voice_samples_too,
