@@ -185,7 +185,7 @@ func detail(tx docstore.TenantReadTx, ref []string, id string, g goals.Document)
 	slices.SortStableFunc(threadList, func(a, b goals.Document) int {
 		return stamp(b["updated_at"], time.Time{}).Compare(stamp(a["updated_at"], time.Time{}))
 	})
-	tasks, err := linkedTasks(tx, id)
+	tasks, err := linkedTasks(tx, "goal_id", id)
 	if err != nil {
 		return nil, err
 	}
@@ -199,15 +199,23 @@ func detail(tx docstore.TenantReadTx, ref []string, id string, g goals.Document)
 // hiddenTask is what no route lists or counts: a removed task or one with a mark of its own.
 func hiddenTask(f map[string]any) bool { return truth(f["deleted"]) || rules.Fields(f).Hidden() }
 
-func linkedTasks(tx docstore.TenantReadTx, id string) ([]goals.Document, error) {
+// WorkstreamTasks follows the workstream reader's deleted and pre-pairing filters.
+func WorkstreamTasks(tx docstore.TenantReadTx, id string) ([]goals.Document, error) {
+	return linkedTasks(tx, "workstream_id", id)
+}
+
+func linkedTasks(tx docstore.TenantReadTx, field, id string) ([]goals.Document, error) {
 	keys := []string{"task_id", "reminder_origin", "creation_receipt", "description", "status", "completed", "goal_id", "workstream_id",
 		"owner", "due", "due_at", "due_confidence", "source", "provenance", "priority", "sort_order", "indent_level", "recurrence_rule",
 		"recurrence_parent_id", "created_at", "updated_at", "completed_at", "superseded_by", "conversation_id", "is_locked",
 		"exported", "export_date", "export_platform", "apple_reminder_id"}
-	rows, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Filters: []docstore.Filter{equal("goal_id", id)},
+	rows, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Filters: []docstore.Filter{equal(field, id)},
 		Fields: append(append(rules.HiddenReadFields(), "deleted"), keys...)})
 	if err != nil {
 		return nil, err
+	}
+	if field == "workstream_id" {
+		return workstreamTasks(rows, keys), nil
 	}
 	out := make([]goals.Document, 0, len(rows))
 	for _, row := range rows {
@@ -279,4 +287,61 @@ func MCPGoals(tx docstore.TenantReadTx, inactive bool) ([]goals.Document, error)
 	}
 	slices.SortStableFunc(out, func(a, b goals.Document) int { return compareCreated(b, a) })
 	return out, nil
+}
+
+// Python parses linked action items individually and skips invalid rows.
+func workstreamTask(id string, f rules.Fields, keys []string) goals.Document {
+	if f.Deleted() || f["pre_pairing_quarantined"] == true || f["home_hidden_reason"] == "pre_account_untrusted_capture" {
+		return nil
+	}
+	if _, ok := f["completed"]; !ok && f["status"] == nil {
+		return nil
+	}
+	if completed, ok := f["completed"]; ok && completed == nil {
+		return nil
+	}
+	if locked, ok := f["is_locked"]; ok && locked == nil {
+		return nil
+	}
+	normalized := rules.Normalize(f)
+	item, err := rules.Project(id, normalized)
+	if err != nil {
+		return nil
+	}
+	v := fields(normalized, keys...)
+	v["id"] = id
+	if _, set := f["task_id"]; !set {
+		v["task_id"] = id
+	}
+	v["completed"], v["is_locked"], v["exported"] = item.Completed, item.IsLocked, item.Exported
+	v["sort_order"], v["indent_level"] = item.SortOrder, item.IndentLevel
+	if item.DueConfidence != nil {
+		v["due_confidence"] = apix.Float(*item.DueConfidence)
+	}
+	if item.Due != nil {
+		v["due"] = item.Due.Stored()
+	}
+	refs := make([]goals.Document, 0, len(item.Provenance))
+	for _, e := range item.Provenance {
+		r := fields(e.Stored(), "kind", "id", "scope", "version", "device_id", "excerpt_hash", "transcript_segment_ids", "start_seconds", "end_seconds")
+		if e.StartSeconds != nil {
+			r["start_seconds"] = apix.Float(*e.StartSeconds)
+		}
+		if e.EndSeconds != nil {
+			r["end_seconds"] = apix.Float(*e.EndSeconds)
+		}
+		refs = append(refs, r)
+	}
+	v["provenance"] = refs
+	return v
+}
+
+func workstreamTasks(rows []docstore.ScanRow, keys []string) []goals.Document {
+	tasks := make([]goals.Document, 0, len(rows))
+	for _, row := range rows {
+		if task := workstreamTask(rowID(row), row.Fields, keys); task != nil {
+			tasks = append(tasks, task)
+		}
+	}
+	return tasks
 }

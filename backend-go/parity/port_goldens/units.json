@@ -138,6 +138,190 @@
       "routes": [
         "GET /memory/search"
       ]
+    },
+    "task-attribution": {
+      "python_sources": [
+        "backend/routers/task_recommendations.py",
+        "backend/database/task_recommendations.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/models/task_recommendation.py",
+        "backend/models/task_intelligence.py",
+        "backend/utils/task_intelligence/recommendations.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py"
+      ],
+      "routes": [
+        "POST /v1/task-intelligence/interventions",
+        "POST /v1/task-intelligence/outcomes"
+      ]
+    },
+    "workstream-detail": {
+      "python_sources": [
+        "backend/routers/workstreams.py",
+        "backend/routers/canonical_task_access.py",
+        "backend/database/workstreams.py",
+        "backend/models/workstream.py",
+        "backend/models/action_item.py"
+      ],
+      "routes": [
+        "GET /v1/workstreams/{workstream_id}"
+      ]
+    },
+    "work-intents": {
+      "python_sources": [
+        "backend/routers/workstreams.py",
+        "backend/routers/canonical_task_access.py",
+        "backend/database/workstreams.py",
+        "backend/models/workstream.py",
+        "backend/models/action_item.py",
+        "backend/database/action_items.py",
+        "backend/database/goals.py",
+        "backend/utils/task_intelligence/workstream_index.py"
+      ],
+      "routes": [
+        "POST /v1/work-intents"
+      ]
+    },
+    "task-context": {
+      "python_sources": [
+        "backend/routers/task_recommendations.py",
+        "backend/database/task_recommendations.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/models/task_recommendation.py",
+        "backend/models/task_intelligence.py",
+        "backend/utils/task_intelligence/recommendations.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py",
+        "backend/database/candidates.py",
+        "backend/models/candidate.py",
+        "backend/utils/client_device.py"
+      ],
+      "routes": [
+        "POST /v1/task-intelligence/feedback",
+        "PUT /v1/task-intelligence/context-snapshot"
+      ]
+    },
+    "staged-writes": {
+      "python_sources": [
+        "backend/routers/staged_tasks.py",
+        "backend/database/candidates.py",
+        "backend/database/staged_tasks.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/staged_migration.py",
+        "backend/database/staged_promote_cache.py"
+      ],
+      "routes": [
+        "POST /v1/staged-tasks",
+        "DELETE /v1/staged-tasks",
+        "DELETE /v1/staged-tasks/{task_id}",
+        "PATCH /v1/staged-tasks/batch-scores"
+      ]
+    },
+    "staged-promote": {
+      "python_sources": [
+        "backend/routers/staged_tasks.py",
+        "backend/database/candidates.py",
+        "backend/database/staged_tasks.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/staged_migration.py",
+        "backend/database/staged_promote_cache.py",
+        "backend/routers/candidates.py",
+        "backend/models/candidate.py"
+      ],
+      "routes": [
+        "POST /v1/staged-tasks/promote"
+      ]
+    },
+    "candidate-create": {
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/database/candidates.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py"
+      ],
+      "routes": [
+        "POST /v1/candidates"
+      ]
+    },
+    "candidate-summary": {
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/database/candidates.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py",
+        "backend/database/summary_task_links.py",
+        "backend/models/structured.py",
+        "backend/utils/task_intelligence/summary_tasks.py"
+      ],
+      "routes": [
+        "POST /v1/candidates/from-conversation"
+      ]
+    },
+    "candidate-accept": {
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/database/candidates.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py",
+        "backend/database/summary_task_links.py",
+        "backend/models/structured.py",
+        "backend/utils/task_intelligence/summary_tasks.py",
+        "backend/database/workstreams.py",
+        "backend/database/action_items.py"
+      ],
+      "routes": [
+        "POST /v1/candidates/{candidate_id}/accept"
+      ]
+    },
+    "candidate-retry": {
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/database/candidates.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py",
+        "backend/database/summary_task_links.py",
+        "backend/models/structured.py",
+        "backend/utils/task_intelligence/summary_tasks.py",
+        "backend/database/workstreams.py",
+        "backend/database/action_items.py"
+      ],
+      "routes": [
+        "POST /v1/candidates/{candidate_id}/accept",
+        "POST /v1/candidates/from-conversation"
+      ]
+    },
+    "candidate-validation": {
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/database/candidates.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py",
+        "backend/models/action_item.py",
+        "backend/models/task_intelligence.py"
+      ],
+      "routes": [
+        "POST /v1/candidates"
+      ]
+    },
+    "pending-work": {
+      "python_sources": [
+        "backend/routers/pending_work.py",
+        "backend/database/processing_attention.py",
+        "backend/database/sync_jobs.py",
+        "backend/models/pending_work.py",
+        "backend/utils/conversations/home_step.py"
+      ],
+      "routes": [
+        "GET /v1/pending-work"
+      ]
     }
   },
   "version": 1

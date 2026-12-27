@@ -116,6 +116,7 @@ allowlist before any client opens.
 | action-items | 18 | 8 | 8 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
+| candidate-create | 3 | 0 | 0 | 0 | 0 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
@@ -133,15 +134,20 @@ allowlist before any client opens.
 | memory-history | 1 | 1 | 1 | 0 | 0 |
 | memory-list | 1 | 1 | 1 | 0 | 0 |
 | memory-search | 1 | 1 | 1 | 0 | 0 |
+| pending-work | 1 | 0 | 0 | 0 | 0 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
+| staged-promote | 1 | 0 | 0 | 0 | 0 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
+| staged-writes | 4 | 0 | 0 | 0 | 0 |
 | synchttp-held-manifest | 1 | 1 | 1 | 1 | 1 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
 | synchttp-upload | 3 | 1 | 0 | 0 | 0 |
+| task-attribution | 2 | 0 | 0 | 0 | 0 |
+| task-context | 2 | 0 | 0 | 0 | 0 |
 | task-integrations-reads | 2 | 2 | 2 | 2 | 2 |
 | task-presence | 1 | 1 | 0 | 1 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
@@ -152,6 +158,8 @@ allowlist before any client opens.
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
+| work-intents | 1 | 0 | 0 | 0 | 0 |
+| workstream-detail | 1 | 1 | 1 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
 
 The smoke script builds Dockerfile.apid and compares the host and container
