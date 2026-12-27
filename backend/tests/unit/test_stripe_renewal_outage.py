@@ -120,9 +120,7 @@ def test_only_read_outage_starts_access(env, error, allowed):
     assert (effective().plan == PlanType.plus) == allowed
 
 
-@pytest.mark.parametrize('where', ['db', 'queue', 'redis', 'executor'])
-def test_unrelated_failures_never_grant(env, monkeypatch, where):
-    enroll(env)
+def _fail_receipt_io(monkeypatch, where):
     fail = Mock(side_effect=TimeoutError)
     if where == 'db':
         monkeypatch.setattr(receipts, 'check', fail)
@@ -132,6 +130,12 @@ def test_unrelated_failures_never_grant(env, monkeypatch, where):
         monkeypatch.setattr(renewal, 'read_billing_db', AsyncMock(side_effect=ConnectionError))
     else:
         monkeypatch.setattr(renewal, 'read_billing_stripe', AsyncMock(side_effect=stripe.APIConnectionError('worker')))
+
+
+@pytest.mark.parametrize('where', ['db', 'queue', 'redis', 'executor'])
+def test_unrelated_failures_never_grant(env, monkeypatch, where):
+    enroll(env)
+    _fail_receipt_io(monkeypatch, where)
     with pytest.raises((TimeoutError, ConnectionError, stripe.APIConnectionError)):
         wake(env)
     assert effective().plan == PlanType.basic
@@ -743,3 +747,34 @@ def test_worker_keeps_retry_when_next_due_crossed_before_write(env):
     env.enqueue_delay = 0
     assert asyncio.run(renewal.reconcile(UID, SID, END, due=END))
     assert env.db.rows[PROOF]['due'] == END + 600
+
+
+@pytest.mark.parametrize('where', ['db', 'queue', 'redis', 'executor'])
+def test_receipt_error_leaves_paid_repair_available_in_same_get(env, monkeypatch, where, caplog):
+    enroll(env)
+    env.provider.side_effect = None
+    env.provider.return_value = live(END)
+    _fail_receipt_io(monkeypatch, where)
+    _check_paid_refresh(env, monkeypatch, PlanType.plus)
+    assert 'from=stripe_renewal to=subscription_refresh' in caplog.text
+    assert 'failed_at' not in env.db.rows[PROOF]
+    assert env.db.rows[PROOF]['period']['end'] == END
+
+
+@pytest.mark.parametrize('lease_busy', [False, True])
+def test_new_wake_before_due_commit_can_take_over_after_lease(env, lease_busy):
+    enroll(env)
+    # The next task has been queued but the GET that held the claim did not save its new due.
+    env.now = END + (119 if lease_busy else 0)
+    assert receipts.check(UID, SID, END, claim=True)['claimed']
+    env.now = END + 120
+    if lease_busy:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(renewal.reconcile(UID, SID, END, due=END + 120))
+        assert exc.value.status_code == 503
+        assert not env.provider.called
+        env.now += 31
+    assert asyncio.run(renewal.reconcile(UID, SID, END, due=END + 120))
+    assert env.provider.call_count == 1
+    assert env.db.rows[PROOF]['due'] == END + 600
+    assert effective().plan == PlanType.plus

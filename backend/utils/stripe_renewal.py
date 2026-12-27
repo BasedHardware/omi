@@ -18,6 +18,7 @@ from database.firestore_read_scope import request_read_budget
 from utils import cloud_tasks
 from utils.billing_reads import bounded_stripe_client, read_billing_db, read_billing_stripe
 from utils.observability.fallback import record_fallback
+from utils.other.list_budget import ListReadBudgetExhausted
 
 logger = logging.getLogger(__name__)
 HOP = 28 * 86400
@@ -183,6 +184,28 @@ async def observe_negative(event: policy.Row) -> None:
     await _revoke(reference, snapshot=snapshot, created=event.get('created'))
 
 
+async def reconcile_for_refresh(uid: str, sid: str, end: int) -> bool:
+    """The optional receipt cannot veto ordinary paid-plan repair. Workers still propagate failures."""
+    try:
+        return await reconcile(uid, sid, end)
+    except ListReadBudgetExhausted:
+        raise
+    except Exception:
+        budget = request_read_budget.get()
+        if budget is not None:
+            budget.check()
+        record_fallback(
+            component='other',
+            from_mode='stripe_renewal',
+            to_mode='subscription_refresh',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        # Re-read effective access in case a prior allowance or concurrent payment still applies.
+        return True
+
+
 async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> bool:
     """True asks GET to recheck effective access before falling back to ordinary paid-plan repair."""
     if not policy.binding() or int(time.time()) >= end + policy.CAP:
@@ -196,7 +219,7 @@ async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> 
     if now >= end + policy.CAP:
         return True
     if not state.get('claimed'):
-        if due is not None and due == state['due']:
+        if due is not None and due >= state['due']:
             if now < due:
                 await read_billing_db(_schedule, uid, sid, end, due)
             else:

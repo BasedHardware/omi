@@ -1986,7 +1986,9 @@ async def reconcile_basic_plan_with_stripe(
         subscription.plan in PAID_PLAN_TYPES
         and subscription.stripe_subscription_id
         and subscription.current_period_end
-        and await stripe_renewal.reconcile(uid, subscription.stripe_subscription_id, subscription.current_period_end)
+        and await stripe_renewal.reconcile_for_refresh(
+            uid, subscription.stripe_subscription_id, subscription.current_period_end
+        )
     ):
         # A busy worker, a deferred probe or a newly closed receipt may have
         # granted nothing. Preserve ordinary paid-period repair in the same GET.

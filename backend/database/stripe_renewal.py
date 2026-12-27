@@ -96,7 +96,9 @@ def check(
         now = int(time.time())
         if not claim or state.get('stopped') or now < state['due'] or now >= end + CAP:
             return state
-        if due is not None and due != state['due']:
+        # A queued wake may beat the write of its new due. Once its own time
+        # arrives it can take over an expired lease, but never replay an old wake.
+        if due is not None and (due < state['due'] or due > now):
             return state
         if state.get('lease', 0) > now:
             return state
