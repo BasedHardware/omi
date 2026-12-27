@@ -1551,6 +1551,36 @@ async def test_undo_refuses_when_a_source_is_deleted(owner, strict, ledger, kind
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('field', ['v3_recording_ids', 'recording_pieces'])
+@pytest.mark.parametrize('state', ['record', 'row', 'missing'])
+async def test_undo_refuses_when_the_earlier_row_names_a_deleted_recording(owner, strict, ledger, field, state):
+    """The run dropped it from the row, so its own sources do not name it. One without a row stays as it was."""
+    sources, rows = lunch(count=3)
+    old = {**source('old', AT), 'transcript_segments': [], 'claims': []}
+    if field == 'v3_recording_ids':
+        rows[0][field] = ['old', *rows[0][field]]
+    else:
+        rows[0][field] = [{'recording_id': 'old', 'audio_file_id': 'f-old', 'start': 0.0, 'end': 1.0}, *rows[0][field]]
+    stored = deepcopy(rows[0][field])
+    owner(*sources, old, *rows)
+    await rederive()
+    assert conversations(strict)[rows[0]['id']][field] != stored
+    if state == 'row':
+        strict.rows[path('old')]['deleted'] = True
+    elif state == 'record':
+        strict.rows[('users', UID, 'deleted_conversations', 'old')] = {'deleted_at': AT}
+    else:
+        strict.rows.pop(path('old'))
+    after = conversations(strict)
+    outcome = backfill.undo_run(UID, RUN)
+    if state == 'missing':
+        assert outcome['outcome'] == 'undone' and conversations(strict)[rows[0]['id']][field] == stored
+    else:
+        assert outcome == {'outcome': 'busy', 'reason': 'undo_source_missing'}
+        assert conversations(strict) == after
+
+
+@pytest.mark.asyncio
 async def test_undo_checks_every_source_before_restoring_any_group(owner, strict, ledger):
     sources, rows = lunch(count=3)
     owner(*sources, *rows, source('r9', AT + timedelta(minutes=30), words=400))

@@ -250,7 +250,7 @@ def _keep_used_recording(transaction: Any, client: Any, uid: str, conversation_i
         return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
     try:
-        claimants = dict.fromkeys(claim['conversation_id'] for claim in row.get('claims') or [])
+        claimants = dict.fromkeys(source_list([claim['conversation_id'] for claim in row.get('claims') or []]))
         claimants.pop(conversation_id, None)
         used = any(
             merge_end(cid, read(cid), read, stop=conversation_id) not in (None, conversation_id) for cid in claimants

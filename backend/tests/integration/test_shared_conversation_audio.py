@@ -284,12 +284,15 @@ def test_the_developer_delete_uses_the_same_rule(plane, route, audio, monkeypatc
         assert not audio.exists()
 
 
+@pytest.mark.parametrize('claimed', [False, True])
 @pytest.mark.parametrize('deleted_first', [False, True])
-def test_an_undo_never_restores_a_deleted_recording(plane, route, audio, monkeypatch, deleted_first):  # noqa: F811
+def test_an_undo_never_restores_a_deleted_recording(
+    plane, route, audio, monkeypatch, deleted_first, claimed
+):  # noqa: F811
     """Whichever commits first, the undo's restored conversation or the delete, the other gives way."""
     raw = dict(id='other', status='completed', v3_recording_ids=[RID])
     claim = dict(index=0, recording_id=RID, claim=dict(conversation_id='other', start=0, end=1))
-    entries = [dict(id='other', raw=raw, sources=[RID], claims=[claim])]
+    entries = [dict(id='other', raw=raw, sources=[RID] if claimed else [], claims=[claim] if claimed else [])]
     card(plane, RID, recording=True, claims=[])
     card(plane, 'new', recording=True)
     card(plane, 'other', v3_rederive_live_run='run', v3_recording_ids=['new'])
@@ -300,7 +303,7 @@ def test_an_undo_never_restores_a_deleted_recording(plane, route, audio, monkeyp
     if not deleted_first:
         undo()
         assert delete(route).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
-        assert audio.exists() and _row(plane, RID).get().to_dict()['claims'] == [claim['claim']]
+        assert audio.exists() and _row(plane, RID).get().to_dict()['claims'] == ([claim['claim']] if claimed else [])
         return
     erased = []
 
@@ -314,9 +317,10 @@ def test_an_undo_never_restores_a_deleted_recording(plane, route, audio, monkeyp
     assert not audio.exists() and _row(plane, 'other').get().to_dict()['v3_recording_ids'] == ['new']
 
 
+@pytest.mark.parametrize('claim', [{}, *({'conversation_id': cid} for cid in (None, '', 7, 'a/b', 'a/b/c'))])
 @pytest.mark.parametrize('listed', [False, True])
-def test_an_unreadable_claim_decides_nothing(plane, route, audio, listed):  # noqa: F811
-    card(plane, RID, recording=True, claims=[{}])
+def test_an_unreadable_claim_decides_nothing(plane, route, audio, listed, claim):  # noqa: F811
+    card(plane, RID, recording=True, claims=[claim])
     if listed:
         card(plane, 'other', v3_recording_ids=[RID])
     before = _row(plane, RID).get().update_time
