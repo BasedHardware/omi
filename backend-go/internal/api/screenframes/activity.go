@@ -226,15 +226,17 @@ func pythonTime(t time.Time) string {
 	return t.Format("2006-01-02T15:04:05-07:00")
 }
 
-var dayPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+const dayPattern = `^\d{4}-\d{2}-\d{2}$`
+
+var dayDigits = regexp.MustCompile(`^\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2}$`)
 
 func queryDay(in apix.Input) (ActivityQuery, *apix.Error) {
 	if len(in.Query("date")) == 0 {
 		return ActivityQuery{}, nil
 	}
 	date := query(in, "date")
-	if !dayPattern.MatchString(date) {
-		return ActivityQuery{}, apix.Invalid(apix.Issue{Type: "string_pattern_mismatch", Loc: []any{"query", "date"}, Input: date, Msg: "String should match pattern '" + dayPattern.String() + "'"})
+	if !dayDigits.MatchString(date) {
+		return ActivityQuery{}, apix.Invalid(apix.Issue{Type: "string_pattern_mismatch", Context: map[string]any{"pattern": dayPattern}, Loc: []any{"query", "date"}, Input: date, Msg: "String should match pattern '" + dayPattern + "'"})
 	}
 	if t, err := time.Parse(time.DateOnly, date); err != nil || t.Year() < 1 {
 		return ActivityQuery{}, &apix.Error{Status: 422, Reason: apix.ReasonInvalidRequest, Detail: "Invalid date: expected a real YYYY-MM-DD date"}
