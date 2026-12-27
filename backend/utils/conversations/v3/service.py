@@ -745,6 +745,12 @@ async def _record_park(uid, token, error, reason, pending_limit, page, recording
                     )
                 )
             )
+        if not on_open and reason != 'account_deletion':
+            metrics.safe_metric(
+                lambda: evidence.update(
+                    speech_finish=park_observation.speech_finish(recordings, datetime.now(timezone.utc))
+                )
+            )
         since = await run_blocking(db_executor, store.record_blocked, uid, token, reason, on_open=on_open, **evidence)
     _count_blocked(reason, since, on_open, recordings)
 
@@ -3423,16 +3429,23 @@ def purge_audio(uid, rid):
     idempotent and the pending bit clears last.
     """
     _assert_erasure_permitted(uid)
-    go_sources = store.go_purge_sources(uid, rid)
-    if not all([batch_go_privacy.close_conversation(uid, source) for source in sorted(go_sources)]):
-        metrics.AUDIO_PURGES.labels('go_waiting').inc()
-        raise AudioPurgeGoWaiting('Go Batch has unfinished speech for the recording')
-    claim = store.claim_audio_purge(
-        uid,
-        rid,
-        defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured(),
-        go_closed=go_sources,
-    )
+    from database.conversation_tombstones import MergeDepthExceeded
+
+    try:
+        go_sources = store.go_purge_sources(uid, rid)
+        if not all([batch_go_privacy.close_conversation(uid, source) for source in sorted(go_sources)]):
+            metrics.AUDIO_PURGES.labels('go_waiting').inc()
+            raise AudioPurgeGoWaiting('Go Batch has unfinished speech for the recording')
+        claim = store.claim_audio_purge(
+            uid,
+            rid,
+            defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured(),
+            go_closed=go_sources,
+        )
+    except MergeDepthExceeded:
+        # Both the preflight and the transaction follow redirects. Leave the pending bit set.
+        metrics.AUDIO_PURGES.labels('hop_limit').inc()
+        return
     if not claim:
         return
     if claim.custody_invalidated:

@@ -91,7 +91,8 @@ type recordPublisher struct {
 }
 
 // publicationHold is what this replica remembers of a session's last failed
-// attempt. New text ends it, except that no new text avoids a handoff.
+// attempt. New text ends it, except that it cannot avoid a handoff or make an
+// oversized transcript smaller.
 type publicationHold struct {
 	until    time.Time
 	revision int64
@@ -166,7 +167,7 @@ func (p *recordPublisher) sweep(now time.Time) {
 
 func (p *recordPublisher) hold(row sessionprivacy.PublicationCandidate) (publicationHold, bool) {
 	hold, ok := p.parked[row.PublicationTarget]
-	return hold, ok && (hold.handoff || hold.revision == row.Revision)
+	return hold, ok && (hold.handoff || hold.size != notSize || hold.revision == row.Revision)
 }
 
 func (p *recordPublisher) park(row sessionprivacy.PublicationCandidate, now time.Time) {
@@ -199,6 +200,11 @@ func (s *sessionRuntime) promote(ctx context.Context) error {
 	}
 	var passErr error
 	for _, target := range targets {
+		if !target.Finish.Valid() {
+			s.observeStep("promote", session.ErrInvalid)
+			passErr = errors.Join(passErr, session.ErrInvalid)
+			continue
+		}
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
 			_, err := s.store.PromoteFinished(work, scope.Admitting(), target.ID, target.Finish)

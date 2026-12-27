@@ -469,7 +469,12 @@ def _mask_server_time(value: Any, window: tuple[float, float], hits: list[str], 
     if isinstance(value, list):
         return [_mask_server_time(v, window, hits, f'{pointer}/{i}') for i, v in enumerate(value)]
     if isinstance(value, str) and ISO_TIME.match(value):
-        if inside(parse_instant(value).timestamp()):
+        try:
+            instant = parse_instant(value)
+        except ValueError:
+            # A validation error can echo a timestamp with an invalid hour.
+            return value
+        if inside(instant.timestamp()):
             hits.append(pointer)
             return SERVER_TIME
     if isinstance(value, str) and EPOCH_NANOS.search(value):
@@ -581,6 +586,14 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         install_firestore_meter()
         _count_query_shape(cost)
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
+
+        if unit == 'memory-list' and ['Authorization', 'Bearer synthetic-owner'] in when['headers']:
+            # Only the external token verifier is stubbed. Exercise the real owner check.
+            from unittest.mock import Mock
+
+            from firebase_admin import auth
+
+            auth.verify_id_token = Mock(return_value={'uid': 'uid-test-w1'})
 
         # A seeded document's update time is a server timestamp too; under load seeding runs
         # seconds before the request, so the masked window starts here.

@@ -55,6 +55,10 @@ func TestPublicationSizeCacheCountsDistinctSessions(t *testing.T) {
 	row := sessionprivacy.PublicationCandidate{UID: "a", ID: "one", Since: now, Revision: 1}
 	for range 3 {
 		p.failed(row, &sessionstore.FlushError{Kind: "native_record", NeverFlushed: true, Err: &docstore.DocumentSizeError{}}, now)
+		row.Revision++
+		if hold, ok := p.hold(row); !ok || hold.size != nativeUnsaved {
+			t.Fatal("new words cleared the size hold or changed its classification")
+		}
 	}
 	row.ID = "two"
 	p.failed(row, &docstore.DocumentSizeError{}, now)

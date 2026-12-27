@@ -100,6 +100,9 @@ func (s SessionWriter) partition(owner, cid string, stored map[string]any, prior
 	// Only an enhanced row is promoted: readers of standard rows open the inline field directly.
 	admitted := prior != nil || s.PartsEnabled != nil && s.PartsEnabled(owner) &&
 		effectiveField(fields, stored, "data_protection_level") == "enhanced"
+	if prior == nil && awaitsAudioCleanup(stored) {
+		admitted = false
+	}
 	if !admitted || err != nil || !isList || !partsEligible(stored, fields, list) {
 		if prior == nil {
 			return none, nil // As before: Firestore refuses the oversized write and it is retried.
@@ -180,6 +183,12 @@ func oversized(owner, cid string, stored, fields map[string]any) bool {
 	merged := maps.Clone(stored)
 	maps.Copy(merged, fields)
 	return transcriptparts.DocumentBytes("users/"+owner+"/conversations/"+cid, merged) > partsDocumentBudget
+}
+
+// awaitsAudioCleanup keeps a row whose audio is being removed, or is gone, from starting parts.
+// A row that already has parts keeps its writer until it is deleted, as an inline row does.
+func awaitsAudioCleanup(stored map[string]any) bool {
+	return truthy(stored["v3_audio_purge_pending"]) || truthy(stored["v3_audio_erased"])
 }
 
 // partsEligible follows Python's exclusions: a locked row, backfill lineage and revocable

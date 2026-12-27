@@ -1,4 +1,4 @@
-"""Lead Agent selection for the app, and the voice inbox an agent reads with its MCP API key.
+"""Which agent takes the pendant button, for the app, and the voice inbox an agent reads with its MCP API key.
 
 Contract: ``docs/chat-system.md`` (Pendant Lead Agent). Agent-facing guide: ``GET /v1/mcp/voice-inbox/guide``.
 """
@@ -13,12 +13,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from google.api_core.exceptions import NotFound
 from pydantic import BaseModel, Field
 
+import database.button_agents as button_agents_db
 import database.lead_agent as lead_agent_db
 import database.voice_inbox as voice_inbox_db
-from config.app_channel import is_testflight
-from config.mcp_agents import key_supports_voice_inbox
+from config.mcp_agents import (
+    BUTTON_AGENT_NAMES,
+    button_agent_for_id,
+    button_agent_id,
+    key_supports_voice_inbox,
+)
 from database.voice_chat_wake import WaitUnavailable, publish_voice_inbox_message, wait_for_voice_inbox
 from dependencies import ApiKeyAuth, api_key_header, get_mcp_api_key_auth, require_mcp_scope_auth
+from utils.button_agents import parse_routine_trigger, routine_url, setup_step
 from utils.executors import db_executor, run_blocking
 from utils.http_client import UnsafeWebhookURLError
 from utils.other import endpoints as auth_endpoints
@@ -31,6 +37,7 @@ from utils.voice_inbox import (
     new_webhook_secret,
     post_webhook,
     resolve_agent,
+    resolve_hosted_agent,
     resolve_lead_agent,
 )
 from utils.voice_inbox_guide import VOICE_INBOX_GUIDE
@@ -42,8 +49,35 @@ CHAT_READ_SCOPE = 'chat.read'
 CURSOR_OVERLAP = timedelta(seconds=60)
 
 
+class HostedAgent(BaseModel):
+    """ChatGPT or Claude. ``ready`` once the person set up a chat or routine that takes the button."""
+
+    id: str
+    agent: str
+    name: str
+    ready: bool
+    last_delivered_at: Optional[datetime] = None
+    last_delivery_error: Optional[str] = None
+
+
 class LeadAgentResponse(BaseModel):
+    """``lead_agent_key_id`` is an API key id or a hosted agent's ``id``; null while Omi answers the button."""
+
     lead_agent_key_id: Optional[str] = None
+    hosted_agents: List[HostedAgent] = []
+
+
+class ButtonAgentSetup(BaseModel):
+    """What the person sends to the agent so that it answers the button, and the page to send it from."""
+
+    message: str
+    url: str
+
+
+class ClaudeRoutine(BaseModel):
+    """What Claude shows for a routine's API trigger: the token and the example request."""
+
+    pasted: str = Field(min_length=1, max_length=20_000)
 
 
 class LeadAgentUpdate(BaseModel):
@@ -129,7 +163,7 @@ def _reject_oauth_token(api_key: Optional[str] = Security(api_key_header)) -> No
         raise HTTPException(
             status_code=403,
             detail='The voice inbox needs an MCP API key (omi_mcp_...), not an OAuth token. '
-            'Ask the user for a key from the Omi app (Settings -> Connect an Agent).',
+            'Ask the user for a key from the Omi app (Settings -> Integrations).',
         )
 
 
@@ -141,7 +175,7 @@ class VoiceInboxOwner:
 
 async def get_voice_inbox_auth(
     _: None = Depends(_reject_oauth_token),
-    auth: ApiKeyAuth = Depends(require_mcp_scope_auth(CHAT_READ_SCOPE)),
+    auth: ApiKeyAuth = Depends(require_mcp_scope_auth(CHAT_READ_SCOPE, policy_name='mcp:voice_inbox')),
 ) -> VoiceInboxOwner:
     if not auth.key_id:
         raise HTTPException(status_code=403, detail='The voice inbox needs an MCP API key')
@@ -190,20 +224,45 @@ async def _send_test_prompt(uid: str, agent: LeadAgent) -> _TestDelivery:
 # --- Omi app (Firebase) ---------------------------------------------------------------------------
 
 
+def _lead_agent_state(uid: str) -> LeadAgentResponse:
+    receivers = button_agents_db.list_receivers(uid)
+    hosted = []
+    for agent, name in BUTTON_AGENT_NAMES.items():
+        rows = [row for row in receivers if row['agent'] == agent]
+        live = next((row for row in rows if button_agents_db.is_live(row)), None)
+        shown = live or (rows[0] if rows else {})
+        hosted.append(
+            HostedAgent(
+                id=button_agent_id(agent),
+                agent=agent,
+                name=name,
+                ready=live is not None,
+                last_delivered_at=shown.get('last_delivered_at'),
+                last_delivery_error=shown.get('last_delivery_error'),
+            )
+        )
+    lead_id = lead_agent_db.stored_lead_agent_id(uid)
+    if button_agent_for_id(lead_id):
+        works = any(agent.id == lead_id and agent.ready for agent in hosted)
+    else:
+        works = bool(lead_id and lead_agent_db.get_listening_key(uid, lead_id))
+    return LeadAgentResponse(lead_agent_key_id=lead_id if works else None, hosted_agents=hosted)
+
+
 @router.get('/v1/users/lead-agent', response_model=LeadAgentResponse, tags=['users'])
 def get_lead_agent(uid: str = Depends(auth_endpoints.get_current_user_uid)):
-    key = lead_agent_db.get_lead_agent_key(uid)
-    return LeadAgentResponse(lead_agent_key_id=key['id'] if key else None)
+    return _lead_agent_state(uid)
 
 
 @router.put('/v1/users/lead-agent', response_model=LeadAgentResponse, tags=['users'])
-async def set_lead_agent(
-    body: LeadAgentUpdate, request: Request, uid: str = Depends(auth_endpoints.get_current_user_uid)
-):
-    if not is_testflight(request):
-        raise HTTPException(status_code=403, detail='Lead agent is currently available on TestFlight beta only')
+async def set_lead_agent(body: LeadAgentUpdate, uid: str = Depends(auth_endpoints.get_current_user_uid)):
+    hosted = button_agent_for_id(body.key_id)
     if body.key_id is None:
         await run_blocking(db_executor, lead_agent_db.set_lead_agent_key_id, uid, None)
+    elif hosted:
+        if await run_blocking(db_executor, resolve_hosted_agent, uid, hosted) is None:
+            raise HTTPException(status_code=400, detail=f'{BUTTON_AGENT_NAMES[hosted]} is not set up for the button')
+        await run_blocking(db_executor, lead_agent_db.switch_lead_agent, uid, body.key_id)
     else:
         key = await run_blocking(db_executor, lead_agent_db.get_owned_key, uid, body.key_id)
         if key is None:
@@ -213,7 +272,57 @@ async def set_lead_agent(
         replaced_key_id = await run_blocking(db_executor, lead_agent_db.switch_lead_agent, uid, body.key_id)
         if replaced_key_id:
             await move_pending_prompts(uid, replaced_key_id, body.key_id)
-    return LeadAgentResponse(lead_agent_key_id=body.key_id)
+    return await run_blocking(db_executor, _lead_agent_state, uid)
+
+
+def _button_agent(agent: str) -> str:
+    if agent not in BUTTON_AGENT_NAMES:
+        raise HTTPException(status_code=404, detail='Unknown agent')
+    return agent
+
+
+@router.get('/v1/users/button-agents/{agent}/setup', response_model=ButtonAgentSetup, tags=['users'])
+def get_button_agent_setup(
+    agent: str = Depends(_button_agent), uid: str = Depends(auth_endpoints.get_current_user_uid)
+):
+    """Served from here so that the words can follow ChatGPT and Claude without an app release."""
+    return ButtonAgentSetup(**setup_step(agent))
+
+
+@router.put('/v1/users/button-agents/claude', response_model=LeadAgentResponse, tags=['users'])
+async def connect_claude_routine(
+    body: ClaudeRoutine,
+    uid: str = Depends(auth_endpoints.with_rate_limit(auth_endpoints.get_current_user_uid, 'users:lead_agent_test')),
+):
+    """Save the person's Claude routine once it accepts a first test prompt, which also shows them the answer."""
+    routine_id, token = parse_routine_trigger(body.pasted)
+    if not token:
+        raise HTTPException(status_code=422, detail='routine_token_missing')
+    if not routine_id:
+        raise HTTPException(status_code=422, detail='routine_id_missing')
+    agent = LeadAgent(
+        button_agent_id('claude'),
+        BUTTON_AGENT_NAMES['claude'],
+        routine_url(routine_id),
+        token,
+        button_agents_db.CLAUDE_RECEIVER_ID,
+    )
+    sent = await _send_test_prompt(uid, agent)
+    if sent.status_code in (400, 401, 403, 404):  # 400: the routine is paused.
+        raise HTTPException(status_code=422, detail='routine_rejected')
+    if not sent.ok:
+        raise HTTPException(status_code=502, detail='claude_unavailable')
+    await run_blocking(db_executor, button_agents_db.save_routine, uid, routine_id, token)
+    await run_blocking(db_executor, lead_agent_db.switch_lead_agent, uid, agent.key_id, keep='chosen')
+    return await run_blocking(db_executor, _lead_agent_state, uid)
+
+
+@router.delete('/v1/users/button-agents/{agent}', response_model=LeadAgentResponse, tags=['users'])
+def disconnect_button_agent(
+    agent: str = Depends(_button_agent), uid: str = Depends(auth_endpoints.get_current_user_uid)
+):
+    button_agents_db.disconnect_agent(uid, agent)
+    return _lead_agent_state(uid)
 
 
 def _lead_agent_inbox_status(uid: str, key_id: str) -> Optional[Dict[str, Any]]:
@@ -223,18 +332,18 @@ def _lead_agent_inbox_status(uid: str, key_id: str) -> Optional[Dict[str, Any]]:
 
 @router.post('/v1/users/lead-agent/test', response_model=LeadAgentTestResponse, tags=['users'])
 async def test_lead_agent(
-    request: Request,
     uid: str = Depends(auth_endpoints.with_rate_limit(auth_endpoints.get_current_user_uid, 'users:lead_agent_test')),
 ):
     """Send a synthetic prompt to the user's Lead Agent and report whether it can be received."""
-    if not is_testflight(request):
-        raise HTTPException(status_code=403, detail='Lead agent is currently available on TestFlight beta only')
     agent = await run_blocking(db_executor, resolve_lead_agent, uid)
     if agent is None:
         raise HTTPException(status_code=400, detail='No Lead Agent is selected')
     if agent.webhook_url:
         sent = await _send_test_prompt(uid, agent)
-        await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, sent.error)
+        if agent.receiver_id:
+            await run_blocking(db_executor, button_agents_db.record_delivery, uid, agent.receiver_id, sent.error)
+        else:
+            await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, sent.error)
         return LeadAgentTestResponse(mode='webhook', agent_name=agent.name, **asdict(sent))
     status = await run_blocking(db_executor, _lead_agent_inbox_status, uid, agent.key_id)
     if status is None or status['mode'] is None:
@@ -273,12 +382,19 @@ def _save_config(body: VoiceInboxConfigUpdate, auth: VoiceInboxOwner) -> Tuple[O
     return url, secret
 
 
-def _claim_unused_lead(auth: VoiceInboxOwner) -> Optional[str]:
-    """Become the Lead Agent when no working one is set. Returns a replaced key whose prompts must move."""
+def _has_setup(auth: VoiceInboxOwner) -> bool:
     key = lead_agent_db.get_owned_key(auth.uid, auth.key_id)
-    if key is None or not key_supports_voice_inbox(key.get('name')):
+    return bool(lead_agent_db.voice_inbox_config(key or {}).get('mode'))
+
+
+def _claim_lead(auth: VoiceInboxOwner, first_setup: bool) -> Optional[str]:
+    """Take the button on the first setup, unless the person chose a working agent; later only from a broken one.
+
+    Returns a replaced agent whose prompts must move.
+    """
+    if lead_agent_db.get_listening_key(auth.uid, auth.key_id) is None:
         return None
-    return lead_agent_db.switch_lead_agent(auth.uid, auth.key_id, keep_configured=True)
+    return lead_agent_db.switch_lead_agent(auth.uid, auth.key_id, keep='chosen' if first_setup else 'working')
 
 
 @router.put(
@@ -291,8 +407,9 @@ async def configure_voice_inbox(
     body: VoiceInboxConfigUpdate, response: Response, auth: VoiceInboxOwner = Depends(get_voice_inbox_auth)
 ):
     response.headers['Cache-Control'] = 'private, no-store'
+    first_setup = not await run_blocking(db_executor, _has_setup, auth)
     url, secret = await run_blocking(db_executor, _save_config, body, auth)
-    replaced_key_id = await run_blocking(db_executor, _claim_unused_lead, auth)
+    replaced_key_id = await run_blocking(db_executor, _claim_lead, auth, first_setup)
     if replaced_key_id:
         await move_pending_prompts(auth.uid, replaced_key_id, auth.key_id)
     lead = await run_blocking(db_executor, _lead_status, auth.uid, auth.key_id)
@@ -326,10 +443,10 @@ async def wait_for_voice_prompts(
     request: Request,
     response: Response,
     after: str = Query('0-1', pattern=r'^[0-9]{1,19}-[0-9]{1,19}$'),
-    wait_seconds: int = Query(20, ge=1, le=50),
+    wait_seconds: int = Query(20, ge=0, le=50),
     auth: VoiceInboxOwner = Depends(get_voice_inbox_auth),
 ):
-    """Return prompts that arrived after the cursor at once, or wait for the next one."""
+    """Return prompts that arrived after the cursor at once, or wait for the next one. 0 seconds only looks."""
     response.headers['Cache-Control'] = 'private, no-store'
     started = datetime.now(timezone.utc)
     after_ms = min(int(after.split('-')[0]), int(started.timestamp() * 1000))
