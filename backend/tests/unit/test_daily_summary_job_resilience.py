@@ -38,6 +38,7 @@ import utils.memory.learned_today  # noqa: F401
 
 # Cases whose assertions are the legacy batch barrier's own timing or turn order.
 _LEGACY_ENGINE_ONLY = {
+    'test_blocked_recipient_and_interrupted_page',
     'test_repeated_deadlines_preserve_turns_and_do_not_wrap_or_rewind',
 }
 
@@ -310,7 +311,7 @@ def _fixed_clock(notifications, now):
 
 @pytest.mark.parametrize('blocked, budget, cursor', [('uid-00', 20, 8), ('uid-01', 100, 16)])
 def test_blocked_recipient_and_interrupted_page(blocked, budget, cursor):
-    # UID order is required for fresh sends. A failed recipient is retried separately.
+    # The barrier fixes batch membership, but workers can finish in any order.
     with _loaded_job() as (n, db, _redis, fallbacks):
         _fixed_clock(n, datetime(2026, 10, 3, 22, 0, tzinfo=timezone.utc))
         clock = FakeClock()
@@ -340,7 +341,7 @@ def test_blocked_recipient_and_interrupted_page(blocked, budget, cursor):
 
         n.DAILY_SUMMARY_JOB_BUDGET_SECONDS = 300
         assert asyncio.run(n.send_daily_summary_notification()).complete
-        assert_resume([row[0] for row in _users(17)], served[:cursor], served[cursor:])
+        assert_resume([row[0] for row in _users(17)], sorted(served[:cursor]), sorted(served[cursor:]))
         assert len(served) == 17 and retries == [blocked]
         assert _schedule(n)['cohorts'] == []
 

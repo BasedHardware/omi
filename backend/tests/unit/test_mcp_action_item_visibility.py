@@ -180,6 +180,8 @@ def test_raw_source_timeout_has_retryable_status_but_other_errors_propagate(monk
 
 
 def test_rest_task_stream_timeout_is_retryable_instead_of_an_empty_page(monkeypatch):
+    observe = MagicMock()
+    monkeypatch.setattr(ListReadBudget, 'observe', observe)
     query = MagicMock()
     monkeypatch.setattr(action_items.action_items_db, 'db', query)
     for method in ('collection', 'document', 'where', 'select', 'limit'):
@@ -192,3 +194,27 @@ def test_rest_task_stream_timeout_is_retryable_instead_of_an_empty_page(monkeypa
     assert error.value.headers['Retry-After'] == mcp._REST_RETRY_AFTER
     assert 'X-Next-Cursor' not in response.headers
     assert query.stream.call_args.kwargs['timeout'] > 0
+    observe.assert_called_once_with('truncated')
+
+
+def test_rest_sync_task_deadline_is_retryable(monkeypatch, reads):
+    action_items.action_item_sync_db.get_action_items_sync_page.side_effect = DeadlineExceeded('slow sync')
+    observe = MagicMock()
+    monkeypatch.setattr(ListReadBudget, 'observe', observe)
+    response = Response()
+    with pytest.raises(HTTPException) as error:
+        mcp.get_action_items(response, updated_since=START.isoformat(), uid='u')
+    assert error.value.status_code == 503
+    assert error.value.headers['Retry-After'] == mcp._REST_RETRY_AFTER
+    assert 'X-Next-Cursor' not in response.headers
+    observe.assert_called_once_with('truncated')
+
+
+@pytest.mark.parametrize('arguments', PAGES)
+def test_rest_complete_task_page_records_budget(monkeypatch, reads, arguments):
+    items, _ = reads
+    items.clear()
+    observe = MagicMock()
+    monkeypatch.setattr(ListReadBudget, 'observe', observe)
+    assert mcp.get_action_items(Response(), uid='u', **arguments) == []
+    observe.assert_called_once_with('complete')
