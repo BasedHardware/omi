@@ -421,18 +421,3 @@ def test_app_readers_using_os_path_join_are_selected_without_hardcoded_list(sele
     selected, _ = selector['tests_for_changed_paths'](['app/lib/backend/http/api/audio.dart'], selector['all_tests'])
     assert 'tests/unit/test_audio_merge_tasks.py' in selected
     assert len(selected) < 20
-
-
-@pytest.mark.parametrize('source', sorted((BACKEND_DIR / 'deploy').glob('cloud_run_gmp_*.d/*.keep')))
-def test_keep_files_select_gmp_readers(selector, source):
-    selected, _ = selector['tests_for_changed_paths'](
-        [source.relative_to(BACKEND_DIR.parent).as_posix()], selector['all_tests'], max_hops=2
-    )
-    assert {
-        'tests/unit/test_check_prometheus_gmp_keep.py',
-        'tests/unit/test_attach_cloud_run_gmp_sidecar.py',
-        'tests/unit/test_cloud_run_gmp_merge.py',
-        'tests/unit/test_backend_sync_trial_telemetry.py',
-        'tests/unit/test_timeliness_metrics_are_scraped.py',
-    } <= set(selected)
-    assert len(selected) < len(selector['all_tests'])

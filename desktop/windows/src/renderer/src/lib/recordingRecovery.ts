@@ -13,6 +13,7 @@ const REFRESH_MS = 30 * 60_000
 let killedForUid: string | null = null
 let refreshedUid: string | null = null
 let refreshedAt = 0
+let lastRefresh: Promise<void> = Promise.resolve()
 
 /** Last known answer for the signed-in account. Never waits on the network. */
 export function recordingRecoveryEnabled(): boolean {
@@ -21,12 +22,20 @@ export function recordingRecoveryEnabled(): boolean {
 }
 
 /** Refresh the switch, at most every 30 minutes per account. A failed fetch keeps
- *  the last answer and is retried on the next call. */
-export async function refreshRecordingRecovery(): Promise<void> {
+ *  the last answer and is retried on the next call. A call made while a fetch is
+ *  running waits for that fetch. */
+export function refreshRecordingRecovery(): Promise<void> {
   const uid = auth.currentUser?.uid
-  if (!uid || (refreshedUid === uid && Date.now() - refreshedAt < REFRESH_MS)) return
-  refreshedUid = uid
-  refreshedAt = Date.now()
+  if (!uid) return Promise.resolve()
+  if (refreshedUid !== uid || Date.now() - refreshedAt >= REFRESH_MS) {
+    refreshedUid = uid
+    refreshedAt = Date.now()
+    lastRefresh = fetchKillSwitch(uid)
+  }
+  return lastRefresh
+}
+
+async function fetchKillSwitch(uid: string): Promise<void> {
   try {
     // __noRetry: a background read must never drive the re-auth flow.
     const config = { params: { surface: 'windows' }, __noRetry: true }

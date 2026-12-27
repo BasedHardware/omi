@@ -49,6 +49,11 @@ describe('maybeGetWhatsNew', () => {
     expect(maybeGetWhatsNew()).toBeNull()
   })
 
+  it('fits the card, which shows only the first three changes', () => {
+    withStored('0.9.0')
+    expect(maybeGetWhatsNew()?.changes.length).toBeLessThanOrEqual(3)
+  })
+
   it('does not show when the current build was already shown', () => {
     withStored('1.0.0')
     expect(maybeGetWhatsNew()).toBeNull()

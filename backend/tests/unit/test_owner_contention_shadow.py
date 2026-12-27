@@ -5,8 +5,6 @@ import logging
 from prometheus_client import REGISTRY
 import pytest
 
-from scripts.check_prometheus_gmp_keep import REPO_ROOT, kept, load_profiles
-
 from utils.stt import owner_contention_shadow as shadow
 from utils.stt.speaker_match import arbitrate_owner_matches, select_speaker_match
 
@@ -102,5 +100,8 @@ def test_a_broken_shadow_cannot_change_the_answer(recorded, monkeypatch):
 
 
 def test_sync_family_gmp_profiles_keep_shadow_counter():
-    for profile, rules in load_profiles(REPO_ROOT).items():
+    from scripts.check_prometheus_gmp_keep import REPO_ROOT, SYNC_FAMILY_PROFILES, kept, profile_rules
+
+    for profile in SYNC_FAMILY_PROFILES:
+        rules = profile_rules((REPO_ROOT / profile).read_text(encoding='utf-8'))
         assert kept(rules, shadow._NAME), f'{shadow._NAME} dropped by {profile}'

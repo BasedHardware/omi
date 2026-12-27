@@ -19,6 +19,7 @@ from unittest.mock import Mock
 from google.cloud.firestore_v1.transforms import DELETE_FIELD, ArrayUnion
 from prometheus_client import REGISTRY
 import pytest
+import yaml
 
 from config.batch_pipeline import PLACEMENT_RUN_FIELD as RUN_FIELD
 from config.policy import ProjectionPolicy
@@ -40,8 +41,6 @@ from utils.batch_pipeline.projection_park import PARK_REASON_FIELD
 from utils.batch_pipeline.scheduler import owner_key
 from utils.conversations.relevance_content import FLAG as MEDIA_NOISE
 from utils.sync.assignment_errors import SyncAssignmentConflict
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 OWNER = 'synthetic-owner'
 CAPTURE_AT, DURATION = datetime(2026, 11, 20, 9, tzinfo=timezone.utc).timestamp(), 10
@@ -742,7 +741,7 @@ def test_a_chain_is_checked_with_one_read_of_each_kind(monkeypatch):
 
 @pytest.mark.parametrize('service', ['backend_integration', 'backend_sync', 'sync'])
 def test_placement_counter_survives_every_cloud_run_scrape_filter(service):
-    config = load_cloud_run_gmp(BACKEND / f'deploy/cloud_run_gmp_{service}.yaml')
+    config = yaml.safe_load((BACKEND / f'deploy/cloud_run_gmp_{service}.yaml').read_text())
     for outcome in missing_target_placement.OUTCOMES:
         labels = {'__name__': 'omi_batch_pipeline_missing_target_placement_total', 'outcome': outcome}
         for rule in config['spec']['endpoints'][0]['metricRelabeling']:
