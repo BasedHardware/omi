@@ -662,7 +662,7 @@ def stretches(
     held = _held_cuts(members, lines, now, silence_gap, continuity)
     # Experiment end_open_conversation: the End behind an owner-level cut is applied now, not held for a
     # pending transcript. Its late speech joins the ended conversation instead of delaying its notes.
-    held = {cut: wait for cut, wait in held.items() if cut not in answered}
+    held = {cut: wait for cut, wait in held.items() if cut not in answered and cut not in owner_cuts}
     hold = None
     marks = lines
     if held:
