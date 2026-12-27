@@ -447,21 +447,31 @@ def get_all_tokens(uid: str, *, legacy_token: Optional[str] = None, user_documen
     return tokens
 
 
-def remove_invalid_token(token: str) -> None:
-    """Remove invalid token using collection group query (rare operation)"""
+def remove_invalid_token(token: str) -> bool:
+    """Remove invalid token using collection group query (rare operation).
+
+    Returns True when the token was deleted or already absent, and False when
+    the input is blank or the Firestore query/delete fails.
+    """
     if not token or not token.strip():
-        return
+        return False
 
     try:
         query = db.collection_group('fcm_tokens').where(filter=FieldFilter('token', '==', token.strip())).limit(1)
-        for doc in query.stream():
-            try:
-                doc.reference.delete()
-            except Exception as e:
-                logger.warning('Failed to delete token reference: %s', type(e).__name__)
-            return
+        docs = list(query.stream())
     except Exception as e:
         logger.warning('Failed to query invalid token: %s', type(e).__name__)
+        return False
+
+    if not docs:
+        return True
+
+    try:
+        docs[0].reference.delete()
+        return True
+    except Exception as e:
+        logger.warning('Failed to delete token reference: %s', type(e).__name__)
+        return False
 
 
 def remove_bulk_tokens(refused: Mapping[str, str]) -> int:

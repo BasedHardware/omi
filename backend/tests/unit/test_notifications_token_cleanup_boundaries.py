@@ -87,6 +87,31 @@ def test_remove_bulk_tokens_empty_returns_zero_and_commit_failure_counts_zero():
         assert notifications_db.remove_bulk_tokens({" abc": "NOT_FOUND"}) == 0
 
 
+def test_remove_invalid_token_already_absent_returns_true():
+    fake_client = MagicMock()
+    query = fake_client.collection_group.return_value.where.return_value.limit.return_value
+    query.stream.return_value = []
+
+    with patch.object(notifications_db, "db", fake_client):
+        assert notifications_db.remove_invalid_token("raw-absent-token") is True
+
+
+def test_remove_invalid_token_delete_failure_returns_false_and_redacts_token(caplog):
+    import logging
+
+    fake_client = MagicMock()
+    doc = MagicMock()
+    doc.reference.delete.side_effect = RuntimeError("Delete failed for secret-raw-token")
+    query = fake_client.collection_group.return_value.where.return_value.limit.return_value
+    query.stream.return_value = [doc]
+
+    with patch.object(notifications_db, "db", fake_client):
+        with caplog.at_level(logging.WARNING):
+            assert notifications_db.remove_invalid_token("secret-raw-token") is False
+        assert "secret-raw-token" not in caplog.text
+        assert "Failed to delete token reference: RuntimeError" in caplog.text
+
+
 def test_token_removal_exception_logging_safe(caplog):
     import logging
 
@@ -95,6 +120,7 @@ def test_token_removal_exception_logging_safe(caplog):
 
     with patch.object(notifications_db, "db", fake_client):
         with caplog.at_level(logging.WARNING):
-            notifications_db.remove_invalid_token("token-test")
+            assert notifications_db.remove_invalid_token("secret-query-token") is False
         assert "Sensitive internal Firestore trace 10.0.0.1" not in caplog.text
+        assert "secret-query-token" not in caplog.text
         assert "Failed to query invalid token: Exception" in caplog.text
