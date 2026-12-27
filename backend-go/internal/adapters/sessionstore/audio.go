@@ -20,6 +20,10 @@ const (
 	// again. It frees the slot of a save that was lost or died.
 	AudioRetry     = 15 * time.Minute
 	audioRetryPage = 500
+	// audioPlaceAge bounds how long a claim may skip what an earlier one walked past. Shorter than AudioRetry, so
+	// a session claimed now is not back before the next walk from the start.
+	audioPlaceAge  = 10 * time.Minute
+	audioPlacePage = 64
 
 	// transcribed is a chunk whose speech its session may publish. A blocked phone retry settled after its
 	// conversation stopped taking speech, so neither its words nor its audio belong there.
@@ -86,6 +90,10 @@ var errNoLeaveOut = errors.New("audio leave-out list required")
 
 func (l AudioLeaveOut) empty() bool { return len(l.Owners)+len(l.Recordings) == 0 }
 
+func (l AudioLeaveOut) equal(other AudioLeaveOut) bool {
+	return slices.EqualFunc(l.Owners, other.Owners, bytes.Equal) && slices.EqualFunc(l.Recordings, other.Recordings, bytes.Equal)
+}
+
 // excludes reports whether the owner or any of these names of the recording is listed.
 func (l AudioLeaveOut) excludes(uid string, names ...string) bool {
 	has := func(items [][]byte, key string) bool {
@@ -123,7 +131,8 @@ func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int, list A
 	if list.empty() {
 		return nil, errNoLeaveOut
 	}
-	horizon := now.Add(72 * time.Hour)
+	// Whole steps, so that claims a minute apart have the same cutoff and can share a place.
+	horizon := now.Add(72 * time.Hour).Truncate(audioPlaceAge)
 	catchUp := time.Date(2027, 1, 7, 0, 0, 0, 0, time.UTC)
 	if horizon.Before(catchUp) {
 		horizon = catchUp
@@ -132,7 +141,11 @@ func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int, list A
 	if !horizon.Before(time.Date(2027, 1, 11, 18, 0, 0, 0, time.UTC)) {
 		age /= 2
 	}
-	urgent, err := s.leaseAudio(ctx, now, limit, expiringAudio, horizon.Add(-age), list)
+	from, until, err := s.waitingAudio(ctx, now, horizon.Add(-age), list)
+	if err != nil {
+		return nil, err
+	}
+	urgent, err := s.leaseAudio(ctx, now, limit, expiringAudio, list, until, from)
 	if err != nil || len(urgent) == limit {
 		return urgent, err
 	}
@@ -147,6 +160,7 @@ func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int, list A
 
 // Walk the partial age index up to LIMIT. Only a candidate's own siblings
 // need checking. Select one representative so a long session takes one slot.
+// $7 and $8 are the range of ages waitingAudio found.
 const expiringAudio = `SELECT s.uid,s.session_id,` + copyWritten + ` AS priority
     FROM session_chunks c CROSS JOIN LATERAL (
         SELECT s.uid,s.session_id FROM sessions s
@@ -157,19 +171,82 @@ const expiringAudio = `SELECT s.uid,s.session_id,` + copyWritten + ` AS priority
               ORDER BY ` + copyWritten + `,c.chunk_key LIMIT 1)
         LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED
     ) s
-    WHERE ` + transcribed + ` AND c.staging_purge_at IS NULL AND c.object_uri IS NOT NULL
-      AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))
-      AND ` + copyWritten + `<$7 ORDER BY priority LIMIT $5`
+    WHERE ` + agingAudio + ` AND ` + copyWritten + `<$7 AND ` + copyWritten + `>=$8 ORDER BY priority LIMIT $5`
+
+// agingAudio is a piece in the partial age index.
+const agingAudio = transcribed + ` AND c.staging_purge_at IS NULL AND c.object_uri IS NOT NULL
+      AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))`
+
+// audioPlace is what one walk over the ages learned: no piece older than from has a session that waits for a save or
+// is due for one before end. This process alone keeps it. A session queued behind it later, by a new publication or a
+// hand-back, is found at end, when the next claim walks from the oldest piece again.
+type audioPlace struct {
+	list              AudioLeaveOut
+	cutoff, from, end time.Time
+}
+
+// waitingAudio returns the range of ages in which a claim has to look. Most old pieces belong to sessions that owe no
+// save, and walking past millions of them takes seconds, so a claim starts at the first waiting session the last one
+// saw. A session another claim has locked still waits. Another list, another cutoff, the end of the place and a restart
+// start from the oldest piece.
+func (s *Store) waitingAudio(ctx context.Context, now, cutoff time.Time, list AudioLeaveOut) (from, until time.Time, err error) {
+	s.audioMu.Lock()
+	place := s.audioPlace
+	s.audioMu.Unlock()
+	if !now.Before(place.end) || !cutoff.Equal(place.cutoff) || !list.equal(place.list) {
+		place = audioPlace{list: list, cutoff: cutoff, end: now.Add(audioPlaceAge)}
+	}
+	query, args := waitingPieces, list.args(place.end, audioPlacePage, cutoff)
+	if !place.from.IsZero() {
+		query, args = query+` AND `+copyWritten+`>=$7`, append(args, place.from)
+	}
+	rows, err := s.pool.Query(ctx, query+` ORDER BY written LIMIT $5`, args...)
+	if err != nil {
+		return from, until, err
+	}
+	type piece struct{ Written, Retry time.Time }
+	seen, err := pgx.CollectRows(rows, pgx.RowToStructByPos[piece])
+	if err != nil {
+		return from, until, err
+	}
+	place.from, until = cutoff, cutoff
+	if len(seen) > 0 {
+		last := seen[len(seen)-1].Written
+		if len(seen) == audioPlacePage {
+			place.from = last // More may follow, so nothing is known beyond it.
+		} else {
+			until = last.Add(time.Microsecond)
+		}
+	}
+	for _, p := range seen {
+		if !p.Retry.After(now) {
+			place.from = p.Written
+			break
+		}
+		if p.Retry.Before(place.end) {
+			place.end = p.Retry
+		}
+	}
+	s.audioMu.Lock()
+	s.audioPlace = place
+	s.audioMu.Unlock()
+	return place.from, until, nil
+}
+
+// waitingPieces has no lower bound of its own. A walk from the oldest piece needs none, and without it PostgreSQL
+// expects many pieces and keeps the sessions it has looked up, instead of reading one again for each of its pieces.
+const waitingPieces = `SELECT ` + copyWritten + ` AS written,s.audio_retry_at FROM session_chunks c JOIN sessions s USING (uid,session_id)
+	WHERE ` + agingAudio + ` AND s.audio_retry_at<$4 AND s.deleted_at IS NULL AND ` + audioAllowed + ` AND ` + copyWritten + `<$6`
 
 // claimAudio leases owed sessions published since then, in retry order.
 func (s *Store) claimAudio(ctx context.Context, now, since time.Time, limit int, list AudioLeaveOut) ([]AudioTarget, error) {
 	return s.leaseAudio(ctx, now, limit, `SELECT s.uid,s.session_id,s.audio_retry_at AS priority FROM sessions s
         WHERE s.audio_retry_at<=$4 AND COALESCE(s.last_result_at,s.last_chunk_at)>=$7 AND s.deleted_at IS NULL AND `+audioAllowed+`
-        ORDER BY priority LIMIT $5 FOR NO KEY UPDATE OF s SKIP LOCKED`, since, list)
+        ORDER BY priority LIMIT $5 FOR NO KEY UPDATE OF s SKIP LOCKED`, list, since)
 }
 
-// leaseAudio runs due with audioAllowed's parameters, then now ($4), limit ($5) and cutoff ($7).
-func (s *Store) leaseAudio(ctx context.Context, now time.Time, limit int, due string, cutoff time.Time, list AudioLeaveOut) ([]AudioTarget, error) {
+// leaseAudio runs due with audioAllowed's parameters, then now ($4), limit ($5) and its own bounds from $7.
+func (s *Store) leaseAudio(ctx context.Context, now time.Time, limit int, due string, list AudioLeaveOut, bounds ...any) ([]AudioTarget, error) {
 	if limit == 0 {
 		return nil, nil
 	}
@@ -178,7 +255,7 @@ func (s *Store) leaseAudio(ctx context.Context, now time.Time, limit int, due st
 			FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
 			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published,due.priority
 		)
-		SELECT uid,session_id,flushed,published FROM claimed ORDER BY priority`, list.args(now, limit, AudioRetry, cutoff)...)
+		SELECT uid,session_id,flushed,published FROM claimed ORDER BY priority`, list.args(append([]any{now, limit, AudioRetry}, bounds...)...)...)
 	if err != nil {
 		return nil, err
 	}

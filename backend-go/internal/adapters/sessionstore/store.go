@@ -90,6 +90,8 @@ type Store struct {
 	// claimTurns counts claims with backfill slots per route for aged turns.
 	turnMu     sync.Mutex
 	claimTurns map[session.Route]uint64
+	audioMu    sync.Mutex
+	audioPlace audioPlace
 }
 
 var _ session.Store = (*Store)(nil)

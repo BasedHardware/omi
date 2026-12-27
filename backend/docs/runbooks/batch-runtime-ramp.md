@@ -167,7 +167,10 @@ estimated Firestore use, each Storage request prepays its operation and upload b
 the dispatch. Actual billing, more than six running pods, the prior saver and other writers are outside this
 guarantee. Stop the old saver first and account for prior spend before starting on a partially spent day.
 Build the two partial indexes from sessionstore migration 026 with CREATE INDEX CONCURRENTLY on populated
-databases, apply the migration, then install workerd before starting the new saver. A rollback to one thread
+databases, apply the migration, then install workerd before starting the new saver. If the first claim of a process
+takes over three seconds, build the second index from
+[session_audio_age_wide.sql](../../../backend-go/internal/adapters/sessionstore/session_audio_age_wide.sql) beside them,
+before the saver starts. Claims work without it, and DROP INDEX CONCURRENTLY takes it away. A rollback to one thread
 uses `audioSaver.parallel=1` and keeps the daily stop. Never reset the spend row during rollback.
 
 The [claim contract](../listen_pusher_pipeline/audio-custody-and-playback.md#playback-saver-claims)

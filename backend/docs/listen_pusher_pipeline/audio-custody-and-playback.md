@@ -317,3 +317,6 @@ Claim the earliest outstanding staged generation per due session, falling back t
 generations. Prioritize copies due before January 7, 2027 UTC or within three days, whichever horizon is later.
 When the horizon reaches January 11 at 18:00 UTC, use seven days of retention instead of fourteen. Outside
 that window three of four slots favor recent publications and the rest favor long-owed work.
+
+Each `workerd` process starts a claim where it last saw the oldest waiting session, and at the oldest copy again after
+ten minutes, a restart, or a change of list or cutoff. A session queued behind that place waits ten minutes at most.

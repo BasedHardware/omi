@@ -52,6 +52,9 @@ the current leave-out file: copies about to expire, new recordings and the longe
 and settlement also recheck the list and leave the retry in place. A settlement names the conversation the audio is
 saved in when a merge made that another one, and a match for it counts too. `OwedAudio` leaves out what the list does.
 
+`waitingAudio` keeps the place of the first waiting session in process memory (`audioPlace`), so that a claim does not
+walk past every older settled piece again. It never decides who may be claimed: `expiringAudio` checks each session.
+
 A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
 owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
 still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
