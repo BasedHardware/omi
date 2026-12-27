@@ -81,3 +81,30 @@ func exerciseCloseScan(t *testing.T, disconnect bool) {
 		t.Fatalf("unexpected release: %q", f.j.all())
 	}
 }
+
+// Keep dispatch touching the current conversation and scan timer across
+// successive rollovers. No store call waits for the sender (or vice versa).
+func TestCloseScanConcurrentDispatch(t *testing.T) {
+	f := newCustodyFixture()
+	h := startHarness(t, testConfig(), privateCloudSinks(f))
+	ws := h.dial(t, "uid=u&sample_rate=16000")
+	defer hangUp(t, ws)
+
+	pcm := make([]byte, 320)
+	next := 0
+	frame := func(cid string) {
+		send(t, ws, frameOf(pushd.OpConversationID, cid))
+		send(t, ws, audioFrame(float64(next)/100, pcm))
+		next++
+	}
+	previous := "a"
+	frame(previous)
+	for _, cid := range []string{"b", "c", "d"} {
+		eventually(t, "seal of "+previous+" during dispatch", func() bool {
+			frame(cid)
+			return f.j.count("seal:"+previous+":") == 1
+		})
+		requireOrder(t, f.j, "commit:"+previous, "append:"+cid, "clear:"+previous+":"+tokenOf(t, f.j, previous), "seal:"+previous)
+		previous = cid
+	}
+}

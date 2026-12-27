@@ -1,11 +1,11 @@
 """Linux peak RSS of a fresh shadow pushd with concurrent maximum-size audio messages."""
 
+import argparse
 import asyncio
 import json
 from pathlib import Path
 import struct
 import subprocess
-import sys
 from urllib.request import urlopen
 
 import websockets
@@ -18,7 +18,7 @@ def kib(pid, field):
     raise RuntimeError(field)
 
 
-async def measure(binary, mib, count):
+async def measure(binary, mib, count, limit_mib):
     env = {'PUSHD_ADDR': '127.0.0.1:0'}
     if mib == 4:
         env['PUSHD_MAX_FRAME_BYTES'] = str(mib << 20)
@@ -62,6 +62,8 @@ async def measure(binary, mib, count):
             peak = kib(server.pid, 'VmHWM')
             print(f'{mib} MiB x {count}: baseline {baseline} KiB, peak {peak} KiB, '
                   f'{(peak - baseline) / count:.1f} KiB/session above baseline', flush=True)
+            if peak > limit_mib * 1024:
+                raise SystemExit(f'peak RSS {peak} KiB exceeds {limit_mib} MiB limit')
         finally:
             if server.poll() is None:
                 server.terminate()
@@ -71,6 +73,14 @@ async def measure(binary, mib, count):
 
 
 if __name__ == '__main__':
-    for limit in (4, 16):
-        for sessions in (1, 200):
-            asyncio.run(measure(sys.argv[1], limit, sessions))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('binary')
+    parser.add_argument('--limit-mib', type=int, required=True, help='maximum total server peak RSS per run')
+    parser.add_argument('--message-mib', type=int, choices=(4, 16))
+    parser.add_argument('--sessions', type=int)
+    args = parser.parse_args()
+    if args.limit_mib <= 0 or (args.sessions is not None and args.sessions <= 0):
+        parser.error('limit and session count must be positive')
+    for size in (4, 16) if args.message_mib is None else (args.message_mib,):
+        for sessions in (1, 200) if args.sessions is None else (args.sessions,):
+            asyncio.run(measure(args.binary, size, sessions, args.limit_mib))
