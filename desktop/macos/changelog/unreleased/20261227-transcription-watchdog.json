@@ -1,3 +1,0 @@
-{
-  "change": "Fixed live transcription taking too long to reconnect after the Mac clock moves backward"
-}
