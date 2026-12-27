@@ -94,8 +94,8 @@ func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.
 	// Only the validated answer can be dialed. Keep the URL host for TLS.
 	// Each step has its own limit: a name server that hangs is the
 	// receiver's failure, never a failed read or a shorter request.
-	host, err := lookupHost(request.URL.Hostname())
-	if err != nil {
+	host, ok := lookupHost(request.URL.Hostname())
+	if !ok {
 		slog.InfoContext(ctx, "webhook host name cannot be converted")
 		return invalidDestination(developer), nil
 	}
@@ -135,13 +135,14 @@ func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.
 
 // lookupHost gives the name net/http would dial: ASCII as written, anything
 // else in its ASCII form.
-func lookupHost(host string) (string, error) {
+func lookupHost(host string) (string, bool) {
 	for i := range len(host) {
 		if host[i] >= utf8.RuneSelf {
-			return idna.Lookup.ToASCII(host)
+			converted, err := idna.Lookup.ToASCII(host)
+			return converted, err == nil
 		}
 	}
-	return host, nil
+	return host, true
 }
 
 func invalidDestination(developer bool) integrationfanout.Result {
