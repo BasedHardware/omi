@@ -14,6 +14,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/dreamcohortstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/entitlementstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
@@ -38,6 +39,7 @@ import (
 	authrules "github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/dreamcohort"
 	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
@@ -382,4 +384,13 @@ func (b *batch) phone() (apix.Unit, error) {
 		Entitlements: entitlementstore.NewPlans(b.docs, c, entitlementstore.PlanConfig{}),
 		Clock:        c,
 	}), nil
+}
+
+func (b *batch) dreamCohort() (apix.Unit, error) {
+	enabled := dreamcohort.Enabled(os.Getenv("DREAM_AGENT_ENABLED"), os.Getenv("CAPTURE_COVERAGE_MODE"))
+	return dreamcohort.Unit(dreamcohortstore.New(b.docs, clock.System{}, enabled)), nil
+}
+
+func releaseChannelAuth(firebase apix.Authenticator) apix.Authenticator {
+	return dreamcohort.Firebase{Authenticator: firebase}
 }

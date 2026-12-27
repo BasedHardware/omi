@@ -407,7 +407,7 @@ func (b *batch) configureAuth(auth apix.Authenticators, project string) error {
 	if err != nil {
 		return err
 	}
-	auth[apix.AuthFirebaseUser] = firebaseVerifier{verifier}
+	auth[apix.AuthFirebaseUser] = releaseChannelAuth(firebaseVerifier{verifier})
 	var admin apix.Authenticator = denyAdmin{}
 	if key := os.Getenv("ADMIN_KEY"); key != "" {
 		admin, err = apix.NewAdminKey(key, os.Getenv("ADMIN_KEY_AUTH_ENABLED") == "true")

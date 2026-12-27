@@ -587,7 +587,11 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         _count_query_shape(cost)
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
 
-        if unit == 'memory-list' and ['Authorization', 'Bearer synthetic-owner'] in when['headers']:
+        if (
+            unit == 'memory-list' and ['Authorization', 'Bearer synthetic-owner'] in when['headers']
+        ) or (
+            unit == 'dream-cohort' and ['Authorization', 'Bearer synthetic-uid-test-w1'] in when['headers']
+        ):
             # Only the external token verifier is stubbed. Exercise the real owner check.
             from unittest.mock import Mock
 
