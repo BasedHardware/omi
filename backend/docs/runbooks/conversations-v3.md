@@ -953,7 +953,7 @@ Enable the paused `conversations-v3-parts-sweep` only when backend-sync serves
 `POST /v1/conversations-v3/sweep-transcript-parts`, reclamation is on and you need
 [separate cleanup results](../listen_pusher_pipeline/changes/2026-12-27-v3-parts-sweep.md).
 Pause it again after the clean runs, on repeated failures or before rolling back the route,
-leaving the full five-minute sweep enabled.
+leaving the full sweep enabled.
 
 Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
 

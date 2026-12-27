@@ -160,10 +160,14 @@ def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retire
         "conversations-v3-parts-sweep",
     }
     sweep = prod_jobs["conversations-v3-sweep"]
-    assert sweep["schedule"] == "*/5 * * * *" and sweep["state"] == "ENABLED"
+    assert sweep["state"] == "ENABLED"
+    # The two sweeps must never start in the same minute.
+    step = int(sweep["schedule"].removeprefix("*/").removesuffix(" * * * *"))
+    assert step % 5 == 0 and set(range(0, 60, step)).isdisjoint(range(2, 60, 5))
     assert prod_jobs["conversations-v3-parts-sweep"] == {
         **sweep,
         "name": "conversations-v3-parts-sweep",
+        "schedule": "2-59/5 * * * *",
         "state": "PAUSED",
         "attempt_deadline": "120s",
         "target": {**sweep["target"], "uri": sweep["target"]["uri"] + "-transcript-parts"},
