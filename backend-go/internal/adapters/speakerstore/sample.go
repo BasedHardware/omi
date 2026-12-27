@@ -54,7 +54,7 @@ func sampleList(row fields, key string) ([]any, error) {
 }
 
 // DeleteSample constructs the object name inside the requested person's directory.
-func (p *Profile) DeleteSample(ctx context.Context, c apix.Call, id, name string) error {
+func (p *Profile) DeleteSample(ctx context.Context, c apix.Call, id, name string, allowed func(context.Context, apix.Call) error) error {
 	if p.objects == nil {
 		return speakers.ErrInvalidState
 	}
@@ -66,6 +66,9 @@ func (p *Profile) DeleteSample(ctx context.Context, c apix.Call, id, name string
 	}
 	if !docstore.StorableID(id) || !ownSample(c.Tenant(), id, name) {
 		return speakers.ErrInvalidState
+	}
+	if err := allowed(ctx, c); err != nil {
+		return err
 	}
 	return p.objects.Delete(ctx, name)
 }
@@ -83,35 +86,48 @@ func (s *Store) RemoveSample(ctx context.Context, c apix.Call, id, path string) 
 		return err
 	}
 	return s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
+		if gateErr := s.checkAccount(tx, owner); gateErr != nil {
+			return gateErr
+		}
 		var row fields
 		found, readErr := tx.Get(ref, &row)
 		if readErr != nil || !found {
 			return readErr
 		}
-		samples, listErr := sampleList(row, "speech_samples")
-		if listErr != nil {
-			return listErr
+		update, updateErr := withoutSample(row, path)
+		if updateErr != nil || len(update) == 0 {
+			return updateErr
 		}
-		texts, listErr := sampleList(row, "speech_sample_transcripts")
-		if listErr != nil {
-			return listErr
-		}
-		i := slices.Index(samples, any(path))
-		if i < 0 {
-			return nil
-		}
-		if i < len(texts) {
-			texts = slices.Delete(texts, i, i+1)
-		}
-		update := fields{"speech_samples": slices.Delete(samples, i, i+1), "speech_sample_transcripts": texts, "speech_sample_source": nil, "speaker_embedding": nil, "updated_at": s.Clock.Now().UTC()}
-		if row["person_voice_confirmations"] != nil {
-			if poolErr := removeContribution(row, path, update); poolErr != nil {
-				return poolErr
-			}
-		}
+		update["updated_at"] = s.Clock.Now().UTC()
 		if writeErr := tx.Update(ref, update); writeErr != nil {
 			return writeErr
 		}
 		return tx.IncrementCounters(generation, fields{"generation": int64(1)})
 	})
+}
+
+// withoutSample is the row's update once the sample is gone, or empty when the row no longer lists it.
+func withoutSample(row fields, path string) (fields, error) {
+	samples, err := sampleList(row, "speech_samples")
+	if err != nil {
+		return nil, err
+	}
+	texts, err := sampleList(row, "speech_sample_transcripts")
+	if err != nil {
+		return nil, err
+	}
+	i := slices.Index(samples, any(path))
+	if i < 0 {
+		return fields{}, nil
+	}
+	if i < len(texts) {
+		texts = slices.Delete(texts, i, i+1)
+	}
+	update := fields{"speech_samples": slices.Delete(samples, i, i+1), "speech_sample_transcripts": texts, "speech_sample_source": nil, "speaker_embedding": nil}
+	if row["person_voice_confirmations"] != nil {
+		if err = removeContribution(row, path, update); err != nil {
+			return nil, err
+		}
+	}
+	return update, nil
 }

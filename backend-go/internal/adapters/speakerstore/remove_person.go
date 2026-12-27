@@ -2,6 +2,8 @@ package speakerstore
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -32,6 +34,9 @@ func (s *Store) DeletePerson(ctx context.Context, c apix.Call, id string, purge 
 		return err
 	}
 	return s.docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
+		if gateErr := s.checkAccount(tx, uid); gateErr != nil {
+			return gateErr
+		}
 		// A later edit may name objects added while the list was in flight.
 		if !version.IsZero() {
 			if deleteErr := tx.DeleteAtVersion(ref, version); deleteErr != nil {
@@ -78,6 +83,58 @@ func (s *Store) revokePerson(ctx context.Context, c apix.Call, id string, ref, g
 		return commit, err
 	}
 	return version, err
+}
+
+const (
+	// removalLife leaves the gate time for a storage call that is still running when it ends.
+	removalLife = 12 * time.Second
+	gateCall    = 3 * time.Second
+	gateRetry   = 250 * time.Millisecond
+	gateTries   = 8
+)
+
+// HoldAccount keeps a legal hold from landing until release runs. The returned context ends well
+// before the gate expires, and an unfinished removal can be repeated. It waits briefly for
+// another removal of the same owner, then reports ErrAccountBusy. An active hold does so at once.
+func (s *Store) HoldAccount(ctx context.Context, c apix.Call) (context.Context, func(), error) {
+	uid, token := c.Tenant(), rand.Text()
+	work, stop := context.WithTimeout(ctx, removalLife)
+	release := func() {
+		stop()
+		// The client may have left.
+		late, cancel := context.WithTimeout(context.WithoutCancel(ctx), gateCall)
+		defer cancel()
+		if err := s.docs.ReleaseEraseGate(late, uid, token); err != nil {
+			return // The gate expires on its own.
+		}
+	}
+	for try := 1; ; try++ {
+		held, err := s.docs.AcquireEraseGate(work, uid, token, s.Clock.Now())
+		switch {
+		case err == nil && !held:
+			return work, release, nil
+		case held || errors.Is(err, docstore.ErrEraseGateBusy) && try == gateTries:
+			stop()
+			return nil, nil, speakers.ErrAccountBusy
+		case !errors.Is(err, docstore.ErrEraseGateBusy):
+			// The commit may have landed without an answer.
+			release()
+			return nil, nil, err
+		}
+		select {
+		case <-work.Done():
+			stop()
+			return nil, nil, work.Err()
+		case <-s.Clock.After(gateRetry):
+		}
+	}
+}
+
+// MayDelete reports ErrAccountBusy while an account-wide deletion or hold has the account.
+// Callers ask again before each stored object they remove.
+func (s *Store) MayDelete(ctx context.Context, c apix.Call) error {
+	uid := c.Tenant()
+	return s.docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error { return s.checkAccount(tx, uid) })
 }
 
 func (s *Store) checkAccount(tx *docstore.Tx, uid string) error {
@@ -131,7 +188,7 @@ func (s *Store) revokeVoice(tx *docstore.Tx, uid, id string) error {
 }
 
 // DeleteDirectory enumerates and deletes the person's samples even on retry.
-func (p *Profile) DeleteDirectory(ctx context.Context, c apix.Call, id string) error {
+func (p *Profile) DeleteDirectory(ctx context.Context, c apix.Call, id string, allowed func(context.Context, apix.Call) error) error {
 	if p.objects == nil || !docstore.StorableID(id) {
 		return speakers.ErrInvalidState
 	}
@@ -144,5 +201,5 @@ func (p *Profile) DeleteDirectory(ctx context.Context, c apix.Call, id string) e
 		return err
 	}
 	// Listed GCS keys are opaque. Do not clean or reinterpret their suffixes.
-	return p.deleteMatching(ctx, c, paths, func(name string) bool { return strings.HasPrefix(name, prefix) })
+	return p.deleteMatching(ctx, c, paths, allowed, func(name string) bool { return strings.HasPrefix(name, prefix) })
 }

@@ -121,6 +121,7 @@ import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_words_coordinator.dart';
 import 'package:omi/services/live_preview/local_preview_admission.dart';
+import 'package:omi/services/experiments/android_background_batch_journal_gate.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/image/image_utils.dart';
@@ -3211,6 +3212,7 @@ class CaptureController extends ChangeNotifier
           characteristicUuid: audioTarget.value,
           deviceType: device.type.name,
           geolocation: _sessionGeolocation,
+          recordingSessionId: activeRecordingId,
         ),
       ),
     );
@@ -3222,6 +3224,12 @@ class CaptureController extends ChangeNotifier
     await _preferences.saveString('batchAudioDir', docsDir.path);
 
     await _preferences.saveBool('nativeBleForegroundReady', false);
+    // Default OFF: David's Dec 16 battery gate requires real-device Android battery
+    // measurement before expansion above 1%. Native readers see only this cached decision.
+    await _preferences.saveBool(
+      'androidBgBatchJournalEnabled',
+      Platform.isAndroid && AndroidBackgroundBatchJournalGate.enabled(),
+    );
     await _preferences.saveBool('nativeBleStreamingEnabled', _shouldEnableNativeBackgroundStreaming);
     Logger.debug(
       '[batch] config saved: batchMode=$batchMode dir=${docsDir.path} '
@@ -4327,6 +4335,16 @@ class CaptureController extends ChangeNotifier
           send: _sendPendantToSocket,
         );
         _mobileStandardBatch?.authorize(localPreview);
+        if (Platform.isAndroid && localPreview) {
+          // Native capture may outlive Flutter. Kotlin checks the owner and expiry before admission.
+          unawaited(_preferences.saveString('nativeLocalPreviewGrantUid', _preferences.uid));
+          unawaited(
+            _preferences.saveInt(
+              'nativeLocalPreviewGrantExpiresAtMs',
+              _now().add(const Duration(hours: 24)).millisecondsSinceEpoch,
+            ),
+          );
+        }
         if (event.status == 'mobile_batch_admission') {
           // Absent means the server wants no silence end from this phone.
           _captureEnd.silenceSeconds = event.endSilenceSeconds;
