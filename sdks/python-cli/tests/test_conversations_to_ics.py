@@ -174,7 +174,8 @@ class TestConversationsToICS(unittest.TestCase):
         self.assertEqual(written, 2)
         self.assertEqual(skipped, 1)
         self.assertTrue(dest.exists())
-        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
         orig_content = dest.read_bytes()
 
         # Second call without overwrite must fail
@@ -184,6 +185,8 @@ class TestConversationsToICS(unittest.TestCase):
         # Overwrite=True succeeds
         written2, _ = c2ics.convert([str(src)], destination=str(dest), overwrite=True)
         self.assertEqual(written2, 2)
+        if os.name != "nt":
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
 
         # No leftover .tmp_conversations_ics_* files exist after successful replace
         tmp_files = list(self.tmp.glob(".tmp_conversations_ics_*"))
