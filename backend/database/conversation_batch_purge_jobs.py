@@ -571,6 +571,10 @@ def finish_run(
                 user = client.collection('users').document(row['uid'])
                 marker = user.collection(TOMBSTONES).document(row['conversation_id'])
                 state = marker.get(transaction=transaction).to_dict() or {}
+                if state.get('voice_pending'):
+                    due = current + _redrive_delay(max(1, int(row.get('attempts') or 0)))
+                    transaction.update(ref, {**release, **_schedule(row, due), 'last_outcome': 'rearmed'})
+                    return False
                 if state.get('legal_hold_deferred') is True and state.get('erasure_armed') is True:
                     legal_holds.assert_legal_hold_inactive_transaction(transaction, client, uid=row['uid'])
                     conversation = user.collection('conversations').document(row['conversation_id'])

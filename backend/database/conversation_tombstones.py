@@ -452,6 +452,9 @@ def accept_deletion(
         )
         if not tombstone_exists:
             payload = _tombstone_payload(conversation_id, row, voices_too, sources=seen, unused_recording=unused)
+            # Only a new request can opt into tracing recordings. Retries have no stable tap identifier.
+            if voices_too and expected_exists and not row.get('deleted'):
+                payload['voice_sources'] = True
             if condition is not None:
                 payload['owner_delete'] = condition.receipt()
             if legal_hold_deferred:
@@ -920,6 +923,9 @@ def record_deletion(
             payload = _tombstone_payload(
                 conversation_id, row, voices_too, kept_by_merge=kept_by_merge, sources=seen, unused_recording=unused
             )
+            # Only a new request can opt into tracing recordings. Retries have no stable tap identifier.
+            if voices_too and expected_exists and not row.get('deleted'):
+                payload['voice_sources'] = True
             if condition is not None:
                 payload['owner_delete'] = condition.receipt()
             transaction.create(tombstone_ref, payload)
