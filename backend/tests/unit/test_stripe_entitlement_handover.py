@@ -888,6 +888,8 @@ def test_hold_alert_rule_is_staged_and_has_no_account_dimension():
     monitoring = Path(__file__).resolve().parents[2] / 'charts/monitoring'
     (rule,) = json.loads((monitoring / 'pending/stripe-handover.json').read_text())
     assert rule['isPaused'] and rule['for'] == '0s'
+    assert rule['labels']['owner'] == 'infra' and rule['labels']['audience'] == 'agent'
+    assert rule['notification_settings']['receiver'] == '${INFRA_ONLY_RECEIVER}'
     assert rule['labels']['tier'] == 'page' and 'mute_time_intervals' not in rule['notification_settings']
     assert rule['data'][0]['model']['expr'] == (
         'time() - max by (reason) (max_over_time(omi_stripe_handover_alert_timestamp_seconds[15m])) < bool 900'

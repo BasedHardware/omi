@@ -133,12 +133,12 @@
       "component": "api",
       "impact": "user-experience",
       "tier": "page",
-      "audience": "human",
-      "owner": "two-lane-lead"
+      "audience": "agent",
+      "owner": "infra"
     },
     "isPaused": true,
     "notification_settings": {
-      "receiver": "Omi - Services Alerting (Telegram)",
+      "receiver": "${INFRA_ONLY_RECEIVER}",
       "group_by": [
         "alertname",
         "reason"

@@ -2653,8 +2653,8 @@ async def _apply_stripe_event(
                 opted_in = True
             else:
                 opted_in = await run_blocking(db_executor, handover_enabled, uid)
+            read_fields = ('stripe_customer_id', HANDOVER_FIELD)
             if guarded or opted_in:
-                read_fields = ('stripe_customer_id', HANDOVER_FIELD) if opted_in else ('stripe_customer_id',)
                 previous_subscription, fields = await run_blocking(
                     db_executor, users_db.get_existing_user_subscription_and_fields, uid, read_fields
                 )
@@ -2826,17 +2826,21 @@ async def _apply_stripe_event(
                         subscription_obj, grant_cancel_grace=True, now=now, kept_until=kept_until
                     )
             if new_subscription:
+                if not guarded:
+                    previous_subscription, fields = await run_blocking(
+                        db_executor, users_db.get_existing_user_subscription_and_fields, uid, read_fields
+                    )
+                if not opted_in and await stripe_subscription_replacement.preserve_after_rollback(
+                    uid, event, previous_subscription, fields
+                ):
+                    return {"status": "success"}
                 # A dunning-grace candidate never cancels or refunds: like a past_due downgrade, the stale
                 # shield below keeps a live Play row untouched.
                 if (
                     is_paid_plan(new_subscription.plan)
                     and not dunning_grace
                     and subscription_obj.get('status') in ('active', 'trialing', 'past_due')
-                    and play_stripe_guard.live_play_row(
-                        previous_subscription
-                        if guarded
-                        else await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
-                    )
+                    and play_stripe_guard.live_play_row(previous_subscription)
                 ):
                     await play_stripe_guard.refuse_stripe_for_play_subscriber(
                         uid, subscription_obj['id'], subscription_obj
@@ -2848,10 +2852,6 @@ async def _apply_stripe_event(
                 try:
                     owner = await run_blocking(db_executor, users_db.get_user_profile, uid)
                     if owner:
-                        if not guarded:
-                            previous_subscription = await run_blocking(
-                                db_executor, users_db.get_existing_user_subscription, uid
-                            )
                         billing_owner_confirmed = True
                         if (
                             previous_subscription
@@ -3147,12 +3147,17 @@ async def _apply_stripe_event(
         if uid:
             if not attempt.retry and await _deletion_webhook_blocks_entitlement(uid, schedule_obj.get('subscription')):
                 return {"status": "success", "message": "Account deletion is in progress."}
-            if (
-                schedule_obj.get('subscription')
-                and schedule_obj.get('status') in ('completed', 'canceled')
-                and (attempt.retry or await run_blocking(db_executor, handover_enabled, uid))
-            ):
-                return await _apply_handover_schedule(uid, event, attempt)
+            if schedule_obj.get('subscription') and schedule_obj.get('status') in ('completed', 'canceled'):
+                if attempt.retry or await run_blocking(db_executor, handover_enabled, uid):
+                    return await _apply_handover_schedule(uid, event, attempt)
+                current, fields = await run_blocking(
+                    db_executor,
+                    users_db.get_existing_user_subscription_and_fields,
+                    uid,
+                    ('stripe_customer_id', HANDOVER_FIELD),
+                )
+                if await stripe_subscription_replacement.preserve_after_rollback(uid, event, current, fields):
+                    return {"status": "success"}
             if schedule_obj.get('status') == 'completed':
                 try:
                     if schedule_obj.get('subscription'):

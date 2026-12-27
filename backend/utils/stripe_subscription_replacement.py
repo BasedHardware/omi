@@ -11,7 +11,7 @@ from config import prepaid_code_redeem
 from config.plan_catalog import PAID_PLAN_TYPES
 from config.refactor_modes import uid_digest
 from database import promotion_redemptions, users as users_db
-from models.stripe_subscription_write import StripeHandover, StripeSubscriptionWrite
+from models.stripe_subscription_write import HANDOVER_FIELD, StripeHandover, StripeSubscriptionWrite
 from models.users import PlanType, Subscription, SubscriptionStatus
 from utils import late_subscription_event, stripe_uid_heal, stripe as stripe_utils
 from utils.stripe_handover_retry import Decision, schedule_checks
@@ -203,23 +203,18 @@ async def _save(uid: str, previous: Subscription, customer: str, update: StripeH
     return saved == 'applied'
 
 
-async def other_customer_event(
+async def _revoke(
     uid: str,
     event: dict,
     previous: Subscription,
     customer: str,
     expected: dict | None,
-    keep: bool,
-    project: Project,
-    decision: Decision,
-) -> dict | None:
-    """Keep each observed customer. A later event for C must not hide B."""
-    bound_id = previous.stripe_subscription_id
-    if not bound_id:
-        return None
-    hints = _hints(expected, bound_id, customer)
+    hints: list[dict],
+    old: dict | None,
+    *,
+    observe: bool,
+) -> bool:
     obj = event['data']['object']
-    old = next((h for h in hints if h['id'] == obj.get('id')), None)
     if (
         old
         and expected
@@ -239,8 +234,30 @@ async def other_customer_event(
         if restore:
             state['hold'] = dict(hold, until=restore, lost=restore <= time.time())
         saved = await _save(uid, previous, customer, StripeHandover(expected, state, restore))
-        if saved and restore and not state['hold']['lost']:
+        if saved and restore and observe and not state['hold']['lost']:
             await run_blocking(db_executor, schedule_checks, uid, previous, customer, state)
+        return True
+    return False
+
+
+async def other_customer_event(
+    uid: str,
+    event: dict,
+    previous: Subscription,
+    customer: str,
+    expected: dict | None,
+    keep: bool,
+    project: Project,
+    decision: Decision,
+) -> dict | None:
+    """Keep each observed customer. A later event for C must not hide B."""
+    bound_id = previous.stripe_subscription_id
+    if not bound_id:
+        return None
+    hints = _hints(expected, bound_id, customer)
+    obj = event['data']['object']
+    old = next((h for h in hints if h['id'] == obj.get('id')), None)
+    if await _revoke(uid, event, previous, customer, expected, hints, old, observe=True):
         return None
     hint = _renewal_hint(uid, event, bound_id, customer, project)
     if not hint:
@@ -281,6 +298,46 @@ class Pending(HTTPException):
 
 
 HOLD_SECONDS = 24 * 3600
+
+
+async def preserve_after_rollback(uid: str, event: dict, current: Subscription | None, fields: dict) -> bool:
+    """Finish an existing paid hold at its original deadline without starting new work."""
+    expected = fields.get(HANDOVER_FIELD)
+    hold = (expected or {}).get('hold')
+    customer = fields.get('stripe_customer_id')
+    now = int(time.time())
+    if (
+        not hold
+        or hold.get('lost')
+        or not current
+        or current.provider
+        or not current.stripe_subscription_id
+        or current.status != SubscriptionStatus.active
+        or current.plan not in PAID_PLAN_TYPES
+        or not customer
+        or not current.current_period_end
+        or current.current_period_end != hold.get('until')
+        or not (hold['started'] <= now < hold['until'] <= hold['deadline'] <= hold['started'] + HOLD_SECONDS)
+    ):
+        return False
+    hints = _hints(expected, current.stripe_subscription_id, customer)
+    if not any(
+        h.get('owner') == uid_digest(uid)
+        and h.get('plan') == current.plan.value
+        and h.get('paid_until', 0) >= hold['until']
+        for h in hints
+    ):
+        return False
+    if event['type'].startswith('subscription_schedule.'):
+        return True
+    obj = event['data']['object']
+    if obj.get('id') == current.stripe_subscription_id:
+        return (
+            obj.get('status') not in late_subscription_event.LIVE_PAID_STATUSES or event['created'] <= hold['created']
+        )
+    # A newer loss of the other payer's coverage still invalidates the original proof.
+    old = next((h for h in hints if h['id'] == obj.get('id')), None)
+    return await _revoke(uid, event, current, customer, expected, hints, old, observe=False)
 
 
 async def retain_during_retry(

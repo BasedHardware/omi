@@ -84,11 +84,19 @@ that the app displayed Basic. A process exit after commit and before
 scraping can lose a sample.
 
 The Grafana rule in `backend/charts/monitoring/pending/stripe-handover.json`
-is staged and paused. Before enabling the feature, validate the three
-`reason` series (overdue, lost, enqueue_error), promote the rule through
-the monitoring review process and verify delivery to the on-call receiver
-in a test environment. The rule has no additional wait. A server or queue
-outage can delay delivery. Check queue health independently. On an alert,
+is a paused template. Resolve `${INFRA_ONLY_RECEIVER}` to the verified
+Infra-only contact point during monitoring review. Keep the rule paused
+until Infra acknowledges a test delivery. Do not use the general channel.
+Validate overdue, lost and enqueue_error before rollout. The rule has no
+additional wait. A server or queue outage can delay delivery.
+
+Once a day an independent runner must check hold start and cutoff times
+directly in Firestore with read-only access. Alert Infra on unresolved holds
+older than an hour, unobserved expirations or a missing successful scan.
+Use only aggregate counts. Include the prior day to cover short holds and
+a missed run. Verify the runner separately from the API and task queue.
+
+On an alert,
 check delivery failures and verify both subscriptions and payment evidence
 before restoring access. Do not replay a charge.
 
@@ -99,7 +107,9 @@ current revision. For a full stop, set `disabled=true` in
 `ops_kill_switches/stripe_entitlement_handover`. No redeploy is required.
 Check that a fresh webhook uses the legacy path and queued work exits.
 In-flight work may finish. A rollback does not unwind completed bindings
-or prolong stored holds.
+or prolong stored holds. Replayed events for the old plan cannot shorten a
+committed hold. A matching loss of payment still revokes its evidence.
+A saved candidate without a hold does not change the legacy decision.
 
 ## Schedule events
 
