@@ -122,7 +122,12 @@ class _Piece(WorkItem):
 
 
 # These answer for the owner or the whole conversation, never for one piece: after one of them no other piece is written.
-STOPS_SAVE = (BatchPrivacyBlocked, legal_holds.LegalHoldActive, legal_holds.LegalHoldAuthorityUnavailable)
+STOPS_SAVE = (
+    BatchPrivacyBlocked,
+    legal_holds.LegalHoldActive,
+    legal_holds.LegalHoldAuthorityUnavailable,
+    legal_holds.DestructiveGateTakeover,
+)
 
 
 def transient(error: BaseException) -> bool:
@@ -329,6 +334,14 @@ def _missing(audio_uri: str) -> str:
     return 'staged_missing'
 
 
+def _unreadable(error: Exception) -> str:
+    """One unreadable object must not hold back the session's other pieces."""
+    if isinstance(error, STOPS_SAVE) or transient(error):
+        raise error
+    logger.error('event=go_session_audio outcome=unreadable exception_type=%s', type(error).__name__)
+    return 'failed'
+
+
 def _save_piece(save: 'Save', piece: dict) -> str:
     """What happened to one piece: a member of ``SETTLED``, ``failed`` or a refusal by the owner."""
     start, end, key = piece['capture_start'], piece['capture_end'], piece['key']
@@ -346,6 +359,8 @@ def _save_piece(save: 'Save', piece: dict) -> str:
     if gone:
         parts = piece_audio.without([(0.0, end - start)] if parts is None else parts, gone)
         lines = piece_audio.without([(line['start'], line['end']) for line in lines], gone)
+    if not lines:
+        parts = []  # No words of its own are left, so none of its sound is new.
     earlier: list[Any] = []
     if gone and not save.dry_run:
         if save.earlier is None:
@@ -377,54 +392,54 @@ def _save_piece(save: 'Save', piece: dict) -> str:
     if save.dry_run:
         return _would_store(save, item, parts, end - start)
     try:
-        try:
-            wav = save.fetch(item)
-        except NotFound:
-            # What an earlier save stored stays: it can be the only copy of what the owner has left.
-            return _missing(piece['audio_uri']) if lines else 'no_retained_text'
-        pcm = piece_audio.samples_of(wav)
+        pcm = piece_audio.samples_of(save.fetch(item))
         # Only this piece's own sound counts: another device's piece can lie at the same time.
         own = [(place, blob) for blob in earlier if (place := piece_audio.place_in(blob, pcm, start))]
-        good = [place for place, _ in own if not piece_audio.reaches(place, gone)]
-        replaced = [(place, blob) for place, blob in own if piece_audio.reaches(place, gone)]
-        if good:
-            parts = piece_audio.without(parts or [], good)
-        # An object with deleted time can be of a shorter piece of the same sound, which is settled and not looked at again.
-        # What it holds beside that piece's words is stored again too, although they are not this piece's.
-        held = piece_audio.divided([(0.0, end - start)], [place for place, _ in own])[0] if replaced else []
-        beside = piece_audio.without(save.others_in(key, start, piece_audio.without(held, gone)), good)
-        nothing_new = (not lines or (own and not parts)) and not beside
-        # Read after the fetch: the owner may have turned sync off (SCA-9622) or changed the protection level since.
-        if replaced or not nothing_new:
-            if stopped := save.stopped(ask=bool(replaced) or save.obligation is None):
-                return stopped
-        if nothing_new:
-            if not save.replace(key, replaced, pcm, start):
-                return 'held'
-            return 'present' if lines else 'no_retained_text'
-        again: list[tuple[float, float]] = []
-        if replaced:
-            again, parts = piece_audio.divided(parts or [], [place for place, _ in replaced])
-            again = sorted([*beside, *piece_audio.without(again, beside)])
-        cuts = piece_audio.slices(pcm, start, parts)
-        if replaced and save.on_hold():
-            return 'held'
-        save.owe()
-        # First the new objects, then the erasure: what the owner has left is never without a stored copy.
-        results = [save.store_again(key, at, sound) for at, sound in piece_audio.slices(pcm, start, again)]
-        if 'conflict' in results:
-            return 'failed'
+    except NotFound:
+        # What an earlier save stored stays: it can be the only copy of what the owner has left.
+        return _missing(piece['audio_uri']) if lines else 'no_retained_text'
+    except Exception as error:
+        return _unreadable(error)
+    good = [place for place, _ in own if not piece_audio.reaches(place, gone)]
+    replaced = [(place, blob) for place, blob in own if piece_audio.reaches(place, gone)]
+    if good:
+        parts = piece_audio.without(parts or [], good)
+    # An object with deleted time can be of a shorter piece of the same sound, which is settled and not looked at again.
+    # What it holds beside that piece's words is stored again too, although they are not this piece's.
+    held = piece_audio.divided([(0.0, end - start)], [place for place, _ in own])[0] if replaced else []
+    beside = piece_audio.without(save.others_in(key, start, piece_audio.without(held, gone)), good)
+    nothing_new = (not lines or (own and not parts)) and not beside
+    # What asks or erases stays outside ``_unreadable``: an error there is never this piece's alone.
+    # Read after the fetch: the owner may have turned sync off (SCA-9622) or changed the protection level since.
+    if replaced or not nothing_new:
+        if stopped := save.stopped(ask=bool(replaced) or save.obligation is None):
+            return stopped
+    if nothing_new:
         if not save.replace(key, replaced, pcm, start):
             return 'held'
-        results += [save.store(at, sound, created) for at, sound in cuts]
-    except STOPS_SAVE:
-        raise
+        return 'present' if lines else 'no_retained_text'
+    again: list[tuple[float, float]] = []
+    if replaced:
+        again, parts = piece_audio.divided(parts or [], [place for place, _ in replaced])
+        again = sorted([*beside, *piece_audio.without(again, beside)])
+    if replaced and save.on_hold():
+        return 'held'
+    save.owe()
+    # First the new objects, then the erasure: what the owner has left is never without a stored copy.
+    try:
+        results = [save.store_again(key, at, sound) for at, sound in piece_audio.slices(pcm, start, again)]
     except Exception as error:
-        if transient(error):
-            raise
-        # One unreadable object must not hold back the session's other pieces.
-        logger.error('event=go_session_audio outcome=unreadable exception_type=%s', type(error).__name__)
+        return _unreadable(error)
+    if 'conflict' in results:
         return 'failed'
+    if not save.replace(key, replaced, pcm, start):
+        return 'held'
+    if not lines:
+        return 'no_retained_text'
+    try:
+        results += [save.store(at, sound, created) for at, sound in piece_audio.slices(pcm, start, parts)]
+    except Exception as error:
+        return _unreadable(error)
     return next((r for r in ('conflict', 'stored', 'present') if r in results), 'failed')
 
 
@@ -500,7 +515,9 @@ class Save:
             return False
         if places := [place for place, _ in replaced]:
             at = lambda blob: piece_audio.place_in(blob, pcm, start)
-            kept = [one for one in self.unsettled if (own := at(one[1])) and not piece_audio.without([own], places)]
+            # A cut can lie a sample beside the place it was made for.
+            within = lambda own: piece_audio.covered(own[0], own[1] - own[0], places, 1.5 / piece_audio.RATE)
+            kept = [one for one in self.unsettled if (own := at(one[1])) and within(own)]
             self.again |= {of for of, _ in kept}
             self.unchecked = [one for one in self.unchecked if one not in kept]
             self.unsettled = [one for one in self.unsettled if one not in kept]

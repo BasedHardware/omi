@@ -82,20 +82,24 @@ def reaches(place: tuple[float, float], times: list[tuple[float, float]]) -> boo
     return any(place[0] < last - 1 / RATE and place[1] > first + 1 / RATE for first, last in times)
 
 
+def covered(start: float, length: float, times: list[tuple[float, float]], slack: float) -> bool:
+    """Whether this sound is from these times, but for ``slack`` seconds of it and always less than half."""
+    # Counted to the end: ``without`` drops what is under a millisecond, and an object can be that short.
+    at, rest = start, length
+    for first, last in sorted(times):
+        inside = min(last, start + length) - max(first, at)
+        if inside > 0:
+            at, rest = max(first, at) + inside, rest - inside
+    return rest <= slack and rest < length / 2
+
+
 def lies_in(blob: Any, times: list[tuple[float, float]]) -> bool:
     """Whether all of the object's sound is from these times. ``store`` may have moved it some milliseconds on, which
     tells nothing about an object that is hardly longer than that: most of it has to lie there too."""
     span = parse_span_blob_metadata(blob.metadata)
     if span is None:
         return False
-    length = span['samples'] / span['sample_rate']
-    # Counted to the end: ``without`` drops what is under a millisecond, and an object can be that short.
-    at, rest = span['start'], length
-    for first, last in sorted(times):
-        inside = min(last, span['start'] + length) - max(first, at)
-        if inside > 0:
-            at, rest = max(first, at) + inside, rest - inside
-    return rest <= BESIDE / 1000 + TOLERANCE and rest < length / 2
+    return covered(span['start'], span['samples'] / span['sample_rate'], times, BESIDE / 1000 + TOLERANCE)
 
 
 def retained_segments(row: dict, segments: list[dict], start: float, end: float, unit: str) -> list[dict]:
