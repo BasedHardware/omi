@@ -154,6 +154,7 @@ async function checkMerge(m: Merge, originalsBack = false): Promise<void> {
     }
     const { data } = await omiApi.get<CloudConversation>(`/v1/conversations/${m.target}`, config)
     if (!currentMerge(m) || data.id !== m.target) return
+    m.seen = true
     unavailable = !!data.discarded || data.status === 'failed'
     if (!unavailable && data.status === 'completed') {
       result = cloudToRow(data)
@@ -163,8 +164,9 @@ async function checkMerge(m: Merge, originalsBack = false): Promise<void> {
         publishConversationsCache(withResult(conversationsCache.rows, result))
     }
   } catch (e) {
-    // A 404 can also mean the job has not created the target yet.
-    unavailable = (e as { response?: { status: number } }).response?.status === 404
+    // During polling, a 404 before the first sighting can mean audio is still copying.
+    const missing = (e as { response?: { status: number } }).response?.status === 404
+    unavailable = missing && !!(m.seen || m.restored)
   } finally {
     m.checking = false
   }

@@ -746,7 +746,7 @@ describe('tracking the merge target', () => {
     expect(server.lists).toHaveLength(before)
   })
 
-  it.each(['failed', 'discarded', 'gone'])(
+  it.each(['failed', 'discarded'])(
     'restores the originals when the target is %s',
     async (result) => {
       server.result = result
@@ -757,6 +757,39 @@ describe('tracking the merge target', () => {
       expect(server.checks).toBe(1)
     }
   )
+
+  it('waits for the target to be created even if the first five checks return 404', async () => {
+    server.result = 'gone'
+    await open()
+    await mergePair()
+    await tick(11000)
+    expect(titles()).toEqual(['Talk 3'])
+    server.result = server.rows[0].status = 'completed'
+    await tick()
+    expect(server.checks).toBe(6)
+    expect(titles()).toEqual(['Merged talk', 'Talk 3'])
+  })
+
+  it('restores the originals after six checks if the target never appears', async () => {
+    server.result = 'gone'
+    await open()
+    await mergePair()
+    await tick(14000)
+    expect(server.checks).toBe(6)
+    expect(titles()).toEqual(['Talk 1', 'Talk 2', 'Talk 3'])
+  })
+
+  it('restores immediately when a previously seen target disappears', async () => {
+    server.result = 'processing'
+    await open()
+    await mergePair()
+    await tick()
+    server.result = 'gone'
+    await tick()
+    expect(titles()).toEqual(['Talk 1', 'Talk 2', 'Talk 3'])
+    await tick(14000)
+    expect(server.checks).toBe(2)
+  })
 
   it('hides an unfinished result, stops at six checks, then settles on a normal refresh', async () => {
     server.result = 'processing'

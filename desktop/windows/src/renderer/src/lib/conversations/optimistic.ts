@@ -14,6 +14,7 @@ export type Merge = {
   target?: string | null
   restored?: boolean
   checking?: boolean
+  seen?: boolean
 }
 
 // Kept with the account's list, independent of the mounted page and its filters.
