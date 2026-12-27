@@ -16147,6 +16147,19 @@ class AppLocalizationsFa extends AppLocalizations {
   String get activityOnThisPhone => 'روی این گوشی';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'مشخص نشد $count ضبط روی این گوشی با کدام حساب انجام شده‌اند. روی همین گوشی می‌مانند.',
+      many: 'مشخص نشد $count ضبط روی این گوشی با کدام حساب انجام شده‌اند. روی همین گوشی می‌مانند.',
+      few: 'مشخص نشد $count ضبط روی این گوشی با کدام حساب انجام شده‌اند. روی همین گوشی می‌مانند.',
+      one: 'مشخص نشد $count ضبط روی این گوشی با کدام حساب انجام شده است. روی همین گوشی می‌ماند.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

@@ -16143,6 +16143,21 @@ class AppLocalizationsDa extends AppLocalizations {
   String get activityOnThisPhone => 'På denne telefon';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Vi kunne ikke afgøre, hvilken konto der lavede $count optagelser på denne telefon. De bliver på telefonen.',
+      many:
+          'Vi kunne ikke afgøre, hvilken konto der lavede $count optagelser på denne telefon. De bliver på telefonen.',
+      few: 'Vi kunne ikke afgøre, hvilken konto der lavede $count optagelser på denne telefon. De bliver på telefonen.',
+      one: 'Vi kunne ikke afgøre, hvilken konto der lavede $count optagelse på denne telefon. Den bliver på telefonen.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

@@ -16158,6 +16158,19 @@ class AppLocalizationsFi extends AppLocalizations {
   String get activityOnThisPhone => 'Tässä puhelimessa';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Emme tunnistaneet, millä tilillä tämän puhelimen $count tallennetta tehtiin. Ne säilyvät puhelimessa.',
+      many: 'Emme tunnistaneet, millä tilillä tämän puhelimen $count tallennetta tehtiin. Ne säilyvät puhelimessa.',
+      few: 'Emme tunnistaneet, millä tilillä tämän puhelimen $count tallennetta tehtiin. Ne säilyvät puhelimessa.',
+      one: 'Emme tunnistaneet, millä tilillä tämän puhelimen $count tallenne tehtiin. Se säilyy puhelimessa.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

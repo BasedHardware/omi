@@ -220,7 +220,7 @@ void main() {
             }
             await phone.rehydrateForCurrentUser();
           }
-          await clearFinishedDeletion(screen, asked, phone: phone);
+          await clearFinishedDeletion(screen, asked, confirmed: true, phone: phone);
 
           final prefs = SharedPreferencesUtil();
           expect([session.uid, prefs.uid, prefs.email], [next, next ?? '', next == null ? '' : 'next@sample.org']);
@@ -285,7 +285,7 @@ void main() {
         ),
       );
       await tester.runAsync(() async {
-        await clearFinishedDeletion(screen, accountToDelete(), phone: phone);
+        await clearFinishedDeletion(screen, accountToDelete(), confirmed: true, phone: phone);
 
         final prefs = await SharedPreferences.getInstance();
         expect([session.uid, prefs.getString('uid'), prefs.getString('email')], [_asked, _asked, 'back@sample.org']);
@@ -370,7 +370,7 @@ void main() {
       final page = tester.element(find.byType(RestoreAccount));
 
       await tester.runAsync(() async {
-        await clearFinishedDeletion(page, asked, phone: phone);
+        await clearFinishedDeletion(page, asked, confirmed: true, phone: phone);
 
         final prefs = await SharedPreferences.getInstance();
         expect([session.uid, prefs.getString('uid'), prefs.getString('email')], [null, null, null]);
@@ -486,7 +486,7 @@ void main() {
           }),
         ));
         await tester.runAsync(() async {
-          final cleanUp = clearFinishedDeletion(screen, accountToDelete(), phone: phone);
+          final cleanUp = clearFinishedDeletion(screen, accountToDelete(), confirmed: true, phone: phone);
           if (!listed) await signInAndRecord();
           await cleanUp;
           expect(forgotten, erased ? 1 : 0);
@@ -533,7 +533,7 @@ void main() {
         });
         SharedPreferencesStorePlatform.instance = back;
         addTearDown(() => SharedPreferencesStorePlatform.instance = kept);
-        await clearFinishedDeletion(screen, asked, phone: phone);
+        await clearFinishedDeletion(screen, asked, confirmed: true, phone: phone);
         expect(back.listed, isNull);
 
         for (var start = 0; start < 3; start++) {
@@ -607,7 +607,7 @@ void main() {
           await audio(200);
           await phone.addExternalWal(Wal.fromJson(row(200, _asked)), admittedGeneration: phone.sessionGeneration);
           if (left) signOut();
-          await clearFinishedDeletion(screen, asked, phone: phone);
+          await clearFinishedDeletion(screen, asked, confirmed: true, phone: phone);
 
           final prefs = await SharedPreferences.getInstance();
           expect([session.uid, prefs.getString('uid')], left ? [null, ''] : [_asked, _asked]);

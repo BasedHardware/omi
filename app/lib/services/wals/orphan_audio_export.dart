@@ -67,14 +67,14 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
     if (!census.complete || census.summary['memory_snapshot_available'] != true) return const [];
     final files = <OrphanAudioExportFile>[];
     for (final file in census.orphans) {
+      // The native intake verifies the recording receipt before making it available.
+      if (p.basename(file.filePath).startsWith('audio_omibatch')) continue;
       if ((file.classification == 'owner_unknown' || file.classification == 'expired') && file.info != null) {
         files.add(OrphanAudioExportFile(path: file.filePath, info: file.info!, bytes: file.bytes));
         continue;
       }
-      // The classifier calls every native batch file (`audio_omibatch*`, `audio_omimobilebatch*`)
-      // `working` by name, before parsing it, so a finished batch recording intake never adopted
-      // lands there too. Take the finished ones (`.bin`, not `.part`/`.torn`) whose name parses;
-      // one still being written exports what it holds so far.
+      // Mobile batches retain their previous export policy. Native recordings
+      // above are available through their admitted ledger rows.
       if (file.classification == 'working' && file.filePath.endsWith('.bin')) {
         final info = BatchRecordingInfo.fromFileName(p.basename(file.filePath));
         if (info != null) files.add(OrphanAudioExportFile(path: file.filePath, info: info, bytes: file.bytes));
@@ -84,6 +84,7 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
     // finished files whose name says how to decode them; never another account's.
     for (final file in census.quarantinedIndexAudio) {
       if (file.namesAnotherAccount) continue;
+      if (!file.namesThisAccount && p.basename(file.filePath).startsWith('audio_omibatch')) continue;
       final info = BatchRecordingInfo.fromFileName(p.basename(file.filePath));
       if (info != null) {
         files.add(OrphanAudioExportFile(

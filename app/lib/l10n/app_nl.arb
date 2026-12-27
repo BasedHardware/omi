@@ -4792,6 +4792,7 @@
     "homeTakingLonger": "Duurt langer dan gebruikelijk",
     "homeFinishingOpensWhenReady": "Wordt geopend zodra het klaar is",
     "activityOnThisPhone": "Op deze telefoon",
+    "activityUnlinkedRecordings": "{count, plural, one{We konden {count} opname op deze telefoon niet aan een account koppelen. De opname blijft op deze telefoon.} few{We konden {count} opnamen op deze telefoon niet aan een account koppelen. De opnamen blijven op deze telefoon.} many{We konden {count} opnamen op deze telefoon niet aan een account koppelen. De opnamen blijven op deze telefoon.} other{We konden {count} opnamen op deze telefoon niet aan een account koppelen. De opnamen blijven op deze telefoon.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 opname, alleen op deze telefoon bewaard} other{{count} opnames, alleen op deze telefoon bewaard}}",
     "activityTranscribeAll": "Alles transcriberen",
     "homeRowCouldNotFinish": "Kon ‘{title}’ niet voltooien",

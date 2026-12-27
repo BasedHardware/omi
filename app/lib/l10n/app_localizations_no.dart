@@ -16153,6 +16153,19 @@ class AppLocalizationsNo extends AppLocalizations {
   String get activityOnThisPhone => 'På denne telefonen';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Vi kunne ikke avgjøre hvilken konto som gjorde $count opptak på denne telefonen. De blir på telefonen.',
+      many: 'Vi kunne ikke avgjøre hvilken konto som gjorde $count opptak på denne telefonen. De blir på telefonen.',
+      few: 'Vi kunne ikke avgjøre hvilken konto som gjorde $count opptak på denne telefonen. De blir på telefonen.',
+      one: 'Vi kunne ikke avgjøre hvilken konto som gjorde $count opptak på denne telefonen. Det blir på telefonen.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

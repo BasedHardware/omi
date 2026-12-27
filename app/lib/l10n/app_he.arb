@@ -12266,6 +12266,7 @@
     "homeTakingLonger": "לוקח יותר זמן מהרגיל",
     "homeFinishingOpensWhenReady": "תיפתח ברגע שתהיה מוכנה",
     "activityOnThisPhone": "בטלפון הזה",
+    "activityUnlinkedRecordings": "{count, plural, one{לא הצלחנו לזהות באיזה חשבון נוצרה הקלטה אחת ({count}) בטלפון הזה. היא נשארת בטלפון.} few{לא הצלחנו לזהות באיזה חשבון נוצרו {count} הקלטות בטלפון הזה. הן נשארות בטלפון.} many{לא הצלחנו לזהות באיזה חשבון נוצרו {count} הקלטות בטלפון הזה. הן נשארות בטלפון.} other{לא הצלחנו לזהות באיזה חשבון נוצרו {count} הקלטות בטלפון הזה. הן נשארות בטלפון.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{הקלטה אחת, נשמרת בטלפון הזה בלבד} other{{count} הקלטות, נשמרות בטלפון הזה בלבד}}",
     "activityTranscribeAll": "תמלל הכל",
     "homeRowCouldNotFinish": "לא ניתן היה לסיים את “{title}”",

@@ -4827,6 +4827,7 @@
     "homeTakingLonger": "Normalden daha uzun sürüyor",
     "homeFinishingOpensWhenReady": "Hazır olur olmaz açılır",
     "activityOnThisPhone": "Bu telefonda",
+    "activityUnlinkedRecordings": "{count, plural, one{Bu telefondaki {count} kaydın hangi hesapla yapıldığını belirleyemedik. Kayıt bu telefonda kalır.} few{Bu telefondaki {count} kaydın hangi hesapla yapıldığını belirleyemedik. Kayıtlar bu telefonda kalır.} many{Bu telefondaki {count} kaydın hangi hesapla yapıldığını belirleyemedik. Kayıtlar bu telefonda kalır.} other{Bu telefondaki {count} kaydın hangi hesapla yapıldığını belirleyemedik. Kayıtlar bu telefonda kalır.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 kayıt, yalnızca bu telefonda saklanıyor} other{{count} kayıt, yalnızca bu telefonda saklanıyor}}",
     "activityTranscribeAll": "Tümünü yazıya dök",
     "homeRowCouldNotFinish": "“{title}” tamamlanamadı",

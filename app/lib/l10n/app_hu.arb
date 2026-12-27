@@ -4885,6 +4885,7 @@
     "homeTakingLonger": "Szokásosnál tovább tart",
     "homeFinishingOpensWhenReady": "Megnyílik, amint elkészül",
     "activityOnThisPhone": "Ezen a telefonon",
+    "activityUnlinkedRecordings": "{count, plural, one{Nem tudtuk megállapítani, hogy melyik fiókkal készült {count} felvétel ezen a telefonon. A felvétel a telefonon marad.} few{Nem tudtuk megállapítani, hogy melyik fiókkal készült {count} felvétel ezen a telefonon. A felvételek a telefonon maradnak.} many{Nem tudtuk megállapítani, hogy melyik fiókkal készült {count} felvétel ezen a telefonon. A felvételek a telefonon maradnak.} other{Nem tudtuk megállapítani, hogy melyik fiókkal készült {count} felvétel ezen a telefonon. A felvételek a telefonon maradnak.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 felvétel, csak ezen a telefonon tárolva} other{{count} felvétel, csak ezen a telefonon tárolva}}",
     "activityTranscribeAll": "Összes felvétel átírása",
     "homeRowCouldNotFinish": "Nem sikerült befejezni: „{title}”",

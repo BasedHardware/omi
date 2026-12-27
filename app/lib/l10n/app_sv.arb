@@ -4792,6 +4792,7 @@
     "homeTakingLonger": "Tar längre tid än vanligt",
     "homeFinishingOpensWhenReady": "Öppnas så snart den är klar",
     "activityOnThisPhone": "På den här telefonen",
+    "activityUnlinkedRecordings": "{count, plural, one{Vi kunde inte avgöra vilket konto som gjorde {count} inspelning på den här telefonen. Den finns kvar på telefonen.} few{Vi kunde inte avgöra vilket konto som gjorde {count} inspelningar på den här telefonen. De finns kvar på telefonen.} many{Vi kunde inte avgöra vilket konto som gjorde {count} inspelningar på den här telefonen. De finns kvar på telefonen.} other{Vi kunde inte avgöra vilket konto som gjorde {count} inspelningar på den här telefonen. De finns kvar på telefonen.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 inspelning, sparas bara på den här telefonen} other{{count} inspelningar, sparas bara på den här telefonen}}",
     "activityTranscribeAll": "Transkribera alla",
     "homeRowCouldNotFinish": "Kunde inte slutföra ”{title}”",
