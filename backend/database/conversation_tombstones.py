@@ -233,6 +233,7 @@ def _keep_used_recording(transaction: Any, client: Any, uid: str, conversation_i
     What the person can see is always deleted: a conversation, or a recording in progress, also when the erasure
     follows after it ended. Any other recording is never shown. A conversation's own row decides without a further
     read. The transaction that hides the row reads the answer, so a claim or a listing cannot appear in between.
+    An ID without a row counts as used only on the lists that a later delete follows to the ID.
     """
     row, marked = snapshot.to_dict() or {}, mark.to_dict() or {}
     if not row.get('recording') if snapshot.exists else mark.exists:
@@ -240,7 +241,7 @@ def _keep_used_recording(transaction: Any, client: Any, uid: str, conversation_i
     if row.get('status') == 'in_progress' or 'open_at_delete' in marked:
         return
     from database.go_conversation_purge import merge_end
-    from database.merged_sources import listed_by_a_living
+    from database.merged_sources import LISTS, NAMES, listed_by_a_living
 
     conversations = client.collection('users').document(uid).collection('conversations')
 
@@ -248,13 +249,14 @@ def _keep_used_recording(transaction: Any, client: Any, uid: str, conversation_i
         found = conversations.document(cid).get(field_paths=['deleted', 'sync_merged_into'], transaction=transaction)
         return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
-    claimants = dict.fromkeys(claim['conversation_id'] for claim in row.get('claims') or [])
-    claimants.pop(conversation_id, None)
     try:
+        claimants = dict.fromkeys(claim['conversation_id'] for claim in row.get('claims') or [])
+        claimants.pop(conversation_id, None)
         used = any(
             merge_end(cid, read(cid), read, stop=conversation_id) not in (None, conversation_id) for cid in claimants
         )
-        used = used or listed_by_a_living(client, uid, conversation_id, conversation_id, transaction)
+        lists = LISTS if snapshot.exists else NAMES
+        used = used or listed_by_a_living(client, uid, conversation_id, conversation_id, transaction, lists)
     except (Aborted, SourcesUndecided):
         raise
     except Exception as error:

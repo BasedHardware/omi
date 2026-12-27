@@ -1531,6 +1531,26 @@ async def test_undo_refuses_when_a_source_the_run_named_is_gone(owner, strict, l
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['record', 'row', 'merge'])
+async def test_undo_refuses_when_a_source_is_deleted(owner, strict, ledger, kind):
+    sources, rows = lunch(count=3)
+    owner(*sources, *rows)
+    await rederive()
+    if kind == 'row':
+        strict.rows[path('r1')]['deleted'] = True
+    else:
+        mark = {'kept_by_merge': True} if kind == 'merge' else {'deleted_at': AT}
+        strict.rows[('users', UID, 'deleted_conversations', 'r1')] = mark
+    after = conversations(strict)
+    outcome = backfill.undo_run(UID, RUN)
+    if kind == 'merge':
+        assert outcome['outcome'] == 'undone'
+    else:
+        assert outcome == {'outcome': 'busy', 'reason': 'undo_source_missing'}
+        assert conversations(strict) == after
+
+
+@pytest.mark.asyncio
 async def test_undo_checks_every_source_before_restoring_any_group(owner, strict, ledger):
     sources, rows = lunch(count=3)
     owner(*sources, *rows, source('r9', AT + timedelta(minutes=30), words=400))
