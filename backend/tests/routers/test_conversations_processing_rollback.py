@@ -44,6 +44,8 @@ def _in_progress_conversation(conversation_id='conv1'):
     return SimpleNamespace(
         id=conversation_id,
         status=ConversationStatus.in_progress,
+        updated_at=None,
+        sync_content_revision=None,
         external_data=None,
         language='en',
         geolocation=None,

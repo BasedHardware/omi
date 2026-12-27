@@ -141,6 +141,7 @@ class SttAudioTimeline {
 /// Gemini Live streaming socket with setup message and base64 audio encoding
 class GeminiStreamingSttSocket implements IPureSocket {
   WebSocketChannel? _channel;
+  int _generation = 0;
 
   final String apiKey;
   final String model;
@@ -189,10 +190,11 @@ class GeminiStreamingSttSocket implements IPureSocket {
     CustomSttLogService.instance.info('GeminiStreaming', 'Connecting...');
     _status = PureSocketStatus.connecting;
 
+    final generation = ++_generation;
     try {
-      _channel = _channelFactory(_wsUrl, const {});
-
-      await _channel!.ready;
+      final channel = _channel = _channelFactory(_wsUrl, const {});
+      await channel.ready;
+      if (generation != _generation) return false;
 
       // Send setup before listening: without it every send() is dropped, so a
       // failed setup must not report the socket as connected. The stream
@@ -213,10 +215,16 @@ class GeminiStreamingSttSocket implements IPureSocket {
         'sample_rate': sampleRate,
       });
 
-      _channel!.stream.listen(
-        _handleMessage,
-        onError: (err, trace) => onError(err, trace),
-        onDone: () => onClosed(_channel?.closeCode),
+      channel.stream.listen(
+        (message) {
+          if (generation == _generation) _handleMessage(message);
+        },
+        onError: (err, trace) {
+          if (generation == _generation) onError(err, trace);
+        },
+        onDone: () {
+          if (generation == _generation) onClosed(channel.closeCode);
+        },
         cancelOnError: true,
       );
 
@@ -225,22 +233,22 @@ class GeminiStreamingSttSocket implements IPureSocket {
     } on TimeoutException catch (e) {
       CustomSttLogService.instance.error('GeminiStreaming', 'Connection timeout: $e');
       DebugLogManager.logWarning('gemini_streaming_connect_timeout', {'error': e.toString()});
-      _status = PureSocketStatus.notConnected;
+      if (generation == _generation) _status = PureSocketStatus.notConnected;
       return false;
     } on SocketException catch (e) {
       CustomSttLogService.instance.error('GeminiStreaming', 'Socket error: $e');
       DebugLogManager.logWarning('gemini_streaming_socket_error', {'error': e.toString()});
-      _status = PureSocketStatus.notConnected;
+      if (generation == _generation) _status = PureSocketStatus.notConnected;
       return false;
     } on WebSocketChannelException catch (e) {
       CustomSttLogService.instance.error('GeminiStreaming', 'WebSocket error: $e');
       DebugLogManager.logWarning('gemini_streaming_websocket_error', {'error': e.toString()});
-      _status = PureSocketStatus.notConnected;
+      if (generation == _generation) _status = PureSocketStatus.notConnected;
       return false;
     } catch (e) {
       CustomSttLogService.instance.error('GeminiStreaming', 'Connection error: $e');
       DebugLogManager.logWarning('gemini_streaming_connect_error', {'error': e.toString()});
-      _status = PureSocketStatus.notConnected;
+      if (generation == _generation) _status = PureSocketStatus.notConnected;
       return false;
     }
   }
@@ -400,6 +408,9 @@ class GeminiStreamingSttSocket implements IPureSocket {
 
   @override
   Future disconnect() async {
+    final generation = _generation;
+    final channel = _channel;
+    if (channel == null) return;
     if (_bufferedBytes > 0 && _status == PureSocketStatus.connected) {
       final combined = Uint8List(_bufferedBytes);
       int offset = 0;
@@ -440,8 +451,8 @@ class GeminiStreamingSttSocket implements IPureSocket {
 
     await Future.delayed(const Duration(milliseconds: 500));
 
-    _channel?.sink.close();
-    _status = PureSocketStatus.disconnected;
+    if (generation != _generation) return;
+    _closeChannelQuietly(channel);
     CustomSttLogService.instance.info('GeminiStreaming', 'Disconnected');
     onClosed();
   }
@@ -450,10 +461,6 @@ class GeminiStreamingSttSocket implements IPureSocket {
   Future stop() async {
     DebugLogManager.logEvent('gemini_streaming_stopping', {});
     await disconnect();
-    _frameBuffer.clear();
-    _bufferedBytes = 0;
-    _timeline.reset();
-    _setupSent = false;
   }
 
   @override
@@ -469,8 +476,14 @@ class GeminiStreamingSttSocket implements IPureSocket {
 
   @override
   void onClosed([int? closeCode]) {
+    if (_channel == null) return;
+    _generation++;
+    _channel = null;
     _status = PureSocketStatus.disconnected;
     _setupSent = false;
+    _frameBuffer.clear();
+    _bufferedBytes = 0;
+    _timeline.reset();
     CustomSttLogService.instance.warning('GeminiStreaming', 'Closed with code: $closeCode');
     DebugLogManager.logEvent('gemini_streaming_closed', {'close_code': closeCode ?? -1});
     _listener?.onClosed(closeCode);
@@ -478,6 +491,8 @@ class GeminiStreamingSttSocket implements IPureSocket {
 
   @override
   void onError(Object err, StackTrace trace) {
+    _generation++;
+    _timeline.reset();
     CustomSttLogService.instance.error('GeminiStreaming', 'Error: $err');
     DebugLogManager.logError(err, trace, 'gemini_streaming_error');
     // cancelOnError means onDone never fires after a stream error, so tear the
@@ -497,6 +512,7 @@ class PureStreamingSttSocket implements IPureSocket {
   Timer? _keepAliveTimer;
 
   WebSocketChannel? _channel;
+  int _generation = 0;
 
   final StreamingSttConfig config;
 
@@ -529,19 +545,26 @@ class PureStreamingSttSocket implements IPureSocket {
     CustomSttLogService.instance.info(config.serviceId, 'Connecting...');
     _status = PureSocketStatus.connecting;
 
+    final generation = ++_generation;
     try {
-      _channel = _channelFactory(config.url, config.headers);
-
-      await _channel!.ready;
+      final channel = _channel = _channelFactory(config.url, config.headers);
+      await channel.ready;
+      if (generation != _generation) return false;
 
       _status = PureSocketStatus.connected;
       DebugLogManager.logEvent('streaming_stt_connected', {'service_id': config.serviceId, 'url': config.url});
       onConnected();
 
-      _channel!.stream.listen(
-        _handleMessage,
-        onError: (err, trace) => onError(err, trace),
-        onDone: () => onClosed(_channel?.closeCode),
+      channel.stream.listen(
+        (message) {
+          if (generation == _generation) _handleMessage(message);
+        },
+        onError: (err, trace) {
+          if (generation == _generation) onError(err, trace);
+        },
+        onDone: () {
+          if (generation == _generation) onClosed(channel.closeCode);
+        },
         cancelOnError: true,
       );
 
@@ -554,12 +577,12 @@ class PureStreamingSttSocket implements IPureSocket {
         'service_id': config.serviceId,
         'error': e.toString(),
       });
-      _status = PureSocketStatus.notConnected;
+      if (generation == _generation) _status = PureSocketStatus.notConnected;
       return false;
     } on SocketException catch (e) {
       CustomSttLogService.instance.error(config.serviceId, 'Socket error: $e');
       DebugLogManager.logWarning('streaming_stt_socket_error', {'service_id': config.serviceId, 'error': e.toString()});
-      _status = PureSocketStatus.notConnected;
+      if (generation == _generation) _status = PureSocketStatus.notConnected;
       return false;
     } on WebSocketChannelException catch (e) {
       CustomSttLogService.instance.error(config.serviceId, 'WebSocket error: $e');
@@ -567,7 +590,7 @@ class PureStreamingSttSocket implements IPureSocket {
         'service_id': config.serviceId,
         'error': e.toString(),
       });
-      _status = PureSocketStatus.notConnected;
+      if (generation == _generation) _status = PureSocketStatus.notConnected;
       return false;
     } catch (e) {
       CustomSttLogService.instance.error(config.serviceId, 'Connection error: $e');
@@ -575,7 +598,7 @@ class PureStreamingSttSocket implements IPureSocket {
         'service_id': config.serviceId,
         'error': e.toString(),
       });
-      _status = PureSocketStatus.notConnected;
+      if (generation == _generation) _status = PureSocketStatus.notConnected;
       return false;
     }
   }
@@ -713,14 +736,18 @@ class PureStreamingSttSocket implements IPureSocket {
 
   @override
   Future disconnect() async {
+    final generation = _generation;
+    final channel = _channel;
+    if (channel == null) return;
     _keepAliveTimer?.cancel();
     sendCloseSignal();
 
     // Give time for final results
     await Future.delayed(const Duration(milliseconds: 500));
 
-    _channel?.sink.close();
-    _status = PureSocketStatus.disconnected;
+    // The provider can close during the final-results wait and trigger a reconnect.
+    if (generation != _generation) return;
+    _closeChannelQuietly(channel);
     CustomSttLogService.instance.info(config.serviceId, 'Disconnected');
     onClosed();
   }
@@ -728,10 +755,9 @@ class PureStreamingSttSocket implements IPureSocket {
   @override
   Future stop() async {
     DebugLogManager.logEvent('streaming_stt_stopping', {'service_id': config.serviceId});
-    await disconnect();
-    _keepAliveTimer?.cancel();
     _frameBuffer.clear();
     _bufferedBytes = 0;
+    await disconnect();
   }
 
   @override
@@ -747,6 +773,9 @@ class PureStreamingSttSocket implements IPureSocket {
 
   @override
   void onClosed([int? closeCode]) {
+    if (_channel == null) return;
+    _generation++;
+    _channel = null;
     _status = PureSocketStatus.disconnected;
     _keepAliveTimer?.cancel();
     CustomSttLogService.instance.warning(config.serviceId, 'Closed with code: $closeCode');
@@ -756,6 +785,7 @@ class PureStreamingSttSocket implements IPureSocket {
 
   @override
   void onError(Object err, StackTrace trace) {
+    _generation++;
     CustomSttLogService.instance.error(config.serviceId, 'Error: $err');
     DebugLogManager.logError(err, trace, 'streaming_stt_error', {'service_id': config.serviceId});
     // cancelOnError means onDone never fires after a stream error, so tear the

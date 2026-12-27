@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:omi/backend/http/api/held_local_replay.dart';
+import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/backend/http/shared.dart';
@@ -407,6 +408,48 @@ void main() {
       expect(laterResponse?.body, 'later-body');
       expect(client.openCount, 2);
       expect(outcome.unhandled, isEmpty);
+    });
+
+    test('People refreshes read after writes even while a previous list is in flight', () async {
+      PlatformManager.initializeForLocalHarness();
+      Env.overrideApiBaseUrl('http://pool-http-fake.invalid/');
+      addTearDown(Env.clearApiBaseUrlOverride);
+      final before = getAllPeople(includeStats: true);
+      await waitForOpen(0);
+      final after = getAllPeople(includeStats: true);
+      await flushEventQueue();
+      for (final (index, request) in client.opens.indexed) {
+        final body = jsonEncode([
+          {
+            'id': 'a',
+            'name': 'Alex',
+            'created_at': '2026-01-01',
+            'updated_at': '2026-01-01',
+            'pinned': index == 1,
+            'speech_samples': index == 0 ? ['a.wav'] : [],
+          },
+        ]);
+        request.complete(_FakeRequest(_FakeResponse(200, body)));
+      }
+      expect((await before)!.people.single.pinned, isFalse);
+      final fresh = (await after)!.people.single;
+      expect(fresh.pinned, isTrue);
+      expect(fresh.speechSamples, isEmpty);
+    });
+
+    test('Home can still share the same people request at startup', () async {
+      PlatformManager.initializeForLocalHarness();
+      Env.overrideApiBaseUrl('http://pool-http-fake.invalid/');
+      addTearDown(Env.clearApiBaseUrlOverride);
+      final first = getAllPeople();
+      await waitForOpen(0);
+      final second = getAllPeople();
+      await flushEventQueue();
+      for (final request in client.opens) {
+        request.complete(_FakeRequest(_FakeResponse(200, '[]')));
+      }
+      await Future.wait([first, second]);
+      expect(client.openCount, 1);
     });
 
     test('a GET that opted out of sharing neither joins a running one nor lends its answer', () async {
