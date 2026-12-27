@@ -131,6 +131,19 @@ def test_arrival_cannot_manufacture_a_missing_recorded_origin():
     )
 
 
+@pytest.mark.parametrize(
+    'evidence, lasts', [({'origin': 'live'}, False), ({'origin': 'sync'}, True), ('live', True), (None, True)]
+)
+def test_a_live_recording_without_lines_does_not_end_when_it_was_closed(evidence, lasts):
+    row = {
+        'started_at': T0,
+        'finished_at': T0 + timedelta(hours=1),
+        'status': 'completed',
+        'capture_evidence': evidence,
+    }
+    assert conversation_span(row).recorded_end == T0 + timedelta(hours=lasts)
+
+
 def test_new_import_stamps_real_arrival_instead_of_its_historical_created_date(monkeypatch):
     from database import conversation_recorded_time
     from models.conversation import Conversation

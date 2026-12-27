@@ -52,7 +52,10 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from prometheus_client import Counter, REGISTRY
 from threading import Lock
+from pydantic import ValidationError
+
 from models.audio_file import AudioFile
+from models.conversation import Conversation
 from models.structured import Structured
 from utils.summary_quality import clean_structured, stable_title, content_units, title_basis, valid_title
 from utils.conversations.llm_input_dedupe import NOTES_OUTPUT_HASH, output_fingerprint
@@ -989,6 +992,42 @@ def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]
         return None
 
 
+def prepare_app_card(data, uid, **options) -> Optional[Dict[str, Any]]:
+    """A card for the apps' list. The wire refuses their whole page for one value of the wrong type.
+
+    Notes lose only the wrong part. What the absence of any other field would mean nobody can say (a lock, a
+    recording, a deletion), so its card is left out. The lines of a transcript are not looked at.
+    """
+    card = prepare_listed_conversation(data, uid, **options)
+    if card is None:
+        return None
+    card = {'started_at': None, 'finished_at': None, **card}
+    lines = card.get('transcript_segments', [])
+    if isinstance(lines, list) and all(isinstance(line, dict) for line in lines):
+        lines = []
+    try:
+        Conversation.model_validate({**card, 'transcript_segments': lines})
+        return card
+    except ValidationError as error:
+        places = [item['loc'][:2] for item in error.errors(include_url=False, include_context=False)]
+    notes = all(len(place) == 2 and place[0] == 'structured' for place in places)
+    # Names of our own fields only: a deeper place can be a key that came with the data.
+    fields = sorted({'.'.join(map(str, place if notes else place[:1])) for place in places})
+    logger.warning('Conversation fields of the wrong type: %s', fields)
+    record_fallback(
+        component='firestore_read',
+        from_mode='conversation_field',
+        to_mode='field_omitted' if notes else 'row_omitted',
+        reason='malformed',
+        outcome='degraded',
+        log=logger,
+    )
+    if not notes:
+        return None
+    parts = {place[1] for place in places}
+    return {**card, 'structured': {name: part for name, part in card['structured'].items() if name not in parts}}
+
+
 def document_data_with_revision(document) -> Optional[Dict[str, Any]]:
     """Return Firestore document data with its canonical server revision."""
     data = document.to_dict()
@@ -1815,7 +1854,8 @@ def _collect_visible_conversation_page(
         budget.check()
         try:
             # The projected reader checks compact evidence before preparation.
-            prepared = row if hydrate_fields is not None else prepare_listed_conversation(row, uid, read_budget=budget)
+            # Only the apps' list reads with on_prepared.
+            prepared = row if hydrate_fields is not None else prepare_app_card(row, uid, read_budget=budget)
         except ListReadBudgetExhausted as error:
             budget.mark_exhausted(error.reason)
             raise
@@ -3445,7 +3485,7 @@ def get_conversations_without_photos(
     def publish(row, checkpoint):
         budget.check()
         try:
-            prepared = prepare_listed_conversation(row, uid, read_budget=budget)
+            prepared = prepare_app_card(row, uid, read_budget=budget)
         except ListReadBudgetExhausted as error:
             budget.mark_exhausted(error.reason)
             raise
@@ -3513,7 +3553,9 @@ def get_conversations_without_photos(
             if replay_reason:
                 checkpoints[id(row)] = checkpoint
                 return
-        publish(row, checkpoint)
+        if not publish(row, checkpoint) and budget.large_conversation_page:
+            replay_reason = 'malformed'  # See below: a page of this size may not end short.
+            checkpoints[id(row)] = checkpoint
         published += 1
 
     rows = collect(

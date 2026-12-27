@@ -165,15 +165,18 @@ def neutralize_minimum_title(
     """
     if not home_neutral_minimum_titles_enabled():
         return row
-    structured = row.get('structured') or {}
+    structured, lines = row.get('structured') or {}, row.get('transcript_segments') or []
     if (
-        row.get('finalization_status') == 'dead_letter'
+        not isinstance(structured, Mapping)  # See prepare_app_card.
+        or not isinstance(lines, list)
+        or row.get('finalization_status') == 'dead_letter'
         or row.get('summary_retryable')
         or str(row.get('user_title') or '').strip()
     ):
         return row
     provenance = structured.get('title_provenance')
-    text_parts = [str(s.get('text') or '').strip() for s in row.get('transcript_segments') or [] if isinstance(s, dict)]
+    provenance = provenance if isinstance(provenance, str) else None
+    text_parts = [str(s.get('text') or '').strip() for s in lines if isinstance(s, dict)]
     text = ' '.join(part for part in text_parts if part)
     start, end = row.get('started_at'), row.get('finished_at')
     short = isinstance(start, datetime) and isinstance(end, datetime) and 0 <= (end - start).total_seconds() <= 60
