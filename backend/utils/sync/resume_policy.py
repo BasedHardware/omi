@@ -134,7 +134,7 @@ def _isolated_interval(view: 'FirestoreTransaction', uid: str, first: str, row: 
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
     left = epoch + timedelta(milliseconds=body.audio_start_ms)
     right = epoch + timedelta(milliseconds=body.audio_end_ms)
-    if not start < left < right < end:
+    if row.get('status') != 'completed' or not start < left < right < end:
         return False
     margin = timedelta(seconds=CLOCK_SKEW_SECONDS)
     low, high = left - margin, right + margin
@@ -148,7 +148,12 @@ def _isolated_interval(view: 'FirestoreTransaction', uid: str, first: str, row: 
         return False
     for cid, card in nearby:
         finish = card.get('finished_at')
-        if cid != first and (not isinstance(finish, datetime) or finish >= low):
+        if cid == first:
+            continue
+        # A live row can still carry its creation time as its end until the recording closes.
+        if card.get('status') != 'completed' or not isinstance(finish, datetime) or finish >= low:
+            return False
+        if card.get('record_lane_owner') == 'batch_live_v1' and card.get('record_audio_closed') is not True:
             return False
     markers = late_rollover_reads.deletions_since(
         view.client, uid, low, transaction=view.transaction, timeout=timeout(2)

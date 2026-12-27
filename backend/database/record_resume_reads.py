@@ -28,14 +28,14 @@ def touching_cards(
 def nearby_cards(
     client: Any, transaction: Any, uid: str, start: datetime, end: datetime, timeout: float
 ) -> list[tuple[str, dict]]:
-    # An unfinished rollover may not have the finished_at needed by the overlap index.
+    # Listen can stamp finished_at at creation. Check lifecycle state even outside the overlap index.
     query = (
         client.collection('users')
         .document(uid)
         .collection('conversations')
         .where(filter=FieldFilter('started_at', '>=', start))
         .where(filter=FieldFilter('started_at', '<=', end))
-        .select(['finished_at'])
+        .select(['finished_at', 'status', 'record_lane_owner', 'record_audio_closed'])
         .limit(NEARBY_LIMIT)
     )
     return [(doc.id, doc.to_dict() or {}) for doc in query.stream(transaction=transaction, timeout=timeout, retry=None)]

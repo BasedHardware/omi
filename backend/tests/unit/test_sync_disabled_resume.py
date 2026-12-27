@@ -407,3 +407,25 @@ def test_incomplete_interval_evidence_keeps_the_file_parked(check, client, rollo
             )
     response = client.post(PATH, json=body)
     assert response.status_code == 503 and 'allowed' not in response.json()
+
+
+@pytest.mark.parametrize(
+    'state,expected',
+    [
+        ({'status': 'in_progress', 'record_audio_closed': False}, 503),
+        ({'status': 'in_progress', 'record_lane_owner': None}, 503),
+        ({'status': 'completed', 'record_audio_closed': False}, 503),
+        ({'status': 'completed', 'record_audio_closed': None}, 503),
+        ({'status': 'completed', 'record_audio_closed': True}, 200),
+    ],
+)
+def test_open_rollover_created_with_an_early_end_is_not_proof_of_separation(
+    check, client, rollover, interval_reads, state, expected
+):
+    rollover.rows[FIRST].update(created_at=_at(100), started_at=_at(100), finished_at=_at(5000))
+    # Listen stamps all three times at creation. The live audio can still extend into the file.
+    rollover.rows[ROW_PATH].update(created_at=_at(1000), started_at=_at(1000), finished_at=_at(1000), **state)
+    body = {'recording_session_id': ORIGIN, **NO_REASON, 'audio_start_ms': 2100000, 'audio_end_ms': 2200000}
+    response = client.post(PATH, json=body)
+    assert response.status_code == expected
+    assert response.json().get('allowed') is (True if expected == 200 else None)
