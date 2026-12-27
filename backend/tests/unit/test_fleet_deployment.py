@@ -154,6 +154,10 @@ def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_co
         '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|batch_compute_admission_stage_seconds_(bucket|count|sum)|',
         1,
     )
+    # Only backend-sync handles Cloud Tasks deliveries to V3 reconcile.
+    sync_only = '|reconcile_final_refusals'
+    assert keep['regex'].count(sync_only) == 1
+    keep['regex'] = keep['regex'].replace(sync_only, '', 1)
     assert integration == shared
 
 
