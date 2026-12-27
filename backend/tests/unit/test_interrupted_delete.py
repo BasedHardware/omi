@@ -135,12 +135,16 @@ def test_a_delete_that_stops_after_its_record_is_finished_later(
     assert _conversation_path('c1') not in plane.docs
     assert _owed(plane, collection) is None
     assert (erased.retract.call_count, erased.tasks.call_count) == (memories, tasks)
+    if url == DEV_MEMORIES:
+        assert erased.retract.call_args.kwargs['owner_deleted'] is True
 
 
 @pytest.mark.parametrize('url, collection, memories, tasks', ROUTES)
 def test_a_finished_delete_owes_nothing(plane, erased, url, collection, memories, tasks):  # noqa: F811
     with TestClient(erased.app) as client:
         assert client.delete(url).status_code in (200, 204)
+    if url == DEV_MEMORIES:
+        assert erased.retract.call_args.kwargs['owner_deleted'] is True
     assert _conversation_path('c1') not in plane.docs
     assert _owed(plane, FULL) is None and _owed(plane, PARTIAL) is None
 

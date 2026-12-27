@@ -327,7 +327,7 @@ def record_change(uid, change, edit, edit_key, *, expected_records=None):
             key: (None if key in {target_id, new_id} or (merging and key == other_id) else graph)
             for key, graph in graphs.items()
         }
-        tx.set(ref, store.encode_doc(uid, data))
+        tx.set(ref, store.encode_history(uid, data))
         return change
 
     return apply(store.client().transaction())
@@ -407,7 +407,7 @@ def set_undone(uid, change_id, undone):
             tx.set(
                 marker, {'edit_key': data['edit_key'], 'change_id': change_id, 'created_at': datetime.now(timezone.utc)}
             )
-        tx.set(ref, store.encode_doc(uid, data))
+        tx.set(ref, store.encode_history(uid, data))
         return parse_payload_strict(ReviewChange, data['change'], document_path='review_changes')
 
     return run_with_transaction_contention_retry(

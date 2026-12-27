@@ -210,7 +210,7 @@ def record_agent_change(
                     transaction.update(target, edit.patch)
                 if edit.collection == 'people':
                     bump_people_generation(transaction, target)
-            transaction.set(ref, store.encode_doc(uid, journal))
+            transaction.set(ref, store.encode_history(uid, journal))
 
         return {'mutations': mutations, 'projection_writer': write}
 
@@ -495,7 +495,7 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
                     transaction.set(target, exact_restores[identity])
                 else:
                     transaction.update(target, patch)
-            transaction.update(ref, store.encode_doc(uid, {'change': change}))
+            transaction.update(ref, store.encode_history(uid, {'change': change}))
             if undone:
                 marker = store.user(uid).collection('review_do_not_redo').document(store.safe_id(data['edit_key']))
                 transaction.set(marker, {'edit_key': data['edit_key'], 'change_id': change_id, 'created_at': now})

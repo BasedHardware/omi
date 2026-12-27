@@ -34,7 +34,7 @@ from google.cloud.firestore_v1 import FieldFilter, transactional
 from pydantic import ValidationError
 
 import database.memories as memories_db
-from database import memory_source_index, rpc_deadline
+from database import memory_source_index, review_item_erasure, rpc_deadline
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 from database.conversation_sources import (
     deletions_carried_out,
@@ -4454,6 +4454,7 @@ class MemoryService:
                 # active canonical item.  The durable canonical suppression record
                 # is the authoritative privacy tombstone.
                 lineage_ids = [memory_id]
+                review_item_erasure.schedule(uid, 'memory', lineage_ids, self.db_client)
         self._write_historical_override(uid, memory_id, MemoryItemStatus.tombstoned)
         try:
             purge_stale_review_conflicts_for_memories(
@@ -4496,6 +4497,7 @@ class MemoryService:
 
         canonical_ids: List[str] = []
         historical_ids: List[str] = []
+        newly_deleted_history: List[str] = []
         # Validation is intentionally a complete read-only pass.  In particular,
         # do not materialize the first historical ID before checking later IDs.
         for memory_id in requested:
@@ -4546,11 +4548,14 @@ class MemoryService:
                     detail="A paid plan is required to access this memory.",
                 )
             historical_ids.append(memory_id)
+            newly_deleted_history.append(memory_id)
 
         # Suppression is committed before the canonical tombstone and cleanup so
         # a partial attempt cannot resurrect a historical row. Canonical rows
         # also receive an override; this keeps the identity ledger explicit for
         # export and account purge, and is safe to replay.
+        if newly_deleted_history:
+            review_item_erasure.schedule(uid, 'memory', newly_deleted_history, self.db_client)
         self._write_historical_overrides(uid, requested, MemoryItemStatus.tombstoned)
 
         try:
@@ -4604,8 +4609,23 @@ class MemoryService:
             HistoricalMemoryAdapter.cleanup(uid, memory_id, db_client=self.db_client, required=True)
 
         _delete_historical_privacy_overrides(uid, cleanup_ids, db_client=self.db_client)
-
         self._invalidate_prompt_cache(uid)
+
+    def _queue_new_history(self, uid: str, keys: set[str]) -> None:
+        """Physical cleanup also retries old suppressed rows. Those must not trigger new Review erasure."""
+        if not keys:
+            return
+        try:
+            if callable(getattr(self.db_client, "collection", None)) or self.db_client is None:
+                prior = self._canonical_statuses_by_query(uid, sorted(keys), search_receipts=True)
+            else:
+                prior = self.canonical_statuses(uid, sorted(keys))
+        except Exception:
+            review_item_erasure.lookup_failed(len(keys))
+            return
+        fresh = keys.difference(prior)
+        if fresh:
+            review_item_erasure.schedule(uid, 'memory', fresh, self.db_client)
 
     @_legal_hold_gated_deletion
     def delete_all(self, uid: str) -> None:
@@ -4618,6 +4638,7 @@ class MemoryService:
             raise HTTPException(status_code=503, detail="Canonical memory unavailable") from exc
         # Commit the historical privacy fence before canonical cleanup. A retry
         # can safely repeat this idempotent batch if canonical deletion fails.
+        self._queue_new_history(uid, set(historical_ids).difference(canonical_ids))
         self._write_historical_overrides(uid, historical_ids, MemoryItemStatus.tombstoned)
         self._canonical.delete_all(uid)
         try:
@@ -4648,15 +4669,16 @@ class MemoryService:
     def delete_default(self, uid: str) -> None:
         historical_ids = self.history.ids(uid, db_client=self.db_client)
         try:
-            canonical_ids = [
-                item.memory_id
+            tiers = {
+                item.memory_id: item.tier
                 for item in iter_authoritative_product_memory_items(uid, db_client=self.db_client)
-                # not_archive: this is explicit default-tier deletion scope,
-                # not a released default-read visibility predicate.
-                if item.tier != MemoryTier.archive
-            ]
+            }
+            # not_archive: explicit default-tier deletion scope, not a released default-read visibility predicate.
+            canonical_ids = [key for key, tier in tiers.items() if tier != MemoryTier.archive]
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Canonical memory unavailable") from exc
+        # The canonical writer handles its versions. A legacy shadow of a retained archive is not a deletion.
+        self._queue_new_history(uid, set(historical_ids).difference(tiers))
         self._write_historical_overrides(uid, historical_ids, MemoryItemStatus.tombstoned)
         self._canonical.delete_default(uid)
         try:
@@ -4758,8 +4780,9 @@ class MemoryService:
         on_authoritative_commit: Optional[Callable[[], None]] = None,
         claim_destructive_gate: bool = True,
         cascade_sources: frozenset[str] = frozenset(),
+        owner_deleted: bool = False,
     ) -> Optional[Dict[str, Any]]:
-        if cascade_sources and not claim_destructive_gate:
+        if (cascade_sources or owner_deleted) and not claim_destructive_gate:
             raise ValueError("A conversation cascade requires the account gate")
         coalesce = firestore_read_levers.lever_enabled('ledger_purge_coalesce', uid)
         deferred_ids: List[str] = []
@@ -4772,6 +4795,7 @@ class MemoryService:
                     conversation_id,
                     db_client=self.db_client,
                     claim_destructive_gate=claim_destructive_gate,
+                    owner_deleted=owner_deleted or bool(cascade_sources),
                 )
         else:
             result = retract_conversation_sourced_memories(
@@ -4779,6 +4803,7 @@ class MemoryService:
                 conversation_id,
                 db_client=self.db_client,
                 claim_destructive_gate=claim_destructive_gate,
+                owner_deleted=owner_deleted or bool(cascade_sources),
             )
         # Canonical retraction is irreversible even if the historical scan or
         # suppression write below fails. Advance the merge compensation fence
@@ -4787,7 +4812,13 @@ class MemoryService:
         if on_authoritative_commit is not None:
             on_authoritative_commit()
         self._finish_retraction(
-            uid, conversation_id, cascade_sources, result=result, deferred_ids=deferred_ids, coalesce=coalesce
+            uid,
+            conversation_id,
+            cascade_sources,
+            result=result,
+            deferred_ids=deferred_ids,
+            coalesce=coalesce,
+            owner_deleted=owner_deleted,
         )
         return result
 
@@ -4808,6 +4839,7 @@ class MemoryService:
         deferred_ids: Sequence[str] = (),
         coalesce: bool = False,
         inactive_only: bool = False,
+        owner_deleted: bool = False,
     ) -> None:
         left_alone: set[str] = set()
 
@@ -4843,6 +4875,10 @@ class MemoryService:
         all_ids = list(
             dict.fromkeys(retracted_ids + [memory_id for memory_id in historical_ids if memory_id not in old_copies])
         )
+        if owner_deleted or cascade_sources:
+            # Canonical versions were queued before source replacement. Exclude retained shadows.
+            legacy = set(historical_ids).difference(old_copies, retracted_ids)
+            self._queue_new_history(uid, legacy)
         if coalesce:
             all_ids = list(dict.fromkeys([*all_ids, *deferred_ids]))
         if all_ids:

@@ -193,6 +193,9 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.review_item_erasure._process': '71f318a318ddc46b10337ba41d9d8ae782648b0f72b724df9c858cf2b6b16b8f',
+    'database.review_item_erasure._catch_up': 'd36544953f1cb0f69f93bdfb029fa023f8b015ca700f3c30cdbb2f0ad9bd76e0',
+    'database.review_item_erasure._erase': 'c6003cab39feee6e3f0e7783e1ae9bf19441e492bdb0f39247fd3eb1f25aa8b2',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'bda70df9bc1a88e5f02ef92e8c43da2cf56bb2f6431b894e9a433595c6a063c9',
@@ -587,6 +590,59 @@ _add(
     DriverEntry(
         'database.conversation_search_index_jobs.due',
         neutrals={'now': (1_800_000_000.0, 'fixed epoch; only the due_at bound value changes'), 'limit': _LIMIT},
+    )
+)
+_add(
+    DriverEntry(
+        'database.review_item_erasure._page',
+        base={'owner': ref_document(f'users/{UID}')},
+        domains={'collection': ['review_changes', 'review_proposals', 'review_answers'], 'after': ['', 'cursor']},
+        neutrals={'limit': _LIMIT},
+    )
+)
+_add(
+    DriverEntry(
+        'database.review_item_erasure._written_since',
+        base={'owner': ref_document(f'users/{UID}'), 'since': T0, 'tx': ref_transaction()},
+        domains={
+            'collection': ['review_changes', 'review_proposals', 'review_answers'],
+            'cursor': [None, [T0, 'cursor']],
+        },
+        neutrals={'limit': _LIMIT},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.review_item_erasure._catch_up',
+        ('database.review_item_erasure._written_since',),
+        'The transaction checks all three indexed time ranges before removing the job.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.review_item_erasure._catch_up'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.review_item_erasure._erase',
+        ('database.review_item_erasure._page', 'database.review_item_erasure._written_since'),
+        'Each collection uses a document-id scan followed by indexed writes since the first read.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.review_item_erasure._erase'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.review_item_erasure._process',
+        ('database.review_item_erasure._page', 'database.review_item_erasure._written_since'),
+        'Each collection uses a document-id scan followed by indexed writes since the first read.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.review_item_erasure._process'],
+    )
+)
+_add(
+    DriverEntry(
+        'database.review_item_erasure.reconcile',
+        neutrals={'limit': _LIMIT, 'budget_seconds': (20, 'stops processing after the due query')},
+        patchers=(lambda client: unittest.mock.patch('database.review_store.client', return_value=client),),
     )
 )
 _add(
@@ -1104,7 +1160,9 @@ _add(
 )
 _add(
     DriverEntry(
-        'database.action_items.delete_action_items_for_conversation', base={'uid': UID, 'conversation_id': 'conv-1'}
+        'database.action_items.delete_action_items_for_conversation',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+        neutrals={'owner_deleted': (False, 'prepares review cleanup before the same delete')},
     )
 )
 _add(

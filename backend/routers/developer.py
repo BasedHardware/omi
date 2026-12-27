@@ -2913,7 +2913,7 @@ def delete_conversation_endpoint(
                         uid, conversation_id, memory_service=memory_service, db_client=db_client
                     ):
                         try:
-                            memory_service.retract_conversation_memories(uid, conversation_id)
+                            memory_service.retract_conversation_memories(uid, conversation_id, owner_deleted=True)
                         except ConversationReplacementConflictError as error:
                             logger.exception('event=conversation_delete outcome=retraction_conflict')
                             raise HTTPException(

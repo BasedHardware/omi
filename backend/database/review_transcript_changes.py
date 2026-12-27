@@ -21,7 +21,7 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.review import ReviewChange, ChangeRef
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
-from models.review_context import build_context, question_source
+from models.review_context import build_change_context, question_source
 from utils.review_projection import (
     defer_user_segment_vectors,
     repair_user_segment_vectors,
@@ -182,7 +182,7 @@ def record_change(
                 },
             )
             transaction.set(overlay, {**store.encode_doc(uid, {'source': combined}), **sizes})
-            transaction.set(journal, store.encode_doc(uid, result))
+            transaction.set(journal, store.encode_history(uid, result))
 
         return {
             'mutations': [memory_ledger.mutation('agent_edit', change_id=change.change_id, edit_key=edit_key)],
@@ -293,7 +293,7 @@ def set_undone(uid, change_id, undone):
                 target, {**restored_fields, 'transcript_correction_overlay': store.encode_doc(uid, {'source': updated})}
             )
             transaction.set(overlay, {**store.encode_doc(uid, {'source': updated}), **edit_sizes([stored])})
-            transaction.update(journal, store.encode_doc(uid, {'change': result['change']}))
+            transaction.update(journal, store.encode_history(uid, {'change': result['change']}))
             if undone:
                 transaction.set(
                     owner.collection('review_do_not_redo').document(store.safe_id(data['edit_key'])),
@@ -382,7 +382,7 @@ def edit_user_segment(uid, conversation_id, segment_id, text, *, firestore_clien
         )
         display = deepcopy(current)
         display['transcript_segments'][index]['id'] = segment_id
-        context = build_context(item, question_source(item, {'conversations/' + conversation_id: display}))
+        context = build_change_context(item, question_source(item, {'conversations/' + conversation_id: display}))
         change = ReviewChange(
             change_id=change_id,
             kind='other',

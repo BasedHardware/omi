@@ -1,0 +1,50 @@
+{
+  "displayName": "Review cleanup needs attention after an owner deletion",
+  "enabled": true,
+  "combiner": "OR",
+  "notificationChannels": [],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Inspect the aggregate outcome of event=review_item_erasure. A failed lookup or notice can leave a gap. Blocked jobs keep their cursor for an approved investigation. Do not replay old deletions or clear a hold. Bind the notification channels for this environment before applying."
+  },
+  "conditions": [
+    {
+      "displayName": "Review cleanup needs attention (Cloud Run)",
+      "conditionThreshold": {
+        "filter": "resource.type=\"cloud_run_revision\" AND metric.type=\"logging.googleapis.com/user/review_item_erasure_attention\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "3600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    },
+    {
+      "displayName": "Review cleanup needs attention (GKE)",
+      "conditionThreshold": {
+        "filter": "resource.type=\"k8s_container\" AND metric.type=\"logging.googleapis.com/user/review_item_erasure_attention\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "3600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ]
+}

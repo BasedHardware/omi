@@ -1,0 +1,10 @@
+{
+  "name": "review_item_erasure_attention",
+  "description": "An owner deletion could not queue Review cleanup, could not persist progress or exhausted its automatic retries.",
+  "filter": "resource.type=(\"cloud_run_revision\" OR \"k8s_container\") AND (textPayload =~ \"event=review_item_erasure outcome=(notice_failed|lookup_failed|state_failed|blocked) \" OR jsonPayload.message =~ \"event=review_item_erasure outcome=(notice_failed|lookup_failed|state_failed|blocked) \")",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1"
+  }
+}

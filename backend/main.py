@@ -422,7 +422,7 @@ async def _periodic_deletion_wipe_reconcile(interval_seconds: int | None = None)
 
 
 def _reconcile_batch_erasure():
-    from database import review_erasure
+    from database import review_erasure, review_item_erasure
     from database.go_conversation_purge import reconcile
 
     try:
@@ -440,6 +440,10 @@ def _reconcile_batch_erasure():
         review_erasure.reconcile()
     except Exception as error:
         logger.error("Review erasure reconciliation failed (%s)", type(error).__name__)
+    try:
+        review_item_erasure.reconcile()
+    except Exception as error:
+        logger.warning("Review history erasure reconciliation failed (%s)", type(error).__name__)
     return result
 
 

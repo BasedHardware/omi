@@ -13,6 +13,7 @@ class ReasonFamily(StrEnum):
     AUDIO_RAW = 'audio_raw'
     MEMORY_L1 = 'memory_l1'
     MEMORY_GATE = 'memory_gate'
+    REVIEW_ITEM_ERASURE = 'review_item_erasure'
     CALENDAR_LINK = 'calendar_link'
     OWNER_SUBJECT = 'owner_subject'
     HISTORICAL_KEYWORD_SEARCH = 'historical_keyword_search'
