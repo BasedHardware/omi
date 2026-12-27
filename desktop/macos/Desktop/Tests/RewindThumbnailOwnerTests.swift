@@ -8,14 +8,16 @@ import XCTest
 final class RewindThumbnailOwnerTests: XCTestCase {
   private let ownerA = "thumbnail-owner-a-\(UUID().uuidString)"
   private let ownerB = "thumbnail-owner-b-\(UUID().uuidString)"
+  private var userDir: URL?
 
   override func setUp() async throws {
-    _ = try await RewindStorageTestIsolation.setUp(userIdPrefix: "thumbnail-owner")
+    userDir = try await RewindStorageTestIsolation.setUp(userIdPrefix: "thumbnail-owner").userDir
   }
 
   override func tearDown() async throws {
-    try await RewindStorage.shared.resetForOwnerTransition()
-    await RewindDatabase.shared.close()
+    do { try await RewindStorage.shared.resetForOwnerTransition() } catch { XCTFail("\(error)") }
+    // Without this the next suite in this process waits for the storage until the whole batch times out.
+    await RewindStorageTestIsolation.tearDown(userDir: userDir)
     for owner in [ownerA, ownerB] {
       try? FileManager.default.removeItem(at: RewindStorageTestIsolation.userDirectory(for: owner))
     }
