@@ -13,12 +13,14 @@ import contextvars
 import hashlib
 import json
 import os
+import re
 import time
 from concurrent.futures import Future, wait
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from threading import Lock
 
 from cachetools import TTLCache
+from google.api_core.exceptions import GoogleAPICallError, RetryError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, BackgroundTasks, Header
 from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, cast
@@ -54,6 +56,7 @@ from database.legal_holds import (
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.review_projection import retry_user_segment_vectors
 from database.firestore_read_metrics import FirestoreReadSite
+from database.firestore_transaction_retry import is_transaction_retry_failure
 from utils.client_device import delete_was_tapped
 from utils.conversations import end_checkpoint, speaker_budget
 from config import historical_tier
@@ -2609,6 +2612,21 @@ def get_conversation_transcripts_by_models(conversation_id: str, uid: str = Depe
     return conversations_db.get_conversation_transcripts_by_model(uid, conversation_id)
 
 
+_DELETE_REVISION = re.compile(
+    r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])'
+)
+
+
+def _parse_delete_revision(values: list[str]) -> datetime:
+    # fromisoformat alone silently truncates excess fractional digits and normalizes invalid offsets.
+    if len(values) == 1 and _DELETE_REVISION.fullmatch(values[0]):
+        try:
+            return datetime.fromisoformat(values[0]).astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            pass
+    raise HTTPException(status_code=400, detail='invalid_conversation_revision')
+
+
 @router.delete("/v1/conversations/{conversation_id}", status_code=204, tags=['conversations'])
 def delete_conversation(
     conversation_id: str,
@@ -2620,50 +2638,111 @@ def delete_conversation(
     http_request: Request = None,  # type: ignore[assignment]
     uid: str = Depends(auth.get_current_user_uid),
 ):
-    # A tombstone plus an absent primary row proves this request is already satisfied.
-    # Leave any existing erasure obligation to its runner; never re-arm it on a retry.
-    deleted = conversation_tombstones.is_deleted(uid, conversation_id)
+    # Only the authenticated owner's collection and marker confer delete authority.
+    # A public/shared read or a redirect lookup cannot supply it.
+    headers = http_request.headers if http_request is not None else Headers()
+    conditional = 'X-Omi-Expected-Updated-At' in headers
     try:
+        deleted = not conditional and conversation_tombstones.is_deleted(uid, conversation_id)
         observed_row = conversations_db.get_conversation_raw_snapshot(
             uid, conversation_id, field_paths=['id', 'status', 'sync_merged_into', 'transcript_corrections_moved_to']
         )
-        voice_samples_too = cascade and delete_was_tapped(http_request)
-        if observed_row is not None:
-            taken_over = source_has_merge_receipt(observed_row)
-        else:  # nobody deleted it, so most likely a merge removed the row
-            taken_over = not deleted and has_voice_samples_taught_from(uid, conversation_id)
-        if taken_over:
-            voice_samples_too = None  # the voices live on in the merged conversation
-        # An app removed it by itself and left the voice samples. Now a person asks.
-        asked_again = deleted and observed_row is None and voice_samples_too
-        if asked_again:
-            asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
+        if conditional:
+            # A concurrent DELETE may have removed the row since a previous negative marker read.
+            deleted = conversation_tombstones.is_deleted(uid, conversation_id, live_only=True)
+    except HTTPException:
+        raise
     except Exception as error:
         raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
-    if deleted and observed_row is None and not asked_again:
+
+    if observed_row is None and not deleted and conditional:
+        raise HTTPException(status_code=412, detail='conversation_revision_changed')
+    values = headers.getlist('X-Omi-Expected-Updated-At')
+    condition = None
+    voice_samples_too = cascade and delete_was_tapped(http_request)
+    asked_again = False
+    if values:
+        condition = conversation_tombstones.DeleteCondition(_parse_delete_revision(values), cascade, voice_samples_too)
+    else:
+        try:
+            if observed_row is not None:
+                taken_over = source_has_merge_receipt(observed_row)
+            else:  # nobody deleted it, so most likely a merge removed the row
+                taken_over = not deleted and has_voice_samples_taught_from(uid, conversation_id)
+            if taken_over:
+                voice_samples_too = None  # the voices live on in the merged conversation
+            # An app removed it by itself and left the voice samples. Now a person asks.
+            if deleted and observed_row is None and voice_samples_too:
+                asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
+        except Exception as error:
+            raise HTTPException(
+                status_code=503, detail='Conversation storage deletion is busy, please retry'
+            ) from error
+        if (deleted and observed_row is None and not asked_again) or (
+            observed_row and observed_row.get('sync_merged_into')
+        ):
+            return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
+
+    try:
+        if deleted and condition is not None:
+            conversation_tombstones.check_delete_replay(uid, conversation_id, condition)
+        return _delete_observed_conversation(
+            uid,
+            conversation_id,
+            background_tasks,
+            cascade,
+            http_request,
+            voice_samples_too,
+            expected_exists=observed_row is not None,
+            seen_open=(observed_row or {}).get('status') == 'in_progress',
+            asked_again=asked_again,
+            condition=condition,
+        )
+    except conversation_tombstones.DeleteAlreadyAccepted:
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
-    if observed_row is not None and observed_row.get('sync_merged_into'):
-        # Retained sync-bridge redirect: original audio belongs to the live survivor
-        # (erased via sync_merged_from when the survivor is deleted). Never erase a
-        # merged donor directly from a stale client request.
+    except conversation_tombstones.RecordingInUse:
+        # As for a merged source: the words and audio belong to conversations that are still here.
+        logger.info('event=conversation_delete outcome=recording_in_use')
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
-    observed = dict(
-        expected_exists=observed_row is not None, seen_open=(observed_row or {}).get('status') == 'in_progress'
-    )
+    except conversation_tombstones.SourcesUndecided as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
+    except conversation_tombstones.ConversationRevisionChanged as error:
+        raise HTTPException(status_code=412, detail='conversation_revision_changed') from error
+    except conversation_tombstones.ConversationDeleteTargetChanged as error:
+        raise HTTPException(
+            status_code=409, detail='Conversation changed during deletion; refresh and retry'
+        ) from error
+    except (GoogleAPICallError, RetryError, conversation_tombstones.ConversationRevisionUnavailable) as error:
+        if condition is None or is_transaction_retry_failure(error):
+            raise
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
+
+
+def _delete_observed_conversation(
+    uid: str,
+    conversation_id: str,
+    background_tasks: BackgroundTasks,
+    cascade: bool,
+    http_request: Request,
+    voice_samples_too: bool | None,
+    *,
+    expected_exists: bool,
+    seen_open: bool,
+    asked_again: bool,
+    condition: conversation_tombstones.DeleteCondition | None,
+) -> Response:
     released_during_delete = False
     if _legal_hold_defers_delete(uid):
-        try:
-            held_response = _accept_held_conversation_delete(
-                uid, conversation_id, cascade, http_request, voice_samples_too, **observed
-            )
-        except conversation_tombstones.RecordingInUse:
-            return _recording_in_use_response()
-        except conversation_tombstones.SourcesUndecided as error:
-            raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
-        except conversation_tombstones.ConversationDeleteTargetChanged as error:
-            raise HTTPException(
-                status_code=409, detail='Conversation changed during deletion; refresh and retry'
-            ) from error
+        held_response = _accept_held_conversation_delete(
+            uid,
+            conversation_id,
+            cascade,
+            http_request,
+            voice_samples_too,
+            expected_exists=expected_exists,
+            seen_open=seen_open,
+            condition=condition,
+        )
         if held_response is not None:
             return held_response
         released_during_delete = True
@@ -2692,7 +2771,15 @@ def delete_conversation(
         # Without a row a failed delete would look finished to a retry, so the runner owes that one.
         if accepting and (asked_again or _same_account_delete_running(uid, db_client)):
             # Lock-free: no transaction on the gate the holder must release.
-            return _accept_conversation_delete(uid, conversation_id, http_request, voice_samples_too, **observed)
+            return _accept_conversation_delete(
+                uid,
+                conversation_id,
+                http_request,
+                voice_samples_too,
+                expected_exists=expected_exists,
+                seen_open=seen_open,
+                condition=condition,
+            )
         unfinished = (conversation_tombstones.RecordingCutOwed, conversation_tombstones.SourcesUndecided)
         with suppress(*unfinished) if accepting else nullcontext(), ExitStack() as held:
             try:
@@ -2700,7 +2787,15 @@ def delete_conversation(
             except Exception as error:
                 if not accepting or not _gate_busy_with_same_account_delete(error, uid, db_client):
                     raise
-                return _accept_conversation_delete(uid, conversation_id, http_request, voice_samples_too, **observed)
+                return _accept_conversation_delete(
+                    uid,
+                    conversation_id,
+                    http_request,
+                    voice_samples_too,
+                    expected_exists=expected_exists,
+                    seen_open=seen_open,
+                    condition=condition,
+                )
             held.enter_context(deferred_batch_purges(uid))
             _delete_conversation_under_gate(
                 conversation_id,
@@ -2710,29 +2805,28 @@ def delete_conversation(
                 uid,
                 memory_service,
                 db_client,
-                **observed,
+                expected_exists=expected_exists,
+                seen_open=seen_open,
                 voice_samples_too=voice_samples_too,
+                condition=condition,
             )
             if released_during_delete:
                 # Only now is it physically gone: until here the marker keeps it on release follow-up.
                 conversation_tombstones.clear_legal_hold_deferral(uid, conversation_id)
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'tombstoned'})
         # A retry would fail the same way until the recording has room, or the merge is over. The runner comes back.
-        return _accept_conversation_delete(uid, conversation_id, http_request, voice_samples_too, **observed)
-    except conversation_tombstones.RecordingInUse:
-        return _recording_in_use_response()
-    except conversation_tombstones.ConversationDeleteTargetChanged as error:
-        raise HTTPException(
-            status_code=409, detail='Conversation changed during deletion; refresh and retry'
-        ) from error
+        return _accept_conversation_delete(
+            uid,
+            conversation_id,
+            http_request,
+            voice_samples_too,
+            expected_exists=expected_exists,
+            seen_open=seen_open,
+            condition=condition,
+            continuing=True,
+        )
     except conversation_tombstones.SourcesUndecided as error:
         raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
-
-
-def _recording_in_use_response() -> Response:
-    """As for a merged source: the words and audio belong to conversations that are still here."""
-    logger.info('event=conversation_delete outcome=recording_in_use')
-    return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
 
 
 # Same-account deletes queue behind each other; stays under the released app's 30 s read timeout.
@@ -2810,6 +2904,7 @@ def _accept_held_conversation_delete(
     *,
     expected_exists: bool = False,
     seen_open: bool = False,
+    condition: conversation_tombstones.DeleteCondition | None = None,
 ) -> Response | None:
     """Hide and retain a held account's conversation and the voices taught from it; erasure waits for release.
 
@@ -2829,6 +2924,7 @@ def _accept_held_conversation_delete(
         expected_exists=expected_exists,
         seen_open=seen_open,
         voice_samples_too=voice_samples_too,
+        condition=condition,
     )
     from utils.conversations.merge_conversations import hide_held_voice_samples
 
@@ -2853,15 +2949,23 @@ def _accept_conversation_delete(
     *,
     expected_exists: bool = False,
     seen_open: bool = False,
+    condition: conversation_tombstones.DeleteCondition | None = None,
+    continuing: bool = False,
 ) -> Response:
     # Hide + tombstone + owe the cascade in one commit; the obligation runner erases it.
-    conversation_tombstones.accept_deletion(
-        uid,
-        conversation_id,
-        expected_exists=expected_exists,
-        seen_open=seen_open,
-        voice_samples_too=voice_samples_too,
-    )
+    try:
+        conversation_tombstones.accept_deletion(
+            uid,
+            conversation_id,
+            expected_exists=expected_exists,
+            seen_open=seen_open,
+            voice_samples_too=voice_samples_too,
+            condition=condition,
+        )
+    except conversation_tombstones.DeleteAlreadyAccepted:
+        # A full recording can leave the request's own tombstone and durable job in place.
+        if not continuing:
+            raise
     # Mode change, not a failure: the user's delete is done; derived-data erasure is deferred.
     record_fallback(
         component='other',
@@ -2984,6 +3088,7 @@ def _delete_conversation_under_gate(
     record_event=True,
     expected_exists=False,
     seen_open=False,
+    condition=None,
     voice_samples_too=False,
     audio_source_ids=(),
     finish_inactive=False,
@@ -2998,6 +3103,7 @@ def _delete_conversation_under_gate(
             expected_exists=expected_exists,
             seen_open=seen_open,
             voice_samples_too=voice_samples_too,
+            condition=condition,
             owes=conversation_tombstones.DeleteScope.EVERYTHING,
         )
         # Prompt vectors are derived evidence; purge immediately after intent.
@@ -3098,6 +3204,7 @@ def _delete_conversation_under_gate(
                 expected_exists=expected_exists,
                 seen_open=seen_open,
                 voice_samples_too=voice_samples_too,
+                condition=condition,
                 owes=conversation_tombstones.DeleteScope.CONVERSATION,
             )
             delete_owner_prompt_embedding_cache(uid, conversation_id)

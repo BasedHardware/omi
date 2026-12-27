@@ -9,6 +9,9 @@ was merged from.
 Deleting an entry that a sync already merged into another conversation leaves the merged conversation unchanged. The
 entry's audio goes when that conversation is deleted.
 
+With `X-Omi-Expected-Updated-At` the revision is compared first: a changed one gets 412, and a matching one gets the answer
+above, also when the request is repeated.
+
 The delete's own transaction decides, for the direct, accepted and developer routes. If an open merge or a failed read
 leaves the answer open, the request gets a retryable 503 and nothing is stored. The row of an ordinary conversation
 decides alone, without further reads. No new flag, field or index.
