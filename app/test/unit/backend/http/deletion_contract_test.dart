@@ -50,9 +50,22 @@ void main() {
       final said = standing({'pending_deletion': pending, 'status': status});
       expect(said, AccountStanding.unknown, reason: '$pending and $status contradict each other');
     }
-    for (final status in ['pending', 'deleting_auth', 'running', 'retrying', 'failed', 'completed']) {
+    for (final status in ['pending', 'deleting_auth', 'running', 'retrying', 'completed']) {
       expect(standing({'pending_deletion': false, 'status': status}), AccountStanding.deleting, reason: status);
     }
+    // The server also stores this when a hold stopped the deletion. If it goes on, "retrying" follows.
+    const failed = {'pending_deletion': false, 'status': 'failed'};
+    expect(standing(failed), AccountStanding.unknown);
+    expect(AccountDeletionStatus.fromJson(failed).confirmsDeletion(null), isFalse);
+    // A server that names a hold during the waiting time keeps `pending_deletion` for released apps.
+    final date = DateTime.utc(2027, 1, 10);
+    final held = AccountDeletionStatus.fromJson({
+      'pending_deletion': true,
+      'status': 'blocked_operational_hold',
+      'wipe_at': date.toIso8601String(),
+    });
+    expect(held.pendingDeletion, isTrue, reason: 'the account stays closed, and can be restored');
+    expect(held.confirmsDeletion(date), isFalse);
   });
 
   test('generated deletion adapter preserves legacy counts and grace aliases', () {
