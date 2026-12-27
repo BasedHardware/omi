@@ -12,7 +12,12 @@ import {
 } from './chatDraft';
 import { useRef, useState, useEffect, useImperativeHandle } from 'react';
 import { ArrowUp, Paperclip } from 'lucide-react';
-import { FilePreview, ALLOWED_EXTENSIONS, MAX_FILES } from './FilePreview';
+import {
+  FilePreview,
+  ALLOWED_EXTENSIONS,
+  MAX_FILES,
+  requireUploadIds,
+} from './FilePreview';
 import { useVoiceDraft } from './useVoiceDraft';
 import { InlineVoiceRecorder } from './VoiceRecorder';
 import { OmiPulseMark } from '@/components/ui/OmiPulseMark';
@@ -148,6 +153,7 @@ export function ChatComposer({
     setPendingUploadCount((current) => current + 1);
     try {
       const uploadedFiles = await uploadChatFiles(filesToAdd, appId);
+      requireUploadIds(filesToAdd, uploadedFiles);
 
       // Update items with uploaded IDs
       setSelectedFiles((prev) =>

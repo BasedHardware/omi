@@ -16,7 +16,12 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Send, Sparkles, Trash2, Brain, Paperclip, ArrowLeft } from 'lucide-react';
 import { useChat as useChatContext } from './ChatContext';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { FilePreview, ALLOWED_EXTENSIONS, MAX_FILES } from './FilePreview';
+import {
+  FilePreview,
+  ALLOWED_EXTENSIONS,
+  MAX_FILES,
+  requireUploadIds,
+} from './FilePreview';
 import { useVoiceDraft } from './useVoiceDraft';
 import { InlineVoiceRecorder } from './VoiceRecorder';
 import { uploadChatFiles, getChatApps } from '@/lib/api';
@@ -179,11 +184,7 @@ export function ChatPanel() {
     // Upload files
     try {
       const uploadedFiles = await uploadChatFiles(filesToAdd);
-
-      // A missing id would leave a preview permanently uploading and impossible to remove.
-      if (filesToAdd.some((_, i) => !uploadedFiles[i]?.id)) {
-        throw new Error('Failed to upload files');
-      }
+      requireUploadIds(filesToAdd, uploadedFiles);
 
       // Update items with uploaded IDs
       setSelectedFiles((prev) =>
