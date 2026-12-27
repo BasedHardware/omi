@@ -42,13 +42,15 @@ const (
 type parityCase struct {
 	ID    string `json:"id"`
 	Given struct {
-		IDSeed    int                        `json:"id_seed"`
-		Objects   map[string]any             `json:"objects"`
-		Variables map[string]string          `json:"env"`
-		Clock     time.Time                  `json:"clock"`
-		Firestore map[string]json.RawMessage `json:"firestore"`
-		Redis     map[string]string          `json:"redis"`
-		RedisDown bool                       `json:"redis_down"`
+		IDSeed                int                        `json:"id_seed"`
+		Objects               map[string]any             `json:"objects"`
+		Variables             map[string]string          `json:"env"`
+		Clock                 time.Time                  `json:"clock"`
+		Firestore             map[string]json.RawMessage `json:"firestore"`
+		Redis                 map[string]string          `json:"redis"`
+		RedisDown             bool                       `json:"redis_down"`
+		DeletionAtExpiryCheck map[string]json.RawMessage `json:"deletion_at_expiry_check"`
+		Disconnect            string                     `json:"disconnect"`
 	} `json:"given"`
 	When struct {
 		Method  string          `json:"method"`
@@ -73,13 +75,14 @@ type outcome struct {
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
-	IDSeed    int
-	Objects   map[string]any
-	Variables map[string]string
-	Docs      *docstore.Store
-	Redis     *redisx.Client
-	Clock     clock.Clock
-	Log       *slog.Logger
+	IDSeed       int
+	Objects      map[string]any
+	Variables    map[string]string
+	Docs         *docstore.Store
+	Redis        *redisx.Client
+	Clock        clock.Clock
+	Log          *slog.Logger
+	ProviderCall func(int)
 }
 
 type build func(t *testing.T, e env) apix.Unit
@@ -151,7 +154,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		want = c.ExpectGo
 	}
 	project := "demo-w1-" + strings.ToLower(rand.Text()[:10])
-	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, memoryCosts(t, c.ID, raw)...)
+	costs := memoryCosts(t, c.ID, raw)
+	onCall, serve := taskDisconnect(t, c.Given.Disconnect, costs)
+	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, costs...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,8 +190,11 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
+	e := env{IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
+	if marker := c.Given.DeletionAtExpiryCheck; len(marker) != 0 {
+		e.Clock, e.ProviderCall = taskDeletionAtExpiry(t, fixed, func() { emulator.seed(t, marker) })
+	}
 	for _, option := range options {
 		option(&deps)
 	}
@@ -198,10 +206,14 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 
 	started := clock.System{}.Now()
 	got := httptest.NewRecorder()
-	kit.Handler().ServeHTTP(got, request(t, c))
+	serve(kit.Handler(), got, request(t, c))
 	redisAfter := ownerKeys(ctx, t, rdb, uid)
+	if taskIntegrationCase(c.ID) {
+		oauthURLState(t, got, rdb, uid, c.ID, redisAfter)
+	}
 	finished := clock.System{}.Now()
 	after := emulator.dump(t)
+	taskConnectionID(t, c.ID, uid, after, want)
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
 	checkMemoryWire(t, c.ID, raw, got, want, in)

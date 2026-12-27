@@ -24,7 +24,7 @@ func memoryCase(id string) bool {
 // explicit loopback endpoint supplied to docstore.Open.
 func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 	t.Helper()
-	if !memoryCase(id) {
+	if !memoryCase(id) && !taskIntegrationCase(id) {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -43,6 +43,9 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 		if ownerCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("Firestore reads exceed Python on %s", id)
 		}
+		if taskIntegrationCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
+			t.Errorf("task integration reads exceed Python budget")
+		}
 		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
 	})
 	return []docstore.Accounting{{
@@ -56,13 +59,26 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 // headers and decoding both JSON responses through float64.
 func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.ResponseRecorder, want *outcome, in window) {
 	t.Helper()
-	if !memoryCase(id) {
+	if !memoryCase(id) && !taskIntegrationCase(id) {
 		return
+	}
+	if taskIntegrationCase(id) {
+		for h := range got.Header() {
+			if _, ok := want.Headers[strings.ToLower(h)]; !ok && !strings.EqualFold(h, "Content-Length") {
+				t.Errorf("unexpected response header %s", h)
+			}
+		}
 	}
 	for _, h := range []string{"cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
 		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
 			t.Errorf("unexpected header %s", h)
 		}
+	}
+	if want.Status == 204 {
+		if got.Body.Len() != 0 {
+			t.Error("expected empty 204 response")
+		}
+		return
 	}
 	if !strings.Contains(want.Headers["content-type"], "json") {
 		return
