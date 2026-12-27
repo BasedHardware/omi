@@ -64,10 +64,18 @@ final class ConversationReconciliationPolicyTests: XCTestCase {
     ]
     var server = makeConversation(id: "c1", status: .completed)
     server.transcriptSegmentsIncluded = true
-    server.transcriptSegments = []
+    server.transcriptSegments = [
+      TranscriptSegment(
+        id: "new", text: "new words", speaker: nil, isUser: false, personId: nil, start: 0, end: 1)
+    ]
 
     let result = ConversationReconciliationPolicy.mergeList(server: [server], current: [local])
-    XCTAssertTrue(result.conversations[0].transcriptSegments.isEmpty, "An included empty transcript is authoritative")
+    XCTAssertEqual(result.conversations[0].transcriptSegments.map(\.id), ["new"])
+
+    // An empty transcript doesn't prove silence.
+    server.transcriptSegments = []
+    let unread = ConversationReconciliationPolicy.mergeList(server: [server], current: [local])
+    XCTAssertEqual(unread.conversations[0].transcriptSegments.map(\.id), ["old"])
   }
 
   func testDetailWithoutAHomeStepKeepsTheTranscriptionStepUntilATranscriptArrives() {
