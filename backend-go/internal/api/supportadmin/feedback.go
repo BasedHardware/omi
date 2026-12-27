@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"regexp"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -89,11 +90,31 @@ func (s service) feedbackContext(ctx context.Context, call apix.Call, req reques
 // FairStateProjection is the Firestore field mask and the response allowlist.
 func FairStateProjection() []string {
 	return []string{"stage", "violation_count_7d", "violation_count_30d", "last_violation_at", "throttle_until",
-		"restrict_until", "last_classifier_score", "last_classifier_type", "reset_by", "reset_at",
+		"restrict_until", "last_classifier_score", "last_classifier_type", "reset_by", "reset_at", "cleared_by", "cleared_at",
 		"stage_entered_at", "warning_until", "last_case_ref", "updated_at"}
 }
 
-func fairStateFields(row map[string]any) map[string]any { return fields(row, FairStateProjection()...) }
+func fairStateFields(row map[string]any) map[string]any {
+	return fairFields(row, FairStateProjection()...)
+}
+
+// Preserve integral doubles and Python's six fractional digits on timestamps.
+func fairFields(row map[string]any, names ...string) map[string]any {
+	out := fields(row, names...)
+	for k, v := range out {
+		switch x := v.(type) {
+		case float64:
+			out[k] = apix.Float(x)
+		case time.Time:
+			if x.Nanosecond() != 0 {
+				out[k] = x.UTC().Format("2006-01-02T15:04:05.000000Z")
+			}
+		}
+	}
+	return out
+}
+
+var evidenceID = regexp.MustCompile(`^[\p{L}\p{N}_.:-]{1,128}$`)
 
 // FairEventProjection is the Firestore field mask for the content route.
 func FairEventProjection() []string {
@@ -102,24 +123,24 @@ func FairEventProjection() []string {
 }
 
 func fairEventFields(row map[string]any) map[string]any {
-	out := fields(row, FairEventProjection()...)
+	out := fairFields(row, FairEventProjection()...)
 	for data, keys := range map[string][]string{
 		"window_speech_ms": {"daily_ms", "three_day_ms", "weekly_ms"}, "thresholds_ms": {"daily", "three_day", "weekly"},
 	} {
 		if value, ok := row[data].(map[string]any); ok {
-			out[data] = fields(value, keys...)
+			out[data] = fairFields(value, keys...)
 		}
 	}
-	if classifier, ok := row["classifier"].(map[string]any); ok {
-		// The classifier's free text can describe conversations the owner deleted since.
-		clean := fields(classifier, "misuse_score", "usage_type", "confidence")
-		if values, present := classifier["evidence"]; present {
-			evidence := make([]map[string]any, 0)
-			for _, proof := range list(values) {
-				evidence = append(evidence, fields(proof, "conversation_id"))
+	if row["classifier"] != nil {
+		classifier := objectField(row["classifier"])
+		clean := fairFields(classifier, "misuse_score", "usage_type", "confidence", "model", "prompt_version")
+		evidence := make([]map[string]any, 0)
+		for _, proof := range list(classifier["evidence"]) {
+			if id, ok := proof["conversation_id"].(string); ok && evidenceID.MatchString(id) {
+				evidence = append(evidence, map[string]any{"conversation_id": id})
 			}
-			clean["evidence"] = evidence
 		}
+		clean["evidence"] = evidence
 		out["classifier"] = clean
 	}
 	return out
