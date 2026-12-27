@@ -1,5 +1,6 @@
 """Synthetic speech through the quiet task and the live read model."""
 
+import json
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -305,6 +306,33 @@ def test_short_early_input_needs_no_tokenizer_download(monkeypatch):
     text = '秋' * 2000
     assert models.early_excerpt(text) == text
     assert NAME[0] in models.prefer_early_name([], NAME[0])[0][1]
+
+
+@pytest.mark.parametrize(
+    'content, expected',
+    [
+        (
+            'One two three four five six seven eight\n\n' + 'g' * 90,
+            ('One two three four five six seven eight', 'g' * 90),
+        ),
+        ('A title\n' + 'g' * 161, None),
+        ('t' * 121 + '\nA gist', None),
+        ('Listening…\nA gist', None),
+        ('Only a title', None),
+        ('A title\nA gist\nAnother line', None),
+    ],
+)
+def test_a_slightly_long_answer_is_kept(monkeypatch, content, expected):
+    response = SimpleNamespace(content=content, response_metadata={'finish_reason': 'stop'})
+    model = SimpleNamespace(invoke=lambda messages: response)
+    gateway = SimpleNamespace(bind=lambda **options: model)
+    monkeypatch.setattr(models, 'get_or_create_omi_gateway_llm', lambda *args, **options: gateway)
+    assert models.early_name(UID, 'words') == expected
+
+
+def test_the_finished_card_gets_the_whole_early_title():
+    title = 'Planning the spring garden with raised beds and a new drip line'
+    assert json.loads(models.prefer_early_name([], title)[0][1].split('data: ')[1]) == title
 
 
 def test_new_lane_input_cost_and_notes_fingerprint(monkeypatch):

@@ -504,7 +504,7 @@ def enqueue_named_task(
         bounded = {'timeout': timeout, 'retry': None} if timeout is not None else {}
         client.create_task(parent=parent, task=task, **bounded)  # type: ignore[reportUnknownMemberType]  # google.cloud.tasks_v2 partially untyped
     except AlreadyExists:
-        logger.info('task already enqueued, skipping duplicate')
+        logger.info('task %s already enqueued, skipping duplicate', task_id)
         return False
     return True
 

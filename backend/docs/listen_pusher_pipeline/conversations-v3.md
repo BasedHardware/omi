@@ -230,7 +230,8 @@ claims and publication. Python and Go recording commits wake the same builder. I
 reserves one named task on the builder queue for `finished_at` plus 60 seconds. Late words can
 be due immediately. The task rechecks the deadline and moves it if speech continued.
 The model reads up to 6,000 o200k tokens of transcript. For longer recordings it reads the first
-and last 3,000. Allow 200 tokens for framing and 80 for the reply.
+and last 3,000. Allow 200 tokens for framing and 80 for the reply. The prompt asks for a title of up to
+7 words and a gist under 60 characters. Up to 120 and 160 characters are accepted.
 
 `POST /v1/conversations-v3/early-name` requires task OIDC. The payload holds `uid`, `cid`,
 `revision` and `due` (Unix seconds). The row's `v3_early_name` map holds the wake, claimed
