@@ -16,6 +16,8 @@ def test_inline_selection(monkeypatch, enabled):
     lookup = Mock(return_value=set())
     monkeypatch.setattr(purge, '_open_paths', lookup)
     monkeypatch.setattr(purge.jobs, 'owe_originals', Mock())
+    monkeypatch.setattr(purge.jobs, 'shared_originals', lambda uid: {})
+    monkeypatch.setattr(purge, '_is_another', lambda uid, name: True)
     rng = random.Random(17)
     for _ in range(100):
         items = []
@@ -41,6 +43,49 @@ def test_inline_selection(monkeypatch, enabled):
         assert lookup.call_count == int(enabled and matches)
     if not enabled:
         purge.jobs.owe_originals.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'metadata, names',
+    [
+        ({}, set()),
+        ({'conversation_id': 'a'}, {'a'}),
+        ({'conversation_id': 'unknown', 'final_conversation_ids': '["b"]'}, {'b'}),
+        ({'conversation_id': 'multiple', 'conversation_ids': '["a", "b"]'}, {'a', 'b'}),
+        ({'conversation_id': 'multiple', 'final_conversation_ids': '["b"]'}, {'multiple', 'b'}),
+        ({'conversation_id': 'multiple', 'conversation_ids': '["a"]'}, {'multiple', 'a'}),
+        ({'conversation_id': 'a', 'conversation_ids': '["b"]', 'final_conversation_ids': '["c"]'}, {'a', 'b', 'c'}),
+        ({'conversation_id': 'a', 'conversation_ids': '"a"'}, None),
+        ({'conversation_id': 'a', 'conversation_ids': '["a", 1]'}, None),
+        ({'conversation_id': 'a', 'conversation_ids': '["a", ""]'}, None),
+        ({'conversation_id': 'a', 'conversation_ids': ''}, None),
+        ({'conversation_id': 'a', 'final_conversation_ids': '{"a": 1}'}, None),
+    ],
+)
+def test_what_an_original_names(metadata, names):
+    assert purge._names(metadata) == names
+
+
+def test_a_sure_answer_does_not_wait_for_one_that_failed():
+    def ask(name):
+        if name == 'down':
+            raise RuntimeError(name)
+        return name == 'living'
+
+    assert purge._needed(['down', 'gone', 'living'], ask) and purge._needed(['living', 'down'], ask)
+    with pytest.raises(RuntimeError):
+        purge._needed(['down', 'gone'], ask)
+    assert not purge._needed(['gone'], ask) and not purge._needed([], ask)
+
+
+def test_each_conversation_is_looked_up_once_also_when_that_fails():
+    look = Mock(side_effect=[True, RuntimeError('down')])
+    ask = purge._asked_once(look)
+    assert ask('a') and ask('a')
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            ask('b')
+    assert look.call_count == 2
 
 
 def test_open_rows_are_checked_by_owner_and_path(monkeypatch):

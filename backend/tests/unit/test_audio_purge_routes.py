@@ -43,6 +43,7 @@ def endpoint(request, db, monkeypatch):
         conversation_frame_evidence if dev else conversations, 'delete_conversation_and_frame_evidence', Mock()
     )
 
+    monkeypatch.setattr(storage.audio_purge, '_left_before', lambda _: {})
     outer = []
 
     def untracked(*args):

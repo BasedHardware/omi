@@ -353,3 +353,180 @@ def test_finished_receipts_do_not_use_the_lookup_limit(plane, bucket, monkeypatc
     blob = original(plane, bucket)
     sweep(plane)
     assert not blob.exists() and not records(plane)
+
+
+storage_targets = storage.owner_storage_targets
+NAMED = {
+    'old links': dict(cid='multiple', conversation_ids='["c","n"]'),
+    'final links': dict(cid='c', final_conversation_ids='["c","n"]'),
+    'only the final link of the other': dict(cid='c', final_conversation_ids='["n"]'),
+    'sent before a conversation was known': dict(cid='unknown', final_conversation_ids='["c","n"]'),
+    'both kinds': dict(cid='multiple', conversation_ids='["c","n"]', final_conversation_ids='["n"]'),
+}
+
+
+def card(plane, cid, **row):
+    plane.client.document(f'users/{plane.uid}/conversations/{cid}').set({'created_at': jobs._now(), **row})
+
+
+def owner_deletes(plane, cid):
+    """The mark, the row, then the sweep, as the route does it."""
+    with deferred_batch_purges(plane.uid):
+        tombstones.record_deletion(plane.uid, cid, owes=tombstones.DeleteScope.CONVERSATION)
+    plane.client.document(f'users/{plane.uid}/conversations/{cid}').delete()
+    sweep(plane, cid)
+
+
+@pytest.mark.parametrize('order', ['cn', 'nc'])
+@pytest.mark.parametrize('names', NAMED.values(), ids=NAMED)
+def test_the_last_delete_takes_the_original(plane, bucket, sent, names, order):
+    for cid in 'cnz':
+        card(plane, cid)
+    blob = original(plane, bucket, **names)
+    alone = original(plane, bucket, cid='z', name='alone')
+    owner_deletes(plane, order[0])
+    assert blob.exists() and [row.get().get('last_outcome') for row in records(plane)] in (['shared'], [])
+    owner_deletes(plane, order[1])
+    assert not blob.exists() and not records(plane) and not _pass(sent)
+    assert alone.exists()
+
+
+@pytest.mark.parametrize('order', ['cnx', 'xnc', 'nxc'])
+@pytest.mark.parametrize(
+    'names', [dict(cid='multiple', conversation_ids='["c","n","x"]'), dict(final_conversation_ids='["c","n","x"]')]
+)
+def test_a_living_conversation_keeps_the_original(plane, bucket, sent, names, order):
+    for cid in 'cnxz':
+        card(plane, cid)
+    blob = original(plane, bucket, **names)
+    for cid in order[:2] + 'z':
+        owner_deletes(plane, cid)
+        assert blob.exists() and not _pass(sent)
+    assert {row.get().get('original_id') for row in records(plane)} == set(order[:2])
+    owner_deletes(plane, order[2])
+    assert not blob.exists() and not records(plane)
+
+
+@pytest.mark.parametrize('order', ['cn', 'nc', 'n'])
+@pytest.mark.parametrize('how', ['row', 'mark', 'by hand'])
+def test_merged_conversations_count_as_one(plane, bucket, sent, how, order):
+    """``m`` went into ``n``. What says so is its row, its mark, or only the job of a merge by hand."""
+    for cid in 'cn':
+        card(plane, cid)
+    if how == 'row':
+        card(plane, 'm', deleted=True, sync_merged_into='n')
+    elif how == 'mark':
+        plane.client.document(f'users/{plane.uid}/deleted_conversations/m').set({'sync_merged_into': 'n'})
+    else:
+        job = dict(uid=plane.uid, kind='conversation_merge', status='completed', phase='done', merge_target_id='n')
+        plane.client.document('conversation_finalization_jobs/merge').set({**job, 'conversation_ids': ['m']})
+    names = ['n', 'm'] if order == 'n' else ['c', 'm']
+    blob = original(plane, bucket, cid='multiple', conversation_ids=json.dumps(names))
+    owner_deletes(plane, order[0])
+    assert blob.exists() == (order != 'n')
+    for cid in order[1:]:
+        owner_deletes(plane, cid)
+    assert not blob.exists() and not records(plane) and not _pass(sent)
+
+
+@pytest.mark.parametrize(
+    'mark',
+    [
+        {'created_at': None, 'started_at': None},
+        {'created_at': 1, 'kept_by_merge': True},
+        {'created_at': 1, 'sync_merged_into': 'n'},
+        None,
+        'circle',
+    ],
+    ids=['gone before the delete', 'removed by a merge', 'its mark leads back', 'unknown', 'its row leads back'],
+)
+def test_only_the_owners_own_delete_counts(plane, bucket, mark):
+    card(plane, 'c')
+    if mark == 'circle':
+        card(plane, 'n', sync_merged_into='n')
+    elif mark:
+        plane.client.document(f'users/{plane.uid}/deleted_conversations/n').set(mark)
+    blob = original(plane, bucket, final_conversation_ids='["c","n"]')
+    owner_deletes(plane, 'c')
+    assert blob.exists() and [row.get().get('last_outcome') for row in records(plane)] == ['shared']
+
+
+@pytest.mark.parametrize('what', ['resolve', 'shared_originals', 'open_paths'])
+def test_a_failed_look_erases_nothing_and_is_repeated(plane, bucket, sent, monkeypatch, what):
+    for cid in 'cn':
+        card(plane, cid)
+    blob = original(plane, bucket, cid='multiple', conversation_ids='["c","n"]')
+    alone = original(plane, bucket, cid='n', name='alone')
+    owner_deletes(plane, 'c')
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs if what == 'shared_originals' else links, what, Mock(side_effect=RuntimeError('down')))
+        owner_deletes(plane, 'n')
+    assert blob.exists() == (what != 'shared_originals') and alone.exists() == (what == 'open_paths')
+    waiting = [row for row in records(plane) if row.get().get('last_outcome') == 'open']
+    assert [row.get().get('original_id') for row in waiting] == ['n']
+    due(waiting[0])
+    assert '"erased"' in _pass(sent)[0][1]
+    assert not blob.exists() and not alone.exists() and not records(plane)
+
+
+def test_a_legal_hold_keeps_what_an_earlier_delete_left(plane, bucket, sent):
+    for cid in 'cn':
+        card(plane, cid)
+    blob = original(plane, bucket, final_conversation_ids='["c","n"]')
+    owner_deletes(plane, 'c')
+    (row,) = records(plane)
+    legal_holds.place_legal_hold(plane.uid, issuer='legal_hold_service')
+    with pytest.raises(legal_holds.LegalHoldActive):
+        owner_deletes(plane, 'n')
+    assert blob.exists() and row.get().get('last_outcome') == 'shared' and not _pass(sent)
+    legal_holds.place_legal_hold(plane.uid, issuer='legal_hold_service', active=False)
+    sweep(plane, 'n')
+    assert not blob.exists() and not records(plane)
+
+
+def test_nothing_is_erased_without_a_new_delete(plane, bucket, sent):
+    """Both were deleted before the last one could take the file. It waits for the next delete of its owner."""
+    for cid in 'cnz':
+        card(plane, cid)
+    blob = original(plane, bucket, final_conversation_ids='["c","n"]')
+    owner_deletes(plane, 'c')
+    with deferred_batch_purges(plane.uid):
+        tombstones.record_deletion(plane.uid, 'n', owes=tombstones.DeleteScope.CONVERSATION)
+    plane.client.document(f'users/{plane.uid}/conversations/n').delete()
+    assert not _pass(sent) and blob.exists() and len(records(plane)) == 1
+    stranger = plane.client.collection(queue.SESSION_AUDIO_COLLECTION).document('stranger')
+    stranger.set({**records(plane)[0].get().to_dict(), 'original_owner': 'somebody else'})
+    owner_deletes(plane, 'z')
+    assert not blob.exists() and [row.id for row in records(plane)] == [stranger.id]
+    stranger.delete()
+
+
+def test_a_row_that_was_armed_again_is_not_retired(plane):
+    jobs.owe_originals(plane.uid, 'c', 'shared')
+    ((name, seen),) = jobs.shared_originals(plane.uid).items()
+    jobs.owe_originals(plane.uid, 'c', 'open')
+    jobs.settle_shared(seen)
+    (row,) = records(plane)
+    assert name == 'c' and row.get().get('last_outcome') == 'open' and not jobs.shared_originals(plane.uid)
+
+
+def test_an_unreadable_original_keeps_itself_and_every_row(plane, bucket):
+    for cid in 'cn':
+        card(plane, cid)
+    blob = original(plane, bucket, final_conversation_ids='{')
+    owner_deletes(plane, 'c')
+    owner_deletes(plane, 'n')
+    (row,) = records(plane)
+    assert blob.exists() and row.get().get('original_id') == 'c' and row.get().get('last_outcome') == 'shared'
+
+
+def test_an_account_wipe_takes_shared_originals_whoever_lives(plane, bucket, monkeypatch):
+    for cid in 'cn':
+        card(plane, cid)
+    blobs = [original(plane, bucket, name=str(at), **names) for at, names in enumerate(NAMED.values())]
+    owner_deletes(plane, 'c')
+    assert all(blob.exists() for blob in blobs)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')  # A local wipe leaves the storage alone.
+    monkeypatch.setattr(storage, 'owner_storage_targets', lambda uid: storage_targets(uid)[1:2])
+    storage.delete_all_user_storage_objects(plane.uid, before_page=lambda: None)
+    assert not any(blob.exists() for blob in blobs)

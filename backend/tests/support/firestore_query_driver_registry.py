@@ -631,6 +631,7 @@ _add(
         base={'collection': ref_collection('session_audio_purge_jobs'), 'now': T0},
     )
 )
+_add(DriverEntry('database.session_audio_purge_jobs.shared_originals', base={'uid': UID}))
 _add(
     DriverEntry(
         'database.privacy_check_metrics.observe_post_window_pending',
