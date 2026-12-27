@@ -1211,7 +1211,7 @@ def update_personas_async(uid: str):
             try:
                 recent = await _recent_conversations(uid) if private else None
             except ConversationMarkersUnavailable:
-                clear_persona_update_timestamp(uid, mark)
+                await run_blocking(db_executor, clear_persona_update_timestamp, uid, mark)
                 logger.warning(f"[PERSONAS] Conversations could not be read for uid={uid}")
                 return
             await asyncio.gather(*[update_persona_prompt(persona, recent=recent) for persona in personas])
