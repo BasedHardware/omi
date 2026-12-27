@@ -81,7 +81,7 @@ def test_sound_is_taken_back_once_another_deletion_is_done(phone, monkeypatch, b
         return gate(uid)
 
     monkeypatch.setattr(storage, 'audio_purge_gate', purge)
-    monkeypatch.setattr(resent_audio, 'GATE_WAITS', (0, 0, 0))
+    monkeypatch.setattr(go_session_audio, 'GATE_WAITS', (0, 0, 0))
     phone.world.bucket.after = lambda *_args: phone.world.row.update(deleted_spans=_deleted(0, 26))
     assert phone.send() == 'later' and phone.asked == 1
     # If that deletion never ends, the part stays until the recording is deleted.

@@ -62,6 +62,7 @@ class Bucket:
 
     def __init__(self):
         self.names, self.metadata, self.before, self.after = set(), {}, None, None
+        self.payloads = {}
         self.generations, self.versions = {}, count(1001)
 
     def blob(self, name):
@@ -87,8 +88,9 @@ class _Blob:
         if self.name not in self.bucket.names:
             raise NotFound('no object')
         self.metadata = self.bucket.metadata.get(self.name)
+        self.generation, self.metageneration = self.bucket.generations.get(self.name), 1
 
-    def upload_from_string(self, _payload, *, if_generation_match, **_options):
+    def upload_from_string(self, payload, *, if_generation_match, **_options):
         assert if_generation_match == 0  # Create-only: the save never replaces an object.
         _, _uid, cid, file = self.name.split('/')
         start = float(file.split('.opus')[0])
@@ -97,7 +99,7 @@ class _Blob:
         if self.name in self.bucket.names:
             raise PreconditionFailed('exists')
         self.bucket.names.add(self.name)
-        self.bucket.metadata[self.name] = dict(self.metadata)
+        self.bucket.metadata[self.name], self.bucket.payloads[self.name] = dict(self.metadata), payload
         self.generation = self.bucket.generations[self.name] = next(self.bucket.versions)
         self.metageneration = 1
         if self.bucket.after:
@@ -167,9 +169,9 @@ class _World:
         owner = hashlib.sha256(UID.encode()).hexdigest()
         return f'batch-pipeline/batch_pipeline_dev/session-staging/owners/{owner}/{key}/audio'
 
-    def stage(self, key, seconds, bound=None):
+    def stage(self, key, seconds, bound=None, wav=None):
         nonce = b'n' * 12
-        body = f'audio:{bound or key}:'.encode() + _wav(seconds)
+        body = f'audio:{bound or key}:'.encode() + (wav or _wav(seconds))
         self.staged[self.name(key)] = base64.b64encode(nonce + AESGCM(derive_key(UID)).encrypt(nonce, body, None))
 
     def blob(self, name, generation=None):

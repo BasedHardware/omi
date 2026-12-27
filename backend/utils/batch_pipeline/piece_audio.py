@@ -9,6 +9,9 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 from pydub import AudioSegment
 
 from database.audio_timeline import parse_span_blob_metadata
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.conversation_disclosure import disclose
+from models.pre_pairing_quarantine import utc_datetime
 from utils import encryption
 from utils.other import storage
 from utils.sync.merge_audio import pcm16_16k_slice
@@ -20,6 +23,24 @@ OPUS_COMPLEXITY = 5
 # Two connections can record different sound from the same millisecond, and a name is that millisecond. The second one
 # goes a millisecond further on, at most this many times.
 BESIDE = 5
+
+
+def undeleted(uid: str, row: dict, segments: list[dict], *, capture: bool = False) -> list[dict]:
+    """The lines without those of cards the owner deleted: they stay in the recording, but no reader shows them.
+
+    ``capture`` also takes a recording whose cards are still being built. Raises while a deletion is under way.
+    """
+    numbered = [{**segment, 'id': number} for number, segment in enumerate(segments)]
+    shown = disclose(uid, {**row, 'transcript_segments': numbered}, capture=capture)
+    if shown.incomplete:
+        raise BatchPrivacyBlocked('conversation_deleted')  # Look again later.
+    return [segments[line['id']] for line in (shown.row or {}).get('transcript_segments', ())]
+
+
+def touches_deleted(row: dict, start: float, end: float) -> bool:
+    """Whether the owner deleted a card over any of this time."""
+    spans = ((utc_datetime(span['start']), utc_datetime(span['end'])) for span in row.get('deleted_spans') or [])
+    return any(not (a and b) or (a.timestamp() < end and b.timestamp() > start) for a, b in spans)
 
 
 def retained_segments(row: dict, segments: list[dict], start: float, end: float, unit: str) -> list[dict]:
@@ -52,6 +73,25 @@ def slices(wav: bytes, start: float, parts: list[tuple[float, float]] | None) ->
     if parts is None:
         return [(start, pcm)] if pcm else []
     return [(start + a, cut) for a, b in parts if (cut := pcm16_16k_slice(pcm, a, b))]
+
+
+def copies(uid: str, conversation_id: str, start: float, end: float) -> list[Any]:
+    """What earlier saves stored of this whole piece, each object with its generation."""
+    bucket, found = storage.get_private_cloud_sync_bucket(), []
+    for beside in range(BESIDE + 1):
+        for name in names(uid, conversation_id, start + beside / 1000, 'standard'):
+            blob = bucket.blob(name)
+            try:
+                blob.reload(timeout=10, retry=None)
+            except NotFound:
+                continue
+            stored = blob.metadata or {}
+            span = parse_span_blob_metadata(stored)
+            # Only a save writes both marks. Its length is the sound's, the piece's times are the recording's clock.
+            own = stored.get('rendition') == 'sync-pcm-reencode' and 'pcm_sha256' in stored
+            if span and own and abs(span['samples'] / 16000 - end + start) <= 0.1:
+                found.append(blob)
+    return found
 
 
 def compare(bucket, name: str, timestamp: float, samples: int, pcm: bytes | None = None) -> str | int | None:

@@ -610,8 +610,10 @@ def test_a_recording_that_changes_during_a_write_gets_nothing_more(phone, why, w
 
     phone.world.bucket.after = after
     assert phone.send() == 'later' and phone.asked == 1
-    # What was written and looked at before the change stays, as all sound the recording had before it does.
-    assert len(writes) == last and len(phone.world.stored) == last - taken_back
+    # What was written and looked at before the change stays, as all sound the recording had before it does. Only a
+    # deletion also takes back what this upload wrote earlier: nobody recorded it yet, and it may be the deleted card's.
+    left = 0 if why in ('card deleted', 'silent part deleted', 'erasure under way') else last - taken_back
+    assert len(writes) == last and len(phone.world.stored) == left
     assert phone.world.projected == [] and set(phone.world.states.values()) == {'staged_missing'}
     assert [path for path in phone.world.client.rows if path[0] == 'session_audio_purge_jobs']
 
@@ -622,7 +624,8 @@ def test_only_what_this_upload_wrote_is_taken_back(phone):
     phone.world.states = dict.fromkeys(phone.world.states, 'staged_missing')
     phone.world.bucket.after = lambda *_args: CHANGES['card deleted'][0](phone)
     assert phone.send() == 'later' and set(phone.world.stored) == {'1790000000.000'}
-    assert phone.send() == 'not_needed' and set(phone.world.stored) == {'1790000000.000'} and phone.asked == 0
+    # Nobody recorded that sound, so the deleted card's goes when the piece is asked for again.
+    assert phone.send() == 'not_needed' and phone.world.stored == {} and phone.asked == 0
 
 
 def test_a_new_line_or_a_new_name_for_a_speaker_stops_nothing(phone):
@@ -670,6 +673,11 @@ def test_a_line_split_later_does_not_bring_its_deleted_half_back(phone, monkeypa
 def test_a_deletion_under_way_is_waited_for(phone):
     phone.world.row.update(recording=True, claims=[{'conversation_id': 'card'}])
     phone.world.row['v3_audio_purge_pending'] = True
+    assert phone.send() == 'later' and phone.world.stored == {} and phone.asked == 1
+
+
+def test_a_recording_whose_cards_are_still_being_built_is_waited_for(phone):
+    phone.world.row['v3_pending'] = True
     assert phone.send() == 'later' and phone.world.stored == {} and phone.asked == 1
 
 

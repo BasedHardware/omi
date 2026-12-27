@@ -6,6 +6,7 @@ out of order. A piece whose audio cannot be saved gets a state on its row, never
 """
 
 import logging
+import math
 import time
 from collections import Counter as Tally
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_wr
 from database.batch_pipeline_store import FirestoreStore
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database.record_projection_rebuild import go_only as _go_only
+from database.recording_cuts import SEND_BLOCKED
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.batch_pipeline import go_session, piece_audio
 from utils.batch_pipeline.artifact_policy import artifacts_for
@@ -103,6 +105,7 @@ UNIT = 'final:batch:'  # Before a piece's key on its lines. Python batch uses it
 MERGE_HOPS = 16
 # A long save records its progress this often, so one cut short does not start over.
 BATCH = 50
+GATE_WAITS = (1, 2, 4)  # Seconds between tries to erase while another deletion of the owner's is running.
 # A save ends here and workerd asks for the next one, because it holds a pool thread that may be held for 60 s.
 SAVE_SECONDS = 45
 for _outcome in (*SETTLED, 'row_sync_off', 'failed', 'erased'):
@@ -294,7 +297,11 @@ def _segments(uid, row) -> list[dict]:
     return units
 
 
-def _parts(retained, segments: int) -> list[tuple[float, float]] | None:
+def _deletions(row: dict) -> tuple:
+    return row.get('deleted_spans') or None, row.get(SEND_BLOCKED) or None, bool(row.get('v3_audio_purge_pending'))
+
+
+def _parts(retained, segments: float) -> list[tuple[float, float]] | None:
     """None for the whole piece, or only the parts whose words are left."""
     if sum(not s['split_piece'] for s in retained) >= segments:
         return None
@@ -324,12 +331,16 @@ def _save_piece(save: 'Save', piece: dict) -> str:
 
     if not piece['segments']:
         return 'no_words'
+    cut = piece_audio.touches_deleted(save.row, start, end)
+    if cut and not save.dry_run:
+        save.take_back(key, start, end)
     retained = piece_audio.retained_segments(save.row, save.segments, start, end, f'final:batch:{key}')
     if not retained:
         return 'no_retained_text'
     if not piece['audio_uri']:
         return 'staged_missing'
-    parts = _parts(retained, piece['segments'])
+    # Beside a card the owner deleted only the lines that are left are stored, never the whole piece.
+    parts = _parts(retained, math.inf if cut else piece['segments'])
     item = _Piece(
         segment_id=key,
         owner_id=save.uid,
@@ -385,7 +396,7 @@ class Save:
         self.last_try = last_try
         self.client, self.uid, self.session, self.origin, self.target = client, uid, session, origin, target
         self.row, self.level, self.dry_run, self.deadline = row, level, dry_run, deadline
-        self.segments = self.lines_of(row)
+        self.segments = piece_audio.undeleted(uid, row, self.lines_of(row), capture=True)
         self.artifacts = artifacts_for(FirestoreStore(f'batch_pipeline_{current_stage()}'))
         self.counts: Tally[str] = Tally()
         self.obligation: str | None = None
@@ -436,12 +447,19 @@ class Save:
 
     def erase(self, written: list[tuple[str, Any]]) -> None:
         """Erase what this save wrote for these pieces: those generations only, never an object it found."""
-        with storage.audio_purge_gate(self.uid):
-            for _, blob in written:
-                try:
-                    audio_purge.delete_generation(blob)
-                except NotFound:
-                    pass  # Another erasure was first.
+        for wait in (*GATE_WAITS, None):
+            try:
+                with storage.audio_purge_gate(self.uid):
+                    for _, blob in written:
+                        try:
+                            audio_purge.delete_generation(blob)
+                        except NotFound:
+                            pass  # Another erasure was first.
+                break
+            except legal_holds.DestructiveOperationInProgress:
+                if wait is None:
+                    raise
+                time.sleep(wait)
         relist = self._relist()
         erased = {key for key, _ in written}  # A piece can have written several objects.
         PIECES.labels('erased').inc(len(erased))
@@ -450,6 +468,14 @@ class Save:
             if self.states.pop(key, None) == 'saved':
                 self.counts['stored'] -= 1
         self.unsettled = [(key, blob) for key, blob in self.unsettled if key not in erased]
+
+    def take_back(self, key: str, start: float, end: float) -> None:
+        """A save that broke off can have stored this whole piece before the owner deleted a card in it."""
+        if whole := piece_audio.copies(self.uid, self.target, start, end):
+            try:
+                self.erase([(key, blob) for blob in whole])
+            except legal_holds.LegalHoldActive:
+                pass  # A hold keeps everything the owner has.
 
     def _relist(self) -> str:
         """A save running beside this one may have listed what was just erased, and one listed object that is gone
@@ -465,9 +491,13 @@ class Save:
         """Only a target that is still the same live conversation after a write may be recorded."""
         if self.obligation is None:
             return None
-        state, now, _ = self.target_now()
+        state, now, row = self.target_now()
         if (state, now) == ('live', self.target):
-            return None
+            if _deletions(row or {}) == _deletions(self.row):
+                return None
+            # The owner deleted a card meanwhile: its sound may be in what this save wrote. The next save reads anew.
+            self.erase(self.unsettled)
+            return 'target_changed'
         return 'merging' if state == 'merging' else 'target_changed'
 
     def run(self, pieces) -> tuple[str, dict[str, str]]:

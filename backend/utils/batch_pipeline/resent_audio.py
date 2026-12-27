@@ -14,7 +14,6 @@ import math
 import os
 import re
 import shutil
-import sys
 import time
 from collections import Counter as Tally
 from datetime import datetime, timedelta, timezone
@@ -27,7 +26,6 @@ from prometheus_client import Counter
 from database import audio_resend, transcript_pointer
 from database.audio_timeline import chunk_span
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.conversation_disclosure import disclose
 from database.legal_holds import DestructiveOperationInProgress
 from database.missing_target_placement_reads import rows_touching
 from models.pre_pairing_quarantine import is_pre_pairing_quarantine_held
@@ -66,7 +64,6 @@ SIDE_BY_SIDE = 2.0
 # A stored chunk without a known length is assumed to last this long, the longest piece there is.
 UNKNOWN_SECONDS = 310.0
 SAME_START = piece_audio.TOLERANCE
-GATE_WAITS = (1, 2, 4)  # Seconds between tries to erase while another deletion of the owner's is running.
 
 
 def wanted(uid: str, page: int) -> tuple[list[dict], int | None]:
@@ -209,15 +206,6 @@ class _Merged(Exception):
     """The recording was merged into another conversation."""
 
 
-def _undeleted(uid: str, row: dict, segments: list[dict]) -> list[dict]:
-    """The lines without those of cards the owner deleted: they stay in the recording, but no reader shows them."""
-    numbered = [{**segment, 'id': number} for number, segment in enumerate(segments)]
-    shown = disclose(uid, {**row, 'transcript_segments': numbered})
-    if shown.incomplete:
-        raise BatchPrivacyBlocked('conversation_deleted')  # A deletion may be under way: look again later.
-    return [segments[line['id']] for line in (shown.row or {}).get('transcript_segments', ())]
-
-
 def _lines(segments: list[dict]) -> set[tuple]:
     return {(segment['unit'], segment['start'], segment['end']) for segment in segments}
 
@@ -235,9 +223,7 @@ class _ResentSave(go_session_audio.Save):
         super().__init__(*args)
         if self.target != self.origin:
             raise _Merged
-        whole = len(self.segments)
-        self.segments = _undeleted(self.uid, self.row, self.segments)
-        self.cut = len(self.segments) < whole
+        self.segments = piece_audio.undeleted(self.uid, self.row, self.segments)  # Waits for unfinished cards too.
         self.wavs, self.consent = wavs, consent
         self.lines, self.rules, self.changed = _lines(self.segments), _rules(self.row), False
         self._taken: list[tuple[float, float, str]] | None = None
@@ -246,9 +232,6 @@ class _ResentSave(go_session_audio.Save):
 
     def run(self, pieces):
         self._around = min(p['capture_start'] for p in pieces), max(p['capture_end'] for p in pieces)
-        if self.cut:
-            # A line split after it was transcribed can hide that a part is gone: store line by line, never whole.
-            pieces = [{**piece, 'segments': sys.maxsize} for piece in pieces]
         done = super().run(pieces)
         if self.changed:
             raise BatchPrivacyBlocked('target_changed')  # Not final: what is left of the recording may still be stored.
@@ -271,14 +254,6 @@ class _ResentSave(go_session_audio.Save):
                 return refusal, ''
         return refusal, level
 
-    def erase(self, written) -> None:
-        for wait in GATE_WAITS:
-            try:
-                return super().erase(written)
-            except DestructiveOperationInProgress:
-                time.sleep(wait)  # Nobody comes back for this sound if it can't be erased now.
-        super().erase(written)
-
     def _recording_changed(self) -> str | None:
         """Whether the owner deleted, hid, merged or cut the recording since this save read it, and what then becomes of
         the sound just written. ``gone`` leaves it to the erasure this save owes: a merge may be copying it, and a hold
@@ -289,7 +264,7 @@ class _ResentSave(go_session_audio.Save):
         if _rules(row) != self.rules:
             return 'sync_off'
         try:
-            left = _undeleted(self.uid, row, self.lines_of(row))
+            left = piece_audio.undeleted(self.uid, row, self.lines_of(row))
         except (
             BatchPrivacyBlocked,
             ValueError,

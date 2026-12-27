@@ -18,3 +18,9 @@ list between claim and save and a damaged replacement.
 
 `omi_go_session_audio_missing_newest_upload_seconds` is the upload time of the newest staged copy a saver found missing.
 Compare it with the time of the last known loss: anything later is a new one.
+
+A recording keeps the lines of a card its owner deleted, and `deleted_spans` says when that card was. A save stores nothing
+of them. A piece that lies beside a deleted card is stored line by line, without the pauses. While a deletion's cut isn't
+written yet the save waits. When a card is deleted during a save, the save takes back what `workerd` hasn't recorded and the
+next one stores what is left. Audio recorded as saved before the deletion is not changed here.
+[Tests](../../../tests/unit/test_go_session_audio_deleted_card.py) read every stored object back.
