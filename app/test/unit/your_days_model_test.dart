@@ -29,6 +29,33 @@ DailySummary _recap(String date) => DailySummary(
     );
 
 void main() {
+  test('a slow first count cannot undo a newer pull to refresh', () async {
+    final day = DateTime(2026, 12, 4);
+    final range = DayRange.single(day);
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final store = MemoryYourDaysCacheStore();
+    final source = YourDaysSource(
+      store: store,
+      loadRecaps: ({int limit = 30, int offset = 0}) async => (items: <DailySummary>[], ok: true),
+      loadConversations: (start, end) async {
+        if (!started.isCompleted) {
+          started.complete();
+          await release.future;
+          return (items: <ServerConversation>[], ok: true, truncated: false);
+        }
+        return (items: [_c('new', day)], ok: true, truncated: false);
+      },
+    );
+    final first = source.refresh(range, today: day);
+    await started.future;
+    await source.refresh(range, today: day, fresh: true);
+    release.complete();
+    await first;
+    expect(source.snapshot(range, today: day).counts[day], 1);
+    expect(YourDaysSource(store: store).snapshot(range, today: day).counts[day], 1);
+  });
+
   group('weekStartOf', () {
     test('Sunday-first and Monday-first weeks', () {
       final friday = DateTime(2026, 12, 4, 15, 30);

@@ -314,12 +314,13 @@ class YourDaysSource {
   Future<({bool ok, bool truncated})> _listDay(DateTime day, {required bool urgent, required bool fresh}) {
     final running = _listing[day];
     if (running != null && !fresh) return running;
-    final read = () async {
+    late final Future<({bool ok, bool truncated})> read;
+    read = () async {
       await _gate.acquire(urgent: urgent);
       try {
         final range = DayRange.single(day);
         final result = await _loadConversations(range.start, range.endInclusive);
-        if (result.ok) {
+        if (result.ok && identical(_listing[day], read)) {
           _listed[day] =
               ListedCount(countConversations(result.items), readAt: clock.now(), truncated: result.truncated);
         }
