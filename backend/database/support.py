@@ -26,16 +26,12 @@ def get_support_activity(target_uid: str, *, firestore_client: Any = None) -> di
     if not clean_uid:
         return {}
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    try:
-        snapshot = (
-            client.collection('users').document(clean_uid).get(field_paths=['last_active_at', 'last_active_platform'])
-        )
-        if not snapshot.exists:
-            return {}
-        return snapshot.to_dict() or {}
-    except Exception as e:
-        logger.warning("Failed to fetch support activity for %s: %s", clean_uid, type(e).__name__)
+    snapshot = (
+        client.collection('users').document(clean_uid).get(field_paths=['last_active_at', 'last_active_platform'])
+    )
+    if not snapshot.exists:
         return {}
+    return snapshot.to_dict() or {}
 
 
 def write_support_audit(
@@ -66,7 +62,5 @@ def write_support_audit(
     try:
         client.collection('support_audit_log').document().set(row)
     except Exception as e:
-        logger.warning(
-            "Failed to persist support audit for actor %s target %s: %s", clean_actor, clean_target, type(e).__name__
-        )
+        logger.warning("Failed to persist support audit: %s", type(e).__name__)
         raise

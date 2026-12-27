@@ -94,12 +94,10 @@ def test_get_support_activity(caplog):
     # Empty UID -> returns {}
     assert support_db.get_support_activity("", firestore_client=mock_client) == {}
 
-    # Exception fails safe without leaking exception message
+    # Exception propagates so /v1/support/lookup fails closed (503)
     mock_client.collection.return_value.document.return_value.get.side_effect = RuntimeError("Secret token leak")
-    with caplog.at_level(logging.WARNING):
-        assert support_db.get_support_activity("target-123", firestore_client=mock_client) == {}
-    assert "Secret token leak" not in caplog.text
-    assert "Failed to fetch support activity for target-123: RuntimeError" in caplog.text
+    with pytest.raises(RuntimeError, match="Secret token leak"):
+        support_db.get_support_activity("target-123", firestore_client=mock_client)
 
 
 def test_write_support_audit_trace_and_lookup():
@@ -154,4 +152,6 @@ def test_write_support_audit_exception_raises(caplog):
                 firestore_client=mock_client,
             )
     assert "Sensitive Outage Details" not in caplog.text
-    assert "Failed to persist support audit for actor admin-1 target user-2: Exception" in caplog.text
+    assert "admin-1" not in caplog.text
+    assert "user-2" not in caplog.text
+    assert "Failed to persist support audit: Exception" in caplog.text
