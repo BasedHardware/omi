@@ -1,8 +1,10 @@
 package taskintegrationsstore_test
 
 import (
+	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -56,6 +58,47 @@ func TestRefreshRechecksSignIn(t *testing.T) {
 			}
 			if tc.status == 401 && calls != 1 || tc.status == 200 && calls != 2 {
 				t.Errorf("unexpected provider call count %d", calls)
+			}
+		})
+	}
+}
+
+// A directory read can also rotate a token. Losing the caller does not
+// revoke the grant, but deletion between admission and the write does.
+func TestDirectoryRefreshAfterDisconnect(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		deleting bool
+		want     string
+	}{
+		{"active", false, "rotated"},
+		{"deleting", true, "old"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, nil, nil)
+			path := root + "task_integrations/asana"
+			f.seed(path, row{"connected": true, "access_token": "before", "refresh_token": "old"})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			exchanged := false
+			tr := refreshTransport(func(r *http.Request) *http.Response {
+				if r.URL.Path != "/-/oauth_token" {
+					t.Fatal("directory request after disconnect")
+				}
+				exchanged = true
+				cancel()
+				if tc.deleting {
+					f.bench.Mark(t, uid, row{"wipe_status": "completed"})
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"access_token":"fresh","refresh_token":"rotated"}`))}
+			})
+			provider := taskintegrationsstore.Providers{Store: taskintegrationsstore.New(f.bench.Store, nil, nil, nil), Clock: clock.Fixed{T: f.now}, Client: &http.Client{Transport: tr}, ClientID: "test", ClientSecret: "test"}
+			h := apitest.Handler(taskintegrations.AsanaUnit(provider), apitest.Deps{Gate: emulatorGate{f.bench.Store}, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity})
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/task-integrations/asana/workspaces", nil)
+			req.Header.Set("Authorization", apitest.Bearer(uid))
+			h.ServeHTTP(httptest.NewRecorder(), req)
+			if !exchanged || f.get(path)["refresh_token"] != tc.want {
+				t.Error("refresh did not respect the account deletion fence")
 			}
 		})
 	}

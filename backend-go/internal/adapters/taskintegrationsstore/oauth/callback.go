@@ -81,6 +81,8 @@ func (s Callbacks) Exchange(ctx context.Context, c apix.Call, key, code, state s
 	if err := c.Err(); err != nil {
 		return "", err
 	}
+	ctx, c, cancel := apix.ProviderCall(ctx, c)
+	defer cancel()
 	raw, ok, err := s.Redis.GetDel(ctx, "oauth_state:"+state)
 	if err != nil {
 		return "", err

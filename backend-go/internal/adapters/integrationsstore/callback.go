@@ -38,6 +38,8 @@ func (g Google) Redeem(ctx context.Context, c apix.Call, state, code string) (bo
 	if err := c.Err(); err != nil {
 		return false, err
 	}
+	ctx, c, cancel := apix.ProviderCall(ctx, c)
+	defer cancel()
 	raw, ok, err := g.Redis.GetDel(ctx, "oauth_state:"+state)
 	if err != nil || !ok {
 		return false, err

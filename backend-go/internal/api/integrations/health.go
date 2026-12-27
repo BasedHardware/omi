@@ -165,7 +165,7 @@ func healthReport(d map[string]any) (map[string]any, []string) {
 }
 
 func (w writes) syncHealth(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
-	obj, err := requestObject(in)
+	obj, err := apix.ModelObject(in)
 	if err != nil {
 		return apix.Output{}, err
 	}

@@ -8,9 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/taskintegrationsstore/oauth"
 	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
@@ -26,106 +24,27 @@ func failedCreate(reason string) directoryRow {
 	return directoryRow{"success": false, "error": reason, "external_task_id": nil}
 }
 
-// ISO week 1 contains January 4. A missing weekday means Monday.
-func weekDate(raw string) string {
-	year, err := strconv.Atoi(raw[:4])
-	if err != nil || year <= 0 {
-		return ""
-	}
-	sep := ""
-	if raw[4] == '-' {
-		sep = "-"
-	}
-	end := 7 + len(sep)
-	if len(raw) < end {
-		return ""
-	}
-	week, err := strconv.Atoi(raw[end-2 : end])
-	if err != nil || week < 1 || week > 53 {
-		return ""
-	}
-	day := 1
-	if len(raw) > end+len(sep) && strings.HasPrefix(raw[end:], sep) {
-		digit := raw[end+len(sep)]
-		if digit >= '0' && digit <= '9' {
-			day = int(digit - '0')
-			if day < 1 || day > 7 {
-				return ""
-			}
-			end += len(sep) + 1
-		}
-	}
-	jan4 := time.Date(year, time.January, 4, 0, 0, 0, 0, time.UTC)
-	date := jan4.AddDate(0, 0, 7*(week-1)+day-1-(int(jan4.Weekday())+6)%7)
-	if y, w := date.ISOWeek(); y != year || w != week || date.Year() > 9999 {
-		return ""
-	}
-	return date.Format(time.DateOnly) + raw[end:]
-}
-
 func parseTaskDate(raw string) (time.Time, bool, bool) {
-	if len(raw) >= 7 && (raw[4] == 'W' || raw[4:6] == "-W") {
-		raw = weekDate(raw)
+	at, offset, aware, ok := pyvalue.ISOFields(raw)
+	// CPython uses timezone.utc if the offset has no whole seconds.
+	if offset > -time.Second && offset < time.Second {
+		offset = 0
 	}
-	if len(raw) < 8 || strings.HasPrefix(raw, "0000") {
-		return time.Time{}, false, false
-	}
-	date := time.DateOnly
-	if raw[4] != '-' {
-		date = "20060102"
-	}
-	if len(raw) <= len(date) {
-		at, err := time.Parse(date, raw)
-		return at, false, err == nil
-	}
-	_, width := utf8.DecodeRuneInString(raw[len(date):])
-	clock := raw[len(date)+width:]
-	raw = raw[:len(date)] + "T" + clock
-	zone := ""
-	if i := strings.IndexAny(clock, "Z+-"); i >= 0 {
-		switch len(clock) - i {
-		case 1, 6:
-			zone = "Z07:00"
-		case 3:
-			zone = "-07"
-		case 5:
-			zone = "-0700"
-		default:
-			return time.Time{}, false, false
-		}
-		clock = clock[:i]
-	}
-	if i := strings.IndexAny(clock, ".,"); i >= 0 {
-		// fromisoformat treats a fraction after hours or minutes as fractional seconds.
-		switch i {
-		case 2:
-			raw = raw[:len(date)+1+i] + ":00:00" + raw[len(date)+1+i:]
-			clock = clock[:i] + ":00:00"
-		case 4:
-			raw = raw[:len(date)+1+i] + "00" + raw[len(date)+1+i:]
-			clock = clock[:i] + "00"
-		case 5:
-			raw = raw[:len(date)+1+i] + ":00" + raw[len(date)+1+i:]
-			clock = clock[:i] + ":00"
-		default:
-			clock = clock[:i]
-		}
-	}
-	layout := map[int]string{2: "15", 4: "1504", 5: "15:04", 6: "150405", 8: "15:04:05"}[len(clock)]
-	if layout == "" {
-		return time.Time{}, false, false
-	}
-	at, err := time.Parse(date+"T"+layout+zone, raw)
-	_, off := at.Zone()
-	return at, zone != "", err == nil && off > -86400 && off < 86400
+	return at.Add(-offset), aware, ok
 }
 
 func (s Providers) prepare(ctx context.Context, c apix.Call, key string, data directoryRow) error {
 	if key != "asana" && key != "google_tasks" {
 		return nil
 	}
-	if _, ok := data["expires_at"].(string); !ok && pyvalue.WithBytes(data["expires_at"]) {
-		return invalidDirectory()
+	// datetime.replace raises TypeError for Python's string arguments.
+	// Treat a Firestore timestamp like a malformed expiry and refresh.
+	switch data["expires_at"].(type) {
+	case string, time.Time:
+	default:
+		if pyvalue.WithBytes(data["expires_at"]) {
+			return invalidDirectory()
+		}
 	}
 	if key == "google_tasks" && !pyvalue.WithBytes(data["expires_at"]) {
 		return s.refresh(ctx, c, key, data)
@@ -156,6 +75,8 @@ func (s Providers) CreateExternal(ctx context.Context, c apix.Call, key string, 
 	if raw != "" && !valid {
 		return nil, directoryFailure(400, "Invalid due_date; expected an ISO 8601 date string")
 	}
+	ctx, c, cancel := apix.ProviderCall(ctx, c)
+	defer cancel()
 	if err = s.prepare(ctx, c, key, data); err != nil {
 		return nil, err
 	}

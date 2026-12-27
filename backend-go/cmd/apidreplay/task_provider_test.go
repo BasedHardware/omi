@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
@@ -46,9 +48,67 @@ type providerCall struct {
 	Auth    string `json:"auth_sha256"`
 }
 
+// For disconnect cases use a real loopback client. Block the provider
+// response or the first fenced transaction read until net/http observes
+// the closed connection. Capture the handler output even after it closes.
+func taskDisconnect(t *testing.T, phase string, costs []docstore.Accounting) (func(int), func(http.Handler, *httptest.ResponseRecorder, *http.Request)) {
+	t.Helper()
+	if phase == "" {
+		return nil, func(h http.Handler, w *httptest.ResponseRecorder, r *http.Request) { h.ServeHTTP(w, r) }
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	gone := make(chan struct{})
+	disconnect := sync.OnceFunc(func() {
+		cancel()
+		select {
+		case <-gone:
+		case <-time.After(5 * time.Second):
+			t.Error("server never observed disconnect")
+		}
+	})
+	serve := func(h http.Handler, w *httptest.ResponseRecorder, req *http.Request) {
+		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			context.AfterFunc(r.Context(), func() { close(gone) })
+			h.ServeHTTP(w, r)
+		}))
+		defer server.Close()
+		clientReq, err := http.NewRequestWithContext(ctx, req.Method, server.URL+req.RequestURI, req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clientReq.Header = req.Header
+		resp, err := server.Client().Do(clientReq)
+		if err == nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("expected client disconnect, got %v", err)
+		}
+	}
+	if phase == "store" {
+		var exchanged atomic.Bool
+		read := costs[0].Read
+		costs[0].Read = func(collection, kind, caller string, n int) {
+			read(collection, kind, caller, n)
+			if exchanged.Load() {
+				disconnect()
+			}
+		}
+		return func(int) { exchanged.Store(true) }, serve
+	}
+	return func(i int) {
+		if phase == "exchange" || phase == "retry" && i == 1 {
+			disconnect()
+		}
+	}, serve
+}
+
 // Replay the response sequence, comparing each request with the one the
 // Python transport actually sent, including the retry's authorization.
-func taskStub(t *testing.T, dir string) *http.Client {
+func taskStub(t *testing.T, dir string, onCall func(int)) *http.Client {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(dir, filepath.Base(t.Name())+".json"))
 	if err != nil {
@@ -91,6 +151,9 @@ func taskStub(t *testing.T, dir string) *http.Client {
 		if got != want {
 			t.Errorf("provider call %d: got %+v want %+v", i, got, want)
 		}
+		if onCall != nil {
+			onCall(i)
+		}
 		reply := c.Given.Providers[i].Respond
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(reply.Status)
@@ -116,7 +179,7 @@ func taskReplay(t *testing.T, unit string) {
 	dir := unpackCases(t, unit)
 	replay(t, dir, func(t *testing.T, e env) apix.Unit {
 		t.Helper()
-		p := taskintegrationsstore.Providers{Store: taskintegrationsstore.New(e.Docs, nil, nil, nil), Client: taskStub(t, dir), Clock: e.Clock, ClientID: e.Variables["ASANA_CLIENT_ID"], ClientSecret: e.Variables["ASANA_CLIENT_SECRET"], GoogleID: e.Variables["GOOGLE_TASKS_CLIENT_ID"], GoogleSecret: e.Variables["GOOGLE_TASKS_CLIENT_SECRET"]}
+		p := taskintegrationsstore.Providers{Store: taskintegrationsstore.New(e.Docs, nil, nil, nil), Client: taskStub(t, dir, e.ProviderCall), Clock: e.Clock, ClientID: e.Variables["ASANA_CLIENT_ID"], ClientSecret: e.Variables["ASANA_CLIENT_SECRET"], GoogleID: e.Variables["GOOGLE_TASKS_CLIENT_ID"], GoogleSecret: e.Variables["GOOGLE_TASKS_CLIENT_SECRET"]}
 		switch unit {
 		case "task-callback":
 			env := e.Variables

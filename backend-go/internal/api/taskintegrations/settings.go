@@ -1,7 +1,6 @@
 package taskintegrations
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,13 +24,13 @@ type Settings interface {
 // SettingsUnit mounts only the connection mutations, without provider calls.
 func SettingsUnit(store Settings, clk clock.Clock) apix.Unit {
 	const path = "/v1/task-integrations/{app_key}"
-	write := policy(apix.EffectMutation, 1<<20)
+	write := policy(apix.EffectMutation, 1<<20, "Content-Type")
 	write.AuthActivity = apix.AuthWithActivityHooks
 	remove := policy(apix.EffectMutation, apix.BodyNone)
 	remove.AuthActivity = apix.AuthWithActivityHooks
 	return apix.Unit{Name: "task-settings", Reasons: Reasons(), Routes: []apix.Route{
 		{Method: "PUT", Pattern: "/v1/task-integrations/default", Policy: write, Handle: func(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
-			d, err := connectionFields(in.Body)
+			d, err := apix.ModelObject(in)
 			if err != nil {
 				return apix.Output{}, err
 			}
@@ -46,7 +45,7 @@ func SettingsUnit(store Settings, clk clock.Clock) apix.Unit {
 			return apix.Output{Body: Document{"default_app": key}}, mapError(store.SetDefault(ctx, c, key))
 		}},
 		{Method: "PUT", Pattern: path, Policy: write, Handle: func(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
-			d, err := connectionData(in.Body)
+			d, err := connectionData(in)
 			if err != nil {
 				return apix.Output{}, err
 			}
@@ -70,26 +69,8 @@ func SettingsUnit(store Settings, clk clock.Clock) apix.Unit {
 	}}
 }
 
-func connectionFields(body []byte) (Document, error) {
-	if len(body) == 0 {
-		return nil, apix.Invalid(issue("missing", "body", "", "Field required", nil))
-	}
-	raw, err := rawBody(bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf}))
-	if err != nil {
-		return nil, err
-	}
-	if raw == nil {
-		return nil, apix.Invalid(issue("missing", "body", "", "Field required", nil))
-	}
-	d, ok := raw.(map[string]any)
-	if !ok {
-		return nil, apix.Invalid(issue("model_attributes_type", "body", "", "Input should be a valid dictionary or object to extract fields from", raw))
-	}
-	return d, nil
-}
-
-func connectionData(body []byte) (Document, error) {
-	raw, err := connectionFields(body)
+func connectionData(in apix.Input) (Document, error) {
+	raw, err := apix.ModelObject(in)
 	if err != nil {
 		return nil, err
 	}

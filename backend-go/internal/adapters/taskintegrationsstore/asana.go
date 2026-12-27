@@ -87,6 +87,8 @@ func (s Providers) refresh(ctx context.Context, c apix.Call, key string, data di
 	if key == "google_tasks" {
 		form = strings.TrimPrefix(form, "grant_type=refresh_token&") + "&grant_type=refresh_token"
 	}
+	ctx, c, cancel := apix.ProviderCall(ctx, c)
+	defer cancel()
 	code, result, err := s.request(ctx, c, path, "", form)
 	if err != nil && (code == 0 || code == 200) {
 		return directoryFailure(500, "Failed to refresh "+name+" token due to an internal error")

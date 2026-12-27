@@ -13,10 +13,10 @@ type TaskCreator interface {
 
 // ProviderUnit preserves the provider's application-level failures in a 200 response.
 func ProviderUnit(store TaskCreator) apix.Unit {
-	p := policy(apix.EffectMutation, 1<<20)
+	p := policy(apix.EffectMutation, 1<<20, "Content-Type")
 	p.AuthActivity = apix.AuthWithActivityHooks
 	route := apix.Route{Method: "POST", Pattern: "/v1/task-integrations/{app_key}/tasks", Policy: p, Handle: func(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
-		d, err := connectionFields(in.Body)
+		d, err := apix.ModelObject(in)
 		if err != nil {
 			return apix.Output{}, err
 		}

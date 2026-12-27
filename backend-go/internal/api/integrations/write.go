@@ -1,7 +1,6 @@
 package integrations
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"math"
@@ -24,6 +23,7 @@ func Writes(store Writer, c clock.Clock) apix.Unit {
 	p.Effect = apix.EffectMutation
 	put := p
 	put.JSONBody = true
+	put.Headers = []string{"Content-Type"}
 	put.MaxBodyBytes = 1 << 20
 	const path = "/v1/integrations/{app_key}"
 	w := writes{store, c}
@@ -37,25 +37,6 @@ func Writes(store Writer, c clock.Clock) apix.Unit {
 type writes struct {
 	store Writer
 	clock clock.Clock
-}
-
-func requestObject(in apix.Input) (map[string]any, error) {
-	var raw any
-	decoder := json.NewDecoder(bytes.NewReader(bytes.TrimPrefix(in.Body, []byte{0xef, 0xbb, 0xbf})))
-	decoder.UseNumber()
-	if len(in.Body) > 0 {
-		if err := decoder.Decode(&raw); err != nil {
-			return nil, apix.BadJSON(decoder.InputOffset())
-		}
-	}
-	if raw == nil {
-		return nil, apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"body"}, Msg: "Field required"})
-	}
-	obj, ok := raw.(map[string]any)
-	if !ok {
-		return nil, apix.Invalid(apix.Issue{Type: "model_attributes_type", Loc: []any{"body"}, Input: raw, Msg: "Input should be a valid dictionary or object to extract fields from"})
-	}
-	return obj, nil
 }
 
 func fieldError(name, kind, message string, input any) apix.Issue {
@@ -88,7 +69,7 @@ func connection(raw any) (bool, []apix.Issue) {
 }
 
 func (w writes) connect(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
-	obj, err := requestObject(in)
+	obj, err := apix.ModelObject(in)
 	if err != nil {
 		return apix.Output{}, err
 	}

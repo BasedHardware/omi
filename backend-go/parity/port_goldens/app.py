@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+from .disconnect import disconnect_at
 from .providers import PROVIDER_BASE_URL_ENV, ProviderStub, redirect_http_apis, redirect_twilio_api
 from .snapshot import SERVER_TIME, Emulator, changed_documents
 
@@ -614,6 +615,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         from fastapi.testclient import TestClient
 
         logging.disable(logging.CRITICAL)
+        if given.get('disconnect'):
+            app = disconnect_at(app, stub, given['disconnect'])
         client = TestClient(app, raise_server_exceptions=False)
         baseline = set(threading.enumerate())
         started = time.time()
@@ -635,6 +638,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             # fake afterwards, as they do for every other case.
             with _redis_outage(fake_redis) if given.get('redis_down') else nullcontext():
                 response = client.request(when['method'], when['path'], **request)
+                if given.get('disconnect') and not app.fired:
+                    raise AssertionError('disconnect point never reached')
                 quiet = _quiesce(cost, baseline)
             # Emitters finish before the frozen `time.time` is released: fakeredis stamps each
             # expiry on that clock, so a key written with a TTL reads as expired on the real one.
