@@ -1,17 +1,6 @@
 """Hermetic unit tests for CSAT client injection, comment bounds, and Firestore fail-open resilience."""
 
-import os
-import sys
-from pathlib import Path
 from unittest.mock import MagicMock
-import pytest
-
-BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
-os.environ.setdefault("ENCRYPTION_SECRET", "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv")
-sys.path.insert(0, str(BACKEND_DIR))
-from tests.unit.memory_import_isolation import install_database_client_stub
-
-install_database_client_stub()
 
 import database.csat as csat_db
 
@@ -59,7 +48,8 @@ def test_get_product_config_caches_fail_open_for_ttl(monkeypatch):
     assert mock_client.collection.call_count == 1
 
 
-def test_submit_rating_truncates_long_comment():
+def test_submit_rating_truncates_long_comment(monkeypatch):
+    monkeypatch.setattr(csat_db, "get_memory_cache", lambda: _MemoryCache())
     mock_client = MagicMock()
     mock_doc = MagicMock()
     mock_client.collection.return_value.document.return_value = mock_doc
@@ -82,7 +72,8 @@ def test_submit_rating_truncates_long_comment():
     assert created_payload["comment"] == "x" * 500
 
 
-def test_submit_rating_handles_whitespace_platform():
+def test_submit_rating_handles_whitespace_platform(monkeypatch):
+    monkeypatch.setattr(csat_db, "get_memory_cache", lambda: _MemoryCache())
     mock_client = MagicMock()
     mock_doc = MagicMock()
     mock_client.collection.return_value.document.return_value = mock_doc
