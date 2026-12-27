@@ -1,13 +1,14 @@
-"""Which review changes show words of a recording that carries the pre-pairing mark.
+"""The recordings behind review changes and questions: marked before pairing, or deleted.
 
-Mirrors changeConversations, changeTasks and shownMemories in backend-go/internal/adapters/reviewstore/changes.go.
+``without_marked`` mirrors changeConversations, changeTasks and shownMemories in backend-go/internal/adapters/reviewstore/changes.go.
 """
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from database import review_store as store
+from models.agent_refs import base_ref
 from models.pre_pairing_quarantine import (
     PAIRING_READ_FIELDS,
     WITHHELD_FIELDS,
@@ -78,6 +79,52 @@ def _stored(uid: str, collection: str, ids: Iterable[str], fields: Sequence[str]
         for snapshot in store.client().get_all(refs[start : start + 100], field_paths=fields)
         if snapshot.exists
     }
+
+
+def _cited(value: Any) -> Iterator[str]:
+    """The conversations that a question or an edit names, as a ref, by an id field or by type and id."""
+    if isinstance(value, str) and value.startswith('conversations/'):
+        yield base_ref(value).removeprefix('conversations/')
+    elif isinstance(value, Mapping):
+        yield value.get('conversation_id') or ''
+        if 'conversation' in (value.get('type'), value.get('kind'), value.get('source_type')):
+            yield value.get('id') or value.get('source_id') or ''
+        for pair in value.items():
+            for part in pair:
+                yield from _cited(part)
+    elif isinstance(value, (list, tuple)):
+        for part in value:
+            yield from _cited(part)
+
+
+def _asked_about(item: Any, source: Mapping[str, Any]) -> set[str]:
+    """The conversations whose words a question can show.
+
+    A stored record counts by its own name only. Its fields also name conversations that are rightly gone: those
+    merged into this one, or one of several that a memory came from. So do the ids of a task candidate's evidence.
+    """
+    stored = {'records', 'fences', 'auxiliary', 'evidence_refs'}
+    named = {key: value for key, value in source.items() if key not in stored}
+    cited = _cited([item.model_dump(mode='python'), named, list(source.get('records') or {})])
+    return {cid for cid in cited if cid and '/' not in cid}
+
+
+def sources_deleted(uid: str, tx, item: Any, source: Mapping[str, Any] | None) -> bool:
+    """Whether a conversation behind this question is deleted, or accepted for deletion.
+
+    Deleting a conversation erases its questions once, so none may be stored or offered after that.
+    """
+    owner = store.user(uid)
+    ids = sorted(_asked_about(item, source or {}))
+    cards = [owner.collection('conversations').document(cid) for cid in ids]
+    tombstones = [owner.collection('deleted_conversations').document(cid) for cid in ids]
+    if not ids:
+        return False
+    found = store.client().get_all(cards + tombstones, field_paths=['deleted'], transaction=tx)
+    here = {row.reference.path: row.to_dict() or {} for row in found if row.exists}
+    return any(ref.path in here for ref in tombstones) or any(
+        here.get(ref.path, {'deleted': True}).get('deleted') for ref in cards
+    )
 
 
 def without_marked(uid: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -489,6 +489,14 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) memory_items/review_changes docs (review_memory_hygiene.py:335,361,401,408)',
     ),
+    'backend/database/review_store.py::enqueue_review_proposal': _writer(
+        NOT_LIVE,
+        'Writes review_proposals, review_attention and Dream marker docs. It only reads whether the conversation is deleted.',
+    ),
+    'backend/database/review_store.py::finish_answer': _writer(
+        NOT_LIVE,
+        'Writes the review_answers row, its review_proposals row and the review_attention counter. No conversation row.',
+    ),
     'backend/database/server_batch_audio.py::close_missing_window': _writer(
         BUMP,
         'Sets the watched closed flag server_batch_audio_closed when finalization stops waiting for the first live window; the producer socket can still hold the row',

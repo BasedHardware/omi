@@ -16,7 +16,7 @@ from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_merge_policy
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
-from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
+from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger, review_erasure
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
@@ -64,6 +64,7 @@ from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, pyt
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus
 from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
+from models.review_context import spoken_at
 from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, project_card
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
@@ -4424,6 +4425,8 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
         logger.warning('capture group cleanup failed before delete conversation=%s', conversation_id)
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
+    started = conversation_ref.get(field_paths=['started_at', 'created_at']).to_dict() or {}
+    spoken = review_erasure.owe(uid, conversation_id, spoken_at(started), firestore_client=db)
     for sub in conversation_ref.collections():
         if merge_claim is not None and sub.id == transcript_multipart.COLLECTION:
             continue  # The parent delete can still be refused. It takes the parts with it.
@@ -4456,6 +4459,8 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     for sub in conversation_ref.collections():
         delete_collection_recursive(sub, client=db)
     _delete_conversation_search_index(uid, conversation_id)
+    # Last: it reads the most, and unlike the steps above it is owed since before the row went.
+    review_erasure.erase_review(uid, spoken, firestore_client=db)
 
 
 def _requires_full_conversation_delete(data: Mapping[str, Any]) -> bool:
@@ -4497,13 +4502,13 @@ def delete_imported_limitless_conversations(
     ``deleted_conversations`` tombstones so users can cleanly re-import.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    bounded_batch_size = max(1, min(int(batch_size), 500))
+    bounded_batch_size = max(1, min(int(batch_size), 499))
     coll_ref = client.collection('users').document(uid).collection(conversations_collection)
     query = coll_ref.where(filter=FieldFilter('imported', '==', True))
 
     full_delete_ids: List[str] = []
     batch_delete_refs: List[Any] = []
-    batch_delete_ids: List[str] = []
+    spoken: Dict[str, Optional[datetime]] = {}
     touched_folder_ids: set[str] = set()
 
     for doc in query.stream():
@@ -4520,23 +4525,23 @@ def delete_imported_limitless_conversations(
             full_delete_ids.append(cid)
         else:
             batch_delete_refs.append(doc.reference)
-            batch_delete_ids.append(cid)
+            spoken[cid] = spoken_at(raw)
 
     for cid in full_delete_ids:
         delete_conversation(uid, cid)
 
-    if batch_delete_refs:
+    batch_delete_ids = list(spoken)
+    owed = []
+    for start in range(0, len(batch_delete_refs), bounded_batch_size):
         batch = client.batch()
-        pending = 0
-        for ref in batch_delete_refs:
+        refs = batch_delete_refs[start : start + bounded_batch_size]
+        # In the same commit: a retry no longer finds these rows, so only this knows what Review still keeps of them.
+        job, owes = review_erasure.job(uid, {ref.id: spoken[ref.id] for ref in refs}, client)
+        batch.set(job, owes)
+        owed.append(job)
+        for ref in refs:
             batch.delete(ref)
-            pending += 1
-            if pending >= bounded_batch_size:
-                batch.commit()
-                batch = client.batch()
-                pending = 0
-        if pending > 0:
-            batch.commit()
+        batch.commit()
 
     deleted_ids = [*full_delete_ids, *batch_delete_ids]
     if deleted_ids:
@@ -4551,6 +4556,8 @@ def delete_imported_limitless_conversations(
                     type(exc).__name__,
                 )
         invalidate_people_stats_cache(uid)
+    if owed:
+        review_erasure.erase_review(uid, spoken, jobs=owed, firestore_client=client)
 
     return {
         'deleted_count': len(deleted_ids),

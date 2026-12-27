@@ -1,6 +1,6 @@
 """Bounded, verbatim speech excerpts from owner-scoped Review source snapshots."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from models.agent_refs import base_ref, cited_value
 from models.review import SpellingContext, SpellingContextSegment
@@ -34,6 +34,17 @@ def _date(value):
         except ValueError:
             return None
     return None
+
+
+def spoken_at(conversation):
+    """The time a quote keeps of its conversation. Deleting the conversation finds the quote by it."""
+    return _date(conversation.get('started_at') or conversation.get('created_at'))
+
+
+def utc_date(value):
+    """The same moment however it is stored, to compare it. A time without a zone is UTC."""
+    at = _date(value)
+    return at and (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
 
 
 def _utf16_offset(text):
@@ -94,7 +105,7 @@ def build_context(item, source, *, load_conversation=None):
         or (row.get('structured') or {}).get('title')
         or row.get('title')
         or '',
-        conversation_date=_date(row.get('started_at') or row.get('created_at')),
+        conversation_date=spoken_at(row),
         segments=lines,
         main_index=indices.index(index),
         quote_start=_utf16_offset(shown[: match - start]) if highlight else None,

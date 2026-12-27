@@ -1294,5 +1294,13 @@
   "backend/database/conversation_sources.py:collection": {
     "policy": "both",
     "reason": "Owner-scoped by-id read of only the deletion and merge fields of the conversations behind a publicly shared chat. Any row, recording or product card, can be the source, and a missing or deleted one closes the link."
+  },
+  "backend/database/review_change_sources.py:collection": {
+    "policy": "both",
+    "reason": "Deletion fence: before a question is stored or offered, reads only the deleted field and the deletion marker of the conversations behind it, by id and scoped to the owner. Returns yes or no, never content."
+  },
+  "backend/database/review_erasure.py:collection": {
+    "policy": "both",
+    "reason": "Deletion custody: checks by id, scoped to the owner, which conversations of an erasure job are gone or left as an empty merge redirect. Reads only the merge field; returns no content."
   }
 }
