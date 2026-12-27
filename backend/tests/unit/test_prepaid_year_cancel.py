@@ -423,14 +423,35 @@ async def test_stale_event_never_reschedules_a_subscription_that_changed(monkeyp
 # --- resubscribe after a kept cancel ------------------------------------------------------------------------
 
 
-def test_resubscribe_resumes_a_kept_prepaid_year(monkeypatch):
+def _credit_consumed():
+    end = prepaid_year.add_months(REDEEMED, 1)
+    return _sub(
+        coupon=None,
+        status='active',
+        trial_end=REDEEMED,
+        cancel_at=end,
+        current_period_end=end,
+        items={'data': [{'price': {'id': 'price_pro_month', 'recurring': {'interval': 'month'}}}]},
+    )
+
+
+def test_used_coupon_keeps_final_month_cancellation_but_not_an_early_refund():
+    live = _credit_consumed()
+    assert project_subscription(live, PlanType.unlimited_v2, {}).cancel_at_period_end
+    assert stripe_utils.cancellation_confirmed(live)
+    live.update(cancel_at=NOW + DAY, current_period_end=NOW + DAY)
+    assert not stripe_utils.cancellation_confirmed(live)
+
+
+@pytest.mark.parametrize('snapshot', [_kept, _credit_consumed])
+def test_resubscribe_resumes_a_kept_prepaid_term(monkeypatch, snapshot):
     monkeypatch.setattr(
         payment.users_db,
         'get_user_subscription',
         Mock(return_value=payment.Subscription(stripe_subscription_id='sub_year')),
     )
-    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', Mock(return_value=SimpleNamespace(to_dict=_kept)))
-    modify = Mock(return_value=_sub())
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', Mock(return_value=SimpleNamespace(to_dict=snapshot)))
+    modify = Mock(return_value=dict(snapshot(), cancel_at=None))
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', modify)
     monkeypatch.setattr(payment, 'price_ids_match_plan_and_interval', Mock(return_value=True))
     monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', Mock(return_value=True))

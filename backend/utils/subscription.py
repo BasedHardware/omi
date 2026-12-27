@@ -53,7 +53,7 @@ from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, Transcrip
 from utils.observability.fallback import record_fallback
 import logging
 from config import ladder_v1 as ladder_policy
-from config import prepaid_code_redeem, prepaid_year
+from config import prepaid_code_redeem, subscription_end
 from config.refactor_modes import default_on as refactor_default_on
 from config.stt_provider_policy import deepgram_cloud_serves_streaming
 from utils import ladder_v1
@@ -1159,7 +1159,7 @@ def _first_active_paid(uid: str, subs: List[Any]) -> Optional[Tuple[Subscription
             continue
         if not is_paid_plan(plan):
             continue
-        fixed_end = prepaid_code_redeem.prepaid_end(d) or prepaid_year.kept_end(d)
+        fixed_end = prepaid_code_redeem.prepaid_end(d) or subscription_end.renewal_stop(d)
         subscription = Subscription(
             plan=plan,
             status=SubscriptionStatus.active,

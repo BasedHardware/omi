@@ -12,7 +12,7 @@ from config import prepaid_year, subscription_end
 from database import redis_db
 from database.checkout_intents import AccountChanged
 from utils.checkout_guard import AlreadySubscribed, create as guarded_checkout
-from utils import local_currency, monthly_coupon, subscription_schedule_discounts
+from utils import local_currency, subscription_schedule_discounts
 from utils.trial_reminder import checkout_trial_terms
 import logging
 
@@ -300,11 +300,11 @@ def create_subscription_checkout_session(
             'adaptive_pricing': {'enabled': False},
         }
 
+        recurring = getattr(price, 'recurring', None) or {}
         submit_lines = []
         if trial_period_days:
             session_params['subscription_data']['trial_period_days'] = trial_period_days
             # The first charge is the most-disputed moment: say when and how much, above the button.
-            recurring = getattr(price, 'recurring', None)
             submit_lines.append(
                 checkout_trial_terms(
                     trial_period_days,
@@ -327,7 +327,7 @@ def create_subscription_checkout_session(
             session_params['discounts'] = [{'coupon': coupon_id}]
         elif promotion_code_id:
             session_params['discounts'] = [{'promotion_code': promotion_code_id}]
-        elif monthly_coupon.is_monthly(price):
+        elif recurring.get('interval') == 'month' and recurring.get('interval_count') == 1:
             # Stripe scopes hosted codes to products. Monthly and yearly Pro share one product.
             session_params['allow_promotion_codes'] = True
 
@@ -361,7 +361,7 @@ def cancellation_confirmed(subscription) -> bool:
     return bool(status) and (
         status in TERMINAL_SUBSCRIPTION_STATUSES
         or subscription.get('cancel_at_period_end') is True
-        or prepaid_year.kept_end(subscription) is not None
+        or subscription_end.renewal_stop(subscription) is not None
     )
 
 
