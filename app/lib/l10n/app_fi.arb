@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Äänesi on tallennettu tähän puhelimeen.",
     "unableToDetermineFirmwareVersion": "Nykyistä laiteohjelmistoversiota ei voida määrittää",
     "applyCodeToCurrentPlan": "Käytä nykyiseen tilaukseen",
+    "monthlyProCodeOnly": "Tämä koodi on tarkoitettu Omi Pron kuukausitilaukseen.",
     "subscriptionCodeResult": "{result, select, applied{Koodi käytettiin nykyiseen tilaukseesi.} refused{Koodia ei voi käyttää. Tarkista koodi ja vaadittu tilaus.} conflict{Koodi on jo käytetty tai tilauksessasi on jo alennus.} rateLimited{Liian monta yritystä. Odota ja yritä myöhemmin uudelleen.} other{Koodia ei voitu käyttää. Yritä uudelleen.}}",
     "promoCode": "Tarjouskoodi",
     "enterPromoCode": "Syötä tarjouskoodi",

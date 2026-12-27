@@ -41,6 +41,7 @@ func requiresRedis(name string) bool {
 		"chat-sessions",
 		"conversations",
 		"desktop-prompts",
+		"desktop-realtime",
 		"entitlements",
 		"folders",
 		"insights",
@@ -59,6 +60,7 @@ func requiresRedis(name string) bool {
 		userstail.MigrationName,
 		"userstail",
 		"voice-inbox",
+		"voice-proxy",
 		"workstream-detail",
 		"workstreams":
 		return false

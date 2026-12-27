@@ -53,7 +53,12 @@ def test_stub_method_and_subset_query():
 
 def test_redis_set_seeding_and_request_outage():
     client = fakeredis.FakeRedis()
-    _seed_side_stores({'redis': {'plain': 'ok'}, 'redis_sets': {'apps': ['a', 'b', 'a'], 'empty': []}}, client)
+    _seed_side_stores(
+        {'redis': {'plain': 'ok', 'cache:<project>': 'value'}, 'redis_sets': {'apps': ['a', 'b', 'a'], 'empty': []}},
+        client,
+        'demo-test',
+    )
+    assert client.get('cache:demo-test') == b'value'
     assert client.smembers('apps') == {b'a', b'b'}
     assert not client.exists('empty')
     with _redis_outage(client), pytest.raises(ConnectionError):

@@ -3047,6 +3047,7 @@
     "syncCardPausedOnPhone": "A hanganyagod ezen a telefonon van mentve.",
     "unableToDetermineFirmwareVersion": "A jelenlegi firmware verziója nem határozható meg",
     "applyCodeToCurrentPlan": "Alkalmazás a jelenlegi csomagra",
+    "monthlyProCodeOnly": "Ez a kód a havi Omi Pro előfizetéshez használható.",
     "subscriptionCodeResult": "{result, select, applied{A kódot alkalmaztuk a jelenlegi csomagodra.} refused{Ez a kód nem alkalmazható. Ellenőrizd a kódot és a szükséges csomagot.} conflict{A kódot már felhasználták, vagy a csomagod már kedvezményes.} rateLimited{Túl sok próbálkozás. Várj, és próbáld újra később.} other{Nem sikerült alkalmazni a kódot. Próbáld újra.}}",
     "promoCode": "Promóciós kód",
     "enterPromoCode": "Adja meg a promóciós kódot",
