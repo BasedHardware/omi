@@ -209,6 +209,10 @@ def partial_playback_conflict_skip_enabled() -> bool:
     return default_on('PARTIAL_PLAYBACK_CONFLICT_SKIP_ENABLED')
 
 
+def record_upload_words_enabled() -> bool:
+    return default_on('RECORD_UPLOAD_WORDS_ENABLED')
+
+
 def go_late_notes_rebuild_enabled() -> bool:
     """Off settles Go's request for new notes after late words without a model call."""
     return default_on('GO_LATE_NOTES_REBUILD_ENABLED')
