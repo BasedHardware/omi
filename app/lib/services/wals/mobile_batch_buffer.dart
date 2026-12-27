@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -384,37 +386,53 @@ class MobileBatchBuffer {
     const journalSuffix = '.batch-journal';
     // omi-perf-allow: sync-file-io -- Worker isolate only (offUiIsolate).
     final entries = Directory(path).listSync(followLinks: false);
-    final journaled = <String, String>{
-      for (final entry in entries)
-        if (entry is File && entry.path.endsWith(journalSuffix))
-          entry.path.substring(0, entry.path.length - journalSuffix.length): entry.path,
-    };
+    final retainedAudio = <String>{};
+    final journaled = <String>{};
     for (final entry in entries) {
       if (entry is! File) continue;
       final entryPath = entry.path;
-      final nameStart = entryPath.length > prefixEnd && entryPath.codeUnitAt(prefixEnd - 1) == 0x2F ? prefixEnd : null;
-      if (!_isRetainedBatchAudio(entryPath, nameStart)) continue;
+      if (entryPath.endsWith(journalSuffix)) {
+        final audioPath = entryPath.substring(
+          0,
+          entryPath.length - journalSuffix.length,
+        );
+        final nameStart =
+            audioPath.length > prefixEnd && audioPath.codeUnitAt(prefixEnd - 1) == 0x2F ? prefixEnd : null;
+        if (_isRetainedBatchAudio(audioPath, nameStart)) {
+          journaled.add(audioPath);
+        }
+      } else {
+        final nameStart =
+            entryPath.length > prefixEnd && entryPath.codeUnitAt(prefixEnd - 1) == 0x2F ? prefixEnd : null;
+        if (_isRetainedBatchAudio(entryPath, nameStart)) {
+          retainedAudio.add(entryPath);
+        }
+      }
+    }
+    for (final entry in entries) {
+      if (entry is! File) continue;
+      final entryPath = entry.path;
+      final isAudio = retainedAudio.contains(entryPath);
+      final isMatchedJournal = !isAudio &&
+          entryPath.endsWith(journalSuffix) &&
+          retainedAudio.contains(
+            entryPath.substring(0, entryPath.length - journalSuffix.length),
+          );
+      if (!isAudio && !isMatchedJournal) continue;
       try {
-        // omi-perf-allow: sync-file-io -- Same worker scan; only matching batch files are measured.
+        // omi-perf-allow: sync-file-io -- Same worker scan; only matching batch files and sidecars are measured.
         final length = entry.lengthSync();
-        if (entryPath.endsWith('.torn') || journaled.containsKey(entryPath)) {
+        if (isMatchedJournal) {
+          bytes += length;
+        } else if (entryPath.endsWith('.torn') || journaled.contains(entryPath)) {
           bytes += length;
           files++;
-          final journalPath = journaled[entryPath];
-          if (journalPath != null) {
-            try {
-              // omi-perf-allow: sync-file-io -- Same worker scan; only matching journal sidecar is measured.
-              bytes += File(journalPath).lengthSync();
-            } on PathNotFoundException {
-              // A concurrent atomic checkpoint may replace the sidecar; next scan corrects it.
-            }
-          }
         } else {
           publishedBytes += length;
           publishedFiles++;
         }
       } on PathNotFoundException {
-        // Uploader deleted the file between listing and stat: no longer retained.
+        // Uploader or atomic checkpoint deleted/replaced the file between listing and stat.
       }
     }
     return (
@@ -451,37 +469,34 @@ class MobileBatchBuffer {
     final enforceBudget = !preserveAccountChangeFrames || _pendingRescans == 0;
     // Account-change frames carry their capture time, not the clock's.
     final clock = preserveAccountChangeFrames ? _now() : now;
+    final effectiveLiveContext = batchRingProofEnabled ? liveContext : null;
     bool fileLimitReached() => _files + _publishedAt(clock).files >= _fileLimit;
     var accepted = false;
     try {
-      if (enforceBudget) {
-        bool overBudget() =>
-            (_writer == null && fileLimitReached()) ||
-            _bytes + _publishedAt(clock).bytes + payload.length + 4 > maxBytes;
-        if (overBudget()) {
-          final stillOver = withNativeBatchBudgetLockSync(directory, () {
-            _refreshIfRefused(overBudget);
-            return overBudget();
-          });
-          if (stillOver) return false;
+      return withNativeBatchBudgetLockSync(directory, () {
+        if (enforceBudget) {
+          bool overBudget() =>
+              (_writer == null && fileLimitReached()) ||
+              _bytes + _publishedAt(clock).bytes + payload.length + 4 > maxBytes;
+          _refreshIfRefused(overBudget);
+          if (overBudget()) return false;
         }
-      }
-      if (failed || uid.isEmpty || _deletedOwners.contains(uid) || !codec.isOpusSupported()) return false;
-      if (!batchRingProofEnabled) liveContext = null;
-      _journalRevision++;
-      if (_wal != null &&
-          (_wal!.ownerUid != uid ||
-              _wal!.codec != codec ||
-              (_wal!.deviceModel == 'Phone Microphone') != microphone ||
-              _wal!.micEpoch != micEpoch ||
-              (micSampleStart != null &&
-                  micSampleStart != (_wal!.micSampleStart ?? -1) + _chunkFrames * codec.getFrameSize()) ||
-              _wal!.recordingSessionId != recordingSessionId ||
-              _liveContext != liveContext)) {
-        seal();
-      }
-      if (_writer == null) {
-        final opened = withNativeBatchBudgetLockSync(directory, () {
+        if (failed || uid.isEmpty || _deletedOwners.contains(uid) || !codec.isOpusSupported()) {
+          return false;
+        }
+        _journalRevision++;
+        if (_wal != null &&
+            (_wal!.ownerUid != uid ||
+                _wal!.codec != codec ||
+                (_wal!.deviceModel == 'Phone Microphone') != microphone ||
+                _wal!.micEpoch != micEpoch ||
+                (micSampleStart != null &&
+                    micSampleStart != (_wal!.micSampleStart ?? -1) + _chunkFrames * codec.getFrameSize()) ||
+                _wal!.recordingSessionId != recordingSessionId ||
+                _liveContext != effectiveLiveContext)) {
+          seal();
+        }
+        if (_writer == null) {
           // A codec/origin change can seal an existing writer above.
           if (enforceBudget) {
             _refreshIfRefused(fileLimitReached);
@@ -515,48 +530,50 @@ class MobileBatchBuffer {
           _usageVersion++;
           _wal = wal;
           _chunkFrames = 0;
-          _liveContext = liveContext;
-          return true;
-        });
-        if (!opened) return false;
-      }
-      final bytes = encodeWalFrames([payload]);
-      _writer!.writeFromSync(bytes);
-      accepted = true;
-      // OS-visible writes survive process kill; periodic fsync also bounds
-      // power-loss exposure to one second. Seal always fsyncs before publish.
-      _bytes += bytes.length;
-      _usageVersion++;
-      _chunkFrames++;
-      _wal!.totalFrames = _chunkFrames;
-      _wal!.seconds = (_chunkFrames / codec.getFramesPerSecond()).ceil();
-      _wal!.storageTotalBytes += bytes.length;
-      if (liveContext != null) {
-        final ordinal = observeLiveOrdinal?.call();
-        final wal = _wal!;
-        if (_chunkFrames == 1 && ordinal != null) {
-          wal.liveRingId = liveContext.ringId;
-          wal.liveOrdinalStart = ordinal;
-          wal.liveOrdinalEnd = ordinal + 1;
-          wal.batchLiveSession = liveContext.sessionId;
-          wal.liveDeviceId = liveContext.deviceId;
-        } else if (ordinal != null && wal.liveOrdinalEnd == ordinal && wal.batchLiveSession == liveContext.sessionId) {
-          wal.liveOrdinalEnd = ordinal + 1;
-        } else {
-          // Do not bridge a missing, reordered or fragmented packet.
-          wal.liveRingId = null;
-          wal.liveOrdinalStart = null;
-          wal.liveOrdinalEnd = null;
-          wal.batchLiveSession = null;
-          wal.liveDeviceId = null;
+          _liveContext = effectiveLiveContext;
         }
-      }
-      if (_chunkFrames % codec.getFramesPerSecond() == 0) {
-        _writer!.flushSync();
-        if (liveContext != null) _checkpointJournal();
-      }
-      if (_chunkFrames >= codec.getFramesPerSecond() * _maxFileSeconds) seal();
-      return true;
+        final bytes = encodeWalFrames([payload]);
+        _writer!.writeFromSync(bytes);
+        accepted = true;
+        // OS-visible writes survive process kill; periodic fsync also bounds
+        // power-loss exposure to one second. Seal always fsyncs before publish.
+        _bytes += bytes.length;
+        _usageVersion++;
+        _chunkFrames++;
+        _wal!.totalFrames = _chunkFrames;
+        _wal!.seconds = (_chunkFrames / codec.getFramesPerSecond()).ceil();
+        _wal!.storageTotalBytes += bytes.length;
+        if (effectiveLiveContext != null) {
+          final ordinal = observeLiveOrdinal?.call();
+          final wal = _wal!;
+          if (_chunkFrames == 1 && ordinal != null) {
+            wal.liveRingId = effectiveLiveContext.ringId;
+            wal.liveOrdinalStart = ordinal;
+            wal.liveOrdinalEnd = ordinal + 1;
+            wal.batchLiveSession = effectiveLiveContext.sessionId;
+            wal.liveDeviceId = effectiveLiveContext.deviceId;
+          } else if (ordinal != null &&
+              wal.liveOrdinalEnd == ordinal &&
+              wal.batchLiveSession == effectiveLiveContext.sessionId) {
+            wal.liveOrdinalEnd = ordinal + 1;
+          } else {
+            // Do not bridge a missing, reordered or fragmented packet.
+            wal.liveRingId = null;
+            wal.liveOrdinalStart = null;
+            wal.liveOrdinalEnd = null;
+            wal.batchLiveSession = null;
+            wal.liveDeviceId = null;
+          }
+        }
+        if (_chunkFrames % codec.getFramesPerSecond() == 0) {
+          _writer!.flushSync();
+          if (effectiveLiveContext != null) _checkpointJournal();
+        }
+        if (_chunkFrames >= codec.getFramesPerSecond() * _maxFileSeconds) {
+          seal();
+        }
+        return true;
+      }, enabled: enforceBudget);
     } on FileSystemException {
       failed = true;
       // The journal retains any complete writes for startup recovery.

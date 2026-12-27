@@ -6,6 +6,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// An open-file-description OS lock handle shared with Android JNI `flock(2)`.
 ///
@@ -33,6 +34,8 @@ class NativeBatchFileLock implements Finalizable {
   static final _flock = _lib.lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>(
     'flock',
   );
+  static final _mkdir =
+      _lib.lookupFunction<Int32 Function(Pointer<Utf8>, Uint32), int Function(Pointer<Utf8>, int)>('mkdir');
   static final _errno = _lib.lookupFunction<Pointer<Int32> Function(), Pointer<Int32> Function()>(
     Platform.isAndroid
         ? '__errno'
@@ -87,13 +90,31 @@ class NativeBatchFileLock implements Finalizable {
     });
   }
 
+  static void _ensureParentDirSync(String filePath) {
+    final slash = filePath.lastIndexOf('/');
+    if (slash <= 0) return;
+    final dirPath = filePath.substring(0, slash);
+    final parts = dirPath.split('/');
+    var current = dirPath.startsWith('/') ? '' : '.';
+    for (final part in parts) {
+      if (part.isEmpty) continue;
+      current = '$current/$part';
+      using((arena) {
+        _mkdir(current.toNativeUtf8(allocator: arena), 0x1ED);
+      });
+    }
+  }
+
   /// Blocking POSIX `flock(LOCK_EX)` on a fresh open file description.
   static NativeBatchFileLock acquireBlockingSync(String lockPath) {
     return using((arena) {
-      final stream = _fopen(
-        lockPath.toNativeUtf8(allocator: arena),
-        'a+'.toNativeUtf8(allocator: arena),
-      );
+      final pathPtr = lockPath.toNativeUtf8(allocator: arena);
+      final modePtr = 'a+'.toNativeUtf8(allocator: arena);
+      var stream = _fopen(pathPtr, modePtr);
+      if (stream == nullptr && _errno().value == 2) {
+        _ensureParentDirSync(lockPath);
+        stream = _fopen(pathPtr, modePtr);
+      }
       if (stream == nullptr) {
         final err = _errno().value;
         throw FileSystemException(
@@ -204,15 +225,24 @@ Future<NativeBatchFileLock> acquireNativeBatchFileLock(File audio) async {
   }
 }
 
+/// Test hook to exercise Android's `.budget.lock` path on host POSIX platforms.
+@visibleForTesting
+bool forceNativeBatchBudgetLockForTesting = false;
+
 /// Synchronously serializes `.budget.lock` with Android's native background
-/// batch writer using FFI `flock(2)`. No-op on non-Android platforms (where no
-/// concurrent native writer exists) unless [forceForTesting] is true.
+/// batch writer using FFI `flock(2)` across the entire budget check and write.
+/// No-op when [enabled] is false or on non-Android platforms (where no
+/// concurrent native writer exists) unless [forceForTesting] or
+/// [forceNativeBatchBudgetLockForTesting] is true.
 T withNativeBatchBudgetLockSync<T>(
   Directory directory,
   T Function() action, {
+  bool enabled = true,
   bool forceForTesting = false,
 }) {
-  if (Platform.isWindows || (!Platform.isAndroid && !forceForTesting)) {
+  if (!enabled ||
+      Platform.isWindows ||
+      (!Platform.isAndroid && !forceForTesting && !forceNativeBatchBudgetLockForTesting)) {
     return action();
   }
   final lock = NativeBatchFileLock.acquireBlockingSync(

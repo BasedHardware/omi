@@ -87,6 +87,68 @@ void main() {
     reacquired!.releaseSync();
   });
 
+  test('MobileBatchBuffer.append holds .budget.lock across both writer open and subsequent frame writes', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'native-batch-append-budget-lock-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final budgetLockPath = '${directory.path}/.budget.lock';
+    final observedLockedDuringWrite = <bool>[];
+    var openCount = 0;
+
+    forceNativeBatchBudgetLockForTesting = true;
+    addTearDown(() => forceNativeBatchBudgetLockForTesting = false);
+
+    final buffer = MobileBatchBuffer(
+      directory: directory,
+      publish: (_) async {},
+      openWriter: (file) {
+        openCount++;
+        // .budget.lock must already be held when creating/opening the writer.
+        expect(NativeBatchFileLock.tryAcquireSync(budgetLockPath), isNull);
+        return _InspectingRandomAccessFile(
+          file.openSync(mode: FileMode.append),
+          onWrite: () {
+            observedLockedDuringWrite.add(
+              NativeBatchFileLock.tryAcquireSync(budgetLockPath) == null,
+            );
+          },
+        );
+      },
+    );
+
+    final now = DateTime.utc(2026, 12, 27, 20, 0, 0);
+    // Frame 1 opens a new writer and writes under .budget.lock.
+    expect(
+      buffer.append(
+        [1, 2, 3, 4],
+        uid: 'owner-a',
+        codec: BleAudioCodec.opus,
+        now: now,
+        recordingSessionId: 'rec-1',
+      ),
+      isTrue,
+    );
+    // Frame 2 reuses the existing writer and must STILL hold .budget.lock across writeFromSync.
+    expect(
+      buffer.append(
+        [5, 6, 7, 8],
+        uid: 'owner-a',
+        codec: BleAudioCodec.opus,
+        now: now.add(const Duration(milliseconds: 20)),
+        recordingSessionId: 'rec-1',
+      ),
+      isTrue,
+    );
+    expect(openCount, 1);
+    expect(observedLockedDuringWrite, [true, true]);
+    // Lock must be released once append() returns.
+    final afterAppend = NativeBatchFileLock.tryAcquireSync(budgetLockPath);
+    expect(afterAppend, isNotNull);
+    afterAppend!.releaseSync();
+    buffer.seal();
+  });
+
   test('Dart recovery/upload flock serializes contenders across processes on the shared lock file', () async {
     final directory = await Directory.systemTemp.createTemp(
       'native-batch-lock-',
@@ -163,4 +225,29 @@ Future<void> main(List<String> args) async {
     expect(entered, isTrue);
     expect(File('${audio.path}.lock').existsSync(), isTrue);
   });
+}
+
+class _InspectingRandomAccessFile implements RandomAccessFile {
+  _InspectingRandomAccessFile(this._delegate, {required this.onWrite});
+
+  final RandomAccessFile _delegate;
+  final void Function() onWrite;
+
+  @override
+  void writeFromSync(List<int> buffer, [int start = 0, int? end]) {
+    onWrite();
+    _delegate.writeFromSync(buffer, start, end);
+  }
+
+  @override
+  void flushSync() => _delegate.flushSync();
+
+  @override
+  void closeSync() => _delegate.closeSync();
+
+  @override
+  String get path => _delegate.path;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
