@@ -309,6 +309,19 @@ func TestProcessAndTheSubscriptionViewUseTheSignedDecision(t *testing.T) {
 	}
 	// A short held clip fits and what it takes comes off the same number.
 	admitClaimed(t, s, "heavy", 9000, 1, nil)
+	s.PauseUncomparedHeld = true
+	for range 2 {
+		if state, seconds := processFor(t, s, "heavy", "k2", claimNow); state != "waiting_choice" || seconds != 0 {
+			t.Fatalf("paused Process = %s %v", state, seconds)
+		}
+		if got := chunkSeconds(t, s, "heavy", true); got != 601 {
+			t.Fatalf("paused Process held %v seconds, want 601", got)
+		}
+		if left, _ := leftFor(t, s, "heavy", claimNow); left != 30 {
+			t.Fatalf("paused Process left %v, want 30", left)
+		}
+	}
+	s.PauseUncomparedHeld = false
 	if state, seconds := processFor(t, s, "heavy", "k2", claimNow); state != "processing" || seconds != 1 {
 		t.Fatalf("Process = %s %v", state, seconds)
 	}

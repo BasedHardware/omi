@@ -303,6 +303,11 @@ reviewer, declined-charge grace) releases everything; a finite allowance (Plus, 
 releases the oldest audio that fits, reserved once in the owner's month. The Free plan's monthly
 minutes are not cover: that audio waits for the owner's own Process choice.
 
+**Emergency pause.** Set `OMI_PAUSE_UNCOMPARED_HELD=1` on both apid and workerd to
+defer new Process requests (`waiting_choice`) and paid requests without a signed decision
+(retryable 503). Neither creates a receipt. Unset or 0 resumes them on retry. Signed
+decisions, dry runs, previous receipts and storage deadlines are unchanged.
+
 **Asked for in the same commit.** Every writer of cover (`users_db.update_user_subscription`, the
 prepaid Shopify claim, support credit, both grace grants) writes a `go_paid_releases` intent in its
 own transaction. `reconcile_go_paid_releases` (60 s, own lease, only where the Go transport is

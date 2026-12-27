@@ -43,6 +43,8 @@ type Store struct {
 	pool              *pgxpool.Pool
 	queue             *queue.Store
 	Plans             *PlanReader
+	// PauseUncomparedHeld stops new Process and unsigned payment releases until comparison is available.
+	PauseUncomparedHeld bool
 	// Copies answers ReleasePaid whether expired chunks still have their audio.
 	Copies CopyLookup
 	// SummaryRevision is the serving image revision. Empty disables cohort measurement.
