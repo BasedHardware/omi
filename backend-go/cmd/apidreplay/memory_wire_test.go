@@ -16,8 +16,12 @@ func ownerCase(id string) bool {
 	return strings.HasPrefix(id, "speakers-") || strings.HasPrefix(id, "owner-recaps-") || strings.HasPrefix(id, "owner-people-")
 }
 
+func chatCase(id string) bool {
+	return strings.HasPrefix(id, "chat-data-") || strings.HasPrefix(id, "messaging-proofs-") || strings.HasPrefix(id, "voice-inbox-")
+}
+
 func memoryCase(id string) bool {
-	return ownerCase(id) || strings.HasPrefix(id, "convwrite-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
+	return chatCase(id) || ownerCase(id) || strings.HasPrefix(id, "convwrite-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
 }
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
@@ -25,7 +29,8 @@ func memoryCase(id string) bool {
 func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	t.Helper()
 	id := c.ID
-	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) {
+	support := supportCase(id) || strings.HasPrefix(id, "dream-cohort-syntax-")
+	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !support {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -35,13 +40,17 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	}
 	var reads, writes atomic.Int64
 	t.Cleanup(func() {
-		if (strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || taskIntegrationCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
+		if (support || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), c.Then.Cost.Reads)
 		}
 		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(wantWrites) {
 			t.Errorf("commit count mismatch: %d writes, want %d", writes.Load(), wantWrites)
 		}
-		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
+		label := "MEMORY-READS"
+		if support {
+			label = "SUPPORT-READS"
+		}
+		t.Logf("%s %s Go=%d Python=%d", label, id, reads.Load(), c.Then.Cost.Reads)
 	})
 	return []docstore.Accounting{{
 		Enabled: func(context.Context) bool { return true },
@@ -54,11 +63,14 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 // headers and decoding both JSON responses through float64.
 func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.ResponseRecorder, want *outcome, in window) {
 	t.Helper()
-	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) {
+	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !supportCase(id) {
 		return
 	}
+	if chatCase(id) {
+		checkChatHeaders(t, got, want)
+	}
 	checkWireHeaders(t, id, got, want)
-	if want.Status == 204 {
+	if !supportCase(id) && want.Status == 204 {
 		if got.Body.Len() != 0 {
 			t.Error("expected empty 204 response")
 		}
@@ -81,6 +93,9 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	}
 	peopleReadEffects(t, id, want)
 	expected := c.expected()
+	if supportCase(id) {
+		expected = c.Then
+	}
 	if id == "owner-people-people-foreignsample" {
 		omitForeignLink(t, expected.Body)
 		omitForeignLink(t, want.Body)
@@ -103,9 +118,27 @@ func checkWireHeaders(t *testing.T, id string, got *httptest.ResponseRecorder, w
 			}
 		}
 	}
-	for _, h := range []string{"x-omi-lock-reason", "cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
+	headers := []string{"cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"}
+	if !supportCase(id) {
+		headers = append(headers, "x-omi-lock-reason")
+	}
+	for _, h := range headers {
 		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
 			t.Errorf("unexpected header %s", h)
+		}
+	}
+}
+
+func checkChatHeaders(t *testing.T, got *httptest.ResponseRecorder, want *outcome) {
+	t.Helper()
+	for name, values := range got.Header() {
+		key := strings.ToLower(name)
+		switch key {
+		case "content-length", "content-encoding", "vary", "date", "server", "connection", "transfer-encoding", "keep-alive":
+			continue // TRANSPORT_HEADERS in parity/port_goldens/app.py
+		}
+		if value, ok := want.Headers[key]; !ok || strings.Join(values, ", ") != value {
+			t.Errorf("unexpected response header %s: %q", name, values)
 		}
 	}
 }

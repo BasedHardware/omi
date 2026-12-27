@@ -14,6 +14,7 @@ import (
 // answers without Python's row (503 or Python's 500); refused holds a rollout stage. A detail
 // read handed to Python instead (forwardedReasons) goes to neither: forwardedTotal counts it.
 type ReadMetrics struct {
+	hiddenTotal    *prometheus.CounterVec
 	refusedTotal   *prometheus.CounterVec
 	deferredTotal  *prometheus.CounterVec
 	truncatedTotal *prometheus.CounterVec
@@ -65,6 +66,10 @@ func routeReasons() map[string][]string {
 func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 	labels := []string{"route", "reason"}
 	m := &ReadMetrics{
+		hiddenTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_conversation_merge_hidden_speech_total",
+			Help: "Merged speech parts withheld on a read.",
+		}, []string{"reason"}),
 		refusedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "omi_apid_conversation_read_refused_total",
 			Help: "Conversation reads Go answers without Python's row (503, or 500 where Python raises) that no route rule keeps off Go, by route and reason.",
@@ -86,7 +91,7 @@ func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 			Help: "Admitted detail reads and status polls handed to Python, by reason.",
 		}, []string{"reason"}),
 	}
-	for _, c := range []prometheus.Collector{m.refusedTotal, m.deferredTotal, m.truncatedTotal, m.homeFaultTotal, m.forwardedTotal} {
+	for _, c := range []prometheus.Collector{m.hiddenTotal, m.refusedTotal, m.deferredTotal, m.truncatedTotal, m.homeFaultTotal, m.forwardedTotal} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -142,5 +147,11 @@ func (m *ReadMetrics) homeFaults(faults []homemode.Fault) {
 func (m *ReadMetrics) truncated(route, cause string) {
 	if m != nil {
 		m.truncatedTotal.WithLabelValues(route, cause).Inc()
+	}
+}
+
+func (m *ReadMetrics) hiddenParts(reason string, count int) {
+	if m != nil {
+		m.hiddenTotal.WithLabelValues(reason).Add(float64(count))
 	}
 }

@@ -52,6 +52,7 @@ func sourceFields() []string {
 // Reader is the owner's request snapshot; docstore.TenantReadTx implements it. The recordings
 // and markers are read in the snapshot the card was read in, so a deletion is never half seen.
 type Reader interface {
+	HoldClear() (bool, error)
 	Get(path []string, dst any) (bool, error)
 	GetMany(collection string, ids []string) ([]docstore.Snapshot, error)
 	GetMasked(collection string, ids, fields []string) ([]docstore.Snapshot, error)
@@ -59,6 +60,8 @@ type Reader interface {
 
 // Cards answers for one owner within one snapshot.
 type Cards struct {
+	// Hidden counts withheld merge parts by fixed reason.
+	Hidden  func(reason string, count int)
 	read    Reader
 	owner   string
 	sources map[string]source
@@ -67,8 +70,9 @@ type Cards struct {
 
 // source is a stored recording (nil fields: none) and whether its own deletion marker exists.
 type source struct {
-	fields map[string]any
-	marked bool
+	fields   map[string]any
+	marked   bool
+	redirect string
 }
 
 // New returns the owner's disclosure rules over one snapshot.
@@ -90,7 +94,17 @@ func (c *Cards) Allowed(fields map[string]any) (bool, error) {
 // it is still the owner's to see, a reduced row (reduced is true) when part of it was deleted or
 // cannot be verified, and ErrHidden when nothing is left. A reduced row is output only: nothing
 // stored about the whole card may be added to it.
-func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, err error) {
+func (c *Cards) Project(row readmodel.Row) (readmodel.Row, bool, error) {
+	return c.project(row, true)
+}
+
+// ProjectShared is the single-card projection for links and exports. Neither gets
+// the owner's neighbour claims or legacy fallback on uncertain recordings.
+func (c *Cards) ProjectShared(row readmodel.Row) (readmodel.Row, bool, error) {
+	return c.project(row, false)
+}
+
+func (c *Cards) project(row readmodel.Row, owner bool) (readmodel.Row, bool, error) {
 	raw := row["v3_recording_ids"]
 	list, isList := raw.([]any)
 	if raw == nil || isList && len(list) == 0 {
@@ -110,20 +124,38 @@ func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, er
 	if len(ids) == 0 {
 		return nil, false, ErrHidden // not a list
 	}
-	claims, err := c.gather(cid, ids)
+	return c.projectRecordings(row, cid, ids, owner)
+}
+
+func (c *Cards) projectRecordings(row readmodel.Row, cid string, ids []string, owner bool) (readmodel.Row, bool, error) {
+	merge := as[map[string]any](row["external_data"])["merge_metadata"]
+	if truthy(merge) && truthy(row["deleted"]) {
+		return nil, false, ErrHidden
+	}
+	claims, err := c.gather(cid, ids, owner)
 	if err != nil {
 		return nil, false, err
 	}
-	if claims.uncertain {
-		card, err = claims.ownerText(row)
-		return card, true, err
+	if metadata := as[map[string]any](merge); len(metadata) > 0 {
+		if partErr := c.ordinary(row, metadata, claims); partErr != nil {
+			return nil, false, partErr
+		}
 	}
-	return claims.project(row)
+	claims.removed = append(claims.removed, claims.unavailable...)
+	if claims.uncertain {
+		if !owner {
+			return nil, false, ErrHidden
+		}
+		card, textErr := claims.ownerText(row)
+		return card, true, textErr
+	}
+	claims.allowed = append(claims.allowed, claims.shared...)
+	return claims.project(row, owner)
 }
 
 // gather reads the card's recordings, then the deletion marker of every other card that claims
 // part of one.
-func (c *Cards) gather(cid string, ids []string) (*claims, error) {
+func (c *Cards) gather(cid string, ids []string, owner bool) (*claims, error) {
 	if err := c.load(ids); err != nil {
 		return nil, err
 	}
@@ -133,7 +165,7 @@ func (c *Cards) gather(cid string, ids []string) (*claims, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := out.add(cid, src, blocked); err != nil {
+		if err := out.add(cid, src, blocked, c.sources[id].marked); err != nil {
 			return nil, err
 		}
 	}
@@ -149,7 +181,7 @@ func (c *Cards) gather(cid string, ids []string) (*claims, error) {
 		if found[i].Exists {
 			out.observe(found[i].UpdateTime)
 		}
-		if err := out.neighbour(out.others[id], found[i].Exists); err != nil {
+		if err := out.neighbour(out.others[id], found[i].Exists, owner); err != nil {
 			return nil, err
 		}
 	}

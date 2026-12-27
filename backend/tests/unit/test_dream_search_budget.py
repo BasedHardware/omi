@@ -12,10 +12,15 @@ from utils.agent_capabilities import reads, search
 from utils.agent_capabilities.session import Session, rejection, serialized_bytes
 
 
+@pytest.fixture(autouse=True)
+def no_conversation_markers(monkeypatch):
+    monkeypatch.setattr(search.conversation_markers, 'deleted_ids', lambda *args, **kwargs: set())
+
+
 def _bind(monkeypatch, rows, history):
     monkeypatch.setattr(search.dream_history, 'history_page', history)
 
-    async def load(self, ref, request=None):
+    async def load(self, ref, request=None, *, checked=()):
         key = ref.partition('/')[2]
         row = rows[key]
         if isinstance(row, Exception):

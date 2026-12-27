@@ -729,7 +729,9 @@ def test_dev_delete_cascade_conflict_returns_503_before_media_or_doc_delete(monk
 
     assert resp.status_code == 503
     assert resp.json()['detail'] == 'Conversation memory retraction is busy, please retry'
-    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True, owes=DeleteScope.WITH_MEMORIES)
+    mock_record.assert_called_once_with(
+        UID, 'conv-1', expected_exists=True, seen_open=False, owes=DeleteScope.WITH_MEMORIES
+    )
     mock_retract.assert_called_once_with(UID, 'conv-1')
     mock_audio.assert_not_called()
     mock_frames.assert_not_called()
@@ -825,6 +827,8 @@ def test_dev_delete_cascade_skips_retraction_when_scope_empty(monkeypatch):
 
     assert resp.status_code == 200
     assert resp.json() == {'success': True}
-    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True, owes=DeleteScope.WITH_MEMORIES)
+    mock_record.assert_called_once_with(
+        UID, 'conv-1', expected_exists=True, seen_open=False, owes=DeleteScope.WITH_MEMORIES
+    )
     mock_retract.assert_not_called()
     mock_evidence.assert_called_once_with(UID, 'conv-1')
