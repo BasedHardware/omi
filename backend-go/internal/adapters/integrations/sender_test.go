@@ -226,3 +226,40 @@ func TestSenderHangingNameServerIsReceiverTimeout(t *testing.T) {
 		t.Fatalf("got %+v, %v", result, err)
 	}
 }
+
+func TestSenderLooksUpInternationalHostAsDialed(t *testing.T) {
+	t.Parallel()
+	var sent atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		sent.Add(1)
+		if r.Host != "xn--bcher-kva.example" {
+			t.Errorf("host %q", r.Host)
+		}
+	}))
+	defer server.Close()
+	s := testSender(t, server, 5*time.Second)
+	var looked []string
+	s.lookup = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		looked = append(looked, host)
+		return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
+	}
+	s.client.Transport = &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address != "xn--bcher-kva.example:80" {
+			t.Errorf("dialed %q", address)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}}
+	d := integrationfanout.Delivery{Conversations: liveConversation{}, AppID: "app", URL: "http://b\u00fccher.example/hook", Body: []byte(`{}`)}
+	result, err := s.Send(t.Context(), queuetest.Guarded(t, "owner", "job"), d)
+	if err != nil || result.Disposition != integrationfanout.Accepted || sent.Load() != 1 {
+		t.Fatalf("got %+v, %v, sent %d", result, err, sent.Load())
+	}
+	d.URL = "http://b\u00fc_cher.example/hook"
+	result, err = s.Send(t.Context(), queuetest.Guarded(t, "owner", "job"), d)
+	if err != nil || result.Failure != integrationfanout.InvalidDestination || sent.Load() != 1 {
+		t.Fatalf("got %+v, %v, sent %d", result, err, sent.Load())
+	}
+	if len(looked) != 1 || looked[0] != "xn--bcher-kva.example" {
+		t.Fatalf("looked up %q", looked)
+	}
+}

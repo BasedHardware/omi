@@ -6,12 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 
 	"github.com/BasedHardware/omi/backend-go/internal/integrationfanout"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -90,8 +94,13 @@ func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.
 	// Only the validated answer can be dialed. Keep the URL host for TLS.
 	// Each step has its own limit: a name server that hangs is the
 	// receiver's failure, never a failed read or a shorter request.
+	host, err := lookupHost(request.URL.Hostname())
+	if err != nil {
+		slog.InfoContext(ctx, "webhook host name cannot be converted")
+		return invalidDestination(developer), nil
+	}
 	lookup, endLookup := context.WithTimeout(ctx, s.client.Timeout)
-	ips, lookupErr := s.lookup(lookup, "ip", request.URL.Hostname())
+	ips, lookupErr := s.lookup(lookup, "ip", host)
 	endLookup()
 	read, endRead := context.WithTimeout(ctx, s.client.Timeout)
 	deleted, err := d.Conversations.ConversationDeleted(read, g, d.ConversationID)
@@ -122,6 +131,17 @@ func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.
 	default:
 		return transportFailure(err), nil
 	}
+}
+
+// lookupHost gives the name net/http would dial: ASCII as written, anything
+// else in its ASCII form.
+func lookupHost(host string) (string, error) {
+	for i := range len(host) {
+		if host[i] >= utf8.RuneSelf {
+			return idna.Lookup.ToASCII(host)
+		}
+	}
+	return host, nil
 }
 
 func invalidDestination(developer bool) integrationfanout.Result {
