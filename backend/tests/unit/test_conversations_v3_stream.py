@@ -887,6 +887,24 @@ async def test_live_catchup_publishes_only_to_the_still_eligible_covered_input(c
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('stored, saved, kept', [(None, True, True), (True, True, True), (False, True, False)])
+async def test_saving_a_go_uploads_audio_does_not_pay_for_its_live_summary_again(
+    catchup, monkeypatch, stored, saved, kept
+):
+    """A save turns the missing cloud sync flag on. An off that is corrected is another input, as before."""
+    monkeypatch.setattr(summary, 'write', lambda *a: {'overview': 'Live only'})
+    catchup.pop('private_cloud_sync_enabled', None)
+    if stored is not None:
+        catchup['private_cloud_sync_enabled'] = stored
+        # What is cached for an on or an off today stays valid.
+        keys = summary.writers._LIVE_INPUT_SCOPE
+        assert summary.writers._live_scope(catchup) == {**{k: catchup.get(k) for k in keys}, 'user_corrections': []}
+    assert (await catchup_frames())[-1].startswith('done:')
+    catchup['private_cloud_sync_enabled'] = saved
+    assert (summary.writers.read_live_summary('synthetic', catchup) is not None) is kept
+
+
+@pytest.mark.asyncio
 async def test_live_preview_drops_undecryptable_raw_cache(catchup, monkeypatch):
     monkeypatch.setattr(summary, 'write', lambda *a: {'overview': 'Live only'})
     assert (await catchup_frames())[-1].startswith('done:')

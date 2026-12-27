@@ -312,3 +312,20 @@ def test_oversized_citation_id_retains_legacy_pruning_without_index_truncation(k
     assert kg_mod.prune_memory_citations_from_kg(uid, [memory_id], db_client=store) == 1
     assert store.query_count == 0
     assert store.rows[_path(path)]['memory_ids'] == ['keep']
+
+
+@pytest.mark.parametrize('held', [False, True])
+def test_citation_cleanup_checks_the_hold_and_gate_inside_the_transaction(kg_module, monkeypatch, held):
+    from database import legal_holds
+
+    kg, store = kg_module
+    uid = 'test-owner'
+    node = ('users', uid, 'knowledge_nodes', 'n')
+    store.rows[node] = {'id': 'n', 'memory_ids': ['old']}
+    monkeypatch.setattr(legal_holds, 'destructive_gate_active', lambda *a, **kw: True)
+    monkeypatch.setattr(legal_holds, 'current_destructive_operation_token', lambda *a, **kw: 'lost')
+    if held:
+        store.rows[('legal_holds', uid)] = {'schema_version': 'legal_hold.v1', 'issuer': 'admin', 'active': True}
+    with pytest.raises(legal_holds.LegalHoldActive if held else legal_holds.LegalHoldAuthorityUnavailable):
+        kg.prune_memory_citations_from_kg(uid, ['old'], db_client=store)
+    assert store.rows[node]['memory_ids'] == ['old']

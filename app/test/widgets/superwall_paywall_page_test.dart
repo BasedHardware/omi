@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,12 +7,15 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superwallkit_flutter/superwallkit_flutter.dart' as sw;
 
+import 'package:omi/backend/http/api/payment.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/superwall_paywall_page.dart';
+import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/superwall_service.dart';
 import 'package:omi/services/billing/superwall_session.dart';
@@ -58,6 +63,18 @@ const _catalog = {
   ]
 };
 
+/// A reader the server lets redeem a code, or not.
+class _Codes extends UsageProvider {
+  _Codes(this.offered);
+  final bool offered;
+
+  @override
+  bool get canRedeemPrepaidCode => offered;
+
+  @override
+  Future<void> fetchSubscription({bool fresh = false}) async {}
+}
+
 /// A provider whose catalog read never answers with plans.
 class _NoCatalog extends UsageProvider {
   int loads = 0;
@@ -89,6 +106,7 @@ Future<_Harness> _pump(
   bool injectOffer = true,
   Future<bool> Function(BuildContext context, String source)? decline,
   ValueListenable<bool>? hold,
+  Future<void> Function()? onSignOut,
 }) async {
   final harness = _Harness();
   usage ??= UsageProvider();
@@ -108,6 +126,7 @@ Future<_Harness> _pump(
                   placement: placement,
                   offer: injectOffer ? _offer : null,
                   hold: hold,
+                  onSignOut: onSignOut,
                   checkout: checkout.call,
                   loadTimeout: loadTimeout,
                   onPresented: () => harness.presented++,
@@ -362,6 +381,144 @@ void main() {
       expect(harness.popped, isFalse);
     });
 
+    group('Account', () {
+      final account = find.byKey(const Key('held_account'));
+
+      testWidgets('is there only while the paywall holds the reader', (tester) async {
+        final hold = ValueNotifier<bool>(true);
+        await _pump(tester, _Checkout(), hold: hold, onSignOut: () async {});
+        expect(account, findsOneWidget);
+        hold.value = false;
+        await tester.pump();
+        expect(account, findsNothing);
+        expect(releasedClose, findsOneWidget);
+      });
+
+      testWidgets('never covers the close control of a paywall that opened soft and is held again', (tester) async {
+        final hold = ValueNotifier<bool>(false);
+        await _pump(tester, _Checkout(), hold: hold, onSignOut: () async {});
+        hold.value = true;
+        await tester.pump();
+        expect(account, findsNothing);
+      });
+
+      testWidgets('stays off the paywall\'s mirrored Restore in right-to-left languages, as its close does',
+          (tester) async {
+        tester.platformDispatcher.localesTestValue = const [Locale('ar')];
+        addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+        final hold = ValueNotifier<bool>(true);
+        await _pump(tester, _Checkout(), hold: hold, onSignOut: () async {});
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(account).dx, 12);
+        hold.value = false;
+        await tester.pump();
+        expect(tester.getTopLeft(releasedClose).dx, 12);
+      });
+
+      testWidgets('stays off the paywall\'s centered title with the longest word and large text', (tester) async {
+        tester.view.physicalSize = const Size(360, 760);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.localesTestValue = const [Locale('uk')];
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(true), onSignOut: () async {});
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(account).dx, greaterThanOrEqualTo(360 / 2 + 40));
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('names the signed-in account', (tester) async {
+        SharedPreferencesUtil().email = 'reader@example.com';
+        addTearDown(() => SharedPreferencesUtil().email = '');
+        await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(true), onSignOut: () async {});
+        await tester.tap(account);
+        await tester.pumpAndSettle();
+        expect(find.text('reader@example.com'), findsOneWidget);
+      });
+
+      testWidgets('its open sheet still signs out after the hold ends', (tester) async {
+        final hold = ValueNotifier<bool>(true);
+        var signOuts = 0;
+        await _pump(tester, _Checkout(), hold: hold, onSignOut: () async => signOuts++);
+        await tester.tap(account);
+        await tester.pumpAndSettle();
+        hold.value = false;
+        await tester.pumpAndSettle();
+        expect(account, findsNothing);
+        await tester.tap(find.byKey(const Key('held_account_sign_out')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Sign Out'));
+        await tester.pumpAndSettle();
+        expect(signOuts, 1);
+      });
+
+      // Superwall loads its view again, and counts another presentation, when an opaque page covers it on iOS.
+      testWidgets('deletion keeps the Superwall view on stage', (tester) async {
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(true), onSignOut: () async {});
+        await tester.tap(account);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('held_account_delete')));
+        await tester.pumpAndSettle();
+        void onTop(String title) {
+          expect(ModalRoute.of(tester.element(find.text(title)))!.opaque, isFalse);
+          // Found without skipOffstage: false, so the page below is still on stage.
+          expect(find.byType(SuperwallPaywallPage), findsOneWidget);
+        }
+
+        onTop(l10n.deleteFlowReasonTitle);
+        await tester.ensureVisible(find.text(l10n.deleteReasonOther));
+        await tester.tap(find.text(l10n.deleteReasonOther));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(l10n.continueButton));
+        await tester.pumpAndSettle();
+        onTop(l10n.deleteFlowFeedbackTitle);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(account.hitTestable(), findsOneWidget);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+      testWidgets('opens signing out and deletion; only a confirmed sign-out signs out', (tester) async {
+        var signOuts = 0;
+        final done = Completer<void>();
+        final checkout = _Checkout();
+        final harness = await _pump(tester, checkout, hold: ValueNotifier<bool>(true), onSignOut: () {
+          signOuts++;
+          return done.future;
+        });
+        await tester.tap(account);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('held_account_delete')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('held_account_sign_out')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(signOuts, 0);
+        expect(harness.popped, 'not popped');
+
+        await tester.tap(account);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('held_account_sign_out')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Sign Out'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(signOuts, 1);
+        // Leaving: nothing can be bought, and Superwall closing its paywall does not answer it.
+        expect(account, findsNothing);
+        await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct));
+        expect(checkout.calls, isEmpty);
+        harness.callbacks.onFinished(SuperwallPaywallFinish.declined);
+        await tester.pump(const Duration(seconds: 1));
+        expect(harness.popped, 'not popped');
+        done.complete();
+        await tester.pumpAndSettle();
+      });
+    });
+
     testWidgets('opened soft, it is today\'s paywall: back closes it and the page adds no close', (tester) async {
       final harness = await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(false));
       expect(releasedClose, findsNothing);
@@ -404,6 +561,74 @@ void main() {
     await tester.pumpAndSettle();
     expect(harness.popped, SuperwallPaywallPage.notShown);
     expect(find.text('superwall paywall'), findsNothing);
+  });
+
+  group('"Have a code?" on the paywall', () {
+    final field = find.byKey(const ValueKey('prepaid_code_field'));
+
+    Future<void> tapCode(WidgetTester tester, {bool android = false}) async {
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.redeemCode, platformUsesActions: android);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    Future<void> submit(WidgetTester tester, ApiResult<PrepaidCodeRedemption> answer) async {
+      final shipped = prepaidCodeRedeemer;
+      addTearDown(() => prepaidCodeRedeemer = shipped);
+      prepaidCodeRedeemer = (_) async => answer;
+      await tester.enterText(field, 'OMI-TEST-CODE');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    test('the paywall is told only for a reader who can redeem', () {
+      Map<String, Object> params(bool codeEntry) => SuperwallPaywallPage.placementParams(
+          source: 'onboarding',
+          placement: SuperwallService.onboardingPlacement,
+          hard: false,
+          codeEntry: codeEntry,
+          offer: _offer);
+      expect(params(true)['omi_code_entry'], isTrue);
+      expect(params(false).containsKey('omi_code_entry'), isFalse);
+    });
+
+    for (final android in [false, true]) {
+      testWidgets('a redeemed code closes the paywall as Pro (${android ? 'Android' : 'iOS'})', (tester) async {
+        final checkout = _Checkout();
+        final harness = await _pump(tester, checkout, usage: _Codes(true));
+        await tapCode(tester, android: android);
+        expect(field, findsOneWidget);
+        await submit(
+            tester, ApiSuccess(PrepaidCodeRedemption(plan: 'Omi Pro', endsAt: DateTime(2027, 12, 27), months: 12)));
+        await tester.tap(find.byKey(const ValueKey('prepaid_code_done')));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 5));
+        expect(harness.popped, isTrue);
+        expect(checkout.calls, isEmpty, reason: 'no checkout and no card');
+      });
+    }
+
+    testWidgets('a refused code says why, and closing the sheet leaves the paywall usable', (tester) async {
+      final checkout = _Checkout();
+      final harness = await _pump(tester, checkout, usage: _Codes(true));
+      await tapCode(tester);
+      await submit(
+          tester, const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'invalid_code')));
+      expect(find.textContaining("This code isn't valid"), findsOneWidget);
+      Navigator.of(tester.element(field)).pop();
+      await tester.pumpAndSettle();
+      expect(harness.popped, 'not popped');
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyYearly, platformUsesActions: true);
+      await tester.pumpAndSettle();
+      expect(checkout.calls, ['unlimited_v2:price_year:year']);
+    });
+
+    testWidgets('does nothing for a reader with nothing to redeem', (tester) async {
+      await _pump(tester, _Checkout(), usage: _Codes(false));
+      await tapCode(tester);
+      expect(field, findsNothing);
+    });
   });
 
   group('Android custom buy actions', () {

@@ -46,6 +46,7 @@ CHUNK_SECONDS = 60
 MAX_PENDING_SECONDS = 15
 MAX_POD_PENDING_SECONDS = 600
 WARNING_INTERVAL_SECONDS = 60.0
+REFUND_SECONDS = 5.0
 
 
 class StagingDeferred(RuntimeError):
@@ -397,10 +398,14 @@ class LiveHeldAudio:
         self._group_parts = 0
 
     async def _reserve_capacity(self, month: str) -> None:
-        if self.capacity is not None and self.capacity.month != month:
-            await run_blocking(db_executor, live_cap_capacity.release, self.capacity)
+        if self.capacity is not None and (
+            self.capacity.month != month or self.capacity.used == live_cap_capacity.BLOCK_GROUPS
+        ):
+            # Settle before acquiring, so a block of tiny clips cannot exhaust the month.
+            if not self._capacity_uncertain:
+                await self._refund_capacity(self.capacity)
             self.capacity = None
-        if self.capacity is None or self.capacity.used == live_cap_capacity.BLOCK_GROUPS:
+        if self.capacity is None:
             from uuid import uuid4
 
             # Preserve the acquisition key across an ambiguous transaction reply.
@@ -420,6 +425,16 @@ class LiveHeldAudio:
                     logger.warning('event=stt_cap_live_held outcome=storage_quota_refused')
                 raise
             self.capacity_identity = None
+
+    async def _refund_capacity(self, capacity: live_cap_capacity.Capacity) -> None:
+        self.capacity = None  # An abandoned refund may still commit, so later audio needs a new block.
+        try:
+            async with asyncio.timeout(REFUND_SECONDS):
+                await run_blocking(db_executor, live_cap_capacity.release, capacity)
+        except Exception as error:
+            # Audio already has durable custody. A failed or slow quota refund cannot
+            # justify an internal-error close, stop capture or erase that data.
+            logger.warning('event=stt_cap_live_held outcome=refund_deferred exception_type=%s', type(error).__name__)
 
     async def _flush(self, *, force: bool = False, seal: bool = True, final: bool = False) -> None:
         async with self._lock:
@@ -523,8 +538,11 @@ class LiveHeldAudio:
                         )
                     # Reserve one minute slot for the group's peak footprint.
                     if published:
+                        stored = source.fields.get('audio_size')
                         if self._group_parts == 0:
-                            capacity.consume()
+                            capacity.consume(stored)
+                        else:
+                            capacity.add(stored)
                         self._group_parts += 1
                         self._group_seconds += duration
                         self._group_end = start + duration
@@ -544,7 +562,7 @@ class LiveHeldAudio:
                         metadata,
                         duration,
                     )
-                    capacity.consume()
+                    capacity.consume(source.fields.get('audio_size') if published else None)
                     self._capacity_uncertain = False
                 # Deferred journal receipts and unfragmented writes each consume
                 # a standalone slot. The grouped path is measured once at seal.
@@ -715,15 +733,7 @@ class LiveHeldAudio:
         try:
             await self.flush(force=True, final=True)
             if self.capacity is not None and not self._capacity_uncertain:
-                try:
-                    await run_blocking(db_executor, live_cap_capacity.release, self.capacity)
-                    self.capacity = None
-                except Exception as error:
-                    # Audio already has durable custody. A failed quota refund
-                    # cannot justify an internal-error close or erase that data.
-                    logger.warning(
-                        'event=stt_cap_live_held outcome=refund_deferred exception_type=%s', type(error).__name__
-                    )
+                await self._refund_capacity(self.capacity)
             await self.notice()
             _ACTIVE.discard(self)
             return True

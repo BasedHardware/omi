@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/backend/http/api/conversations.dart' show SyncReceiptBatch;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -11,8 +13,10 @@ import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_reconciler.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 class _Listener implements IWalSyncListener {
@@ -29,9 +33,14 @@ void main() {
   late List<String> work;
   late LocalWalSyncImpl phone;
   late DateTime now;
+  late List<String> waits;
+  late List<String> sent;
+  var drainNewFile = false;
 
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    ReliabilityExperiments.overrideForTesting({});
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     SyncRateLimiter.instance.clear();
@@ -44,10 +53,35 @@ void main() {
     );
     await WalFileManager.init();
     work = [];
+    waits = [];
+    sent = [];
+    drainNewFile = false;
     phone = LocalWalSyncImpl(
       _Listener(),
       now: () => now,
       persistWals: (_) async {},
+      receiptWaitFetcher: (jobs, abort) async {
+        waits.addAll(jobs);
+        await abort;
+        waits.add('cancelled');
+        return const SyncReceiptBatch({}, {});
+      },
+      uploadGate: SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          sent.addAll(files.map((file) => file.uri.pathSegments.last));
+          return UploadFilesResult.queued('fresh-job');
+        },
+        fairUseStatusLoader: () async => {'stage': 'none'},
+      ),
       jobStatusFetcher: (id) async {
         work.add('receipt');
         return SyncJobFetch(SyncJobFetchOutcome.ok, SyncJobStatusResponse(jobId: id, status: 'processing'));
@@ -74,6 +108,7 @@ void main() {
       },
       drainLiveCapture: () async {
         work.add('upload live');
+        if (drainNewFile) await phone.syncLiveCaptureOnly();
         return const RecordingTransferDrainResult.skipped();
       },
       autoUploadEnabled: () => true,
@@ -94,6 +129,8 @@ void main() {
       const MethodChannel('plugins.flutter.io/path_provider'),
       null,
     );
+    ReliabilityExperiments.overrideForTesting(null);
+    debugDefaultTargetPlatformOverride = null;
     await dir.delete(recursive: true);
   });
 
@@ -112,8 +149,74 @@ void main() {
     return [...work];
   }
 
+  test('iOS sends a new live file before opening, without a receipt timer or held request', () async {
+    ReliabilityExperiments.overrideForTesting({'receipt_long_poll'});
+    launch(null);
+    await coordinator.wake(WakeTrigger.startup);
+    expect(waits, isEmpty);
+    expect(reconciler.timerArmed, isFalse);
+
+    const path = 'fresh.bin';
+    await File('${dir.path}/$path').writeAsBytes(List.filled(64, 1));
+    final fresh = Wal(
+      timerStart: now.millisecondsSinceEpoch ~/ 1000 - 60,
+      codec: BleAudioCodec.opus,
+      seconds: 60,
+      status: WalStatus.miss,
+      storage: WalStorage.disk,
+      device: 'omi',
+      filePath: path,
+    );
+    phone.testWals = [fresh];
+    drainNewFile = true;
+    await coordinator.wake(WakeTrigger.liveTailDurable);
+    expect(sent, [path]);
+    expect(fresh.jobId, 'fresh-job');
+    expect(waits, isEmpty);
+    expect(reconciler.timerArmed, isFalse);
+
+    reconciler.onResumed();
+    expect(reconciler.onAccountChecked(AppLifecycleState.inactive), isTrue);
+    await coordinator.waitUntilIdle();
+    expect(waits, ['fresh-job']);
+    expect(reconciler.timerArmed, isTrue);
+    reconciler.onBackground();
+    await pumpEventQueue();
+    expect(waits, ['fresh-job', 'cancelled']);
+    expect(reconciler.onAccountChecked(AppLifecycleState.paused), isFalse);
+    expect(reconciler.timerArmed, isFalse);
+    expect(waits, ['fresh-job', 'cancelled']);
+  });
+
+  test('a pause during the first resume cannot rearm the timer', () async {
+    launch(null);
+    reconciler.onResumed();
+    reconciler.onBackground();
+    await pumpEventQueue();
+    expect(reconciler.timerArmed, isFalse);
+  });
+
+  test('Android keeps the startup timer and receipt request with no lifecycle state', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    ReliabilityExperiments.overrideForTesting({'receipt_long_poll'});
+    launch(null);
+    await coordinator.wake(WakeTrigger.startup);
+    expect(waits, ['waiting']);
+    expect(reconciler.timerArmed, isTrue);
+    reconciler.onBackground();
+    await pumpEventQueue();
+    expect(reconciler.timerArmed, isFalse);
+    expect(waits, ['waiting', 'cancelled']);
+  });
+
   // A background launch has no lifecycle state; one woken mid-transition can report the others.
-  for (final state in [null, AppLifecycleState.paused, AppLifecycleState.hidden, AppLifecycleState.detached]) {
+  for (final state in [
+    null,
+    AppLifecycleState.inactive,
+    AppLifecycleState.paused,
+    AppLifecycleState.hidden,
+    AppLifecycleState.detached
+  ]) {
     test('a launch in the background (${state?.name}) keeps every transfer pass and leaves the timer off', () async {
       launch(AppLifecycleState.resumed);
       final open = {for (final trigger in WakeTrigger.values) trigger: await passFor(trigger)};

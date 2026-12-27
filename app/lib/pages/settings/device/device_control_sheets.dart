@@ -27,10 +27,10 @@ String _micGainDescription(BuildContext context, int level) {
 }
 
 /// Lets the reader pick what a double tap on the device does. Resolves to the chosen action
-/// (0 end and process, 1 mute/unmute, 2 star), or null when dismissed.
+/// (0 end and process, 1 mute/unmute, 2 star, 3 ask Omi), or null when dismissed.
 Future<int?> showDoubleTapActionSheet(BuildContext context, {required int current}) {
   final l10n = context.l10n;
-  final options = [l10n.endAndProcess, l10n.deviceOnboardingMuteUnmute, l10n.starOngoing];
+  final options = [l10n.endAndProcess, l10n.deviceOnboardingMuteUnmute, l10n.starOngoing, l10n.doubleTapAskOmi];
   return showOmiSheet<int>(
     context: context,
     title: l10n.doubleTapAction,

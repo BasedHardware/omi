@@ -43,7 +43,7 @@ snapshot_guarded_protobuf_modules(origin="tests/unit/conftest.py")
 def _use_libyaml_for_safe_loads():
     """Parse ``yaml.safe_load``/``safe_load_all`` with libyaml when PyYAML was built with it.
 
-    Pure-Python tokenization of ``deploy/runtime_env.yaml`` alone costs about a third of the
+    Pure-Python tokenization of the runtime manifest alone costs about a third of the
     1.0 s per-test CPU limit. ``CSafeLoader`` shares SafeLoader's resolver and constructor and
     raises the same ``yaml.YAMLError`` subclasses; only message wording and end-of-file marks differ.
     """
@@ -362,6 +362,34 @@ def _reset_live_stt_fleet_health():
 
 
 @pytest.fixture(autouse=True)
+def _reset_live_audio_close_watches():
+    """Cancel close-warning timers a previous test left on its own event loop.
+
+    ``live_audio_hold._closing`` keys loop-bound ``TimerHandle`` objects; a test
+    that abandons a closed queue leaves its handle in the module dict after the
+    loop closes, so the next test sees another test's timer in the module global.
+    """
+    module = sys.modules.get('utils.other.live_audio_hold')
+    if module is not None:
+        for timer in list(module._closing):
+            timer.cancel()
+        module._closing.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _unbind_server_text_list():
+    """A test that binds the rollout runtime must not leave later tests an owner list that no one can read.
+
+    Such a list holds every owner's sound, as a production process does until its first read.
+    """
+    module = sys.modules.get('utils.stt.server_text')
+    if module is not None:
+        module._list = None
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _restore_logging_disable():
     """Undo ``logging.disable`` left by a script ``main()`` under test.
 
@@ -389,6 +417,15 @@ def _restore_runtime_stage():
         os.environ.pop('OMI_ENV_STAGE', None)
     else:
         os.environ['OMI_ENV_STAGE'] = previous
+
+
+@pytest.fixture(autouse=True)
+def no_deleted_conversations(monkeypatch):
+    """Unit tests have no Firestore, so conversation processing sees nothing deleted unless a test says so."""
+    for name in ('process_conversation', 'lazy_enrichment', 'export_marker'):
+        module = sys.modules.get(f'utils.conversations.{name}')
+        if hasattr(module, 'deleted_ids'):
+            monkeypatch.setattr(module, 'deleted_ids', lambda uid, ids: set())
 
 
 @pytest.fixture(autouse=True)
@@ -433,3 +470,13 @@ def public_dns(monkeypatch):
         'utils.http_client.socket.getaddrinfo',
         lambda host, port, *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 0))],
     )
+
+
+@pytest.fixture
+def nothing_deleted(monkeypatch):
+    """The account never deleted a conversation: for suites whose rows do not come from a store."""
+    from utils.conversations import media_disclosure
+
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', MagicMock)
+    monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda uid, ids, **kwargs: set())
+    monkeypatch.setattr(media_disclosure, 'has_markers', lambda uid, **kwargs: False)

@@ -263,10 +263,10 @@ def test_minimum_creation_preserves_webhook_and_audio_without_llm_derived_work(p
     monkeypatch.setattr(pc, 'conversation_created_webhook', webhook)
     submitted = []
 
-    def inline(_executor, fn, *args):
+    def inline(_executor, fn, *args, **kwargs):
         submitted.append(fn.__name__)
         if fn.__name__ in ('_run_webhook', 'update_goal_progress'):
-            fn(*args)
+            fn(*args, **kwargs)
 
     monkeypatch.setattr(pc, 'submit_with_context', inline)
     pc.conversations_db.create_audio_files_from_chunks.return_value = []

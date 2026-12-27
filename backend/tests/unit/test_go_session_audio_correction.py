@@ -93,11 +93,13 @@ def test_an_off_from_a_manual_merge_stays(created, monkeypatch):
 
 
 @pytest.mark.parametrize('scope', ['final:batch:' + '9' * 64, 'sync:unit', None, 'replaced'])
+@pytest.mark.parametrize('stored', [{}, ON])
 @pytest.mark.parametrize('flag', [OFF, {}])
-def test_an_off_that_an_assignment_wrote_stays(created, scope, flag):
+def test_an_off_that_an_assignment_wrote_stays(created, scope, flag, stored):
     """Real assignments of a binding or of legacy sync without cloud sync (projection.py, legacy_segment_core.py)."""
     row = created.row
     row.pop('private_cloud_sync_enabled')
+    row.update(stored)
     row.update(source='omi', client_device_id='pendant', finished_at=row['started_at'] + timedelta(seconds=20))
     store = StrictFirestore({('users', 'u', 'conversations', SESSION): deepcopy(row)})
     incoming = {**chunk('unit', START + 25), 'data_protection_level': 'standard', **flag}

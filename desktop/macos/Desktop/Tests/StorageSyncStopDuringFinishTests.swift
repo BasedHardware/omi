@@ -130,7 +130,7 @@ final class StorageSyncStopDuringFinishTests: XCTestCase {
   private func makeWalService(writer: GatedFrameWriter) -> WALService {
     let service = WALService(
       apiClient: APIClient(session: URLSession(configuration: .ephemeral)),
-      walDirectoryForTesting: walDir,
+      walDirectory: walDir,
       frameWriteOverride: { data, url in
         try await writer.write(data, to: url)
       }

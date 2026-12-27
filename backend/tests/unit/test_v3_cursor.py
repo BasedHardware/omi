@@ -6,7 +6,6 @@ from utils.memory.v3.cursor import (
     V3Keyset,
     create_v3_cursor,
     parse_v3_cursor,
-    validate_v3_cursor_request,
 )
 
 SECRET = b'unit-test-memory-v3-cursor-secret'
@@ -70,24 +69,6 @@ def test_cursor_rejects_tampering_expiry_wrong_user_generation_filter_source_or_
     for token, context, reason in invalid_cases:
         with pytest.raises(V3CursorError) as exc:
             parse_v3_cursor(token, context, SECRET)
-        assert exc.value.reason == reason
-
-
-def test_cursor_request_validation_disallows_offset_and_legacy_first_page_5000_override_in_memory_mode():
-    request = validate_v3_cursor_request(limit=100, cursor=None, offset=None)
-
-    assert request.cursor is None
-    assert request.limit == 100
-    assert request.allows_offset is False
-    assert request.applies_first_page_5000_override is False
-
-    for kwargs, reason in [
-        ({'limit': 100, 'cursor': None, 'offset': 0}, 'offset_not_allowed_in_v3_cursor_mode'),
-        ({'limit': 100, 'cursor': 'opaque', 'offset': 25}, 'offset_not_allowed_in_v3_cursor_mode'),
-        ({'limit': 5000, 'cursor': None, 'offset': None}, 'legacy_first_page_5000_not_allowed_in_v3_cursor_mode'),
-    ]:
-        with pytest.raises(V3CursorError) as exc:
-            validate_v3_cursor_request(**kwargs)
         assert exc.value.reason == reason
 
 

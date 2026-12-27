@@ -111,7 +111,7 @@ class _FinishedCapturePageState extends State<FinishedCapturePage> with WidgetsB
     final row = answer.result.item;
     if (row == null || _opened || _discarded || !mounted) return;
     final found = FinishedCapturePage.match([row], widget.recordingId);
-    if (found != null && ModalRoute.of(context)?.isCurrent == true) _open(found);
+    if (found != null && OmiPanes.isVisible(context)) _open(found);
   }
 
   @override
@@ -138,7 +138,7 @@ class _FinishedCapturePageState extends State<FinishedCapturePage> with WidgetsB
       final found = FinishedCapturePage.match(rows, widget.recordingId);
       if (found != null && mounted && !_opened) {
         final route = ModalRoute.of(context);
-        if (route != null && route.isCurrent) return _open(found);
+        if (route != null && OmiPanes.isVisible(context)) return _open(found);
       }
       if (found == null && mounted && !_opened && FinishedCapturePage.discarded(rows, widget.recordingId)) {
         _poll?.cancel();
@@ -189,14 +189,13 @@ class _FinishedCapturePageState extends State<FinishedCapturePage> with WidgetsB
     unawaited(context.read<ConversationProvider?>()?.fetchConversations());
     final open = widget.open;
     if (open != null) return open(context, found);
-    unawaited(Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => ConversationDetailPage(conversation: found)),
-    ));
+    final page = ConversationDetailPage(conversation: found);
+    omiReplace(context, omiPageRoute<dynamic>(builder: (_) => page, page: page));
   }
 
   void _backToHome() {
     context.read<HomeProvider?>()?.setIndex(HomeProvider.homeTab);
-    Navigator.of(context).maybePop();
+    unawaited(omiMaybePop(context));
   }
 
   @override

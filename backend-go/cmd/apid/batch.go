@@ -25,6 +25,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
@@ -40,10 +41,12 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-const registrySeriesBudget = 10_000
+// registrySeriesBudget bounds every registered route together. A series exists only after a request makes it.
+const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
+	memoryReader  *memorystore.Product
 	jobs          *queue.Store
 	audioPool     *pgxpool.Pool
 	uploadReady   bool
@@ -199,13 +202,7 @@ func (b *batch) configureProxies(cfg *apix.Config, opt options) error {
 	if err := configureMCPProxy(cfg, opt, b.metrics, transport); err != nil {
 		return err
 	}
-	return configureDetailProxy(cfg, opt, b.primary, b.metrics, transport)
-}
-
-// quietSuccess drops successful request lines (SCA-3664). Counts and latency
-// remain in metrics. Errors and undeclared reasons still log.
-func quietSuccess(getenv func(string) string) bool {
-	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
+	return configureDetailProxy(cfg, opt, b.primary, transport)
 }
 
 // admitted is an admitted request's liveness for the activity hook, which runs before
@@ -220,8 +217,12 @@ func (a admitted) Tenant() string { return a.tenant }
 
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
+		// The read-only user-content selection serves just public shared recaps.
+		if name == "user-content" && opts.mode == ModeReadOnly {
+			continue
+		}
 		switch name {
-		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames", "user-content":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -356,7 +357,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || receipts {
 		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
 		fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT")
 		// receipt_long_poll is decided per account by the flag store; without one every account

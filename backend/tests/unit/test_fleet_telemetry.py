@@ -52,7 +52,7 @@ def client(monkeypatch):
 def test_cardinality_and_generated_contract():
     assert json.loads((ROOT / 'fleet_schema.json').read_text()) == schema(registry())
     assert len(registry()['sync_backlog']['builds']) <= 6
-    assert max_series() == 8906
+    assert max_series() == 9330
     assert max_series() < 10_000
     assert not set(registry()['server_observed_events']) & set(registry()['events'])
 
@@ -208,6 +208,36 @@ def test_unknown_audio_still_counts_an_accepted_snapshot(client):
     assert f'omi_client_sync_backlog_snapshots_total{{{band}}} 1.0' in raw
     for metric in ('on_phone_audio_seconds', 'awaiting_server_audio_seconds'):
         assert f'omi_client_sync_backlog_{metric}_count_total{{{band}}}' not in raw
+
+
+def test_upload_files_count_files_phones_and_reports(client):
+    labels = {'platform': 'android', 'build_channel': 'stable'}
+
+    def values():
+        return (
+            fleet.UPLOAD_FILE_REPORTS.labels(**labels)._value.get(),
+            fleet.UPLOAD_FILES.labels(**labels, state='stopped_unknown')._value.get(),
+            fleet.UPLOAD_FILE_PHONES.labels(**labels, state='stopped_unknown')._value.get(),
+        )
+
+    before = values()
+    for files in ({'stopped_unknown': 7, 'daily_retry': 0}, {'stopped_unknown': 2}, {}, None):
+        backlog = {} if files is None else {'upload_files': files}
+        payload = {**backlog_summary(), 'platform': 'android', 'sync_backlog': backlog}
+        assert client.post('/v1/telemetry/fleet', json=payload).status_code == 200
+    assert [after - start for after, start in zip(values(), before)] == [3, 9, 2]
+    assert 'state="daily_retry"' not in generate_latest().decode()
+
+
+@pytest.mark.parametrize(
+    'files',
+    [{'file_key': 1}, {'stopped_unknown': -1}, {'stopped_unknown': 1.5}, {'stopped_unknown': True}, [], None]
+    + [{'daily_retry': 100_001}],
+)
+def test_upload_files_reject_anything_but_registered_counts(files):
+    payload = {**backlog_summary(), 'sync_backlog': {'upload_files': files}}
+    with pytest.raises(FleetValidationError, match='invalid_schema'):
+        validate_summary(payload)
 
 
 @pytest.mark.parametrize(

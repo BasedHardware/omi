@@ -738,6 +738,10 @@ def test_archive_erasure_keeps_originals_linked_to_conversations_and_other_uploa
         'raw-sync': [
             _Blob('raw-sync/owner-synthetic/a/x.bin', {'sync_job_id': 'upload-1', 'conversation_id': 'unknown'}),
             _Blob('raw-sync/owner-synthetic/a/y.bin', {'sync_job_id': 'upload-1', 'conversation_ids': '["conv-1"]'}),
+            _Blob(
+                'raw-sync/owner-synthetic/a/new.bin',
+                {'sync_job_id': 'upload-1', 'final_conversation_ids': '["conv-1"]'},
+            ),
             _Blob('raw-sync/owner-synthetic/a/z.bin', {'sync_job_id': 'upload-2'}),
             _Blob('raw-sync/owner-synthetic/a/earlier.bin', {'sync_job_id': 'prior-attempt'}),
         ],

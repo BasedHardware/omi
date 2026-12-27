@@ -51,6 +51,7 @@ func TestSessionAllowanceIsSignedToTheRequestOwnerAndProof(t *testing.T) {
 		want    *session.AllowanceClaim
 	}{
 		"funded":         {build(sessionAdmissionPath, subject, signAllowance(subject, "funded:2026-12")), &session.AllowanceClaim{Funded: true, Period: "2026-12"}},
+		"recording":      {build(sessionAdmissionPath, subject, signAllowance(subject, "recording:2026-12")), &session.AllowanceClaim{Funded: true, Period: "2026-12"}},
 		"signed":         {build(sessionAdmissionPath, subject, good), &session.AllowanceClaim{Seconds: 600, Period: "2026-12"}},
 		"absent":         {build(sessionAdmissionPath, subject, ""), nil},
 		"other seconds":  {build(sessionAdmissionPath, subject, "6000:2026-12"+good[len("600:2026-12"):]), nil},
@@ -150,5 +151,80 @@ func TestSessionAdmissionObeysTheSignedAllowance(t *testing.T) {
 		if got := claimable(uid); got != 0 {
 			t.Fatalf("%s claimable = %v, want 0", uid, got)
 		}
+	}
+}
+
+func TestWaitingIsReportedToItsOwnerOnly(t *testing.T) {
+	store, _, pool, q := openSessionHTTPTestStores(t)
+	now := time.Now().UTC()
+	edge := sessionHTTP{queue: q, store: store, secret: grantSecret, clock: clock.Fixed{T: now}}
+	mux := http.NewServeMux()
+	edge.mount(mux)
+	for _, statement := range []string{
+		`INSERT INTO queue_tenants(uid) VALUES ('owner'),('neighbour')`,
+		`INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','c',0,90)`,
+		`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,received_at,kind)
+ VALUES ('owner','a','s',0,90,'pending','2026-12-05','external_upload')`,
+	} {
+		if _, err := pool.Exec(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proof := func(uid, path string, expires time.Duration) string {
+		subject := base64.RawURLEncoding.EncodeToString([]byte(uid)) + ":" + strconv.FormatInt(now.Add(expires).Unix(), 10)
+		return signOwner(http.MethodGet, path, subject)
+	}
+	ask := func(signed string) *httptest.ResponseRecorder {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, sessionWaitingPath, nil)
+		request.Header.Set("X-Omi-Session-Owner", signed)
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		return response
+	}
+	for uid, want := range map[string]string{"owner": `{"2026-12":90}`, "neighbour": `{}`} {
+		var reply struct {
+			Version int             `json:"version"`
+			Waiting json.RawMessage `json:"waiting"`
+		}
+		response := ask(proof(uid, sessionWaitingPath, 30*time.Second))
+		if err := json.Unmarshal(response.Body.Bytes(), &reply); err != nil || response.Code != http.StatusOK || reply.Version != 1 || string(reply.Waiting) != want {
+			t.Fatalf("%s: %d %s: %v", uid, response.Code, response.Body, err)
+		}
+	}
+	for name, signed := range map[string]string{
+		"none": "", "for another route": proof("owner", sessionUsagePath, 30*time.Second), "expired": proof("owner", sessionWaitingPath, -time.Second),
+	} {
+		if response := ask(signed); response.Code == http.StatusOK {
+			t.Fatalf("proof %s was accepted: %s", name, response.Body)
+		}
+	}
+}
+
+func TestRepeatChecksDefaultOn(t *testing.T) {
+	env := fixtureEnv()
+	var cfg sessionConfig
+	if err := cfg.read(envLookup(env)); err != nil || cfg.disableRepeatCheck {
+		t.Fatalf("default: %v, %v", cfg.disableRepeatCheck, err)
+	}
+	env["GO_BATCH_REPEAT_CHECK_ENABLED"] = "off"
+	if err := cfg.read(envLookup(env)); err != nil || !cfg.disableRepeatCheck {
+		t.Fatalf("disabled: %v, %v", cfg.disableRepeatCheck, err)
+	}
+	env["GO_BATCH_REPEAT_CHECK_ENABLED"] = "false"
+	if err := cfg.read(envLookup(env)); err == nil {
+		t.Fatal("a value that is neither on nor off was accepted")
+	}
+}
+
+func (f *resendFixture) publishPendingSpeech() {
+	f.t.Helper()
+	// The replay leaves the completed file pending exactly once. With no
+	// recording lookup available, the next day's publish must count it.
+	if f.one("SELECT count(*) FROM session_chunks WHERE metadata ? 'speech_due'") != 1 || f.reserved() != 4 {
+		f.t.Fatal("completed resend did not keep its pending charge")
+	}
+	f.exec("UPDATE session_chunks SET settled_at=now()-interval '24 hours'")
+	if _, _, _, err := f.gpu.store.OwnerSpeech(f.t.Context(), "owner"); err != nil {
+		f.t.Fatal(err)
 	}
 }

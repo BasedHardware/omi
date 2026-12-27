@@ -2,6 +2,7 @@
 leaves the drain page through an available_at-only, fence-exempt update."""
 
 import asyncio
+import random
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -129,7 +130,7 @@ def drain(monkeypatch):
     from utils.batch_pipeline import live
 
     monkeypatch.setenv('RECORD_DRAIN_CONCURRENCY', '1')
-    monkeypatch.setattr(live.random, 'shuffle', lambda segments: segments.sort())
+    monkeypatch.setattr(random, 'shuffle', lambda segments: segments.sort())
     monkeypatch.setattr(live.time, 'time', lambda: 1000)
     admitted = []
 

@@ -33,6 +33,8 @@ void main() {
     RetentionKnob.syncStallHours: 24,
     RetentionKnob.syncStallAlertCooldownHours: 24,
     RetentionKnob.updateToastAfterDays: 2,
+    RetentionKnob.onboardingConnectFirst: 0,
+    RetentionKnob.freshLook: 0,
   };
 
   late List<Map<String, String>> reported;
@@ -75,7 +77,7 @@ void main() {
           expect(parsed.values, {knob: ok}, reason: '${knob.wireName}=$ok');
           expect(parsed.faults, isEmpty);
         }
-        for (final bad in [knob.min - 1, knob.max + 1, 0, -1]) {
+        for (final bad in [knob.min - 1, knob.max + 1, if (knob.min > 0) 0, -1]) {
           final parsed = RetentionTuning.parse({knob.wireName: bad});
           expect(parsed.values, isEmpty, reason: '${knob.wireName}=$bad');
           expect(parsed.faults, {RetentionTuningFault.outOfRange});
@@ -157,7 +159,7 @@ void main() {
     test('only these ids can ever be listed', () {
       expect(
           order.allowed, ['voice_profile', 'device_guide', 'new_owner_offer', 'free_minutes', 'locked_row', 'review']);
-      expect(skip.allowed, ['first_memory', 'device_tutorial', 'found_omi', 'ai_tools']);
+      expect(skip.allowed, ['first_memory', 'device_tutorial', 'about', 'found_omi', 'ai_tools']);
     });
 
     test('a valid list is kept in payload order, next to the numbers', () {
@@ -271,6 +273,46 @@ void main() {
     });
   });
 
+  group('the share of accounts that starts onboarding with an Omi', () {
+    const knob = RetentionKnob.onboardingConnectFirst;
+
+    /// Which of 1,000 accounts [percent] picks.
+    Future<Set<int>> picked(int percent) async {
+      final accounts = <int>{};
+      for (var i = 0; i < 1000; i++) {
+        await SharedPreferencesUtil().saveString('uid', 'account-$i');
+        RetentionTuning.apply({'onboarding_connect_first': percent}, report: report);
+        if (RetentionTuning.picks(knob)) accounts.add(i);
+      }
+      return accounts;
+    }
+
+    test('0 is nobody, 100 everybody, 90 about nine in ten', () async {
+      expect(await picked(0), isEmpty);
+      expect((await picked(90)).length, inInclusiveRange(870, 930));
+      expect(await picked(100), hasLength(1000));
+      expect(reported, isEmpty);
+    });
+
+    test('raising the number adds accounts and drops none', () async {
+      var before = await picked(5);
+      expect(before, isNotEmpty);
+      for (final percent in [10, 50, 90, 100]) {
+        final now = await picked(percent);
+        expect(now.containsAll(before), isTrue, reason: '$percent%');
+        expect(now.length, greaterThan(before.length), reason: '$percent%');
+        before = now;
+      }
+    });
+
+    test('nobody without a payload, and nobody signed out', () async {
+      expect(RetentionTuning.picks(knob), isFalse);
+      await signIn('');
+      RetentionTuning.apply({'onboarding_connect_first': 100}, report: report);
+      expect(RetentionTuning.picks(knob), isFalse);
+    });
+  });
+
   group('the signed-in account', () {
     test('a fresh answer applies at once and survives a cold start for that account only', () async {
       RetentionTuning.apply({'quiet_row_days': 9}, report: report);
@@ -292,6 +334,32 @@ void main() {
       RetentionTuning.apply({'quiet_row_days': 9}, report: report);
       await SharedPreferencesUtil().saveString('uid', 'someone-else');
       expect(RetentionKnob.quietRowDays.value, 5);
+    });
+
+    test('an open screen hears of another account even when nothing is set for it', () async {
+      RetentionTuning.apply({'fresh_look': 1});
+      var heard = 0;
+      void listener() => heard++;
+      RetentionTuning.changes.addListener(listener);
+      addTearDown(() => RetentionTuning.changes.removeListener(listener));
+      await SharedPreferencesUtil().saveString('uid', 'someone-else');
+      expect(RetentionKnob.freshLook.value, 0);
+      RetentionTuning.apply(null);
+      expect(heard, 1);
+      RetentionTuning.apply(null);
+      expect(heard, 1);
+    });
+
+    test('an open screen hears a changed answer, and nothing when it is the same one again', () {
+      var heard = 0;
+      void listener() => heard++;
+      RetentionTuning.changes.addListener(listener);
+      addTearDown(() => RetentionTuning.changes.removeListener(listener));
+      RetentionTuning.apply({'quiet_row_days': 7});
+      RetentionTuning.apply({'quiet_row_days': 7});
+      expect(heard, 1);
+      RetentionTuning.apply(null);
+      expect(heard, 2);
     });
 
     test('signed out: nothing applies and nothing is saved', () async {

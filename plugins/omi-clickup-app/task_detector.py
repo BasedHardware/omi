@@ -386,9 +386,9 @@ CRITICAL RULES:
                 print(f"⚠️  List '{list_name}' not found in workspace", flush=True)
                 return None, list_name, task_name, description, priority, due_date, assignee_ids
 
-            print(f"✅ Extracted - List: {list_name}, Task: '{task_name}', Priority: {priority}", flush=True)
+            print(f"✅ Extracted - List: {list_name}, Task: {len(task_name or '')} chars, Priority: {priority}", flush=True)
             if description:
-                print(f"   Description: '{description}'", flush=True)
+                print(f"   Description: {len(description)} chars", flush=True)
             if due_date:
                 print(f"   Due Date: '{due_date}'", flush=True)
             if assignee_ids:

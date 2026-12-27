@@ -578,6 +578,34 @@
         "completed",
         "abandoned"
       ]
-    }
+    },
+    "upload_files": [
+      "stopped_sync_off",
+      "stopped_privacy_or_deleted",
+      "stopped_own_key",
+      "stopped_age",
+      "stopped_recheck_refused",
+      "stopped_refused_unlabelled",
+      "stopped_unknown",
+      "too_old",
+      "unsupported_audio",
+      "unreadable",
+      "rejected_retrying",
+      "rejected_final",
+      "retries_used_up",
+      "daily_retry",
+      "recheck_reopened",
+      "recheck_no_answer",
+      "refused_400",
+      "refused_409",
+      "refused_413",
+      "refused_422",
+      "refused_429",
+      "refused_500",
+      "refused_502",
+      "refused_503",
+      "refused_504",
+      "refused_other"
+    ]
   }
 }

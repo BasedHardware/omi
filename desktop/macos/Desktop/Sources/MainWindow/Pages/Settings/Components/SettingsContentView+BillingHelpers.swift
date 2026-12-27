@@ -48,6 +48,11 @@ enum SubscriptionPlanPresentation {
     "Your \(plan) plan will renew on \(date)."
   }
 
+  /// "Will renew" stops being true as soon as a refresh says the plan ends or is gone.
+  static func confirmation(_ current: String?, cancelAtPeriodEnd: Bool, hasPaidPlan: Bool) -> String? {
+    cancelAtPeriodEnd || !hasPaidPlan ? nil : current
+  }
+
   static func selectionLabel(planTitle: String, startingPrice: String?) -> String {
     guard let startingPrice, !startingPrice.isEmpty else {
       return "Select \(planTitle)"
@@ -897,6 +902,7 @@ extension SettingsContentView {
   func loadBackendSettings() {
     guard !isLoadingSettings else { return }
     isLoadingSettings = true
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
 
     // Load local transcription settings first (these are used immediately)
     transcriptionLanguage = AssistantSettings.shared.transcriptionLanguage
@@ -906,33 +912,33 @@ extension SettingsContentView {
     let transcriptionVocabularyRevisionAtLoadStart =
       AssistantSettings.shared.transcriptionVocabularyRevision
     let dailySummaryDepthRevisionAtLoadStart = dailySummaryDepthRevision
-    vadGateEnabled = AssistantSettings.shared.vadGateEnabled
     Task {
       do {
         // Load all settings in parallel
         async let dailySummaryTask = APIClient.shared.getDailySummarySettings()
         async let notificationsReconcile: Void = NotificationSettingsSyncCoordinator.shared.reconcile()
         async let languageTask = APIClient.shared.getUserLanguage()
-        async let recordingTask = APIClient.shared.getRecordingPermission()
         async let transcriptionTask = APIClient.shared.getTranscriptionPreferences()
 
         // Sync assistant settings from server in parallel
         async let assistantSyncTask: () = SettingsSyncManager.shared.syncFromServer()
 
-        let (dailySummary, _, language, recording, transcription, _) = try await (
+        let (dailySummary, _, language, transcription, _) = try await (
           dailySummaryTask,
           notificationsReconcile,
           languageTask,
-          recordingTask,
           transcriptionTask,
           assistantSyncTask
         )
 
         await MainActor.run {
-          dailySummaryEnabled = dailySummary.enabled
-          savedDailySummaryEnabled = dailySummary.enabled
-          dailySummaryEnabledError = nil
+          // The answer is also stored on this Mac, where the next account would inherit it.
+          guard RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization else {
+            isLoadingSettings = false
+            return
+          }
           dailySummaryHour = dailySummary.hour
+          savedDailySummaryHour = dailySummary.hour
           if dailySummaryDepthRevision == dailySummaryDepthRevisionAtLoadStart {
             savedDailySummaryDepth = dailySummary.depth
             dailySummaryDepth = dailySummary.depth
@@ -944,9 +950,6 @@ extension SettingsContentView {
           notificationsEnabled = NotificationService.areNotificationsEnabled()
           notificationFrequency = NotificationService.currentFrequencyLevel()
           userLanguage = language.language
-          recordingPermissionEnabled = recording.enabled
-          savedRecordingPermissionEnabled = recording.enabled
-          recordingPermissionError = nil
           singleLanguageMode = transcription.singleLanguageMode
           // Do not let a GET that began before a local/PATCH mutation overwrite
           // the newer vocabulary when it finally completes.
@@ -1006,8 +1009,15 @@ extension SettingsContentView {
         }
         let availablePlans = try? await APIClient.shared.getAvailablePlans()
         await MainActor.run {
+          guard RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization else {
+            isLoadingSubscription = false
+            return
+          }
           userSubscription = subscription
           subscriptionError = nil
+          subscriptionConfirmation = SubscriptionPlanPresentation.confirmation(
+            subscriptionConfirmation, cancelAtPeriodEnd: subscription.subscription.cancelAtPeriodEnd,
+            hasPaidPlan: subscription.subscription.plan.hasPaidCapability)
           fallbackPlanCatalog = availablePlans.map { planCatalog(from: $0.plans) } ?? []
           if let selectedPlanIdForCheckout,
             subscription.subscription.plan.rawValue == selectedPlanIdForCheckout
@@ -1047,10 +1057,16 @@ extension SettingsContentView {
     chatUsageQuota = nil
     overageInfo = nil
 
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     Task {
       async let quota = APIClient.shared.fetchChatUsageQuota()
       async let overageInfo = fetchOverageInfoForPlanUsage()
       let (quotaValue, overageInfoValue) = await (quota, overageInfo)
+      guard RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization else {
+        isLoadingChatUsage = false
+        isLoadingOverage = false
+        return
+      }
       applyPlanUsageDetails(
         requestID: requestID,
         quota: quotaValue,
@@ -1262,6 +1278,7 @@ extension SettingsContentView {
         if let url = URL(string: response.url) {
           await MainActor.run {
             openURLInDefaultBrowser(url)
+            viewModel.openedCustomerPortal = true
             subscriptionError = "Billing portal opened in your browser."
           }
         } else {

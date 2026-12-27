@@ -1,4 +1,5 @@
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -18,16 +19,19 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/home/page.dart';
 import 'package:omi/pages/onboarding/ai_consent_widget.dart';
 import 'package:omi/pages/onboarding/auth.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_flow.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
 import 'package:omi/pages/onboarding/signup_offers.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/services/experiments/onboarding_paywall_hard_position.dart';
 import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
 import 'package:omi/services/experiments/paywall_decline_experiment.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
-import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/auth_service.dart';
@@ -36,6 +40,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/core/app_shell.dart';
@@ -50,6 +55,12 @@ class OnboardingWrapper extends StatefulWidget {
   static bool? signupPaywallAnswerForTesting(
           {required bool shown, required bool purchased, Map<String, dynamic>? plans}) =>
       _OnboardingWrapperState.signupPaywallAnswer(shown: shown, purchased: purchased, plans: plans);
+
+  /// Replace [signOutToAuthScreen] and [reopenApp] for a held reader's "Sign Out".
+  @visibleForTesting
+  static Future<void> Function()? signOutForTesting;
+  @visibleForTesting
+  static VoidCallback? reopenForTesting;
 
   /// Debug builds with `--dart-define=OMI_ONBOARDING_RERUN=1` walk onboarding again on a
   /// signed-in account; startup routing honours it so the reader lands in the wrapper.
@@ -169,7 +180,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     _finishing = true;
     if (plan != null && plan.atEnd) {
       await _showPlannedPaywall(plan);
-      if (!mounted || !context.mounted) {
+      if (_left || !context.mounted) {
         _finishing = false;
         return false;
       }
@@ -217,6 +228,32 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   /// while its paywall may not be closed.
   bool _signupPaywallPurchased = false;
 
+  bool _signingOut = false;
+
+  /// The reader left this account from the paywall (signed out, or deleted it): its page is gone
+  /// before this one is disposed, and nothing here may answer, reopen or finish for them any more.
+  bool get _left => !mounted || _signingOut || ModalRoute.of(context)?.isActive == false;
+
+  /// "Sign Out" on a paywall that holds the reader.
+  Future<void> _signOutWhileHeld() async {
+    _signingOut = true;
+    // Its reads are authenticated: none may refresh the token of the account that is leaving.
+    _hold?.dispose();
+    _closeEnrollment();
+    try {
+      await (OnboardingWrapper.signOutForTesting ?? signOutToAuthScreen)();
+    } catch (error) {
+      // Part of the account may be cleared already, so this page can't go on. Open the app again
+      // with whoever is still signed in; nothing here was answered.
+      Logger.error('Sign-out from the held paywall failed: ${error.runtimeType}');
+      (OnboardingWrapper.reopenForTesting ?? reopenApp)();
+      final root = globalNavigatorKey.currentContext;
+      if (root == null || !root.mounted) return;
+      OmiFeedback.error(root, root.l10n.somethingWentWrong,
+          actionLabel: root.l10n.tryAgain, onAction: () => unawaited(_signOutWhileHeld()));
+    }
+  }
+
   /// The reader left a paywall that still held them (a hard arm): not an answer, nothing was stored.
   bool _leftWhileHeld = false;
 
@@ -258,7 +295,10 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         onOfferPresented: () => offered = true,
         onResult: (result) => purchased = result == true,
         hold: hold,
+        onSignOut: _signOutWhileHeld,
       );
+      // Nothing is stored for an account that is signing out, a purchase included: the server has it.
+      if (_signingOut || (!purchased && _left)) return null;
       final answer = enrolledPaywallAnswer(shown: shown, purchased: purchased, offered: offered);
       if (answer == false && hold?.value == true) {
         _leftWhileHeld = true;
@@ -294,7 +334,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         final open = clock.stopwatch()..start();
         _signupPaywallShown = false;
         await _maybeShowSignupPaywall(plan: plan, hold: hold?.held);
-        if (!mounted || !_leftWhileHeld) break;
+        if (_left || !_leftWhileHeld) break;
         // A held paywall that keeps closing at once is broken, not declined: stop holding.
         quickReturns = open.elapsed < const Duration(seconds: 2) ? quickReturns + 1 : 0;
         if (quickReturns >= 3) break;
@@ -303,7 +343,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
       hold?.dispose();
       _hold = null;
     }
-    if (!mounted) return;
+    if (_left) return;
     if (_signupPaywallShown && !_signupPaywallPurchased) await _showDownsell(enrolled: true);
   }
 
@@ -474,14 +514,14 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
       final placement = plan == null ? _placement() : null;
       final afterConnect = placement == SignupOffers.afterConnect;
       final both = placement == SignupOffers.both;
-      final resumesPastConnect = PocketOnboardingFlow.resumesPastPairing(uid);
+      final resumesPastConnect = DeviceGateFlow.resumesPastConnect(uid) || PocketOnboardingFlow.resumesPastPairing(uid);
       if (plan != null) {
         if (!plan.atEnd) {
           await _showPlannedPaywall(plan);
-          if (!mounted) return;
+          if (!mounted || _left) return;
         } else if (SignupOffers.paywallUnanswered(uid)) {
           // The app was closed on the end paywall: back to it and then Home, not the last step again.
-          if (await _finishOnboarding(plan: plan) || !mounted) return;
+          if (await _finishOnboarding(plan: plan) || !mounted || _left) return;
         }
       } else if (!afterConnect) {
         await _maybeShowSignupPaywall(placement: placement);
@@ -496,24 +536,48 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         await (afterConnect ? _showOffersAfterConnect() : _showSecondPaywall());
         if (!mounted) return;
       }
+      Future<bool> onComplete({required bool paywallShown}) =>
+          _finishOnboarding(paywallShown: paywallShown || _signupPaywallShown, plan: plan);
+      final afterPairing = afterConnect
+          ? _showOffersAfterConnect
+          : both
+              ? _showSecondPaywall
+              : null;
+      final connectFirst = _connectFirst(uid);
+      // Who was shown which order, while both are given out; a relaunch in the middle is not a new run.
+      if (DeviceGateFlow.savedStep(uid) == null &&
+          !PocketOnboardingFlow.resumes(uid) &&
+          RetentionKnob.onboardingConnectFirst.value > 0) {
+        const TypedEvents().emit(OnboardingOrderShown(
+          order: connectFirst ? OnboardingOrderShownOrder.connectFirst : OnboardingOrderShownOrder.previous,
+        ));
+      }
       await routeToPage(
         context,
-        PocketOnboardingFlow(
-          onComplete: ({required bool paywallShown}) =>
-              _finishOnboarding(paywallShown: paywallShown || _signupPaywallShown, plan: plan),
-          afterPairing: afterConnect
-              ? _showOffersAfterConnect
-              : both
-                  ? _showSecondPaywall
-                  : null,
-        ),
+        connectFirst
+            ? DeviceGateFlow(
+                onComplete: onComplete,
+                onUseDifferentAccount: _useDifferentAccount,
+                onAlreadyFinished: () => unawaited(_routeHome(context)),
+                readStanding: _rerunForTesting ? () async => DeviceGateStanding.newcomer : readDeviceGateStanding,
+                afterPairing: afterPairing,
+              )
+            : PocketOnboardingFlow(onComplete: onComplete, afterPairing: afterPairing),
       );
     } finally {
       if (mounted) setState(() => _enteringSteps = false);
     }
   }
 
-  /// "Use a Different Account" on the consent step: sign out and start again from the beginning.
+  /// Whether this run starts with an Omi ([DeviceGateFlow]). One past Connect ends in the order it
+  /// began in; a new one, or one up to Connect, follows the tuning payload as it is here, after
+  /// the paywall.
+  bool _connectFirst(String uid) =>
+      DeviceGateFlow.resumesPastConnect(uid) ||
+      !PocketOnboardingFlow.resumes(uid) && RetentionTuning.picks(RetentionKnob.onboardingConnectFirst);
+
+  /// "Use a Different Account" on the consent and connect steps: sign out and start again from the
+  /// beginning.
   Future<void> _useDifferentAccount() async {
     _closeEnrollment();
     final navigator = Navigator.of(context, rootNavigator: true);
@@ -593,10 +657,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         body: Stack(
           children: [
             _background(),
-            OnboardingStepLayout(
-              reserveHeader: false,
-              child: _enteringSteps || page == null ? const SizedBox.shrink() : pages[page],
-            ),
+            if (!_enteringSteps && page != null) Positioned.fill(child: pages[page]),
           ],
         ),
       ),

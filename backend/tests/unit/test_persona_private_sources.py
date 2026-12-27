@@ -1445,11 +1445,11 @@ def test_persona_lookups_skip_the_app_cache(world, kind):
     assert redis_db.get_app_cache_by_id('p') is None
 
 
-def test_an_ordinary_app_is_still_cached(world):
+def test_an_ordinary_app_also_reads_the_current_parent(world):
     row = _seed(world, **_kind(ORDINARY))
-    utils_apps.get_available_app_by_id('p', 'viewer')
-    row['description'] = 'Newer.'
     assert utils_apps.get_available_app_by_id('p', 'viewer')['description'] == OLD_DESCRIPTION
+    row['description'] = 'Newer.'
+    assert utils_apps.get_available_app_by_id('p', 'viewer')['description'] == 'Newer.'
 
 
 # ---------- The settings list ----------
@@ -1493,3 +1493,31 @@ def test_a_prompt_omi_does_not_write_can_still_be_edited(world):
     row = _posts_persona(world, private_sources='public_only')
     _app_edit(persona_prompt='I teach algebra.')
     assert row['persona_prompt'] == 'I teach algebra.'
+
+
+@pytest.mark.parametrize('build', ['generate_persona_prompt', '_refreshed_prompt'])
+def test_the_posts_guideline_names_the_person(monkeypatch, build):
+    async def sources(uid, persona, refresh=False):
+        return [], 'talk'
+
+    async def condensed(*args):
+        return 'facts'
+
+    async def timeline(username):
+        return SimpleNamespace(timeline=[SimpleNamespace(text='hello', created_at='today')])
+
+    monkeypatch.setattr(utils_apps, '_persona_sources', sources)
+    monkeypatch.setattr(utils_apps, '_condensed_memories', condensed)
+    monkeypatch.setattr(utils_apps, 'get_user_name', lambda uid: 'Ada')
+    monkeypatch.setattr(utils_apps, 'get_twitter_timeline', timeline)
+    monkeypatch.setattr(utils_apps, 'condense_tweets', lambda tweets, name: 'posts')
+    persona = {'uid': 'owner', 'name': 'Ada', 'connected_accounts': ['twitter'], 'twitter': {'username': 'ada'}}
+
+    built = (
+        asyncio.run(utils_apps.generate_persona_prompt('owner', persona))
+        if build == 'generate_persona_prompt'
+        else asyncio.run(utils_apps._refreshed_prompt(persona))[0]
+    )
+
+    assert "phrasing from Ada's social media presence" in built
+    assert '{user_name}' not in built

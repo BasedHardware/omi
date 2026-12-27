@@ -90,6 +90,42 @@ class GeneratedIntegrationResponse {
   }
 }
 
+class GeneratedCalendarOnboardingStatusResponse {
+  final bool connected;
+  final bool needsReconnect;
+  final bool onboardingCompleted;
+  final String? reauthReason;
+  final String state;
+
+  const GeneratedCalendarOnboardingStatusResponse({
+    required this.connected,
+    required this.needsReconnect,
+    required this.onboardingCompleted,
+    this.reauthReason,
+    required this.state,
+  });
+
+  factory GeneratedCalendarOnboardingStatusResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedCalendarOnboardingStatusResponse(
+      connected: _required(_readFieldValue<bool>(_readField(json, const ["connected"]), "connected", _readBool, requiredField: true, nullable: false), "connected"),
+      needsReconnect: _required(_readFieldValue<bool>(_readField(json, const ["needs_reconnect"]), "needs_reconnect", _readBool, requiredField: true, nullable: false), "needs_reconnect"),
+      onboardingCompleted: _required(_readFieldValue<bool>(_readField(json, const ["onboarding_completed"]), "onboarding_completed", _readBool, requiredField: true, nullable: false), "onboarding_completed"),
+      reauthReason: _readFieldValue<String>(_readField(json, const ["reauth_reason"]), "reauth_reason", _readString, requiredField: false, nullable: true),
+      state: _required(_readFieldValue<String>(_readField(json, const ["state"]), "state", _readString, requiredField: true, nullable: false), "state"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'connected': connected,
+      'needs_reconnect': needsReconnect,
+      'onboarding_completed': onboardingCompleted,
+      'reauth_reason': reauthReason,
+      'state': state,
+    };
+  }
+}
+
 class GeneratedOAuthUrlResponse {
   final String authUrl;
 

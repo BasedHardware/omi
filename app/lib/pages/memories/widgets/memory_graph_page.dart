@@ -654,26 +654,25 @@ class MemoryGraphPageState extends State<MemoryGraphPage> with SingleTickerProvi
         padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.xs, OmiSpacing.xs),
         constraints: const BoxConstraints(minHeight: 52),
         decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-        child: Row(
-          children: [
-            ExcludeSemantics(child: Icon(Icons.hub_outlined, size: 20, color: OmiColors.textTertiary)),
-            const SizedBox(width: OmiSpacing.sm),
-            Expanded(
-              child: Text(
-                _error!,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
-              ),
-            ),
-            OmiButton(
-              key: const ValueKey('memories_mind_map_retry'),
-              variant: OmiButtonVariant.tertiary,
-              size: OmiButtonSize.compact,
-              label: l10n.tryAgain,
-              onPressed: _loadGraph,
-            ),
-          ],
+        child: OmiActionRow(
+          gap: 0,
+          leading: Padding(
+            padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
+            child: ExcludeSemantics(child: Icon(Icons.hub_outlined, size: 20, color: OmiColors.textTertiary)),
+          ),
+          action: OmiButton(
+            key: const ValueKey('memories_mind_map_retry'),
+            variant: OmiButtonVariant.tertiary,
+            size: OmiButtonSize.compact,
+            label: l10n.tryAgain,
+            onPressed: _loadGraph,
+          ),
+          child: Text(
+            _error!,
+            maxLines: isLargeText(context) ? null : 2,
+            overflow: isLargeText(context) ? null : TextOverflow.ellipsis,
+            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+          ),
         ),
       );
     }
@@ -1064,7 +1063,7 @@ class GraphPainter3D extends CustomPainter {
       final alpha = ((p1.alpha + p2.alpha) / 2.0 * 0.10).clamp(0.0, 1.0);
       if (alpha < 0.05) continue;
 
-      final light = OmiColors.active == OmiPalette.light;
+      final light = OmiColors.isLight;
       _edgePaint.color = (light ? OmiColors.border : Colors.white).withValues(alpha: alpha);
       _edgePaint.strokeWidth = 0.8 * ((p1.scale + p2.scale) / 2);
 
@@ -1131,9 +1130,9 @@ class GraphPainter3D extends CustomPainter {
         centerOffset + Offset(-radius * 0.25, -radius * 0.25),
         radius * 1.2,
         [
-          (OmiColors.active == OmiPalette.light ? node.baseColor : Colors.white).withValues(alpha: p.alpha * 0.9),
+          (OmiColors.isLight ? node.baseColor : Colors.white).withValues(alpha: p.alpha * 0.9),
           Color.lerp(
-            OmiColors.active == OmiPalette.light ? node.baseColor : Colors.white,
+            OmiColors.isLight ? node.baseColor : Colors.white,
             node.baseColor,
             0.5,
           )!
@@ -1152,7 +1151,7 @@ class GraphPainter3D extends CustomPainter {
         final textSpan = TextSpan(
           text: node.label,
           style: TextStyle(
-            color: (OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.white).withValues(
+            color: (OmiColors.isLight ? OmiColors.textPrimary : Colors.white).withValues(
               alpha: screenshotMode ? 0.95 : (readableOverview ? max(0.8, p.alpha) : p.alpha) * 0.9,
             ),
             fontSize: screenshotMode ? 11.0 : (readableOverview ? 12.0 : (10 * p.scale).clamp(8, 14)),
@@ -1186,7 +1185,7 @@ class GraphPainter3D extends CustomPainter {
           if (available == null) continue;
           labelOffset = available;
         }
-        if (OmiColors.active == OmiPalette.light) {
+        if (OmiColors.isLight) {
           final labelRect = Rect.fromLTWH(
             labelOffset.dx - 4,
             labelOffset.dy - 3,

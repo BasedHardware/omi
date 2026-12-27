@@ -34,7 +34,7 @@ WORKERS="${OMI_SWIFT_TEST_SUITE_WORKERS:-${SWIFT_TEST_SUITE_WORKERS:-4}}"
 # TasksStoreEmptyCloudReconcileTests failed (SCA-2064, SCA-2068).
 # AudioRecordingModeExternalChangeTests counts announcements of a standard-defaults
 # key, and another worker's write to that key reaches it through cfprefsd.
-SERIAL_SUITES="${OMI_SWIFT_TEST_SERIAL_SUITES:-APIClientAuthRetryTests AudioRecordingModeExternalChangeTests AuthRefreshResilienceTests AuthSessionAttemptFenceTests AuthTokenStorageTests ChatToolExecutorCreateMemoryTests FirebaseAuthAvailabilityTests KernelJournalOwnerBoundAuthTests RuntimeOwnerIdentityTests TasksStoreEmptyCloudReconcileTests TasksStoreOwnerBoundaryTests}"
+SERIAL_SUITES="${OMI_SWIFT_TEST_SERIAL_SUITES:-APIClientAuthRetryTests AnalyticsIdentityTests AudioRecordingModeExternalChangeTests AuthRefreshResilienceTests AuthSessionAttemptFenceTests AuthTokenStorageTests ChatToolExecutorCreateMemoryTests FirebaseAuthAvailabilityTests KernelJournalOwnerBoundAuthTests RuntimeOwnerIdentityTests TasksStoreEmptyCloudReconcileTests TasksStoreOwnerBoundaryTests}"
 PREBUILD="${OMI_SWIFT_TEST_PREBUILD:-1}"
 # The per-suite budget must clear the slowest legitimate suite, not the median
 # one: MemoryAtlasPerformanceHarnessTests runs 19 tests whose XCTest `measure`

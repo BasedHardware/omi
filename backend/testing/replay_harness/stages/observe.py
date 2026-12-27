@@ -28,7 +28,7 @@ class AdmissionObserver:
             self.errors.append(record_exception(error, 'admission', operation=operation, transaction=transaction))
 
     def __enter__(self):
-        original_admit, original_run, original_due = self.live.admit_recording, self.store.run, self.store.due
+        original_admit, original_run = self.live.admit_recording, self.store.run
 
         async def admit(*args, **kwargs):
             token = self.operation.set('admit')
@@ -52,16 +52,20 @@ class AdmissionObserver:
                     self.record(error, operation, transaction)
                 raise
 
-        def due(*args, **kwargs):
-            try:
-                return original_due(*args, **kwargs)
-            except Exception as error:
-                self.record(error, 'due')
-                raise
+        def observed_due(original):
+            def due(*args, **kwargs):
+                try:
+                    return original(*args, **kwargs)
+                except Exception as error:
+                    self.record(error, 'due')
+                    raise
+
+            return due
 
         self.stack.enter_context(patch.object(self.live, 'admit_recording', admit))
         self.stack.enter_context(patch.object(self.store, 'run', run))
-        self.stack.enter_context(patch.object(self.store, 'due', due))
+        for name in ('due', 'due_records'):
+            self.stack.enter_context(patch.object(self.store, name, observed_due(getattr(self.store, name))))
         return self
 
     def __exit__(self, *args):

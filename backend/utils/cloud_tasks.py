@@ -298,7 +298,11 @@ def conversation_erasure_task_id(job_id: str, generation: int) -> str:
     return f'conversation-erasure-{job_id}-g{int(generation)}'
 
 
-def _conversation_batch_purge_task_name(job_id: str, generation: int, erasure: bool, session_audio: bool) -> str:
+def _conversation_batch_purge_task_name(
+    job_id: str, generation: int, erasure: bool, session_audio: bool, partial_erasure: bool
+) -> str:
+    if partial_erasure:
+        return f'conversation-partial-erasure-{job_id}-g{int(generation)}'
     if session_audio:
         return f'session-audio-purge-{job_id}-g{int(generation)}'
     return (conversation_erasure_task_id if erasure else conversation_batch_purge_task_id)(job_id, generation)
@@ -310,13 +314,14 @@ def enqueue_conversation_batch_purge(
     *,
     erasure: bool = False,
     session_audio: bool = False,
+    partial_erasure: bool = False,
     queue: Optional[str] = None,
 ) -> None:
     """Dispatch one generation of a durable purge (or accepted-delete erasure) obligation to backend-sync.
 
     The payload stays opaque. An erasure carries ``kind``; a consumer that predates
     it looks the id up among purge obligations, answers ``missing``, and the
-    erasure is redriven. A consumer that predates ``session_audio`` drops the unknown kind
+    erasure is redriven. A consumer that predates ``session_audio`` or ``partial_erasure`` drops the unknown kind
     without touching anything, and it is redriven too. ``queue`` defaults to the first of ``conversation_erasure_queues``.
     """
     payload: dict = {'job_id': job_id, 'generation': int(generation)}
@@ -324,10 +329,12 @@ def enqueue_conversation_batch_purge(
         payload['kind'] = 'erasure'
     if session_audio:
         payload['kind'] = 'session_audio'
+    if partial_erasure:
+        payload['kind'] = 'partial_erasure'
     enqueue_named_task(
         queue or next(iter(conversation_erasure_queues()), ''),
         _conversation_batch_purge_handler_url(),
-        _conversation_batch_purge_task_name(job_id, generation, erasure, session_audio),
+        _conversation_batch_purge_task_name(job_id, generation, erasure, session_audio, partial_erasure),
         payload,
         audience=_conversation_batch_purge_handler_url(),
         invoker_sa=_invoker_sa(),
@@ -335,14 +342,19 @@ def enqueue_conversation_batch_purge(
 
 
 def conversation_batch_purge_task_pending(
-    job_id: str, generation: int, *, erasure: bool = False, session_audio: bool = False
+    job_id: str,
+    generation: int,
+    *,
+    erasure: bool = False,
+    session_audio: bool = False,
+    partial_erasure: bool = False,
 ) -> bool:
     """Whether this generation's task is still in a queue (waiting, delivering, or between retries).
 
     Only an authoritative NotFound in every queue that may hold it proves it gone;
     any other probe failure raises.
     """
-    name = _conversation_batch_purge_task_name(job_id, generation, erasure, session_audio)
+    name = _conversation_batch_purge_task_name(job_id, generation, erasure, session_audio, partial_erasure)
     return any(named_task_exists(queue, name) for queue in conversation_erasure_queues())
 
 
@@ -597,21 +609,6 @@ def _enqueue_sync_job_routed(payload: Dict[str, Any], task_id: str, schedule_at:
             )
             return
     enqueue_named_task(os.getenv('SYNC_TASKS_QUEUE', ''), _handler_url(), task_id, payload, **schedule_options)
-
-
-def enqueue_sync_job_budget_replacement(payload: Dict[str, Any], schedule_at: int) -> None:
-    """Schedule the delayed replacement for a handler-budget expiry.
-
-    The completing task's own name stays tombstoned by Cloud Tasks for about
-    an hour, so the replacement embeds the schedule in its ``-rb`` name:
-    concurrent expiries deduplicate, and a later expiry of the same job gets a
-    fresh name instead of being swallowed. The caller schedules past the
-    preserved run lock's TTL so the replacement never defers against its own
-    predecessor.
-    """
-    if not sync_job_payload_keys_valid(payload):
-        raise ValueError('sync job payload does not match the durable worker schema')
-    _enqueue_sync_job_routed(payload, f"{payload['job_id']}-rb{schedule_at}", schedule_at)
 
 
 def enqueue_audio_merge_job(payload: Dict[str, Any]) -> None:

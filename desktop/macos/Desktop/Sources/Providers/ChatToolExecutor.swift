@@ -1481,6 +1481,26 @@ class ChatToolExecutor {
     toolName == "create_action_item" || toolName == "update_action_item"
   }
 
+  /// A task finished in chat is finished on this Mac too, so a repeating one gets its next occurrence.
+  private static func finishingTask(
+    _ id: String, when finishes: Bool, update: () async throws -> APIClient.ToolResponse
+  ) async throws -> APIClient.ToolResponse {
+    guard finishes, let authorization = currentOwnerAuthorizationSnapshot else { return try await update() }
+    struct Refused: Error { let response: APIClient.ToolResponse }
+    var response: APIClient.ToolResponse?
+    do {
+      try await TasksStore.shared.finishTask(id: id, authorizationSnapshot: authorization) {
+        let answer = try await update()
+        if answer.isError { throw Refused(response: answer) }
+        response = answer
+      }
+    } catch let refused as Refused {
+      return refused.response
+    }
+    guard let response else { throw CancellationError() }
+    return response
+  }
+
   static func executeBackendTaskWritePostEffects(
     toolName: String,
     expectedOwnerID: String?,
@@ -1603,15 +1623,7 @@ class ChatToolExecutor {
         // Q1: App usage
         let apps = try Row.fetchAll(
           db,
-          sql: """
-            SELECT appName, COUNT(*) as screenshots, ROUND(COUNT(*) * 10.0 / 60, 1) as minutes,
-                MIN(timestamp) AS firstSeenAt, MAX(timestamp) AS lastSeenAt
-            FROM screenshots
-            WHERE timestamp >= \(lowerBound)
-                AND timestamp < \(upperBound)
-                AND appName IS NOT NULL AND appName != ''
-            GROUP BY appName ORDER BY screenshots DESC
-            """)
+          sql: DesktopChatTimestampFormat.appUsageSQL(from: lowerBound, to: upperBound))
 
         // Q2: Conversations
         let convos = try Row.fetchAll(
@@ -1693,26 +1705,24 @@ class ChatToolExecutor {
           return " {{cite:\(sources.count)}}"
         }
 
+        let timeZone = TimeZone.current
+        func localTime(_ column: String, _ row: Row) -> String {
+          DesktopChatTimestampFormat.formatSQLCell(column: column, value: row[column], timeZone: timeZone) ?? ""
+        }
+
         var appItems = [DailyRecapItem]()
         if !apps.isEmpty {
           for app in apps {
             let name = app["appName"] as? String ?? "Unknown"
             let minutes = app["minutes"] as? Double ?? 0
             let screenshots = Self.rowInt(app["screenshots"]) ?? 0
-            let timeZone = TimeZone.current
-            let firstSeen =
-              DesktopChatTimestampFormat.formatSQLCell(
-                column: "firstSeenAt", value: app["firstSeenAt"], timeZone: timeZone) ?? ""
-            let lastSeen =
-              DesktopChatTimestampFormat.formatSQLCell(
-                column: "lastSeenAt", value: app["lastSeenAt"], timeZone: timeZone) ?? ""
             appItems.append(
               DailyRecapItem(
                 title: name,
                 minutes: minutes,
                 captures: screenshots,
-                firstSeenAt: firstSeen,
-                lastSeenAt: lastSeen))
+                firstSeenAt: localTime("firstSeenAt", app),
+                lastSeenAt: localTime("lastSeenAt", app)))
           }
         }
         typedSections.append(DailyRecapSection(name: "apps", total: apps.count, items: appItems))
@@ -1737,7 +1747,7 @@ class ChatToolExecutor {
                 emoji: emoji,
                 sourceId: convo["backendId"] as? String ?? "",
                 citationMarker: marker.trimmingCharacters(in: .whitespaces),
-                createdAt: convo["startedAt"] as? String ?? ""))
+                createdAt: localTime("startedAt", convo)))
           }
         }
         typedSections.append(
@@ -1759,7 +1769,7 @@ class ChatToolExecutor {
                 title: desc,
                 sourceId: task["backendId"] as? String ?? "",
                 citationMarker: marker.trimmingCharacters(in: .whitespaces),
-                createdAt: task["createdAt"] as? String ?? "",
+                createdAt: localTime("createdAt", task),
                 completed: completed,
                 priority: priority))
           }
@@ -2132,7 +2142,7 @@ class ChatToolExecutor {
           let pri = (record.priority ?? "").isEmpty ? "" : " [\(record.priority!)]"
           let sim = String(format: "%.2f", result.similarity)
           lines.append(
-            "\(count). \(check) \(record.description)\(pri) (similarity: \(sim), id: \(result.id), source: action_items)"
+            "\(count). \(check) \(record.description)\(pri) (similarity: \(sim), id: \(record.toTaskActionItem().id), source: action_items)"
           )
         }
 
@@ -2185,13 +2195,16 @@ class ChatToolExecutor {
         return "OK: task '\(task.description)' is already completed"
       }
 
-      await TasksStore.shared.toggleTask(
+      let saved = await TasksStore.shared.toggleTask(
         task,
         expectedOwnerID: expectedOwnerID,
         authorizationSnapshot: currentOwnerAuthorizationSnapshot)
 
       guard isExpectedOwnerCurrent(expectedOwnerID) else {
         return authorizedOwnerChangedResult()
+      }
+      guard saved else {
+        return "Error: task '\(task.description)' could not be marked as completed and is still open"
       }
 
       log("Tool complete_task: marked '\(task.description)' as completed")
@@ -3171,19 +3184,29 @@ class ChatToolExecutor {
 
     if let language = args["language"] as? String, !language.isEmpty {
       let normalizedLanguage = AssistantSettings.normalizeTranscriptionLanguageCode(language)
+      var languageSaved = true
       if let expectedOwnerID {
-        _ = try? await api.updateUserLanguage(
-          normalizedLanguage,
-          expectedOwnerId: expectedOwnerID,
-          authorizationSnapshot: currentOwnerAuthorizationSnapshot)
+        do {
+          _ = try await api.updateUserLanguage(
+            normalizedLanguage,
+            expectedOwnerId: expectedOwnerID,
+            authorizationSnapshot: currentOwnerAuthorizationSnapshot)
+        } catch {
+          logError("Tool set_user_preferences: failed to save language", error: error)
+          languageSaved = false
+        }
         guard isExpectedOwnerCurrent(expectedOwnerID) else {
           return authorizedOwnerChangedResult()
         }
       }
-      AssistantSettings.shared.transcriptionLanguage = normalizedLanguage
-      let supportsMulti = AssistantSettings.supportsAutoDetect(normalizedLanguage)
-      AssistantSettings.shared.transcriptionAutoDetect = supportsMulti
-      results.append("Language set to \(normalizedLanguage)")
+      if languageSaved {
+        AssistantSettings.shared.transcriptionLanguage = normalizedLanguage
+        let supportsMulti = AssistantSettings.supportsAutoDetect(normalizedLanguage)
+        AssistantSettings.shared.transcriptionAutoDetect = supportsMulti
+        results.append("Language set to \(normalizedLanguage)")
+      } else {
+        results.append("Error: the language could not be saved and is unchanged")
+      }
     }
 
     if let name = args["name"] as? String, !name.isEmpty {
@@ -3775,14 +3798,18 @@ class ChatToolExecutor {
           if let error = result.error { return error }
           validatedUpdateDueAt = result.valid
         }
-        let resp = try await api.toolUpdateActionItem(
-          id: itemId,
-          completed: args["completed"] as? Bool,
-          description: args["description"] as? String,
-          dueAt: validatedUpdateDueAt,
-          expectedOwnerId: expectedOwnerID,
-          authorizationSnapshot: currentOwnerAuthorizationSnapshot
-        )
+        let update = {
+          try await api.toolUpdateActionItem(
+            id: itemId,
+            completed: args["completed"] as? Bool,
+            description: args["description"] as? String,
+            dueAt: validatedUpdateDueAt,
+            expectedOwnerId: expectedOwnerID,
+            authorizationSnapshot: currentOwnerAuthorizationSnapshot
+          )
+        }
+        let resp = try await finishingTask(
+          itemId, when: args["completed"] as? Bool == true, update: update)
         guard
           await executeBackendTaskWritePostEffects(
             toolName: "update_action_item",

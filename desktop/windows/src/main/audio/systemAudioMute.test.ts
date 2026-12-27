@@ -219,6 +219,81 @@ describe('systemAudioMuteBridge — never leave the user muted', () => {
       })
   }
 
+  it.each(['destroyed', 'render-process-gone', 'did-start-navigation'])(
+    'releases the mute on %s before or after acknowledgement',
+    async (event) => {
+      const ops: number[] = []
+      spawnMock.mockImplementation(liveHelper((op) => ops.push(op)))
+      const { systemAudioMuteBridge: bridge } = await loadBridge()
+      const owner = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+      for (const pending of [false, true]) {
+        const mute = bridge.muteSystemAudio(owner as unknown as Electron.WebContents)
+        if (!pending) await mute
+        owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true })
+        owner.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false })
+        expect(ops.at(-1)).toBe(OP_MUTE)
+        owner.emit(event, { isMainFrame: true, isSameDocument: false })
+        await mute
+        expect(bridge.isHoldingMute()).toBe(false)
+        expect(ops.at(-1)).toBe(OP_RESTORE)
+        expect(owner.eventNames()).toEqual([])
+      }
+      expect(ops).toEqual([OP_HELLO, OP_MUTE, OP_RESTORE, OP_MUTE, OP_RESTORE])
+    }
+  )
+
+  it('restores on close even when the bar hides instead of destroying its renderer', async () => {
+    const ops: number[] = []
+    spawnMock.mockImplementation(liveHelper((op) => ops.push(op)))
+    const { systemAudioMuteBridge: bridge } = await loadBridge()
+    const owner = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    const bar = new EventEmitter()
+    await bridge.muteSystemAudio(
+      owner as unknown as Electron.WebContents,
+      bar as Electron.BrowserWindow
+    )
+    bar.emit('close')
+    expect(ops).toEqual([OP_HELLO, OP_MUTE, OP_RESTORE])
+    expect(owner.eventNames()).toEqual([])
+    expect(bar.eventNames()).toEqual([])
+  })
+
+  it('queues a single restore on owner loss while the helper is still sampling', async () => {
+    const ops: number[] = []
+    const child = makeChild((op, _, helper) => {
+      ops.push(op)
+      if (op === OP_HELLO) reply(helper, JSON.stringify({ protocolVersion: PROTOCOL_VERSION }))
+    })
+    spawnMock.mockReturnValue(child)
+    const { systemAudioMuteBridge: bridge } = await loadBridge()
+    const owner = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    const mute = bridge.muteSystemAudio(owner as unknown as Electron.WebContents)
+    owner.emit('render-process-gone')
+    owner.emit('destroyed')
+    expect(ops).toEqual([OP_HELLO, OP_MUTE, OP_RESTORE])
+    reply(child, JSON.stringify({ muted: true, deviceId: DEVICE }))
+    reply(child, JSON.stringify({ muted: false }))
+    await mute
+    expect(bridge.isHoldingMute()).toBe(false)
+    expect(owner.eventNames()).toEqual([])
+  })
+
+  it('a fast normal release cannot rearm the old owner or restore a later hold', async () => {
+    const ops: number[] = []
+    spawnMock.mockImplementation(liveHelper((op) => ops.push(op)))
+    const { systemAudioMuteBridge: bridge } = await loadBridge()
+    const owner = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    const mute = bridge.muteSystemAudio(owner as unknown as Electron.WebContents)
+    await bridge.restoreSystemAudio()
+    await mute
+    expect(owner.eventNames()).toEqual([])
+    await bridge.muteSystemAudio()
+    owner.emit('destroyed')
+    expect(bridge.isHoldingMute()).toBe(true)
+    expect(ops).toEqual([OP_HELLO, OP_MUTE, OP_RESTORE, OP_MUTE])
+    await bridge.restoreSystemAudio()
+  })
+
   it('restores with the deviceId of the mute it took, so a FRESH helper can undo it', async () => {
     const restorePayloads: string[] = []
     spawnMock.mockImplementation(

@@ -25,6 +25,13 @@ def _invalidate_keys(keys: List[str]) -> None:
             _memory_cache.delete(k)
 
 
+def invalidate_owner(uid: str) -> None:
+    keys = [f'user_apps_slice:{uid}:{flag}' for flag in (0, 1)]
+    _invalidate_keys(keys)
+    if _pubsub_manager is not None:
+        _pubsub_manager.publish_invalidation(keys)
+
+
 def _invalidate_catalog_keys(keys: List[str]) -> None:
     """Catalog invalidation: drop the process copies and the compressed Redis copy.
 
@@ -50,6 +57,7 @@ def _ensure_initialized() -> None:
 
     # Register callbacks: when invalidation message received, clear memory cache
     _pubsub_manager.register_callback(f'{PUBLIC_APPROVED_APPS_CACHE_KEY}*', _invalidate_catalog_keys)
+    _pubsub_manager.register_callback('user_apps_slice:*', _invalidate_keys)
     _pubsub_manager.register_callback(POPULAR_APPS_CACHE_KEY, _invalidate_keys)
 
     # Start pub/sub subscription

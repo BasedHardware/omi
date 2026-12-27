@@ -30,6 +30,7 @@ import 'package:omi/pages/conversation_detail/widgets/speaker_labeling_session_b
 import 'package:omi/pages/conversation_detail/widgets/speaker_quick_picker.dart';
 import 'package:omi/pages/conversation_detail/widgets/speaker_summary_action.dart';
 import 'package:omi/pages/conversation_detail/widgets/speaker_tag_outcome.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/people_provider.dart';
@@ -202,10 +203,11 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       return;
     }
     if (Theme.of(context).platform == TargetPlatform.android) {
-      final screen = MediaQuery.sizeOf(context);
+      // [at] is in the window's coordinates; MediaQuery may be only this page's pane.
+      final overlay = Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
       final chosen = await showMenu<VoidCallback>(
         context: context,
-        position: RelativeRect.fromLTRB(at.dx, at.dy, screen.width - at.dx, screen.height - at.dy),
+        position: RelativeRect.fromRect(at & Size.zero, Offset.zero & overlay.size),
         items: [
           for (final (key, title, icon, action) in actions)
             PopupMenuItem<VoidCallback>(
@@ -390,7 +392,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       onSave: (newText) {
         saved = true;
         PlatformManager.instance.analytics.editSegmentTextSaved();
-        provider.saveEditingSegmentText(segmentIndex, newText);
+        provider.saveEditingSegmentText(segment.id, newText);
       },
       onDismissed: () {
         if (!saved) PlatformManager.instance.analytics.editSegmentTextCancelled();
@@ -412,7 +414,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         conversation.hasAudio() &&
         conversation.v3?.tileState != ConversationTileState.live;
     final voiceLines = provider.voiceSegmentsFor(segmentId, speakerId);
-    showNameSpeakerSheet(
+    Future<bool>? saved;
+    unawaited(showNameSpeakerSheet(
       context,
       speakerId: speakerId,
       segmentId: segmentId,
@@ -430,7 +433,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       // An unnamed line whose voice no one else is named on starts on the whole voice.
       defaultApplyToSpeaker: wholeVoiceByDefault(voiceLines, segmentId),
       onSpeakerAssigned: (speakerId, personId, personName, segmentIds, applyToSpeaker) async {
-        return _startSpeakerAssignment(
+        final save = Completer<bool>();
+        final started = _startSpeakerAssignment(
           provider,
           provider.conversation.id,
           speakerId,
@@ -439,14 +443,21 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
           segmentIds,
           applyToSpeaker,
           tappedSegmentId: segmentId,
+          onSettled: (kept) => save.isCompleted ? null : save.complete(kept),
         );
+        if (started) saved = save.future;
+        return started;
       },
       onSpeakerRejected: (kind) async {
         final segment = tapped();
         if (segment == null || (lineOnly && !segment.isUnplacedSpeech)) return false;
         return provider.rejectSpeakerLabel(segment, kind);
       },
-    );
+    ).then((_) {
+      if (saved case final saved? when mounted) {
+        unawaited(ValueMomentPaywall.proMomentAfterSave(context, ProMoment.speakerNaming, saved));
+      }
+    }));
   }
 
   /// "Yes" under a line Omi named by voice: the user's answer for every line from that voice.
@@ -504,6 +515,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     List<String> segmentIds,
     bool applyToSpeaker, {
     String? tappedSegmentId,
+    void Function(bool saved)? onSettled,
   }) {
     final peopleProvider = context.read<PeopleProvider>();
     if (provider.conversationOrNull?.id != conversationId) return false;
@@ -569,6 +581,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         : segmentIds.length;
     unawaited(
       pending.then((saved) {
+        onSettled?.call(saved);
         if (temporaryId != null) peopleProvider.removeOptimisticPerson(temporaryId);
         if (saved) {
           if (mounted &&
@@ -621,7 +634,19 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
             }
             final tail = widget.livePreviewTail?.call(conversation, empty);
             // No list of its own: the page's header stays where it is.
-            if (tail == null && empty != null) return ConversationScrollingHeaderPinned(child: empty);
+            if (tail == null && empty != null) {
+              // Large text can make the header taller than the page, so there the two scroll together.
+              if (isLargeText(context)) {
+                return ListView(
+                  padding: EdgeInsets.only(
+                    top: ConversationScrollingHeader.insetOf(context),
+                    bottom: detailFloatingBarHeight + detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom),
+                  ),
+                  children: [empty],
+                );
+              }
+              return ConversationScrollingHeaderPinned(child: empty);
+            }
 
             final selection = _selection;
             // A bar pinned above the lines holds the page's header in place too; otherwise the
@@ -635,6 +660,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
                     provider.offerSpeakerSummaryRefresh;
                 return ConversationScrollingHeaderPinned(
                   pinned: barPinned,
+                  yieldsToLargeText: true,
                   child: Column(
                     children: [
                       SpeakerSummaryAction(provider: provider),
@@ -653,10 +679,16 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
                         builder: (context, _) {
                           final outcome = _outcome.outcome;
                           if (outcome == null) return const SizedBox.shrink();
-                          return SpeakerTagOutcomeCard(
+                          final card = SpeakerTagOutcomeCard(
                             outcome: outcome,
                             onClose: _outcome.dismiss,
                             onReview: () => _reviewEarlierMatches(outcome),
+                          );
+                          if (!isLargeText(context)) return card;
+                          // Room is left for the lines the card is about.
+                          return ConstrainedBox(
+                            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.35),
+                            child: SingleChildScrollView(primary: false, child: card),
                           );
                         },
                       ),

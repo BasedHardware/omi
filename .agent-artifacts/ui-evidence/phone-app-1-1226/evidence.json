@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-waiting-after.png",
+      "platform": "mobile-ios",
+      "description": "After: Tap to process (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

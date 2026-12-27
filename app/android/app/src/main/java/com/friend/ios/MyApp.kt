@@ -57,6 +57,7 @@ class MyApp : Application() {
                         .put("legacy_run_open", previousRunOpen)
                         .put("match", if (match == null) "unknown" else "matched")
                         .put("exit", match ?: JSONObject.NULL).toString())
+                    .putLong("previous_run_started_at_ms", previous.optLong("started_at_ms", 0))
                     .putString("process_run", JSONObject().put("pid", Process.myPid())
                         .put("started_at_ms", now).put("identity_epoch", epoch).toString())
                     .apply()

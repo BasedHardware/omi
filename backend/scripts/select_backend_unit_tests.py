@@ -26,6 +26,7 @@ from tests.support.firestore_serving_query_inventory import is_serving_query_inv
 from tests.support.background_task_ratchet_scope import is_background_task_ratchet_path  # noqa: E402
 from tests.support.sync_legacy_ratchet_scope import is_sync_legacy_ratchet_path  # noqa: E402
 from scripts.backend_import_graph import ImportGraph, cached_import_graph  # noqa: E402
+from scripts.people_generation_inventory import INVENTORY, SCANNED  # noqa: E402
 
 # Kill switch for import-graph selection: on unless set to 0/false/off. Off
 # restores the pre-graph behaviour exactly (every graph-eligible path forces
@@ -264,6 +265,44 @@ FLAG_BUDGET_PREFIXES = (
     'backend/config/flag_budget.json',
     'backend/parakeet/language_gate.py',
 )
+
+
+# The audit of what writes People reads the bodies of functions in every module of these directories, and no test
+# imports them for it. A PR that changes one must refresh the list in the same PR, not after it is queued.
+PEOPLE_WRITER_AUDIT_TESTS = ('tests/unit/test_people_generation_inventory.py',)
+
+
+def is_people_writer_audit_path(path: str) -> bool:
+    return path == INVENTORY or path.endswith('.py') and path.startswith(tuple(f'backend/{name}/' for name in SCANNED))
+
+
+# Guardrails that read source they do not import: neither an area nor the import graph selects them for it. They ran
+# only in the merge queue's slow-guardrail lane until SCA-9202, so a pull request could not see them fail. Additive:
+# matching here never counts as mapping a path. ``*`` also matches ``/``; edits under backend/tests/ never match.
+SOURCE_GUARD_TESTS = {
+    'tests/unit/test_llm_gateway_coverage_guardrails.py': (
+        'backend/*.py',
+        'backend/docs/llm/model_endpoint_inventory.yaml',
+    ),
+    'tests/unit/test_reliability_experiment_commit_wake.py': (
+        'backend/utils/batch_pipeline/commit_wake*.py',
+        'backend/utils/batch_pipeline/projection.py',
+        'backend/utils/batch_pipeline/pump.py',
+        'backend/utils/batch_pipeline/serving.py',
+        'backend/diarizer/batch_pipeline_runtime.py',
+    ),
+    'tests/unit/test_plan_quota_env_retirement.py': ('backend/config/plan_catalog*', 'backend/utils/subscription.py'),
+    'tests/unit/test_managed_spend_ledger.py': (
+        'backend/charts/backend-listen/*_values.yaml',
+        'backend/deploy/runtime_env*',
+    ),
+    'tests/unit/test_thread_join_elimination.py': (
+        'backend/utils/stt/speaker_embedding.py',
+        'backend/utils/stt/vad.py',
+    ),
+    'tests/unit/test_verify_backend_release_vector.py': ('backend/scripts/*.py',),
+    'tests/unit/test_desktop_gemini_attribution.py': ('desktop/macos/Desktop/Sources/*', 'desktop/windows/src/*'),
+}
 
 
 def is_reason_label_scope_path(path: str) -> bool:
@@ -626,7 +665,6 @@ AREA_TESTS = (
             'tests/unit/test_stripe_*.py',
             'tests/unit/test_subscription_*.py',
             'tests/unit/test_available_plans_resilience.py',
-            'tests/unit/test_trial_metadata.py',
             'tests/unit/test_paywall_reconnect_gate.py',
             'tests/unit/test_chat_quota.py',
         ),
@@ -940,7 +978,8 @@ def tests_for_changed_paths(
     max_hops: int | None = None,
 ) -> tuple[list[str], str]:
     full, reason = _select_paths(changed_paths, all_tests, allow_full_suite, None)
-    if max_hops is None or not full:
+    # App-only changes have no backend import edges to bound. Avoid scanning every test twice.
+    if max_hops is None or not full or all(path.startswith('app/') for path in changed_paths):
         return full, reason
 
     # Use the same fallback and guard decisions as the merge group. Even
@@ -951,6 +990,36 @@ def tests_for_changed_paths(
     # Only inspect distant tests. Common mapped or test-only diffs need
     # neither a repository-wide scan nor any extra files on the PR.
     return sorted(nearby | protected_tests(list(reachable - nearby))), reason
+
+
+def app_reader_tests(changed_paths: list[str], all_tests: list[str]) -> set[str]:
+    paths = {path for path in changed_paths if path.startswith('app/')}
+    if not paths:
+        return set()
+    tails = {path.removeprefix('app/lib/') for path in paths if path.startswith('app/lib/')}
+    # Collapse pathlib (`/`) and os.path.join (`,`) literal chains, then match path/call refs.
+    join_sep = re.compile(r"""['"]\s*(?:/|,)\s*['"]""")
+    reference = re.compile(
+        r"""(?:(?:/|\b(?:Path|open)\(|\bjoin\([^\n]*?,\s*|\bjoin\(|\b_?read_app_file\()\s*f?['"]([^'"\n]+)['"])"""
+    )
+    readers: set[str] = set()
+    for test in all_tests:
+        source = (BACKEND_DIR / test).read_text(encoding='utf-8')
+        if not any(marker in source for marker in ("'app'", '"app"', 'app/')):
+            continue
+        collapsed = join_sep.sub('/', source)
+        raw_refs = reference.findall(collapsed)
+        refs = {re.sub(r'^(?:\.\./)+', '', ref).split('{', 1)[0].rstrip('/') for ref in raw_refs}
+        has_app_lib = 'app/lib' in refs
+        if paths & refs or (
+            has_app_lib and any(t == r or t.startswith(r + '/') for t in tails for r in refs if '/' in r)
+        ):
+            readers.add(test)
+            continue
+        # Directory refs like `app/scripts` or `app/test/fixtures/storefront_v2` (exclude broad `app/lib`).
+        if any(r.startswith('app/') and r != 'app/lib' and any(p.startswith(r + '/') for p in paths) for r in refs):
+            readers.add(test)
+    return readers
 
 
 def _select_paths(
@@ -967,7 +1036,7 @@ def _select_paths(
             ):
                 return all_tests, f'{path} requires the full backend unit suite'
 
-    selected: set[str] = set()
+    selected = app_reader_tests(changed_paths, all_tests)
     # Cross-cutting cap guard: a new model endpoint must declare a funded gate.
     # Keep this separate from AREA_TESTS so unknown sources retain full-suite fallback.
     if any(
@@ -1005,6 +1074,8 @@ def _select_paths(
         selected.update(test for test in BACKGROUND_TASK_RATCHET_TESTS if test in all_tests)
     if any(is_reason_label_scope_path(path) for path in changed_paths):
         selected.update(test for test in REASON_LABEL_ENUM_TESTS if test in all_tests)
+    if any(is_people_writer_audit_path(path) for path in changed_paths):
+        selected.update(test for test in PEOPLE_WRITER_AUDIT_TESTS if test in all_tests)
     # The AST inventory also discovers a new writer in a previously unrelated
     # module. Keep the source fallback unchanged while always running its guard.
     if any(path.startswith(('backend/database/', 'backend/utils/')) and path.endswith('.py') for path in changed_paths):
@@ -1020,6 +1091,12 @@ def _select_paths(
         )
     for path in changed_paths:
         selected.update(test for test in LIFECYCLE_SOURCE_REGRESSION_TESTS.get(path, ()) if test in all_tests)
+    guarded_paths = [path for path in changed_paths if not path.startswith('backend/tests/')]
+    selected.update(
+        test
+        for test, patterns in SOURCE_GUARD_TESTS.items()
+        if test in all_tests and any(fnmatch.fnmatch(path, pattern) for path in guarded_paths for pattern in patterns)
+    )
     if any(is_sync_legacy_ratchet_path(path) for path in changed_paths):
         selected.update(test for test in SYNC_LEGACY_RATCHET_TESTS if test in all_tests)
     if any(path.startswith(CENSUS_GUARD_PREFIXES) for path in changed_paths):
@@ -1084,6 +1161,20 @@ def _select_paths(
     if any(is_memory_policy_core_path(path) for path in backend_paths):
         mapped_backend_sources.update(path for path in backend_paths if is_memory_policy_core_path(path))
         selected.update(test for test in MEMORY_POLICY_CORE_TESTS if test in all_tests)
+
+    # Static deploy contracts miss readers of the composed file. An overlay
+    # with no direct readers must not trigger the graph's full-suite fallback.
+    runtime_inputs = {
+        path.removeprefix('backend/')
+        for path in backend_paths
+        if path in {'backend/deploy/runtime_env.yaml', 'backend/deploy/compose_runtime_env.py'}
+        or path.startswith('backend/deploy/runtime_env/')
+    }
+    if runtime_inputs and graph_selection_enabled():
+        graph = import_graph()
+        runtime_inputs.add('deploy/runtime_env.yaml')
+        for source in runtime_inputs:
+            selected.update(graph.dependent_tests(source, all_tests, max_hops))
 
     unmapped_backend_sources = [
         path

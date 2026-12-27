@@ -19,8 +19,8 @@ recordings saved on this phone, held audio and pending deletes. The page turns e
 One prompt sits above the list at most: payment, then recordings at risk on this phone, then voice profile,
 then free minutes running out, then Review (`HomePromptSlot`). When none of those applies,
 the slot may hold the quiet-payer row ("No recordings in 5 days", `QuietPayerRow`), which
-decides for itself. Behind `mobile-home-quiet-owner-row-v2` the same row also shows to half of the other
-owners in the same situation ([test](../../product/experiments/home-quiet-owner-row.md)).
+decides for itself. While `mobile-home-quiet-owner-row-v2` is on, the same row also shows to every other
+owner in the same situation ([closed test](../../product/experiments/home-quiet-owner-row.md)).
 
 The free-minutes row (`FreeMinutesRow`, "150 of 300 free minutes used") shows to a free Omi
 owner at 50% and again at 70% of the month's cloud minutes. It is a plain row on the page, not a
@@ -50,7 +50,9 @@ shows within `PaywallPacing.window` of a paywall, leaves when one appears, and w
 automatic Home trial offer is pending. A surface that decides to open a paywall holds the screen
 until that paywall appears (`PaywallPacing.present`), so the row and an automatic offer
 (`ValueMomentPaywall`) never open in the same moment. Once the row has been seen, an automatic
-offer waits for a later session, except the offer at the cap. A checkout opened from it that the
+offer waits for a later session, except the offer at the cap. A Pro moment follows the reader's own
+tap: it waits for a later session once this row, or the new-owner row or its sheet, was put away
+without buying (`PaywallPacing.markOfferDeclined`). A checkout opened from it that the
 reader leaves, or that fails, closes the plans sheet back to Home
 (`PaywallCheckout.singleOfferSources`). At the limit the locked row and the cap offer take over.
 

@@ -9,6 +9,7 @@ import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart' show fcmRegistrationOrderKey;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/providers/auth_provider.dart';
+import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
@@ -32,6 +33,7 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'deviceSupportsMultiFileSync',
   'deviceOnboardingCompleted',
   'lastKnownFirmwareVersion',
+  FirmwareUpdateHold.storageKey,
   'doubleTapAction',
   'omiButtonActionsEnabled',
   'companionAssociationPrompted',
@@ -55,6 +57,8 @@ const Set<String> kPreferencesKeptOnSignOut = {
   PendantAbsence.questionReceiptsKey,
   // Audio of accounts deleted from this phone is purged by the WAL index on load
   deletedAccountUidsKey,
+  // Except of those that came back and wait for the server's answer
+  returnedAccountUidsKey,
   // A sign-out's ownerless-row stamp the next launch must finish with the outgoing uid
   WalFileManager.ownerStampPendingKey,
 };
@@ -65,18 +69,24 @@ Future<void> clearPreferencesForSignOut() async {
   await SharedPreferencesUtil().clear(keep: kPreferencesKeptOnSignOut);
 }
 
-/// Asks "Sign Out?" (destructive, confirmed every time) and, on confirm, signs out and returns to
-/// the auth screen. The message says what happens: sign in again; the paired device and app
-/// preferences stay on the phone.
+/// Asks "Sign Out?" (destructive, confirmed every time). The message says what happens: sign in
+/// again; the paired device and app preferences stay on the phone.
+Future<bool> confirmSignOut(BuildContext context) => showOmiConfirm(
+      context,
+      title: context.l10n.signOutQuestion,
+      message: context.l10n.signOutConfirmation,
+      confirmLabel: context.l10n.signOut,
+      destructive: true,
+    );
+
+/// Asks ([confirmSignOut]) and, on confirm, signs out ([signOutToAuthScreen]).
 Future<void> confirmAndSignOut(BuildContext context, {VoidCallback? onSignedOut}) async {
-  final confirmed = await showOmiConfirm(
-    context,
-    title: context.l10n.signOutQuestion,
-    message: context.l10n.signOutConfirmation,
-    confirmLabel: context.l10n.signOut,
-    destructive: true,
-  );
-  if (!confirmed) return;
+  if (!await confirmSignOut(context)) return;
+  await signOutToAuthScreen(onSignedOut: onSignedOut);
+}
+
+/// Signs out and returns to the auth screen.
+Future<void> signOutToAuthScreen({VoidCallback? onSignedOut}) async {
   // The caller's context (often the Settings sheet) may be gone after this; route through the
   // root navigator so we always land back on the auth screen.
   final rootCtx = globalNavigatorKey.currentContext;
@@ -84,5 +94,11 @@ Future<void> confirmAndSignOut(BuildContext context, {VoidCallback? onSignedOut}
   await clearPreferencesForSignOut();
   await AuthService.instance.signOut();
   onSignedOut?.call();
-  if (rootCtx != null && rootCtx.mounted) routeToPage(rootCtx, const AppShell(), replace: true);
+  reopenApp();
+}
+
+/// Replaces every page with the app as a launch opens it: the auth screen when nobody is signed in.
+void reopenApp() {
+  final root = globalNavigatorKey.currentContext;
+  if (root != null && root.mounted) routeToPage(root, const AppShell(), replace: true);
 }

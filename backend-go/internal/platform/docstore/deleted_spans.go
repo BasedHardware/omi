@@ -15,13 +15,16 @@ type DeletionBinding struct {
 	IDs        []string
 	Start, End float64
 	Untrusted  bool
-	spans      []*pb.Value
+	// Send also refuses speech of a deleted card that is not cut yet.
+	Send                  bool
+	spans, blocks, claims []*pb.Value
 }
 
 // A mixed or unreadable interval must wait without sending any audio.
 var (
 	ErrSpanOverlap = errors.New("docstore: partial audio deletion")
 	ErrSpanUnknown = errors.New("docstore: unclear audio deletion bounds")
+	ErrSendBlocked = errors.New("docstore: audio deletion still owed")
 )
 
 type deletedInterval struct{ start, end time.Time }
@@ -43,30 +46,84 @@ func captureInstant(seconds float64) time.Time {
 	return time.Unix(int64(whole), int64(math.Round(frac*1e6))*1000).UTC()
 }
 
-func (b *DeletionBinding) covered() (bool, error) {
-	var cuts []deletedInterval
-	for _, value := range b.spans {
+// ownedInterval is one row of a recording's deleted_spans, send_blocked_spans or claims.
+type ownedInterval struct {
+	deletedInterval
+	card  string
+	known bool
+}
+
+func ownedIntervals(values []*pb.Value) ([]ownedInterval, error) {
+	var rows []ownedInterval
+	for _, value := range values {
 		if _, null := value.ValueType.(*pb.Value_NullValue); null {
 			continue
 		}
 		list := value.GetArrayValue()
 		if list == nil {
-			return false, ErrSpanUnknown
+			return nil, ErrSpanUnknown
 		}
 		for _, row := range list.Values {
 			fields := row.GetMapValue().GetFields()
 			start, e1 := spanTime(fields["start"])
 			end, e2 := spanTime(fields["end"])
-			if e1 != nil || e2 != nil || !end.After(start) || b.Untrusted {
-				return false, ErrSpanUnknown
-			}
-			cuts = append(cuts, deletedInterval{start, end})
+			// A line can start and end at one instant. That says nothing about audio elsewhere.
+			known := e1 == nil && e2 == nil && !end.Before(start)
+			rows = append(rows, ownedInterval{deletedInterval{start, end}, fields["conversation_id"].GetStringValue(), known})
 		}
 	}
-	if len(cuts) == 0 {
-		return false, nil
+	return rows, nil
+}
+
+func (b *DeletionBinding) covered() (bool, error) {
+	rows, err := ownedIntervals(b.spans)
+	if err != nil || len(rows) == 0 {
+		return false, err
+	}
+	var cuts []deletedInterval
+	for _, row := range rows {
+		if !row.known || b.Untrusted {
+			return false, ErrSpanUnknown
+		}
+		cuts = append(cuts, row.deletedInterval)
 	}
 	return coveredBy(captureInstant(b.Start), captureInstant(b.End), cuts)
+}
+
+// near returns the rows that may hold this chunk. Bounds that cannot be compared count.
+func (b *DeletionBinding) near(values []*pb.Value) ([]ownedInterval, error) {
+	rows, err := ownedIntervals(values)
+	start, end := captureInstant(b.Start), captureInstant(b.End)
+	return slices.DeleteFunc(rows, func(row ownedInterval) bool {
+		return row.known && !b.Untrusted && (!row.end.After(start) || !row.start.Before(end))
+	}), err
+}
+
+// blocked reports a deleted interval inside the chunk that no live card's claim holds.
+func (b *DeletionBinding) blocked(deleted, live []ownedInterval) bool {
+	start, end := captureInstant(b.Start), captureInstant(b.End)
+	var kept []deletedInterval
+	for _, row := range live {
+		if row.known {
+			kept = append(kept, row.deletedInterval)
+		}
+	}
+	for _, row := range deleted {
+		if !row.known || b.Untrusted {
+			return true
+		}
+		from, to := row.start, row.end
+		if from.Before(start) {
+			from = start
+		}
+		if to.After(end) {
+			to = end
+		}
+		if held, err := coveredBy(from, to, kept); err != nil || !held {
+			return true
+		}
+	}
+	return false
 }
 
 // The chunk and all cuts are half-open. Touching an endpoint is harmless.

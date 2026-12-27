@@ -20,7 +20,7 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BACKEND_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-cd "$BACKEND_DIR"
+cd "$BACKEND_DIR" || exit 1
 
 # Inventory uses the same loopback-only proof list without executing any command.
 if [[ "${1:-}" == --inventory ]]; then
@@ -54,7 +54,7 @@ failures=()
 # exactly one shard. An unlisted proof weighs 5s; re-measure from the
 # "Proof timing:" lines when a shard's wall drifts.
 # Shards share one runner, so proofs that assert elapsed time belong to no
-# shard: EMULATOR_PROOF_SHARD=timing runs those, alone before the shards start.
+# shard: EMULATOR_PROOF_SHARD=timing runs those, alone on a dedicated runner.
 EMULATOR_PROOF_SHARD="${EMULATOR_PROOF_SHARD:-}"
 shard_index=1
 shard_count=1
@@ -80,7 +80,7 @@ is_timing_proof() {
 }
 
 # Rounded means from merge-group runs 51514120554, 51434746705 and
-# 51438802755. The three timing proofs run separately before the LPT deals.
+# 51438802755. The three timing proofs run separately from the LPT deals.
 proof_weight() {
   case "$1" in
     "privacy cache replay"*) echo 252 ;;
@@ -88,16 +88,30 @@ proof_weight() {
     "v3 locked-closure save stopped"*) echo 108 ;;
     "batch projection follow-up"*) echo 72 ;;
     "v3 outline_keep_stored"*) echo 71 ;;
+    "pushd Python recordings"*) echo 64 ;; # Local emulator run, excluding startup.
     "job-store conformance"*) echo 61 ;;
     "lifecycle properties"*) echo 59 ;;
     "record replay"*) echo 42 ;;
     "v3 multipart transcripts"*) echo 40 ;;
     "summary task recovery"*) echo 34 ;;
+    "audio link erasure"*) echo 29 ;;
     "LLM gateway idempotency"*) echo 19 ;;
+    "job-store deletion"* | "generation deletion fence"*) echo 11 ;;
     "v3 builder pass"*) echo 18 ;;
     "pull batch parity"*) echo 17 ;;
     "v3 Finish"*) echo 17 ;;
     "conversation merge twice"*) echo 16 ;;
+    "memory outbox erasure"*) echo 9 ;;
+    "account deletion recheck"*) echo 10 ;;
+    "stale recovery deletion fence"*) echo 10 ;;
+    "job-store purge of shadow copies"*) echo 20 ;;
+    "space key erasure under contention"*) echo 7 ;;
+    "batch projection deletion certificate"*) echo 54 ;;
+    "purge redrive after conversation deletion"*) echo 15 ;;
+    "privacy holds during rejoin"*) echo 11 ;;
+    "sync enrichment custody"*) echo 11 ;;
+    "sync reprocess deletion fence"*) echo 10 ;;
+    "unreadable transcript part deletion"*) echo 7 ;;
     *) echo 5 ;;
   esac
 }
@@ -165,6 +179,73 @@ run_proof() {
 all_proofs() {
 # These require real transaction retries and the lifecycle network guard;
 # ordinary unit shards intentionally do not stand up emulator services.
+if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" == localhost:* ]]; then
+  run_proof "memory outbox erasure" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_memory_outbox_erasure_firestore.py
+  run_proof "account deletion recheck and holds" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_account_deletion_recheck_firestore.py
+  run_proof "audio link erasure and holds" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_audio_link_cleanup_emulator.py
+  run_proof "generation deletion fence and holds" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_bpp_generation_fence_emulator.py
+  run_proof "Go queue erase marker" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_go_queue_erase_marker.py
+  # Only use the job's loopback service or the fixture's temporary Unix socket.
+  local proof_dsn=''
+  if [[ "${OMI_PROOF_POSTGRES_16:-}" == 1 && "$shard_index" =~ ^[1-6]$ ]]; then
+    proof_dsn="host=127.0.0.1 port=15432 user=postgres password=test dbname=proof_$shard_index"
+  fi
+  run_proof "job-store deletion and held primary copies" \
+    env -u OMI_TEST_POSTGRES_IAM -u OMI_TEST_POSTGRES_DSN -u OMI_TEST_POSTGRES_ALLOW_REMOTE \
+      OMI_TEST_POSTGRES_DSN="$proof_dsn" OMI_REQUIRE_STORE_BACKENDS=emulator,postgres \
+      "$PYTHON" -m testing.required_proof --postgres tests/integration/test_jobstore_production_copy_postgres.py
+  run_proof "user document deletion fence" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_user_doc_deletion_fence_firestore.py
+  run_proof "account purge and stale vector writes" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_pinecone_account_purge_stale_write_firestore.py
+  run_proof "recurring voice privacy" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_recurring_voice_privacy_firestore.py
+  run_proof "speaker evidence erasure" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_speaker_evidence_erasure.py
+  run_proof "rollback scope account erasure" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_r7_rollback_scope_firestore.py
+  run_proof "stale recovery deletion fence" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_stale_recovery_emulator.py
+  run_proof "graph citation deletion" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_kg_prune_citations_firestore.py
+  run_proof "job-store purge of shadow copies" \
+    env -u OMI_TEST_POSTGRES_IAM -u OMI_TEST_POSTGRES_DSN -u OMI_TEST_POSTGRES_ALLOW_REMOTE \
+      OMI_TEST_POSTGRES_DSN="$proof_dsn" OMI_REQUIRE_STORE_BACKENDS=emulator,postgres \
+      "$PYTHON" -m testing.required_proof --postgres tests/integration/test_jobstore_purge_postgres.py
+  run_proof "batch voice evidence erasure" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_batch_voice_evidence_firestore.py
+  run_proof "space key erasure under contention" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_space_key_destroy_contention_firestore.py
+  run_proof "batch pipeline deletion" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_batch_pipeline_deletion_firestore.py
+  run_proof "batch projection deletion certificate" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_bpp_cert_emulator.py
+  run_proof "purge redrive after conversation deletion" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_conversation_purge_redrive_emulator.py
+  run_proof "privacy holds during rejoin" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_held_rejoin_emulator.py
+  run_proof "missing target deletion tombstones" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_missing_target_placement_tombstones_firestore.py
+  run_proof "sync enrichment custody" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_sync_enrichment_custody_emulator.py
+  run_proof "sync reprocess deletion fence" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_sync_reprocess_emulator.py
+  run_proof "unreadable transcript part deletion" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_unreadable_transcript_part_firestore.py
+elif [[ "$phase" == run ]]; then
+  echo "FAIL deletion and hold proofs require a loopback Firestore emulator" >&2
+  failures+=("deletion and hold proofs: loopback emulator required")
+fi
+
+run_proof "v3 backfill notes" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_conversations_v3_backfill.py
+run_proof "Listen rollover cache and finalization" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_listen_rollover_delivery.py
 run_proof "v3 Finish (bounded source query and concurrent window fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_finish_emulator.py
 run_proof "v3 multipart transcripts (atomic claims, bounded parts, and erasure)" \
@@ -174,6 +255,10 @@ run_proof "PL-158 quiet discovery and admission speech clock" \
   "$PYTHON" -m scripts.quiet_speech_clock_emulator_test
 run_proof "conversation merge twice (own audio copied forward, then erased)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_merge_own_audio_firestore.py
+run_proof "merge, lease and empty-recording transactions (deletion and stale-worker races)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_refactor_integration_emulator.py
+run_proof "change journal and the pre-pairing mark (record, undo, redo)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_early_recording_undo_emulator.py
 run_proof "record custody append (committed reply loss, retries, privacy)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_custody_append_emulator.py
 run_proof "LLM gateway idempotency (claim, replay, expiry, stale settlement)" \
@@ -206,6 +291,10 @@ run_proof "destructive gate contention (same-kind block / stale takeover fence)"
 # Purge fixtures deliberately refuse cloud fallback. Make a wrong proof host a
 # failure here, rather than recording a successful invocation of skipped tests.
 if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" == localhost:* ]]; then
+  run_proof "held replay clocks and retry receipts" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_held_replay_clock.py tests/unit/test_sync_collision_receipt.py
+  run_proof "Go usage delivery and fair-use acknowledgements" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_go_usage_delivery.py
   # Three accounts in one database, one admitted to end_lock_priority: a user's End arrives while a background
   # builder pass holds the account's lock in a row of outline model calls (a stand-in model, one second a call).
   # The baseline is answered busy and retried on the queue's backoff; the experiment's End waits, the background
@@ -221,15 +310,30 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_pipeline_ledger_firestore.py
   run_proof "conversations v3 lease account-deletion fence (acquire and acquire_observed)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_lease_deletion_fence_firestore.py
+  run_proof "writes against the erasure of their account (requests, chat, recap and conversations)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_no_writes_after_erasure_emulator.py
+  run_proof "card delete (one commit with its recordings, legal hold, live writer)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_card_delete_atomic_firestore.py \
+      tests/integration/test_conversations_v3_sync_custody_firestore.py::test_a_recording_that_shows_a_deletion_keeps_its_claims \
+      tests/integration/test_conversations_v3_sync_custody_firestore.py::test_an_upload_does_not_absorb_a_recording_that_shows_a_deletion
   run_proof "record retry write (concurrent deletion and privacy fences)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_retry_write_firestore.py
+  run_proof "chat file text (chat clear, chat delete, account erasure, legal hold)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_chat_file_text_removal_emulator.py
+  run_proof "smart merge reads the deletion marker of both halves" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_smart_merge_deleted_marker_emulator.py
+  run_proof "conversation effects read the deletion marker (summary, tasks, export, push, memories)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_deleted_conversation_effects_emulator.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider \
     tests/integration/test_owner_data_registry_emulator.py \
     tests/integration/test_conversation_batch_purge_emulator.py \
+    tests/integration/test_delayed_purge_emulator.py \
     tests/integration/test_conversation_purge_coalescing_emulator.py \
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
+    tests/integration/test_go_transcript_parts_app_delete_firestore.py \
     tests/integration/test_session_audio_purge_emulator.py \
+    tests/integration/test_transcript_parts_owner_edits_firestore.py \
     tests/unit/test_record_wal_handoff_emulator.py
 elif [[ "$phase" == run ]]; then
   echo "FAIL account and conversation erasure proofs: a loopback Firestore emulator is required" >&2
@@ -246,6 +350,8 @@ run_proof "summary task recovery, concurrency and expiry" \
   tests/integration/test_summary_debt_repair_firestore.py \
   tests/integration/test_summary_task_promotion_emulator.py \
   tests/integration/test_candidate_accept_expiry_emulator.py -q
+run_proof "task rewrite (a person's changes, two workers, a stop at each commit)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_task_rewrite_emulator.py tests/integration/test_task_dates_emulator.py
 run_proof "unreadable transcript (terminal park, ciphertext custody, operation budget)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_enrichment_unreadable_transcript_firestore.py
@@ -266,6 +372,8 @@ run_proof "v3 locked-closure save stopped between batches (dead process, lost le
 # compared after every builder pass. The suite's own docstring lists what is real and what is faked.
 run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker writes, app open, failed outline, bounds, live capture)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_outline_keep_stored_firestore.py
+run_proof "app reads during a conversation deletion (each step seen by the next read, page same as single cards)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_integration_deleted_pieces_emulator.py
 run_proof "desktop screen sync frame request delivery, expiry and quota" \
   "$PYTHON" -m pytest -q tests/integration/test_screen_sync_frame_queue_emulator.py
 
@@ -302,8 +410,7 @@ run_proof "record replay (capture, admission, titling and scoped receipts)" \
 run_proof "privacy cache replay (120-transition smoke and catch proofs)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_replay_harness_privacy_firestore.py
 
-# Job-store conformance (legacy-retire lane 12): sim + Firestore emulator legs here; the Postgres leg
-# skips in CI (no Postgres service, decision S6) and is proven locally/staging.
+# Job-store conformance requires sim + emulator by default. The deletion proof above also requires Postgres.
 # Includes PL-141/142/143 scheduler pull ownership, expiry and abort/restart recovery, and committed projection debt (PL-665/666/667).
 run_proof "job-store conformance (fenced pulls, projection scan fallback, custody and projection obligations)" \
   env "OMI_REQUIRE_STORE_BACKENDS=${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
@@ -408,6 +515,9 @@ run_proof "merge head wait: gone-head skip and wait timer (real transactions, of
 run_proof "batch push wakes, whole chain (baseline, per-account rule, both rules; lost, duplicate and late hints)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_batch_push_wakes_whole_chain_firestore.py
 
+run_proof "live-archive repair: write, settle, undo and purge (real commit hook)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_repair_live_archive_firestore.py
+
 run_proof "Firestore read budget: batch unit end-to-end (M3 scenario 1)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_firestore_read_budget_batch_unit.py
 run_proof "Firestore read budget: conversation list page (M3 scenario 3)" \
@@ -417,11 +527,17 @@ run_proof "Firestore read budget: sync upload, privacy and status polls" \
 run_proof "Firestore read budget: idle projection and pending-work backlog" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_firestore_read_budget_idle.py
 
+run_proof "claims and messages survive a lost commit reply" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_lost_commit_reply_emulator.py
+
 # PL-487/482: durable record settlement and pacing use the real Store on every
 # backend. CI requires sim/emulator; full local qualification requires =all.
 run_proof "record dead-letter and retry conformance (PL-487/482)" \
   env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" OMI_ENV_STAGE=offline \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/record_dead_letter_emulator_test.py
+
+run_proof "pushd Python recordings" \
+  "$PYTHON" scripts/pushd_recordings_emulator_test.py
 
 }
 

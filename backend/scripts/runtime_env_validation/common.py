@@ -242,6 +242,24 @@ RETIRED_ENV_NAMES = (
 )
 # Only the API service talks to the pusher; every other service drops its URL.
 PUSHER_CLIENT_SERVICES = frozenset({'backend'})
+# The literal --remove-env-vars list .github/workflows/gcp_notifications_job.yml already carries.
+NOTIFICATIONS_JOB_RETIRED_ENV_NAMES = (
+    'MEMORY_MODE',
+    'MEMORY_ENABLED_USERS',
+    'MEMORY_V3_GET_ENABLED',
+    'MEMORY_CANONICAL_MAINTENANCE_ENABLED',
+    'MEMORY_CANONICAL_CONSOLIDATION_ENABLED',
+    'MEMORY_CANONICAL_PROMOTION_CRON_ENABLED',
+    'MEMORY_CANONICAL_PROMOTION_CRON_INTERVAL_HOURS',
+    'MEMORY_CANONICAL_PROMOTION_FAST_TRACK_ENABLED',
+    'MEMORY_TYPESENSE_COLLECTION',
+    'TYPESENSE_HOST',
+    'TYPESENSE_HOST_PORT',
+    'TYPESENSE_API_KEY',
+    'HOSTED_PUSHER_API_URL',
+    'DAILY_SUMMARY_SELECTION_MODE',
+    'GOOGLE_APPLICATION_CREDENTIALS',
+)
 
 
 def _remove_env_extra(service: str, service_config: ConfigDict) -> str:
@@ -250,6 +268,15 @@ def _remove_env_extra(service: str, service_config: ConfigDict) -> str:
     if service not in PUSHER_CLIENT_SERVICES:
         listed.add('HOSTED_PUSHER_API_URL')
     return ''.join(f',{name}' for name in sorted(set(service_config.get('forbidden_env', [])) - listed))
+
+
+def _job_remove_env_extra(job: str, job_config: ConfigDict) -> str:
+    """Manifest forbidden keys the job workflow's literal list lacks, each with a leading comma."""
+    listed: set[str] = set()
+    if job == 'notifications-job':
+        listed.update(NOTIFICATIONS_JOB_RETIRED_ENV_NAMES)
+        listed.update((_as_config_dict(job_config.get('secrets')) or {}).keys())
+    return ''.join(f',{name}' for name in sorted(set(job_config.get('forbidden_env', [])) - listed))
 
 
 def _declared_service_account(service_config: ConfigDict) -> str:

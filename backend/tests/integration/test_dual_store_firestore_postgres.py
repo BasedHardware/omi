@@ -93,6 +93,8 @@ def test_firestore_commits_mirror_and_read_back_at_parity(dual):
 READ_CASES = [
     ('due', ('retry', 10, 2), {}),
     ('due', ('record_pending', 10, 2), {}),
+    ('due_records', (10, 2), {}),
+    ('due_records', (10, 2), {'above': 0}),
     ('oldest', (1,), {}),
     ('oldest', (1,), {'ready_only': True}),
     ('oldest_retry', (1,), {}),
@@ -166,6 +168,19 @@ def _seed_queries(store):
             'previous_segment_id': None if key == 'a' else 'a',
             'committed_at': 1.0,
             'projection_finish_due_at': 5.0,
+        }
+    # A seal wake writes int 0, which the copy's float column answers as 0.0.
+    for key, available_at in [('woken', 0), ('waiting', 2.0)]:
+        rows['jobs', key] = {
+            'segment_id': key,
+            'owner_key': 'owner',
+            'owner_id': 'synthetic',
+            'state': 'record_pending',
+            'priority': 1,
+            'capture_at': 1.0,
+            'enqueued_at': 1.0,
+            'available_at': available_at,
+            'merge_pending': False,
         }
     rows['queues', 'q'] = {'head': 'a', 'tail': 'r', 'nullable': None}
     rows['merge_holds', 'owner'] = {'held': True}

@@ -37,12 +37,26 @@ func unprovable(err error) bool { return errors.Is(err, readmodel.ErrUnprovable)
 func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.Codec,
 	reveal func(any, bool) (any, error), facts readmodel.OwnerFacts, now time.Time,
 ) (readmodel.Row, bool, error) {
+	return prepare(s, t, owner, c, reveal, facts, now, false)
+}
+
+// PrepareFolder defers Home title selection unless a transcript correction needs it.
+func PrepareFolder(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.Codec,
+	reveal func(any, bool) (any, error), facts readmodel.OwnerFacts, now time.Time) (readmodel.Row, bool, error) {
+	if !validRecordedClock(s.Fields["clock"]) {
+		return nil, false, nil
+	}
+	return prepare(s, t, owner, c, reveal, facts, now, true)
+}
+
+func prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.Codec,
+	reveal func(any, bool) (any, error), facts readmodel.OwnerFacts, now time.Time, folder bool) (readmodel.Row, bool, error) {
 	if len(s.Fields) == 0 {
 		return nil, false, nil
 	}
 	data := copyMap(s.Fields)
 	popReadOnly(data)
-	if present, err := applyTranscript(data, t); !present || err != nil {
+	if present, err := applyTranscript(data, t, folder); !present || err != nil {
 		return nil, false, err
 	}
 	delete(data, "live_transcript_replay_receipt")
@@ -56,7 +70,7 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 	if completedRuleDiscard(data) {
 		data["discarded"] = true
 	}
-	applyUserTitle(data, effectiveUserTitle(data["user_title"]))
+	ApplyUserTitle(data)
 	if err := PrepareSpeakers(data, partEnds(t), owner, c, now, facts.SuggestableVoices, reveal); err != nil {
 		return nil, false, err
 	}
@@ -65,6 +79,10 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 	}
 	if err := hydrate(data); err != nil {
 		return nil, false, err
+	}
+	maskEndNotes(data)
+	if folder && !truthy(data["has_transcript_corrections"]) {
+		return readmodel.Row(data), true, nil
 	}
 	titled, err := neutralizeTitle(data, facts.TimeZone)
 	if err != nil {
@@ -114,12 +132,19 @@ func popReadOnly(data map[string]any) {
 // applyTranscript puts storedcodec's answer where Python's decode left transcript_segments.
 // An "ok" outcome with no segments keeps the stored value, as Python keeps a form it does not
 // decode (an uncompressed standard blob).
-func applyTranscript(data map[string]any, t readmodel.Transcript) (bool, error) {
+func applyTranscript(data map[string]any, t readmodel.Transcript, folder bool) (bool, error) {
 	switch t.Outcome {
 	case "row_absent":
 		return false, nil
 	case "unavailable":
-		return false, fmt.Errorf("rowprep: transcript %s unavailable: %w", t.Form, errPython)
+		if !folder || t.Form == "lake" {
+			return false, fmt.Errorf("rowprep: transcript %s unavailable: %w", t.Form, errPython)
+		}
+		if t.Form == "multipart" {
+			return false, nil // prepare_listed_conversation catches MultipartTranscriptUnreadable.
+		}
+		// A locked card or history gate may redact a non-list before model validation.
+		data[fieldSegments] = t.NonList
 	case "unprovable":
 		return false, fmt.Errorf("rowprep: transcript %s: %w", t.Form, readmodel.ErrUnprovable)
 	case "dropped":
@@ -176,8 +201,9 @@ func effectiveUserTitle(v any) *string {
 	return &s
 }
 
-// applyUserTitle is home_titles.apply_user_title.
-func applyUserTitle(data map[string]any, title *string) {
+// ApplyUserTitle applies the durable user override to a read copy.
+func ApplyUserTitle(data map[string]any) {
+	title := effectiveUserTitle(data["user_title"])
 	if title == nil {
 		return
 	}
@@ -187,4 +213,9 @@ func applyUserTitle(data map[string]any, title *string) {
 		data["structured"] = structured
 	}
 	structured["title"] = *title
+}
+
+func validRecordedClock(raw any) bool {
+	_, err := recordedClock(raw)
+	return err == nil
 }

@@ -1,23 +1,40 @@
 """One bounded process owner for optional playback discovery, never audio PCM."""
 
 import asyncio
+import logging
 import os
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Callable
+
+from google.api_core.exceptions import InvalidArgument
+from prometheus_client import Counter
 
 if TYPE_CHECKING:
     from utils.pusher_audio_projection import PusherAudioProjection
 
+from config.pusher_record import close_refresh_retry_enabled
 from utils.observability.queue_flow import record_queue_rows
 from utils.executors import playback_metadata_executor, playback_debt_executor, run_blocking, start_background_task
 from database import record_projection_rebuild
 from utils.pusher_receive_metrics import observe_work
 from utils.observability.fallback import record_fallback
+from utils.ws_drain import PUSHER_DRAIN
 
+logger = logging.getLogger(__name__)
 MAX_CONVERSATIONS = 128
 MAX_PATHS = 2048
 WORKERS = 2
+# A failed closing refresh is the last one its recording gets, so it runs again after each delay.
+CLOSE_RETRY_SECONDS = (15.0, 60.0, 180.0)
+CLOSE_RETRIES = Counter(
+    'omi_pusher_close_refresh_retries_total',
+    'Failed closing playback refreshes: scheduled again, recovered by a retry, or left to the durable marker '
+    '(exhausted, or skipped for a drain, full queue or permanent error)',
+    ['outcome'],
+)
+for _outcome in ('scheduled', 'recovered', 'exhausted', 'skipped'):
+    CLOSE_RETRIES.labels(_outcome).inc(0)
 
 
 @dataclass
@@ -28,6 +45,7 @@ class Refresh:
     closing: bool
     callback: Callable[[str, bool | None], None] | None
     observed_update_time: Any = None
+    attempt: int = 0
 
 
 class PlaybackCoordinator:
@@ -35,6 +53,8 @@ class PlaybackCoordinator:
         self.pending: OrderedDict[tuple[str, str], Refresh] = OrderedDict()
         self.active: dict[tuple[str, str], Refresh] = {}
         self.tasks: set[asyncio.Task] = set()
+        # Timers only: no task, socket or shutdown ever waits for one.
+        self.retries: dict[tuple[str, str], tuple[Refresh, asyncio.TimerHandle]] = {}
         self.cache: OrderedDict[tuple[str, str], PusherAudioProjection] = OrderedDict()
         self.loop = asyncio.get_running_loop()
 
@@ -50,9 +70,12 @@ class PlaybackCoordinator:
         )
         if len(keys) > MAX_CONVERSATIONS or weight > MAX_PATHS:
             return False
-        self.pending[key] = Refresh(
-            uid, cid, paths, closing or bool(prior and prior.closing), callback, observed_update_time
-        )
+        # This newer refresh covers a waiting retry, and stays a closing one.
+        waiting = self.retries.pop(key, None)
+        if waiting is not None:
+            waiting[1].cancel()
+        closing = closing or waiting is not None or bool(prior and prior.closing)
+        self.pending[key] = Refresh(uid, cid, paths, closing, callback, observed_update_time)
         self._start()
         return True
 
@@ -71,6 +94,33 @@ class PlaybackCoordinator:
             self.pending.clear()
         elif not self.loop.is_closed():
             self._start()
+
+    def _retry_later(self, key, job, error):
+        if not job.closing or not close_refresh_retry_enabled():
+            return
+        newer = self.pending.get(key)
+        if newer is not None:
+            newer.closing = True  # Already queued; it only has to be a full refresh.
+            return
+        if job.attempt >= len(CLOSE_RETRY_SECONDS):
+            CLOSE_RETRIES.labels('exhausted').inc()
+            return
+        if isinstance(error, InvalidArgument) or PUSHER_DRAIN.draining or len(self.retries) >= MAX_CONVERSATIONS:
+            CLOSE_RETRIES.labels('skipped').inc()
+            return
+        # A closing refresh lists everything, so the retry needs no paths.
+        again = replace(job, paths=(), attempt=job.attempt + 1)
+        timer = self.loop.call_later(CLOSE_RETRY_SECONDS[job.attempt], self._retry, key)
+        self.retries[key] = again, timer
+        CLOSE_RETRIES.labels('scheduled').inc()
+
+    def _retry(self, key):
+        job, _ = self.retries.pop(key)
+        if PUSHER_DRAIN.draining or len(self.active) + len(self.pending) >= MAX_CONVERSATIONS:
+            CLOSE_RETRIES.labels('skipped').inc()
+            return
+        self.pending[key] = job
+        self._start()
 
     async def wait_owner(self, uid):
         while any(key[0] == uid for key in self.active.keys() | self.pending.keys()):
@@ -101,6 +151,8 @@ class PlaybackCoordinator:
                     reason='input_missing',
                     outcome='degraded',
                 )
+            if job.attempt:
+                CLOSE_RETRIES.labels('exhausted' if applied is None else 'recovered').inc()
             if applied:
                 schedule_person_voice_learning_retry(job.uid, job.cid)
             if applied is True and job.closing and job.observed_update_time is not None:
@@ -135,7 +187,7 @@ class PlaybackCoordinator:
                 outcome='degraded',
             )
             raise
-        except Exception:
+        except Exception as error:
             # Write-ahead debt already exists. A worker failure changes no seal proof.
             record_fallback(
                 component='pusher',
@@ -144,6 +196,14 @@ class PlaybackCoordinator:
                 reason='other',
                 outcome='degraded',
             )
+            # The class only: messages can hold private paths.
+            logger.warning(
+                'event=playback_refresh_failed exception_type=%s closing=%s attempt=%d',
+                type(error).__name__,
+                job.closing,
+                job.attempt,
+            )
+            self._retry_later(key, job, error)
         finally:
             self.active.pop(key, None)
 

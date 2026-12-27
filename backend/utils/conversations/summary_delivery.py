@@ -13,6 +13,7 @@ from copy import deepcopy
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, cast
+from utils.batch_pipeline import go_session
 from utils.conversations import phase_shadow
 
 from utils.observability.delivery import record_delivery
@@ -815,6 +816,23 @@ def lane(row: Row) -> str:
     if service == 'backend-sync':
         return 'fresh'
     return 'live' if not service or service == 'backend' else 'unknown'
+
+
+def report_go_commit(uid: str, conversation_id: str, receipt: Row | None, transaction: Any) -> None:
+    """Only the successful transaction knows the server commit time. A lost observation leaves a gap."""
+    session_id = batch_rollout.SUMMARY_COHORT.get()
+    if not session_id or not receipt or not receipt.get('present'):
+        return
+    committed = getattr(transaction, 'commit_time', None)
+    outcome = 'unmatched'
+    if isinstance(committed, datetime) and committed.tzinfo is not None:
+        try:
+            if go_session.record_summary_delivery(uid, session_id, conversation_id, committed):
+                outcome = 'recorded'
+        except Exception:
+            # Never retry provider work or fail a successful conversation commit for telemetry.
+            outcome = 'error'
+    batch_rollout.observe_summary_callback(outcome)
 
 
 def emit(receipt: Row | None) -> None:

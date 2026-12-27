@@ -87,6 +87,23 @@ export class FakeFirestore {
     return new FakeGroupQuery(rows, [], null, null);
   }
 
+  /** Batched reads; a trailing `{ fieldMask }` limits what each row returns. */
+  async getAll(...args: (FakeDocRef | { fieldMask?: string[] })[]) {
+    const refs = args.filter((a): a is FakeDocRef => a instanceof FakeDocRef);
+    const options = args.find((a) => !(a instanceof FakeDocRef)) as
+      | { fieldMask?: string[] }
+      | undefined;
+    return Promise.all(
+      refs.map(async (ref) => {
+        const snapshot = await ref.get();
+        const data = snapshot.data();
+        const mask = options?.fieldMask;
+        const kept = data && mask ? pick(data, mask) : data;
+        return { ...snapshot, ref, data: () => kept };
+      })
+    );
+  }
+
   autoId() {
     return `auto-${String(this.nextId++).padStart(4, "0")}`;
   }
@@ -108,6 +125,10 @@ export class FakeDocRef {
     readonly collectionName: string,
     readonly id: string
   ) {}
+
+  get firestore() {
+    return this.db;
+  }
 
   /** A subcollection, stored as a "collection/{id}/name" table. */
   collection(name: string) {
@@ -187,13 +208,20 @@ function applyOrder(rows: Row[], order: Order): Row[] {
   });
 }
 
+/** The named fields of a row, as a field mask or `select` returns them. */
+const pick = (data: Data, fields: string[]): Data =>
+  Object.fromEntries(
+    Object.entries(data).filter(([key]) => fields.includes(key))
+  );
+
 class FakeQuery {
   constructor(
     private readonly db: FakeFirestore,
     private readonly name: string,
     private readonly filters: Filter[],
     private readonly order: Order,
-    private readonly max: number | null
+    private readonly max: number | null,
+    private readonly fields: string[] | null = null
   ) {}
 
   doc(id?: string) {
@@ -206,7 +234,8 @@ class FakeQuery {
       this.name,
       [...this.filters, [field, op, value]],
       this.order,
-      this.max
+      this.max,
+      this.fields
     );
   }
 
@@ -216,18 +245,41 @@ class FakeQuery {
       this.name,
       this.filters,
       [field, direction],
-      this.max
+      this.max,
+      this.fields
     );
   }
 
   limit(n: number) {
-    return new FakeQuery(this.db, this.name, this.filters, this.order, n);
+    return new FakeQuery(
+      this.db,
+      this.name,
+      this.filters,
+      this.order,
+      n,
+      this.fields
+    );
+  }
+
+  /** Like Firestore, the rows come back with these fields only. */
+  select(...fields: string[]) {
+    return new FakeQuery(
+      this.db,
+      this.name,
+      this.filters,
+      this.order,
+      this.max,
+      fields
+    );
   }
 
   async get() {
     let rows = applyFilters(rowsOf(this.db, this.name), this.filters);
     rows = applyOrder(rows, this.order);
     if (this.max !== null) rows = rows.slice(0, this.max);
+    const { fields } = this;
+    if (fields)
+      rows = rows.map((row) => ({ ...row, data: pick(row.data, fields) }));
     return toSnapshot(rows);
   }
 }

@@ -4024,8 +4024,13 @@ void main() {
       addTearDown(view.dispose);
       await view.refresh();
       expect(view.recordings, isEmpty);
+      // The open view reads file sizes before it shows the rows, so wait for it, not for a number of turns.
+      final shown = Completer<void>();
+      view.addListener(() {
+        if (view.recordings.length == 2 && !shown.isCompleted) shown.complete();
+      });
       await sync.recoverOrphanAudio();
-      await pumpEventQueue(times: 100);
+      await shown.future.timeout(const Duration(seconds: 10), onTimeout: () {});
       expect(
         view.recordings.length,
         2,
@@ -4437,16 +4442,96 @@ void main() {
     fail = false;
   });
 
-  test('a torn daily budget fails closed without publishing rows', () async {
-    await audio(name(now));
-    await File(
-      '${dir.path}/orphan_audio_recovery_budget.json',
-    ).writeAsString('{');
+  final key = sha256.convert(utf8.encode('owner-a')).toString();
+  for (final (kind, damaged) in [
+    ('empty', <int>[]),
+    ('torn', utf8.encode('{"$key":[{"at":${now - 60},"cou')),
+    ('zero-filled', [...utf8.encode('{"$key":[]}'), 0, 0, 0]),
+    ('not text', [0xff, 0xfe]),
+  ]) {
+    test('a budget file left $kind counts as spent today and recovery resumes tomorrow', () async {
+      for (var i = 0; i < 3; i++) {
+        await audio(name(now - i));
+      }
+      final file = File('${dir.path}/orphan_audio_recovery_budget.json');
+      await file.writeAsBytes(damaged);
+      var seconds = now;
+      final events = <Map<String, Object?>>[];
+      final sync = await ledger(events: events, clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000));
+      int returned() => sync.testWals.where((w) => w.recoveredOrphan).length;
+      await sync.recoverOrphanAudio();
+      expect(events.last['result'], 'budget_unavailable');
+      expect(jsonDecode(await file.readAsString()), {
+        '*': [
+          {'at': now, 'count': 400}
+        ]
+      });
+      expect(await File('${file.path}.tmp').exists(), isFalse);
+      seconds += 86399;
+      await sync.recoverOrphanAudio();
+      expect(events.last['result'], 'completed');
+      expect(returned(), 0, reason: 'nothing extra comes back on the day the file was damaged');
+      seconds += 1;
+      await sync.recoverOrphanAudio();
+      expect(returned(), 3);
+    });
+  }
+
+  test('a clock set back neither frees nor rewrites the daily limit', () async {
+    await audio(name(now - 3 * 86400));
+    final file = File('${dir.path}/orphan_audio_recovery_budget.json');
+    final spent = '{"$key":[{"at":$now,"count":400}]}';
+    await file.writeAsString(spent);
+    var seconds = now - 2 * 86400;
     final events = <Map<String, Object?>>[];
-    final sync = await ledger(events: events);
+    final sync = await ledger(events: events, clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000));
     await sync.recoverOrphanAudio();
-    expect(events.single['result'], 'budget_unavailable');
-    expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+    expect(events.last['result'], 'budget_unavailable');
+    expect(await file.readAsString(), spent);
+    seconds = now + 60;
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    seconds = now + 86400;
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 1);
+  });
+
+  test('a day lost to a damaged budget counts for every account on the phone', () async {
+    await audio(name(now));
+    await json('wals.json', {
+      'wals': [row('existing.bin', 'owner-b')..['on_device_only'] = true],
+    });
+    await (await SharedPreferences.getInstance()).setString('uid', 'owner-b');
+    // What a pass under another account wrote when it found the damage.
+    await json('orphan_audio_recovery_budget.json', {
+      '*': [
+        {'at': now, 'count': 400}
+      ]
+    });
+    var seconds = now + 60;
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(
+      events: events,
+      scan: () => census(currentOwner: 'owner-b'),
+      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+    );
+    await sync.recoverOrphanAudio();
+    expect((events.last['counts'] as Map)['dailyCap'], 1);
+    expect(sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    seconds = now + 86400;
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 1);
+  });
+
+  test('a missing budget file starts a new day even after a kill while creating it', () async {
+    await audio(name(now));
+    final file = File('${dir.path}/orphan_audio_recovery_budget.json');
+    await File('${file.path}.tmp').writeAsString('{');
+    final sync = await ledger();
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 1);
+    expect(await spentRows(), [1]);
+    expect(await File('${file.path}.tmp').exists(), isFalse);
   });
 
   test(
@@ -4867,7 +4952,11 @@ void main() {
     sync1.didChangeAppLifecycleState(AppLifecycleState.resumed);
     timers1[2].fire();
     await pumpEventQueue(times: 50);
+    // A pending timer can finish its drain after the clock jumps and see an idle session.
+    await sync1.stop();
     expect(scans, 0);
+    // The clock is shared: a tick of process 1 still writing its tail would wake at the later time and scan.
+    await sync1.stop();
 
     // Process 2 starts 30m later while streaming: keeps the persisted anchor (no reset).
     seconds += 30 * 60;
@@ -4888,7 +4977,10 @@ void main() {
     sync2.didChangeAppLifecycleState(AppLifecycleState.resumed);
     timers2[2].fire();
     await pumpEventQueue(times: 50);
+    await sync2.stop();
     expect(scans, 0, reason: 'still inside two-hour window from persisted anchor');
+
+    await sync2.stop();
 
     // Process 3 starts 2h after Process 1's anchor while streaming: census is now due.
     seconds += 90 * 60;

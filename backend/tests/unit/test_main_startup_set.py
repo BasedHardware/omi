@@ -35,6 +35,7 @@ FULL_TASKS = [
     'auto_monthly_reconcile',
     'startup_conversation_batch_purge_reconcile',
     'periodic_conversation_batch_purge_reconcile',
+    'conversation_search_index_retry',
     'periodic_durable_queue_age_publish',
     'proactive_message_dispatcher',
 ]
@@ -84,6 +85,8 @@ def startup(monkeypatch):
     monkeypatch.setattr(main, 'run_blocking', calls['run_blocking'])
     monkeypatch.setattr(main, 'proactive_message_dispatcher', calls['proactive_message_dispatcher'])
     monkeypatch.setattr(main, 'OMI_APP_ROLE', AppRole.ALL)
+    monkeypatch.setenv('TYPESENSE_HOST', 'localhost')
+    monkeypatch.setenv('TYPESENSE_API_KEY', 'synthetic-key')
     for name in (SERVING_FLAG, 'MCP_DAILY_ROLLUP_ENABLED'):
         monkeypatch.delenv(name, raising=False)
 
@@ -103,6 +106,11 @@ def test_startup_starts_todays_full_set_in_order(startup):
     assert main.app.state.messaging_runtime is None
 
 
+def test_index_retry_starts_only_where_the_index_is_configured(startup, monkeypatch):
+    monkeypatch.delenv('TYPESENSE_HOST')
+    assert startup.run() == [task for task in FULL_TASKS if task != 'conversation_search_index_retry']
+
+
 @pytest.mark.parametrize(
     'role, enabled, starts',
     [
@@ -116,6 +124,12 @@ def test_mcp_sweeper_follows_service_role_and_kill_switch(startup, monkeypatch, 
     monkeypatch.setattr(main, 'OMI_APP_ROLE', role)
     monkeypatch.setenv('MCP_DAILY_ROLLUP_ENABLED', enabled)
     assert ('mcp_daily_rollup' in startup.run()) is starts
+
+
+@pytest.mark.parametrize('key, starts', [('synthetic-key', True), (' ', False)])
+def test_analytics_erase_starts_only_where_its_key_is(startup, monkeypatch, key, starts):
+    monkeypatch.setenv('POSTHOG_PERSON_ERASE_API_KEY', key)
+    assert ('periodic_account_analytics_erase' in startup.run()) is starts
 
 
 def test_run_fsr_loop_leases_the_loop(monkeypatch):

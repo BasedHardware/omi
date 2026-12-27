@@ -33,6 +33,7 @@ from models.frame_request import (
     FrameRequestCleanupState,
     FrameRequestState,
 )
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.observability.queue_flow import record_queue_rows
 from utils.retrieval.frame_request_policy import (
     FRAME_REQUEST_MAX_BATCH,
@@ -311,7 +312,11 @@ def attach_frame_request_to_conversation(
 
         conversation_snapshot = conversation_ref.get(transaction=transaction)
         conversation_data = conversation_snapshot.to_dict() if conversation_snapshot.exists else None
-        if not conversation_snapshot.exists or is_soft_deleted(conversation_data):
+        if (
+            not conversation_snapshot.exists
+            or is_soft_deleted(conversation_data)
+            or is_pre_pairing_quarantined(conversation_data)
+        ):
             raise KeyError("conversation not found")
 
         # Firestore reads in this transaction establish a contention fence for

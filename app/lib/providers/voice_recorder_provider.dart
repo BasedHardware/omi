@@ -14,6 +14,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/app_globals.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
@@ -37,6 +39,9 @@ class VoiceRecorderProvider extends ChangeNotifier {
   String _transcript = '';
   bool _isProcessing = false;
   int _recordingGeneration = 0;
+
+  /// The session that recorded the note.
+  AuthSessionSnapshot? _session;
 
   // Disk-based recording: PCM chunks stream to a temp file instead of RAM
   IOSink? _pcmSink;
@@ -107,6 +112,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
     final file = File(path);
     if (file.existsSync()) {
       _wavFile = file;
+      _session = AuthService.instance.cachedAccountSession;
       _state = VoiceRecorderState.pendingRecovery;
       notifyListeners();
     } else {
@@ -181,9 +187,16 @@ class VoiceRecorderProvider extends ChangeNotifier {
     });
   }
 
+  /// Starts a new voice note. Does nothing while one is recording, transcribing or waiting to be
+  /// retried: a new note deletes the audio of the last one, so that takes an explicit discard.
   Future<void> startRecording() async {
-    if (_state == VoiceRecorderState.recording) return;
+    if (isActive) return;
+    await _startNewRecording();
+  }
+
+  Future<void> _startNewRecording() async {
     final generation = ++_recordingGeneration;
+    _session = AuthService.instance.cachedAccountSession;
 
     _state = VoiceRecorderState.recording;
     _transcript = '';
@@ -400,9 +413,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
           _state = VoiceRecorderState.transcribeSuccess;
           _isProcessing = false;
           notifyListeners();
-          final autoSend = _autoSendRequested;
-          _autoSendRequested = false;
-          _onTranscriptReady?.call(transcript, autoSend);
+          _deliverTranscript(transcript);
           close();
         } else {
           _markTranscriptionFailed(
@@ -437,13 +448,15 @@ class VoiceRecorderProvider extends ChangeNotifier {
       // WAV conversion failed but PCM survived — retry from PCM
       await processRecording();
     } else {
-      await startRecording();
+      // No audio survived, so there is nothing to protect.
+      await _startNewRecording();
     }
   }
 
   Future<void> _retryTranscription() async {
     if (_isProcessing) return;
     final generation = _recordingGeneration;
+    _session ??= AuthService.instance.cachedAccountSession; // Launch can find the note before the account is known.
 
     _state = VoiceRecorderState.transcribing;
     _isProcessing = true;
@@ -460,9 +473,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
           _state = VoiceRecorderState.transcribeSuccess;
           _isProcessing = false;
           notifyListeners();
-          final autoSend = _autoSendRequested;
-          _autoSendRequested = false;
-          _onTranscriptReady?.call(transcript, autoSend);
+          _deliverTranscript(transcript);
           close();
         } else {
           _markTranscriptionFailed(
@@ -482,6 +493,26 @@ class VoiceRecorderProvider extends ChangeNotifier {
       _showTranscriptionFailedSnackbar(e);
     }
   }
+
+  /// Chat takes the transcript while it is open. If it closed meanwhile, the words join the saved
+  /// draft chat restores, since [close] is about to delete the audio. A draft belongs to one session.
+  void _deliverTranscript(String transcript) {
+    final autoSend = _autoSendRequested;
+    _autoSendRequested = false;
+    final onTranscriptReady = _onTranscriptReady;
+    if (onTranscriptReady != null) {
+      onTranscriptReady(transcript, autoSend);
+      return;
+    }
+    final session = _session;
+    if (session != null && !AuthService.instance.isSessionSnapshotCurrent(session)) return;
+    final prefs = SharedPreferencesUtil();
+    prefs.chatMessageDraft = appendDictation(prefs.chatMessageDraft, transcript);
+  }
+
+  /// [transcript] after whatever is already [typed].
+  static String appendDictation(String typed, String transcript) =>
+      typed.trim().isEmpty ? transcript : '${typed.trimRight()} $transcript';
 
   static Future<Directory> _recordingsDirectory() async {
     final supportDir = await getApplicationSupportDirectory();

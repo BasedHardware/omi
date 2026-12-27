@@ -357,24 +357,6 @@ def test_action_policy_fails_closed(status):
     assert review_queue.can_use_for_action(status, 'answer') is False
 
 
-def test_legacy_producer_replay_preserves_expired_review():
-    database = _Firestore({})
-    first = review_queue.create_review_conflict(
-        'test', fact={'id': 'memory-test'}, conflict_with=[], db_client=database
-    )
-    path = f'users/test/memory_review_queue/{first["review_id"]}'
-    database.store[path].update({'status': 'expired', 'permitted_uses': []})
-    before = deepcopy(database.store)
-    assert (
-        review_queue.create_review_conflict('test', fact={'id': 'memory-test'}, conflict_with=[], db_client=database)[
-            'status'
-        ]
-        == 'expired'
-    )
-    assert database.store == before
-    assert len(database.write_log) == 1
-
-
 def test_list_review_conflicts_applies_server_status_order_and_limit(monkeypatch):
     uid = 'uid-bounded-review-list'
     now = datetime(2026, 7, 28, tzinfo=timezone.utc)

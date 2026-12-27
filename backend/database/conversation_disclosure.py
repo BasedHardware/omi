@@ -72,8 +72,11 @@ def recorded_no_speech(row: Mapping[str, Any]) -> bool:
     )
 
 
-def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> Disclosure:
-    """Only for output. Never feed a reduced recording back into a writer or projection."""
+def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, strict: bool = False) -> Disclosure:
+    """Only for output. Never feed a reduced recording back into a writer or projection.
+
+    ``strict`` raises a failed read instead of hiding the row.
+    """
     if not row or row.get('deleted') or row.get('v3_audio_erased') or is_pre_pairing_quarantined(row):
         return Disclosure(None)
     spans = row.get('deleted_spans', [])
@@ -95,6 +98,8 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> 
             try:
                 deleted = conversation_tombstones.is_deleted(uid, cid)
             except (GoogleAPICallError, RetryError, TimeoutError):
+                if strict:
+                    raise
                 return Disclosure(None, True)
             if deleted:
                 return Disclosure(None, True)

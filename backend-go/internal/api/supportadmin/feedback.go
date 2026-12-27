@@ -111,11 +111,12 @@ func fairEventFields(row map[string]any) map[string]any {
 		}
 	}
 	if classifier, ok := row["classifier"].(map[string]any); ok {
-		clean := fields(classifier, "misuse_score", "usage_type", "confidence", "reasoning")
+		// The classifier's free text can describe conversations the owner deleted since.
+		clean := fields(classifier, "misuse_score", "usage_type", "confidence")
 		if values, present := classifier["evidence"]; present {
 			evidence := make([]map[string]any, 0)
 			for _, proof := range list(values) {
-				evidence = append(evidence, fields(proof, "conversation_id", "title", "reason"))
+				evidence = append(evidence, fields(proof, "conversation_id"))
 			}
 			clean["evidence"] = evidence
 		}
