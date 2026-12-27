@@ -19,21 +19,15 @@ const (
 	retentionMS  = 30 * 86400000
 )
 
-func (q *request) device(body []byte) *apix.Error {
-	var wire any
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
-	if len(body) == 0 || !json.Valid(body) || decoder.Decode(&wire) != nil || wire == nil {
-		return apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"body"}, Msg: "Field required"})
-	}
-	obj, ok := wire.(map[string]any)
-	if !ok {
-		return apix.Invalid(apix.Issue{Type: "model_attributes_type", Loc: []any{"body"}, Msg: "Input should be a valid dictionary or object to extract fields from", Input: wire})
+func (q *request) device(in apix.Input) *apix.Error {
+	obj, err := apix.ModelObject(in)
+	if err != nil {
+		return bundleError(err)
 	}
 	value, present := obj["bundle_base64"]
 	loc := []any{"body", "bundle_base64"}
 	if !present {
-		return apix.Invalid(apix.Issue{Type: "missing", Loc: loc, Msg: "Field required", Input: wire})
+		return apix.Invalid(apix.Issue{Type: "missing", Loc: loc, Msg: "Field required", Input: obj})
 	}
 	encoded, ok := value.(string)
 	if !ok {

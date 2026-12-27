@@ -20,7 +20,8 @@ func memoryCase(id string) bool {
 // explicit loopback endpoint supplied to docstore.Open.
 func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 	t.Helper()
-	if !memoryCase(id) && !supportCase(id) {
+	support := supportCase(id) || strings.HasPrefix(id, "dream-cohort-syntax-")
+	if !memoryCase(id) && !support {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -36,7 +37,7 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 	}
 	var reads atomic.Int64
 	t.Cleanup(func() {
-		if supportCase(id) {
+		if support {
 			t.Logf("SUPPORT-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
 			if reads.Load() > int64(c.Then.Cost.Reads) {
 				t.Errorf("read budget exceeded for %s", id)

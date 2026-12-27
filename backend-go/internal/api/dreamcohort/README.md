@@ -38,11 +38,10 @@ are seven and nine. These measurements use routes mode. Full emulator
 mode counts activity admissions without writing them. Auth refusals read
 nothing. An active deletion marker costs one read in either runtime.
 
-FastAPI checks JSON syntax before auth only for declared JSON media.
-The shared shell also checks untyped bodies when JSONBody is enabled.
-This unit therefore decodes after admission. On malformed declared JSON
-the shell must support FastAPI's strict media handling before rollout.
-Verify auth ordering, activity and zero reads on those requests.
+The shell checks syntax before authentication for declared JSON media.
+`TestDreamCohort` replays malformed requests with and without credentials
+and checks for zero reads and no activity writes. Headerless and text
+bodies reach admission before model validation.
 
 Serving needs Firebase verification, the Redis activity
 and privacy hooks, and Firestore control, owner, device, deletion marker

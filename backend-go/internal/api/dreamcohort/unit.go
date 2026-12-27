@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -35,7 +34,8 @@ func Unit(store Store) apix.Unit {
 	policy := apix.FirstPartyReadPolicy(apix.DomainUserProfile, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, apix.NoRateLimit())
 	policy.Effect = apix.EffectMutation
 	policy.AuthActivity = apix.AuthWithActivityHooks
-	// FastAPI treats an untyped body as bytes, even if it looks like JSON.
+	policy.JSONBody = true
+	policy.StrictContentType = true
 	policy.MaxBodyBytes = 1 << 20
 	policy.Headers = []string{"Content-Type"}
 	return apix.Unit{Name: "dream-cohort", Reasons: Reasons(), Routes: []apix.Route{{
@@ -69,9 +69,6 @@ func decode(in apix.Input) (channel, *apix.Error) {
 	media, _, _ := strings.Cut(in.Header("Content-Type"), ";")
 	media = strings.TrimSpace(strings.ToLower(media))
 	jsonBody := media == "application/json" || strings.HasPrefix(media, "application/") && strings.HasSuffix(media, "+json")
-	if jsonBody && !json.Valid(raw) {
-		return channel{}, syntaxError(bytes.TrimPrefix(in.Body, []byte{0xef, 0xbb, 0xbf}))
-	}
 	if !jsonBody || raw[0] != '{' {
 		var input any = string(in.Body)
 		if jsonBody {
@@ -187,31 +184,4 @@ func wrongKey(in apix.Input) *apix.Error {
 		return nil
 	}
 	return &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: usage + ". This endpoint requires a Firebase ID token from a signed-in Omi app."}
-}
-
-// syntaxError uses character offsets, as FastAPI does for JSONDecodeError.
-func syntaxError(body []byte) *apix.Error {
-	if !utf8.Valid(body) {
-		return &apix.Error{Status: 400, Reason: apix.ReasonBadJSON, Detail: "There was an error parsing the body"}
-	}
-	var raw json.RawMessage
-	err := json.Unmarshal(body, &raw)
-	pos := len(body)
-	msg := "Expecting value"
-	if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
-		if syntax.Error() != "unexpected end of JSON input" {
-			pos = int(syntax.Offset) - 1
-		}
-		switch {
-		case strings.Contains(syntax.Error(), "after top-level value"):
-			msg = "Extra data"
-		case strings.HasSuffix(syntax.Error(), "after object key"):
-			msg = "Expecting ':' delimiter"
-		case strings.Contains(syntax.Error(), "after object key:value pair"), strings.Contains(syntax.Error(), "after array element"):
-			msg = "Expecting ',' delimiter"
-		case strings.Contains(syntax.Error(), "beginning of object key string"), bytes.HasSuffix(bytes.TrimSpace(body[:pos]), []byte("{")):
-			msg = "Expecting property name enclosed in double quotes"
-		}
-	}
-	return apix.Invalid(apix.Issue{Type: "json_invalid", Loc: []any{"body", utf8.RuneCount(body[:pos])}, Msg: "JSON decode error", Input: struct{}{}, Context: map[string]any{"error": msg}})
 }

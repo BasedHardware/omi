@@ -25,5 +25,7 @@ for reproducing the synthetic cases.
 
 Device upload requires private object creation in BUCKET_PRIVATE_CLOUD_SYNC.
 Grant owner and storage gate reads and access to the Redis rate counter.
-The replay uses loopback Storage and verifies each object's bytes. No
-Postgres data is involved.
+The replay checks media types and each object's bytes against loopback
+Storage. It inserts a deletion marker at ticket generation to exercise
+the write fence, then tests failures of the bundle and index writes
+separately. No Postgres data is involved.

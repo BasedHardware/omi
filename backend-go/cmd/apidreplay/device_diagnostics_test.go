@@ -27,8 +27,10 @@ func TestDeviceDiagnosticsPython(t *testing.T) {
 		t.Helper()
 		var record struct {
 			Given struct {
-				Ticket  string `json:"ticket"`
-				Objects map[string]struct {
+				Ticket           string                     `json:"ticket"`
+				DeletionAtTicket map[string]json.RawMessage `json:"deletion_at_ticket"`
+				FailUpload       string                     `json:"fail_upload"`
+				Objects          map[string]struct {
 					Text string `json:"text"`
 				} `json:"objects"`
 			} `json:"given"`
@@ -100,6 +102,14 @@ func TestDeviceDiagnosticsPython(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			target := "bundle"
+			if strings.HasPrefix(obj.Name, "diagnostics/tickets/") {
+				target = "index"
+			}
+			if target == record.Given.FailUpload {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			mu.Lock()
 			objects[obj.Name] = body
 			mu.Unlock()
@@ -118,7 +128,10 @@ func TestDeviceDiagnosticsPython(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		store := adminopstailstore.DeviceStorage{Docs: e.Docs, Objects: service.Objects, Bucket: bucket, Clock: e.Clock, Ticket: func() string { return record.Given.Ticket }}
+		store := adminopstailstore.DeviceStorage{Docs: e.Docs, Objects: service.Objects, Bucket: bucket, Clock: e.Clock, Ticket: func() string {
+			e.Emulator.seed(t, record.Given.DeletionAtTicket)
+			return record.Given.Ticket
+		}}
 		return adminopstail.DeviceDiagnostics(store.Upload)
 	})
 }

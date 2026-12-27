@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -33,6 +34,9 @@ func (s DeviceStorage) Upload(ctx context.Context, c apix.Call, data []byte) (st
 	path := "diagnostics/" + uid + "/" + ticket + ".json"
 	// Keep external writes outside the retryable Firestore callback.
 	err := s.Docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error { return checkStorage(tx, uid, s.Clock.Now()) })
+	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		return "", accountGateBusy()
+	}
 	if err != nil {
 		return "", err
 	}
@@ -91,9 +95,13 @@ func checkStorage(tx *docstore.Tx, uid string, now time.Time) error {
 		return err
 	}
 	if !storageAllowed(row, now) {
-		return &apix.Error{Status: 503, Reason: "ops_unavailable", Detail: "account_gate_busy", Header: map[string]string{"Retry-After": "2"}}
+		return accountGateBusy()
 	}
 	return nil
+}
+
+func accountGateBusy() *apix.Error {
+	return &apix.Error{Status: 503, Reason: "ops_unavailable", Detail: "account_gate_busy", Header: map[string]string{"Retry-After": "2"}}
 }
 
 func storageAllowed(row map[string]any, now time.Time) bool {

@@ -414,14 +414,32 @@ def _diagnostic_objects(run: Run):
         return lambda: None
     import base64
 
-    from fakes.storage import get_storage_dir
+    from fakes.storage import FakeBlob, get_storage_dir
     from utils.other import device_diagnostics_storage, storage
 
     # The emulator bucket is local. Exercise the same two Firestore checks
     # as a concrete bucket before writing to the fake.
     os.environ.update(OMI_ENV_STAGE='test', PROVIDER_MODE='test')
     storage.uses_real_gcs_bucket = lambda bucket: True
-    device_diagnostics_storage.secrets = SimpleNamespace(token_hex=lambda n: run.case['given']['ticket'])
+    given = run.case['given']
+
+    def ticket(n):
+        # Ticket generation is after admission and before the external write fence.
+        if marker := given.get('deletion_at_ticket'):
+            run.emulator.seed(marker)
+        return given['ticket']
+
+    device_diagnostics_storage.secrets = SimpleNamespace(token_hex=ticket)
+    if failure := given.get('fail_upload'):
+        upload = FakeBlob.upload_from_string
+
+        def fail_upload(blob, *args, **kwargs):
+            target = 'index' if blob.name.startswith('diagnostics/tickets/') else 'bundle'
+            if target == failure:
+                raise OSError('synthetic upload failure')
+            return upload(blob, *args, **kwargs)
+
+        FakeBlob.upload_from_string = fail_upload
     bucket = Path(get_storage_dir()) / storage.get_private_cloud_sync_bucket().name
 
     def finish():
