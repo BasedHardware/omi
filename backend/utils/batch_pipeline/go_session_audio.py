@@ -626,11 +626,11 @@ class Save:
             return refusal
         # Before anything is listed, also when this save wrote nothing: the person, or the conversation a merge moved the
         # session to, may be on the leave-out list by now.
-        written = {key for key, _ in self.unsettled} | self.again
-        stored = {key: state for key, state in self.states.items() if state == 'saved' or key in written}
-        if not self.settle(stored):
+        unsettled = {key for key, _ in self.unsettled} | self.again
+        written = {key: state for key, state in self.states.items() if key in unsettled}
+        if not self.settle(written):
             return 'left_out'
-        self.states = {key: state for key, state in self.states.items() if key not in stored}
+        self.states = {key: state for key, state in self.states.items() if key not in written}
         owed = 'failed' if self.counts['failed'] else 'blocked' if self.counts['held'] else None
         if self.obligation is not None and owed is None:
             session_audio_purge_jobs.retire(self.obligation)

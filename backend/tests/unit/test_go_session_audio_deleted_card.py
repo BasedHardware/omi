@@ -520,6 +520,22 @@ def test_a_card_deleted_during_a_save_that_writes_nothing_is_not_recorded_with_i
         assert _seconds(world) == set(range(6, 12)) | set(range(18, 24)) | set(range(30, 33))
 
 
+def test_sound_stored_beside_a_part_without_a_free_name_is_recorded_before_it_is_listed(world, monkeypatch):
+    """Such a piece is no saved one, but a refusal after the list would leave its other part stored for good."""
+    _pieces(world, (0, 24, FOUR))
+    _delete(world, (6, 12))
+    taken = {f'chunks/{UID}/{CID}/{START:.0f}.{ms:03}.opus' for ms in range(piece_audio.BESIDE + 1)}
+    world.bucket.names |= taken
+    recorded = []
+    publish = go_session_audio.Save._publish
+    monkeypatch.setattr(
+        go_session_audio.Save, '_publish', lambda save: recorded.append(dict(world.states)) or publish(save)
+    )
+    assert save()['conflict'] == 1
+    assert len(world.bucket.names - taken) == 1, 'the part behind the deleted card is stored'
+    assert recorded == [{world.chunks[0]['key']: 'conflict'}]
+
+
 @pytest.mark.parametrize('ends', [6, 5.995, 5.99])
 def test_a_few_living_milliseconds_do_not_lie_in_the_deleted_card(world, ends):
     _pieces(world, (0, 6, [(1, 5)]))
