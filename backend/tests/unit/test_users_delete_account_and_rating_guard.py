@@ -38,47 +38,24 @@ def _make_users_client(*, uid: str = 'owner-uid', with_gate_handlers: bool = Fal
 class TestDeleteAccountExceptionMapping:
     """DELETE /v1/users/delete-account must preserve HTTPException and map domain errors."""
 
+    @pytest.mark.parametrize(
+        ('exc_cls', 'secret_text'),
+        [
+            (LegalHoldActive, 'sensitive hold ticket #999'),
+            (LegalHoldAuthorityUnavailable, 'internal firestore endpoint down'),
+            (DestructiveOperationInProgress, 'gate held by peer'),
+            (DestructiveGateTakeover, 'gate taken over by peer'),
+        ],
+    )
     @pytest.mark.parametrize('with_gate_handlers', [False, True])
-    def test_legal_hold_active_returns_409_without_leaking_error_text(self, monkeypatch, with_gate_handlers):
+    def test_legal_hold_and_gate_contention_return_503_account_gate_busy(
+        self, monkeypatch, exc_cls, secret_text, with_gate_handlers
+    ):
         monkeypatch.setattr(deletion_router.auth, 'enforce_account_deletion_http_access', lambda *_a, **_kw: None)
         monkeypatch.setattr(
             deletion_router,
             'start_account_deletion',
-            MagicMock(side_effect=LegalHoldActive('sensitive hold ticket #999')),
-        )
-
-        with _make_users_client(with_gate_handlers=with_gate_handlers) as client:
-            response = client.request('DELETE', '/v1/users/delete-account')
-
-        assert response.status_code == 409
-        assert response.json() == {'detail': 'Account deletion is blocked by an active legal hold.'}
-        assert 'sensitive hold ticket' not in response.text
-
-    @pytest.mark.parametrize('with_gate_handlers', [False, True])
-    def test_legal_hold_authority_unavailable_returns_503_with_retry_after(self, monkeypatch, with_gate_handlers):
-        monkeypatch.setattr(deletion_router.auth, 'enforce_account_deletion_http_access', lambda *_a, **_kw: None)
-        monkeypatch.setattr(
-            deletion_router,
-            'start_account_deletion',
-            MagicMock(side_effect=LegalHoldAuthorityUnavailable('internal firestore endpoint down')),
-        )
-
-        with _make_users_client(with_gate_handlers=with_gate_handlers) as client:
-            response = client.request('DELETE', '/v1/users/delete-account')
-
-        assert response.status_code == 503
-        assert response.headers.get('retry-after') == '2'
-        assert response.json() == {'detail': 'Could not verify account deletion eligibility. Please try again.'}
-        assert 'internal firestore endpoint' not in response.text
-
-    @pytest.mark.parametrize('exc_cls', [DestructiveOperationInProgress, DestructiveGateTakeover])
-    @pytest.mark.parametrize('with_gate_handlers', [False, True])
-    def test_destructive_gate_contention_returns_503_account_gate_busy(self, monkeypatch, exc_cls, with_gate_handlers):
-        monkeypatch.setattr(deletion_router.auth, 'enforce_account_deletion_http_access', lambda *_a, **_kw: None)
-        monkeypatch.setattr(
-            deletion_router,
-            'start_account_deletion',
-            MagicMock(side_effect=exc_cls('gate held by peer')),
+            MagicMock(side_effect=exc_cls(secret_text)),
         )
 
         with _make_users_client(with_gate_handlers=with_gate_handlers) as client:
@@ -87,6 +64,8 @@ class TestDeleteAccountExceptionMapping:
         assert response.status_code == 503
         assert response.headers.get('retry-after') == str(ACCOUNT_GATE_BUSY_RETRY_AFTER_SECONDS)
         assert response.json() == {'detail': ACCOUNT_GATE_BUSY_DETAIL}
+        assert secret_text not in response.text
+        assert 'legal hold' not in response.text.lower()
 
     def test_http_exception_is_reraised_verbatim(self, monkeypatch):
         monkeypatch.setattr(deletion_router.auth, 'enforce_account_deletion_http_access', lambda *_a, **_kw: None)
@@ -118,18 +97,29 @@ class TestDeleteAccountExceptionMapping:
 
         assert response.status_code == 500
         assert response.json() == {'detail': 'Could not delete account. Please try again.'}
+        assert 'postgres://' not in response.text
+        assert 'db.internal' not in response.text
         assert 'secret' not in response.text
 
     @pytest.mark.parametrize(
-        ('hold_exc', 'expected_status'),
+        'hold_exc',
         [
-            (LegalHoldActive('active hold'), 409),
-            (LegalHoldAuthorityUnavailable('authority unreadable'), 503),
+            LegalHoldActive('active hold'),
+            LegalHoldAuthorityUnavailable('authority unreadable'),
+        ],
+    )
+    @pytest.mark.parametrize(
+        'request_kwargs',
+        [
+            pytest.param({'json': {'erase_now': True}}, id='erase_now'),
+            pytest.param({'params': {'grace': 'true'}}, id='grace'),
         ],
     )
     def test_start_account_deletion_hold_errors_map_end_to_end_before_marker_write(
-        self, monkeypatch, hold_exc, expected_status
+        self, monkeypatch, hold_exc, request_kwargs
     ):
+        monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'true')
+        monkeypatch.setenv('ACCOUNT_DELETION_GRACE_WINDOW_DAYS', '14')
         monkeypatch.setattr(deletion_router.auth, 'enforce_account_deletion_http_access', lambda *_a, **_kw: None)
         monkeypatch.setattr(deletion_router, 'start_account_deletion', account_deletion_service.start_account_deletion)
         monkeypatch.setattr(
@@ -137,15 +127,20 @@ class TestDeleteAccountExceptionMapping:
         )
         wipe_marker = MagicMock()
         grace_marker = MagicMock()
+        promote_marker = MagicMock()
         monkeypatch.setattr(account_deletion_service.users_db, 'mark_user_deletion_wipe_intent', wipe_marker)
         monkeypatch.setattr(account_deletion_service.deletion_grace_db, 'mark_user_deletion_grace_intent', grace_marker)
+        monkeypatch.setattr(account_deletion_service.deletion_grace_db, 'promote_grace_to_immediate', promote_marker)
 
         with _make_users_client() as client:
-            response = client.request('DELETE', '/v1/users/delete-account', json={'erase_now': True})
+            response = client.request('DELETE', '/v1/users/delete-account', **request_kwargs)
 
-        assert response.status_code == expected_status
+        assert response.status_code == 503
+        assert response.headers.get('retry-after') == str(ACCOUNT_GATE_BUSY_RETRY_AFTER_SECONDS)
+        assert response.json() == {'detail': ACCOUNT_GATE_BUSY_DETAIL}
         wipe_marker.assert_not_called()
         grace_marker.assert_not_called()
+        promote_marker.assert_not_called()
 
 
 class TestMemorySummaryRatingGuard:

@@ -77,20 +77,12 @@ def delete_account(
         )
     except HTTPException:
         raise
-    except LegalHoldActive as error:
-        logger.info('delete_account legal hold active: %s', sanitize(str(error)))
-        raise HTTPException(
-            status_code=409,
-            detail='Account deletion is blocked by an active legal hold.',
-        ) from error
-    except LegalHoldAuthorityUnavailable as error:
-        logger.info('delete_account legal hold authority unavailable: %s', sanitize(str(error)))
-        raise HTTPException(
-            status_code=503,
-            detail='Could not verify account deletion eligibility. Please try again.',
-            headers={'Retry-After': '2'},
-        ) from error
-    except (DestructiveOperationInProgress, DestructiveGateTakeover) as error:
+    except (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+    ) as error:
         logger.info('delete_account account gate busy: %s', sanitize(str(error)))
         raise account_gate_busy_http_exception(status_code=503) from error
     except Exception as error:
