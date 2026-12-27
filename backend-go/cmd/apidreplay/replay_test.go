@@ -177,6 +177,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	emulator := restEmulator{base: "http://" + host, documents: "projects/" + project + "/databases/(default)/documents"}
 	emulator.seed(t, c.Given.Firestore)
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
+	if strings.HasPrefix(id, "chat-data-save-") {
+		reserveChatMarker(t, rdb, c)
+	}
 	for key, value := range c.Given.Redis {
 		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
 			t.Fatal(setErr)
@@ -215,7 +218,12 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
-	diffKeyed(t, "document", opaqueTokens(in.mask(changed(t, before, after))), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
+	changes := changed(t, before, after)
+	if strings.HasPrefix(id, "chat-data-save-") {
+		openSavedText(t, asObject(changes))
+		openSavedText(t, want.FirestoreAfter)
+	}
+	diffKeyed(t, "document", opaqueTokens(in.mask(changes)), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
 	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
 	diffKeyed(t, "redis key", in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged), sameRedisEntry)
 	if t.Failed() {

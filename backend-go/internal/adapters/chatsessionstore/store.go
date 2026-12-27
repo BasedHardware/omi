@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/api/identitytoolkit/v1"
@@ -25,10 +26,15 @@ const (
 
 // Store owns the Firestore projection and deletion fence for these routes.
 type Store struct {
-	docs  *docstore.Store
-	clock clock.Clock
-	id    func() string
-	codec *crypt.Codec
+	metrics     *chatMetrics
+	activityMu  sync.Mutex
+	activityDay string
+	seen        map[string]bool
+	order       []string
+	docs        *docstore.Store
+	clock       clock.Clock
+	id          func() string
+	codec       *crypt.Codec
 	// thumbs signs chat file thumbnails at read time; the zero value can sign nothing.
 	thumbs             *Thumbnails
 	results            *redisx.Client

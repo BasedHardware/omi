@@ -202,6 +202,9 @@ func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string
 	out := map[string]any{}
 	for _, key := range scanKeys(ctx, t, rdb) {
 		chatKey := strings.Contains(t.Name(), "/chat-data-") && chatFixtureKey(key)
+		if strings.Contains(t.Name(), "/chat-data-save-") && key == chatSince {
+			chatKey = true
+		}
 		if !namesOwner(key, uid) && !chatKey {
 			continue
 		}
@@ -270,6 +273,9 @@ func deleteOwnerKeys(t *testing.T, rdb *redisx.Client, uid string) {
 	t.Helper()
 	ctx := context.WithoutCancel(t.Context())
 	for key := range ownerKeys(ctx, t, rdb, uid) {
+		if key == chatSince {
+			continue
+		}
 		if _, err := rdb.Del(ctx, key); err != nil {
 			t.Error(err)
 		}

@@ -29,6 +29,11 @@ func (b *batch) chatData() (apix.Unit, error) {
 	}
 	codec := crypt.New(b.secret)
 	store := chatsessionstore.New(b.docs, clock.System{}, uuid.NewString, &codec).WithThumbnails(thumbs).WithDeviceResults(b.redis)
+	if b.metrics != nil && b.mode != ModeReadOnly {
+		if err = store.RegisterChatMetrics(b.metrics); err != nil {
+			return apix.Unit{}, err
+		}
+	}
 	project := os.Getenv("FIRESTORE_PROJECT")
 	var directory *identitytoolkit.Service
 	if b.docs != nil && b.mode != ModeReadOnly && os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {

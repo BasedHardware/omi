@@ -8,6 +8,7 @@ import (
 
 // MobileStore resolves mobile history and applies owner-scoped moderation.
 type MobileStore interface {
+	Save(context.Context, apix.Call, SaveRequest) (Saved, error)
 	MobileMessages(context.Context, apix.Call, MessageQuery) ([]Message, error)
 	Report(context.Context, apix.Call, string) (ReportResponse, error)
 	Deliver(context.Context, apix.Call, DeviceResult) (Status, error)
@@ -29,6 +30,7 @@ func Mobile(store MobileStore, shares ShareStore, journal Journal) apix.Unit {
 	return apix.Unit{Name: "chat-data", Reasons: Reasons(), Routes: []apix.Route{
 		route(apix.EffectReadWithCache, "GET", "/v2/messages", false, decodeMobile, store.MobileMessages),
 		deviceRoute(store),
+		saveRoute(store),
 		validationRoute(journal),
 		journalRoute(journal, "/v1/chat/materialize-prompts"), journalRoute(journal, "/v2/chat/materialize-prompts"), journalRoute(journal, "/v1/chat/deferrals"),
 		sharedRoute(shares),

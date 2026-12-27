@@ -4,6 +4,12 @@
     "chat-data": {
       "python_sources": [
         "backend/routers/chat.py",
+        "backend/routers/chat_sessions.py",
+        "backend/models/chat_session.py",
+        "backend/database/helpers.py",
+        "backend/utils/feature_activity.py",
+        "backend/database/feature_activity.py",
+        "backend/utils/product_metrics.py",
         "backend/routers/chat_first.py",
         "backend/database/chat.py",
         "backend/database/redis_db.py",
@@ -23,6 +29,7 @@
         "POST /v1/chat/deferrals",
         "POST /v1/chat/materialize-prompts",
         "POST /v2/chat/materialize-prompts",
+        "POST /v2/desktop/messages",
         "POST /v2/messages/device-tool/{call_id}/result",
         "POST /v2/messages/share",
         "POST /v2/messages/{message_id}/report"

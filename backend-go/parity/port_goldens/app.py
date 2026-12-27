@@ -385,6 +385,24 @@ def redis_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, An
     return out
 
 
+@emitter('chat_events')
+def _chat_events(run: Run):
+    def finish():
+        if run.case['when']['path'] != '/v2/desktop/messages' or run.case['when']['method'] != 'POST':
+            return None
+        from utils.metrics import OMI_PRODUCT_EVENT_TOTAL
+
+        return [
+            sample.labels
+            for metric in OMI_PRODUCT_EVENT_TOTAL.collect()
+            for sample in metric.samples
+            if sample.name == 'omi_product_event_total' and sample.labels['event'] == 'chat_message_sent'
+            for _ in range(int(sample.value))
+        ]
+
+    return finish
+
+
 @emitter('redis_changed')
 def _redis_changed(run: Run):
     """Every Redis key the request wrote or deleted. A key or value naming the run's own

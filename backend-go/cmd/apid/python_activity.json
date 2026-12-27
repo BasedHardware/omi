@@ -44,6 +44,7 @@
 {"method": "POST", "path": "/v1/chat/deferrals", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/chat/materialize-prompts", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v2/chat/materialize-prompts", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v2/desktop/messages", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v2/messages/device-tool/{call_id}/result", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v2/messages/share", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v2/messages/{message_id}/report", "python": "served", "records": "get_current_user_uid"}

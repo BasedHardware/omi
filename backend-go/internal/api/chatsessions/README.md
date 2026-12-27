@@ -11,9 +11,8 @@
 
 The separately selectable `chat-data` unit serves history, shared links,
 reports, device tool results, block validation and the retired prompt and
-deferral outboxes. Generation, ratings and desktop saves stay in Python.
-No deployment selects this unit. Check the read budget again before moving
-ratings or desktop saves, particularly across separate fenced commits.
+deferral outboxes. It also saves desktop messages. Generation and ratings
+stay in Python. No deployment selects this unit.
 
 Mobile paging skips automatic and reported rows before applying the offset.
 Malformed rows consume a slot before model validation. The public response
@@ -50,3 +49,41 @@ Use the Python Firestore project, deletion and source markers, workflow
 control, history flags, Redis namespace, ENCRYPTION_SECRET, BUCKET_CHAT_FILES
 and OMI_SHARE_BASE_URL. Check Firebase user lookup, object read and signBlob
 grants, report updates and activity writes before allowing traffic.
+
+
+## Desktop saves
+
+The 92 recordings used at most eight Firestore reads in Go and nine in Python.
+Each comparison includes admission and enforces its own Python read count.
+
+`POST /v2/desktop/messages` requires a full mount and the activity hook.
+The client ID and session header are checked in one fenced transaction.
+A new message increments the count and replaces the preview. A newer
+revision invalidates the session context without replacing the preview.
+The fingerprint covers the original request, before automatic session
+selection and text protection.
+
+`TestChatSave` uses a separate archive to keep the existing recordings
+unchanged. Each recorded request ran through FastAPI in an isolated
+worker. The replay authenticates both sides' encrypted message and
+preview fields with the synthetic test key before comparing them.
+It checks the remaining fields, Redis activity and protection keys,
+the product event labels and the Firestore read budget. Use a fresh
+local Redis instance for the process-wide activity marker.
+
+Refresh from backend-go with the emulator running and the backend
+virtual environment installed.
+
+```bash
+cases=$(mktemp -d)
+archive=cmd/apidreplay/testdata/chat-save.tar.gz
+tar -xzf "$archive" -C "$cases"
+(cd ../backend && PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --unit chat-data --dir "$cases" --jobs 1)
+(cd "$cases" && tar --sort=name --mtime=@0 --owner=0 --group=0 -cf - *.json) | gzip -n -9 >"$archive"
+scripts/with-redis.sh go test -count=1 -v ./cmd/apidreplay -run '^TestChatSave$'
+```
+
+A rollout needs read and write access to owner profiles, messages and
+chat sessions, deletion-marker reads, Redis GET and SET, and the same
+ENCRYPTION_SECRET as Python. Verify the plugin_id and descending
+created_at session index and its legacy document-ID fallback.
