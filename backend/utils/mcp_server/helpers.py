@@ -296,7 +296,9 @@ def transcript_page(
     """
     source = [s for s in segments if isinstance(s, dict)] if isinstance(segments, list) else []
     if offset > len(source) or (offset == len(source) and char_offset):
-        raise ToolExecutionError('Transcript changed. Restart without cursor.', code=-32602)
+        raise ToolExecutionError(
+            'Transcript changed. Restart without cursor.', code=-32602, analytics_stale_cursor=True
+        )
     names = {
         str(s['person_id']): str(s['speaker_name']) for s in source if s.get('person_id') and s.get('speaker_name')
     }
@@ -309,7 +311,9 @@ def transcript_page(
         original = str(segment['original_text']) if segment.get('original_text') is not None else ''
         size = len(text) + len(original)
         if char_offset > size or (char_offset and char_offset == size):
-            raise ToolExecutionError('Transcript changed. Restart without cursor.', code=-32602)
+            raise ToolExecutionError(
+                'Transcript changed. Restart without cursor.', code=-32602, analytics_stale_cursor=True
+            )
         if bounded and size - char_offset > remaining:
             break
         end = min(size, char_offset + remaining)

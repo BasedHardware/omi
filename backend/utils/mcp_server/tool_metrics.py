@@ -12,8 +12,16 @@ Every label is bounded: ``tool`` is allowlisted to the registry (else
 import logging
 from typing import Any, Mapping, Optional
 
+from google.api_core.exceptions import DeadlineExceeded
 from prometheus_client import REGISTRY, Counter, Histogram
+from redis.exceptions import TimeoutError as RedisTimeoutError
+from requests.exceptions import Timeout as RequestTimeout
 
+from database.conversation_markers import ConversationMarkersUnavailable
+from database.transcript_multipart import MultipartReadExpired
+from utils.mcp_server.errors import ToolExecutionError
+from utils.other.list_budget import ListReadBudgetExhausted
+from utils.retrieval.lexical_recall import LexicalRecallTimeout
 from utils.mcp_analytics import mcp_client_family, mcp_tool_enum
 from utils.mcp_server import search_timing
 
@@ -87,11 +95,11 @@ def record_request_duration(method: str, duration_ms: float) -> None:
 MCP_TOOL_CALLS_TOTAL: Counter = _registered(
     'omi_mcp_tool_calls_total',
     Counter,
-    ['tool', 'client', 'outcome', 'error_category'],
+    ['tool', 'client', 'outcome', 'error_category', 'reason'],
     lambda: Counter(
         'omi_mcp_tool_calls',
         'Hosted MCP tools/call requests by tool, client family, outcome and error category',
-        ['tool', 'client', 'outcome', 'error_category'],
+        ['tool', 'client', 'outcome', 'error_category', 'reason'],
     ),
 )
 MCP_TOOL_DURATION_SECONDS: Histogram = _registered(
@@ -139,6 +147,41 @@ MCP_MEMORY_WINDOW_END_TOTAL: Counter = _registered(
 )
 
 
+_TIMEOUTS = (
+    TimeoutError,
+    DeadlineExceeded,
+    MultipartReadExpired,
+    RedisTimeoutError,
+    RequestTimeout,
+    LexicalRecallTimeout,
+)
+
+
+def _failure_reason(category: str, exc: BaseException | None) -> str:
+    if category == 'validation':
+        if isinstance(exc, ToolExecutionError):
+            if exc.analytics_stale_cursor:
+                return 'stale_cursor'
+            return {-32001: 'not_found', -32002: 'paid_plan_required'}.get(exc.code, 'parameters')
+        return 'parameters'
+    if category != 'internal':
+        return 'none'
+
+    # A visibility check can wrap a more specific budget or RPC failure.
+    reason = 'other'
+    for _ in range(8):
+        if exc is None:
+            break
+        if isinstance(exc, _TIMEOUTS):
+            return 'timeout'
+        if isinstance(exc, ListReadBudgetExhausted):
+            return 'timeout' if exc.reason == 'deadline' else 'budget'
+        if isinstance(exc, ConversationMarkersUnavailable):
+            reason = 'marker_read'
+        exc = exc.__cause__
+    return reason
+
+
 def record_tool_call(
     tool_name: Any,
     *,
@@ -147,14 +190,17 @@ def record_tool_call(
     outcome: str,
     error_category: str,
     duration_ms: float,
+    failure: BaseException | None = None,
 ) -> None:
     try:
         tool = mcp_tool_enum(tool_name)
+        category = error_category if error_category in _ERROR_CATEGORIES else 'internal'
         MCP_TOOL_CALLS_TOTAL.labels(
             tool,
             mcp_client_family(auth_type, client_id),
             outcome if outcome in _OUTCOMES else 'error',
-            error_category if error_category in _ERROR_CATEGORIES else 'internal',
+            category,
+            _failure_reason(category, failure),
         ).inc()
         if duration_ms > 0:
             # Argument and envelope failures never reached a handler; they would drag latency toward zero.

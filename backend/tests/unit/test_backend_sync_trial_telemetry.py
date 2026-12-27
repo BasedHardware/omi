@@ -548,4 +548,12 @@ def test_conversation_list_metrics_are_scraped(profile):
         assert _kept('omi_external_list_http_requests_total', rules)
         assert _kept('omi_external_list_conversation_503_total', rules)
     if profile == 'backend_integration':
+        inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text())
+        declared = inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']
+        assert 'omi_mcp_tool_calls_total' in declared
         assert _kept('omi_mcp_tool_calls_total', rules)
+        for unit in ('seconds', 'documents'):
+            for suffix in ('bucket', 'count', 'sum'):
+                name = f'omi_mcp_get_conversations_{unit}_{suffix}'
+                assert name in declared and _kept(name, rules)
+            assert not _kept(f'omi_mcp_get_conversations_{unit}_created', rules)
