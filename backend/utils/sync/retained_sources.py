@@ -80,11 +80,12 @@ def _terminal(client: Any, uid: str, cid: str) -> str | None:
         mark = marker.get(timeout=5, retry=None).to_dict() or {}
         if mark.get('legal_hold_deferred'):
             return None
-        cid = mark.get('sync_merged_into')
-        if not cid and mark.get('kept_by_merge'):
-            cid = archive_links.manual_target(client, uid, target, None)
-        if not isinstance(cid, str):
+        next_id = mark.get('sync_merged_into')
+        if not next_id and mark.get('kept_by_merge'):
+            next_id = archive_links.manual_target(client, uid, target, None)
+        if not isinstance(next_id, str):
             return None
+        cid = next_id
     return None
 
 
