@@ -205,19 +205,35 @@ void main() {
     old.storage = WalStorage.flashPage;
     old.status = WalStatus.synced;
     old.syncedAt = 1;
-    await WalFileManager.saveWals([old]);
+    old.audioEvidence = WalAudioEvidence.serverAudio;
+    final cache = Wal(
+        timerStart: 100,
+        codec: BleAudioCodec.opus,
+        seconds: 10,
+        storage: WalStorage.disk,
+        status: WalStatus.synced,
+        ownerUid: 'owner-a',
+        playbackCopy: true,
+        filePath: '$walPlaybackCopyDirectory/startup.bin');
+    final copy = File('${documents.path}/${cache.filePath}');
+    await copy.parent.create(recursive: true);
+    await copy.writeAsBytes([4, 5, 6]);
+    await WalFileManager.saveWals([old, cache]);
     SharedPreferencesUtil().autoRemoveSyncedCopies = true;
     final timers = <_TestTimer>[];
     var saves = 0;
     late LocalWalSyncImpl sync;
-    sync = LocalWalSyncImpl(_Listener(), periodic: (_, callback) {
-      final timer = _TestTimer(callback);
-      timers.add(timer);
-      return timer;
-    }, persistWals: (rows) async {
-      if (++saves == 1) sync.start(); // Re-enter after admission, before the startup tail finishes.
-      await WalFileManager.saveWals(rows);
-    });
+    sync = LocalWalSyncImpl(_Listener(),
+        freeDiskBytes: () async => 600 << 20,
+        periodic: (_, callback) {
+          final timer = _TestTimer(callback);
+          timers.add(timer);
+          return timer;
+        },
+        persistWals: (rows) async {
+          if (++saves == 1) sync.start(); // Re-enter after admission, before the startup tail finishes.
+          await WalFileManager.saveWals(rows);
+        });
     addTearDown(() {
       for (final timer in timers) {
         timer.cancel();
@@ -229,7 +245,10 @@ void main() {
     for (var i = 0; i < 200 && saves < 2; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
-    expect(saves, 2, reason: 'inconsistent-state repair and expiry must both finish');
+    expect(saves, 2, reason: 'inconsistent-state repair and cache expiry must both finish');
+    expect(await copy.exists(), isFalse);
+    expect(await File('${documents.path}/${old.filePath}').readAsBytes(), [1, 2, 3]);
+    expect(sync.testWals.single.filePath, old.filePath);
     expect(timers, hasLength(3), reason: 'repeated start must not duplicate capture timers');
     await sync.stop();
   });

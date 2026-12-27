@@ -548,6 +548,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   bool _walAdmittedAtLoad(Wal wal) {
     final owner = wal.ownerUid;
     if (_deletedOwners.contains(owner)) return false;
+    if (wal.playbackCopy) return wal.isPlaybackCopyOf(_currentWalOwnerUid());
     // Native migration must resolve receipt ownership before any reader/drain sees it.
     final batch = wal.filePath?.split('/').last.startsWith('audio_omibatch') ?? false;
     if (batch && (owner == null || owner.isEmpty || owner == 'legacy')) return false;
@@ -644,7 +645,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     unawaited(WalFileManager.stampOwnerlessCold(signingOut,
         exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore), signOut: true));
     for (final wal in _wals) {
-      wal.ownerUid ??= signingOut;
+      if (!wal.playbackCopy) wal.ownerUid ??= signingOut;
     }
     _retiredWals.addAll(_wals);
     _wals = [];
@@ -2827,6 +2828,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     return result.removed;
   }
 
+  // These releases also set serverAudio on completed jobs without a receipt.
+  // Only the playback cache is replaceable, even when the disk is full.
+  static bool _canAutoRemove(Wal wal) {
+    if (!wal.playbackCopy || !wal.isPlaybackCopyOf(_currentWalOwnerUid())) return false;
+    final name = wal.fileBasename;
+    return name.isNotEmpty && name != '.' && name != '..' && wal.filePath == '$walPlaybackCopyDirectory/$name';
+  }
+
   /// Deletes retained recordings in one pass: one reference count, one list rebuild, one index
   /// save. Each row is re-checked with [stillDeletable] at delete time. A file another row still
   /// names is kept, and the last row naming it unlinks it; a file already gone counts as deleted.
@@ -2840,10 +2849,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     String nameOf(Wal wal) => walStoredFileKey(wal.fileBasename);
     final documents = (await getApplicationDocumentsDirectory()).path;
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
+    doomed = doomed.where(_canAutoRemove).toList();
+    bool eligible(Wal wal) => _canAutoRemove(wal) && stillDeletable(wal);
+    if (doomed.isEmpty) return (removed: 0, bytes: 0);
     await _refreshWatchCoverageFor(doomed);
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     if (_workerCleanup) {
-      final removed = await _cleanupRows(doomed, generation, eligible: stillDeletable);
+      final removed = await _cleanupRows(doomed, generation, eligible: eligible);
       if (removed.isEmpty) return (removed: 0, bytes: 0);
       if (onRemoved != null) removed.forEach(onRemoved);
       final bytes = removed.fold<int>(0, (total, wal) => total + (sizeOf?.call(wal) ?? 0));
@@ -2888,7 +2900,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         }
       }
       // After the last await: the counts hold only at their revision, and a lease may be new.
-      if (_referenceRevision != countedAt || !stillDeletable(wal)) return false;
+      if (_referenceRevision != countedAt || !eligible(wal)) return false;
       try {
         await file.delete();
         if (wal.liveFileWriteId != null) await LiveWalReceipt.retireAfterFileDeletion(file, wal);
@@ -2955,7 +2967,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           }
           changed = _referenceRevision != countedAt;
           if (changed || _accountPurges > 0) break;
-          if (!stillDeletable(wal) || !tracked(wal)) continue;
+          if (!eligible(wal) || !tracked(wal)) continue;
           walReferenceCheckVisitsForTesting++;
           final name = nameOf(wal);
           final shared = (references[name] ?? 0) > 1;
@@ -3100,7 +3112,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       memory[name] = memory.containsKey(name) ? null : wal;
     }
     bool eligible(Wal wal) =>
-        LocalAudioRetention.existingInstallEligible(wal, now) && !_playbackLeases.containsKey(wal.id);
+        _canAutoRemove(wal) &&
+        LocalAudioRetention.existingInstallEligible(wal, now) &&
+        !_playbackLeases.containsKey(wal.id);
     final candidates = <(Wal, Map<String, dynamic>?)>[];
     if (selection == null) {
       for (final wal in memory.values.whereType<Wal>().where(eligible)) {
@@ -5092,6 +5106,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     required Wal wal,
     IWalSyncProgressListener? progress,
   }) async {
+    if (wal.playbackCopy) return null;
     if (wal.isSyncing || wal.status == WalStatus.uploaded || wal.status == WalStatus.synced) return null;
     final held = wal.holdForUser;
     final generation = _sessionGeneration;

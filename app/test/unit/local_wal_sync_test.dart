@@ -983,6 +983,10 @@ void main() {
   });
 
   group('synced-copy auto-remove (expired synced retention)', () {
+    setUp(() {
+      sync = LocalWalSyncImpl(listener, freeDiskBytes: () async => 600 << 20, walFileLength: (_) async => 1);
+    });
+
     Wal syncedCopy({
       required int syncedAt,
       WalStatus status = WalStatus.synced,
@@ -990,6 +994,7 @@ void main() {
     }) =>
         Wal(
           timerStart: syncedAt - 1000,
+          audioEvidence: WalAudioEvidence.serverAudio,
           codec: BleAudioCodec.opus,
           seconds: 60,
           storage: storage,
@@ -997,7 +1002,7 @@ void main() {
           syncedAt: syncedAt,
         );
 
-    test('removes synced disk copies past the retention window and keeps the rest', () async {
+    test('keeps original files past the retention window without a durable byte receipt', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       final old = syncedCopy(syncedAt: now - 31 * Duration.secondsPerDay);
@@ -1006,12 +1011,11 @@ void main() {
 
       final removed = await sync.enforceSyncedCopyRetentionForTesting();
 
-      expect(removed, 1);
-      expect(sync.testWals.map((wal) => wal.id), contains(fresh.id));
-      expect(sync.testWals.map((wal) => wal.id), isNot(contains(old.id)));
+      expect(removed, 0);
+      expect(sync.testWals, [old, fresh]);
     });
 
-    test('legacy sweep keeps flagged audio until day 60 after confirmation', () async {
+    test('legacy sweep protects original audio even after the 60-day grace period', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       final ordinary = syncedCopy(syncedAt: now - 31 * Duration.secondsPerDay);
@@ -1019,8 +1023,8 @@ void main() {
       final expired = syncedCopy(syncedAt: now - 60 * Duration.secondsPerDay)..markSpeechDetectedNoText();
       sync.testWals = [ordinary, protected, expired];
 
-      expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
-      expect(sync.testWals, [protected]);
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(sync.testWals, [ordinary, protected, expired]);
     });
 
     test('never removes synced copies with an unknown sync time (syncedAt == 0)', () async {
@@ -1079,7 +1083,7 @@ void main() {
       expect(sync.testWals, hasLength(2));
     });
 
-    test('honors a non-default retention window', () async {
+    test('a short retention window cannot evict originals', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       SharedPreferencesUtil().autoRemoveSyncedCopiesDays = 7;
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -1089,8 +1093,8 @@ void main() {
 
       final removed = await sync.enforceSyncedCopyRetentionForTesting();
 
-      expect(removed, 1);
-      expect(sync.testWals, [fiveDaysOld]);
+      expect(removed, 0);
+      expect(sync.testWals, [eightDaysOld, fiveDaysOld]);
     });
 
     test('streamed WALs born synced (all frames acked) carry syncedAt == 0', () async {
@@ -2361,30 +2365,31 @@ void main() {
       expect(File('${directory.path}/$name').existsSync(), isTrue);
     });
 
-    test('equal-id siblings: the sweep removes only the expired exact object', () async {
+    test('equal-id siblings: neither original may be evicted', () async {
       const nameA = 'dup_a.bin';
       const nameB = 'dup_b.bin';
       File('${directory.path}/$nameA').writeAsBytesSync([1]);
       File('${directory.path}/$nameB').writeAsBytesSync([2]);
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      final local = build();
+      final local = LocalWalSyncImpl(listener, freeDiskBytes: () async => 600 << 20, persistWals: (_) async {});
       final expired = stamped(
         100,
         filePath: nameA,
         status: WalStatus.synced,
         syncedAt: now - 31 * Duration.secondsPerDay,
-      );
-      final fresh = stamped(100, filePath: nameB, status: WalStatus.synced, syncedAt: now);
+      )..audioEvidence = WalAudioEvidence.serverAudio;
+      final fresh = stamped(100, filePath: nameB, status: WalStatus.synced, syncedAt: now)
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       expect(expired.id, fresh.id);
       local.testWals = [expired, fresh];
 
       final removed = await local.enforceSyncedCopyRetentionForTesting();
 
-      expect(removed, 1);
-      expect(local.testWals, [fresh]);
-      expect(File('${directory.path}/$nameA').existsSync(), isFalse);
-      expect(File('${directory.path}/$nameB').existsSync(), isTrue);
+      expect(removed, 0);
+      expect(local.testWals, [expired, fresh]);
+      expect(File('${directory.path}/$nameA').readAsBytesSync(), [1]);
+      expect(File('${directory.path}/$nameB').readAsBytesSync(), [2]);
     });
 
     test('a generation roll during path resolution cannot remove the WAL', () async {
