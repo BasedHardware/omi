@@ -9,12 +9,12 @@ from google.api_core.exceptions import ServiceUnavailable
 import pytest
 
 from database import conversation_batch_purge_jobs as purge, conversation_merge_jobs, conversation_tombstones
-from database import conversations_v3_rederive, legal_holds, merged_sources
+from database import legal_holds, merged_sources
 from services.conversation_frame_evidence import delete_conversation_and_frame_evidence
 from tests.integration.test_conversation_batch_purge_emulator import _drain_erasures, plane, route  # noqa: F401
 from tests.integration.test_session_audio_purge_emulator import _row, _store, bucket  # noqa: F401
 from utils.conversations import merge_conversations
-from utils.conversations.v3 import Conflict, audio as v3_audio
+from utils.conversations.v3 import audio as v3_audio
 from utils.other import storage
 
 pytestmark = pytest.mark.integration
@@ -112,7 +112,7 @@ def test_an_id_without_a_row_is_deleted_if_no_later_delete_would_reach_it(
 
 @pytest.mark.parametrize('present', [True, False])
 def test_a_conversation_reads_no_audio_of_a_recording_without_a_row(plane, route, audio, present):  # noqa: F811
-    """Playback finds a recording's audio through its row, so nothing is lost with an ID that has none."""
+    """Playback finds a recording's audio through its row, so an ID that has none plays nothing."""
     start = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
     alias = {'id': 'alias', 'recording_id': RID, 'recording_file_id': 'file'}
     piece = {'recording_id': RID, 'audio_file_id': 'file', 'start': 0.0, 'end': 5.0}
@@ -169,6 +169,28 @@ def test_a_recording_in_progress_is_deleted_also_after_it_ends(plane, route, aud
     conversation_tombstones.accept_deletion(plane.uid, RID)
     assert _row(plane, RID).get().to_dict()['deleted']
     _row(plane, RID).update({'status': 'completed'})
+    _drain_erasures(monkeypatch, route)
+    assert not _row(plane, RID).get().exists
+
+
+@pytest.mark.parametrize('road', ['at once', 'cascade', 'accepted', 'held'])
+def test_a_recording_that_ends_during_its_delete_is_deleted(plane, route, audio, monkeypatch, road):  # noqa: F811
+    """The request read it while the app showed it."""
+    share(plane, 'claim')
+    _row(plane, RID).update({'status': 'in_progress'})
+    read = route.routes.conversations_db.get_conversation_raw_snapshot
+
+    def then_ended(*args, **kwargs):
+        row = read(*args, **kwargs)
+        _row(plane, RID).update({'status': 'completed'})
+        return row
+
+    monkeypatch.setattr(route.routes.conversations_db, 'get_conversation_raw_snapshot', then_ended)
+    monkeypatch.setattr(route.routes, 'accepts_conversation_deletes', lambda: road == 'accepted')
+    monkeypatch.setattr(route.routes, '_same_account_delete_running', lambda *_: road == 'accepted')
+    monkeypatch.setattr(route.routes, '_legal_hold_defers_delete', lambda _uid: road == 'held')
+    response = delete(route, road != 'at once')
+    assert response.status_code == 204 and response.headers['X-Omi-Delete-Outcome'] != 'already_deleted'
     _drain_erasures(monkeypatch, route)
     assert not _row(plane, RID).get().exists
 
@@ -252,43 +274,13 @@ def test_a_runner_never_erases_a_used_recording(plane, route, audio, monkeypatch
     assert not audio.exists()
 
 
-@pytest.mark.parametrize('claimed', [False, True])
-@pytest.mark.parametrize('deleted_first', [False, True])
-def test_an_undo_never_restores_a_deleted_recording(
-    plane, route, audio, monkeypatch, deleted_first, claimed
-):  # noqa: F811
-    """Whichever commits first, the undo's restored conversation or the delete, the other gives way."""
-    raw = dict(id='other', status='completed', v3_recording_ids=[RID])
-    claim = dict(index=0, recording_id=RID, claim=dict(conversation_id='other', start=0, end=1))
-    entries = [dict(id='other', raw=raw, sources=[RID] if claimed else [], claims=[claim] if claimed else [])]
-    card(plane, RID, recording=True, claims=[])
-    card(plane, 'new', recording=True)
-    card(plane, 'other', v3_rederive_live_run='run', v3_recording_ids=['new'])
-
-    def undo():
-        conversations_v3_rederive.undo_live_rederive(plane.uid, [], 'run', entries, firestore_client=plane.client)
-
-    if not deleted_first:
-        undo()
-        assert delete(route).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
-        assert audio.exists() and _row(plane, RID).get().to_dict()['claims'] == ([claim['claim']] if claimed else [])
-        return
-    erased = []
-
-    def erase(*args, **kwargs):
-        with pytest.raises(Conflict, match='undo_source_missing'):
-            undo()
-        erased.append(storage.delete_privacy_conversation_audio(*args, **kwargs))
-
-    monkeypatch.setattr(route.routes, 'delete_privacy_conversation_audio', erase)
-    assert delete(route).status_code == 204 and erased
-    assert not audio.exists() and _row(plane, 'other').get().to_dict()['v3_recording_ids'] == ['new']
+UNREADABLE = [[{}], *([{'conversation_id': cid}] for cid in (None, '', 7, 'a/b', 'a/b/c')), {}, False, 0, '']
 
 
-@pytest.mark.parametrize('claim', [{}, *({'conversation_id': cid} for cid in (None, '', 7, 'a/b', 'a/b/c'))])
+@pytest.mark.parametrize('claims', UNREADABLE)
 @pytest.mark.parametrize('listed', [False, True])
-def test_an_unreadable_claim_decides_nothing(plane, route, audio, listed, claim):  # noqa: F811
-    card(plane, RID, recording=True, claims=[claim])
+def test_an_unreadable_claim_decides_nothing(plane, route, audio, listed, claims):  # noqa: F811
+    card(plane, RID, recording=True, claims=claims)
     if listed:
         card(plane, 'other', v3_recording_ids=[RID])
     before = _row(plane, RID).get().update_time

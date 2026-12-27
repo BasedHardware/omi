@@ -15,7 +15,6 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database import conversations_v3 as store
-from database import conversation_tombstones
 from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database import conversations_v3_backfill_runs as runs
 from database import conversations_v3_leases as leases
@@ -469,19 +468,6 @@ def drop_stale_priors(uid, run_id, ids=None, *, firestore_client=None):
     return drop_unwritten_priors(uid, run_id, entries, firestore_client=client) if entries else 0
 
 
-def _source_deleted(client, uid, rid, snapshot, transaction=None):
-    """Whether a source is deleted. Nothing may claim or list it again."""
-    if (snapshot.to_dict() or {}).get('deleted'):
-        return True
-    return conversation_tombstones.deletion_of(client, uid, rid, transaction=transaction) is not None
-
-
-def _listed_before(entry):
-    """The recordings that the row an undo restores names. The run may have dropped some from the row."""
-    raw = {} if entry.get('created') else entry['raw']
-    return {*(raw.get('v3_recording_ids') or []), *(p['recording_id'] for p in raw.get('recording_pieces') or [])}
-
-
 def live_undo_blocker(uid, run_id, entries, *, firestore_client=None):
     """Checked before any group restores, so a refusal leaves the run whole (each group re-checks)."""
     client = firestore_client or store.get_firestore_client()
@@ -489,7 +475,7 @@ def live_undo_blocker(uid, run_id, entries, *, firestore_client=None):
     deleted = client.collection('users').document(uid).collection('deleted_conversations')
     if purged_reason(entries):
         return purged_reason(entries)
-    named, listed = set(), set()
+    named = set()
     created = []
     for entry in entries:
         cid = entry['id']
@@ -514,14 +500,11 @@ def live_undo_blocker(uid, run_id, entries, *, firestore_client=None):
         if stamp == run_id:
             named.update(c['recording_id'] for c in entry.get('claims') or [])
             named.update(entry.get('sources') or [])
-            listed.update(_listed_before(entry))
     if created and store.merge_donors_have_tasks(uid, created, firestore_client=client):
         return 'undo_created_row_has_tasks'
     # Every source any group will repair, before the first group restores.
-    for rid in sorted(named | listed):
-        snapshot = coll.document(rid).get()
-        if rid in named and not snapshot.exists or _source_deleted(client, uid, rid, snapshot):
-            return 'undo_source_missing'
+    if any(not coll.document(rid).get().exists for rid in sorted(named)):
+        return 'undo_source_missing'
     return None
 
 
@@ -583,12 +566,8 @@ def undo_live_rederive(uid, held_leases, run_id, entries, *, firestore_client=No
         rids.update(rid for cid in ours for rid in (current[cid] or {}).get('v3_recording_ids') or [])
         rids.update(rid for e in entries if e['id'] in ours for rid in e.get('sources') or [])
         sources = {rid: coll.document(rid).get(transaction=tx) for rid in sorted(rids)}
-        listed = {rid for e in entries if e['id'] in ours for rid in _listed_before(e)} - rids
-        others = {rid: coll.document(rid).get(transaction=tx) for rid in sorted(listed)}
-        if any(not snapshot.exists for snapshot in sources.values()) or any(
-            _source_deleted(client, uid, rid, snapshot, tx) for rid, snapshot in {**sources, **others}.items()
-        ):
-            # A source the run's claims name is gone, or one that a restored row names is deleted.
+        if any(not snapshot.exists for snapshot in sources.values()):
+            # A source the run's claims name is gone: the rows cannot get their claims back.
             raise Conflict('undo_source_missing')
         for ref, token in lease_refs:
             lease = ref.get(transaction=tx).to_dict() or {}

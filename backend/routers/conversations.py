@@ -2625,7 +2625,7 @@ def delete_conversation(
     deleted = conversation_tombstones.is_deleted(uid, conversation_id)
     try:
         observed_row = conversations_db.get_conversation_raw_snapshot(
-            uid, conversation_id, field_paths=['id', 'sync_merged_into', 'transcript_corrections_moved_to']
+            uid, conversation_id, field_paths=['id', 'status', 'sync_merged_into', 'transcript_corrections_moved_to']
         )
         voice_samples_too = cascade and delete_was_tapped(http_request)
         if observed_row is not None:
@@ -2647,12 +2647,14 @@ def delete_conversation(
         # (erased via sync_merged_from when the survivor is deleted). Never erase a
         # merged donor directly from a stale client request.
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
-    expected_exists = observed_row is not None
+    observed = dict(
+        expected_exists=observed_row is not None, seen_open=(observed_row or {}).get('status') == 'in_progress'
+    )
     released_during_delete = False
     if _legal_hold_defers_delete(uid):
         try:
             held_response = _accept_held_conversation_delete(
-                uid, conversation_id, cascade, http_request, voice_samples_too, expected_exists=expected_exists
+                uid, conversation_id, cascade, http_request, voice_samples_too, **observed
             )
         except conversation_tombstones.RecordingInUse:
             return _recording_in_use_response()
@@ -2690,9 +2692,7 @@ def delete_conversation(
         # Without a row a failed delete would look finished to a retry, so the runner owes that one.
         if accepting and (asked_again or _same_account_delete_running(uid, db_client)):
             # Lock-free: no transaction on the gate the holder must release.
-            return _accept_conversation_delete(
-                uid, conversation_id, http_request, voice_samples_too, expected_exists=expected_exists
-            )
+            return _accept_conversation_delete(uid, conversation_id, http_request, voice_samples_too, **observed)
         unfinished = (conversation_tombstones.RecordingCutOwed, conversation_tombstones.SourcesUndecided)
         with suppress(*unfinished) if accepting else nullcontext(), ExitStack() as held:
             try:
@@ -2700,9 +2700,7 @@ def delete_conversation(
             except Exception as error:
                 if not accepting or not _gate_busy_with_same_account_delete(error, uid, db_client):
                     raise
-                return _accept_conversation_delete(
-                    uid, conversation_id, http_request, voice_samples_too, expected_exists=expected_exists
-                )
+                return _accept_conversation_delete(uid, conversation_id, http_request, voice_samples_too, **observed)
             held.enter_context(deferred_batch_purges(uid))
             _delete_conversation_under_gate(
                 conversation_id,
@@ -2712,7 +2710,7 @@ def delete_conversation(
                 uid,
                 memory_service,
                 db_client,
-                expected_exists=expected_exists,
+                **observed,
                 voice_samples_too=voice_samples_too,
             )
             if released_during_delete:
@@ -2720,9 +2718,7 @@ def delete_conversation(
                 conversation_tombstones.clear_legal_hold_deferral(uid, conversation_id)
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'tombstoned'})
         # A retry would fail the same way until the recording has room, or the merge is over. The runner comes back.
-        return _accept_conversation_delete(
-            uid, conversation_id, http_request, voice_samples_too, expected_exists=expected_exists
-        )
+        return _accept_conversation_delete(uid, conversation_id, http_request, voice_samples_too, **observed)
     except conversation_tombstones.RecordingInUse:
         return _recording_in_use_response()
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
@@ -2813,6 +2809,7 @@ def _accept_held_conversation_delete(
     voice_samples_too: Optional[bool],
     *,
     expected_exists: bool = False,
+    seen_open: bool = False,
 ) -> Response | None:
     """Hide and retain a held account's conversation and the voices taught from it; erasure waits for release.
 
@@ -2830,6 +2827,7 @@ def _accept_held_conversation_delete(
         legal_hold_deferred=True,
         arm_erasure=cascade,
         expected_exists=expected_exists,
+        seen_open=seen_open,
         voice_samples_too=voice_samples_too,
     )
     from utils.conversations.merge_conversations import hide_held_voice_samples
@@ -2854,10 +2852,15 @@ def _accept_conversation_delete(
     voice_samples_too: Optional[bool],
     *,
     expected_exists: bool = False,
+    seen_open: bool = False,
 ) -> Response:
     # Hide + tombstone + owe the cascade in one commit; the obligation runner erases it.
     conversation_tombstones.accept_deletion(
-        uid, conversation_id, expected_exists=expected_exists, voice_samples_too=voice_samples_too
+        uid,
+        conversation_id,
+        expected_exists=expected_exists,
+        seen_open=seen_open,
+        voice_samples_too=voice_samples_too,
     )
     # Mode change, not a failure: the user's delete is done; derived-data erasure is deferred.
     record_fallback(
@@ -2980,6 +2983,7 @@ def _delete_conversation_under_gate(
     *,
     record_event=True,
     expected_exists=False,
+    seen_open=False,
     voice_samples_too=False,
     audio_source_ids=(),
     finish_inactive=False,
@@ -2992,6 +2996,7 @@ def _delete_conversation_under_gate(
             uid,
             conversation_id,
             expected_exists=expected_exists,
+            seen_open=seen_open,
             voice_samples_too=voice_samples_too,
             owes=conversation_tombstones.DeleteScope.EVERYTHING,
         )
@@ -3091,6 +3096,7 @@ def _delete_conversation_under_gate(
                 uid,
                 conversation_id,
                 expected_exists=expected_exists,
+                seen_open=seen_open,
                 voice_samples_too=voice_samples_too,
                 owes=conversation_tombstones.DeleteScope.CONVERSATION,
             )
