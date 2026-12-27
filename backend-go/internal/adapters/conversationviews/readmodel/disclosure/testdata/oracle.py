@@ -344,7 +344,8 @@ def naming(rng):
         )
     stored = card['transcript_segments'] if isinstance(card['transcript_segments'], list) else []
     if rng.random() < 0.15 and (placed := [line for line in stored if isinstance(line, dict)]):
-        rng.choice(placed).update(start=35.0, end=15.0)  # a line that ends before it starts
+        # A line that ends before it starts, or of which nobody knows when it does.
+        rng.choice(placed).update(rng.choice([{'start': 35.0, 'end': 15.0}, {'start': None}, {'start': True}]))
     if rng.random() < 0.1:
         # Nobody knows what its recording holds, and it ends before it starts.
         card.update(v3_recording_ids=['r9'], started_at=at(LENGTH), finished_at=at(0))
