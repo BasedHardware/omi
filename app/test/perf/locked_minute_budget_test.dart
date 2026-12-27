@@ -95,6 +95,9 @@ List<String> lockedMinuteFailures(Map<String, dynamic> budget, LockedMinuteRun s
   final counters = (budget['counters'] as Map).cast<String, dynamic>();
   final sites = (budget['timer_sites'] as Map).cast<String, dynamic>();
   for (final run in [small, phone]) {
+    // 50 packets/s for ten minutes. Refused journal appends must survive in the ordinary WAL.
+    expect(run.scenario['unique_locked_frames_on_disk'], 30000,
+        reason: 'Every locked packet must survive on disk at ${run.historyRows} recordings.');
     // Each frame goes to exactly one owner: the WAL, or the Standard batch buffer when granted.
     final frames = (run.scenario['wal_frames_written'] ?? 0) + (run.scenario['batch_frames_appended'] ?? 0);
     if (frames != 50 * run.lockedSeconds) {
