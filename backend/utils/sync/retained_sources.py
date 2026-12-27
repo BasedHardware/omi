@@ -111,7 +111,7 @@ def _check(rows, owner=None):
 
 
 def owner_rows(uid, conversation_id):
-    field = firestore.FieldFilter('state', '==', 'retained')
+    field = firestore.FieldFilter('retained_at', '<=', datetime.now(timezone.utc))
     if conversation_id:
         field = firestore.FieldFilter('retained_conversation_ids', 'array_contains', conversation_id)
     return list(cap_hold.holds(uid).where(filter=field).limit(50).stream(timeout=10))

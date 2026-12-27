@@ -837,7 +837,7 @@ def test_owner_recheck_uses_only_own_sources_and_retries_unknown_choices(retaine
     c.disabled.side_effect = RuntimeError('unreadable')
     c.module.recheck_owner('synthetic')
     assert c.objects
-    assert query.where.call_args.kwargs['filter'].field_path == 'state'
+    assert query.where.call_args.kwargs['filter'].field_path == 'retained_at'
     c.disabled.side_effect = None
     c.deleted.return_value = {'a', 'b'}
     c.module.recheck_owner('other', 'b')
