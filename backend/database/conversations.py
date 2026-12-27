@@ -4436,7 +4436,6 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     # Corrections and the automatic summary retry marker are sibling owner documents, not children.
     user_ref.collection('transcript_corrections').document(conversation_id).delete()
     user_ref.collection('summary_auto_retry').document(conversation_id).delete()
-    review_erasure.erase_review(uid, spoken, firestore_client=db)
     # The in-flight ledger is also a sibling; the fence stops new writes but
     # does not remove the row that already exists.
     delete_pipeline_ledger_row(uid, conversation_id)
@@ -4451,6 +4450,8 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     for sub in conversation_ref.collections():
         delete_collection_recursive(sub, client=db)
     _delete_conversation_search_index(uid, conversation_id)
+    # Last: it reads the most, and unlike the steps above it is owed since before the row went.
+    review_erasure.erase_review(uid, spoken, firestore_client=db)
 
 
 def _requires_full_conversation_delete(data: Mapping[str, Any]) -> bool:
@@ -4532,8 +4533,6 @@ def delete_imported_limitless_conversations(
         for ref in refs:
             batch.delete(ref)
         batch.commit()
-    if owed:
-        review_erasure.erase_review(uid, spoken, jobs=owed, firestore_client=client)
 
     deleted_ids = [*full_delete_ids, *batch_delete_ids]
     if deleted_ids:
@@ -4548,6 +4547,8 @@ def delete_imported_limitless_conversations(
                     type(exc).__name__,
                 )
         invalidate_people_stats_cache(uid)
+    if owed:
+        review_erasure.erase_review(uid, spoken, jobs=owed, firestore_client=client)
 
     return {
         'deleted_count': len(deleted_ids),

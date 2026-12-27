@@ -343,8 +343,8 @@ def test_delete_conversation_without_children_still_deletes_the_document(store):
         'users/uid-1/conversations/conv-1',
         'users/uid-1/transcript_corrections/conv-1',
         'users/uid-1/summary_auto_retry/conv-1',
-        review_erasure.job('uid-1', {'conv-1': None}, store)[0].path,  # Nothing is owed any more.
         'users/uid-1/pipeline_ledger/conv-1',
+        review_erasure.job('uid-1', {'conv-1': None}, store)[0].path,  # Nothing is owed any more.
     ]
 
 
