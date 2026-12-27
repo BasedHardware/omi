@@ -410,6 +410,15 @@ def test_names_that_cannot_be_read_do_not_count_against_the_receiver(receiver, m
     receiver.breaker.record_failure.assert_not_called()
 
 
+def test_a_delivery_that_could_not_be_put_together_stays_owed(receiver, made, monkeypatch):
+    monkeypatch.setattr(app_integrations, '_delivery_payload', MagicMock(side_effect=ValueError('synthetic')))
+    with pytest.raises(RuntimeError):
+        _to_an_app(made())
+    assert receiver.bodies == []
+    receiver.breaker.release_unused_probe.assert_called_once_with()
+    receiver.breaker.record_failure.assert_not_called()
+
+
 @pytest.mark.parametrize('error', [*UNREAD, ValueError('synthetic')])
 def test_an_app_delivery_that_could_not_be_read_stays_owed(receiver, made, reads, error):
     conversation = made()
