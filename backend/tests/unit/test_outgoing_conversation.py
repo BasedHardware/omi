@@ -152,6 +152,60 @@ def test_a_task_its_sender_left_out_stays_out_and_the_others_are_sent_as_they_ar
     assert [(task.description, task.completed) for task in sent] == [('kept', True)]
 
 
+ALEX = {'description': 'Send agenda', 'owner_name': 'Alex', 'source_segment_ids': ['one']}
+SAM = {**ALEX, 'owner_name': 'Sam', 'context': 'For the board.', 'source_segment_ids': ['two']}
+LATER = {**ALEX, 'due_at': '2026-01-02T00:00:00+00:00'}
+
+
+@pytest.mark.parametrize(
+    'stored,held,sent',
+    [
+        ([ALEX, SAM], [ALEX], ['Alex']),
+        ([ALEX, SAM], [SAM, ALEX], ['Sam', 'Alex']),
+        ([SAM], [ALEX], []),
+        ([SAM], [ALEX, SAM], ['Sam']),
+        ([ALEX, ALEX], [ALEX], ['Alex']),
+        ([ALEX, ALEX], [ALEX, ALEX], ['Alex', 'Alex']),
+        ([ALEX], [ALEX, ALEX], ['Alex']),
+        ([ALEX, LATER], [ALEX, LATER], ['Alex', 'Alex, later']),
+        ([ALEX, LATER], [ALEX], []),
+        ([{**ALEX, 'completed': True}, {**LATER, 'owner_name': 'Sam'}], [ALEX], ['Alex']),
+    ],
+)
+def test_a_task_is_never_sent_for_another_with_the_same_words(made, store, stored, held, sent):
+    structured = store._rows['whole']['structured']
+    structured['action_items'] = held
+    conversation = made()
+    structured['action_items'] = stored
+    tasks = as_sent(UID, conversation).structured.action_items
+    assert [f'{task.owner_name}, later' if task.due_at else task.owner_name for task in tasks] == sent
+
+
+def test_a_reminder_that_its_sender_puts_first_stays_first(made, store):
+    reminder = {**ALEX, 'reminder_intent': {'kind': 'explicit_reminder'}}
+    store._rows['whole']['structured']['action_items'] = [ALEX, reminder]
+    conversation = made()
+    conversation.structured.action_items.reverse()
+    assert as_sent(UID, conversation) == conversation
+
+
+def test_photos_are_sent_in_the_order_of_their_sender_as_they_are_now(made, store):
+    row, taken = store._rows['whole'], store._rows['whole']['started_at']
+    first, second = ({'id': name, 'base64': name, 'created_at': taken} for name in ('z', 'a'))
+    row['photos'] = [first, second]
+    conversation = made()
+    row['photos'] = [{**photo, 'data_protection_level': 'enhanced'} for photo in (second, first)]
+    assert as_sent(UID, conversation) == conversation
+    row['photos'] = [{**first, 'id': 'new'}, {**second, 'description': 'anew'}, first]
+    assert [(photo.id, photo.description) for photo in as_sent(UID, conversation).photos] == [
+        ('z', None),
+        ('a', 'anew'),
+        ('new', None),
+    ]
+    row['photos'] = [second]
+    assert [photo.id for photo in as_sent(UID, conversation).photos] == ['a']
+
+
 def test_a_time_is_sent_in_the_zone_of_its_sender_unless_it_has_changed(made, store):
     conversation = made()
     at = conversation.started_at.astimezone(timezone(timedelta(hours=5, minutes=30)))

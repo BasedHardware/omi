@@ -152,25 +152,37 @@ def test_a_persona_is_not_built_when_that_needs_too_many_reads(condensed, monkey
     assert condensed == []
 
 
-def _refresh(monkeypatch, *personas, update=None, mark='its mark'):
-    """What the daily refresh of these personas did, in order."""
-    seen, build = [], apps._persona_sources
+@pytest.fixture
+def reads(condensed, monkeypatch):
+    """The reads of conversations that a refresh makes."""
+    monkeypatch.setattr(apps, 'get_conversations', reads := Mock(side_effect=conversations_db.get_conversations))
+    return reads
 
-    async def built(persona, *, recent=None):
-        seen.append(persona['id'])
+
+def _refresh(monkeypatch, *personas, update=None, mark='its mark'):
+    """What the daily refresh of these personas did: the marks of the day, and the personas it saved."""
+    seen = []
+
+    async def refreshed_prompt(persona, recent):
         if update is not None:
+            seen.append('failed')
             raise update
-        if apps._prompt_is_refreshed(persona):
-            await build(UID, persona, refresh=True, recent=recent)
+        await apps._persona_sources(UID, persona, refresh=True, recent=recent)
+        return 'made', False
 
     names = {
+        'generated_compute_configured': lambda: False,
         'generated_compute_allowed': lambda *_, **__: True,
         'can_update_persona': lambda _: True,
-        'get_omi_personas_by_uid_db': lambda _: list(personas),
+        'get_omi_personas_by_uid_db': lambda _: [{'uid': UID, 'name': 'synthetic', **persona} for persona in personas],
         'set_persona_update_timestamp': lambda *_: seen.append('set') or mark,
         'clear_persona_update_timestamp': lambda _, mark: seen.append('clear' if mark == 'its mark' else mark),
         '_persona_gate_zone': lambda _: None,
-        'update_persona_prompt': built,
+        '_refreshed_prompt': refreshed_prompt,
+        'generate_persona_desc': lambda *_: 'made',
+        'save_persona_build': lambda persona, fields, **_: seen.append(persona['id']) or True,
+        'delete_app_cache_by_id': lambda _: None,
+        'invalidate_approved_apps_cache': lambda: None,
     }
     for name, stand_in in names.items():
         monkeypatch.setattr(apps, name, stand_in)
@@ -185,12 +197,10 @@ FIRST, SECOND, PUBLIC = (
 )
 
 
-def test_the_personas_of_an_account_share_one_read(condensed, store, monkeypatch):
+def test_the_personas_of_an_account_share_one_read(condensed, reads, store, monkeypatch):
     store._rows['card']['is_locked'] = True
-    reads, read = [], apps.get_conversations
-    monkeypatch.setattr(apps, 'get_conversations', lambda *a, **k: reads.append(a) or read(*a, **k))
-    assert _refresh(monkeypatch, FIRST, SECOND) == ['set', 'first', 'second']
-    assert len(reads) == 1 and sorted(condensed, key=len) == [[UNCUT], [CUT, UNCUT]]
+    assert sorted(_refresh(monkeypatch, FIRST, SECOND)) == ['first', 'second', 'set']
+    assert reads.call_count == 1 and sorted(condensed, key=len) == [[UNCUT], [CUT, UNCUT]]
 
 
 def test_a_refreshed_prompt_is_built_from_the_conversations_already_read(monkeypatch):
@@ -202,8 +212,8 @@ def test_a_refreshed_prompt_is_built_from_the_conversations_already_read(monkeyp
 
 
 @pytest.mark.parametrize('error', [ServiceUnavailable('synthetic'), MultipartPointerReadExpired('synthetic')])
-def test_nothing_is_generated_when_the_conversations_cannot_be_read(condensed, monkeypatch, error):
-    monkeypatch.setattr(apps, 'get_conversations', Mock(side_effect=error))
+def test_nothing_is_generated_when_the_conversations_cannot_be_read(condensed, reads, monkeypatch, error):
+    reads.side_effect = error
     assert _refresh(monkeypatch, FIRST, SECOND) == ['set', 'clear'] and condensed == []
 
 
@@ -211,18 +221,17 @@ def test_nothing_is_generated_when_the_conversations_cannot_be_checked(condensed
     assert _refresh(monkeypatch, FIRST, SECOND) == ['set', 'clear'] and condensed == []
 
 
-def test_a_persona_of_public_facts_reads_no_conversation(condensed, unreadable, monkeypatch):
+def test_a_persona_of_public_facts_reads_no_conversation(reads, monkeypatch):
     assert _refresh(monkeypatch, {'id': 'open', **PUBLIC}) == ['set', 'open']
+    reads.assert_not_called()
 
 
 OWN_PROMPT = {'id': 'own', 'persona_prompt': 'typed by its owner'}
 
 
-def test_a_persona_that_waits_only_for_its_description_reads_no_conversation(condensed, monkeypatch):
-    read = AsyncMock(return_value=[])
-    monkeypatch.setattr(apps, '_recent_conversations', read)
+def test_a_persona_that_waits_only_for_its_description_reads_no_conversation(reads, monkeypatch):
     assert _refresh(monkeypatch, {**OWN_PROMPT, 'persona_rebuild': ['description']}) == ['set', 'own']
-    read.assert_not_called()
+    reads.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -239,7 +248,7 @@ def test_a_persona_whose_prompt_is_made_too_reads_them(condensed, unreadable, mo
 
 @pytest.mark.parametrize('error', [RuntimeError(), ConversationMarkersUnavailable()])
 def test_a_refresh_that_failed_after_the_read_waits_for_tomorrow(condensed, monkeypatch, error):
-    assert _refresh(monkeypatch, FIRST, update=error) == ['set', 'first']
+    assert _refresh(monkeypatch, FIRST, update=error) == ['set', 'failed']
 
 
 def test_only_one_of_two_refreshes_that_start_together_goes_on(condensed, monkeypatch):

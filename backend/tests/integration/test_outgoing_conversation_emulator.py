@@ -14,6 +14,7 @@ import pytest
 
 from database import _client, conversations as conversations_db
 from models.conversation import AppResult, Conversation
+from models.conversation_photo import ConversationPhoto
 from models.structured import ActionItem, Event, Structured
 from models.transcript_segment import TranscriptSegment
 from utils.app_integrations import _delivery_payload
@@ -49,7 +50,10 @@ def _made(at=AT, **fields):
         structured=Structured(
             title='Planning the garden fence',
             overview='A plan for the fence.',
-            action_items=[ActionItem(description=said, due_at=at) for said in ('Buy wood', 'Ask Ann', 'Paint it')],
+            action_items=[
+                ActionItem(description=said, due_at=at, owner_name=owner, source_segment_ids=[owner])
+                for said, owner in (('Buy wood', 'Alex'), ('Buy wood', 'Sam'), ('Paint it', 'Alex'))
+            ],
             events=[Event(title='Delivery', start=at)],
         ),
         transcript_segments=[TranscriptSegment(text='We plan the garden fence.', is_user=True, start=0, end=3)],
@@ -65,6 +69,9 @@ def test_a_stored_conversation_is_sent_in_the_form_its_sender_holds(user, level,
     conversation = _made(at, apps_results=[AppResult(app_id='first', content='synthetic')])
     conversation.apps_results.append(AppResult(app_id='later', content='synthetic'))
     conversations_db.upsert_conversation_with_lifecycle(user.id, conversation.dict())
+    # The database gives photos by id. A merge puts them in the order in which they were taken.
+    conversation.photos = [ConversationPhoto(id=name, base64=name, created_at=at) for name in ('z', 'a')]
+    conversations_db.store_conversation_photos(user.id, conversation.id, conversation.photos)
     # Its sender leaves out the task of somebody else after it was stored.
     conversation.structured.action_items = [conversation.structured.action_items[n] for n in (2, 0)]
     held = copy.deepcopy(_delivery_payload(conversation))
