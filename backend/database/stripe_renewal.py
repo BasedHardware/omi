@@ -10,7 +10,8 @@ from time import monotonic
 from types import SimpleNamespace
 from typing import Any
 
-from google.cloud.firestore_v1 import Transaction, transactional
+from google.cloud.firestore_v1 import transactional
+from google.cloud.firestore_v1.transaction import Transaction
 
 from config.plan_catalog import resolve_stripe_price_plan
 from config.rollout_cohorts import valid_uid
