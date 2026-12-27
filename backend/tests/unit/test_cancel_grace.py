@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from utils import cancel_grace
+from utils import cancel_grace, cancel_grace_reads
 from utils.subscription_state_machine import project_subscription
 from models.users import PlanType
 
@@ -226,15 +226,67 @@ def test_repeating_months_follow_the_trial(currency, coupon_id, expected):
 @pytest.mark.parametrize('coupon_id,expected', [(SHOP_MONTH, utc(2030, 4, 7)), (SHOP_QUARTER, utc(2030, 6, 7))])
 def test_repeating_shop_term_without_trial_is_fixed_at_redemption(coupon_id, expected):
     start = utc(2030, 3, 7)
-    discount = {**_repeating(coupon_id), 'start': start}
-    sub = _sub(start_date=start, current_period_end=utc(2030, 4, 7), discount=discount)
+    discount = {**_repeating(coupon_id), 'start': start, 'end': expected}
+    sub = _sub(start_date=start, current_period_start=start, current_period_end=utc(2030, 4, 7), discount=discount)
     invoice = {**ZERO, 'discount': discount}
     assert kept(sub, invoice) == expected
     assert cancel_grace.kept_until(sub, invoice, expected, lambda: False) is None
-    later = {**sub, 'current_period_end': utc(2030, 7, 7)}
+    later = {**sub, 'current_period_start': utc(2030, 6, 7), 'current_period_end': utc(2030, 7, 7)}
     assert kept(later, invoice) == expected
     assert kept(later, PAID) == utc(2030, 7, 7)
     assert kept(later, PAID, refunded=True) == expected
+
+
+@pytest.mark.parametrize('coupon_id,month,day', [(SHOP_MONTH, 4, 15), (SHOP_MONTH, 4, 25), (SHOP_QUARTER, 6, 25)])
+def test_shop_code_redeemed_mid_period_keeps_the_last_discounted_renewal(coupon_id, month, day):
+    discount = {**_repeating(coupon_id), 'start': utc(2030, 3, 20), 'end': utc(2030, month, 20)}
+    canceled, end = utc(2030, month, day), utc(2030, month + 1, 10)
+    sub = _sub(
+        start_date=utc(2030, 3, 10),
+        current_period_start=utc(2030, month, 10),
+        current_period_end=end,
+        canceled_at=canceled,
+        ended_at=canceled,
+        discount=discount if canceled < discount['end'] else None,
+    )
+    invoice = _on_a_line(discount)
+    assert cancel_grace.kept_until(sub, invoice, canceled, lambda: False) == end
+    assert cancel_grace.kept_until(sub, invoice, end, lambda: False) is None
+    assert cancel_grace.kept_until({**sub, 'metadata': MARKER}, invoice, canceled, lambda: False) is None
+    without_invoice_discount = discount['end'] if canceled < discount['end'] else None
+    assert cancel_grace.kept_until(sub, ZERO, canceled, lambda: False) == without_invoice_discount
+
+
+@pytest.mark.parametrize('offset', [0, DAY])
+def test_repeating_shop_discount_cannot_cover_a_renewal_starting_at_or_after_expiry(offset):
+    expiry = utc(2030, 4, 24, 12)
+    discount = {**_repeating(SHOP_MONTH), 'start': IN_TRIAL_START, 'end': expiry}
+    sub = _sub(
+        trial_end=IN_TRIAL_END,
+        current_period_start=expiry + offset,
+        current_period_end=utc(2030, 5, 24, 12) + offset,
+        ended_at=expiry + 2 * DAY,
+        canceled_at=expiry + 2 * DAY,
+    )
+    invoice = {**ZERO, 'discount': discount}
+    # The trial shifts the shop promise to Apr 30, but cannot shift Stripe's Apr 24 discount expiry.
+    assert cancel_grace.kept_until(sub, invoice, expiry + 2 * DAY, lambda: False) == utc(2030, 4, 30, 12)
+    assert cancel_grace.kept_until(sub, invoice, utc(2030, 5, 1), lambda: False) is None
+
+
+@pytest.mark.parametrize('returned,day', [(100, 10), (2000, 1), (3000, 1)])
+def test_repeating_shop_term_survives_a_card_refund_but_only_paid_time_can_extend_it(returned, day):
+    discount = {**_repeating(SHOP_MONTH), 'start': utc(2030, 3, 1), 'end': utc(2030, 4, 1)}
+    canceled = utc(2030, 3, 25)
+    sub = _sub(
+        current_period_start=utc(2030, 3, 10),
+        current_period_end=utc(2030, 4, 10),
+        ended_at=canceled,
+        canceled_at=canceled,
+        discount=discount,
+    )
+    invoice = {**PAID, 'total': 3000, 'amount_paid': 3000, 'charge': {'amount_refunded': returned}}
+    assert cancel_grace_reads.grace_end(sub, canceled, invoice) == utc(2030, 4, day)
 
 
 def test_repeating_late_month_waits_for_a_paid_period_but_is_never_added_twice():
