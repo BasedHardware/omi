@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Nyní máte měsíční tarif",
     "monthlyMoveMessage": "{date} bylo strženo {price} a tarif se obnovuje měsíčně. Zrušit jej můžete v {settings}. O vrácení peněz napište na {email}.",
     "trialChargeDeclinedMessage": "Váš plán Omi nezačal. Aktualizujte kartu a zapněte ho.",
+    "paymentDeclinedKeepPlanMessage": "Aktualizujte kartu, abyste si ponechali {plan}",
     "paymentDeclinedMessage": "Aktualizujte kartu a obnovte {plan}",
     "hasLinkedTasksLabel": "Má propojené úkoly",
     "hasTasksFilter": "S úkoly",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Odmítnuta URL adresa webhooku",
     "pendantButtonTestStatus": "Webhook vrátil kód {code}",
     "pendantButtonTestRateLimited": "Příliš mnoho testů. Počkejte minutu a zkuste to znovu.",
-    "pendantButtonTestFailed": "Test se nepodařilo odeslat. Zkuste to znovu."
+    "pendantButtonTestFailed": "Test se nepodařilo odeslat. Zkuste to znovu.",
+    "updatePaymentMethod": "Aktualizovat platební metodu"
 }

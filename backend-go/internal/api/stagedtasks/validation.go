@@ -89,8 +89,10 @@ func (v *validation) boundedInt(source, name string, input any, n int, kind stri
 		v.add(source, name, kind, msg, input)
 	case n < low:
 		v.add(source, name, "greater_than_equal", "Input should be greater than or equal to "+strconv.Itoa(low), input)
+		(*v)[len(*v)-1].Context = map[string]any{"ge": low}
 	case n > high:
 		v.add(source, name, "less_than_equal", "Input should be less than or equal to "+strconv.Itoa(high), input)
+		(*v)[len(*v)-1].Context = map[string]any{"le": high}
 	}
 	return n
 }
@@ -99,8 +101,10 @@ func (v *validation) length(source, name, value string, maxChars int) {
 	switch n := utf8.RuneCountInString(value); {
 	case n == 0:
 		v.add(source, name, "string_too_short", "String should have at least 1 character", value)
+		(*v)[len(*v)-1].Context = map[string]any{"min_length": 1}
 	case n > maxChars:
 		v.add(source, name, "string_too_long", "String should have at most "+strconv.Itoa(maxChars)+" characters", value)
+		(*v)[len(*v)-1].Context = map[string]any{"max_length": maxChars}
 	}
 }
 

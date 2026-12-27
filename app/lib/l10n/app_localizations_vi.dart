@@ -15277,6 +15277,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Gói Omi của bạn chưa bắt đầu. Hãy cập nhật thẻ để bật gói.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Cập nhật thẻ để tiếp tục dùng $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Cập nhật thẻ để dùng lại $plan';
   }
@@ -18397,4 +18402,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Không gửi được tin nhắn thử. Hãy thử lại.';
+
+  @override
+  String get updatePaymentMethod => 'Cập nhật phương thức thanh toán';
 }

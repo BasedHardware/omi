@@ -77,7 +77,7 @@ Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3
 `omi_conversations_v3_end_to_summary_seconds` by `end`.
 
 Rollback by deactivating the rule. Existing summary and memory tasks still serve their committed obligations.
-The five-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
+The 30-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
 regardless of the flag. Claims and stale sweeps retire markers transactionally while deletion still fences
 the source (`fenced`). Its task names are separate from normal hand-offs, so retention of an exhausted task
 name cannot block recovery.
@@ -437,7 +437,7 @@ it may set work aside in `v3_size_quarantine` on the builder lease (all or nothi
   following wake.
 - **Skipping.** Seeding is the only thing that skips quarantined ids: closures still load them, so claims
   are never filtered. Seeding skips them only on a bounded pass (`CONVERSATIONS_V3_BOUNDED_PENDING` on), and
-  the pass chain and the 5-minute sweep don't wake an owner whose only stale pending rows are quarantined
+  the pass chain and the 30-minute sweep don't wake an owner whose only stale pending rows are quarantined
   under exactly that condition. A failed lease read in the sweep counts as not quarantined and wakes the owner,
   recorded as `omi_fallback_total{component="conversations_v3",to_mode="unfiltered_wake",outcome="recovered"}`.
 - **Pruning.** While seeding skips held ids (the switch and bounded pending on), each size park first drops held ids that are no longer `v3_pending`
@@ -705,6 +705,16 @@ longer records counts too while an old recording waits. See the
 [change note](../listen_pusher_pipeline/changes/2026-12-25-v3-stopped-people-count.md). With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
 closure-budget or document-size park gets an early background attempt. A closure-budget park
 starts with eight seeds and can fall back to one. A document-size park starts with one seed.
+
+For recent unplaced speech, check `sum by (reason) (increase(omi_conversations_v3_recent_speech_blocked_total[75m]))`.
+The alert fires above zero for five minutes. This counts background park events, including retries.
+Failed loads and bounded pages can hide newer rows. Compare `omi_conversations_v3_park_decisions_total`
+by decision and rejected kind with the [last lease observation](../listen_pusher_pipeline/changes/2026-12-26-v3-background-park-evidence.md).
+
+For sustained back-off, check `sum by (reason) (increase(omi_conversations_v3_backoff_owners_total[75m]))`.
+A positive increase for five minutes signals a builder parked over two hours with speech from the last seven days.
+The [owner sampling window](../listen_pusher_pipeline/changes/2026-12-26-v3-backoff-owners.md) suppresses retries across reasons. Use the daily census for exact totals.
+
 The final commit remembers a successful smaller page on the builder lease. Before loading
 the projection, the builder can clear discarded or deleted markers within the oldest 50
 pending rows under that lease. A pass loads owner-wide unlocked windows one page at a time and,
@@ -933,11 +943,18 @@ The daily gauge refuses a truncated scan rather than publishing a partial count.
 
 ## Recovery sweep
 
-Cloud Scheduler calls `POST /v1/conversations-v3/sweep` every five minutes with a 600 s
+Cloud Scheduler calls `POST /v1/conversations-v3/sweep` every 30 minutes with a 600 s
 attempt deadline. Client setup has 15 s, stale owners 240 s, owed summaries 90 s, audio
 purges 60 s, transcript parts 45 s, memory 75 s and planned backfills 30 s. This leaves
 45 s for request overhead. A phase timeout stops further dispatch from that phase.
 An in-flight executor call can still finish under its own RPC deadline.
+
+The full sweep also has a transcript parts phase, so `conversations-v3-parts-sweep` stays paused while
+multipart writes are off for every account. Enable it for the first account that gets them, and only when backend-sync serves
+`POST /v1/conversations-v3/sweep-transcript-parts`, reclamation is on and you need
+[separate cleanup results](../listen_pusher_pipeline/changes/2026-12-27-v3-parts-sweep.md).
+Pause it again after the clean runs, on repeated failures or before rolling back the route,
+leaving the full sweep enabled.
 
 Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
 
@@ -1035,7 +1052,7 @@ PYTHONPATH=backend backend/.venv/bin/python $S run --owners-file $O --since 2026
 - **Run.** The script writes `users/{uid}/conversations_v3_backfill_runs/{run_id}`: operator,
   window, planned and served code SHA, per-partition counts and outcome, and no content. It also
   writes a start marker in `users/{uid}/conversations_v3_backfill_starts` (account deletion purges
-  it with the owner's data). The five-minute sweep starts the run
+  it with the owner's data). The 30-minute sweep starts the run
   when the switch is on. Each partition then runs as one task on the `conversations-v3-backfill`
   queue, one dispatch at a time: an outline pass under its own `backfill-builder` lease (never the
   live builder's), then notes through the live `_process` until a 20-minute step deadline. Notes for

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -59,4 +61,31 @@ func stampCapture(r *http.Request, chunks []sessionAudioWire) error {
 		}
 	}
 	return err
+}
+
+// newCaptureText times each piece from the end of its sound to its first words
+// in a conversation. The buckets and arrival classes are Python's
+// omi_batch_pipeline_capture_to_text_seconds and arrival_class; the name differs
+// because that series carries rollout labels Go does not have.
+func newCaptureText(registry *prometheus.Registry) func(wait, late time.Duration) {
+	h := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "omi_go_batch_capture_to_text_seconds",
+		Help: "End of captured audio to its first words committed into a conversation, by how old the audio was on arrival",
+		Buckets: []float64{5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 21600, 86400,
+			172800, 345600, 604800, 1209600, 2592000},
+	}, []string{"arrival"})
+	registry.MustRegister(h)
+	for _, arrival := range []string{"on_time", "late", "backlog"} {
+		h.WithLabelValues(arrival)
+	}
+	return func(wait, late time.Duration) {
+		arrival := "backlog"
+		switch {
+		case late <= 10*time.Minute:
+			arrival = "on_time"
+		case late <= 6*time.Hour:
+			arrival = "late"
+		}
+		h.WithLabelValues(arrival).Observe(max(0, wait.Seconds()))
+	}
 }

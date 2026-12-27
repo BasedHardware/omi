@@ -6,8 +6,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, TypeGuard
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
+from prometheus_client import Counter
 
-from database import conversation_tombstones
+from database import conversation_tombstones, legal_holds
+from database.conversation_merge_policy import TARGET_JOB
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
@@ -336,6 +338,144 @@ def _origins_kept(uid: str, row: dict[str, Any], page: _Page, client: Any, marke
     return True
 
 
+HIDDEN_PARTS = Counter(
+    'omi_conversation_merge_hidden_speech_total', 'Merged speech parts withheld on a read', ['reason']
+)
+
+
+def _ordinary_windows(
+    uid: str,
+    row: dict[str, Any],
+    merge: dict[str, Any],
+    client: Any,
+    user: Any,
+    claims: list[_Window],
+    deleted: list[_Window],
+    unavailable: list[_Window],
+    reads: list[datetime | None],
+    neighbours: dict[str, list[dict[str, Any]]],
+    hold_client: Any,
+) -> list[_Window]:
+    """Only the merge writer can identify a recording-free leaf. Its source row normally no longer exists."""
+    ids = _merged_from(row)
+    details = merge.get('source_details')
+    if not ids or not isinstance(details, list) or not details or not all(isinstance(d, dict) for d in details):
+        HIDDEN_PARTS.labels('unknown_kind').inc()
+        return []
+    if all('speech' not in detail for detail in details):
+        return []
+    if len(details) != len(_ids(details, 'id')) or _ids(details, 'id') != set(merge['source_conversation_ids']):
+        HIDDEN_PARTS.labels('unknown_kind').inc()
+        return []
+    if not _valid_id(row.get(TARGET_JOB)):
+        HIDDEN_PARTS.labels('unknown_kind').inc(len(details))
+        return []
+    start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
+    if start is None or end is None or start >= end:
+        HIDDEN_PARTS.labels('missing_span' if start is None or end is None else 'invalid_span').inc()
+        return []
+    known = set(ids)
+    candidates: list[tuple[_Window, list[str]]] = []
+    protected: list[_Window] = []
+    recording_claims = sorted(claims)
+    for detail in details:
+        speech = detail.get('speech')
+        leaves = speech if isinstance(speech, list) else [detail]
+        if not leaves:
+            HIDDEN_PARTS.labels('unknown_kind').inc()
+            return []
+        for part in leaves:
+            if not isinstance(part, dict):
+                HIDDEN_PARTS.labels('unknown_kind').inc()
+                return []
+            kind = part.get('speech')
+            left, right = (pairing.utc_datetime(part.get(key)) for key in ('started_at', 'finished_at'))
+            if left is None or right is None or left >= right or left < start or right > end:
+                reason = (
+                    'missing_span'
+                    if left is None or right is None
+                    else ('invalid_span' if left >= right else 'outside_card')
+                )
+                HIDDEN_PARTS.labels(reason).inc()
+                return []  # Without bounds, an overlap with another part cannot be excluded.
+            via = part.get('via', [])
+            if not isinstance(via, list) or not all(_valid_id(key) and key in known for key in (part.get('id'), *via)):
+                HIDDEN_PARTS.labels('invalid_origin').inc()
+                return []
+            if kind != 'ordinary':
+                if kind != 'v3':
+                    protected.append((left, right))
+                    HIDDEN_PARTS.labels('unknown_kind').inc()
+                    continue
+                # An overlap is safe only where this card already owns the recording time.
+                cursor = left
+                for a, b in recording_claims:
+                    if a > cursor:
+                        protected.append((cursor, min(a, right)))
+                    cursor = max(cursor, b)
+                    if cursor >= right:
+                        break
+                if cursor < right:
+                    protected.append((cursor, right))
+                continue
+            chain = [part['id'], *via, detail['id']]
+            candidates.append(((left, right), chain))
+    if not candidates:
+        return []
+    try:
+        hold = legal_holds.read_legal_hold(uid, firestore_client=hold_client, timeout=BATCH_READ_SECONDS)
+    except legal_holds.LegalHoldAuthorityUnavailable:
+        hold = {'active': True}
+    origins = _load(client, user, [key for _, chain in candidates for key in chain], reads=reads)
+
+    # Check every part before granting any. Only a marker changes recording coverage.
+    eligible = []
+    blocked = list(unavailable)
+    for window, chain in candidates:
+        kept_in = (row['id'], *chain)
+        sources = [origins[key] for key in chain]
+        if any(marker and marker not in kept_in for _, marker in sources):
+            deleted.append(window)
+            reason = 'source_deleted'
+        elif hold and hold['active']:
+            reason = 'legal_hold'
+        elif any(
+            source is not None
+            and (
+                _withdrawn(uid, source, client)
+                or source.get('deleted_spans')
+                or source.get('deleted')
+                and (not _valid_id(target := source.get('sync_merged_into')) or target not in kept_in)
+            )
+            for source, _ in sources
+        ):
+            reason = 'source_unavailable'
+            blocked.append(window)
+        elif any(source is not None and not source.get('deleted') for source, _ in sources):
+            reason = 'source_present'
+            blocked.append(window)
+        else:
+            eligible.append(window)
+            continue
+        HIDDEN_PARTS.labels(reason).inc()
+
+    allowed = []
+    for left, right in eligible:
+        if any(a < right and b > left for a, b in deleted):
+            reason = 'deleted_time'
+        elif any(a < right and b > left for a, b in blocked):
+            reason = 'unavailable'
+        elif any(a < right and b > left for a, b in protected):
+            reason = 'v3_overlap'
+        elif any(_touches(claim, left, right) for group in neighbours.values() for claim in group):
+            reason = 'neighbour_claim'
+        else:
+            allowed.append((left, right))
+            continue
+        HIDDEN_PARTS.labels(reason).inc()
+    return allowed
+
+
 def _project(
     row: dict[str, Any],
     allowed: list[_Window],
@@ -406,7 +546,9 @@ def _stamp(view: dict[str, Any], row: dict[str, Any], reads: list[datetime | Non
         view['updated_at'] = max([own, *(at for at in reads if at)])
 
 
-def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _Source]:
+def _load(
+    client: Any, user: Any, ids: list[str], *, reads: list[datetime | None] | None = None, **limits: Any
+) -> dict[str, _Source]:
     docs, markers = user.collection('conversations'), user.collection('deleted_conversations')
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
     refs = [ref for pair in pairs for ref in pair]
@@ -415,13 +557,15 @@ def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _S
         doc.reference.path: {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
         for doc in snapshots
     }
+    if reads is not None:
+        reads.extend(row['updated_at'] for row in rows.values() if row)
     found = [(ref.id, rows[ref.path], rows[marker.path]) for ref, marker in pairs]
     return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
 
 
 def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None) -> dict[str, _Source]:
     """A hundred ids at a time. Each batch has the time limit of a marker read and two attempts."""
-    limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
+    limits: dict[str, Any] = dict(retry=None, timeout=BATCH_READ_SECONDS)
     sources: dict[str, _Source] = {}
     for start in range(0, len(ids), 100):
         batch = ids[start : start + 100]
@@ -575,6 +719,10 @@ def read_card(
         return CardRead(row)
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
         return CardRead(None, holds_deleted=True)
+    external = row.get('external_data')
+    merge = external.get('merge_metadata') if page is None and isinstance(external, dict) else None
+    if merge and row.get('deleted'):
+        return CardRead(None, holds_deleted=True)
     releasing = False
     try:
         client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -638,6 +786,15 @@ def read_card(
                 return CardRead(row)
         if listed and withheld and not allowed:
             return CardRead(None, holds_deleted=bool(deleted))
+        if isinstance(merge, dict) and merge:
+            ordinary = _ordinary_windows(
+                uid, row, merge, client, user, allowed, deleted, unavailable, reads, others, firestore_client
+            )
+            if uncertain and ordinary:
+                HIDDEN_PARTS.labels('uncertain_recording').inc(len(ordinary))
+            else:
+                allowed.extend(ordinary)
+                reach.extend(ordinary)
         removed = [*deleted, *unavailable]
         if listed and removed and 'transcript_segments' not in row:
             return CardRead(None, needs_lines=True)

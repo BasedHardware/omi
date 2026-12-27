@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Acum ai planul lunar",
     "monthlyMoveMessage": "Pe {date} s-au debitat {price}, iar planul se reînnoiește lunar. Anulează din {settings}. Pentru o rambursare, scrie la {email}.",
     "trialChargeDeclinedMessage": "Planul dvs. Omi nu a început. Actualizați cardul pentru a-l activa.",
+    "paymentDeclinedKeepPlanMessage": "Actualizați cardul pentru a păstra {plan}",
     "paymentDeclinedMessage": "Actualizați cardul pentru a recupera {plan}",
     "hasLinkedTasksLabel": "Are sarcini asociate",
     "hasTasksFilter": "Cu sarcini",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Adresa URL a webhook-ului a fost respinsă",
     "pendantButtonTestStatus": "Webhook-ul a returnat {code}",
     "pendantButtonTestRateLimited": "Prea multe teste. Așteaptă un minut și încearcă din nou.",
-    "pendantButtonTestFailed": "Nu s-a putut trimite testul. Încearcă din nou."
+    "pendantButtonTestFailed": "Nu s-a putut trimite testul. Încearcă din nou.",
+    "updatePaymentMethod": "Actualizați metoda de plată"
 }

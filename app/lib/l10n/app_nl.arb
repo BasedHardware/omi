@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Je hebt nu het maandabonnement",
     "monthlyMoveMessage": "Op {date} is {price} afgeschreven en het abonnement wordt maandelijks verlengd. Zeg op via {settings}. Mail voor een terugbetaling naar {email}.",
     "trialChargeDeclinedMessage": "Je Omi-abonnement is niet gestart. Werk je kaart bij om het aan te zetten.",
+    "paymentDeclinedKeepPlanMessage": "Werk je kaart bij om {plan} te behouden",
     "paymentDeclinedMessage": "Werk je kaart bij om {plan} terug te krijgen",
     "hasLinkedTasksLabel": "Bevat gekoppelde taken",
     "hasTasksFilter": "Met taken",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook-URL geweigerd",
     "pendantButtonTestStatus": "Webhook gaf {code} terug",
     "pendantButtonTestRateLimited": "Te veel tests. Wacht een minuut en probeer het opnieuw.",
-    "pendantButtonTestFailed": "Kon de test niet versturen. Probeer het opnieuw."
+    "pendantButtonTestFailed": "Kon de test niet versturen. Probeer het opnieuw.",
+    "updatePaymentMethod": "Betaalmethode bijwerken"
 }

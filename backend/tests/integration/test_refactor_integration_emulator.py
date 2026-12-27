@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import os
 from types import SimpleNamespace
 from urllib.parse import urlparse
-from uuid import uuid4
+from uuid import NAMESPACE_OID, uuid4, uuid5
 
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
@@ -463,9 +463,23 @@ def _merged_world(world, monkeypatch, listed=()):
     return client, owner, user, target
 
 
+# Only wordings from the same transcript line should compete with a removed task's salted sketch.
+_NOTE_ORIGINAL = {
+    'Call plumber': 'Call the plumber',
+    'Ring the plumber': 'Call the plumber',
+    'Call the plumber about the leak': 'Call the plumber',
+    'Send draft': 'Send the draft',
+    'Give the plants water': 'Water the plants',
+    'Give the plants some water': 'Water the plants',
+    'Water the plants on the balcony': 'Water the plants',
+    'Send the final sales report to Ann': 'Send the sales report to Ann',
+}
+
+
 def _notes_write(owner, cid, *texts, trigger=ProcessingTrigger.MERGE):
     now = datetime.now(timezone.utc)
     heard = now - timedelta(seconds=2)  # The notes stamp a task before the writer runs.
+    lines = {text: uuid5(NAMESPACE_OID, _NOTE_ORIGINAL.get(text, text)).hex for text in texts}
     process_conversation._write_action_items(
         owner,
         Conversation(
@@ -477,10 +491,13 @@ def _notes_write(owner, cid, *texts, trigger=ProcessingTrigger.MERGE):
                 title='synthetic',
                 overview='synthetic',
                 action_items=[
-                    ActionItem(description=text, source_segment_ids=['a'], created_at=heard) for text in texts
+                    ActionItem(description=text, source_segment_ids=[lines[text]], created_at=heard) for text in texts
                 ],
             ),
-            transcript_segments=[{'id': 'a', 'text': 'synthetic', 'start': 0, 'end': 1, 'is_user': False}],
+            transcript_segments=[
+                {'id': line, 'text': 'synthetic', 'start': 0, 'end': 1, 'is_user': False}
+                for line in dict.fromkeys(lines.values())
+            ],
         ),
         trigger,
     )

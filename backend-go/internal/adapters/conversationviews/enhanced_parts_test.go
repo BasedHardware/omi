@@ -19,7 +19,7 @@ import (
 func enhancedRow(keys []any, tail []byte) map[string]any {
 	return map[string]any{
 		"data_protection_level": "enhanced", "transcript_segments_compressed": true,
-		"folder_id": "folder", "discarded": false, "starred": true, "language": "en",
+		"started_at": nil, "finished_at": nil, "folder_id": "folder", "discarded": false, "starred": true, "language": "en",
 		"structured": map[string]any{"title": "Synthetic", "overview": "Overview", "category": "personal"},
 		"transcript_segments": map[string]any{"format": multipartFormat, "conversation_id": "row",
 			"body_codec": "owner_encrypted_binary_v2", "parts": keys, "tail": tail},
@@ -41,7 +41,7 @@ func TestEnhancedPartsParity(t *testing.T) {
 			call := apitest.CallForTest(t, ownerID)
 			var keys, inline []any
 			for i, size := range tc.sizes {
-				turn := map[string]any{"id": string(rune('a' + i)), "text": "", "speaker": "SPEAKER_03", "person_id": "fixture", "start": i, "end": i + 1}
+				turn := map[string]any{"id": string(rune('a' + i)), "text": "", "is_user": false, "speaker": "SPEAKER_03", "person_id": "fixture", "start": i, "end": i + 1}
 				encode := func() []byte {
 					raw, err := json.Marshal([]any{turn})
 					if err != nil {
@@ -64,7 +64,7 @@ func TestEnhancedPartsParity(t *testing.T) {
 					}
 				}
 				keys = append(keys, f.partKey(blob))
-				turn["is_user"] = false
+
 				inline = append(inline, turn)
 			}
 			tail := map[string]any{"id": "tail", "text": "✓", "start": 3, "end": 4, "is_user": true, "speaker_id": 2}
@@ -125,8 +125,7 @@ func TestEnhancedPartsParity(t *testing.T) {
 			if err != nil || len(views) != 1 {
 				t.Fatalf("folder mismatch: %v", err)
 			}
-			body, ok := views[0].Body.(map[string]any)
-			if !ok || !sameProjection(t, body["transcript_segments"], got.Segments) {
+			if !sameProjection(t, folderSegments(t, views[0]), got.Segments) {
 				t.Fatal("folder transcript differs")
 			}
 		})

@@ -15299,6 +15299,11 @@ class AppLocalizationsLt extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Jūsų Omi planas neprasidėjo. Atnaujinkite kortelę, kad jį įjungtumėte.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Atnaujinkite kortelę, kad ir toliau naudotumėte $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Atnaujinkite kortelę, kad vėl naudotumėte $plan';
   }
@@ -18429,4 +18434,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Nepavyko išsiųsti testo. Bandykite dar kartą.';
+
+  @override
+  String get updatePaymentMethod => 'Atnaujinti mokėjimo būdą';
 }

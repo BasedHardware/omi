@@ -15407,6 +15407,11 @@ class AppLocalizationsFr extends AppLocalizations {
       'Votre forfait Omi n\'a pas démarré. Mettez à jour votre carte pour l\'activer.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Mettez-la à jour pour conserver $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Mettez-la à jour pour retrouver $plan';
   }
@@ -18570,4 +18575,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Impossible d\'envoyer le test. Réessayez.';
+
+  @override
+  String get updatePaymentMethod => 'Mettre à jour la méthode de paiement';
 }

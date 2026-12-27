@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Είστε πλέον στο μηνιαίο πρόγραμμα",
     "monthlyMoveMessage": "Στις {date} χρεώθηκαν {price} και το πρόγραμμα ανανεώνεται κάθε μήνα. Ακυρώστε από {settings}. Για επιστροφή χρημάτων, γράψτε στο {email}.",
     "trialChargeDeclinedMessage": "Το πρόγραμμα Omi δεν ξεκίνησε. Ενημερώστε την κάρτα σας για να το ενεργοποιήσετε.",
+    "paymentDeclinedKeepPlanMessage": "Ενημερώστε την κάρτα για να διατηρήσετε το {plan}",
     "paymentDeclinedMessage": "Ενημερώστε την κάρτα για να αποκτήσετε ξανά το {plan}",
     "hasLinkedTasksLabel": "Έχει συνδεδεμένες εργασίες",
     "hasTasksFilter": "Με εργασίες",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Το URL του webhook απορρίφθηκε",
     "pendantButtonTestStatus": "Το webhook επέστρεψε {code}",
     "pendantButtonTestRateLimited": "Πάρα πολλές δοκιμές. Περιμένετε ένα λεπτό και δοκιμάστε ξανά.",
-    "pendantButtonTestFailed": "Δεν ήταν δυνατή η αποστολή της δοκιμής. Δοκιμάστε ξανά."
+    "pendantButtonTestFailed": "Δεν ήταν δυνατή η αποστολή της δοκιμής. Δοκιμάστε ξανά.",
+    "updatePaymentMethod": "Ενημέρωση μεθόδου πληρωμής"
 }

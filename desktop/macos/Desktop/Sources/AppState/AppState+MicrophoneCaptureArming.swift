@@ -77,22 +77,46 @@ extension AppState {
     // Cloud mode: the mixer sums mic + system into one mono stream for the WebSocket.
     // Local mode: bypass the mixer — mic and system are transcribed by SEPARATE Parakeet
     // instances so transcripts are diarized by source (mic = you, system = another speaker).
-    let probeAudioGate = armedMicrophoneRecovery.outboundAudioGate
-    if !sttSession.useLocalSTT {
-      audioMixer?.start { [weak self] monoMixed in
-        // While an armed retry is probing a possibly dead route, nothing is streamed until
-        // the microphone proves live. Outside a probe every chunk is forwarded, quiet or not:
-        // the stream's byte count is the transcript clock, so dropping quiet chunks would
-        // shift every later timestamp and clip soft speech onsets.
-        probeAudioGate.forward(monoMixed) { [weak self] audio in
-          self?.transcriptionService?.sendAudio(audio)
-        }
-      }
-    }
+    if !sttSession.useLocalSTT { startCloudMixer() }
 
     // Start (or gate) microphone + system capture according to the System Audio mode + meeting state.
     await reconcileCapture()
 
     log("Transcription: Audio capture armed (mic + system managed by meeting gate)")
+  }
+
+  /// Queue ongoing capture behind the old socket's unsent audio while the database
+  /// catches up. Only connect after the old row is retired and ownership is rechecked.
+  func handOffCloudAudio(
+    account: RuntimeOwnerAuthorizationSnapshot, clientConversationId: String?,
+    role: TranscriptionConversationRole, reason: TranscriptionFinalizationReason
+  ) throws {
+    let next = try TranscriptionService(
+      language: AssistantSettings.shared.transcriptionLanguageSelection.effective,
+      clientConversationId: clientConversationId, conversationRole: role, account: account)
+    func switchDestination() {
+      transcriptionService?.markFinalizationReason(reason.rawValue)
+      next.enqueueReplayPrefix(transcriptionService?.stop() ?? Data())
+      next.shouldReconnect = true
+      transcriptionService = next
+    }
+    if let audioMixer {
+      audioMixer.rotateConversation(switchDestination)
+    } else {
+      switchDestination()
+    }
+  }
+
+  func startCloudMixer() {
+    let probeAudioGate = armedMicrophoneRecovery.outboundAudioGate
+    audioMixer?.start { [weak self] monoMixed in
+      // While an armed retry is probing a possibly dead route, nothing is streamed until
+      // the microphone proves live. Outside a probe every chunk is forwarded, quiet or not:
+      // the stream's byte count is the transcript clock, so dropping quiet chunks would
+      // shift every later timestamp and clip soft speech onsets.
+      probeAudioGate.forward(monoMixed) { [weak self] audio in
+        self?.transcriptionService?.sendAudio(audio)
+      }
+    }
   }
 }

@@ -633,9 +633,8 @@ async def _newest_past_events(
     time_max: datetime,
     max_results: int,
     on_degraded: Optional[Callable[[], None]] = None,
-) -> List[Dict[str, Any]]:
-    """The newest events of a range that has ended, newest first. ``on_degraded``: a calendar could not be read."""
-    # Start with last 30 days, then expand backwards month by month
+) -> tuple[List[Dict[str, Any]], bool]:
+    """Return the newest past events and whether the walk stopped short of the requested start."""
     all_events: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()
     search_end = time_max
@@ -643,7 +642,6 @@ async def _newest_past_events(
     max_months = 6  # Don't search more than 6 months back
 
     while months_back < max_months and len(all_events) < max_results:
-        # Go back 30 days from the current end, but not before the original time_min
         search_start = max(search_end - timedelta(days=30), time_min)
 
         logger.info("📅 Searching calendar window %s", months_back + 1)
@@ -665,13 +663,10 @@ async def _newest_past_events(
                 seen_ids.add(event_id)
             all_events.append(event)
 
-        # If we've reached the original time_min or got enough events, stop
-        if search_start <= time_min or len(all_events) >= max_results:
-            break
-
-        # Move search window backwards
         search_end = search_start
         months_back += 1
+        if search_end <= time_min:
+            break
 
     # Timestamps come back as naive (floating-time/ICS-imported) or aware strings;
     # coerce_utc_datetime normalizes both so the sort below never compares
@@ -684,9 +679,9 @@ async def _newest_past_events(
 
     events = sorted(all_events, key=starts_at, reverse=True)[:max_results]
     logger.info(
-        f"📅 Found {len(events)} most recent events from {len(all_events)} total across {months_back + 1} search windows"
+        f"📅 Found {len(events)} most recent events from {len(all_events)} total across {months_back} search windows"
     )
-    return events
+    return events, search_end > time_min
 
 
 DEVICE_CALENDAR_SOURCE_NOTE = "Source: calendars synced from the user's phone."
@@ -703,7 +698,9 @@ async def _read_device_events(
     time_max: datetime,
     search_query: Optional[str],
     *,
-    device_only: bool,
+    google_events: Optional[List[Dict[str, Any]]],
+    newest_first: bool,
+    max_results: int,
 ) -> "Optional[device_calendar_events.DeviceCalendarResult]":
     """Synced phone-calendar events, or None when not connected or unreadable (never raises)."""
     try:
@@ -714,7 +711,9 @@ async def _read_device_events(
             time_min,
             time_max,
             search_query,
-            device_only=device_only,
+            google_events=google_events,
+            newest_first=newest_first,
+            max_results=max_results,
         )
     except Exception as e:
         _log_failure("Error reading device calendar events", e)
@@ -752,14 +751,16 @@ async def _device_calendar_events_response(
     if time_max is None:
         time_max = time_min + timedelta(days=7)
 
-    device_result = await _read_device_events(uid, time_min, time_max, search_query, device_only=False)
+    max_results = ensure_capped(max_results, 50, "⚠️ get_calendar_events_tool - max_results capped from {} to {}")
+    newest_first = bool(search_query)
+    device_result = await _read_device_events(
+        uid, time_min, time_max, search_query, google_events=None, newest_first=newest_first, max_results=max_results
+    )
     if device_result is None:
         return None
     events = device_result.events
     partial_note = f"\n{DEVICE_CALENDAR_PARTIAL_NOTE}" if device_result.truncated else ""
     clock = clock_for_config(config, uid)
-    max_results = ensure_capped(max_results, 50, "⚠️ get_calendar_events_tool - max_results capped from {} to {}")
-    newest_first = bool(search_query)
     events.sort(key=device_calendar_events.event_start, reverse=newest_first)
     shown = events[:max_results]
     if not shown:
@@ -774,7 +775,7 @@ async def _device_calendar_events_response(
             "Calendar Events",
             shown=len(shown),
             order="newest first" if newest_first else "soonest first",
-            more_may_exist=len(events) > len(shown),
+            more_may_exist=device_result.more_may_exist or len(events) > len(shown),
         )
         + "\n"
         + DEVICE_CALENDAR_SOURCE_NOTE
@@ -935,19 +936,16 @@ async def get_calendar_events_tool(
         )
         emit_sync_attempted(telemetry_context)
 
-        # Fetch events with smart date range handling
         days_range = (time_max - time_min).days if time_min and time_max else 0
         # Most-recent-first only suits a range that has already ended. A range reaching into the
         # future ("next two months") takes the plain read below, so its soonest events come first.
         newest_first = bool(
             not search_query and days_range > 30 and time_max and time_max <= datetime.now(timezone.utc)
         )
+        range_partial = False
         order = "newest first" if newest_first else "soonest first"
         try:
-            # If search_query is provided, use single API call (server-side filtering is efficient)
-            # Otherwise, for large date ranges (>30 days), use iterative search
             if search_query:
-                # With search_query, Google Calendar API filters server-side, so we can search entire range at once
                 logger.info(f"📅 search_query provided, using single API call for {days_range} day range")
                 events = await get_google_calendar_events(
                     uid=uid,
@@ -966,11 +964,10 @@ async def get_calendar_events_tool(
                 assert time_min is not None
                 assert time_max is not None
 
-                events = await _newest_past_events(
+                events, range_partial = await _newest_past_events(
                     uid, access_token, time_min, time_max, max_results, on_degraded=note_unreadable
                 )
             else:
-                # For smaller ranges (<=30 days), fetch normally
                 logger.info(f"📅 Fetching calendar events with time_min={time_min}, time_max={time_max}")
                 events = await get_google_calendar_events(
                     uid=uid,
@@ -992,7 +989,7 @@ async def get_calendar_events_tool(
                         if newest_first:
                             assert time_min is not None
                             assert time_max is not None
-                            events = await _newest_past_events(
+                            events, range_partial = await _newest_past_events(
                                 uid, new_token, time_min, time_max, max_results, on_degraded=note_unreadable
                             )
                         else:
@@ -1035,7 +1032,9 @@ async def get_calendar_events_tool(
             device_window_start,
             time_max or device_window_start + timedelta(days=7),
             search_query,
-            device_only=True,
+            google_events=events,
+            newest_first=newest_first,
+            max_results=max_results,
         )
         device_search_partial = device_result is not None and device_result.truncated
         partial_note = f"\n{DEVICE_CALENDAR_PARTIAL_NOTE}" if device_search_partial else ""
@@ -1057,10 +1056,10 @@ async def get_calendar_events_tool(
 
             emit_sync_succeeded(telemetry_context, item_count=0)
             searched_range = f"\n{search_range_label}" if search_range_label else ""
-            scope = " in the scanned portion of the range" if device_search_partial else ""
+            scope = " in the scanned portion of the range" if device_search_partial or range_partial else ""
             if unreadable:
                 scope = " in the calendars that could be read" + scope
-            report_outcome('partly_read' if partial_note else 'empty')
+            report_outcome('partly_read' if partial_note or range_partial else 'empty')
             return f"No calendar events found{scope}{date_info}.{searched_range}{partial_note}"
 
         # Format events
@@ -1070,7 +1069,7 @@ async def get_calendar_events_tool(
                 "Calendar Events",
                 shown=len(events),
                 order=order,
-                more_may_exist=len(events) >= max_results,
+                more_may_exist=range_partial or len(events) >= max_results,
             )
             + "\n"
         )
@@ -1083,7 +1082,7 @@ async def get_calendar_events_tool(
             result += render_calendar_event(event, i, clock)
             register_record_ref((config or {}).get('configurable'), 'calendar_events', event.get('id'))
 
-        if len(events) >= max_results:
+        if range_partial or len(events) >= max_results:
             result += "\n" + truncation_note(
                 shown=len(events),
                 total=None,

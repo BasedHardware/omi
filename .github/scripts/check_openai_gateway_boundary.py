@@ -121,6 +121,9 @@ VENDOR_HOST = re.compile(
     r'(?:[\w-]+\.)+pinecone\.io)(?![\w.-])',
     re.I,
 )
+# Starts a routine in a person's own Claude account with the token that person gave Omi. Claude counts it against
+# their plan, so there is no company spend to route through the gateway.
+PERSONAL_ENDPOINT = re.compile(r'https://api\.anthropic\.com/v1/claude_code/routines/')
 KEY = re.compile(
     r'(?:[A-Z0-9]+_)*(?:OPENAI|ANTHROPIC|GEMINI|SONIOX|MODULATE|DEEPGRAM|PINECONE)'
     r'(?:_[A-Z0-9]+)*_(?:KEY|TOKEN)(?:_\d+)?|(?:[A-Z0-9]+_)*GOOGLE(?:_GENERATIVE_AI)?_API_KEY'
@@ -186,7 +189,7 @@ def python_signals(source):
             if vertex_client(value, name):
                 continue
             if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                if host := VENDOR_HOST.search(value.value):
+                if host := VENDOR_HOST.search(PERSONAL_ENDPOINT.sub('', value.value)):
                     name = 'endpoint.' + host.group().lower()
                 elif KEY.fullmatch(value.value):
                     name = 'key.' + value.value
@@ -201,7 +204,7 @@ def python_signals(source):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             if KEY.fullmatch(node.value):
                 yield scope, node.value
-            for host in VENDOR_HOST.findall(node.value):
+            for host in VENDOR_HOST.findall(PERSONAL_ENDPOINT.sub('', node.value)):
                 yield scope, host.lower()
         if isinstance(node, ast.ImportFrom) and node.module in VENDORS and any(i.name == '*' for i in node.names):
             yield scope, node.module + '.*'

@@ -56,11 +56,41 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `GO_BATCH_KEEP_STAGED_AUDIO` | `on` | `on` or `off`. Settled chunks keep their staged source audio until the bucket lifecycle or a privacy purge removes it; `off` deletes it at settlement |
 | `GO_BATCH_AUDIO_SAVER_KEY` | unset | Separate key of at least 32 bytes for the ownerless audio claim and the three owner-scoped audio routes only. Required for pull. |
 | `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `pull` leases up to 64 owed sessions at a time to the saver, and sends a task only for those it hands back. With `on`, a published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
+| `GO_BATCH_CHUNK_RECOVERY` | `off` | Production uses `count`, which only counts older failures. Both `count` and a numeric recovery limit enable the extra try after two errors, with its own 10 h/24 h cap. `off` stops scheduling, reopening and granting it. |
 | `GO_BATCH_REPEAT_CHECK_ENABLED` | `on` | `on` or `off`. A metered iPhone file waits to be counted until its owner's live recordings can show it is a repeat; `off` counts new files at settlement. Files already waiting still resolve |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
-the worker Deployment.
+the worker Deployment. The session privacy schema replays under a 500 ms lock limit, so
+live writers win. The command pauses 5 s after a lost lock race and tries again until 80 s
+have passed, then ends with `privacy_migration_lock_timeout`; run it again.
+
+## Final try after two vendor errors
+
+The leader checks up to 32 due uploads each minute, or 46,080 pieces per day.
+A full rolling one-day budget stops the pass before any more Firestore reads.
+Each piece can read five documents for visibility and policy (owner deletion
+marker, owner, legal hold, conversation and claiming card), at most 230,400
+per day. The deletion check also reads a card and tombstone for up to three
+bindings over at most 16 hops. That gives a worst case of 4,654,080 document
+reads per day **plus** one per distinct uncached overlapping claim marker
+per check. Claim fan-out has no fixed limit in this reader. These are logical
+reads for this pass only, excluding transport retries and vendor dispatch.
+
+A final try refused before the grant counts as `before_grant` in
+`omi_go_batch_extra_try_outcomes_total`. The piece stays failed and its
+audio still counts against the rolling budget.
+
+For rollback, set `GO_BATCH_CHUNK_RECOVERY=off` on all workers first. Keep
+the current workers running until this read-only query returns zero, then
+roll back. Older workers can reopen finished notes when flushing late words.
+
+```sql
+SELECT count(*) AS remaining
+FROM session_chunks c JOIN sessions s USING (uid, session_id)
+WHERE c.metadata->>'vendor_resend' = 'second_error'
+  AND (c.state IN ('pending', 'reserved') OR c.result_revision > s.flushed);
+```
 
 ## Session BYOK funding
 
@@ -294,7 +324,7 @@ intake. Zero through ten minutes is fresh. Other sessions catch up. Each
 group gets 16 attempts, with unused slots available to the other group.
 Owners take turns within each group. At most four distinct sessions run at
 once. A failed attempt waits 30 seconds before this replica tries again, and
-the wait doubles with each failure in a row, to 15 minutes at most. Success or
+the wait doubles with each failure in a row, to 15 minutes at most (10 to 15, spread by session). Success or
 new text resets it. Retries run after first attempts, at most four a pass and
 the longest overdue first, so failing sessions add at most one attempt to a
 pass. A session another replica is publishing is skipped, not waited for.
@@ -379,6 +409,7 @@ not prove a transcript reached a conversation.
 | An idle class lends its slots and owners rotate | `TestPublishRotatesOwnersAndBorrowsVacancies` |
 | A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
 | Failures in a row back off from 30 seconds to 15 minutes; a missing conversation by its age | `TestPublicationDelayDoublesPerFailure` |
+| Sessions that fail together don't all retry in the same minute | `TestLongestPublicationWaitsSpread` |
 | New text ends a failure's wait and count, but not a rollover's park | `TestPublicationHoldEndsWithNewText` |
 | Fifty failing sessions delay a fresh one by one attempt at most, and none is dropped | `TestFiftyFailingSessionsDoNotDelayAFreshOne` |
 | A shutdown during the first create does not cut it off | `TestShutdownLetsTheFirstCreateFinish` |
@@ -520,6 +551,16 @@ Firestore document or field size rejection. Each failed attempt also logs
 it read, and how many revisions the conversation lags, never an identifier or
 text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsItsSize`).
 
+An oversized transcript keeps its place in the retry schedule when more words
+arrive, since they cannot make it smaller. Other failures start again with new words
+(`TestPublicationHoldEndsWithNewText`, `TestOversizedHoldOutlastsNewText`).
+
+`omi_go_batch_capture_to_text_seconds` measures the end of the sound to its first
+words in the conversation, with Python's `omi_batch_pipeline_capture_to_text_seconds`
+buckets. `arrival` is `on_time` (at most 10 minutes old when received), `late` (6 hours)
+or `backlog`. Silence, estimated clocks, words added after an explicit Finish and
+pieces still waiting are not observed.
+
 ## Compute route metrics
 
 Set `GO_BATCH_ROUTE_METRICS_ENABLED=true` on both workerd and apid to measure
@@ -535,8 +576,9 @@ chunk with no attempt or resend left; its row keeps the cause as `failure_reason
 around each vendor send. `send_blocked` is speech of a deleted card that is not cut from
 its recording yet, `span_overlap` a chunk that a cut covers in part, `span_unknown` a cut
 that cannot be compared with the chunk because its bounds or the capture clock are not
-usable, and `invalid_binding` a broken merge chain. These chunks wait and are asked about
-again. `unavailable` is a check that could not be read.
+usable, and `invalid_binding` a broken merge chain. Ordinary sends wait for another check.
+For a final try, `send_blocked` also includes a definitive policy or binding refusal.
+The worker drops any reply immediately. `unavailable` is a check that could not be read.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and

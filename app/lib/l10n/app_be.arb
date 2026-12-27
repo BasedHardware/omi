@@ -12092,6 +12092,7 @@
     "monthlyMoveTitle": "Цяпер у вас месячны тарыф",
     "monthlyMoveMessage": "{date} спісана {price}, падпіска працягваецца штомесяц. Скасаваць можна ў {settings}. Каб вярнуць грошы, напішыце на {email}.",
     "trialChargeDeclinedMessage": "Ваш план Omi не пачаўся. Абнавіце картку, каб уключыць яго.",
+    "paymentDeclinedKeepPlanMessage": "Абнавіце картку, каб захаваць {plan}",
     "paymentDeclinedMessage": "Абнавіце картку, каб вярнуць {plan}",
     "hasLinkedTasksLabel": "Ёсць звязаныя задачы",
     "hasTasksFilter": "З задачамі",
@@ -12957,5 +12958,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL адхілены",
     "pendantButtonTestStatus": "Webhook вярнуў код {code}",
     "pendantButtonTestRateLimited": "Занадта шмат тэстаў. Пачакайце хвіліну і паспрабуйце яшчэ раз.",
-    "pendantButtonTestFailed": "Не ўдалося даслаць тэст. Паспрабуйце яшчэ раз."
+    "pendantButtonTestFailed": "Не ўдалося даслаць тэст. Паспрабуйце яшчэ раз.",
+    "updatePaymentMethod": "Абнавіць спосаб аплаты"
 }

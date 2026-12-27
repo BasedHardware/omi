@@ -2,6 +2,15 @@ package docstore
 
 import "time"
 
+// ConversationTombstones is the tenant collection of conversation deletion records.
+const ConversationTombstones = "deleted_conversations"
+
+// ConversationDeletionFlag checks the two stored spellings on the selected row.
+// Unlike Tx.ConversationDeleted it never follows a merge to another conversation.
+func ConversationDeletionFlag(row map[string]any) bool {
+	return row["deleted"] == true || row["is_deleted"] == true
+}
+
 // ConversationTombstone retains only the timing and merge evidence needed
 // to rule out a deleted recording when an upload lost its original binding.
 func ConversationTombstone(id string, row map[string]any, now time.Time) map[string]any {
@@ -67,7 +76,7 @@ func (t *Tx) conversationDeletion(uid, id string, verify bool) (deleted, missing
 func (t *Tx) deletionLink(uid, id string, verify bool, hop int) (deletionLink, bool, error) {
 	var link deletionLink
 	if verify || hop > 0 {
-		ref, err := Doc("users", uid, "deleted_conversations", id)
+		ref, err := Doc("users", uid, ConversationTombstones, id)
 		if err != nil {
 			return link, false, err
 		}

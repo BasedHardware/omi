@@ -21,7 +21,7 @@ class Disclosure:
     incomplete: bool = False
 
 
-def _instant(value):
+def instant(value):
     if isinstance(value, str):
         value = datetime.fromisoformat(value.replace('Z', '+00:00'))
     if not isinstance(value, datetime):
@@ -117,10 +117,10 @@ def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[s
     if not isinstance(spans, list) or not isinstance(row.get('transcript_segments'), list):
         return Disclosure(None, True)
     try:
-        origin = _instant(row.get('started_at') or row.get('recorded_start'))
+        origin = instant(row.get('started_at') or row.get('recorded_start'))
 
         def bounds(interval):
-            return tuple((_instant(interval[key]) - origin).total_seconds() for key in ('start', 'end'))
+            return tuple((instant(interval[key]) - origin).total_seconds() for key in ('start', 'end'))
 
         active = [bounds(c) for c in claims] if claims is not None else []
         removed = [bounds(s) for s in spans]

@@ -18733,6 +18733,15 @@
     "@trialChargeDeclinedMessage": {
         "description": "Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price."
     },
+    "paymentDeclinedKeepPlanMessage": "Update it to keep {plan}",
+    "@paymentDeclinedKeepPlanMessage": {
+        "description": "Home row under 'Your card was declined' while the user still has access. It refers to the card. The plan is a product name such as Omi Pro.",
+        "placeholders": {
+            "plan": {
+                "type": "String"
+            }
+        }
+    },
     "paymentDeclinedMessage": "Update it to get {plan} back",
     "@paymentDeclinedMessage": {
         "description": "Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro"
@@ -22961,5 +22970,9 @@
     "pendantButtonTestFailed": "Couldn't send the test. Try again.",
     "@pendantButtonTestFailed": {
         "description": "Result of Send Test: it failed for another reason."
+    },
+    "updatePaymentMethod": "Update payment method",
+    "@updatePaymentMethod": {
+        "description": "Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid."
     }
 }
