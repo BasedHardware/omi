@@ -1,8 +1,7 @@
 """Content-free user deletion intent, independent of hard-delete/processing rollback."""
 
-import logging
 import time
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -31,7 +30,6 @@ from database import live_privacy_lease
 from database import recording_cuts
 from database.privacy_negative_cache import decide
 
-logger = logging.getLogger(__name__)
 COLLECTION = 'deleted_conversations'
 # True only if a person started the delete. Without it the voice samples taught from the conversation stay. False says
 # that a delete left them, so a later tap can still take them. The marker of a merged source says nothing.
@@ -337,18 +335,13 @@ def _keep_used_recording(
         claimants = dict.fromkeys(source_list([claim['conversation_id'] for claim in claims or []]))
         claimants.pop(conversation_id, None)
         ends = (merge_end(cid, read(cid), read, stop=conversation_id) for cid in claimants)
-        holder = next((end for end in ends if end not in (None, conversation_id)), None)
-        used = holder is not None
+        used = any(end not in (None, conversation_id) for end in ends)
         lists = LISTS if snapshot.exists else NAMES
         used = used or listed_by_a_living(client, uid, conversation_id, conversation_id, transaction, lists)
     except (Aborted, SourcesUndecided):
         raise
     except Exception as error:
         raise SourcesUndecided(conversation_id) from error
-    if holder is not None:
-        with suppress(Exception):  # Only for the log: the answer is already decided.
-            if deletion_of(client, uid, holder):
-                logger.info('event=conversation_delete outcome=recording_in_use reason=holder_has_delete_record')
     if used:
         raise RecordingInUse(conversation_id)
     return snapshot.exists
@@ -468,6 +461,8 @@ def accept_deletion(
         else:
             existing = tombstone.to_dict() or {}
             added: dict[str, bool] = {ERASES_VOICE_SAMPLES: True} if voices_too else {}
+            if unused:
+                added[UNUSED_RECORDING] = True
             if legal_hold_deferred:
                 # A held retry (or a cascade after a held non-cascade delete) must stay
                 # visible to release follow-up, and armed erasure is never un-armed.
@@ -928,8 +923,9 @@ def record_deletion(
             if condition is not None:
                 payload['owner_delete'] = condition.receipt()
             transaction.create(tombstone_ref, payload)
-        elif voices_too:
-            transaction.update(tombstone_ref, {ERASES_VOICE_SAMPLES: True})
+        elif voices_too or unused:
+            added = {ERASES_VOICE_SAMPLES: voices_too, UNUSED_RECORDING: unused}
+            transaction.update(tombstone_ref, {field: True for field, value in added.items() if value})
         if row_snapshot.exists:
             # The erasure that follows reads them there, with the sources that the row lists.
             new = set(unresolved) - set(row.get(UNRESOLVED_SOURCES) or [])

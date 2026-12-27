@@ -217,29 +217,14 @@ def test_a_claim_of_a_deleted_conversation_keeps_nothing(plane, route, audio, mo
     assert not audio.exists() and not _row(plane, RID).get().exists
 
 
-@pytest.mark.parametrize('case', ['holder with a delete record', 'many deleted listings'])
-def test_an_answer_that_needs_a_follow_up_names_its_reason(plane, route, audio, caplog, case):  # noqa: F811
-    marked = case == 'holder with a delete record'
-    share(plane, 'claim' if marked else 'listing')
-    if marked:
-        plane.client.document(f'users/{plane.uid}/deleted_conversations/other').set({'conversation_id': 'other'})
-    else:
-        for i in range(60):
-            card(plane, f'deleted{i}', deleted=True, v3_recording_ids=[RID])
-        _row(plane, 'other').delete()
+def test_an_answer_that_needs_a_follow_up_names_its_reason(plane, route, audio, caplog):  # noqa: F811
+    share(plane, 'listing')
+    for i in range(60):
+        card(plane, f'deleted{i}', deleted=True, v3_recording_ids=[RID])
+    _row(plane, 'other').delete()
     caplog.set_level('INFO')
-    assert delete(route).status_code == (204 if marked else 503)
-    assert audio.exists()
-    assert ('reason=holder_has_delete_record' if marked else 'reason=too_many_listings') in caplog.text
-
-
-def test_a_failed_read_for_the_log_changes_no_answer(plane, route, audio, monkeypatch):  # noqa: F811
-    share(plane, 'claim')
-    failed = MagicMock(side_effect=ServiceUnavailable('busy'))
-    monkeypatch.setattr(conversation_tombstones, 'deletion_of', failed)
-    assert delete(route).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
-    failed.assert_called_once()
-    assert audio.exists()
+    assert delete(route).status_code == 503
+    assert audio.exists() and 'reason=too_many_listings' in caplog.text
 
 
 @pytest.mark.parametrize('mark', [{'kept_by_merge': True}, {'sync_merged_into': 'other'}])
@@ -304,9 +289,22 @@ def test_the_decision_belongs_to_the_delete_transaction(plane, route, audio, mon
     assert audio.exists()
 
 
-def test_a_runner_never_erases_a_used_recording(plane, route, audio, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize('earlier', [None, {'conversation_id': RID}, {'erases_voice_samples': True}])
+@pytest.mark.parametrize('stopped', [False, True])
+def test_a_runner_asks_again_after_a_delete_that_checked(
+    plane, route, audio, monkeypatch, earlier, stopped
+):  # noqa: F811
     card(plane, RID, recording=True, claims=[])
-    conversation_tombstones.accept_deletion(plane.uid, RID)
+    mark = plane.client.document(f'users/{plane.uid}/deleted_conversations/{RID}')
+    if earlier:
+        mark.set(earlier)
+    if stopped:
+        # The request committed its intent and then stopped. The runner takes it from there.
+        with conversation_tombstones.defer_batch_purges(plane.uid):
+            conversation_tombstones.record_deletion(plane.uid, RID, owes=conversation_tombstones.DeleteScope.EVERYTHING)
+    else:
+        conversation_tombstones.accept_deletion(plane.uid, RID)
+    assert mark.get().to_dict().items() >= {**(earlier or {}), 'recording_unused': True}.items()
     card(plane, 'other', v3_recording_ids=[RID])
     with pytest.raises(conversation_tombstones.RecordingInUse):
         _drain_erasures(monkeypatch, route)
