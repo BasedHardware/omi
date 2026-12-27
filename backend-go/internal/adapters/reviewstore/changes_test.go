@@ -26,12 +26,14 @@ import (
 )
 
 type journalBench struct {
-	store  *reviewstore.ChangesStore
-	after  map[string]func() // Runs when a read of this collection returned.
-	raw    docstoretest.Bench
-	reads  *atomic.Int64
-	writes *atomic.Int64
-	now    time.Time
+	store *reviewstore.ChangesStore
+	// withClock is the same store on another clock.
+	withClock func(clock.Clock) *reviewstore.ChangesStore
+	after     map[string]func() // Runs when a read of this collection returned.
+	raw       docstoretest.Bench
+	reads     *atomic.Int64
+	writes    *atomic.Int64
+	now       time.Time
 }
 
 const journalOwner = "uid-test-journal"
@@ -64,10 +66,24 @@ func openJournal(t *testing.T) journalBench {
 		}
 	})
 	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	withClock := func(clk clock.Clock) *reviewstore.ChangesStore {
+		return reviewstore.NewChanges(docs, clk, journalTestSecret(), reviewstore.DreamAudience{})
+	}
 	return journalBench{
-		store: reviewstore.NewChanges(docs, clock.Fixed{T: now}, journalTestSecret(), reviewstore.DreamAudience{}),
+		store: withClock(clock.Fixed{T: now}), withClock: withClock,
 		after: after, raw: raw, reads: reads, writes: writes, now: now,
 	}
+}
+
+// ticking is a clock on which five seconds pass between two looks.
+type ticking struct {
+	clock.System
+	now time.Time
+}
+
+func (c *ticking) Now() time.Time {
+	c.now = c.now.Add(5 * time.Second)
+	return c.now
 }
 
 func journalTestSecret() string { return "test-encryption-secret-for-e2e-testing-32chars!" }
@@ -98,7 +114,14 @@ var quotedAt = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
 func (b journalBench) conversation(t *testing.T, id string) {
 	t.Helper()
-	b.seed(t, "users/"+journalOwner+"/conversations/"+id, map[string]any{"started_at": quotedAt})
+	b.seed(t, "users/"+journalOwner+"/conversations/"+id, quotedRow(nil))
+}
+
+// quotedRow is the row of the conversation that every quote in these tests comes from.
+func quotedRow(fields map[string]any) map[string]any {
+	row := map[string]any{"started_at": quotedAt, "structured": map[string]any{"title": "Secret title"}}
+	maps.Copy(row, fields)
+	return row
 }
 
 func (b journalBench) page(t *testing.T, cursor string, reads int64) (review.ChangesPage, error) {
@@ -375,7 +398,7 @@ func TestJournalReadsPastHiddenPages(t *testing.T) {
 	assertJournalPage(t, third, err, ids[90:], "")
 }
 
-func TestJournalStopsAfterTenHiddenPages(t *testing.T) {
+func TestJournalReadsPastEveryHiddenPage(t *testing.T) {
 	b := openJournal(t)
 	ids := b.journal(t, 302, func(i int) map[string]any {
 		switch {
@@ -388,11 +411,18 @@ func TestJournalStopsAfterTenHiddenPages(t *testing.T) {
 		}
 	})
 	b.seed(t, "users/"+journalOwner, map[string]any{"dream_canary": true}) // Hides Dream rows.
-	// Ten pages with one marker each, the account marker, and the profile once.
-	first, err := b.page(t, "", 10*(31+1)+1+1)
-	assertJournalPage(t, first, err, nil, ids[299])
-	second, err := b.page(t, ids[299], 2+2)
-	assertJournalPage(t, second, err, ids[300:], "")
+	// Ten hidden pages with one marker each, the account marker, the profile once, and the last page.
+	first, err := b.page(t, "", 10*(31+1)+1+1+2)
+	assertJournalPage(t, first, err, ids[300:], "")
+
+	// A first page is never empty with more behind it. A later one can be: the app goes on from there.
+	b.store = b.withClock(&ticking{now: b.now})
+	page, err := b.store.Changes(t.Context(), apitest.CallForTest(t, journalOwner), "")
+	if refusal, refused := errors.AsType[*apix.Error](err); !refused || refusal.Status != 503 || page.Changes != nil {
+		t.Errorf("page = %+v, err = %v; want a retryable 503", page, err)
+	}
+	page, err = b.store.Changes(t.Context(), apitest.CallForTest(t, journalOwner), ids[29])
+	assertJournalPage(t, page, err, nil, ids[89])
 }
 
 func TestJournalFailsWhenAMarkerCannotBeRead(t *testing.T) {

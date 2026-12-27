@@ -68,10 +68,13 @@ def validate_generation(uid, tx, journal):
             raise store.ReviewConflict('Cleanup account generation changed')
 
 
-def created_after(stored, entry):
-    """An import that is deleted and imported again gives a new conversation the old ID. The edit was not made to it."""
+def replaced(stored, current, entry):
+    """An import that is deleted and imported again gives a new conversation the old ID. The edit was not made to it.
+
+    Only an import reuses an ID, so for any other row the times prove nothing: a copied database has new ones.
+    """
     made, edited = getattr(stored, 'create_time', None), getattr(entry, 'create_time', None)
-    return made is not None and edited is not None and made > edited
+    return (current or {}).get('imported') is True and made is not None and edited is not None and made > edited
 
 
 def validate_row(journal, collection, key, current, expected):

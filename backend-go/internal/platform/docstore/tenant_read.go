@@ -3,7 +3,6 @@ package docstore
 import (
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -281,9 +280,9 @@ func (t TenantReadTx) GetMasked(collection string, ids, fields []string) ([]Snap
 	out := make([]Snapshot, len(ids))
 	for batch := range slices.Chunk(refs, maxMasked) {
 		query := batch[0].Parent.Select(fields...).Where(firestore.DocumentID, "in", batch)
-		err := t.tx.each(query, func(row ScanRow) (bool, error) {
-			for _, i := range positions[row.Path[strings.LastIndex(row.Path, "/")+1:]] {
-				out[i] = Snapshot{Exists: true, Fields: maps.Clone(row.Fields), UpdateTime: row.UpdateTime}
+		err := t.tx.eachDocument(query, func(row *firestore.DocumentSnapshot) (bool, error) {
+			for _, i := range positions[row.Ref.ID] {
+				out[i] = Snapshot{Exists: true, Fields: row.Data(), UpdateTime: row.UpdateTime, CreateTime: row.CreateTime}
 			}
 			return false, nil
 		})

@@ -96,6 +96,13 @@ func (t *Tx) ScanChildrenEach(parent Ref, scan GroupScan, fn func(ScanRow) (bool
 
 // each streams query's rows to fn until fn stops, fails, or the rows end.
 func (t *Tx) each(query firestore.Query, fn func(ScanRow) (bool, error)) error {
+	return t.eachDocument(query, func(row *firestore.DocumentSnapshot) (bool, error) {
+		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
+		return fn(ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime})
+	})
+}
+
+func (t *Tx) eachDocument(query firestore.Query, fn func(*firestore.DocumentSnapshot) (bool, error)) error {
 	it := t.tx.Documents(query)
 	defer it.Stop()
 	for {
@@ -109,8 +116,7 @@ func (t *Tx) each(query firestore.Query, fn func(ScanRow) (bool, error)) error {
 			}
 			return classify(err)
 		}
-		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
-		if stop, err := fn(ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime}); stop || err != nil {
+		if stop, err := fn(row); stop || err != nil {
 			return err
 		}
 	}

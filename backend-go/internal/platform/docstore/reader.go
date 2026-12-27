@@ -48,6 +48,7 @@ type Snapshot struct {
 	Exists     bool
 	Fields     map[string]any
 	UpdateTime time.Time
+	CreateTime time.Time // Only from GetMasked.
 }
 
 // Lookup reads 1–100 documents in input order in a single non-transactional batch.

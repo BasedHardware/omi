@@ -208,7 +208,7 @@ def test_journal_reverses_underlying_edit_and_suppresses_agent(harness, kind, co
 def test_undo_leaves_a_conversation_that_took_the_id_of_the_edited_one(harness):
     client, uid, user, db = harness
     target = user.collection('conversations').document('imported')
-    target.set({'user_title': 'Before'})
+    target.set({'user_title': 'Before', 'imported': True})
     change = ReviewChange(change_id='change', kind='title_conversation', title='An edit', created_at=NOW)
     edit = journal.AgentEdit(collection='conversations', document_id='imported', patch={'user_title': 'After'})
     journal.record_agent_change(uid, change, [edit], edit_key='title')
@@ -217,10 +217,27 @@ def test_undo_leaves_a_conversation_that_took_the_id_of_the_edited_one(harness):
         assert target.get().get('user_title') == title
     # Deleting an import writes no marker, and the next import of the same recording has the same ID.
     target.delete()
-    target.set({'user_title': 'After'})
-    undo = client.post('/v1/review/changes/change/undo')
-    assert undo.status_code == 409, undo.text
+    for missing in (True, False):
+        if not missing:
+            target.set({'user_title': 'After', 'imported': True})
+        for step in ('undo', 'redo'):  # The change is done already, so a second redo has nothing to write.
+            answer = client.post(f'/v1/review/changes/change/{step}')
+            assert answer.status_code == 409 and 'An edit' not in answer.text, (step, missing, answer.text)
     assert target.get().get('user_title') == 'After'
+
+
+@pytest.mark.parametrize(
+    'now', [None, {'deleted': True}, {'imported': True}], ids=['gone', 'deleted', 'imported again']
+)
+def test_a_settled_transcript_correction_returns_no_text_without_its_conversation(harness, now):
+    client, uid, user, _ = harness
+    change = {'change_id': 'change', 'kind': 'other', 'title': 'Quoted words', 'created_at': NOW, 'undone': True}
+    row = {'change': change, 'created_at': NOW, 'edit_key': 'line', 'transcript_overlay': {'conversation_id': 'c'}}
+    user.collection('review_changes').document(journal.store.safe_id('change')).set(journal.store.encode_doc(uid, row))
+    if now:
+        user.collection('conversations').document('c').set(now)
+    answer = client.post('/v1/review/changes/change/undo')
+    assert answer.status_code == 409 and 'Quoted' not in answer.text, answer.text
 
 
 def test_undo_conflict_expiry_and_pagination(harness):
