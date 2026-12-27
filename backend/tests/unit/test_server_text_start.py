@@ -17,6 +17,7 @@ from tests.unit.test_desktop_proxy import make_request
 from tests.unit.test_messaging_modalities import adapter, parsed  # noqa: F401
 from tests.unit.test_server_text_off import LISTED, Reader, listing  # noqa: F401
 from tests.unit.test_server_text_senders import SILENT, SOUND
+from utils import executors
 from utils.messaging.adapters.media import MediaPreparationError, WAIT_REPLY, prepare_media
 from utils.observability.stt_cap_dispatch import DispatchReason
 from utils.stt import server_text
@@ -165,10 +166,65 @@ async def test_sockets_with_sound_may_connect_again(unread, monkeypatch):
 
 async def test_requests_without_sound_pass(unread, monkeypatch):
     monkeypatch.setattr(desktop_proxy, '_path_parts', Mock(side_effect=HTTPException(418)))  # The next step.
+    before = _unread()
     for body in SILENT.values():
         with pytest.raises(HTTPException) as answer:
             await desktop_proxy.gemini_proxy(make_request(body), 'models/x:generateContent', OTHER)
         assert answer.value.status_code == 418
+    assert _unread() == before
+
+
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize('available', [False, True])
+async def test_gemini_retries_only_a_temporary_refusal(listing, stream, available):
+    listing(reader=Reader([LISTED] if available else OUTAGE))
+    route = desktop_proxy.gemini_stream_proxy if stream else desktop_proxy.gemini_proxy
+    before = _unread()
+    with pytest.raises(HTTPException) as answer:
+        await route(make_request(SOUND['sound']), 'models/x:generateContent', LISTED)
+    assert answer.value.status_code == 503
+    assert answer.value.detail == (server_text.OFF_MESSAGE if available else server_text.UNREAD_MESSAGE)
+    assert answer.value.headers['X-Omi-Retryable'] == ('false' if available else 'true')
+    assert _unread() == before + (not available)
+
+
+async def test_gemini_text_and_pictures_skip_db_workers_during_an_outage(unread, monkeypatch):
+    monkeypatch.setattr(desktop_proxy, '_path_parts', Mock(side_effect=HTTPException(418)))
+    submitted = Mock(wraps=executors.db_executor.submit)
+    monkeypatch.setattr(executors.db_executor, 'submit', submitted)
+    before = _unread()
+
+    async def ask(route, body):
+        with pytest.raises(HTTPException) as answer:
+            await route(make_request(body), 'models/x:generateContent', OTHER)
+        assert answer.value.status_code == 418
+
+    await asyncio.gather(
+        *(
+            ask(route, SILENT[kind])
+            for _ in range(16)
+            for route in (desktop_proxy.gemini_proxy, desktop_proxy.gemini_stream_proxy)
+            for kind in ('text', 'picture')
+        )
+    )
+    submitted.assert_not_called()
+    assert _unread() == before
+
+
+async def test_gemini_uses_a_loaded_list_and_refreshes_it_without_a_db_worker(listing, monkeypatch):
+    bound = listing(reader=Reader([], [LISTED], OUTAGE))
+    assert bound.owners.current() == frozenset()
+    submitted = Mock(wraps=executors.db_executor.submit)
+    monkeypatch.setattr(executors.db_executor, 'submit', submitted)
+    check = desktop_proxy.server_text_send.request_with_sound_refusal
+    assert await check(LISTED, SOUND['sound']) is None
+    for _ in range(2):
+        bound.clock.now += server_text.REFRESH_SECONDS
+        assert await check(LISTED, SOUND['sound']) is DispatchReason.SERVER_TEXT_OFF
+        assert await check(LISTED, SILENT['picture']) is None
+        assert await check(OTHER, SOUND['sound']) is None
+    assert bound.reader.calls == 3
+    submitted.assert_not_called()
 
 
 # --- a video in a chat ---

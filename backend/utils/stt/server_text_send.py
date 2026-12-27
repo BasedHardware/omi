@@ -98,8 +98,8 @@ def _may_hold_sound(payload: Any) -> bool:
 
 async def request_with_sound_refusal(uid: str, body: bytes) -> DispatchReason | None:
     """For the Gemini proxy, whose models would write down what is said in a file. Pictures and text still pass."""
-    reason = await server_text.refusal_async(uid)
-    if reason is None:
+    listed = server_text.listed_now(uid)
+    if listed is False:
         return None
     try:
         holds_sound = _may_hold_sound(json.loads(body, object_pairs_hook=_each_key_once))
@@ -107,7 +107,9 @@ async def request_with_sound_refusal(uid: str, body: bytes) -> DispatchReason | 
         holds_sound = True
     if not holds_sound:
         return None
-    REFUSED.labels('request').inc()
+    reason = DispatchReason.SERVER_TEXT_OFF if listed else await server_text.refusal_async(uid)
+    if reason is not None:
+        REFUSED.labels('request').inc()
     return reason
 
 

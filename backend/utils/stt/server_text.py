@@ -132,6 +132,16 @@ def bound() -> bool:
     return _list is not None
 
 
+def listed_now(uid: str) -> bool | None:
+    """Use the last good list and schedule any due refresh. None means the first read is still missing."""
+    if _list is None:
+        READS.labels('unbound').inc()
+        return False
+    _list.start()
+    owners = _list.owners
+    return None if owners is None else uid in owners
+
+
 def refusal(uid: str | None) -> DispatchReason | None:
     """Why this owner's sound may not become text now, or None when it may."""
     if _list is None:
