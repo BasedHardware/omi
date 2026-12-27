@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import os
 import sys
@@ -74,7 +76,29 @@ def make_database_client_stub() -> ModuleType:
     client_mod.delete_collection_recursive = MagicMock()
     client_mod.get_firestore_client = lambda: client_mod.db
     client_mod.get_customer_firestore_client = lambda: client_mod.db
-    client_mod.run_transactional = lambda client, operation: operation(client.transaction())
+    client_mod.firestore_failure_reason = lambda error: type(error).__name__
+    client_mod.is_retryable_firestore_transaction_error = lambda error: False
+    client_mod.is_document_size_limit_error = lambda error: False
+    in_body = ContextVar("memory_test_transaction_body", default=False)
+
+    @contextmanager
+    def transaction_body():
+        token = in_body.set(True)
+        try:
+            yield
+        finally:
+            in_body.reset(token)
+
+    def run_transactional(client, operation, *args, transient=False, **kwargs):
+        with transaction_body():
+            return operation(client.transaction(), *args, **kwargs)
+
+    client_mod.run_transactional = run_transactional
+    client_mod.run_in_transaction = run_transactional
+    client_mod.transaction_body = transaction_body
+    client_mod.in_transaction_body = in_body.get
+    client_mod.is_expired_transaction_error = lambda error: False
+
     # The data-plane seam (database/_client.py's get_data_plane_firestore_client()):
     # memory_apply_store and screen/frame sync import
     # `data_plane_db` at their module boundary instead of the shared `db` above.
@@ -111,7 +135,6 @@ def install_canonical_write_runtime_stubs() -> list[str]:
 
     subscription_mod = types.ModuleType("utils.subscription")
     subscription_mod.get_default_basic_subscription = MagicMock()
-    subscription_mod.is_trial_paywalled = lambda uid: False
     subscription_mod.should_defer_desktop_processing = lambda uid: False
     subscription_mod.request_has_llm_byok_key = lambda: False
     subscription_mod.should_skip_omi_paid_postprocessing = lambda uid, uses_custom_stt=False, source=None: False
@@ -150,11 +173,12 @@ def install_canonical_write_runtime_stubs() -> list[str]:
 CLIENT_BINDING_DATABASE_MODULES = (
     "database.notifications",
     "database.conversations",
+    "database.transcript_pointer",
+    "database.conversation_terminal_title",
     "database.redis_db",
     "database.users",
     "database.memories",
     "database.action_items",
-    "database.tasks",
 )
 
 
@@ -231,8 +255,6 @@ def install_ws_i_heavy_import_stubs() -> list[str]:
         "utils.llm.clients",
         "utils.llm.gateway_client",
         "utils.llm.chat",
-        "utils.retrieval.rag",
-        "utils.other.hume",
         "utils.other.storage",
         "utils.analytics",
         "utils.conversations.calendar_linking",
@@ -276,7 +298,6 @@ def install_ws_i_heavy_import_stubs() -> list[str]:
 
     subscription_mod = types.ModuleType("utils.subscription")
     subscription_mod.get_default_basic_subscription = MagicMock()
-    subscription_mod.is_trial_paywalled = lambda uid: False
     subscription_mod.should_defer_desktop_processing = lambda uid: False
     subscription_mod.request_has_llm_byok_key = lambda: False
     subscription_mod.should_skip_omi_paid_postprocessing = lambda uid, uses_custom_stt=False, source=None: False
@@ -285,7 +306,6 @@ def install_ws_i_heavy_import_stubs() -> list[str]:
     vector_db_mod = AutoMockModule("database.vector_db")
     vector_db_mod.find_similar_memories = MagicMock(return_value=[])
     vector_db_mod.delete_memory_vector = MagicMock()
-    vector_db_mod.upsert_memory_vector = MagicMock()
     vector_db_mod.delete_memory_vectors_batch = MagicMock()
     vector_db_mod.upsert_memory_vectors_batch = MagicMock()
     vector_db_mod.upsert_action_item_vectors_batch = MagicMock()
@@ -299,10 +319,8 @@ def install_ws_i_heavy_import_stubs() -> list[str]:
 
     memories_mod = AutoMockModule("database.memories")
     memories_mod.save_memories = MagicMock()
-    memories_mod.delete_memories_for_conversation = MagicMock(return_value={"vector_delete_ids": []})
     memories_mod.get_memories = MagicMock(return_value=[])
     memories_mod.get_memory = MagicMock(return_value=None)
-    memories_mod.invalidate_memory = MagicMock()
     memories_mod.set_memory_kg_extracted = MagicMock()
     _set("database.memories", memories_mod)
 
@@ -315,7 +333,6 @@ def install_ws_i_heavy_import_stubs() -> list[str]:
         "database.redis_db",
         "database.conversations",
         "database.notifications",
-        "database.tasks",
         "database.trends",
         "database.action_items",
         "database.folders",
@@ -369,8 +386,6 @@ WS_I_HEAVY_STUB_MODULE_NAMES = (
     "utils.llm.clients",
     "utils.llm.gateway_client",
     "utils.llm.chat",
-    "utils.retrieval.rag",
-    "utils.other.hume",
     "utils.other.storage",
     "utils.analytics",
     "utils.conversations.calendar_linking",
@@ -388,7 +403,6 @@ WS_I_HEAVY_STUB_MODULE_NAMES = (
     "database.redis_db",
     "database.conversations",
     "database.notifications",
-    "database.tasks",
     "database.trends",
     "database.action_items",
     "database.folders",
@@ -461,10 +475,8 @@ def install_ws_j_heavy_import_stubs() -> list[str]:
 
     vector_db_mod = AutoMockModule("database.vector_db")
     vector_db_mod.find_similar_memories = MagicMock(return_value=[])
-    vector_db_mod.upsert_memory_vector = MagicMock()
     vector_db_mod.delete_memory_vector = MagicMock()
     vector_db_mod.delete_canonical_memory_vectors = MagicMock(return_value=True)
-    vector_db_mod.delete_pinecone_memory_vectors_by_id = MagicMock(return_value=0)
     vector_db_mod.delete_memory_vectors_batch = MagicMock()
     sys.modules["database.vector_db"] = vector_db_mod
     touched.append("database.vector_db")
@@ -547,7 +559,6 @@ def install_ws_m_heavy_import_stubs() -> list[str]:
     vector_db_mod.find_similar_memories = MagicMock(return_value=[])
     vector_db_mod.query_memory_vector_candidates = MagicMock(return_value=_EmptyVectorResult())
     vector_db_mod.delete_canonical_memory_vectors = MagicMock(return_value=True)
-    vector_db_mod.delete_pinecone_memory_vectors_by_id = MagicMock(return_value=0)
     sys.modules["database.vector_db"] = vector_db_mod
     touched.append("database.vector_db")
 
@@ -670,9 +681,7 @@ def install_consolidation_apply_stubs() -> list[str]:
     touched.extend(install_ws_i_heavy_import_stubs())
 
     review_queue_mod = AutoMockModule("database.review_queue")
-    review_queue_mod.create_review_conflict = MagicMock()
     review_queue_mod.purge_stale_review_conflicts_for_memories = MagicMock()
-    review_queue_mod.should_escalate_conflict = MagicMock(return_value=True)
     sys.modules["database.review_queue"] = review_queue_mod
     touched.append("database.review_queue")
 

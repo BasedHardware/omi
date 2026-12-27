@@ -9,6 +9,7 @@ import httpx
 
 from config.dream_agent import admission_for
 from config.rollout_cohorts import warm_rollout_cohorts
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils import dream_capacity
 from utils.dream_cost import (
     charge_attempts,
@@ -224,11 +225,12 @@ async def model_turn(
     prior_prompt_tokens=None,
     prior_message_count=0,
     cached_tokens_estimate=None,
+    reserved_only=False,
 ):
     if generated_compute_configured() and not await run_blocking(
         db_executor, generated_compute_allowed, uid, 'dream', allow_byok=False
     ):
-        raise CapacityWait('usage_budget_exhausted')
+        raise CapacityWait('cloud_admission_refused')
     if lane not in {MAIN_LANE, VERIFY_LANE}:
         raise ValueError('dream_invalid_lane')
     _estimate, completion = attempt_room(
@@ -242,6 +244,9 @@ async def model_turn(
     ceiling = _estimate + completion
     await warm_rollout_cohorts(uid)
     mode, allowlisted = admission_for(uid)
+    if reserved_only:
+        # Measurement calls (the value judge) never use on-demand capacity.
+        mode = 'reserved'
     model = await dream_capacity.available_model(mode=mode, owner_allowlisted=allowlisted)
     if model is None:
         # No dispatch: release the caller's minute hold before it pauses/re-reserves.
@@ -267,9 +272,13 @@ async def model_turn(
         }
     else:
         request.update(tools=list(mount.tools), tool_choice='auto')
-    if usage_sink is not None:
-        usage_sink['usage_unknown'] = True
     async with get_llm_gateway_semaphore():
+        if await run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=True):
+            if on_usage is not None:
+                await on_usage(_zero_turn())
+            raise ValueError('account_pending_deletion')
+        if usage_sink is not None:
+            usage_sink['usage_unknown'] = True
         response = await get_llm_gateway_client().post(
             get_llm_gateway_base_url() + '/v1/chat/completions',
             headers=headers,
@@ -336,4 +345,6 @@ async def model_turn(
         # Preserve the provider's thought signatures and tool ids on round trips.
         turn.messages = (message,)
         turn.value = message.get('content')
+    if usage_sink is not None and usage_sink.get('shadow') is not None:
+        usage_sink['shadow'].observe(request, turn)
     return turn

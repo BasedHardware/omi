@@ -1,3 +1,10 @@
+// The desktop home view and its capture-launch policy: restoring persisted
+// capture intent at launch, permission surfaces, and the entry tiles.
+//
+// PersistedCaptureLaunchPolicy reconciles stored intent with running services
+// because intent and runtime are stored independently -- a fresh launch and a
+// settings sync both need the same reconciliation instead of treating a
+// one-time readiness check as the source of truth.
 import AppKit
 import OmiTheme
 import SwiftUI
@@ -71,7 +78,6 @@ struct DesktopHomeView: View {
   @State private var showTryAskingPopup = false
   @State private var logoPulse = false
   @State private var lastActivationRefresh = Date.distantPast
-  @State private var didScheduleAgentVMProvisioning = false
   @State private var proactiveMonitoringStartGate = RetryableDelayedStartGate()
   @State private var isWaitingForScreenAnalysisKeys = false
   // Anchor for the proactive-monitoring warmup budget. Captured at view
@@ -227,8 +233,7 @@ struct DesktopHomeView: View {
         )
         await DesktopHomeSignedInStartup.loadDataIfAdmitted(
           loadAllData: { await viewModelContainer.loadAllData() },
-          scheduleConversationWarmup: scheduleConversationWarmup,
-          scheduleAgentVMProvisioning: scheduleAgentVMProvisioning
+          scheduleConversationWarmup: scheduleConversationWarmup
         )
       }
       // Refresh conversations when app becomes active (e.g. switching back from another app)
@@ -246,6 +251,12 @@ struct DesktopHomeView: View {
         // Reconcile persisted intent after returning from System Settings or
         // after a runtime service stopped while the app was inactive.
         restorePersistedCaptureServices(reason: "app active")
+      }
+      // An outage longer than the transcription reconnect budget ends the recording.
+      // Pick it up again without waiting for the user to open the window.
+      .onReceive(NotificationCenter.default.publisher(for: .networkDidBecomeAvailable)) { _ in
+        guard AccountCutoverControlManager.shared.isProductShellAdmitted else { return }
+        restorePersistedCaptureServices(reason: "network available")
       }
       .onChange(of: apiKeyService.isLoaded) { _, loaded in
         guard loaded, AccountCutoverControlManager.shared.isProductShellAdmitted else { return }
@@ -265,14 +276,13 @@ struct DesktopHomeView: View {
 
   private var mainContentWithLifecycle: some View {
     mainContentStartupLifecycle
-      // On sign-out: reset @AppStorage-backed onboarding flag and stop transcription.
+      // On sign-out: reset @AppStorage-backed onboarding flag.
       // hasCompletedOnboarding must be set here (in a View) because @AppStorage
       // on ObservableObject caches internally and ignores UserDefaults.removeObject().
-      // Stopping transcription here prevents FOREIGN KEY errors from an old
-      // transcription session writing to a new user's database.
+      // Recording is stopped by the owner transition itself, not by this view.
       .onReceive(NotificationCenter.default.publisher(for: .userDidSignOut)) { _ in
         log(
-          "DesktopHomeView: userDidSignOut — resetting hasCompletedOnboarding and stopping transcription"
+          "DesktopHomeView: userDidSignOut — resetting hasCompletedOnboarding"
         )
         chatFirstCapability.ownerDidChange(to: nil)
         resetSessionScopedStartupWarmups()
@@ -286,7 +296,6 @@ struct DesktopHomeView: View {
         appState.isLoadingConversations = false
         appState.isLoadingFolders = false
         appState.hasCompletedOnboarding = false
-        appState.stopTranscription()
       }
       .onReceive(NotificationCenter.default.publisher(for: .resetOnboardingRequested)) { _ in
         log(
@@ -313,7 +322,7 @@ struct DesktopHomeView: View {
             continue
           }
           log("DesktopHomeView: Triggering background file rescan")
-          await FileIndexerService.shared.backgroundRescan(
+          _ = await FileIndexerService.shared.backgroundRescan(
             fullDiskAccessGranted: await appState.refreshFullDiskAccess())
         }
       }
@@ -787,23 +796,8 @@ struct DesktopHomeView: View {
   private func resetSessionScopedStartupWarmups() {
     viewModelContainer.resetStartupState()
     didScheduleConversationWarmup = false
-    didScheduleAgentVMProvisioning = false
     proactiveMonitoringStartGate.finishAttempt()
     initialFileIndexingBackfill.releaseReservation()
-  }
-
-  private func scheduleAgentVMProvisioning() {
-    guard !didScheduleAgentVMProvisioning else { return }
-    didScheduleAgentVMProvisioning = true
-
-    let scheduled = viewModelContainer.scheduleSessionWarmup(
-      id: .agentVMProvisioning,
-      delay: StartupWarmupPolicy.agentVMProvisioningDelay,
-      onCancel: { didScheduleAgentVMProvisioning = false },
-      operation: {
-        await AgentVMService.shared.ensureProvisioned()
-      })
-    if !scheduled { didScheduleAgentVMProvisioning = false }
   }
 
   private func scheduleConversationWarmup() {
@@ -849,17 +843,13 @@ struct DesktopHomeView: View {
       onCancel: { initialFileIndexingBackfill.releaseReservation() },
       operation: {
         log("DesktopHomeView: Running delayed background file scan for existing user")
-        await FileIndexerService.shared.backgroundRescan(
+        let finished = await FileIndexerService.shared.backgroundRescan(
           fullDiskAccessGranted: await appState.refreshFullDiskAccess())
-        guard !Task.isCancelled,
-          sessionScope.matches(
+        initialFileIndexingBackfill.recordScan(
+          ranToItsEnd: finished && !Task.isCancelled,
+          sessionIsCurrent: sessionScope.matches(
             currentUserId: UserDefaults.standard.string(forKey: .authUserId),
-            isSignedIn: AuthState.shared.isSignedIn)
-        else {
-          initialFileIndexingBackfill.releaseReservation()
-          return
-        }
-        initialFileIndexingBackfill.markScanCompleted()
+            isSignedIn: AuthState.shared.isSignedIn))
         if initialFileIndexingBackfill.shouldMarkComplete {
           UserDefaults.standard.set(true, forKey: .hasCompletedFileIndexing)
           log(

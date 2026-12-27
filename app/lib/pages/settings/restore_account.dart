@@ -1,0 +1,288 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'package:omi/backend/http/api/account_deletion.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/startup/launch_shell.dart';
+import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/auth/finish_account_deletion.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
+
+class RestoreAccount extends StatefulWidget {
+  const RestoreAccount({
+    super.key,
+    required this.status,
+    required this.onRestored,
+    required this.onFinished,
+    this.restore,
+    this.finish,
+    this.phone,
+  });
+
+  final AccountDeletionStatus status;
+  final VoidCallback onRestored;
+  final VoidCallback onFinished;
+  final Future<ApiResult<bool>> Function()? restore;
+  final Future<ApiResult<bool>> Function()? finish;
+  @visibleForTesting
+  final LocalWalSync? phone;
+
+  @override
+  State<RestoreAccount> createState() => _RestoreAccountState();
+}
+
+class _RestoreAccountState extends State<RestoreAccount> {
+  bool _busy = false;
+  bool _restoring = true;
+  bool _confirmFinish = false;
+
+  Future<void> _act(bool restoring) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _restoring = restoring;
+    });
+    final page = context;
+    AccountToDelete asked = (uid: '', signIn: 0);
+    // The page speaks only to the account that asked, and that one can be gone when the answer comes.
+    bool stillHere() => mounted && !accountToDeleteReplaced(asked);
+    try {
+      asked = accountToDelete();
+      // From here the server's word decides about recordings, also if the app closes before it has used the answer.
+      if (restoring) await endUnfinishedDeletion(asked.uid);
+      final result = restoring
+          ? await (widget.restore ?? const AccountDeletionApi().restore)()
+          : await (widget.finish ?? const AccountDeletionApi().finishDeleting)();
+      if (result case ApiSuccess<bool>(data: true)) {
+        if (restoring) {
+          // An answer to an earlier sign-in must not end what the current one has asked for.
+          if (accountToDelete() != asked) return;
+          AuthService.instance.accountReturned(asked.uid);
+          final restored = accountToDelete();
+          await settleDeletedAccount(asked.uid, AccountStanding.active, phone: widget.phone);
+          if (mounted && accountToDelete() == restored) widget.onRestored();
+        } else {
+          // An accepted deletion is finished on the phone, also when the page is gone. It checks the context itself.
+          // ignore: use_build_context_synchronously
+          await clearFinishedDeletion(page, asked);
+          if (stillHere()) widget.onFinished();
+        }
+      } else if (mounted && stillHere()) {
+        OmiFeedback.error(context, restoring ? context.l10n.somethingWentWrong : context.l10n.deleteAccountFailed);
+      }
+    } catch (_) {
+      if (mounted && stillHere()) {
+        OmiFeedback.error(context, restoring ? context.l10n.somethingWentWrong : context.l10n.deleteAccountFailed);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _confirmFinishDeleting() {
+    final label = context.l10n.deleteFinishNowButton;
+    _showFinishConfirmation().catchError((Object error, StackTrace stack) {
+      OmiButton.reportOnPressedError(error, stack, label: label);
+    });
+  }
+
+  Future<void> _showFinishConfirmation() async {
+    if (_busy) return;
+    final confirmed = await showOmiConfirm(
+      context,
+      title: context.l10n.deleteFinishNowTitle,
+      message: context.l10n.deleteFinishNowWarning,
+      confirmLabel: context.l10n.deleteFinishNowButton,
+      destructive: true,
+    );
+    if (confirmed && mounted) await _act(false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final remaining = widget.status.restoreDaysRemainingAt(DateTime.now());
+    return Scaffold(
+      backgroundColor: OmiColors.surface0,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(OmiSpacing.xl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: OmiSpacing.xl),
+              Text(context.l10n.deleteRestoreTitle, style: OmiType.title2),
+              const SizedBox(height: OmiSpacing.sm),
+              Text(context.l10n.deleteRestoreSubtitle, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+              const SizedBox(height: OmiSpacing.lg),
+              Expanded(
+                child: ListView(
+                  children: [
+                    OmiSettingsGroup(children: [
+                      OmiSettingsRow(title: context.l10n.deleteRestoreKeepData),
+                      OmiSettingsRow(title: context.l10n.deleteRestoreBillingNotice),
+                    ]),
+                    const SizedBox(height: OmiSpacing.md),
+                    if (remaining.available) ...[
+                      Text(
+                        remaining.days == 0
+                            ? context.l10n.deleteRestoreLessThanDayRemaining
+                            : context.l10n.deleteRestoreDaysRemaining(remaining.days),
+                        style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              OmiButton(
+                key: const Key('restore_my_account'),
+                label: context.l10n.deleteRestoreButton,
+                expand: true,
+                isLoading: _busy && _restoring,
+                onPressed: _busy ? null : () => _act(true),
+              ),
+              const SizedBox(height: OmiSpacing.xs),
+              if (_confirmFinish)
+                OmiButton.destructive(
+                  key: const Key('finish_deleting_confirm'),
+                  isLoading: _busy && !_restoring,
+                  label: context.l10n.deleteFinishNowButton,
+                  expand: true,
+                  onPressed: _busy ? null : _confirmFinishDeleting,
+                )
+              else
+                OmiButton.secondary(
+                  key: const Key('finish_deleting'),
+                  label: context.l10n.deleteFinishButton,
+                  expand: true,
+                  onPressed: _busy ? null : () => setState(() => _confirmFinish = true),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Construct product widgets only after status is known. Older endpoints are
+/// supported, while network failures remain retryable rather than masquerading as active accounts.
+class AccountDeletionGate extends StatefulWidget {
+  const AccountDeletionGate(
+      {super.key,
+      required this.check,
+      required this.productBuilder,
+      required this.onFinished,
+      required this.onRestored,
+      this.onAdmitted,
+      this.onErrorShown});
+
+  /// Without `refresh`, answers with the account's latest check: the same future until a newer one starts.
+  final Future<ApiResult<AccountDeletionStatus>> Function({bool refresh}) check;
+  final WidgetBuilder productBuilder;
+  final VoidCallback onFinished;
+  final VoidCallback onRestored;
+
+  /// Called when a check lets the account in without a restart ([onRestored] restarts on its own).
+  final VoidCallback? onAdmitted;
+
+  /// Called once per check whose failure was drawn as the error page.
+  final void Function(ApiProblemKind)? onErrorShown;
+
+  @override
+  State<AccountDeletionGate> createState() => _AccountDeletionGateState();
+}
+
+class _AccountDeletionGateState extends State<AccountDeletionGate> {
+  late Future<ApiResult<AccountDeletionStatus>> _status;
+  Future<ApiResult<AccountDeletionStatus>>? _following;
+  bool _answered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _watch(widget.check(), admits: true);
+  }
+
+  @override
+  void didUpdateWidget(AccountDeletionGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    unawaited(_followNewer());
+  }
+
+  void _watch(Future<ApiResult<AccountDeletionStatus>> status, {bool admits = false}) {
+    _status = status;
+    _following = null;
+    unawaited(status.then((result) {
+      if (!mounted || !identical(status, _status)) return;
+      switch (result) {
+        case ApiSuccess<AccountDeletionStatus>(:final data):
+          _answered = true;
+          // A page opened over the product would cover the answer that replaces it.
+          if (data.pendingDeletion) Navigator.of(context).popUntil((route) => route.isFirst);
+          if (admits && !data.pendingDeletion) widget.onAdmitted?.call();
+        case ApiFailure<AccountDeletionStatus>(:final problem):
+          // Counted once drawn: a newer answer that is already here replaces it within the same frame.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && identical(status, _status)) widget.onErrorShown?.call(problem.kind);
+          });
+      }
+    }));
+  }
+
+  /// Sign-in checks the account once more when it finishes. A successful answer replaces a check that failed
+  /// or is still running, and "being deleted" also replaces "active". A newer failure changes nothing.
+  Future<void> _followNewer() async {
+    final newer = widget.check();
+    if (identical(newer, _status) || identical(newer, _following)) return;
+    _following = newer;
+    final result = await newer;
+    if (!mounted || !identical(newer, _following) || result is! ApiSuccess<AccountDeletionStatus>) return;
+    if (_answered && !result.data.pendingDeletion) return;
+    setState(() => _watch(newer, admits: true));
+  }
+
+  Future<void> _retry() async {
+    final next = widget.check(refresh: true);
+    setState(() => _watch(next));
+    final result = await next;
+    if (!mounted) return;
+    // Restart shell initialization too: its first attempt may have stopped
+    // behind the unavailable status, before loading any product providers.
+    if (result case ApiSuccess<AccountDeletionStatus>(data: final status) when !status.pendingDeletion) {
+      widget.onRestored();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<ApiResult<AccountDeletionStatus>>(
+        future: _status,
+        builder: (context, snapshot) {
+          final result = snapshot.data;
+          if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
+            if (!data.pendingDeletion) return widget.productBuilder(context);
+            return RestoreAccount(
+              status: data,
+              onRestored: () {
+                _watch(widget.check(refresh: true));
+                widget.onRestored();
+              },
+              onFinished: widget.onFinished,
+            );
+          }
+          if (snapshot.connectionState != ConnectionState.done) return LaunchWaiting(onRetry: _retry);
+          return Scaffold(
+            backgroundColor: OmiColors.surface0,
+            body: OmiErrorState(
+              key: const Key('deletion_status_retry'),
+              message: context.l10n.somethingWentWrong,
+              onRetry: _retry,
+            ),
+          );
+        },
+      );
+}

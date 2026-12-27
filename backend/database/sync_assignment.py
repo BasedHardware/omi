@@ -6,10 +6,50 @@ import os
 import time
 from google.cloud import firestore
 import config.speaker_match_scores as match_scores
+from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, OPEN_LOOP_EXTRACTIONS_FIELD
+
+
+class SyncAssignmentDiscovery:
+    """One bounded discovery per call, reused across read-only target rerouting."""
+
+    def __init__(self, lineage_eligible: bool):
+        self.lineage_eligible = lineage_eligible
+        self.candidate_ids: tuple[str, ...] = ()
+        self.lookup: dict = {'lookup_complete': False, 'incomplete_reason': 'discovery_skipped'}
+        self.attempted = False
+
+    def plan_kwargs(self) -> dict:
+        if not self.lineage_eligible:
+            return {}
+        return {
+            'live_lookup_complete': self.lookup.get('lookup_complete', False),
+            'live_lookup_incomplete_reason': self.lookup.get('incomplete_reason'),
+            'discover_on_reroute': not self.attempted,
+        }
+
+    def discover(self, user_ref, incoming, find_candidates):
+        self.attempted = True
+        # A lookup that omits diagnostics differs from one that never ran.
+        self.lookup.clear()
+        self.candidate_ids = find_candidates(
+            user_ref, incoming, **({'diagnostics': self.lookup} if self.lineage_eligible else {})
+        )
+
+    def run(self, assign, attempted_canonical, discover):
+        from utils.sync.assignment import SyncAssignmentDiscoveryRequired, run_with_size_limit_backstop
+
+        try:
+            return run_with_size_limit_backstop(assign, attempted_canonical)
+        except SyncAssignmentDiscoveryRequired:
+            discover()
+            return run_with_size_limit_backstop(assign, attempted_canonical)
 
 
 def encode_sync_assignment_plan(uid: str, client: Any, transaction: Any, payload: dict, current: dict | None) -> dict:
-    from database import conversations
+    from database import conversations, home_visibility_index
+    from database.batch_summary_debt import arm_projection_summary
+
+    arm_projection_summary(uid, client, transaction, payload, current)
 
     if current and current.get('has_transcript_corrections'):
         from utils.agent_capabilities.transcripts import load_entries, preserves_correction_anchors
@@ -28,7 +68,33 @@ def encode_sync_assignment_plan(uid: str, client: Any, transaction: Any, payload
         uid,
         payload.get('data_protection_level') or 'enhanced',
         preserve_transcript_identity=bool(current and current.get('has_transcript_corrections')),
+        conversation_state=current,
     )
+    if current is not None and OPEN_LOOP_EXTRACTIONS_FIELD in current:
+        # The decoded plan never carries retained extractions (the encoded blob
+        # must not reach the logical encoder), and the stored row is their only
+        # authoritative source on an existing row. An unchanged protection level
+        # carries the stored blob and its marker verbatim — no decrypt/decompress
+        # on the transaction replay path. A level change strictly decodes and
+        # re-protects; an unreadable blob then aborts before any write, never
+        # becomes empty content.
+        level = payload.get('data_protection_level') or 'enhanced'
+        if (current.get('data_protection_level') or 'standard') == level:
+            encoded[OPEN_LOOP_EXTRACTIONS_FIELD] = current[OPEN_LOOP_EXTRACTIONS_FIELD]
+            encoded[OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD] = current.get(OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD)
+        else:
+            retained = conversations.decode_open_loop_extractions(
+                uid,
+                current[OPEN_LOOP_EXTRACTIONS_FIELD],
+                bool(current.get(OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD)),
+            )
+            encoded.update(
+                conversations._prepare_conversation_for_write(  # type: ignore[reportPrivateUsage]
+                    {OPEN_LOOP_EXTRACTIONS_FIELD: retained},
+                    uid,
+                    level,
+                )
+            )
     conversations.guard_match_score_size(encoded, current)
     if (
         current
@@ -37,23 +103,37 @@ def encode_sync_assignment_plan(uid: str, client: Any, transaction: Any, payload
         and current.get('data_protection_level') != payload.get('data_protection_level')
     ):
         encoded[match_scores.FIELD] = firestore.DELETE_FIELD
-    return encoded
+    return home_visibility_index.stamp(encoded, current)
 
 
-def run_sync_assignment(client: Any, assign: Any, full_ids: frozenset[str], *, retry_contention: bool = False):
-    from database._client import run_transactional
+def run_sync_assignment(
+    client: Any,
+    assign: Any,
+    full_ids: frozenset[str],
+    *,
+    retry_contention: bool = False,
+):
+    from database.transcript_pointer import run_preloaded_transactional as run_transactional
     from database.firestore_transaction_retry import run_with_transaction_contention_retry
 
-    if (
+    use_sdk_retries = (
         not retry_contention
         and os.getenv('SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED', 'false').strip().lower() != 'true'
-    ):
-        return run_transactional(client, assign, full_ids=full_ids)
-    return run_with_transaction_contention_retry(
-        client.transaction,
-        lambda transaction: run_transactional(client, assign, full_ids=full_ids, initial_transaction=transaction),
-        operation_name='sync_assignment',
     )
+
+    def run(**kwargs):
+        if use_sdk_retries:
+            return run_transactional(client, assign, full_ids=full_ids, **kwargs)
+        return run_with_transaction_contention_retry(
+            client.transaction,
+            # The outer budget owns every attempt, including ID expiry.
+            lambda transaction: run_transactional(
+                client, assign, full_ids=full_ids, initial_transaction=transaction, attempts=1, **kwargs
+            ),
+            operation_name='sync_assignment',
+        )
+
+    return run()
 
 
 class SyncAssignmentClock:

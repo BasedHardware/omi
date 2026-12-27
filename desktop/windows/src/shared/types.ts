@@ -27,8 +27,18 @@ import type {
 /** Cap for PCM chunks queued while an audio lane is becoming ready (~5s of
  *  16kHz mono int16). Shared by BOTH pre-ready buffers — the renderer's
  *  pre-session queue (usePushToTalk) and the main process's pre-OPEN WebSocket
- *  buffer (omiListen) — so the two windows can't silently diverge. */
+ *  buffer (omiListen) — so the two windows can't silently diverge. A conversation
+ *  session holds far more: see LISTEN_RECONNECT_MAX_BYTES. */
 export const PCM_PENDING_MAX_BYTES = 16000 * 2 * 5
+
+/** Give up on one handshake after this long (macOS uses the same 10s), so the
+ *  reconnect schedule has a known worst case. */
+export const LISTEN_HANDSHAKE_TIMEOUT_MS = 10_000
+/** Memory limit for audio held while the socket is down: 360s of 16kHz s16le mono,
+ *  11.52 MB. Covers the renderer's whole retry schedule (liveRescue.ts: ten
+ *  attempts, about 336s with jitter, the 429 floor and every handshake timing out).
+ *  Memory only: this audio is never written to disk. */
+export const LISTEN_RECONNECT_MAX_BYTES = 16000 * 2 * 360
 
 /** IPC channel main broadcasts on a GPU-process crash (app.on('child-process-gone')
  *  in main/index.ts) so every window's WebGL surfaces can remount. Shared so the
@@ -173,8 +183,10 @@ export type ConversationSyncPatch = {
   cloudId?: string | null
   /** Set (or clear with null) the last sync error. Omit to leave as-is. */
   syncError?: string | null
-  /** Bump sync_attempts by one (set when a POST attempt starts). */
-  incrementAttempts?: boolean
+  /** Count one more attempt, or start the count again at one. Omit to leave as-is. */
+  attempts?: 'add' | 'restart'
+  /** Change nothing unless the row is still in this state. */
+  onlyFrom?: ConversationSyncState
 }
 
 // Capture modes a recording session can start in. 'mic' = audio only;
@@ -249,6 +261,9 @@ export type ListenStartArgs = {
    *  of stranding a half-recorded one. Regenerated per conversation (after each
    *  finalize/silence boundary); re-used across reconnects within one conversation. */
   clientConversationId?: string
+  /** Conversation mode only: hold audio for the whole reconnect schedule and replay it
+   *  paced. `false` restores the short buffer. Fixed when the session is created. */
+  longReconnectBuffer?: boolean
 }
 
 export type ListenMessage =
@@ -257,6 +272,9 @@ export type ListenMessage =
   | { sessionId: string; kind: 'event'; event: ListenEvent }
   | { sessionId: string; kind: 'error'; message: string; fatal: boolean }
   | { sessionId: string; kind: 'closed'; code: number; reason: string }
+  // Audio held across a disconnect has been sent. Only for a long replay, or when
+  // the buffer limit dropped audio.
+  | { sessionId: string; kind: 'replayed'; replayedSeconds: number; droppedSeconds: number }
 
 // ───────────────────────── Capture window IPC ─────────────────────────
 // The hidden always-alive capture window (renderer #/capture) owns ALL audio +
@@ -288,6 +306,8 @@ export type CaptureCommand =
   // Rebuild the warm mic graph (silent-mic recovery escalation, A7b) — the capture
   // window tears down + reopens getUserMedia with a retry ladder. Fire-and-forget.
   | { type: 'ptt-rebuild' }
+  // Main → capture window: the PC resumed or was unlocked.
+  | { type: 'system-wake' }
   // A decorative desktop-video session (the screen-record mode's preview stream).
   // `sourceId` is the user-picked capture source; the capture window falls back to
   // the primary screen when it's absent.
@@ -693,6 +713,12 @@ export type OmiBridgeApi = {
   insertLocalConversation: (c: LocalConversation) => Promise<void>
   getLocalConversation: (id: string) => Promise<LocalConversation | null>
   listLocalConversations: () => Promise<LocalConversation[]>
+  pruneSyncedRecording: (
+    id: string,
+    cloudId: string,
+    endedAt: number,
+    transcript: string
+  ) => Promise<boolean>
   deleteLocalConversation: (id: string) => Promise<void>
   updateLocalConversationTitle: (id: string, title: string) => Promise<void>
   /** Persist an outbox transition for a local conversation (cloud sync). */
@@ -702,6 +728,14 @@ export type OmiBridgeApi = {
    *  stale-snapshot second driver from re-POSTing. `resetAttempts` restarts the
    *  attempt counter (manual re-sync of a wedged row). */
   claimConversationForPosting: (id: string, resetAttempts?: boolean) => Promise<boolean>
+  /** The upload gate shared by every window (main/ipc/uploadGate.ts). A null ticket
+   *  means uploads are paused; each ticket needs one endUpload. */
+  beginUpload: () => Promise<number | null>
+  mayUpload: (ticket: number | null) => Promise<boolean>
+  endUpload: (id: string) => Promise<void>
+  /** Resolves once no upload can start and those already sent have finished (capped). */
+  pauseUploads: () => Promise<void>
+  resumeUploads: () => Promise<void>
   // --- Track 4: conversation folders / starred (local cache + mirror) ---
   /** Cached folders for instant paint (ordered), reconciled from /v1/folders. */
   listConversationFolders: () => Promise<ConversationFolder[]>
@@ -740,8 +774,10 @@ export type OmiBridgeApi = {
   recordVoiceTurnFailure: (idempotencyKey: string, error: string) => Promise<void>
   /** Sign-out teardown: delete every user-scoped local table (conversations,
    *  captions, local KG, rewind frames, app usage, insights, indexed files) so a
-   *  different account on this machine starts clean. */
-  wipeUserData: () => Promise<void>
+   *  different account on this machine starts clean. `uid` is the account that is
+   *  leaving: 'sign-out' also erases its Rewind files, 'switch' keeps its Rewind
+   *  history for when it returns. */
+  wipeUserData: (uid: string | null, change: 'sign-out' | 'switch') => Promise<void>
   // The mic record chord (default Ctrl+Space, rebindable via setRecordHotkey)
   // fires on channel 'recorder:hotkey' from main; the callback receives the
   // capture mode to toggle ('mic'). Returns an unsubscribe function.
@@ -754,7 +790,8 @@ export type OmiBridgeApi = {
   onGpuContextLost: (cb: () => void) => () => void
   // Omi v4/listen WebSocket sessions (main-process owned).
   listenStart: (args: ListenStartArgs) => Promise<void>
-  listenStop: (sessionId: string) => Promise<void>
+  /** Resolves with the seconds of captured audio the session could not deliver. */
+  listenStop: (sessionId: string) => Promise<number>
   /** Push a PCM16 chunk for an active listen session. Fire-and-forget. */
   listenFeed: (sessionId: string, pcm: ArrayBuffer) => void
   /** Ask a PTT session to finalize: flush buffered audio and trigger the backend's
@@ -817,7 +854,7 @@ export type OmiBridgeApi = {
   /** Open a Stripe Checkout URL in a modal in-app window; resolves when the flow
    *  completes ('success'/'cancel' at the backend redirect) or the user closes it
    *  ('closed'). Only displays Stripe's hosted page — completes no payment. */
-  openCheckout: (url: string) => Promise<CheckoutOutcome>
+  openCheckout: (url: string, onShown: () => void) => Promise<CheckoutOutcome>
   /** Open a web URL (e.g. the Stripe customer portal) in the system browser. */
   openExternalUrl: (url: string) => Promise<boolean>
   /** Poll an external-integration developer's setup-completed webhook from the
@@ -837,21 +874,17 @@ export type OmiBridgeApi = {
     cb: (p: { deleted: number; failed: number; total: number; done: boolean }) => void
   ) => () => void
   // --- Track 3 (AI user profile) ---
-  // Once-daily synthesized "about the user" doc, generated + stored + synced in
-  // the main process. The renderer pushes a session (Firebase token + base URLs)
-  // since the token lives renderer-side, and drives generation.
+  // The backend owns the synthesized "about the user" profile (generation,
+  // cadence, storage). Main is a reader: it caches the last GET for its prompt
+  // consumers and proxies refresh/edit/delete. The renderer still pushes a session
+  // (Firebase token + base URLs) since the token lives renderer-side.
   aiProfileSetSession: (
     session: { apiBase: string; desktopApiBase: string; token: string } | null
   ) => Promise<void>
-  aiProfileGenerateNow: (session?: {
-    apiBase: string
-    desktopApiBase: string
-    token: string
-  }) => Promise<AiUserProfileRecord>
-  aiProfileGetLatest: () => Promise<AiUserProfileRecord | null>
-  aiProfileEdit: (id: number, text: string) => Promise<void>
-  aiProfileDelete: (id: number) => Promise<void>
-  aiProfileDeleteAll: () => Promise<void>
+  aiProfileGet: () => Promise<AiProfileResult<AiUserProfile | null>>
+  aiProfileRefresh: () => Promise<AiProfileResult<AiUserProfile>>
+  aiProfileEdit: (text: string) => Promise<AiProfileResult<AiUserProfile>>
+  aiProfileDelete: () => Promise<AiProfileResult<null>>
   // --- Main-process token PULL (session freshness) ---
   // The push relay above can stall when this hidden window's background timers are
   // throttled, leaving main's cached token expired. So main can PULL a fresh token
@@ -1020,8 +1053,11 @@ export type OmiBridgeApi = {
   ) => Promise<{ captured: boolean; reason?: string }>
   onRewindCaptureNow: (cb: () => void) => () => void
   onRewindSettings: (cb: (s: RewindSettings) => void) => () => void
+  /** Tell main which account is signed in (null: none). Screen capture is paused
+   *  until this is set, and again on sign-out. */
+  rewindSetAccount: (uid: string | null) => Promise<void>
   /** Runtime capture directive (pause + effective cadence) the main process derives
-   *  from OS power/lock state; the capture host prefers it over the base interval. */
+   *  from OS power/lock state and sign-in; the capture host prefers it over the base interval. */
   rewindGetCaptureDirective: () => Promise<RewindCaptureDirective>
   onRewindCaptureDirective: (cb: (d: RewindCaptureDirective) => void) => () => void
   /** Capture the primary screen once and OCR it, returning the recognized text
@@ -1037,12 +1073,6 @@ export type OmiBridgeApi = {
   relaunchApp: () => void
   insightGetSettings: () => Promise<InsightSettings>
   insightSetSettings: (patch: Partial<InsightSettings>) => Promise<InsightSettings>
-  proactivityNotificationRendered: (itemID: string) => void
-  proactivityNotificationFeedback: (itemID: string, action: 'thumbs_up' | 'thumbs_down') => void
-  proactivityNotificationPending: () => Promise<InsightPayload | null>
-  onProactivityNavigate: (callback: (target: { kind: string; id: string }) => void) => () => void
-  proactivityTargetRendered: (target: { kind: string; id: string }) => void
-  proactivityNotificationOpen: (itemID: string) => void
   insightDismiss: () => void
   /** Toast renderer → main: pause/resume the auto-dismiss while hovered. */
   insightHoverStart: () => void
@@ -1065,6 +1095,8 @@ export type OmiBridgeApi = {
   // --- What's new (Phase 8) ---
   /** Toast renderer subscribes to post-update what's-new payloads. */
   onWhatsNewToast: (cb: (p: WhatsNewPayload) => void) => () => void
+  /** Main window → main: show the pop-up if this version was just updated into. */
+  whatsNewShow: () => void
   /** Toast renderer → main: fetch the pending what's-new payload on mount. */
   whatsNewGetPending: () => Promise<WhatsNewPayload | null>
   /** Toast renderer → main: open the GitHub release notes in the browser. */
@@ -2073,7 +2105,7 @@ export type RewindCaptureDiagnostics = {
 }
 
 /** Runtime capture directive pushed main→renderer, derived from OS power/lock state.
- *  `paused` tears down the capture stream (sleep/lock); `intervalMs` is the effective
+ *  `paused` tears down the capture stream (sleep/lock/signed out); `intervalMs` is the effective
  *  cadence (base × battery multiplier). Separate from the persisted RewindSettings. */
 export type RewindCaptureDirective = {
   paused: boolean
@@ -2194,8 +2226,6 @@ export type AssistantSettingsView = {
 }
 
 export type InsightPayload = {
-  /** Main-owned v2 identity; renderer sends only this ID back, never a destination. */
-  proactivityItemID?: string
   headline: string // <= 5 words
   advice: string // 1-2 sentences, <= ~100 chars
   reasoning: string
@@ -2215,24 +2245,40 @@ export type InsightNotificationStyle = 'omi' | 'native'
 // three sets mirror the macOS reference implementation; see src/main/ipc/db.ts
 // for the tables and readers/writers.
 
-// Local history of the daily-synthesized AI User Profile. The backend is the
-// source of truth; local rows exist so the stage-2 consolidation can read up to
-// 5 past profiles.
-export type AiUserProfileRecord = {
-  id: number
+// The backend-owned AI User Profile (users/{uid}.ai_user_profile), as read from
+// GET /v1/users/ai-profile. There is no local history: the backend keeps one
+// current profile and regenerates it itself. Local mirror of the API shape until
+// omiApi.generated.ts carries `source` / `refreshed_at`.
+export type AiUserProfileSource = 'backend' | 'user_edit' | 'exploration' | 'client'
+
+export type AiUserProfile = {
   profileText: string
-  dataSourcesUsed: string[] // parsed from the stored JSON array (never null)
-  generatedAt: number // epoch ms
-  backendSynced: boolean
+  /** When this text was produced (epoch ms), or null when the backend omits it. */
+  generatedAt: number | null
+  /** Item count the backend fed to synthesis. */
+  dataSourcesUsed: number
+  source: AiUserProfileSource | null
+  /** When the backend last generated it (epoch ms), or null. */
+  refreshedAt: number | null
 }
 
-// Insert input: id is assigned by SQLite; backendSynced defaults to false.
-export type AiUserProfileInput = {
-  profileText: string
-  dataSourcesUsed?: string[]
-  generatedAt: number
-  backendSynced?: boolean
-}
+/** Failure classes the profile IPCs report. The renderer turns each into its own
+ *  plain-English line (never a raw backend body). */
+export type AiProfileErrorCode =
+  | 'not_signed_in'
+  | 'usage_exhausted' // 402
+  | 'in_progress' // 409
+  | 'insufficient_data' // 422
+  | 'synthesis_failed' // 502
+  | 'rate_limited' // 429
+  | 'auth_expired' // 401/403
+  | 'invalid_edit' // empty or over the 10,000-char cap (checked before sending)
+  | 'network'
+  | 'unknown'
+
+/** IPC result envelope. Errors travel as data: an Electron invoke rejection only
+ *  carries a wrapped message string, which is a poor channel for a status code. */
+export type AiProfileResult<T> = { ok: true; value: T } | { ok: false; code: AiProfileErrorCode }
 
 export type FocusSessionStatus = 'focused' | 'distracted'
 
@@ -2483,7 +2529,7 @@ export type TaskRerank = { backendId: string; newPosition: number }
 
 /** main → renderer signal that a task mutation the user saw did NOT stick. Carries
  *  the op and a ready-to-display message (`onTasksOpFailed`). */
-export type TaskOpFailure = { op: 'delete'; message: string }
+export type TaskOpFailure = { op: 'delete' | 'update'; message: string }
 
 /** Fields the renderer supplies to create a task (`tasks:create`). Only
  *  description/completed/dueAt/conversationId reach the backend; priority/category/

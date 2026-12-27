@@ -8,6 +8,7 @@ from typing import Any, Awaitable, Callable, Protocol, cast
 
 from starlette.websockets import WebSocketState
 
+from utils.ws_drain import listen_restart_started
 from models.message_event import MessageServiceStatusEvent
 from utils.metrics import OMI_LIVE_STT_MISALIGNED_FRAMES_TOTAL
 from utils.metrics import OMI_LISTEN_STT_UNAVAILABLE_TOTAL
@@ -36,6 +37,7 @@ from utils.stt.live_reason import (
 from config.live_stt_recovery import recovery_enabled, session_recovery_enabled
 from utils.stt.recovery_state import current_recovery
 from utils.stt.live_outcome import LiveLegOutcome
+from utils.stt.local_send_diagnostics import record_local_send_failure
 from utils.stt.stream_close import (
     ACCOUNT_REJECTION_REASONS,
     PROVIDER_AUTH_REJECTED,
@@ -257,6 +259,11 @@ class PendingLiveFailover:
             **capacity_fallback_kwargs(self.capacity_subtype, self.replay_lag_diagnostics),
         )
 
+    def note_never_dialed(self) -> None:
+        """Label a replacement that was never dialed as unavailable, not as the provider the selector named."""
+        self.to_mode = 'unavailable'
+        self.note_failure(None)
+
     def note_failure(self, typed_reason: str | None, *, continuing: bool = False) -> None:
         if self._settled:
             return
@@ -466,6 +473,16 @@ def note_typed_provider_death(stt_socket: Any, provider: str | None) -> bool:
         typed = getattr(stt_socket, 'typed_death_reason', None)
     except Exception:
         return False
+    # Direct window POSTs already settled the contacted GPU's circuit. Never
+    # reclassify a pod failure as evidence against every sibling in the fleet.
+    # Credential/account evidence must still follow the hard family bench.
+    if provider == 'parakeet' and typed in {'provider_5xx', 'timeout', 'connection_lost', 'capacity_full'}:
+        try:
+            raw = getattr(stt_socket, 'raw', stt_socket)
+            if getattr(raw, 'replica_scoped', False) is True:
+                return True
+        except Exception:
+            pass  # observation must not prevent the normal terminal path
     if typed not in _CIRCUIT_OPENING_REASONS:
         return False
     endpoint: str | None = None
@@ -636,6 +653,8 @@ async def send_live_stt_audio(
         OMI_LIVE_STT_MISALIGNED_FRAMES_TOTAL.labels(provider=bounded_provider(provider), stage='buffer').inc()
 
     async def _recoverable_failure(reason: str) -> None:
+        if listen_restart_started(websocket):
+            return
         if session_recovery_enabled(getattr(session, 'receiver', None)):
             # A synchronous enqueue can latch capacity_full before returning
             # False. Preserve that local cause rather than benching a healthy
@@ -648,7 +667,7 @@ async def send_live_stt_audio(
             return
         if attempt_failover is not None and await attempt_failover():
             return
-        if outcome is not None and outcome.owner_closing:
+        if listen_restart_started(websocket) or (outcome is not None and outcome.owner_closing):
             return  # Client teardown can win while replacement admission awaits.
         receiver = getattr(session, 'receiver', None)
         if session_recovery_enabled(receiver):
@@ -705,10 +724,12 @@ async def send_live_stt_audio(
         # A socket that predates the capture-position seam: send without it.
         try:
             accepted = stt_socket.send(audio)
-        except Exception:
+        except Exception as error:
+            record_local_send_failure(provider, 'send_call', stt_socket, error)
             await _recoverable_failure('send_failed')
             return False
-    except Exception:
+    except Exception as error:
+        record_local_send_failure(provider, 'send_call', stt_socket, error)
         await _recoverable_failure('send_failed')
         return False
 

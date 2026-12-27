@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from omi_cli.main import app, main
+from omi_cli.models import CONVERSATION_TEXT_MAX_LENGTH, CONVERSATION_TITLE_MAX_LENGTH
 
 
 def test_conversation_list_renders(authed_profile, respx_mock, cli_runner) -> None:
@@ -40,6 +41,38 @@ def test_conversation_create_posts_text(authed_profile, respx_mock, cli_runner) 
     body = json.loads(route.calls.last.request.content)
     assert body["text"].startswith("the weather")
     assert body["language"] == "en"
+
+
+def test_conversation_create_rejects_oversize_text_without_sending(authed_profile, respx_mock, cli_runner) -> None:
+    route = respx_mock.post("/v1/dev/user/conversations").respond(
+        json={"id": "c1", "status": "completed", "discarded": False}
+    )
+    oversize = "x" * (CONVERSATION_TEXT_MAX_LENGTH + 1)
+    result = cli_runner.invoke(app, ["conversation", "create", "--text", oversize])
+    assert result.exit_code == 1  # EXIT_USAGE
+    assert "too long" in result.stderr.lower()
+    # The point of the check: the write budget is not spent on a doomed request.
+    assert not route.called
+
+
+def test_conversation_create_accepts_text_at_the_limit(authed_profile, respx_mock, cli_runner) -> None:
+    route = respx_mock.post("/v1/dev/user/conversations").respond(
+        json={"id": "c1", "status": "completed", "discarded": False}
+    )
+    at_limit = "x" * CONVERSATION_TEXT_MAX_LENGTH
+    result = cli_runner.invoke(app, ["conversation", "create", "--text", at_limit])
+    assert result.exit_code == 0, result.stderr
+    assert len(json.loads(route.calls.last.request.content)["text"]) == CONVERSATION_TEXT_MAX_LENGTH
+
+
+def test_conversation_update_rejects_oversize_title_without_sending(authed_profile, respx_mock, cli_runner) -> None:
+    route = respx_mock.patch("/v1/dev/user/conversations/c1").respond(json={"id": "c1"})
+    result = cli_runner.invoke(
+        app, ["conversation", "update", "c1", "--title", "t" * (CONVERSATION_TITLE_MAX_LENGTH + 1)]
+    )
+    assert result.exit_code == 1  # EXIT_USAGE
+    assert "too long" in result.stderr.lower()
+    assert not route.called
 
 
 def test_conversation_get_includes_transcript_param(authed_profile, respx_mock, cli_runner) -> None:
@@ -318,3 +351,106 @@ def test_conversation_update_rejects_empty_title(authed_profile, respx_mock, cli
     result = cli_runner.invoke(app, ["conversation", "update", "c1", "--title", bad_title])
     assert result.exit_code == 1
     assert "Invalid title" in result.stderr
+
+
+def test_conversation_list_rejects_inverted_date_range(authed_profile, respx_mock, cli_runner) -> None:
+    result = cli_runner.invoke(
+        app,
+        [
+            "--json",
+            "conversation",
+            "list",
+            "--start-date",
+            "2026-10-01T00:00:00Z",
+            "--end-date",
+            "2026-09-01T00:00:00Z",
+        ],
+    )
+    assert result.exit_code == 1
+    assert "invalid date filter range" in result.stderr.lower()
+    assert not respx_mock.calls
+
+
+def test_conversation_list_rejects_inverted_mixed_naive_aware_range(authed_profile, respx_mock, cli_runner) -> None:
+    """The accepted formats mix naive and offset-aware values; comparing them
+    raw raises ``TypeError``. Naive inputs read as UTC, so 23:30 naive is after
+    20:00Z and must be a usage error, not a crash."""
+    result = cli_runner.invoke(
+        app,
+        [
+            "--json",
+            "conversation",
+            "list",
+            "--start-date",
+            "2026-10-01T23:30:00",
+            "--end-date",
+            "2026-10-01T20:00:00Z",
+        ],
+    )
+    assert result.exit_code == 1
+    assert "invalid date filter range" in result.stderr.lower()
+    assert not respx_mock.calls
+
+
+def test_conversation_list_accepts_mixed_naive_aware_range(authed_profile, respx_mock, cli_runner) -> None:
+    """Naive 12:00 is not after 10:00-08:00 (= 18:00 UTC), so the request proceeds."""
+    route = respx_mock.get("/v1/dev/user/conversations").respond(json=[])
+    result = cli_runner.invoke(
+        app,
+        [
+            "--json",
+            "conversation",
+            "list",
+            "--start-date",
+            "2026-10-01T12:00:00",
+            "--end-date",
+            "2026-10-01T10:00:00-08:00",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert route.call_count == 1
+    assert route.calls.last.request.url.params["start_date"] == "2026-10-01T12:00:00"
+    assert route.calls.last.request.url.params["end_date"] == "2026-10-01T10:00:00-08:00"
+
+
+def test_conversation_create_rejects_inverted_datetime_range(authed_profile, respx_mock, cli_runner) -> None:
+    result = cli_runner.invoke(
+        app,
+        [
+            "--json",
+            "conversation",
+            "create",
+            "--text",
+            "hello",
+            "--started-at",
+            "2026-10-01T12:00:00Z",
+            "--finished-at",
+            "2026-10-01T10:00:00Z",
+        ],
+    )
+    assert result.exit_code == 1
+    assert "invalid datetime range" in result.stderr.lower()
+    assert not respx_mock.calls
+
+
+def test_conversation_from_segments_rejects_inverted_datetime_range(
+    authed_profile, respx_mock, cli_runner, tmp_path
+) -> None:
+    f = tmp_path / "valid_segments.json"
+    f.write_text('{"transcript_segments": [{"text": "hi"}]}')
+    result = cli_runner.invoke(
+        app,
+        [
+            "--json",
+            "conversation",
+            "from-segments",
+            str(f),
+            "--started-at",
+            "2026-10-01T12:00:00Z",
+            "--finished-at",
+            "2026-10-01T10:00:00Z",
+        ],
+    )
+    assert result.exit_code == 1
+    assert "invalid datetime range" in result.stderr.lower()
+    assert not respx_mock.calls

@@ -156,6 +156,14 @@ def served_ramp(client: Any, env: str, *, now: Optional[datetime] = None) -> tup
     entry = (document or {}).get('envs', {}).get(env) if document else None
     if not entry:
         return None, None
+    # This operator sweeps every owner. Partial retirement is re-homed by the
+    # owner-scoped upload path; never move unrelated owners in a bulk sweep.
+    # Retirement is nested in batch at read time (runtime_percent.clamp_nesting),
+    # so a batch-only rollback narrows it even while legacy-sync still reads 100.
+    from utils.rollout.runtime_percent import clamp_nesting
+
+    if clamp_nesting(entry.get('percents', {})).get('legacy-sync', 0) != 100:
+        return 'on', None
     written = entry.get('updated_at')
     if not isinstance(written, str) or not written:
         return entry.get('legacy_sync'), None
@@ -177,7 +185,7 @@ def apply_refusal(mode: Optional[str], age: Optional[float]) -> Optional[str]:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    from scripts.legacy_dark.drain_census import ENVIRONMENTS
+    from scripts.legacy_dark.drain_census import ENVIRONMENTS, firestore_target
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--env', choices=sorted(ENVIRONMENTS), required=True)
@@ -193,7 +201,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         from google.cloud import firestore
 
-        project, database, _location = ENVIRONMENTS[args.env]
+        project, database = firestore_target(args.env)
         client = firestore.Client(project=project, database=database)
         now = datetime.now(timezone.utc)
         mode, age = served_ramp(client, args.env, now=now)

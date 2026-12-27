@@ -109,7 +109,7 @@ struct NameSpeakerSheet: View {
           }
           .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
           .disabled(isSaving)
-          .help("Return this speaker to \(SpeakerLabelFormatter.anonymousLabel(speakerId: segment.speakerId))")
+          .help("Return this speaker to \(SpeakerLabelFormatter.anonymousLabel(for: segment))")
           .accessibilityIdentifier("name-speaker-unassign")
         }
         Spacer()
@@ -164,12 +164,12 @@ struct NameSpeakerSheet: View {
           .fill(Ink.rowFillHover)
           .frame(width: 28, height: 28)
           .overlay(
-            Text(String(SpeakerLabelFormatter.displayNumber(speakerId: segment.speakerId)))
+            Text(SpeakerLabelFormatter.anonymousInitial(for: segment))
               .scaledFont(size: OmiType.caption, weight: .semibold)
               .foregroundColor(Ink.primary)
           )
         VStack(alignment: .leading, spacing: 0) {
-          Text(SpeakerLabelFormatter.anonymousLabel(speakerId: segment.speakerId))
+          Text(SpeakerLabelFormatter.anonymousLabel(for: segment))
             .scaledFont(size: OmiType.body, weight: .medium)
             .foregroundColor(Ink.primary)
           if let current = currentAssignmentName {

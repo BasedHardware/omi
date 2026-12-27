@@ -7,6 +7,7 @@ import math
 import os
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from urllib.parse import urlsplit
 from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES, STTServingSurface, parakeet_supports_language
 from config.live_stt_replay import ReplayLimits, parse_replay_limits
@@ -27,6 +28,10 @@ class Target:
     replay: ReplayLimits | None = None
 
     def capable(self, language: str | None, features: frozenset[str] = frozenset({'streaming'})) -> bool:
+        from config.stt_provider_policy import provider_is_enabled
+
+        if not provider_is_enabled(self.family, STTServingSurface.STREAMING):
+            return False
         lang = (language or 'multi').lower().split('-', 1)[0]
         if not features.issubset(self.features) or (self.languages and lang not in self.languages):
             return False
@@ -44,7 +49,12 @@ class Target:
         return self.ramp_percent
 
     def at_capacity(self) -> bool:
-        return bool(self.capacity_env and os.getenv(self.capacity_env, 'false').lower() == 'true')
+        from config.refactor_switches import default_off
+
+        return bool(
+            self.capacity_env
+            and default_off(self.capacity_env, os.getenv(self.capacity_env, 'false').lower() == 'true')
+        )
 
 
 def assigned(uid: str | None, salt: str, share: float) -> bool:
@@ -61,7 +71,7 @@ def routing_on(uid: str | None) -> bool:
 
 DEFAULT_TARGETS = (
     Target('parakeet-window', 'parakeet', 0.02),
-    Target('modulate-velma-2', 'modulate', 0.055),
+    Target('modulate-velma-2', 'modulate', 0.055, ramp_percent=0),
     Target('soniox', 'soniox', 0.0754),
 )
 DEFAULT_IDS = {target.family: target.id for target in DEFAULT_TARGETS}
@@ -74,6 +84,7 @@ def registry() -> tuple[Target, ...]:
     return policy.targets if policy is not None else parse_registry(routing_targets_json())
 
 
+@lru_cache(maxsize=32)
 def parse_registry(raw: str) -> tuple[Target, ...]:
     raw = raw.strip()
     targets: tuple[Target, ...] = DEFAULT_TARGETS

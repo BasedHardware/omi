@@ -11,6 +11,8 @@ import logging
 import os
 import re
 import sys
+import threading
+import time
 from typing import Any, Awaitable, Callable, Mapping, TextIO, cast
 
 _TRACE: contextvars.ContextVar[tuple[str, str, bool] | None] = contextvars.ContextVar('omi_log_trace', default=None)
@@ -119,11 +121,47 @@ class JsonFormatter(logging.Formatter):
         trace = _TRACE.get()
         if trace is None and record.exc_info:
             trace = _exception_trace(record.exc_info[1])
-        if trace and self.project:
+        if trace and self.project and not getattr(record, 'omit_trace', False):
             payload['logging.googleapis.com/trace'] = f'projects/{self.project}/traces/{trace[0]}'
             payload['logging.googleapis.com/spanId'] = trace[1]
             payload['logging.googleapis.com/trace_sampled'] = trace[2]
         return json.dumps(payload, ensure_ascii=True, separators=(',', ':'))
+
+
+class InfoBurstFilter(logging.Filter):
+    """One token bucket across all loggers on a pod's application stream."""
+
+    def __init__(self, rate: int = 100, burst: int = 500):
+        super().__init__()
+        self.rate = rate
+        self.burst = burst
+        self.tokens = float(burst)
+        self.updated = time.monotonic()
+        self.lock = threading.Lock()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno != logging.INFO or _is_memory_search_outcome(record):
+            return True
+        with self.lock:
+            now = time.monotonic()
+            self.tokens = min(self.burst, self.tokens + self.rate * (now - self.updated))
+            self.updated = now
+            if self.tokens < 1:
+                return False
+            self.tokens -= 1
+            return True
+
+
+def _is_memory_search_outcome(record: logging.LogRecord) -> bool:
+    """Keep the fixed default-search outcome event visible even when INFO is capped."""
+    return (
+        record.name == 'routers.memory_product'
+        and record.msg == 'memory search outcome route=/memory/search outcome=%s'
+        and isinstance(record.args, tuple)
+        and len(record.args) == 1
+        and type(record.args[0]) is str
+        and record.args[0] in ('complete', 'truncated')
+    )
 
 
 class BelowWarningFilter(logging.Filter):
@@ -146,6 +184,15 @@ class AccessFilter(logging.Filter):
             return True
         _, method, path, _, status = args
         return not (method in ('GET', 'HEAD') and path in PROBE_PATHS and status == 200)
+
+
+class WebSocketConnectionFilter(logging.Filter):
+    """Suppress only the known successful Uvicorn handshake and lifecycle messages."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name != 'uvicorn.error' or record.levelno != logging.INFO or record.exc_info:
+            return True
+        return record.msg not in ('connection open', 'connection closed', '%s - "WebSocket %s" [accepted]')
 
 
 class NeMoFilter(logging.Filter):
@@ -200,6 +247,10 @@ def configure_logging(
         else logging.Formatter('%(levelname)s %(name)s: %(message)s')
     )
     handler.setLevel(level)
+    if on_kubernetes and service in ('backend', 'pusher'):
+        handler.addFilter(WebSocketConnectionFilter())
+    if (on_kubernetes or cloud_run) and os.getenv('OMI_LOG_INFO_CAP_ENABLED', 'true').strip().lower() != 'false':
+        handler.addFilter(InfoBurstFilter())
     handlers = [handler]
     if on_gcp and not structured:
         handler.addFilter(BelowWarningFilter())

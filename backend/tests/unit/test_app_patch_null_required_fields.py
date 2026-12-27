@@ -192,14 +192,8 @@ def test_update_app_in_db_drops_explicit_null_required_fields(monkeypatch):
     from database import apps as apps_db
 
     written = {}
-    mock_doc = MagicMock()
-    mock_doc.update.side_effect = lambda data: written.update(data)
-    mock_collection = MagicMock()
-    mock_collection.document.return_value = mock_doc
-    mock_db = MagicMock()
-    mock_db.collection.return_value = mock_collection
-
-    monkeypatch.setattr(apps_db, 'db', mock_db)
+    monkeypatch.setattr(apps_db, 'get_firestore_client', MagicMock())
+    monkeypatch.setattr(apps_db.marketplace_drafts, 'save', lambda client, data, **kwargs: written.update(data))
 
     payload = {
         'id': 'app-1',

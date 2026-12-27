@@ -32,6 +32,9 @@ import 'package:omi/utils/constants.dart';
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   BtDevice? get connectedDevice => null;
 
   @override
@@ -92,6 +95,19 @@ class _QuietCapture extends CaptureProvider {
   String? get liveCaptureSource => 'omi';
   @override
   bool get pendantCaptureVerified => false;
+  @override
+  bool get pendantReconnectInFlight => false;
+}
+
+/// A phone-mic recording with nothing transcribed yet.
+class _PhoneCapture extends _QuietCapture {
+  bool paused = true;
+  @override
+  String? get liveCaptureSource => 'phone';
+  @override
+  bool get pendantCaptureVerified => true;
+  @override
+  bool get isPaused => paused;
 }
 
 CaptureProvider _hermeticCapture() {
@@ -321,9 +337,7 @@ void main() {
               transcriptionSecondsUsed: 300,
               transcriptionSecondsLimit: 300,
               wordsTranscribedUsed: 0,
-              wordsTranscribedLimit: 0,
               insightsGainedUsed: 0,
-              insightsGainedLimit: 0,
             ));
     addTearDown(usage.dispose);
     await usage.fetchSubscription();
@@ -377,5 +391,22 @@ void main() {
 
     expect(find.textContaining('a transcript will appear here'), findsOneWidget);
     expect(find.textContaining('recording continues on device'), findsNothing);
+  });
+
+  testWidgets('a paused recording with no lines says it is paused, then listens again on Resume', (tester) async {
+    final capture = _PhoneCapture();
+    addTearDown(capture.dispose);
+    capture.updateRecordingState(RecordingState.pause);
+
+    await _pumpCapturingPage(tester, capture: capture, connectivity: _StubConnectivityProvider(true));
+    expect(find.text('Recording paused'), findsOneWidget);
+    expect(find.textContaining('a transcript will appear here'), findsNothing);
+
+    capture.paused = false;
+    capture.updateRecordingState(RecordingState.record);
+    await tester.pump();
+    expect(find.text('Recording paused'), findsNothing);
+    expect(find.textContaining('a transcript will appear here'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

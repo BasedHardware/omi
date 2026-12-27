@@ -9,7 +9,6 @@ extent growth of the live row. All ids and text are synthetic.
 """
 
 import logging
-import sys
 from copy import deepcopy
 from datetime import timedelta
 from types import SimpleNamespace
@@ -17,8 +16,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import tests.unit.test_sync_v2 as sync_v2_harness
 from config import sync_lineage
+from utils.sync import assignment
 from config.sync_live_dedupe import SYNC_LINEAGE_LIVE_DEDUPE_ENV
 from tests.unit.test_sync_cross_job_assignment import intake
 from tests.unit.test_sync_lineage_dedupe_replay import (
@@ -60,13 +59,6 @@ def default_flags(monkeypatch):
     monkeypatch.delenv(sync_lineage.SYNC_LINEAGE_RESOLVE_ENV, raising=False)
     monkeypatch.setenv(sync_lineage.SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST_ENV, '')
     monkeypatch.delenv(SYNC_LINEAGE_LIVE_DEDUPE_ENV, raising=False)
-
-
-def rejected_row(mutation):
-    row = generation(L)
-    row['id'] = SENTINEL_ID
-    row.update(mutation)
-    return row
 
 
 def test_every_provenance_rejection_counts_only_its_first_stage():
@@ -404,7 +396,7 @@ def _stamp_incoming(texts, skew=40, *, binding='stamp_fallback'):
     return incoming
 
 
-@pytest.mark.parametrize(('extra_seconds', 'bucket'), [(0, '0'), (30, '0_60'), (100, '60_300'), (300, '60_300')])
+@pytest.mark.parametrize(('extra_seconds', 'bucket'), [(0, '0_60'), (30, '0_60'), (100, '60_300'), (300, '60_300')])
 def test_stamp_fallback_live_append_reports_extent_growth(extra_seconds, bucket):
     store = seeded_store([live_row()])
     incoming = _stamp_incoming(NEW)
@@ -491,7 +483,8 @@ def test_stamp_fallback_size_rollover_never_reports_live_stretch(monkeypatch):
     assigned, created, _ = intake(store, _stamp_incoming(NEW), target_id=LIVE_ID)
     assert created is True and assigned['id'] != LIVE_ID
     assert store.rows[key] == before
-    assert assigned['_sync_lineage_dedupe']['span_delta_bucket'] == '0'
+    # The abandoned live plan contributes no fresh speech into live.
+    assert '_sync_lineage_dedupe' not in assigned
 
 
 def test_all_repeat_stamp_fallback_with_a_donor_appends_and_reports_growth():
@@ -503,11 +496,14 @@ def test_all_repeat_stamp_fallback_with_a_donor_appends_and_reports_growth():
     assert created is False and len(survivors) == len(LIVE)
     donor = store.rows[('users', 'u', 'conversations', 'DONOR-1')]
     assert donor['sync_merged_into'] == LIVE_ID and donor['deleted'] is True
-    assert sorted(texts_of(store, LIVE_ID)) == sorted(LIVE + [reworded(text) for text in LIVE])
+    assert sorted(texts_of(store, LIVE_ID)) == sorted(
+        LIVE + [reworded(text) for text in LIVE] + texts_of(store, 'DONOR-1')
+    )
     assert assigned['_sync_lineage_dedupe']['span_delta_bucket'] == '0_60'
 
 
 def test_dedupe_off_persistence_is_unchanged(monkeypatch):
+    monkeypatch.setattr(assignment, 'time', SimpleNamespace(time=lambda: 1760000000.0))
     monkeypatch.setenv(SYNC_LINEAGE_LIVE_DEDUPE_ENV, 'off')
     with_marker = seeded_store([live_row()])
     without_marker = seeded_store([live_row()])
@@ -523,7 +519,7 @@ def test_dedupe_off_persistence_is_unchanged(monkeypatch):
 @pytest.fixture(scope='module')
 def pipeline_module():
     from database import conversations  # noqa: F401
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     return pipeline
 
@@ -554,133 +550,15 @@ def test_dedupe_off_emits_no_lineage_append_or_stamp_event(pipeline_module, monk
     assert dedupe == []
 
 
-@pytest.fixture
-def coordinator():
-    module, stubs = sync_v2_harness.TestAsyncCoordinatorBehavioral._load_sync_module()
-    try:
-        yield module, stubs
-    finally:
-        sync_v2_harness.TestAsyncCoordinatorBehavioral._cleanup(stubs['saved_modules'])
-
-
-@pytest.mark.asyncio
-async def test_coordinator_forwards_stamp_fallback_to_assignment(coordinator, monkeypatch):
-    module, stubs = coordinator
-    pipeline = stubs['pipeline']
-
-    chunks = [sync_chunk(gen_start(L) + 61, gen_start(L) + 69, SENTINEL_TEXT)]
-    paths = {f"/tmp/job-lineage/seg_{chunk['started_at'].timestamp():.0f}.wav": chunk for chunk in chunks}
-    pipeline.decode_files_to_wav = MagicMock(return_value=['/tmp/job-lineage/w.wav'])
-    pipeline._cleanup_files = MagicMock()
-    pipeline.retrieve_vad_segments = lambda _path, segmented, _errors, **_kwargs: segmented.update(paths)
-    pipeline.get_timestamp_from_path = lambda path: paths[path]['started_at'].timestamp()
-    pipeline.get_wav_duration = lambda path: (paths[path]['finished_at'] - paths[path]['started_at']).total_seconds()
-    pipeline.users_db = MagicMock()
-    pipeline.users_db.get_user_transcription_preferences = MagicMock(return_value={})
-    pipeline.build_person_embeddings_cache = MagicMock(return_value={})
-    pipeline.record_usage = MagicMock()
-    captured = {}
-
-    def capture(path, uid, response, lock, errors, source, is_locked, prefs, cache, target, *args, **kwargs):
-        captured[paths[path]['id']] = (target, kwargs.get('lineage_binding'))
-        response['updated_memories'].add(target or 'sync-row')
-        return True
-
-    pipeline.process_segment = capture
-    monkeypatch.setattr(
-        sys.modules[pipeline.plan_segment_targets.__module__],
-        '_load_lineage',
-        lambda *_args, **_kwargs: ([], None, False),
-    )
-    monkeypatch.setattr(
-        sys.modules[pipeline.resolve_recording_session_sync_target.__module__],
-        '_candidate_rows',
-        lambda *_args, **_kwargs: [generation(0)],
-    )
-    claims = {
-        'f.opus': {
-            'capture_root': '12345678-1234-4234-8234-123456789abc',
-            'clock_epoch': 0,
-            'source_frame_start': 0,
-            'frame_count': 1,
-            'rate_hz': 16000,
-            'channel': 'mono',
-            'codec': 'opus',
-        }
-    }
-
-    async def observed_maps(_uid, _source, _lock, _device, _session, _claims, wav_paths, _frames, **_kwargs):
-        return (
-            wav_paths,
-            {path: {'claim': claims['f.opus'], 'offsets': [0, 16000], 'incomplete': False} for path in wav_paths},
-            False,
-        )
-
-    monkeypatch.setattr(pipeline, 'apply_sync_wal_audio_coverage', observed_maps)
-    kwargs = SimpleNamespace(
-        capture_evidence_claims=claims,
-        target_conversation_id='STAMP',
-        client_device_id='pendant',
-        recording_session_id=ORIGIN,
-        audio_start_seconds=chunks[0]['started_at'].timestamp() - 8,
-        audio_end_seconds=chunks[-1]['finished_at'].timestamp(),
-    )
-    await module._run_full_pipeline_background_async(
-        'job-lineage', 'uid', ['/tmp/f.opus'], 'omi', False, '/tmp/job-lineage', **vars(kwargs)
-    )
-    assert captured[chunks[0]['id']] == ('STAMP', 'stamp_fallback')
-
-
-@pytest.mark.asyncio
-async def test_coordinator_lineage_off_passes_no_binding_kwarg(coordinator, monkeypatch):
-    monkeypatch.setenv(sync_lineage.SYNC_LINEAGE_RESOLVE_ENV, 'off')
-    module, stubs = coordinator
-    pipeline = stubs['pipeline']
-    chunks = [sync_chunk(gen_start(L) + 61, gen_start(L) + 69, SENTINEL_TEXT)]
-    paths = {f"/tmp/job-lineage/seg_{chunk['started_at'].timestamp():.0f}.wav": chunk for chunk in chunks}
-    pipeline.decode_files_to_wav = MagicMock(return_value=['/tmp/job-lineage/w.wav'])
-    pipeline._cleanup_files = MagicMock()
-    pipeline.retrieve_vad_segments = lambda _path, segmented, _errors: segmented.update(paths)
-    pipeline.get_timestamp_from_path = lambda path: paths[path]['started_at'].timestamp()
-    pipeline.get_wav_duration = lambda path: (paths[path]['finished_at'] - paths[path]['started_at']).total_seconds()
-    pipeline.users_db = MagicMock()
-    pipeline.users_db.get_user_transcription_preferences = MagicMock(return_value={})
-    pipeline.build_person_embeddings_cache = MagicMock(return_value={})
-    pipeline.record_usage = MagicMock()
-    captured = {}
-
-    def capture(path, uid, response, lock, errors, source, is_locked, prefs, cache, target, *args, **kwargs):
-        captured[paths[path]['id']] = (target, 'lineage_binding' in kwargs)
-        response['updated_memories'].add(target or 'sync-row')
-        return True
-
-    pipeline.process_segment = capture
-    monkeypatch.setattr(
-        sys.modules[pipeline.resolve_recording_session_sync_target.__module__],
-        '_candidate_rows',
-        lambda *_args, **_kwargs: [],
-    )
-    kwargs = SimpleNamespace(
-        target_conversation_id='STAMP',
-        client_device_id='pendant',
-        recording_session_id=ORIGIN,
-        audio_start_seconds=chunks[0]['started_at'].timestamp() - 8,
-        audio_end_seconds=chunks[-1]['finished_at'].timestamp(),
-    )
-    await module._run_full_pipeline_background_async(
-        'job-lineage', 'uid', ['/tmp/f.opus'], 'omi', False, '/tmp/job-lineage', **vars(kwargs)
-    )
-    assert captured[chunks[0]['id']] == (None, False)
-
-
 @pytest.mark.parametrize('status', ['in_progress', 'completed'])
 @pytest.mark.parametrize('growth', [300, 300.001, 400])
 @pytest.mark.parametrize('binding', ['stamp_fallback', 'bound', None])
 def test_stamp_gap_threshold_preserves_proven_targets_and_routes_unproven_speech(growth, binding, status):
     row = live_row(status=status)
     store = seeded_store([row])
-    # Real gap: incoming speech ends growth seconds after the live row.
-    incoming = _stamp_incoming(NEW[:1], skew=60 + growth, binding=binding)
+    # The placed provider span ends 0.7s beyond the chunk metadata. Pin the
+    # boundary to recorded speech so growth=300 is exactly the admitted limit.
+    incoming = _stamp_incoming(NEW[:1], skew=60 + growth - 0.7, binding=binding)
     before = deepcopy(store.rows[('users', 'u', 'conversations', LIVE_ID)])
     assigned, created, survivors = intake(store, incoming, target_id=LIVE_ID)
     if binding == 'stamp_fallback' and growth > 300:
@@ -770,6 +648,9 @@ def test_clock_mismatch_rejects_target_before_stamp_gap_guard(caplog):
 def test_fully_deduped_stamp_gap_keeps_live_and_landed_sync_row_unchanged(monkeypatch, retry_anchor):
     """Live 0–100, duplicate WAL lines 150/160, and indexed sync speech 250–700."""
     monkeypatch.setenv('SYNC_SAFETY_WAL_DEDUPE_ENABLED', 'true')
+    # This regression exercises the fleet's independent text/clock anchors.
+    # Cohort incoming dedupe now intentionally requires committed frame proof.
+    monkeypatch.setenv('SYNC_LINEAGE_LIVE_DEDUPE_ENABLED', 'false')
     texts = LIVE[:2]
     row = live_row(started_at=at(0), finished_at=at(100))
     row['transcript_segments'] = [

@@ -3,11 +3,125 @@
 `STT_CAP_DISPATCH_ENFORCEMENT` is a default-off backend rollout switch. Its
 approved activation is a small cohort and live only. The shared cohort/lane
 scope below also applies when only ladder budget execution is enabled. Outside
-that scope the existing behavior stays unchanged.
+that scope live behavior stays unchanged. Sync/batch allowance refusal instead
+ships on by default under the kill switch described next.
+
+## Offline allowance enforcement (default on)
+
+`STT_CAP_OFFLINE_ENFORCEMENT` is a kill switch, default **true**. Sync v1/v2,
+ordinary sync segments, language probes, confirmation retries and multilingual
+recovery check the existing funded allowance before cloud spend. A denial uses
+the existing encrypted cap-hold path, preserves raw intake and excludes held audio
+from usage. A late multilingual denial is a custody outcome, not a provider error.
+No allowance, pricing, entitlement or paid-through rule changes.
+
+Batch vendor STT explicitly uses `lane=batch`, including its recheck after audio
+inspection. GPU queue admission and every worker ASR microbatch/recovery require
+backend allowance authorization even when the legacy batch readiness fence is
+closed or batch is absent from the legacy lane/cohort selection. A refusal leaves
+the lease/intent retryable without a provider-failure attempt. Immutable
+admission-time `policy.provider_reason=byok` / provider-route BYOK snapshots remain
+exempt from keyless rechecks; a request key never exempts an Omi-funded alternative.
+Reviewers and valid paid-through accounts retain the existing resolver decision.
+Offline admission uses non-provisioning subscription and desktop-trial lookups:
+an allowance check must not create a default subscription or restore a missing
+user root. Existing usage-publication erasure fences remain authoritative.
+
+This audio-only predicate does **not** widen live listen, generic LLM/generated
+processing or held-backlog consent. Existing holds outside the recovery cohort stay
+in custody until their recovery scope is enabled.
+
+Sync-origin (and pre-origin) holds created by this boundary recover under the same
+boundary: while `STT_CAP_OFFLINE_ENFORCEMENT` is on, `recovery_admission_enabled`
+admits lane `sync` for a cap-cohort owner even when `STT_CAP_DISPATCH_LANES` omits
+`sync`. Before this, the live-only lane list stranded every sync hold, including
+after the owner bought credits. Only recovery widens: intake, consent and
+`execution_admission_enabled` still read the lane list, and recovery still needs
+explicit owner consent, current allowance on the original lane and shared pacing.
+A malformed lane list still denies this recovery, as it denies every lane; `sync`
+itself need not be listed.
+
+Held audio recovers only for an owner on an active paid plan (David, 2026-11-01).
+`funded_processing.paid_owner` reads `get_user_valid_subscription(provision=False)`
+on every decision and applies `is_paid_plan`; an unreadable entitlement fails
+closed. It gates the recovery predicate (`cap_hold_recovery._scope`, so
+`_selected_lane`, `recover_selected` and the worker's per-item scope check on every
+lane), `processing_backlog.choose`, the worker `run` and the redrive sweep (which
+visits only paid owners). A Free owner's holds stay held, untouched, on every lane;
+a lapsed or downgraded owner parks at the next decision with choice and holds
+intact. `snapshot` reports `capped` for a Free owner with waiting work, so
+`POST /v1/users/processing-backlog/process` returns its existing 402 and clients
+show Upgrade, while `budget_exhausted` still says whether the monthly limit was
+actually reached. A Free skip counts as
+`omi_held_content_recovery_skipped_total{outcome="not_paid"}` and a Free tap as
+`omi_processing_backlog_choice_total{outcome="not_paid"}`; the recovery gate
+excludes `not_paid`, which is intended.
+
+Rollback for this recovery is `STT_CAP_RECOVERY_COHORT=pct:0` on every API/sync
+recovery executor: it stops every recovery path (consent, worker, redrive,
+selected manifests, provider dispatch) and leaves holds and consent in custody,
+while the offline allowance cap keeps holding new sync audio. Do **not** use
+`STT_CAP_OFFLINE_ENFORCEMENT=false` to roll this back: it also removes the
+allowance cap on new sync audio from this boundary (sync admission selected by the
+legacy lane list stays governed by that list).
+PTT voice-message allowance enforcement is a separate follow-up.
+
+Release owner: subscription session merges; deployment lead deploys. Offline
+refusal ships at 100% on the first approved release, independently of the existing
+`rollout_cohorts/stt-cap-dispatch` ramp. No new default-off cohort is introduced.
+Keep live cohort/lane configuration unchanged. Deploy the same switch value to
+sync/API policy hosts and GPU workers so both queued and per-microbatch checks agree.
+
+Rollback: set `STT_CAP_OFFLINE_ENFORCEMENT=false` on those hosts and drain the
+previous revision. This restores the prior lane/cohort behavior; legacy-selected
+admission remains enforced. Preserve all holds/receipts and keep custody cleanup
+running. Accepted in-flight work may finish. This is a configuration plan, not a
+production change made by the implementation PR.
+
+Watch `omi_stt_cap_dispatch_decisions_total{path,outcome,reason}`. The closed paths
+are `sync_v1`, `sync_v2`, `sync_segment`, `sync_language_probe`, `sync_empty_retry`,
+`sync_multilingual`, `batch_gpu`, `batch_intake`, `batch_provider`,
+`batch_speech_redrive`, and `batch_quarantine`. Outcomes are `allowed|held`;
+reasons are `scope_disabled`, `consent_denied`, `allowance_exhausted`, `budget_exhausted`,
+`allowance_unavailable`, `access_denied`, `server_text_off`, `entitled`, and `byok`. These count
+boundary decisions, not unique uploads, saved dollars or additional usage.
+No owner, session, content or raw error labels are accepted.
+
+At the first release, the lead checks a complete 15-minute post-revision window:
+held decisions should be visible per exercised path; a capped synthetic canary
+must make zero provider calls; entitled/BYOK canaries must still complete.
+Watch the held/decision ratio, existing `omi_stt_cap_provider_audio_seconds_total`,
+sync/provider errors and queue age against the preceding comparable window.
+Unexpected entitlement denials, lost custody, a stuck funded backlog or elevated
+errors trigger rollback and investigation before the release is accepted.
+
+## Owners without server text
+
+The `no-server-text` cohort names owners whose sound no recogniser may get: neither our own models nor another
+company's, live, from an upload, on a retry or from the queue. It defaults to empty and is independent of the
+enforcement switches, the plan, minutes and own keys. `utils/stt/server_text.py` reads the whole list about once a
+minute per process and keeps the last good answer; the Go queue reads the owner's membership with each claim. The
+sound itself is kept:
+
+| Sound | What happens |
+|---|---|
+| Upload | `POST /v2/sync-local-files` answers the capacity pause (429, `backfill_capacity`, `Retry-After: 86400`, or 60 while the list is unread) before it stores anything. The phone keeps the file. It tries again after a day, and after each start of the app, because the pause lives in the app's memory: that try sends up to five minutes of sound, which the server throws away. The part of an iPhone that uploads while the phone is locked does not know the pause and tries each new file up to nine times. No try is counted against a file. Once the owner comes off the list, a file recorded more than `SYNC_BACKFILL_MAX_AGE_SECONDS` (60 days) ago is refused for good unless the owner is in the `no-upload-age-limit` cohort. |
+| Live session | Nothing is sent to a recogniser. The sound goes to the held store, as past a spent allowance, and no release sends it on while the owner is listed. An open session that is not checked at each packet (its sound goes to the queue, or no spending check applied when it started) is closed with 1013 within ten seconds and reconnects into the held store. |
+| Piece already in the Python queue | Waits with `server_text_off`; its attempt is given back. |
+| Piece already in the Go queue | Goes back to `pending` for an hour with its attempt. Its copy in `session-staging/` is still deleted 14 days after the upload, so decide before then. |
+| Voice message, dictation, live words, realtime voice | The request is refused (503, or WebSocket close 1008), and an open socket is closed at the next sound. A realtime voice session that a computer has already opened with its token goes straight to the provider and ends by itself. |
+| Video attached to a chat | The upload succeeds without the words of the clip, now and later, and the app does not say so. The clip's sound is not kept here. |
+
+A process in production that has not read the list yet holds every owner's sound until its first good read.
+Right before each request with sound, the sender checks the owner once more; an open session on our own live model has
+the ten-second check instead. `omi_server_text_unnamed_total` counts
+requests that name no owner, and `omi_server_text_list_reads_total{outcome="unbound"}` checks made in a process that
+never bound the list, where nobody is stopped. Both must stay 0 before anyone is listed. Steps: [rollout cohorts](runbooks/rollout-cohorts.md#no-server-text).
+What changed where: [change note](listen_pusher_pipeline/changes/2026-12-26-no-server-text.md).
 
 ## Cohort and lane rollout (David 2026-10-18)
 
-Execution admission requires **both** an admission switch and a selected owner /
+Legacy live/recovery execution admission requires **both** an admission switch and a selected owner /
 original lane. `STT_CAP_DISPATCH_ENFORCEMENT` remains default false.
 `LADDER_V1_BUDGET_ENFORCEMENT_ENABLED` alone uses the same scope; it cannot widen
 STT execution to the fleet. `STT_CAP_DISPATCH_COHORT` unset or empty admits nobody.
@@ -24,11 +138,13 @@ or whitespace-only values select **live only**. Unknown tokens or empty tokens
 inside a list (for example `live,` or `live,,sync`) disable the whole selection.
 Unknown call-site lanes are never mapped to a permitted lane.
 
-Batch is additionally fenced off by the code-owned `_BATCH_LANE_READY = False`,
+Legacy batch rollout selection is additionally fenced off by the code-owned `_BATCH_LANE_READY = False`,
 for both admission switches and every cohort, even with explicit `batch` and
 `all`. Before that constant can change, lane8 must write `provider_reason=byok`
 into `binding.policy` at batch admission. This is a source readiness condition,
-not an environment flag. A valid lane list containing batch emits one static
+not an environment flag. The default-on offline spend boundary above bypasses
+this selection fence to refuse exhausted allowance, retaining the recorded BYOK
+funding exception. A valid lane list containing batch emits one static
 warning per process; it does not prevent explicit live/sync selection. Thus
 `live,batch` selects only live and `batch` selects nothing while the fence is
 closed. No UID or configuration data is included in the warning.
@@ -82,8 +198,8 @@ the reservation. Such ambiguous reservations conservatively block that choice
 until their lane is restored and normal recovery resolves them. A lost refund
 response leaves the choice active for a fresh read, never a second refund.
 At page completion the store refuses any actual reservation first, then consumes
-an already-authorized current-month pending upgrade into a fresh token, allowance
-and cutoff. Excluded rows do not block that upgrade. Without an eligible upgrade,
+an already-authorized current-month pending trial grant into a fresh token, allowance
+and cutoff. Excluded rows do not block that grant. Without an eligible grant,
 skipped scope keeps the choice processing and atomically rewinds its cursors;
 it never finishes to waiting-choice solely because excluded rows remain.
 Custody sealing/cleanup stays active during rollback because it is
@@ -184,7 +300,7 @@ advance only with no unexplained regression and a synthetic consented live hold
 recovering across instance replacement. Dazheng owns each expansion and the
 **2026-10-27** completion checkpoint (runtime ramp brief, 2026-10-20); a missed checkpoint or an incomplete
 three-hour soak is a blocker to report, never authority to skip a stage. Keep
-`STT_CAP_DISPATCH_LANES=live` throughout. Sync and batch require the separate
+`STT_CAP_DISPATCH_LANES=live` throughout. The original sync/batch rollout required the separate
 batch-authorize-outside-GPU-lock change (blocked by Nemotron **#22352**) and explicit
 approved widening. Batch also requires the lane8 binding-policy readiness change
 above before its code-owned fence can open; configuration alone cannot enable
@@ -328,7 +444,28 @@ exhausted acknowledgment; v2 adds `held_audio` to its durable result.
 
 Batch compute authorization checks current funded allowance. The worker calls
 that authority again after decode/VAD, before each ASR microbatch and immediately
-before the full-capture empty-ASR recovery dispatch. With enforcement on,
+before the full-capture empty-ASR recovery dispatch. With
+`worker.dispatchOverlapEnabled=true` in the worker chart (`BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED=true`) and
+`BATCH_ADMISSION_PARALLEL_CALLS=true`, a recheck spanning multiple capped
+calls can check independent owners together on the shared admission executor.
+A worker with multiple pump lanes and serial VAD can use a pending dispatch
+check to run voice detection for one already-admitted waiting unit. The unit
+must have a ready decode within the existing memory budget, be at most 30
+seconds long and still own its prepared attempt. The same model thread runs
+the VAD and synchronizes CUDA. The waiting flight reuses only its own VAD
+spans and still undergoes its own fresh dispatch check before ASR. Workers
+using packed segmentation skip the VAD overlap.
+
+The current microbatch waits for the actual decision. If any grant arrived
+during the borrowed VAD, a new policy request checks those leases after CUDA
+synchronizes. An earlier denial remains held. Each request uses the existing
+lease and segment reservation. Refreshes share the original dispatch deadline.
+Timeout holds the unapproved work and suppresses
+new dispatch requests until any expired in-flight wave drains. Observe the
+`dispatch_vad`, `dispatch_refresh` and `dispatch_admission` worker stages
+alongside completions per pod-minute, policy service latency and request rate,
+and allowance holds. The chart value defaults to false. Restoring it to false
+returns dispatch checks to their original serial behavior. With enforcement on,
 oversized recovery returns held work without spending a provider-failure attempt;
 the unflagged path retains main's empty-result/failure behavior. Oversized recovery
 does not reauthorize or record audio it never submits; accepted recovery counts actual
@@ -342,8 +479,10 @@ sole provider attempt; a denied prepared intent remains recoverable.
 
 Encrypted source audio lives under the existing private-cloud bucket's
 `chunks/{uid}/cap-held/` owner prefix; encrypted metadata and progress live under
-`users/{uid}/stt_cap_holds`. The checkpoint has no application TTL. Existing
-account deletion recursively removes the manifest and purges this chunk prefix.
+`users/{uid}/stt_cap_holds`. The checkpoint has no application TTL. Account
+deletion retains the manifest and this chunk prefix through its default 14-day
+grace window, then the existing recursive wipe removes both; `erase_now=true`
+and the grace kill switch preserve immediate erasure.
 A failed object upload cannot publish a successful manifest or acknowledgment.
 Concurrent identical uploads cannot overwrite a recovery checkpoint.
 
@@ -365,9 +504,108 @@ reads resume only an already chosen, current-month run. The authenticated
 `POST /v1/users/processing-backlog/process` endpoint requires `Idempotency-Key`;
 a durable receipt prevents duplicate consent even after the original job finishes.
 A choice captures its month, cutoff and estimated remaining allowance. Renewable
-job and hold leases fence concurrent workers. Payment checkout/plan-change intent
-starts recovery only if the whole estimate fits; otherwise the same waiting-choice
-surface is shown. New recordings after reset process normally; older held audio
+job and hold leases fence concurrent workers. Renewals never start recovery.
+A Stripe trial's start (`customer.subscription.created` in status `trialing`; a later
+update, such as a plan change while trialing, never grants) does:
+`processing_backlog_worker.trial_started_async` chooses newest first with a budget
+of `TRIAL_RECOVERY_GRANT_HOURS` (25, `config/stt_cap_dispatch.py`) of held audio,
+or less when a finite allowance has less. The job's `remaining` is that budget.
+The request key is `trial-grant:<subscription id>`, so its durable receipt makes a
+retry or restart a no-op, `trial_granted_at` on the summary refuses a second trial on
+the account, and the trial's own `trial_start` dates the intent: a first delivery in
+a later month is recorded as `stale_intent` and declined. Recordings made during the
+trial are not held (Unlimited) and never debit the grant; anything held after the
+grant's cutoff is outside it. A trial's conversion, a purchase or an allowance
+increase starts a release (source `conversion`) newest first within the plan's
+remaining allowance, all of it at idle, but only once the Stripe subscription is
+`active`: a trialing subscription is covered by its grant and converts on
+trialing->active, and an unknown status waits. A paid subscription created `active`
+(a purchase) releases from `customer.subscription.created`, whose payload carries
+the status, so a checkout whose status lookup failed is still released; creation
+happens once per subscription, never at renewal. A hold whose legacy recovery
+already spent can only finish on the legacy route, so an automatic release passes
+over it (`legacy_started`) and it stays held for a manual choice.
+
+Every automatic release passes `utils/backlog_release.decide` per recording; a manual
+tap does not. A refusal leaves the recording held and the cursor unmoved, and the
+next sweep asks again:
+
+| Check | Limit | Where |
+| --- | --- | --- |
+| Kill switch | `BACKLOG_RELEASE_ENABLED`, on unless set off; stops running releases at their next recording. Audio already admitted finishes; nothing is deleted | `config/backlog_release.py` |
+| Owner | 5h per UTC day, summaries included | `release_day_units` on the summary |
+| Batch route | Audio only: the owner is out of legacy sync (`legacy_dark.current_mode` is not `on`). While legacy serves the owner a hold would recover on the live Parakeet pool or a vendor, which the idle gate cannot see, so nothing is released (`legacy_route`) | `backlog_release.batch_serves` |
+| Normal priority | First 2.5h of a trial grant (RECENT) | `release_priority_units` |
+| Idle (other audio, DEEP) | Claimable fresh + recent ready under 64 and deep ready under 32, below the 128 units that would add a replica at the 4-replica floor. Fast-paths on capped raw `ready_for_capacity` counts; when raw counts exceed the limit, probes the 64 active scheduler rings in a bounded read-only snapshot so queues parked behind privacy- or duration-refused heads (#27923) never hold the gate shut regardless of due age. No sample or probe failure reads as not idle | `IdleGate` |
+| Fleet | 20 audio-h/h and 400 audio-h per UTC day, Redis, fails closed | `database/backlog_release_budget.py` |
+
+DEEP-only flights time as `worker_flight_deep`, so the HPA's `worker_flight` chain
+metric does not size on them. Held audio never takes the cheaper-vendor table
+(`vendor_table=False`); a language Parakeet cannot serve still uses its provider
+route, and those hours count against the same fleet budget. A deferred summary (text)
+uses no GPU: it skips the route and idle checks and still spends the owner day and
+the fleet budget. Each released recording carries `release` (`trial` or `conversion`)
+on its intake record and every batch job row, so hard-3 and the 2h alarm can count
+released backfill apart from fresh audio. Metric:
+`omi_held_content_backlog_release_total{decision}`.
+
+A release, manual or automatic, waits while intake refuses all of the owner's held files
+(`python_intake_refused`). The worker asks `cap_hold_admission.intake_closed` before it reserves a hold, so a wait
+spends no pacing, owner or fleet budget, and asks again after 10 minutes, doubling to 6 hours
+(`intake_wait` on the summary). If admission still refuses, the worker gives back the hours it had
+reserved and keeps that hold as its next one. Deferred summaries still run. The first accepted hold or a
+tap clears the pause. An upgrade accepted during a wait takes effect at once and keeps the pause.
+
+A visit that fails because a Firestore transaction expired or lost to another writer leaves the release running for
+the next sweep. Any other failure ends a release that has no hold reserved.
+
+A waiting release reads `waiting_choice` in `processing_backlog.snapshot`, so apps list the recordings and offer
+Process. A tap starts a new manual choice and asks intake again at the next sweep. On a trial grant, or with
+a reservation open, it only clears the pause. A finite plan's release still ends with its month, waiting or not.
+
+`go_missing_target`, `go_unsupported_target` and `python_prior_content` concern one hold, so the release
+passes it over: waiting for it would block every other hold. A hold whose conversation the live lane owns
+(`go_record_target`, or `record_capture_pending` off Go) is passed over for the same reason. Its hours are
+given back and its audio stays held.
+
+Nobody transcribes such a hold later, so its words exist only if the live lane stored the same minutes.
+`utils/batch_pipeline/held_live_gap.py` compares the file with the lane's `chunk_spans` and counts the answer in
+`omi_held_content_live_gap_files_total{outcome}` and `omi_held_content_live_gap_seconds_total{outcome,part}`:
+
+| `outcome` | Meaning |
+|---|---|
+| `missing` | closed for an hour, and the lane has under 20% of the file |
+| `partly` | the lane has 20% to under 80% |
+| `covered` | the lane has 80% or more |
+| `not_closed` | still recording, uploading or just finished |
+| `gone` | deleted or merged into another conversation |
+| `on_hold` | locked, deferred, retained, or the account is on legal hold |
+| `unproven` | partial or discarded recording, no stored spans, or a failed read |
+
+The count changes nothing for the file: it is passed over either way. `part="lost"` is the seconds the lane lacks.
+
+Nothing erases a passed-over hold by age. It is judged again when the owner's next choice starts: a tap, an upgrade,
+or the month's roll of a release that is still running. A release that ended does not start again by itself.
+
+A paid owner's tap expires at the monthly rollover only when recovery spends a
+finite allowance (Plus keeps the monthly tap, so prior consent never spends a new
+month). When the owner's current capacity is unlimited, the worker rolls an
+earlier month's unleased manual choice or upgrade release (`processing_backlog.rolls`,
+`database.processing_backlog.roll`) into the current month with a new token,
+period and cutoff, carrying any reservation to finish under its source's claim and
+receipts. This resumes choices parked by an earlier rollover without a new tap. A
+trial grant also rolls, whatever the capacity, keeping its remaining hours, cutoff
+and cursors, since the daily limit can carry it past the month's end. An upgrade
+release rolls only on an unlimited plan and stays automatic (throttled); the Mac app
+has no Process button to resume it. The roll transaction re-checks the row against
+the caller's plan read, a rolled choice stops (back to the Process button) if the
+owner later moves to a finite plan (a reservation carried by the roll finishes first, once,
+under its source's idempotent claim), `BACKLOG_RELEASE_ENABLED=false` stops a release
+before it rolls and shows the Process button, and
+`BACKLOG_UPGRADE_RELEASE_ROLLS_ENABLED=false` stops new rolls of upgrade releases (holds
+stay held; one already rolled into this month keeps going unless the release kill switch is off).
+Rows rolled before `rolled_into` existed carry no marker, so a manual tap rolled on Dec 1, 2026
+keeps the old behaviour on a finite plan until the next roll. New recordings after reset process normally; older held audio
 and deferred text stay waiting. For every explicitly chosen provider request, current
 funded allowance and the existing hard abuse restrictions must pass again before
 every new recovered provider request. Already persisted receipts can settle at
@@ -480,9 +718,12 @@ cross-process admission race.
   off unless the user opts in. The on-device runner does not transcribe those
   synced copies. Transcribing the waiting backlog on the phone is a follow-up.
   At cap the UI says processing is paused. After reset the server returns a
-  waiting choice with estimated allowance hours/percent. Process waiting recordings
-  requires explicit confirmation; Not now leaves them waiting. When the estimate
-  exceeds remaining allowance, the worker processes newest-first up to what fits
+  waiting choice with estimated allowance hours/percent. Activity offers Process waiting
+  recordings only for this state. The action requires explicit confirmation, and
+  Not now leaves the recordings waiting and keeps the action available. A
+  refresh with the same estimate preserves confirmation. A changed estimate
+  opens a fresh confirmation. When the estimate exceeds remaining allowance,
+  the worker processes newest-first up to what fits
   and leaves the rest waiting. Reset remains 00:00 UTC on the 1st, including legacy Plus. Live capture
   keeps recording while cloud transcription pauses. The first suppressed live
   packet emits a session-scoped `stt_cap_live_held` UI receipt. Its `session_id`,
@@ -512,7 +753,7 @@ suppression and sync hold/recovery paths. Ladder allowance comes from units;
 legacy accounts bypass provider dispatch when only the ladder switch is enabled. Both
 switches default off. Upload intake never raises the ladder budget 402: v1 holds
 the decoded capture before VAD; v2 archives/queues it and holds in the coordinator.
-Explicit-choice or fitting-upgrade recovery rechecks the current ladder budget before dispatch.
+Explicit-choice or trial-grant recovery rechecks the current ladder budget before dispatch.
 
 Live sessions carry numeric remaining units, debited from accepted provider PCM
 at the pinned provider speech rate (silence is conservatively included). Shared
@@ -579,7 +820,7 @@ and capacity replies are reconciled before consuming slots or refunding capacity
 privacy/deletion and immutable published-source authority remain unchanged.
 
 The existing 8 GiB monthly quota reserves 64 source slots plus one overlap slot
-per writer block. New collection-group indexes and Scheduler reconciliation are
+per writer block and settles each block at the bytes really stored. New collection-group indexes and Scheduler reconciliation are
 deployment prerequisites. The [durability runbook](runbooks/cap-hold-durability.md)
 owns exact retry/shutdown behavior, kill switches, unavoidable vendor-spend window,
 measured operation counts and costs. Current 64-minute emulator custody counts are
@@ -620,7 +861,7 @@ no extra restriction; empty, whitespace or malformed values deny all recovery,
 with one process-local warning that contains neither tokens nor owner identity.
 Listen-side hold admission and backlog display stay unchanged.
 
-The intersection gates manual/upgrade consent creation, the backlog process API,
+The intersection gates manual/trial-grant consent creation, the backlog process API,
 redrive owner visits, worker entry, direct recovery wakes, selected manifests and
 each new provider dispatch (including sync pipeline retries). Excluded owners'
 persisted consent and holds are preserved. Staging seal/cleanup and fleet metrics
@@ -629,7 +870,9 @@ continue independently of recovery membership. The one-hot gauge
 configuration state; it does not prove which private owner is configured.
 
 For qualification, the deploy lead sets `uid:<test>` through the **private-values
-path**, never a committed manifest, on every API/sync recovery executor. Verify
+path** (on backend-listen: the Secret Manager document `LISTEN_PRIVATE_ENV`,
+see `docs/runbooks/listen-private-env.md`), never a committed manifest, on every
+API/sync recovery executor. Verify
 all serving revisions and scheduler targets carry the restriction **before**
 activating recovery. Staging is data-isolated (`FIRESTORE_DATABASE_ID=staging`
 in `based-hardware-dev`, in-cluster Redis, and the data-plane fence in

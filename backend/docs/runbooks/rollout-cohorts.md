@@ -42,8 +42,8 @@ Firestore transport; `utils.rollout_cohorts` owns caching and the bounded execut
 read and deny until it completes; listen and pusher await their initial read for
 up to 1.25 seconds before admission. The HTTP auth
 worker preloads the same cache. OIDC sync tasks, the shared sync coordinator,
-Dream pass admission and every model turn, pusher finalization shadow admission,
-mobile batch renewal and live-demand handovers await it before
+Dream pass admission and every model turn, pusher finalization shadow admission
+and live-demand handovers await it before
 making rollout decisions. Warm awaits return immediately without a read; cold
 and expired async decisions wait for the bounded read instead of silently
 choosing the legacy path. No Firestore I/O runs on the event loop.
@@ -52,7 +52,13 @@ admission is snapshotted at first use after listen warmup and remains stable
 for that admitted connection; cohort changes affect it on reconnect. This
 avoids packet gaps during a cache refresh. Other cohort checks retain the
 60-second cache contract. Saturation and read errors
-deny membership; neither an SDK error nor the UID/document path is logged.
+deny membership for ordinary cohorts; neither an SDK error nor the UID/document path is logged.
+`dream-agent` and `conversations-v3-holdout` instead raise
+`RolloutCohortUnavailable` and each caller decides: the holdout admits and counts
+`omi_fallback_total{component="feature_flags",from_mode="v3_holdout",reason="unavailable"}`.
+For the holdout, an invalid `OMI_ENV_STAGE` (not `prod`, `dev`, `local` or `offline`) is also unknown
+membership and is counted under the same `reason="unavailable"`: check `OMI_ENV_STAGE` before
+chasing a membership-store outage.
 
 A warm check costs **0 document reads per request**, regardless of flag count.
 An active resident UID costs approximately one document read per process per
@@ -65,32 +71,25 @@ cross-process cache. Background member discovery has separate query charges.
 
 A Firestore boolean in the selected environment is authoritative for its named
 cohort. `false` revokes even a retained legacy env member. An absent field falls back to the existing
-nonempty `*_UID_ALLOWLIST` / `MOBILE_STANDARD_BATCH_UIDS` env list, or to the
+nonempty `*_UID_ALLOWLIST` env list, or to the
 legacy messaging policy cohort. An unreadable/malformed document never falls
 back. Keep removal tombstones during migration; deleting one could restore an
 old env grant. Independent percentage rollouts, existing global policy (`*`),
 kill switches, eligibility checks and already-admitted durable work retain their
 contracts. Removing membership does not override a separate percentage rollout.
 
-Cloud Run manifests omit private UID entries so a merge keeps the current live
-values. **Helm listen/pusher values retain every legacy allowlist in this PR**:
-Helm replaces its env list, so deleting them here would change live membership.
-Their removal requires a separate PR after seed and verification. First-summary
-empty or absent keys deny nonmembers, preserving main #22113. Sync-lineage
-empty **and absent** keys retain their previous allow-all fallback if the
-Firestore field is missing; explicit booleans still win. Dev therefore keeps
-lineage enabled for everyone without enumerating users. Prod listen retains its
-nonempty legacy lineage list. Percentages and parent gates stay unchanged.
+Cloud Run manifests omit private UID entries so a merge keeps current live
+values. Audio archive uses injected Firestore membership without an
+environment fallback. The migration tool excludes `audio-archive` to preserve
+its stored membership.
+First-summary no longer reads a cohort: its percent/deadline admission remains.
 
-The retained keys include `STT_LIVE_DEMAND_UID_ALLOWLIST` (prod listen),
-`MOBILE_STANDARD_BATCH_UIDS` (prod listen), `DREAM_AGENT_UID_ALLOWLIST` (prod
-listen/pusher), `SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST` (prod listen),
-`SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST` (prod speaker detail),
-`AUDIO_ARCHIVE_UID_ALLOWLIST` (dev listen/pusher coalesce), and
-`TRANSCRIPTION_SHADOW_UID_ALLOWLIST` (dev pusher release probe). Other legacy
-entries, including final-pass and recovery, are retained too. The prod
-`OMI_MESSAGING_CHANNEL_POLICY` is omitted entirely: Cloud Run must retain the
-live policy, including its iMessage cohort, instead of receiving an empty list.
+Other legacy allowlists remain, including live demand, Dream, sync lineage,
+speaker shadow and transcription shadow. Explicit booleans remain authoritative.
+Sync-lineage empty and absent keys retain allow-all fallback when the Firestore
+field is missing. Parent gates and independent percentages keep their contracts.
+The production messaging policy remains omitted so Cloud Run retains the live
+policy and iMessage cohort.
 
 ## Operator commands
 
@@ -124,6 +123,35 @@ option names the **data plane**, not the compute environment. Use
 whose data plane is actually that project. No human tier is needed.
 Use `--help` for the complete reviewed name list. Membership alone does not enable
 the live-admission switch or any other feature's parent gate.
+
+## No server text
+
+`no-server-text` stops every recogniser for an owner and keeps the sound
+([rules](../stt-cap-dispatch.md#owners-without-server-text)). Listing is a decision about one person: it needs the
+operator's explicit approval each time.
+
+1. Every service that sends sound runs a build with the list. Over the last 24 hours
+   `sum(increase(omi_server_text_unnamed_total[24h]))` is 0 and
+   `sum by (outcome) (increase(omi_server_text_list_reads_total[24h]))` shows good reads, few errors and no `unbound`.
+   The weight of the `sync-upload` wave is 0: apid does not know the list and would take the owner's uploads.
+2. Find the owner's pieces that already wait and make sure each has a copy that outlives the wait. Copies in
+   `session-staging/` go 14 days after the upload, and these pieces are not in the waiting-age alert.
+3. Add the owner with `--cohort no-server-text --cohort no-upload-age-limit --add --dry-run`, then `--apply`, as above.
+   The second list lets uploads that waited on the phone in after the stop, whatever their age.
+4. Wait two minutes: a process refreshes the list once a minute, and a request that already left still returns its
+   text. An open realtime voice session on a computer ends by itself. Then read back that the owner's newest text and newest request to a company are older than the listing.
+5. To undo, run the same command with `--remove`. Waiting queue pieces are then recognised within two hours, live
+   sessions within a minute, and phones upload again within a day or once the app is reopened, so run it only once the owner has agreed to
+   that. Held live sound follows the normal held-audio rules. A piece whose recovery was running when the owner was
+   listed can end as `failed_held`: its sound is kept, and it needs a new recovery.
+   Remove `no-server-text` only. Keep the owner on `no-upload-age-limit` for 60 days more: without it the server refuses
+   every waiting file recorded more than 60 days ago, and the phone then gives those files up for good.
+
+**Never roll back below this build while anyone is listed.** Older code does not know the list and sends their waiting
+pieces, new uploads and live sound to a recogniser. Fix forward. The list holds at most 499 owners: at 500 its reads
+fail, and a new process then holds everyone.
+
+The apps have no message for this state. They show a paused upload or "Transcribing…", so tell the person.
 
 ## Live seed and verification (lead only, before deployment)
 
@@ -215,3 +243,15 @@ backend/.venv/bin/python backend/scripts/rollout_cohort.py \
    tombstone and takes effect after up to 60 seconds plus a bounded in-flight
    read; it is an intentional membership change, never part of seeding. Already-
    admitted obligations keep their existing draining rules.
+
+### Dream outage handling
+
+Dream distinguishes unknown membership from a negative grant. Its independent
+`all`/paid eligibility policy survives membership read failures, with no invented
+allowlist or on-demand grant. An allowlist-only pass waits without deleting its
+due row on a read failure. Empty discovery emits
+`event=dream_cohort_health outcome=empty`; an unavailable read emits
+`outcome=unavailable`, plus `omi_fallback_total` with
+`from_mode=dream_cohort,to_mode=declared_eligibility`. These are operational
+failures to investigate, never proof that the whole fleet was intentionally
+excluded. Ordinary canonical memory intake does not depend on this cohort.

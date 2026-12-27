@@ -16,7 +16,7 @@ from models.users import ProcessingBacklog
 from routers import users as route
 from utils import funded_processing, processing_backlog as backlog, processing_backlog_worker as worker
 from utils.observability import stt_cap_dispatch as metrics
-from utils.sync import cap_hold_recovery as recovery, cap_hold_redrive as redrive, pipeline
+from utils.sync import cap_hold_recovery as recovery, cap_hold_redrive as redrive, legacy_segment_core as pipeline
 
 
 @pytest.fixture(
@@ -46,6 +46,8 @@ def admission(request, monkeypatch):
     monkeypatch.delenv('STT_CAP_RECOVERY_COHORT', raising=False)
     if raw is not None:
         monkeypatch.setenv('STT_CAP_RECOVERY_COHORT', raw)
+    # Paid owners: the Free gate is test_held_recovery_paid_only.py's subject.
+    monkeypatch.setattr(funded_processing, 'paid_owner', lambda uid: True)
     return SimpleNamespace(uid=uid, allowed=expected)
 
 
@@ -66,11 +68,11 @@ def consent(monkeypatch):
 def test_recovery_policy_preserves_listen_admission(admission, monkeypatch, legacy, ladder):
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', str(legacy).lower())
     monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', str(ladder).lower())
-    uid, allowed = admission.uid, admission.allowed and (legacy or ladder)
+    uid, allowed = admission.uid, admission.allowed and legacy
     assert policy.any_recovery_admission_enabled(uid) is allowed
     assert policy.recovery_admission_enabled(uid, 'live') is allowed
     assert not policy.recovery_admission_enabled(uid, 'sync')
-    assert policy.execution_admission_enabled(uid, 'live') is (uid != 'outside' and (legacy or ladder))
+    assert policy.execution_admission_enabled(uid, 'live') is (uid != 'outside' and legacy)
     assert policy.enabled_for(uid, 'live') is (uid != 'outside' and legacy)
 
 
@@ -81,16 +83,13 @@ def test_manual_consent_only_starts_selected_owner(admission, consent):
     assert consent.allowance.called is admission.allowed
 
 
-@pytest.mark.parametrize('asynchronous', [False, True])
-async def test_upgrade_consent_only_starts_selected_owner(admission, consent, monkeypatch, asynchronous):
+async def test_trial_start_consent_only_starts_selected_owner(admission, consent, monkeypatch):
     async def immediate(pool, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
     monkeypatch.setattr(worker, 'run_blocking', immediate)
-    if asynchronous:
-        await worker.upgrade_async(admission.uid, 'synthetic-upgrade', intent_at=consent.now)
-    else:
-        worker.upgrade(admission.uid, 'synthetic-upgrade', intent_at=consent.now)
+    trial = {'id': 'sub_synthetic', 'status': 'trialing', 'trial_start': consent.now.timestamp()}
+    await worker.trial_started_async(admission.uid, trial)
     assert consent.start.called is admission.allowed
     if admission.allowed:
         assert consent.start.call_args.kwargs['automatic'] is True
@@ -125,7 +124,11 @@ async def test_redrive_skips_excluded_owners_but_keeps_custody_maintenance(admis
     held = SimpleNamespace(id='hold', reference=SimpleNamespace(path=f'users/{admission.uid}/stt_cap_holds/hold'))
     monkeypatch.setattr(redrive.store, 'fleet_snapshot', lambda: {})
     monkeypatch.setattr(redrive, 'publish_fleet', Mock())
-    monkeypatch.setattr(redrive.store, 'discover', lambda kind: [choice] if kind == 'choices' else [held])
+    # Paid-first discovery classifies the cohort inline; the page still holds the owner's choice.
+    monkeypatch.setattr(redrive.store, 'discover', lambda kind, **_: [held] if kind != 'choices' else [])
+    monkeypatch.setattr(redrive.store, 'choices_cursor', lambda firestore_client=None: None)
+    monkeypatch.setattr(redrive.store, 'page', lambda kind, after=None, limit=None, firestore_client=None: [choice])
+    monkeypatch.setattr(redrive.store, 'set_choices_cursor', lambda after, firestore_client=None: None)
     seal, cleanup = Mock(return_value=True), Mock()
     monkeypatch.setattr(redrive.live_cap_staging, 'seal', seal)
     monkeypatch.setattr(redrive.live_cap_staging, 'cleanup', cleanup)
@@ -222,7 +225,6 @@ def test_pipeline_rechecks_narrowing_at_provider_boundary(monkeypatch, narrowed)
     monkeypatch.setattr(pipeline, 'ambiguous_binding_pending', lambda *args: False)
     monkeypatch.setattr(pipeline, 'sync_allowed', lambda *args, **kwargs: True)
     monkeypatch.setattr(pipeline, 'get_syncing_file_temporal_signed_url', lambda path: 'https://synthetic.invalid')
-    monkeypatch.setattr(pipeline, 'schedule_syncing_temporal_file_deletion', Mock())
 
     async def keyterms(uid, vocabulary):
         monkeypatch.setenv('STT_CAP_RECOVERY_COHORT', narrowed)

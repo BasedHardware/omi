@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:omi/backend/schema/gen/conversation_wire.g.dart' as wire;
 // Phase 4.1 — Structured, ActionItem, AppResponse, and Event are kept as deliberate
@@ -16,6 +15,12 @@ import 'package:omi/backend/schema/gen/conversation_wire.g.dart' as wire;
 typedef Section = wire.GeneratedSection;
 
 class Structured {
+  /// The neutral emoji for a row where nothing chose one (server
+  /// `models.conversation_emoji.NEUTRAL_EMOJI`). 🧠 is the server's
+  /// "extraction omitted the field" sentinel and must not be the
+  /// missing/empty fallback here.
+  static const String neutralEmoji = '💬';
+
   int id = 0;
 
   String title;
@@ -29,24 +34,38 @@ class Structured {
 
   List<Event> events = [];
 
-  Structured(this.title, this.overview, {this.id = 0, this.emoji = '', this.category = 'other'});
+  /// 'highlight' or 'background' from the notes pass (Episodes M3); null on legacy notes.
+  String? salience;
+
+  /// Server-authored `title_provenance`: 'server_minimum' while [title] is a stand-in
+  /// (first transcript sentence or a neutral "Recording · time") and no summary has landed.
+  String? titleProvenance;
+
+  Structured(this.title, this.overview,
+      {this.id = 0, this.emoji = '', this.category = 'other', this.salience, this.titleProvenance});
+
+  bool get hasProvisionalTitle => titleProvenance == 'server_minimum';
+
+  bool get isBackground => salience == 'background';
 
   getEmoji() {
     try {
       if (emoji.isNotEmpty) return utf8.decode(emoji.toString().codeUnits);
-      return ['🧠', '😎', '🧑‍💻', '🚀'][Random().nextInt(4)];
+      return neutralEmoji;
     } catch (e) {
-      // return ['🧠', '😎', '🧑‍💻', '🚀'][Random().nextInt(4)];
       return emoji; // should return random?
     }
   }
 
   static Structured fromJson(Map<String, dynamic> json) {
+    final emojiSource = json['emoji'];
     var structured = Structured(
       json['title'] ?? '',
       json['overview'] ?? '',
-      emoji: json['emoji'] ?? '🧠',
+      emoji: emojiSource is String && emojiSource.trim().isNotEmpty ? emojiSource : neutralEmoji,
       category: json['category'] ?? 'other',
+      salience: json['salience'] is String ? json['salience'] as String : null,
+      titleProvenance: json['title_provenance'] is String ? json['title_provenance'] as String : null,
     );
     final sections = json['sections'];
     if (sections is List) {
@@ -115,6 +134,7 @@ class Structured {
       generated.overview,
       emoji: generated.emoji,
       category: generated.category,
+      salience: generated.salience,
     );
     structured.sections = generated.sections?.toList() ?? [];
     structured.actionItems = generated.actionItems?.indexed
@@ -164,6 +184,8 @@ class Structured {
               })
           .toList(),
       'events': events.map((event) => event.toJson()).toList(),
+      if (salience != null) 'salience': salience,
+      if (titleProvenance != null) 'title_provenance': titleProvenance,
     };
   }
 
@@ -176,6 +198,7 @@ class Structured {
       sections: sections.toList(),
       actionItems: actionItems.map((item) => item.toGenerated()).toList(),
       events: events.map((event) => event.toGenerated()).toList(),
+      salience: salience,
     );
   }
 }
@@ -191,10 +214,48 @@ class ActionItem {
   bool completed = false;
   bool deleted = false;
 
-  ActionItem(this.description, {this.id = 0, this.completed = false, this.deleted = false, this.sourceIndex});
+  /// Extraction ownership (`capture_owner`): "user" when the item is the reader's own.
+  String? captureOwner;
 
-  factory ActionItem.fromGenerated(wire.GeneratedActionItem generated, {int? sourceIndex}) {
-    return ActionItem(generated.description, completed: generated.completed, sourceIndex: sourceIndex);
+  /// Who the extraction says owns the item, when it names someone.
+  String? ownerName;
+  DateTime? dueAt;
+  String? dueCertainty;
+  String? targetTaskId;
+  List<String> sourceSegmentIds;
+
+  /// Why the item exists, in a sentence ("Eddie offered to pass it on").
+  String? context;
+
+  ActionItem(
+    this.description, {
+    this.id = 0,
+    this.completed = false,
+    this.deleted = false,
+    this.sourceIndex,
+    this.captureOwner,
+    this.ownerName,
+    this.dueAt,
+    this.dueCertainty,
+    this.targetTaskId,
+    this.sourceSegmentIds = const [],
+    this.context,
+  });
+
+  factory ActionItem.fromGenerated(wire.GeneratedActionItem generated, {int? sourceIndex, bool deleted = false}) {
+    return ActionItem(
+      generated.description,
+      completed: generated.completed,
+      deleted: deleted,
+      sourceIndex: sourceIndex,
+      captureOwner: generated.captureOwner,
+      ownerName: generated.ownerName,
+      dueAt: generated.dueAt,
+      dueCertainty: generated.dueCertainty,
+      targetTaskId: generated.targetTaskId,
+      sourceSegmentIds: generated.sourceSegmentIds ?? const [],
+      context: generated.context,
+    );
   }
 
   static ActionItem fromJson(Map<String, dynamic> json, {int? sourceIndex, bool retainCachedSourceIndex = false}) {
@@ -209,11 +270,28 @@ class ActionItem {
       completed: generated.completed,
       deleted: json['deleted'] ?? false,
       sourceIndex: sourceIndex,
+      captureOwner: generated.captureOwner,
+      ownerName: generated.ownerName,
+      dueAt: generated.dueAt,
+      dueCertainty: generated.dueCertainty,
+      targetTaskId: generated.targetTaskId,
+      sourceSegmentIds: generated.sourceSegmentIds ?? const [],
+      context: generated.context,
     );
   }
 
   wire.GeneratedActionItem toGenerated() {
-    return wire.GeneratedActionItem(description: description, completed: completed);
+    return wire.GeneratedActionItem(
+      description: description,
+      completed: completed,
+      captureOwner: captureOwner,
+      ownerName: ownerName,
+      dueAt: dueAt,
+      dueCertainty: dueCertainty,
+      targetTaskId: targetTaskId,
+      sourceSegmentIds: sourceSegmentIds,
+      context: context,
+    );
   }
 
   toJson() => {...toGenerated().toJson(), 'deleted': deleted};

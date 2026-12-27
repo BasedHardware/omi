@@ -1,44 +1,35 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 
+import 'package:omi/utils/free_disk_space.dart';
 import 'package:flutter_sound/flutter_sound.dart';
-import 'package:opus_dart/opus_dart.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:omi/utils/share_sheet.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/app_globals.dart';
-import 'package:omi/utils/audio/wav_combiner.dart';
+import 'package:omi/pages/conversations/recording_display_date.dart';
+import 'package:omi/utils/audio/wal_wav_worker.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/local_audio_retention.dart';
+import 'package:omi/services/wals/orphan_audio_export.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 
-/// Parse length-prefixed binary frames: [4-byte LE uint32 length][payload] per frame.
-/// Used by both Opus and PCM WAL binary files.
-@visibleForTesting
-List<Uint8List> parseLengthPrefixedFrames(Uint8List data) {
-  List<Uint8List> frames = [];
-  int offset = 0;
+export 'package:omi/utils/audio/wal_wav_worker.dart' show OpusFrameDecoder;
 
-  while (offset < data.length - 4) {
-    final lengthBytes = data.sublist(offset, offset + 4);
-    final length = ByteData.sublistView(Uint8List.fromList(lengthBytes)).getUint32(0, Endian.little);
-    offset += 4;
+/// Download all stopped before copying anything: the phone needs about [neededBytes] free.
+class AudioExportNoSpace implements Exception {
+  const AudioExportNoSpace(this.neededBytes);
+  final int neededBytes;
 
-    if (offset + length > data.length) break;
-
-    final frameData = data.sublist(offset, offset + length);
-    frames.add(Uint8List.fromList(frameData));
-    offset += length;
-  }
-
-  return frames;
+  @override
+  String toString() => 'AudioExportNoSpace($neededBytes)';
 }
 
 class AudioPlayerUtils extends ChangeNotifier {
@@ -51,6 +42,9 @@ class AudioPlayerUtils extends ChangeNotifier {
   AudioPlayerUtils._internal();
 
   FlutterSoundPlayer? _audioPlayer;
+  Future<void> Function()? _releaseIosSession;
+  Future<void> _playbackTransition = Future.value();
+  int _playbackAttempt = 0;
   String? _currentPlayingId;
   bool _isProcessingAudio = false;
 
@@ -59,6 +53,13 @@ class AudioPlayerUtils extends ChangeNotifier {
   StreamSubscription<PlaybackDisposition>? _positionSubscription;
 
   final Map<String, String> _audioFileCache = {};
+  String? _lastWorkerIsolateName;
+
+  @visibleForTesting
+  OpusFrameDecoder? debugOpusFrameDecoder;
+
+  @visibleForTesting
+  String? get lastWorkerIsolateName => _lastWorkerIsolateName;
 
   String? get currentPlayingId => _currentPlayingId;
   bool get isProcessingAudio => _isProcessingAudio;
@@ -73,14 +74,11 @@ class AudioPlayerUtils extends ChangeNotifier {
 
   /// Lazily initialize the audio player only when needed
   Future<void> _ensurePlayerInitialized() async {
-    if (_audioPlayer != null) return;
-
-    _audioPlayer = FlutterSoundPlayer();
-
-    if (_audioPlayer != null && !_audioPlayer!.isOpen()) {
-      await _audioPlayer!.openPlayer();
+    final player = _audioPlayer ??= FlutterSoundPlayer();
+    if (!player.isOpen()) {
+      await player.openPlayer();
       // onProgress emits nothing unless a subscription interval is set (default 0ms).
-      await _audioPlayer!.setSubscriptionDuration(const Duration(milliseconds: 100));
+      await player.setSubscriptionDuration(const Duration(milliseconds: 100));
     }
   }
 
@@ -104,65 +102,72 @@ class AudioPlayerUtils extends ChangeNotifier {
       return;
     }
 
-    if (_isProcessingAudio) return;
-
-    if (isPlaying(wal.id)) {
-      await _stopPlayback();
-      return;
-    }
-
-    await _startPlayback(wal);
+    if (_isProcessingAudio && !isPlaying(wal.id)) return;
+    await _selectPlayback(isPlaying(wal.id) ? null : wal);
   }
 
-  Future<void> _stopPlayback() async {
-    await _audioPlayer?.stopPlayer();
-    _currentPlayingId = null;
-    _currentPosition = Duration.zero;
-    _totalDuration = Duration.zero;
-    _positionSubscription?.cancel();
-    notifyListeners();
-  }
+  /// Let the conversation player activate its own session after any pending WAL release.
+  Future<void> stopForConversationPlayback() => _currentPlayingId == null ? _playbackTransition : _selectPlayback(null);
 
-  Future<void> _startPlayback(Wal wal) async {
+  Future<void> _selectPlayback(Wal? wal) {
+    final attempt = ++_playbackAttempt;
+    _currentPlayingId = wal?.id;
     _isProcessingAudio = true;
     _currentPosition = Duration.zero;
     _totalDuration = Duration.zero;
+    _positionSubscription?.cancel();
+    // An exit, new selection or completion can arrive while decoding or acquiring the session.
+    // Finish the previous transition before touching the shared native player or audio session.
+    _playbackTransition = _playbackTransition.then((_) => _applyPlayback(wal, attempt));
     notifyListeners();
+    return _playbackTransition;
+  }
 
-    // Initialize player lazily on first use
-    await _ensurePlayerInitialized();
+  Future<void> _applyPlayback(Wal? wal, int attempt) async {
+    if (attempt != _playbackAttempt) return;
+    try {
+      if (_audioPlayer?.isStopped == false) await _audioPlayer!.stopPlayer();
+      await _releasePlaybackSession();
+      if (wal == null || attempt != _playbackAttempt) return;
 
-    final audioFilePath = await _getOrCreateAudioFile(wal);
-    if (audioFilePath == null) {
-      _resetPlaybackState();
-      Logger.error('AudioPlayerUtils: Unable to create playable audio file for WAL ${wal.id}');
+      await _ensurePlayerInitialized();
+      final path = await _getOrCreateAudioFile(wal);
+      if (attempt != _playbackAttempt) return;
+      if (path == null) throw StateError('No playable audio file');
+      if (Platform.isIOS) _releaseIosSession = await acquireWalPlaybackSession(AVAudioSession());
+      if (attempt != _playbackAttempt) return;
+      await _audioPlayer!.startPlayer(
+        fromURI: path,
+        whenFinished: () {
+          if (attempt == _playbackAttempt) unawaited(_selectPlayback(null));
+        },
+      );
+      if (attempt == _playbackAttempt) _setupPositionTracking(wal);
+    } catch (error) {
+      await _releasePlaybackSession();
+      if (attempt != _playbackAttempt) return;
+      _currentPlayingId = null;
+      Logger.error('AudioPlayerUtils: Unable to change WAL playback: ${error.runtimeType}');
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.audioPlaybackFailed ??
             'Unable to play audio. The file may be corrupted or missing.',
       );
-      return;
+    } finally {
+      if (attempt == _playbackAttempt) {
+        _isProcessingAudio = false;
+        notifyListeners();
+      }
     }
-
-    _currentPlayingId = wal.id;
-    _isProcessingAudio = false;
-
-    await _audioPlayer?.startPlayer(fromURI: audioFilePath, whenFinished: () => _onPlaybackFinished());
-
-    _setupPositionTracking(wal);
   }
 
-  void _onPlaybackFinished() {
-    Logger.debug('Audio playback finished');
-    _resetPlaybackState();
-  }
-
-  void _resetPlaybackState() {
-    _currentPlayingId = null;
-    _currentPosition = Duration.zero;
-    _totalDuration = Duration.zero;
-    _isProcessingAudio = false;
-    _positionSubscription?.cancel();
-    notifyListeners();
+  Future<void> _releasePlaybackSession() async {
+    final release = _releaseIosSession;
+    _releaseIosSession = null;
+    try {
+      await release?.call();
+    } catch (error) {
+      Logger.error('AudioPlayerUtils: Unable to release WAL playback session: ${error.runtimeType}');
+    }
   }
 
   void _setupPositionTracking(Wal wal) {
@@ -195,61 +200,290 @@ class AudioPlayerUtils extends ChangeNotifier {
   }
 
   Future<void> shareAsAudio(Wal wal) async {
-    if (!canPlayOrShare(wal)) {
+    await shareWalsAsAudio([wal]);
+  }
+
+  /// One WAV per WAL, all in one system share sheet (Save to Files on iOS). Each file is decoded in a
+  /// background isolate and named for when its recording started. Reads only: the WALs and their
+  /// files are left as they were. Throws when a WAL has no audio on this phone or a WAV cannot be
+  /// built. The WAVs are deleted once the share sheet closes.
+  Future<ShareResultStatus> shareWalsAsAudio(List<Wal> wals) async {
+    if (wals.isEmpty || !wals.every(canPlayOrShare)) {
       throw Exception('Audio file not available for sharing');
     }
 
-    final audioFilePath = await _getOrCreateAudioFile(wal, forSharing: true);
-    if (audioFilePath == null) {
-      throw Exception('Unable to create shareable audio file');
+    final shareDir = await _openShareDir();
+    try {
+      final names = <String>{};
+      final files = <XFile>[];
+      for (final wal in wals) {
+        final audioFilePath = await _getOrCreateAudioFile(wal,
+            forSharing: true, tempDir: shareDir, outputPath: '${shareDir.path}/${datedWavName(wal.timerStart, names)}');
+        if (audioFilePath == null) {
+          throw Exception('Unable to create shareable audio file');
+        }
+        files.add(XFile(audioFilePath, mimeType: 'audio/wav'));
+      }
+
+      final result = await SharePlus.instance.share(ShareParams(
+        files: files,
+        text: wals.length == 1 ? _recordingShareText(wals.single.timerStart) : 'Omi Audio Recordings (${wals.length})',
+        // No widget to anchor to here; the fallback is only required to be non-zero.
+        sharePositionOrigin: shareSheetOrigin(),
+      ));
+
+      if (result.status == ShareResultStatus.success) {
+        Logger.debug('Audio file shared successfully');
+      }
+      return result.status;
+    } finally {
+      await _closeShareDir(shareDir);
     }
+  }
 
-    final result = await Share.shareXFiles(
-      [XFile(audioFilePath)],
-      text:
-          'Omi Audio Recording - ${DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000).toString().split('.')[0]}',
-      // No widget to anchor to here; the fallback is only required to be non-zero.
-      sharePositionOrigin: shareSheetOrigin(),
-    );
+  /// The phone's one audio export (Save All): one WAV per WAL and per entry of [files] (audio with
+  /// no WAL, such as owner_unknown files), in one share sheet, each named for when its recording
+  /// started. Unlike [shareWalsAsAudio], an item that cannot be decoded is skipped and counted, so
+  /// one bad file never stops the rest; the result counts both. [onProgress] reports items done of
+  /// the total as they are built. Reads only.
+  /// Throws [AudioExportNoSpace] before building anything when the phone lacks room for the WAVs,
+  /// and an [Exception] when nothing could be built. The WAVs are deleted once the share sheet closes.
+  Future<({ShareResultStatus status, int saved, int skipped})> shareLocalAudio(
+    List<Wal> wals,
+    List<OrphanAudioExportFile> files, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    // Opening the folder first clears copies earlier saves left, so they never count against the room.
+    final shareDir = await _openShareDir();
+    try {
+      // The copy must leave the phone above the floor where low storage starts deleting kept audio.
+      // Android's share plugin copies every file once more into its own folder before the chooser opens.
+      final needed =
+          await exportWavBytes(wals, files) * (Platform.isAndroid ? 2 : 1) + LocalAudioRetention.lowDiskFloorBytes;
+      final free = await _freeDiskBytes(shareDir.path);
+      if (free != null && free < needed) throw AudioExportNoSpace(needed);
 
-    if (result.status == ShareResultStatus.success) {
-      Logger.debug('Audio file shared successfully');
+      final total = wals.length + files.length;
+      final names = <String>{};
+      final built = <XFile>[];
+      var skipped = 0;
+      onProgress?.call(0, total);
+      for (final wal in wals) {
+        try {
+          final path = canPlayOrShare(wal)
+              ? await _getOrCreateAudioFile(wal,
+                  forSharing: true,
+                  tempDir: shareDir,
+                  outputPath: '${shareDir.path}/${datedWavName(wal.timerStart, names)}')
+              : null;
+          if (path == null) {
+            skipped++;
+          } else {
+            built.add(XFile(path, mimeType: 'audio/wav'));
+          }
+        } catch (e) {
+          skipped++;
+          Logger.error('Audio export: skipped a recording: $e');
+        }
+        onProgress?.call(built.length + skipped, total);
+      }
+      for (final file in files) {
+        try {
+          final isOpus = file.info.codec.isOpusSupported();
+          final result = await compute(
+            decodeWalWorkItemInIsolate,
+            WalWavWorkItem.decode(
+              walId: 'orphan_${built.length}_$skipped',
+              inputPath: file.path,
+              memoryFrames: const [],
+              tempDirectory: shareDir.path,
+              isOpus: isOpus,
+              sampleRate: file.info.sampleRate,
+              channels: 1,
+              bitsPerSample: isOpus ? 16 : (file.info.codec == BleAudioCodec.pcm16 ? 16 : 8),
+              opusFrameDecoder: debugOpusFrameDecoder,
+              outputPath: '${shareDir.path}/${datedWavName(file.info.timerStart, names)}',
+            ),
+            debugLabel: 'decodeOrphanAudio',
+          );
+          _lastWorkerIsolateName = result.isolateName;
+          if (result.path == null) {
+            skipped++;
+          } else {
+            built.add(XFile(result.path!, mimeType: 'audio/wav'));
+          }
+        } catch (e) {
+          skipped++;
+          Logger.error('Audio export: skipped a file: $e');
+        }
+        onProgress?.call(built.length + skipped, total);
+      }
+      if (built.isEmpty) throw Exception('No audio on this phone could be saved');
+
+      final result = await SharePlus.instance.share(ShareParams(
+        files: built,
+        text: built.length == 1 ? 'Omi Audio Recording' : 'Omi Audio Recordings (${built.length})',
+        sharePositionOrigin: shareSheetOrigin(),
+      ));
+      return (status: result.status, saved: built.length, skipped: skipped);
+    } finally {
+      await _closeShareDir(shareDir);
+    }
+  }
+
+  /// About how many bytes the WAVs of [wals] and [files] take: 16-bit samples for Opus and PCM16,
+  /// 8-bit for PCM8, over each recording's length. A file with no row has its length estimated from
+  /// its size, as the recording list does.
+  @visibleForTesting
+  static Future<int> exportWavBytes(List<Wal> wals, List<OrphanAudioExportFile> files) async {
+    int bytesPerSample(BleAudioCodec codec) => codec.isOpusSupported() || codec == BleAudioCodec.pcm16 ? 2 : 1;
+    var bytes = 0;
+    for (final wal in wals) {
+      bytes += 44 + wal.seconds * wal.sampleRate * wal.channel * bytesPerSample(wal.codec);
+    }
+    for (final file in files) {
+      var size = file.bytes;
+      if (size == null) {
+        try {
+          size = await File(file.path).length();
+        } catch (_) {
+          size = 0;
+        }
+      }
+      if (size <= 0) continue;
+      bytes += 44 + file.info.estimateSeconds(size) * file.info.sampleRate * bytesPerSample(file.info.codec);
+    }
+    return bytes;
+  }
+
+  @visibleForTesting
+  Future<int?> Function()? debugFreeDiskBytes;
+
+  /// Free bytes on the volume holding [path], or null when unknown (the export then goes ahead).
+  Future<int?> _freeDiskBytes(String path) async {
+    final override = debugFreeDiskBytes;
+    if (override != null) return override();
+    try {
+      final bytes = await FreeDiskSpace.instance.bytes(path, fresh: true);
+      // The iOS plugin answers 0 when it cannot read the volume.
+      return bytes == null || bytes <= 0 ? null : bytes;
+    } catch (e) {
+      Logger.debug('Audio export: free space unknown: $e');
+      return null;
+    }
+  }
+
+  /// Saved WAVs: one folder per save under this one, deleted when that save's share sheet closes.
+  static const _shareRoot = 'omi-shared-audio';
+  final Set<String> _openShareDirs = {};
+  int _shareDirCount = 0;
+
+  /// A new, empty folder for one save. Anything else under [_shareRoot] that no save in progress
+  /// owns is a copy an earlier save could not delete (the app closed while its share sheet was open,
+  /// or a version that kept it until the next save), so it is removed first.
+  Future<Directory> _openShareDir() async {
+    final root = Directory('${(await getTemporaryDirectory()).path}/$_shareRoot');
+    final dir = Directory('${root.path}/save-${DateTime.now().microsecondsSinceEpoch}-${_shareDirCount++}');
+    _openShareDirs.add(dir.path);
+    try {
+      if (await root.exists()) {
+        await for (final entry in root.list(followLinks: false)) {
+          if (_openShareDirs.contains(entry.path)) continue;
+          try {
+            await entry.delete(recursive: true);
+          } catch (e) {
+            Logger.debug('Audio export: could not remove an earlier saved copy: $e');
+          }
+        }
+      }
+      await dir.create(recursive: true);
+    } catch (_) {
+      _openShareDirs.remove(dir.path);
+      rethrow;
+    }
+    return dir;
+  }
+
+  /// Once the share sheet has closed the copies are not needed: iOS reports the result only after
+  /// the share sheet and its activity are gone, and Android's share plugin copied every file into its
+  /// own folder before the chooser opened.
+  Future<void> _closeShareDir(Directory dir) async {
+    try {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (e) {
+      Logger.debug('Audio export: could not remove the saved copy: $e');
+    } finally {
+      _openShareDirs.remove(dir.path);
     }
   }
 
   /// One WAV for a whole recording, oldest file first: a recording can be hundreds of short files,
   /// and sharing them one at a time is not practical. Files with no audio on the phone are left out.
+  /// Per-file decode and WAV combination run in a background isolate so multi-hour recordings do
+  /// not block the UI isolate; the caller opens the share sheet on the main isolate.
   @visibleForTesting
   Future<File?> writeRecordingWav(List<Wal> wals, {required String outputPath}) async {
-    final parts = <File>[];
-    for (final wal in [...wals]..sort((a, b) => a.timerStart.compareTo(b.timerStart))) {
-      if (!canPlayOrShare(wal)) continue;
-      final path = await _getOrCreateAudioFile(wal, forSharing: true);
-      if (path != null) parts.add(File(path));
+    final sorted = [...wals]..sort((a, b) => a.timerStart.compareTo(b.timerStart));
+    final playable = sorted.where(canPlayOrShare).toList();
+    if (playable.isEmpty) return null;
+
+    final tempDir = await getTemporaryDirectory();
+    final items = <WalWavWorkItem>[];
+    for (final wal in playable) {
+      final item = await _prepareWalWavWorkItem(wal, tempDir: tempDir, forSharing: true);
+      if (item != null) items.add(item);
     }
-    if (parts.isEmpty) return null;
-    return WavCombiner.combineWavFiles(parts, outputPath);
+    if (items.isEmpty) return null;
+
+    final result = await compute(
+      buildRecordingWavInIsolate,
+      RecordingWavJob(items: items, outputPath: outputPath, tempDirectory: tempDir.path),
+      debugLabel: 'writeRecordingWav',
+    );
+    _lastWorkerIsolateName = result.isolateName;
+    return result.path == null ? null : File(result.path!);
+  }
+
+  /// Without a trustworthy start time the recording has no date, here as on its own page.
+  static String _recordingShareText(int startSeconds) {
+    final date = recordingDisplayDate(startSeconds);
+    return date == null ? 'Omi Audio Recording' : 'Omi Audio Recording - ${date.toString().split('.')[0]}';
   }
 
   Future<void> shareRecordingAsAudio(List<Wal> wals) async {
     final start = wals.map((w) => w.timerStart).reduce((a, b) => a < b ? a : b);
     final tempDir = await getTemporaryDirectory();
-    final file = await writeRecordingWav(wals, outputPath: '${tempDir.path}/omi_recording_$start.wav');
-    if (file == null) throw Exception('No audio on this phone for this recording');
+    final shareDir = await tempDir.createTemp('omi-recording-');
+    File? file;
+    try {
+      file = await writeRecordingWav(wals, outputPath: '${shareDir.path}/omi_recording_$start.wav');
+    } catch (_) {
+      await shareDir.delete(recursive: true);
+      rethrow;
+    }
+    if (file == null) {
+      await shareDir.delete(recursive: true);
+      throw Exception('No audio on this phone for this recording');
+    }
     await SharePlus.instance.share(ShareParams(
       files: [XFile(file.path, mimeType: 'audio/wav')],
-      text: 'Omi Audio Recording - ${DateTime.fromMillisecondsSinceEpoch(start * 1000).toString().split('.')[0]}',
+      text: _recordingShareText(start),
       sharePositionOrigin: shareSheetOrigin(),
     ));
   }
 
-  Future<String?> _getOrCreateAudioFile(Wal wal, {bool forSharing = false}) async {
+  Future<WalWavWorkItem?> _prepareWalWavWorkItem(
+    Wal wal, {
+    required Directory tempDir,
+    bool forSharing = false,
+    String? outputPath,
+  }) async {
     final cacheKey = forSharing ? '${wal.id}_share' : wal.id;
 
     if (!forSharing && _audioFileCache.containsKey(cacheKey)) {
       final cachedPath = _audioFileCache[cacheKey]!;
-      if (File(cachedPath).existsSync()) {
-        return cachedPath;
+      if (await File(cachedPath).exists()) {
+        return WalWavWorkItem.cached(walId: wal.id, cachedWavPath: cachedPath);
       }
     }
 
@@ -257,176 +491,62 @@ class AudioPlayerUtils extends ChangeNotifier {
     // the waveform loaded) instead of decoding the whole recording again.
     if (forSharing) {
       final playbackCached = _audioFileCache[wal.id];
-      if (playbackCached != null && File(playbackCached).existsSync()) {
-        return playbackCached;
+      if (playbackCached != null && await File(playbackCached).exists()) {
+        return WalWavWorkItem.cached(walId: wal.id, cachedWavPath: playbackCached);
       }
     }
 
-    final audioFilePath = await _getAudioFilePath(wal);
-    if (audioFilePath == null) return null;
-
-    String? processedFilePath;
-    if (wal.codec.isOpusSupported()) {
-      processedFilePath = await _decodeOpusToWav(wal, audioFilePath, forSharing: forSharing);
-    } else {
-      processedFilePath = await _convertPcmToWav(wal, audioFilePath, forSharing: forSharing);
+    // Resolve platform directories here; frame traversal and all byte conversion belong to the worker.
+    String? audioFilePath;
+    if (wal.filePath != null && wal.filePath!.isNotEmpty) {
+      final path = await Wal.getFilePath(wal.filePath);
+      if (path != null && await File(path).exists()) audioFilePath = path;
     }
+    if (audioFilePath == null && wal.data.isEmpty) return null;
+
+    final isOpus = wal.codec.isOpusSupported();
+    final bitsPerSample = isOpus ? 16 : (wal.codec == BleAudioCodec.pcm16 ? 16 : 8);
+
+    return WalWavWorkItem.decode(
+      walId: wal.id,
+      inputPath: audioFilePath,
+      memoryFrames: audioFilePath == null ? wal.data : const [],
+      tempDirectory: tempDir.path,
+      isOpus: isOpus,
+      sampleRate: wal.sampleRate,
+      channels: wal.channel,
+      bitsPerSample: bitsPerSample,
+      opusFrameDecoder: debugOpusFrameDecoder,
+      outputPath: outputPath,
+    );
+  }
+
+  /// [outputPath] names a saved copy; without it the WAV gets a unique temporary name.
+  Future<String?> _getOrCreateAudioFile(Wal wal,
+      {bool forSharing = false, Directory? tempDir, String? outputPath}) async {
+    final cacheKey = forSharing ? '${wal.id}_share' : wal.id;
+    tempDir ??= await getTemporaryDirectory();
+    final item = await _prepareWalWavWorkItem(wal, tempDir: tempDir, forSharing: forSharing, outputPath: outputPath);
+    if (item == null) return null;
+    final cached = item.cachedWavPath;
+    if (cached != null) {
+      // A saved copy gets its own name and is deleted with its save; the playback file stays.
+      return outputPath == null ? cached : (await File(cached).copy(outputPath)).path;
+    }
+
+    final result = await compute(
+      decodeWalWorkItemInIsolate,
+      item,
+      debugLabel: 'decodeWalAudio',
+    );
+    _lastWorkerIsolateName = result.isolateName;
+    final processedFilePath = result.path;
 
     if (processedFilePath != null && !forSharing) {
       _audioFileCache[cacheKey] = processedFilePath;
     }
 
     return processedFilePath;
-  }
-
-  Future<String?> _getAudioFilePath(Wal wal) async {
-    if (wal.filePath != null && wal.filePath!.isNotEmpty) {
-      final fullPath = await Wal.getFilePath(wal.filePath);
-      if (fullPath != null) {
-        final file = File(fullPath);
-        if (file.existsSync()) return fullPath;
-      }
-    }
-
-    if (wal.data.isNotEmpty) {
-      return await _createTempFileFromMemoryData(wal);
-    }
-
-    return null;
-  }
-
-  Future<String?> _createTempFileFromMemoryData(Wal wal) async {
-    final tempDir = await getTemporaryDirectory();
-    final tempFilePath = '${tempDir.path}/temp_${wal.id}_${DateTime.now().millisecondsSinceEpoch}.bin';
-
-    List<int> data = [];
-    for (int i = 0; i < wal.data.length; i++) {
-      var frame = wal.data[i];
-      final byteFrame = ByteData(frame.length);
-      for (int j = 0; j < frame.length; j++) {
-        byteFrame.setUint8(j, frame[j]);
-      }
-      data.addAll(Uint32List.fromList([frame.length]).buffer.asUint8List());
-      data.addAll(byteFrame.buffer.asUint8List());
-    }
-
-    final file = File(tempFilePath);
-    await file.writeAsBytes(data);
-    return tempFilePath;
-  }
-
-  Future<String?> _decodeOpusToWav(Wal wal, String opusFilePath, {bool forSharing = false}) async {
-    final file = File(opusFilePath);
-    if (!file.existsSync()) return null;
-
-    final opusData = await file.readAsBytes();
-    final opusFrames = parseLengthPrefixedFrames(opusData);
-
-    if (opusFrames.isEmpty) return null;
-
-    final decoder = SimpleOpusDecoder(sampleRate: wal.sampleRate, channels: wal.channel);
-
-    List<Uint8List> pcmFrames = [];
-    for (final opusFrame in opusFrames) {
-      try {
-        final pcmFrame = decoder.decode(input: opusFrame);
-        pcmFrames.add(Uint8List.fromList(pcmFrame.buffer.asUint8List()));
-      } catch (e) {
-        Logger.warning('AudioPlayerUtils: skipping corrupted Opus frame for WAL ${wal.id}: $e');
-      }
-    }
-
-    if (pcmFrames.isEmpty) return null;
-
-    final totalLength = pcmFrames.fold<int>(0, (sum, frame) => sum + frame.length);
-    final combinedPcm = Uint8List(totalLength);
-    int writeOffset = 0;
-    for (final frame in pcmFrames) {
-      combinedPcm.setRange(writeOffset, writeOffset + frame.length, frame);
-      writeOffset += frame.length;
-    }
-
-    return await _createWavFile(pcmData: combinedPcm, wal: wal, bitsPerSample: 16, forSharing: forSharing);
-  }
-
-  Future<String?> _convertPcmToWav(Wal wal, String pcmFilePath, {bool forSharing = false}) async {
-    final file = File(pcmFilePath);
-    if (!file.existsSync()) return null;
-
-    final pcmFileData = await file.readAsBytes();
-    final pcmFrames = parseLengthPrefixedFrames(pcmFileData);
-
-    if (pcmFrames.isEmpty) return null;
-
-    final totalLength = pcmFrames.fold<int>(0, (sum, frame) => sum + frame.length);
-    final combinedPcm = Uint8List(totalLength);
-    int writeOffset = 0;
-    for (final frame in pcmFrames) {
-      combinedPcm.setRange(writeOffset, writeOffset + frame.length, frame);
-      writeOffset += frame.length;
-    }
-
-    final bitsPerSample = wal.codec == BleAudioCodec.pcm16 ? 16 : 8;
-    return await _createWavFile(pcmData: combinedPcm, wal: wal, bitsPerSample: bitsPerSample, forSharing: forSharing);
-  }
-
-  Future<String> _createWavFile({
-    required Uint8List pcmData,
-    required Wal wal,
-    required int bitsPerSample,
-    bool forSharing = false,
-  }) async {
-    final tempDir = await getTemporaryDirectory();
-    final fileName = forSharing
-        ? wal.getFileName().replaceAll('.bin', '.wav')
-        : 'audio_${DateTime.now().millisecondsSinceEpoch}.wav';
-    final wavFilePath = '${tempDir.path}/$fileName';
-
-    final wavData = _createWavHeader(
-      pcmData: pcmData,
-      sampleRate: wal.sampleRate,
-      channels: wal.channel,
-      bitsPerSample: bitsPerSample,
-    );
-
-    await File(wavFilePath).writeAsBytes(wavData);
-    return wavFilePath;
-  }
-
-  Uint8List _createWavHeader({
-    required Uint8List pcmData,
-    required int sampleRate,
-    required int channels,
-    required int bitsPerSample,
-  }) {
-    const int wavHeaderSize = 44;
-    final int frameSize = ((bitsPerSample + 7) ~/ 8) * channels;
-    final int fileSize = wavHeaderSize + pcmData.length;
-
-    final ByteData header = ByteData(wavHeaderSize);
-    const Endian endian = Endian.little;
-
-    header.setUint32(4, fileSize - 8, endian);
-    header.setUint32(16, 16, endian);
-    header.setUint16(20, 1, endian);
-    header.setUint16(22, channels, endian);
-    header.setUint32(24, sampleRate, endian);
-    header.setUint32(28, sampleRate * frameSize, endian);
-    header.setUint16(32, frameSize, endian);
-    header.setUint16(34, bitsPerSample, endian);
-    header.setUint32(40, pcmData.length, endian);
-
-    final Uint8List headerBytes = header.buffer.asUint8List();
-    headerBytes.setAll(0, ascii.encode('RIFF'));
-    headerBytes.setAll(8, ascii.encode('WAVE'));
-    headerBytes.setAll(12, ascii.encode('fmt '));
-    headerBytes.setAll(36, ascii.encode('data'));
-
-    final Uint8List wavFile = Uint8List(fileSize);
-    wavFile.setAll(0, headerBytes);
-    wavFile.setAll(wavHeaderSize, pcmData);
-
-    return wavFile;
   }
 
   Future<void> seekToPosition(Duration position) async {
@@ -460,7 +580,7 @@ class AudioPlayerUtils extends ChangeNotifier {
 
     if (_audioFileCache.containsKey(cacheKey)) {
       final cachedPath = _audioFileCache[cacheKey]!;
-      if (File(cachedPath).existsSync()) {
+      if (await File(cachedPath).exists()) {
         return cachedPath;
       }
     }
@@ -471,7 +591,50 @@ class AudioPlayerUtils extends ChangeNotifier {
   @override
   void dispose() {
     _positionSubscription?.cancel();
-    _audioPlayer?.closePlayer();
+    ++_playbackAttempt;
+    unawaited(_playbackTransition.then((_) async {
+      try {
+        await _audioPlayer?.closePlayer();
+      } finally {
+        await _releasePlaybackSession();
+      }
+    }));
     super.dispose();
   }
+}
+
+/// Promote only an ambient session, which iOS silences with the Ring/Silent switch.
+/// A microphone, CallKit, or another player keeps its existing session configuration.
+Future<Future<void> Function()?> acquireWalPlaybackSession(AVAudioSession session) async {
+  final category = await session.category;
+  if (category != AVAudioSessionCategory.ambient && category != AVAudioSessionCategory.soloAmbient) return null;
+  final options = await session.categoryOptions;
+  final mode = await session.mode;
+  if (await session.category != category) return null;
+  final playbackOptions = category == AVAudioSessionCategory.ambient
+      ? AVAudioSessionCategoryOptions.mixWithOthers
+      : AVAudioSessionCategoryOptions.none;
+  await session.setCategory(AVAudioSessionCategory.playback, playbackOptions, AVAudioSessionMode.defaultMode);
+
+  Future<bool> stillOwned() async =>
+      await session.mode == AVAudioSessionMode.defaultMode &&
+      await session.categoryOptions == playbackOptions &&
+      await session.category == AVAudioSessionCategory.playback;
+
+  Future<void> release() async {
+    if (!await stillOwned()) return;
+    try {
+      await session.setActive(false, avOptions: AVAudioSessionSetActiveOptions.notifyOthersOnDeactivation);
+    } finally {
+      if (await stillOwned()) await session.setCategory(category, options, mode);
+    }
+  }
+
+  try {
+    if (!await session.setActive(true)) throw StateError('Audio session unavailable');
+  } catch (_) {
+    if (await stillOwned()) await session.setCategory(category, options, mode);
+    rethrow;
+  }
+  return release;
 }

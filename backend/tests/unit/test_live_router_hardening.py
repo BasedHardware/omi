@@ -81,11 +81,36 @@ class MemoryRedis:
             return self._bench_update(args[0], args[1], args[2], float(args[3]))
         if script is live_health.BENCH_CLEANUP:
             return self._bench_cleanup(args[0], args[1], args[2])
-        key, expected, new, _ttl = args
+        key = args[0]
+        expected, new, _ttl = args[_numkeys : _numkeys + 3]
         if self.data.get(key, '') != expected:
             return 0
+        mode = args[_numkeys + 3] if len(args) > _numkeys + 3 else ''
+        mode_keys = int(args[_numkeys + 7]) if len(args) > _numkeys + 7 else _numkeys
+        if len(args) > _numkeys + 7:
+            for index, value in enumerate(json.loads(args[_numkeys + 6])):
+                actual = self.data.get(args[mode_keys + index], '')
+                if (actual.decode() if isinstance(actual, bytes) else actual) != value:
+                    return 0
+        result = 1
+        if mode == 'hold':
+            held, guard_indices = args[_numkeys + 4 : _numkeys + 6]
+            stages = {
+                index
+                + 1: min(
+                    json.loads(self.data.get(args[index], '{"stage":100}'))['stage'],
+                    json.loads(self.data.get(args[index + 1], '{"stage":100}'))['stage'],
+                )
+                for index in range(1, mode_keys, 2)
+            }
+            if any(stages[index] >= 5 for index in json.loads(guard_indices)) and all(
+                stage < 100 for stage in stages.values()
+            ):
+                new, result = held, 2
         self.data[key] = new
-        return 1
+        if str(mode).isdigit():
+            self.data[args[1]] = str(self.clock() + int(mode))
+        return result
 
     @staticmethod
     def _bench_deadline(raw, kind):
@@ -902,7 +927,7 @@ def test_reset_fleet_provider_dry_run_uses_namespaced_keys(monkeypatch, capsys):
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-credential')
-    monkeypatch.setattr(module, 'redis', SimpleNamespace(Redis=lambda **_kw: FakeRedis()))
+    monkeypatch.setattr(module, 'create_shared_redis_client', lambda **_kw: FakeRedis())
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'soniox'])
     assert module.main() == 0
     assert 'omi:live-stt:fleet-v2:dev:' in scanned[0]
@@ -1370,7 +1395,7 @@ def test_reset_fleet_provider_rejects_unknown_stage_before_redis(monkeypatch):
     monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-credential')
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
     monkeypatch.setattr(
-        module, 'redis', SimpleNamespace(Redis=lambda **_kw: (_ for _ in ()).throw(AssertionError('no client')))
+        module, 'create_shared_redis_client', lambda **_kw: (_ for _ in ()).throw(AssertionError('no client'))
     )
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'soniox'])
     with pytest.raises(SystemExit):
@@ -1383,7 +1408,7 @@ def test_reset_fleet_provider_rejects_missing_credential_before_redis(monkeypatc
     monkeypatch.delenv('SONIOX_API_KEY', raising=False)
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
     monkeypatch.setattr(
-        module, 'redis', SimpleNamespace(Redis=lambda **_kw: (_ for _ in ()).throw(AssertionError('no client')))
+        module, 'create_shared_redis_client', lambda **_kw: (_ for _ in ()).throw(AssertionError('no client'))
     )
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'soniox'])
     with pytest.raises(SystemExit):
@@ -1396,7 +1421,7 @@ def test_reset_fleet_provider_rejects_parakeet_without_endpoint_before_redis(mon
     monkeypatch.delenv('HOSTED_PARAKEET_API_URL', raising=False)
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
     monkeypatch.setattr(
-        module, 'redis', SimpleNamespace(Redis=lambda **_kw: (_ for _ in ()).throw(AssertionError('no client')))
+        module, 'create_shared_redis_client', lambda **_kw: (_ for _ in ()).throw(AssertionError('no client'))
     )
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'parakeet'])
     with pytest.raises(SystemExit):
@@ -2523,3 +2548,18 @@ async def test_fault_fallback_keeps_custom_sibling_of_withdrawn_default(monkeypa
     assert service == st.STTService.modulate
     assert dialed == ['modulate-custom']
     assert failed == set()
+
+
+def test_plain_parakeet_slot_capability_follows_the_policy_streaming_model(monkeypatch):
+    """Production keeps RNNT's English-only answer; a local stack's declared TDT checkpoint admits `multi`."""
+    target = Target(id='parakeet', family='parakeet', cost_per_audio_hour=0.0)
+    engine = {'parakeet': 'parakeet'}
+    monkeypatch.delenv('LOCAL_PARAKEET_STREAMING_MODEL', raising=False)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    assert live_router.permission_reason(target, None, 'en', (), engine) is None
+    assert live_router.permission_reason(target, None, 'multi', (), engine) == 'capability'
+    monkeypatch.setenv('LOCAL_PARAKEET_STREAMING_MODEL', 'nvidia/parakeet-tdt-0.6b-v3')
+    assert live_router.permission_reason(target, None, 'multi', (), engine) == 'capability'  # ignored outside local
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    assert live_router.permission_reason(target, None, 'multi', (), engine) is None
+    assert live_router.permission_reason(target, None, 'es', (), engine) is None

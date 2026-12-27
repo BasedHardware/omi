@@ -1,0 +1,11 @@
+{
+  "id": "mobile-home-row-latency",
+  "kind": "question",
+  "owner": "Cost/Pipeline",
+  "question": "For iOS mobile Standard batch capture, what share of detected-speech and End-tap clocks reach a matching Home row within 30 minutes, and how do observed p50/p90 compare between the effective hold arms for each clock and start state? Run the operational PostHog query at contracts/analytics/consumers/mobile-home-row-latency.hogql.",
+  "query": "contracts/analytics/consumers/mobile-home-row-latency.sql",
+  "events": ["homeRowClockStarted", "homeRowFirstVisible", "homeRowCompletedVisible"],
+  "namespace_property": "$app_namespace",
+  "dimensions": ["git_sha", "build_number"],
+  "zero_policy": "Require a numbered iOS build, settled analytics identity and mature starts. An observed start without its matching render is missing, including a Home row never visited and termination after the start was emitted. Shared Finish flows report the tap after the outcome is classified, excluding known no-result outcomes. A termination before classification is outside that denominator. The client keeps 64 windows per identity epoch. A 65th distinct window can evict the oldest before it renders. Its emitted starts then count as missing, while an unpublished Finish start is absent from the denominator. Missingness includes that client limit, so compare missing counts and coverage by arm before interpreting observed-only latency for expansion. No starts means no coverage. The 2% ingestion sample is consistent per distinct_id across all three names. Report observed capture and user counts alongside any reweighted count."
+}

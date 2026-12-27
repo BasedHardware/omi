@@ -45,17 +45,19 @@ from utils.stt.speaker_match import (
     select_speaker_match,
 )
 
+from utils.speakers.policy import ABSORB, CONVERSATION_CLUSTER, CROSS_SCOPE_CLUSTER, FINALIZE
+
 RESOLUTION_VERSION = 2
 
-AHC_THRESHOLD = float(os.getenv('CONVERSATION_SPEAKER_AHC_THRESHOLD', '0.70'))
+AHC_THRESHOLD = CONVERSATION_CLUSTER.distance
 ANCHOR_SECONDS = float(os.getenv('CONVERSATION_SPEAKER_ANCHOR_SECONDS', '30'))
-ABSORB_DISTANCE = float(os.getenv('CONVERSATION_SPEAKER_ABSORB_DISTANCE', '0.60'))
+ABSORB_DISTANCE = ABSORB.distance
 # A voice counts as a participant once it has spoken this long.
 SIGNIFICANT_SECONDS = float(os.getenv('CONVERSATION_SPEAKER_SIGNIFICANT_SECONDS', '10'))
 # Shorter segments are too noisy to embed; they inherit a voice instead.
 MIN_EMBED_SECONDS = 1.0
 # A voice's pooled centroid against an enrolled voiceprint.
-VOICE_MATCH_THRESHOLD = float(os.getenv('CONVERSATION_SPEAKER_VOICE_MATCH_THRESHOLD', '0.50'))
+VOICE_MATCH_THRESHOLD = FINALIZE.distance
 
 OWNER_IDENTITY = 'user'
 
@@ -93,6 +95,8 @@ class SpeakerResolution:
     match_scores: List[dict] = field(default_factory=list)
     voice_identity_statuses: Dict[int, str] = field(default_factory=dict)
     """Evidence states for automatic voices only; manual receipts remain authoritative."""
+    voice_distances: Dict[int, Dict[str, float]] = field(default_factory=dict)
+    voice_centroids: Dict[int, Any] = field(default_factory=dict)
     owner_voiceprint_available: bool = False
     """Whether this pass's validated roster included the owner for identity comparison."""
 
@@ -190,7 +194,6 @@ def resolve_conversation_speakers(
     embedding_seconds: Optional[Mapping[str, float]] = None,
     grouping: str = 'incumbent',
     provider_keys: Optional[Mapping[str, Tuple[str, int]]] = None,
-    cross_scope_threshold: float = 0.60,
     grouping_deadline: float = float('inf'),
 ) -> Optional[SpeakerResolution]:
     """Resolve one speaker_id per voice across the whole conversation.
@@ -205,13 +208,11 @@ def resolve_conversation_speakers(
     Returns None when no segment could be embedded: there is no voice evidence
     to resolve with, and the caller keeps capture's ids.
     """
-    if grouping not in ('incumbent', 'provider_strict', 'provider_cannot_link', 'owner_link'):
+    batch = grouping == 'batch_authoritative'
+    if grouping not in ('incumbent', 'batch_authoritative'):
         raise ValueError('unknown grouping')
-    if grouping != 'incumbent':
-        if len(segments) > 256 or not provider_keys:
-            raise ValueError('grouping input limit or missing provenance')
-        if not 0 < cross_scope_threshold <= AHC_THRESHOLD:
-            raise ValueError('invalid cross-scope threshold')
+    if batch and not provider_keys:
+        raise ValueError('grouping input limit or missing provenance')
     manual_speakers = dict(manual_speakers or {})
     all_eligible = [
         s
@@ -227,11 +228,18 @@ def resolve_conversation_speakers(
         return None
 
     vectors: Dict[str, np.ndarray] = {}
+    normalized_vectors: Dict[int, Optional[np.ndarray]] = {}  # One copy per shared centroid, not per sentence.
     for segment in eligible:
         raw = embeddings.get(_seg(segment, 'id'))
         if raw is None or _duration(segment) < MIN_EMBED_SECONDS:
             continue
-        unit = _unit_vector(raw)
+        if batch:
+            vector_token = id(raw)
+            if vector_token not in normalized_vectors:
+                normalized_vectors[vector_token] = _unit_vector(raw)
+            unit = normalized_vectors[vector_token]
+        else:
+            unit = _unit_vector(raw)
         if unit is not None:
             vectors[_seg(segment, 'id')] = unit
     if not vectors:
@@ -256,18 +264,37 @@ def resolve_conversation_speakers(
         if identity is not None:
             unit_segments[unit_for(('manual', identity.token), identity)].append(segment)
         elif _seg(segment, 'id') in vectors:
-            if grouping != 'incumbent' and _seg(segment, 'id') not in (provider_keys or {}):
+            if batch and _seg(segment, 'id') not in (provider_keys or {}):
                 raise ValueError('missing provider provenance')
-            if grouping in ('provider_strict', 'owner_link'):
+            if batch:
                 key = ('provider', repr((provider_keys or {})[_seg(segment, 'id')]))
             else:
                 key = ('segment', _seg(segment, 'id'))
             unit_segments[unit_for(key, None)].append(segment)
 
+    # Batch complexity is bounded by upload-label groups, not ASR sentences.
+    if batch and len(unit_segments) > 1024:
+        raise ValueError('batch grouping input limit')
     unit_vector: Dict[int, np.ndarray] = {}
     for index, members in enumerate(unit_segments):
-        embedded = [vectors[_seg(s, 'id')] for s in members if _seg(s, 'id') in vectors]
-        pooled = _unit_vector(np.mean(embedded, axis=0)) if embedded else None
+        if batch:
+            # Repeated sentences share one centroid and only its first evidence
+            # weight is nonzero. Never retain a weighted copy per sentence.
+            weighted_sum = None
+            for member in members:
+                sid = _seg(member, 'id')
+                weight = max((embedding_seconds or {}).get(sid, 0.0), 0.0)
+                if sid not in vectors or weight <= 0:
+                    continue
+                weighted = vectors[sid] * weight
+                if weighted_sum is None:
+                    weighted_sum = weighted
+                else:
+                    weighted_sum += weighted
+            pooled = _unit_vector(weighted_sum) if weighted_sum is not None else None
+        else:
+            embedded = [vectors[_seg(s, 'id')] for s in members if _seg(s, 'id') in vectors]
+            pooled = _unit_vector(np.mean(embedded, axis=0)) if embedded else None
         if pooled is not None:
             unit_vector[index] = pooled
 
@@ -278,7 +305,7 @@ def resolve_conversation_speakers(
         ids_a, ids_b = identities_of(a), identities_of(b)
         if ids_a and ids_b and ids_a != ids_b:
             return False
-        if grouping == 'incumbent' or (ids_a and ids_a == ids_b):
+        if not batch or (ids_a and ids_a == ids_b):
             return True  # Explicit manual must-link outranks the provider prior.
         scopes = {}
         for i in a.members + b.members:
@@ -298,11 +325,11 @@ def resolve_conversation_speakers(
             for i in a.members + b.members
             for s in unit_segments[i]
         }
-        return cross_scope_threshold if grouping == 'provider_cannot_link' and len(scopes) > 1 else AHC_THRESHOLD
+        return CROSS_SCOPE_CLUSTER.distance if batch and len(scopes) > 1 else AHC_THRESHOLD
 
     embedded_units = sorted(unit_vector)
     clusters: List[_Cluster] = []
-    if grouping != 'incumbent':
+    if batch:
         clusters = _constrained_clusters(
             embedded_units,
             unit_vector,
@@ -326,7 +353,16 @@ def resolve_conversation_speakers(
         return sum(_duration(s) for i in cluster.members for s in unit_segments[i])
 
     def centroid(cluster: _Cluster) -> Optional[np.ndarray]:
-        weighted = [unit_vector[i] * max(talk(_Cluster([i])), 1e-3) for i in cluster.members if i in unit_vector]
+        def weight(index):
+            if batch:
+                return sum(
+                    max((embedding_seconds or {}).get(_seg(s, 'id'), 0.0), 0.0)
+                    for s in unit_segments[index]
+                    if _seg(s, 'id') in vectors
+                )
+            return max(talk(_Cluster([index])), 1e-3)
+
+        weighted = [unit_vector[i] * weight(i) for i in cluster.members if i in unit_vector]
         return _unit_vector(np.sum(weighted, axis=0)) if weighted else None
 
     # Cannot-link: split any cluster holding two labeled identities around them.
@@ -367,9 +403,7 @@ def resolve_conversation_speakers(
                 continue
             distance, position = min((_cosine(fragment, anchor_centroids[id(a)]), k) for k, a in enumerate(candidates))
             nearest = candidates[position]
-            limit = (
-                ABSORB_DISTANCE if grouping == 'incumbent' else min(ABSORB_DISTANCE, merge_threshold(nearest, cluster))
-            )
+            limit = min(ABSORB_DISTANCE, merge_threshold(nearest, cluster)) if batch else ABSORB_DISTANCE
             if distance < limit:
                 nearest.extend(cluster)
                 cluster.members = []
@@ -379,36 +413,10 @@ def resolve_conversation_speakers(
     # owner voiceprint is not evidence that two acoustically distinct voices are
     # one person, especially when it is the only enrolled print.
     prints = {key: v for key, v in ((k, _unit_vector(p)) for k, p in (voiceprints or {}).items()) if v is not None}
-    if grouping == 'owner_link':
-        owner_clusters = []
-        for cluster in clusters:
-            if time.monotonic() >= grouping_deadline:
-                raise TimeoutError('grouping budget')
-            evidence_ids = [
-                _seg(s, 'id') for i in cluster.members for s in unit_segments[i] if _seg(s, 'id') in vectors
-            ]
-            evidence = (
-                sum((embedding_seconds or {}).get(sid, 0.0) for sid in evidence_ids)
-                if embedding_seconds is not None
-                else sum(_duration(s) for i in cluster.members for s in unit_segments[i] if _seg(s, 'id') in vectors)
-            )
-            vector = centroid(cluster)
-            if identities_of(cluster) or evidence < SPEAKER_MATCH_MIN_EVIDENCE_SECONDS or vector is None:
-                continue
-            decision = select_speaker_match(
-                {key: _cosine(vector, p) for key, p in prints.items()}, threshold=VOICE_MATCH_THRESHOLD
-            )
-            if decision.person_id == OWNER_IDENTITY:
-                target = next((c for c in owner_clusters if compatible(c, cluster)), None)
-                if target is not None:
-                    target.extend(cluster)
-                    cluster.members = []
-                else:
-                    owner_clusters.append(cluster)
-        clusters = [c for c in clusters if c.members]
     voice_identity: Dict[int, Identity] = {}
     distances = {}
     decisions = {}
+    batch_centroids = {}
     score_seconds: Dict[int, Optional[float]] = {}
     for index, cluster in enumerate(clusters):
         evidence_ids = [_seg(s, 'id') for i in cluster.members for s in unit_segments[i] if _seg(s, 'id') in vectors]
@@ -433,13 +441,23 @@ def resolve_conversation_speakers(
         vector = centroid(cluster)
         if vector is None or not prints or evidence < SPEAKER_MATCH_MIN_EVIDENCE_SECONDS:
             continue
-        distances[index] = {key: _cosine(vector, p) for key, p in prints.items()}
-        decisions[index] = select_speaker_match(distances[index], threshold=VOICE_MATCH_THRESHOLD)
-    decisions = arbitrate_owner_matches(
-        distances,
-        decisions,
-        owner_reserved=any(OWNER_IDENTITY in identities_of(cluster) for cluster in clusters),
-    )
+        distances[index] = {
+            key: _cosine(vector, p) for key, p in prints.items() if not batch or vector.shape == p.shape
+        }
+        if batch:
+            # Incompatible enrollment is no comparison, not a voice rejection.
+            if distances[index]:
+                batch_centroids[index] = {'embedding': vector, 'evidence_seconds': evidence}
+        else:
+            decisions[index] = select_speaker_match(distances[index], threshold=VOICE_MATCH_THRESHOLD)
+    owner_reserved = any(OWNER_IDENTITY in identities_of(cluster) for cluster in clusters)
+    if batch:
+        # Shared calibrated name policy, applied only after acoustic grouping.
+        from utils.conversations.final_pass_assignment import name_centroids
+
+        decisions = name_centroids(batch_centroids, prints, owner_reserved=owner_reserved)
+    else:
+        decisions = arbitrate_owner_matches(distances, decisions, owner_reserved=owner_reserved)
     for index, decision in decisions.items():
         if decision.accepted:
             matched = decision.person_id
@@ -461,7 +479,7 @@ def resolve_conversation_speakers(
     score_members = {index: [index] for index in range(len(clusters))}
     for index in range(len(clusters)):
         token = cluster_token(index)
-        if token is None:
+        if token is None or batch:
             keep.append(index)
         elif token in merged and compatible(clusters[merged[token]], clusters[index]):
             clusters[merged[token]].extend(clusters[index])
@@ -493,7 +511,7 @@ def resolve_conversation_speakers(
     contradicted = set()
 
     def capture_key(segment):
-        if grouping != 'incumbent':
+        if batch:
             return (provider_keys or {}).get(_seg(segment, 'id'), ('missing:' + _seg(segment, 'id'), -1))
         return (_seg(segment, 'speaker_id_scope') or '', int(_seg(segment, 'speaker_id')))
 
@@ -581,36 +599,44 @@ def resolve_conversation_speakers(
     )
     score_rows = []
     try:
-        if match_scores.enabled():
-            for position, root in enumerate(keep):
-                parts = [i for i in score_members[root] if i in decisions]
-                if position not in new_id_of or not parts:
-                    continue
-                combined_distances = {
-                    pid: min(distances[i][pid] for i in parts if pid in distances[i])
-                    for pid in {pid for i in parts for pid in distances[i]}
-                }
-                representative = root if root in decisions else parts[0]
-                known_seconds = [seconds for i in score_members[root] if (seconds := score_seconds[i]) is not None]
-                combined_seconds = sum(known_seconds) if len(known_seconds) == len(score_members[root]) else None
-                row = match_scores.summarize(
-                    new_id_of[position],
-                    combined_distances,
-                    decisions[representative],
-                    combined_seconds,
-                    'resolution',
-                    threshold=VOICE_MATCH_THRESHOLD,
-                    margin_threshold=SPEAKER_MATCH_MARGIN,
-                )
-                row['merged_cluster_count'] = len(score_members[root])
-                row['scored_cluster_count'] = len(parts)
-                row['distance_aggregation'] = 'min_constituent_v1'
-                row['margin_aggregation'] = 'representative_v1'
-                score_rows.append(row)
-            score_rows = match_scores.merge(None, score_rows)
+        for position, root in enumerate(keep):
+            parts = [i for i in score_members[root] if i in decisions]
+            if position not in new_id_of or not parts:
+                continue
+            combined_distances = {
+                pid: min(distances[i][pid] for i in parts if pid in distances[i])
+                for pid in {pid for i in parts for pid in distances[i]}
+            }
+            representative = root if root in decisions else parts[0]
+            known_seconds = [seconds for i in score_members[root] if (seconds := score_seconds[i]) is not None]
+            combined_seconds = sum(known_seconds) if len(known_seconds) == len(score_members[root]) else None
+            row = match_scores.summarize(
+                new_id_of[position],
+                combined_distances,
+                decisions[representative],
+                combined_seconds,
+                'resolution',
+                threshold=VOICE_MATCH_THRESHOLD,
+                margin_threshold=SPEAKER_MATCH_MARGIN,
+            )
+            row['merged_cluster_count'] = len(score_members[root])
+            row['scored_cluster_count'] = len(parts)
+            row['distance_aggregation'] = 'min_constituent_v1'
+            row['margin_aggregation'] = 'representative_v1'
+            score_rows.append(row)
+        score_rows = match_scores.merge(None, score_rows)
     except Exception:
         match_scores.record_failure(None)
     return SpeakerResolution(
+        voice_distances={
+            new_id_of[pos]: {
+                pid: min(distances[i][pid] for i in score_members[root] if pid in distances.get(i, {}))
+                for pid in {pid for i in score_members[root] for pid in distances.get(i, {})}
+            }
+            for pos, root in enumerate(keep)
+            if pos in new_id_of
+        },
+        voice_centroids={new_id_of[pos]: centroid(cluster) for pos, cluster in enumerate(clusters) if pos in new_id_of},
         owner_voiceprint_available=OWNER_IDENTITY in prints,
         contradicted_segment_ids=contradicted,
         speaker_ids=speaker_ids,
@@ -626,6 +652,7 @@ def resolve_conversation_speakers(
         input_speaker_ids=len({int(_seg(s, 'speaker_id')) for s in all_eligible}),
         coverage=_coverage(all_eligible, vectors, manual_speakers, abstained),
         stats={
+            **({'batch_authoritative': True} if batch else {}),
             'voices': len(members_of),
             'eligible_segments': len(eligible),
             'owner_contended': sum(decision.owner_contended for decision in decisions.values()),

@@ -17,7 +17,8 @@ export 'package:omi/backend/http/api/conversations.dart'
         SyncRateLimitKind,
         SyncUploadHttpException,
         SyncRecoveryWindowExceededException,
-        isPacedBackfillReasonCode;
+        SyncInvalidCaptureTimeException,
+        isPacedSyncAdmissionReasonCode;
 
 abstract class IWalSyncProgressListener {
   void onWalSyncedProgress(
@@ -78,7 +79,7 @@ abstract class LocalWalSync implements IWalSync {
 
   /// Bump the session fence and stop publishing retired-account WALs.
   /// Durable bytes stay on disk; [getAllWals] returns the current session only.
-  void clearUserData();
+  void clearUserData({String? ownerUid});
   Future<void> deleteAllSyncedWals();
   Future<void> deleteAllPendingWals();
   Future<void> deleteAllCorruptedWals();
@@ -87,6 +88,18 @@ abstract class LocalWalSync implements IWalSync {
   /// (e.g. right after the user enables it). Best-effort; returns the number
   /// of local copies removed.
   Future<int> applySyncedCopyRetention();
+
+  /// Purges local recordings owned by [uid] when that account is deleted
+  /// from this phone. Returns the number of index rows and exact unindexed
+  /// receipt files removed.
+  Future<int> purgeAccountWals(String uid);
+
+  /// Ends [purgeAccountWals] for an account the server says is active again: its recordings are kept,
+  /// listed and uploaded from now on.
+  void accountRestored(String uid) {}
+
+  /// Re-admits parked/retired WALs belonging to the currently signed-in account.
+  Future<void> rehydrateForCurrentUser() async {}
 
   /// Ingest a pre-processed audio frame from an AudioSource.
   /// The frame contains headerless payload and a source-specific sync key.
@@ -111,8 +124,14 @@ abstract class LocalWalSync implements IWalSync {
 
   Future<bool> hasDurableWal(Wal wal, {required int admittedGeneration});
 
+  /// Reserve scratch bytes until the caller closes and removes its spool.
+  Future<void Function()?> reserveStorageSpool(int bytes, {required int admittedGeneration});
+
   void releaseStorageAdmission(int bytes) {}
 }
+
+/// Bulk-delete progress: [done] of [total] recordings handled so far.
+typedef WalDeleteProgress = void Function(int done, int total);
 
 abstract class SDCardWalSync implements IWalSync {
   void setLocalSync(LocalWalSync localSync);

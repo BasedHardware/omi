@@ -75,7 +75,6 @@ import { registerAssistantSettingsHandlers } from './ipc/assistantSettings'
 import { registerBillingIpc } from './billing/checkoutWindow'
 import { registerAppsIpc } from './apps/checkAppSetup'
 import { helperProcess } from './ocr/helperProcess'
-import { registerProactivityConsumer } from './proactivity/register'
 import { registerInsightHandlers } from './ipc/insight'
 import {
   createInsightToastWindow,
@@ -119,7 +118,6 @@ import {
 import { onSessionReset } from './assistants/core/session'
 import { removeFromIndex as removeTaskFromEmbeddingIndex } from './tasks/taskEmbeddingService'
 import { createGlowWindow, registerGlowIpc, destroyGlow } from './glow/glowWindow'
-import { maybeGenerateOnStartup as maybeGenerateAiProfileOnStartup } from './assistants/aiUserProfile/service'
 import { setTokenRefresher } from './assistants/core/session'
 import { makeRendererTokenRefresher } from './assistants/core/tokenPull'
 import { registerFocusAssistant } from './assistants/focus/register'
@@ -129,6 +127,8 @@ import { startTaskPromotionService } from './assistants/tasks/promotionService'
 import { registerGoalGeneration } from './assistants/goals/register'
 import { startRendererServer, rendererBaseUrl } from './rendererServer'
 import { startRewindCapture } from './rewind/captureService'
+import { setRewindAccount } from './rewind/rewindAccount'
+import { registerRewindAccountHandlers } from './rewind/accountIpc'
 import {
   startRewindForegroundCaptureTrigger,
   stopRewindForegroundCaptureTrigger
@@ -338,6 +338,11 @@ app.on('child-process-gone', (_e, details) => {
 // and auto-killing a wedged-but-recoverable UI is a heavier behavior change out of
 // scope here.
 app.on('web-contents-created', (_e, wc) => {
+  const { id } = wc
+  const stopped = (): void => windowStoppedSending(id)
+  wc.on('render-process-gone', stopped)
+  wc.on('did-navigate', stopped) // a load or reload, not a route change
+  wc.on('destroyed', stopped)
   const urlOf = (): string => {
     try {
       return wc.getURL()
@@ -444,6 +449,7 @@ import {
   getLocalConversation,
   listLocalConversations,
   deleteLocalConversation,
+  pruneSyncedRecording,
   updateLocalConversationTitle,
   updateLocalConversationSync,
   claimConversationForPosting,
@@ -462,9 +468,18 @@ import {
   recordVoiceTurnFailure,
   pruneOrphanedRewindEmbeddings,
   getDbRecoveryStatus,
-  initDatabase,
-  wipeUserData
+  initDatabase
 } from './ipc/db'
+import {
+  beginUpload,
+  endUpload,
+  markBeingSent,
+  mayUpload,
+  pauseUploads,
+  resumeUploads,
+  stoppedSending,
+  windowStoppedSending
+} from './ipc/uploadGate'
 
 // The first time the user closes the window to the tray, tell them Omi is still
 // running (otherwise "it disappeared but didn't quit" is confusing). Shown once,
@@ -727,7 +742,14 @@ app.whenReady().then(async () => {
       // `*` does NOT cover Authorization even for non-credentialed requests, so
       // list it (and content-type) explicitly alongside the wildcard.
       'access-control-allow-headers': ['authorization, content-type, *'],
-      'access-control-allow-methods': ['GET, POST, PUT, PATCH, DELETE, OPTIONS']
+      'access-control-allow-methods': ['GET, POST, PUT, PATCH, DELETE, OPTIONS'],
+      // The renderer can read only the headers named here. Keep what the server names.
+      'access-control-expose-headers': [
+        ...Object.entries(details.responseHeaders ?? {})
+          .filter(([name]) => name.toLowerCase() === 'access-control-expose-headers')
+          .flatMap(([, value]) => value),
+        'X-Omi-Has-More, X-Omi-Conversation-Page-Size, X-Omi-List-Truncated'
+      ]
     }
     // Preflight gotcha (surfaces only with webSecurity ON): a CORS preflight
     // OPTIONS must get a 2xx carrying the allow-* headers or the browser blocks
@@ -793,6 +815,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:insertLocalConversation', async (_e, c) => insertLocalConversation(c))
   ipcMain.handle('db:getLocalConversation', async (_e, id: string) => getLocalConversation(id))
   ipcMain.handle('db:listLocalConversations', async () => listLocalConversations())
+  ipcMain.handle(
+    'db:pruneSyncedRecording',
+    (_e, id: string, cloudId: string, endedAt: number, transcript: string) =>
+      pruneSyncedRecording(id, cloudId, endedAt, transcript)
+  )
   ipcMain.handle('db:deleteLocalConversation', async (_e, id: string) =>
     deleteLocalConversation(id)
   )
@@ -815,9 +842,20 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     'db:claimConversationForPosting',
-    async (_e, id: string, resetAttempts?: boolean) =>
-      claimConversationForPosting(id, resetAttempts)
+    async (e, id: string, resetAttempts?: boolean) => {
+      const won = claimConversationForPosting(id, resetAttempts)
+      if (won) markBeingSent(id, e.sender.id)
+      return won
+    }
   )
+  ipcMain.handle('uploads:begin', async () => beginUpload())
+  ipcMain.handle('uploads:may', async (_e, ticket: number | null) => mayUpload(ticket))
+  ipcMain.handle('uploads:end', async (e, id: string) => {
+    stoppedSending(id, e.sender.id)
+    endUpload()
+  })
+  ipcMain.handle('uploads:pause', async () => pauseUploads())
+  ipcMain.handle('uploads:resume', async () => resumeUploads())
   // PR8: LiveNotes — AI + manual notes during a live recording (local-only).
   ipcMain.handle(
     'db:createTranscriptionSession',
@@ -842,9 +880,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:recordVoiceTurnFailure', async (_e, idempotencyKey: string, error: string) =>
     recordVoiceTurnFailure(idempotencyKey, error)
   )
-  // Sign-out teardown: clear every user-scoped table so a second account on this
-  // machine can't see the prior user's local data (renderer authTeardown.ts).
-  ipcMain.handle('db:wipeUserData', async () => wipeUserData())
+  registerRewindAccountHandlers(() => mainWindow?.webContents)
   registerOmiListenHandlers((ownerId) => {
     const captureWc = getCaptureWc()
     const mainWc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
@@ -870,7 +906,7 @@ app.whenReady().then(async () => {
   registerMemoryImportHandlers()
   registerMemoryExportHandlers()
   registerChatFilesHandlers()
-  registerKgHandlers()
+  registerKgHandlers(() => mainWindow?.webContents)
   // Google sign-in (system browser + loopback). On success, surface the main
   // window OVER the browser: Windows blocks background apps from stealing
   // foreground focus, so a plain show()/focus() only flashes the taskbar —
@@ -905,11 +941,16 @@ app.whenReady().then(async () => {
     }
   })
   registerInsightHandlers()
-  registerProactivityConsumer(() => mainWindow)
   registerMeetingHandlers()
   // What's-new toast (Phase 8): the renderer pulls the pending payload on mount
   // (push-during-load race), and opens the release notes in the system browser.
   ipcMain.handle('whatsnew:getPending', async () => getCurrentWhatsNew())
+  // The main window asks a few seconds after startup, unless a kill switch makes the
+  // text untrue. No-op on a fresh install or an unchanged version.
+  ipcMain.on('whatsnew:show', () => {
+    const whatsNew = maybeGetWhatsNew()
+    if (whatsNew) showWhatsNewToast(whatsNew)
+  })
   ipcMain.on('whatsnew:openNotes', () => void shell.openExternal(releaseNotesUrl()))
   // Onboarding mic-permission recovery: deep-link straight to Windows Settings →
   // Privacy & security → Microphone. The target is a fixed literal (never a
@@ -991,6 +1032,8 @@ app.whenReady().then(async () => {
   onSessionReset(() => {
     resetPendingDeletes()
     resetBackendDegraded()
+    // Second signal next to rewind:setAccount. The E2E shell has no Firebase session.
+    if (process.env.OMI_E2E_FAKE_AUTH !== '1') setRewindAccount(null)
   })
   // FIX (ii): keep the in-memory task-embedding index consistent — every hard-delete
   // path in the sync engine (deleteTask + the reconcile sweep) hands the storage-
@@ -1223,15 +1266,11 @@ app.whenReady().then(async () => {
         // auto-capture via the capture window. No-op off-Windows; 'off' mode keeps
         // the machine latched silent.
         { name: 'meetingMonitor', run: () => startMeetingMonitor({ getCaptureWc }) },
-        // Track 3 (AI user profile): run the >24h startup check + start the daily
-        // timer. No-ops until the renderer has pushed a session (Firebase token lives
-        // renderer-side) and is gated on the aiProfileEnabled setting.
-        { name: 'aiUserProfile', run: () => maybeGenerateAiProfileOnStartup() },
         // Track 3 (Focus assistant): register it with the coordinator, which brings
         // up the shared screen-analysis loop (gated on screenAnalysisEnabled). The
         // loop only polls frames once an assistant is registered, so this is the call
         // that turns the proactive stack on. The glow window above is pre-created; the
-        // renderer relays a session that Focus (and the AI profile) read.
+        // renderer relays a session that Focus (and the AI profile reader) use.
         { name: 'focusAssistant', run: () => registerFocusAssistant() },
         // Track 3 (Memory assistant): Mac's interval-based single-shot memory
         // extractor. A coordinator peer to Focus/Insight (same shared loop); no glow,
@@ -1267,13 +1306,6 @@ app.whenReady().then(async () => {
     // cold-spawn cost. Deferred off first paint; a silent no-op when the helper
     // binary was never built (no .NET SDK) — PTT then simply doesn't mute.
     setTimeout(() => systemAudioMuteBridge.warm(), 4000)
-    // Post-update "what's new" (Phase 8): a few seconds after startup (once the
-    // toast window has loaded), surface the changelog for the version we just
-    // updated into. No-op on a fresh install or an unchanged version.
-    setTimeout(() => {
-      const whatsNew = maybeGetWhatsNew()
-      if (whatsNew) showWhatsNewToast(whatsNew)
-    }, 6000)
   })
 
   // Bar (replaces the old floating overlay): wire IPC + the global summon
@@ -1315,6 +1347,16 @@ app.whenReady().then(async () => {
   const refreshHubOnWake = (): void => withMainWindow((w) => w.webContents.send('voiceHub:wake'))
   powerMonitor.on('resume', refreshHubOnWake)
   powerMonitor.on('unlock-screen', refreshHubOnWake)
+
+  // Always-on capture that stopped after a long outage tries again now instead of
+  // waiting for its next attempt.
+  const resumeCaptureOnWake = (): void => {
+    const wc = getCaptureWc()
+    if (wc && !wc.isDestroyed())
+      wc.send('omi-capture:cmd', { cmd: { type: 'system-wake' }, ownerId: wc.id })
+  }
+  powerMonitor.on('resume', resumeCaptureOnWake)
+  powerMonitor.on('unlock-screen', resumeCaptureOnWake)
 
   // Mic record chord (default Ctrl+Space, rebindable + persisted). Fires
   // 'recorder:hotkey' at the renderer (receiver already exists) and surfaces the

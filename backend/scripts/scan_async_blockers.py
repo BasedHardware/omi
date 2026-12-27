@@ -70,7 +70,7 @@ STORAGE_NETWORK_CALL_MARKERS = (
 # imported implementation performs synchronous I/O.
 SYNC_DB_UTILITY_IMPORTS = {
     "utils.apps": frozenset({"get_available_apps"}),
-    "utils.subscription": frozenset({"is_trial_paywalled"}),
+    "utils.subscription": frozenset({"get_remaining_transcription_seconds"}),
 }
 SYNC_NETWORK_UTILITY_IMPORTS = {
     "utils.notifications": frozenset({"send_notification"}),
@@ -103,6 +103,19 @@ def get_db_imports(source: str) -> Tuple[Set[str], Set[str]]:
                     db_module_aliases.add(alias.asname or alias.name)
             else:
                 for alias in node.names:
+                    # Construction of an async Redis client is lazy. Socket I/O
+                    # starts when the caller awaits a command or subscription.
+                    # The username and TLS helpers read the environment; the
+                    # TLS helper also loads its CA once, cached.
+                    if node.module == 'database.redis_connection' and alias.name in (
+                        'create_async_redis_client',
+                        'redis_tls_kwargs',
+                        'redis_username_kwargs',
+                    ):
+                        continue
+                    # Forgets a broken channel: a lock and one dict entry, no RPC.
+                    if node.module == 'database._client' and alias.name == 'recycle_mcp_auth_firestore_client':
+                        continue
                     db_names.add(alias.asname or alias.name)
         if isinstance(node, ast.ImportFrom) and node.module == 'firebase_admin':
             for alias in node.names:

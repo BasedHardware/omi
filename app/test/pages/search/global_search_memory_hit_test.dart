@@ -52,12 +52,14 @@ class _MemorySearchSource extends GlobalSearchSource {
 
   @override
   Future<ConversationSearchResult> conversations(String query,
-          {String? speakerId, DateTime? startDate, DateTime? endDate}) async =>
+          {String? speakerId, DateTime? startDate, DateTime? endDate, bool includeNoise = false}) async =>
       const ConversationSearchResult(
           items: [], currentPage: 1, totalPages: 1, outcome: ConversationSearchResultOutcome.success);
 
   @override
-  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false}) async => const [];
+  Future<ConversationScopePage> conversationsIn(
+          {String? folderId, bool starred = false, int offset = 0, String? cursor}) async =>
+      (items: const <ServerConversation>[], nextOffset: null, nextCursor: null);
 
   @override
   Future<ApiResult<List<DailySummary>>> recaps(String query) async => const ApiSuccess(<DailySummary>[]);

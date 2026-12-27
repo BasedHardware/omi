@@ -1,5 +1,8 @@
 """Funded dispatch rollout; runtime cohort resolution is injected by the host."""
 
+from config.refactor_switches import default_off as rollout_default_off
+from config.refactor_modes import default_on
+
 import logging
 import os
 from threading import Lock
@@ -8,8 +11,11 @@ from typing import Callable
 from config.rollout_cohorts import cohort_admits, parse_cohort
 
 LANES = frozenset({'live', 'sync', 'batch'})
-# Lane8 must write provider_reason=byok into binding.policy at batch admission
-# before this code-owned fence can open. Environment configuration cannot open it.
+# The only automatic held-audio recovery: once per Stripe trial, newest first,
+# up to this much held audio (David, 2026-11-01). Anything more needs a tap.
+TRIAL_RECOVERY_GRANT_HOURS = 25
+# Legacy full batch rollout fence. Offline allowance refusal does not depend on
+# selecting this scope; admission-time BYOK policy remains authoritative.
 _BATCH_LANE_READY = False
 _logger = logging.getLogger(__name__)
 _batch_warning_lock = Lock()
@@ -39,15 +45,18 @@ def _warn_batch_not_ready() -> None:
 
 def enabled() -> bool:
     """Raw legacy switch, for allowance selection; never sufficient admission."""
-    return os.getenv('STT_CAP_DISPATCH_ENFORCEMENT', 'false').lower() == 'true'
+    return rollout_default_off(
+        'STT_CAP_DISPATCH_ENFORCEMENT', os.getenv('STT_CAP_DISPATCH_ENFORCEMENT', 'false').lower() == 'true'
+    )
 
 
 def execution_admission_configured() -> bool:
     """Host/metric setup only. Per-user work must use execution_admission_enabled."""
-    return enabled() or os.getenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'false') == 'true'
+    return enabled()
 
 
-def selected(uid: str, lane: str) -> bool:
+def _selected_lanes() -> frozenset[str] | None:
+    """Parsed lane list; None when malformed, which denies every lane."""
     raw = os.getenv('STT_CAP_DISPATCH_LANES')
     lanes = (
         frozenset({'live'})
@@ -56,7 +65,12 @@ def selected(uid: str, lane: str) -> bool:
     )
     # An unknown/empty list token invalidates the whole selection. Never
     # map unknown call-site provenance to a permitted execution lane.
-    if not lanes <= LANES:
+    return lanes if lanes <= LANES else None
+
+
+def selected(uid: str, lane: str) -> bool:
+    lanes = _selected_lanes()
+    if lanes is None:
         return False
     if 'batch' in lanes and not _BATCH_LANE_READY:
         _warn_batch_not_ready()
@@ -75,6 +89,16 @@ def enabled_for(uid: str, lane: str) -> bool:
 def any_legacy_admission_enabled(uid: str) -> bool:
     """Legacy reporting/config validation only; ladder-only never turns it on."""
     return any(enabled_for(uid, lane) for lane in LANES)
+
+
+def offline_enforcement_enabled(lane: str | None) -> bool:
+    """Ship existing sync/batch allowance enforcement on; never widen live scope."""
+    return lane in {'sync', 'batch'} and default_on('STT_CAP_OFFLINE_ENFORCEMENT')
+
+
+def offline_admission_enabled(uid: str, lane: str) -> bool:
+    """Sync/batch spend fails closed independently of the legacy live rollout."""
+    return bool(uid) and (offline_enforcement_enabled(lane) or execution_admission_enabled(uid, lane))
 
 
 def execution_admission_enabled(uid: str, lane: str) -> bool:
@@ -112,14 +136,35 @@ def recovery_cohort_admits(uid: str) -> bool:
     return state == 'unset' or state == 'set' and cohort_admits(uid, raw)
 
 
+def _offline_hold_recovery_selected(uid: str, lane: str) -> bool:
+    """Holds made by the default-on offline boundary recover under that boundary.
+
+    Offline enforcement creates sync holds without consulting the lane list, so a
+    live-only lane list must not strand them. Only recovery widens: intake and
+    consent gating keep reading ``execution_admission_enabled``. A malformed list
+    still denies, as it does in ``selected``; ``sync`` itself need not be listed.
+    """
+    return (
+        lane == 'sync'
+        and _selected_lanes() is not None
+        and offline_enforcement_enabled(lane)
+        and execution_admission_configured()
+        and cohort_admits(uid, cohort_tokens())
+    )
+
+
 def recovery_admission_enabled(uid: str, lane: str) -> bool:
     """Additional intersection only: listen/capture admission stays unchanged."""
-    return recovery_cohort_admits(uid) and execution_admission_enabled(uid, lane)
+    return recovery_cohort_admits(uid) and (
+        execution_admission_enabled(uid, lane) or _offline_hold_recovery_selected(uid, lane)
+    )
 
 
 def any_recovery_admission_enabled(uid: str) -> bool:
     """Gate owner visits, consent and wakes before acquiring recovery work."""
-    return recovery_cohort_admits(uid) and any_execution_admission_enabled(uid)
+    return recovery_cohort_admits(uid) and (
+        any_execution_admission_enabled(uid) or _offline_hold_recovery_selected(uid, 'sync')
+    )
 
 
 def hold_lane(metadata: object) -> str | None:

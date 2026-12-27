@@ -13,6 +13,8 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/ui/format/speaker_names.dart';
+import 'package:omi/ui/format/diarization_label.dart';
+import 'package:omi/pages/conversation_detail/conversation_detail_meta.dart';
 import 'package:omi/utils/constants.dart';
 
 TranscriptSegment seg(int speakerId, {bool isUser = false, String? personId, String text = 'hi'}) => TranscriptSegment(
@@ -26,6 +28,10 @@ TranscriptSegment seg(int speakerId, {bool isUser = false, String? personId, Str
       end: 1,
       translations: const [],
     );
+
+/// Speech the batch diarizer placed with no voice: each stretch carries a label of its own.
+TranscriptSegment gap(int speakerId, {bool isUser = false, String? personId}) =>
+    seg(speakerId, isUser: isUser, personId: personId, text: 'gap')..speaker = 'BATCH_UNASSIGNED_unit_$speakerId';
 
 Person person(String id, String name) =>
     Person(id: id, name: name, createdAt: DateTime(2026), updatedAt: DateTime(2026));
@@ -55,6 +61,149 @@ void main() {
     final names = SpeakerNames.forSegments(after, people: people, l10n: en);
     expect(after.map(names.forSegment).toList(), ['Speaker 1', 'Ada', 'Speaker 3']);
     expect(SpeakerNames.forSegments(before, l10n: en).forSegment(before[2]), 'Speaker 3');
+  });
+
+  group('speech the diarizer placed with no voice', () {
+    test('reads plain Speaker, takes no number, and leaves the voices their own', () {
+      final rows = [gap(1), seg(2), gap(3), seg(0, isUser: true), seg(4), seg(2)];
+      final names = SpeakerNames.forSegments(rows, l10n: en);
+      expect(rows.map(names.forSegment), ['Speaker', 'Speaker 1', 'Speaker', 'You', 'Speaker 2', 'Speaker 1']);
+      expect(TranscriptSegment.getDisplaySpeakerId(4, rows), 2);
+      expect(
+        TranscriptSegment.segmentsAsString(rows, l10n: en, people: const [], ownerName: 'Test')
+            .split('\n\n')
+            .first
+            .trim(),
+        'Speaker: gap',
+        reason: 'copied and shared text says what the screen says',
+      );
+    });
+
+    test('the label decides, not the id a gap may share with a real voice', () {
+      final rows = [seg(5), gap(5), seg(6)];
+      final names = SpeakerNames.forSegments(rows, l10n: en);
+      expect(rows.map(names.forSegment), ['Speaker 1', 'Speaker', 'Speaker 2']);
+    });
+
+    test('does not fold real voices into Others', () {
+      final rows = [
+        for (var id = 0; id < 8; id++) seg(id)..end = 10,
+        for (var id = 100; id < 120; id++) gap(id)..end = 60,
+      ];
+      final names = SpeakerNames.forSegments(rows, l10n: en);
+      expect(rows.take(8).map(names.forSegment), [for (var n = 1; n <= 8; n++) 'Speaker $n']);
+      expect(rows.skip(8).map(names.forSegment).toSet(), {'Speaker'});
+    });
+
+    test('a name given to unplaced speech does not lift a brief voice with the same id out of Others', () {
+      final rows = [
+        for (var id = 0; id < 9; id++) seg(id)..end = id == 8 ? 0.1 : 10,
+        gap(8, personId: 'p1')..end = 60,
+      ];
+      final names = SpeakerNames.forSegments(rows, people: [person('p1', 'Ada')], l10n: en);
+      expect(names.forSegment(rows[8]), 'Others');
+      expect(names.forSegment(rows[9]), 'Ada');
+    });
+
+    test('only the label the batch pipeline writes counts, whatever the id', () {
+      bool unplaced(String? label, {int id = 3}) => (seg(id)..speaker = label).isUnplacedSpeech;
+      expect(unplaced('BATCH_UNASSIGNED_unit_0'), isTrue);
+      expect(unplaced('BATCH_UNASSIGNED_unit_0', id: 4200), isTrue);
+      for (final label in [null, '', 'SPEAKER_3', 'BATCH_UNIT_3', 'X_BATCH_UNASSIGNED_3']) {
+        expect(unplaced(label), isFalse, reason: '$label');
+      }
+    });
+
+    test('keeps a name somebody gave it, and the other gaps and numbers do not move', () {
+      final people = [person('p1', 'Ada')];
+      final rows = [gap(1, personId: 'p1'), gap(2), seg(3), gap(4, isUser: true), gap(5, personId: 'deleted')];
+      final names = SpeakerNames.forSegments(rows, people: people, l10n: en);
+      expect(rows.map(names.forSegment), ['Ada', 'Speaker', 'Speaker 1', 'You', 'Speaker']);
+    });
+
+    test('stays unnumbered on the live page too', () {
+      final rows = [gap(1)..end = 9, seg(2)..end = 9];
+      final names = SpeakerNames.forSegments(rows, deferShortVoices: true, l10n: en);
+      expect(rows.map(names.forSegment), ['Speaker', 'Speaker 1']);
+    });
+
+    test('a long recording: 1,170 rows, about a quarter of them gaps, twelve voices', () {
+      final rows = [
+        for (var i = 0; i < 1170; i++)
+          if (i % 13 == 0)
+            (seg(0, isUser: true)..end = 4)
+          else if (i % 4 == 1)
+            gap(1000 + i)
+          else
+            // Seven voices that talk, five that say a word or two.
+            (seg(1 + (i % 90 < 5 ? 7 + i % 5 : i % 7))..end = i % 90 < 5 ? 0.1 : 4),
+      ];
+      final gaps = rows.where((row) => row.isUnplacedSpeech).length;
+      expect(gaps, inInclusiveRange(250, 300));
+      final names = SpeakerNames.forSegments(rows, l10n: en);
+      final shown = {for (final row in rows) names.forSegment(row)};
+      expect(rows.where((row) => names.forSegment(row) == 'Speaker').length, gaps);
+      expect(shown.where((name) => name.startsWith('Speaker ')), hasLength(7));
+      expect(shown, containsAll(['You', 'Speaker', 'Others']));
+      expect(SpeakerNames.denseOrdinals(rows).length, 12, reason: 'numbers count voices, not gaps');
+
+      final header = ConversationDetailMeta.participants(
+        rows.where((row) => row.speakerId < 8 || row.isUnplacedSpeech).toList(),
+        you: 'You',
+        speakers:
+            ConversationSpeakers(status: 'resolved', participantSpeakerIds: [for (var id = 1; id < 2200; id++) id]),
+      );
+      expect(header.named, ['You']);
+      expect((header.unnamed, header.uncounted), (7, false));
+    });
+
+    test('is not one more person in the header, and is not hidden while nobody has been counted', () {
+      final rows = [seg(0, isUser: true), seg(1), gap(2), gap(3)];
+      final counted = ConversationDetailMeta.participants(rows,
+          you: 'You', speakers: const ConversationSpeakers(status: 'resolved', participantSpeakerIds: [1, 2, 3]));
+      expect((counted.unnamed, counted.uncounted), (1, false));
+      final unresolved = ConversationDetailMeta.participants([rows.first, rows.last], you: 'You');
+      expect((unresolved.unnamed, unresolved.uncounted), (0, true));
+    });
+  });
+
+  test('live short socket epochs stay unnamed and do not spend ordinals', () {
+    final rows = [for (var id = 4; id <= 8; id++) seg(id)];
+    final names = SpeakerNames.forSegments(rows, deferShortVoices: true, l10n: en);
+    expect(rows.map(names.forSegment).toSet(), {'Speaker'});
+    expect(rows.map((r) => r.speakerId).toSet().length, 5);
+    final qualified = [...rows, seg(20)..end = 5, seg(21)..end = 5];
+    final next = SpeakerNames.forSegments(qualified, deferShortVoices: true, l10n: en);
+    expect(qualified.take(5).map(next.forSegment).toSet(), {'Speaker'});
+    expect(qualified.skip(5).map(next.forSegment), ['Speaker 1', 'Speaker 2']);
+    expect(next.anonymousName(50), 'Speaker', reason: 'new arrivals have no evidence yet');
+  });
+
+  test('live evidence pools short turns once and allocates in qualification order', () {
+    final first = seg(4)..end = 2.5;
+    final second = seg(4)
+      ..start = 3
+      ..end = 5.5;
+    final substantial = seg(8)..end = 5;
+    final rows = [first, substantial, second];
+    final names = SpeakerNames.forSegments(rows, deferShortVoices: true, l10n: en);
+    expect(names.forSegment(substantial), 'Speaker 1');
+    expect(names.forSegment(first), 'Speaker 2');
+    final repeats = [
+      first,
+      seg(4)..end = 4.99,
+      seg(9)
+        ..start = -1
+        ..end = -1
+    ];
+    final pending = SpeakerNames.forSegments(repeats, deferShortVoices: true, l10n: en);
+    expect(repeats.map(pending.forSegment).toSet(), {'Speaker'});
+  });
+
+  test('live deferral preserves owner and manual names without guessing another owner', () {
+    final rows = [seg(4, isUser: true), seg(5, personId: 'ada'), seg(6), seg(7, isUser: true)];
+    final names = SpeakerNames.forSegments(rows, people: [person('ada', 'Ada')], deferShortVoices: true, l10n: en);
+    expect(rows.map(names.forSegment), ['You', 'Ada', 'Speaker', 'You']);
   });
 
   test('Omi is "Omi", never "Speaker 100", and never takes a number', () {
@@ -97,6 +246,37 @@ void main() {
     expect(TranscriptSegment.getDisplaySpeakerId(5, segments), 1);
     expect(TranscriptSegment.getDisplaySpeakerId(9, segments), 2);
     expect(TranscriptSegment.getDisplaySpeakerId(11, segments), 3, reason: 'unseen ids number after the known ones');
+  });
+
+  test('raw 378/379 never become labels, including old Review responses', () {
+    final rows = [seg(378), seg(379)];
+    final names = SpeakerNames.forSegments(rows, l10n: en);
+    expect(rows.map(names.forSegment), ['Speaker 1', 'Speaker 2']);
+    expect(SpeakerNames.excerptLabel(isUser: false, speakerLabel: 'Speaker 379', l10n: en), 'Speaker');
+    expect(SpeakerNames.excerptLabel(isUser: false, speakerLabel: 'Speaker B', l10n: en), 'Speaker 2');
+    expect(SpeakerNames.excerptLabel(isUser: false, speakerLabel: 'Others', l10n: en), 'Others');
+    expect(SpeakerNames.excerptLabel(isUser: false, speakerLabel: 'Unknown speaker', l10n: en), 'Speaker');
+    expect(() => '${DiarizationLabel.fromRaw(379)}', throwsUnsupportedError);
+    expect(DiarizationLabel.fromRaw(379).rawForTransport, 379);
+  });
+
+  test('over-split tiny voices collapse, substantial and named voices stay', () {
+    final rows = [seg(378)..end = 30, for (var id = 400; id < 417; id++) seg(id), seg(379, personId: 'ada')];
+    final names = SpeakerNames.forSegments(rows, people: [person('ada', 'Ada')], l10n: en);
+    expect(names.forSegment(rows.first), 'Speaker 1');
+    expect(rows.skip(1).take(17).map(names.forSegment).toSet(), {'Others'});
+    expect(names.forSegment(rows.last), 'Ada');
+  });
+
+  test('resolved over-split headers omit a numeric people count', () {
+    final rows = [seg(0, isUser: true), for (var id = 378; id < 395; id++) seg(id)];
+    final meta = ConversationDetailMeta.participants(rows,
+        you: 'You',
+        speakers:
+            ConversationSpeakers(status: 'resolved', participantSpeakerIds: [for (var id = 378; id < 395; id++) id]));
+    expect(meta.named, ['You']);
+    expect(meta.unnamed, 0);
+    expect(meta.uncounted, isTrue);
   });
 
   group('export (segmentsAsString)', () {

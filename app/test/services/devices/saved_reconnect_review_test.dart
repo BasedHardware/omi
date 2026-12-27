@@ -22,6 +22,7 @@ void main() {
   final channels = <String>[];
   final calls = <String>[];
   final live = <String>{};
+  final nativeSavedIntent = <String>{};
   final owners = <DeviceService>[];
   void handle(String method, Object? Function(List<Object?>) body) {
     final name = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.$method';
@@ -49,12 +50,14 @@ void main() {
   setUp(() async {
     calls.clear();
     live.clear();
+    nativeSavedIntent.clear();
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     handle('getBluetoothState', (_) => 'on');
     handle('stopScan', (_) => null);
     handle('configureSavedReconnect', (args) {
       calls.add('config:${args[0]}:${args[1]}');
+      args[1] == true ? nativeSavedIntent.add(args[0] as String) : nativeSavedIntent.remove(args[0]);
       return null;
     });
     handle('manageDevice', (args) {
@@ -92,13 +95,16 @@ void main() {
     final first = service();
     await first.reconnectSavedDevice('launch');
     first.reconnectPaused = true;
+    calls.clear();
     await first.disconnectDevice(a);
+    expect(calls, containsAllInOrder(['config:$a:false', 'unmanage:$a']));
+    expect(nativeSavedIntent, isEmpty);
     expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), isEmpty);
     await first.stop();
     final relaunched = service();
     await relaunched.reconnectSavedDevice('launch');
     expect(relaunched.connectionFor(a)?.status, DeviceConnectionState.connected);
-    expect(calls.where((value) => value == 'manage:$a'), hasLength(2));
+    expect(calls.where((value) => value == 'manage:$a'), hasLength(1), reason: 'calls were reset before DFU teardown');
     relaunched.savedReconnect.stop();
   });
 
@@ -107,13 +113,161 @@ void main() {
       await SharedPreferencesUtil().btDeviceSet(pendant(a));
       final owner = service();
       await owner.reconnectSavedDevice('launch');
+      calls.clear();
       await owner.recoverConnection(a, shouldRetry: () => continueEpisode);
+      expect(nativeSavedIntent, contains(a), reason: 'native owns reconnect even without a Dart follow-up');
+      expect(calls, isNot(contains('config:$a:false')));
       expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), isEmpty);
       if (!continueEpisode) await owner.reconnectSavedDevice('resume');
       expect(owner.connectionFor(a)?.status, DeviceConnectionState.connected);
       owner.savedReconnect.stop();
     });
   }
+
+  test('stop retires a native recovery owner after its Dart transport was released', () async {
+    await SharedPreferencesUtil().btDeviceSet(pendant(a));
+    final owner = service();
+    await owner.reconnectSavedDevice('launch');
+    await owner.recoverConnection(a, shouldRetry: () => false);
+    expect(owner.connectionFor(a), isNull);
+    expect(nativeSavedIntent, contains(a));
+    calls.clear();
+    await owner.stop();
+    expect(calls, containsAllInOrder(['config:$a:false', 'unmanage:$a']));
+    expect(nativeSavedIntent, isEmpty);
+  });
+
+  test('manual disconnect disarms native intent before transport teardown', () async {
+    await SharedPreferencesUtil().btDeviceSet(pendant(a));
+    final owner = service();
+    await owner.reconnectSavedDevice('launch');
+    calls.clear();
+    await owner.disconnectDevice(a, userInitiated: true);
+    expect(calls, containsAllInOrder(['config:$a:false', 'unmanage:$a']));
+    expect(nativeSavedIntent, isNot(contains(a)));
+    await owner.reconnectSavedDevice('resume');
+    expect(calls, isNot(contains('manage:$a')));
+  });
+
+  test('user-initiated reconnect clears manual disconnect block and re-arms native intent', () async {
+    await SharedPreferencesUtil().btDeviceSet(pendant(a));
+    final owner = service();
+    await owner.reconnectSavedDevice('launch');
+    await owner.disconnectDevice(a, userInitiated: true);
+    calls.clear();
+
+    // Automatic resume stays blocked.
+    await owner.reconnectSavedDevice('resume');
+    expect(calls, isNot(contains('manage:$a')));
+    expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), contains(a));
+
+    // Explicit user reconnect clears the block, re-arms native intent, and connects.
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), isNot(contains(a)));
+    expect(calls, containsAllInOrder(['config:$a:true', 'manage:$a']));
+    expect(nativeSavedIntent, contains(a));
+    expect(owner.connectionFor(a)?.status, DeviceConnectionState.connected);
+    owner.savedReconnect.stop();
+  });
+
+  test('Home offers the pendant this service connects, and not one it cannot', () async {
+    final prefs = SharedPreferencesUtil();
+    await prefs.saveString('uid', 'u1');
+    await prefs.saveStringList('pairedDeviceIds:u1', [a, b]);
+    await prefs.btDeviceSet(pendant(a));
+    await prefs.btDeviceSet(pendant(b));
+    final owner = service();
+    expect(prefs.accountBtDevice?.device.id, b);
+    expect(owner.savedReconnect.target(), b);
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(calls.where((call) => call.startsWith('manage:')), ['manage:$b']);
+
+    // Without a locator the service has no target, so a Connect here would only wait and fail.
+    await prefs.btDeviceSet(BtDevice(id: a, name: 'Omi', type: DeviceType.omi, rssi: -50));
+    calls.clear();
+    expect(prefs.accountBtDevice, isNull);
+    expect(owner.savedReconnect.target(), isNull);
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(calls.where((call) => call.startsWith('manage:')), isEmpty);
+  });
+
+  test('user-initiated reconnect still respects DFU pause and stale-bond recovery', () async {
+    await SharedPreferencesUtil().btDeviceSet(pendant(a));
+    final owner = service();
+    await owner.reconnectSavedDevice('launch');
+    await owner.disconnectDevice(a, userInitiated: true);
+    calls.clear();
+
+    owner.reconnectPaused = true;
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(calls, isNot(contains('manage:$a')));
+    expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), contains(a));
+
+    owner.reconnectPaused = false;
+    owner.requireStaleBondRecovery();
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(calls, isNot(contains('manage:$a')));
+    expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), contains(a));
+    owner.savedReconnect.stop();
+  });
+
+  test('user-initiated reconnect clears manual block and connects when kill switch is active', () {
+    fakeAsync((async) {
+      SharedPreferencesUtil().btDeviceSet(pendant(a));
+      SharedPreferencesUtil().saveStringList('manualBleDisconnects', [a]);
+      final owner = service(kill: true);
+      owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+      async.flushMicrotasks();
+      expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), isEmpty);
+      expect(owner.connectionFor(a)?.status, DeviceConnectionState.connected);
+      expect(calls, isNot(contains('config:$a:true')));
+      owner.savedReconnect.stop();
+    });
+  });
+
+  for (final hasTransport in [true, false]) {
+    test('manual disconnect still tears down when native disarm fails; transport=$hasTransport', () async {
+      await SharedPreferencesUtil().btDeviceSet(pendant(a));
+      final owner = service();
+      await owner.reconnectSavedDevice('launch');
+      if (!hasTransport) await owner.recoverConnection(a, shouldRetry: () => false);
+      calls.clear();
+      handle('configureSavedReconnect', (args) {
+        calls.add('config:${args[0]}:${args[1]}');
+        throw PlatformException(code: 'temporarily_unavailable');
+      });
+      await owner.disconnectDevice(a, userInitiated: true);
+      expect(calls, containsAllInOrder(['config:$a:false', 'unmanage:$a']));
+      expect(owner.connectionFor(a), isNull);
+      expect(live, isNot(contains(a)));
+      expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), contains(a));
+      await owner.reconnectSavedDevice('resume');
+      expect(calls, isNot(contains('manage:$a')));
+      // Failed disarm stays tracked so service shutdown can retry it.
+      handle('configureSavedReconnect', (args) {
+        calls.add('retry:${args[0]}:${args[1]}');
+        return null;
+      });
+      await owner.stop();
+      expect(calls, contains('retry:$a:false'));
+    });
+  }
+
+  test('forget and service stop retire native ownership before teardown', () async {
+    await SharedPreferencesUtil().btDeviceSet(pendant(a));
+    final owner = service();
+    await owner.reconnectSavedDevice('launch');
+    calls.clear();
+    await owner.forgetDevice(a);
+    expect(calls, containsAllInOrder(['config:$a:false', 'unmanage:$a']));
+    expect(nativeSavedIntent, isEmpty);
+    await owner.ensureConnection(a, force: true);
+    await owner.reconnectSavedDevice('resume');
+    calls.clear();
+    await owner.stop();
+    expect(calls, containsAllInOrder(['config:$a:false', 'unmanage:$a']));
+    expect(nativeSavedIntent, isEmpty);
+  });
 
   test('kill mode ignores new manual flag and never writes new suppression', () {
     fakeAsync((async) {
@@ -203,6 +357,48 @@ void main() {
     expect(owner.connectionFor(a), isNull);
     expect(owner.connectionFor(b)?.status, DeviceConnectionState.connected);
     owner.savedReconnect.stop();
+  });
+
+  test('turning saved reconnect back on during DFU waits for resume before arming native', () async {
+    await SharedPreferencesUtil().btDeviceSet(pendant(a));
+    final flag = Completer<bool>();
+    final owner = service(kill: true, refresh: flag);
+    await owner.reconnectSavedDevice('launch');
+    owner.reconnectPaused = true;
+    await owner.disconnectDevice(a, requireNativeRelease: true);
+    calls.clear();
+
+    flag.complete(false);
+    await owner.savedReconnect.refreshPolicy();
+    expect(owner.savedReconnect.killed, isFalse);
+    expect(calls, isEmpty);
+    expect(nativeSavedIntent, isEmpty);
+
+    owner.reconnectPaused = false;
+    await owner.reconnectSavedDevice('resume');
+    expect(calls, ['config:$a:true', 'manage:$a']);
+    expect(owner.connectionFor(a)?.status, DeviceConnectionState.connected);
+  });
+
+  test('legacy user reconnect waits for the DFU pause to end', () async {
+    await SharedPreferencesUtil().btDeviceSet(pendant(a));
+    final owner = service(kill: true);
+    await owner.reconnectSavedDevice('launch');
+    owner.reconnectPaused = true;
+    await owner.disconnectDevice(a, requireNativeRelease: true);
+    calls.clear();
+
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(calls, isNot(contains('manage:$a')));
+    expect(live, isEmpty);
+
+    owner.reconnectPaused = false;
+    await owner.reconnectSavedDevice('resume');
+    expect(live, isEmpty);
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(calls.where((call) => call == 'manage:$a'), hasLength(1));
+    expect(nativeSavedIntent, isEmpty);
+    expect(owner.connectionFor(a)?.status, DeviceConnectionState.connected);
   });
 
   test('real service launch is immediate while flag refresh hangs; late kill disarms it', () {

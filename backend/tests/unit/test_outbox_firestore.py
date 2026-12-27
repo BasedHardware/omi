@@ -8,6 +8,8 @@ from unittest.mock import Mock
 
 import pytest
 
+import database.outbox_firestore as outbox_firestore_module
+from database.enrichment_outbox_schema import RECEIPT_OWNER_FIELD, receipt_owner_key
 from database.outbox import Claim, Outcome
 from database.outbox_firestore import ENRICHMENT_OUTBOX as outbox, firestore_outbox
 from database.outbox import OutboxKind
@@ -22,8 +24,8 @@ PAYLOAD = {'conversation_id': 'c', 'language': 'en'}
 @pytest.fixture
 def rows(state, monkeypatch):  # noqa: F811
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', 'false')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: False)
+    monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: False)
     return state
 
 
@@ -37,12 +39,50 @@ def _claim(rows, *, now=1000.0, lease=120.0):
     return claimed
 
 
+def test_first_week_stamp_is_part_of_the_claim_payload_contract():
+    assert 'first_week_summary' in outbox_firestore_module._PAYLOAD_FIELDS
+
+
+def test_new_producer_rows_reuse_the_conversation_window(monkeypatch):
+    stamp = {'policy_id': 'first_week_summary.v1', 'paid_since': 10, 'window_end_at': 20, 'interval': 'unknown'}
+
+    class Snapshot:
+        exists = True
+
+        def to_dict(self):
+            return {'created_at': 11, 'first_week_summary': stamp}
+
+    class Ref:
+        def get(self, **kwargs):
+            assert kwargs['field_paths'] == ['created_at', 'started_at', 'first_week_summary', 'processing_tier']
+            return Snapshot()
+
+    class Conversations:
+        def document(self, _conversation_id):
+            return Ref()
+
+    class User:
+        def collection(self, _name):
+            return Conversations()
+
+    class Users:
+        def document(self, _uid):
+            return User()
+
+    class Client:
+        def collection(self, _name):
+            return Users()
+
+    monkeypatch.setattr(outbox_firestore_module.users_db, 'first_week_stamp_for', lambda *_args: None)
+    assert outbox_firestore_module._first_week_for_enqueue(Client(), 'u', 'c') == stamp
+
+
 def test_enqueue_writes_a_mark_compatible_row_and_wakes_after_commit(rows):
     state_rows, tasks = rows
     result = _enqueue(600.0, policy_id='p1')
     row = state_rows[KEY]
     assert result.row_id == KEY and not result.coalesced and result.wake_token == row['task_token']
-    assert row['due_at'] == 600.0 and row['policy_id'] == 'p1' and row['uid'] == 'u'
+    assert row['due_at'] == 120.0 and row['policy_id'] == 'p1' and row['uid'] == 'u'
     assert tasks[-1]['task_token'] == row['task_token']  # non-transactional enqueue wakes itself
     # The same row is claimable by today's run(): row compatibility (invariant 7).
     assert reprocess.run(KEY, row['task_token'], lambda *_: None, now=601) == 'processed'
@@ -52,6 +92,7 @@ def test_enqueue_writes_a_mark_compatible_row_and_wakes_after_commit(rows):
 def test_enqueue_coalesces_with_min_and_max_rules(rows):
     state_rows, _tasks = rows
     _enqueue(600.0)
+    state_rows[KEY]['summary_seen'] = True
     assert _enqueue(900.0, coalesce='max').coalesced
     assert state_rows[KEY]['due_at'] == 900.0 and state_rows[KEY]['version'] == 2
     assert _enqueue(300.0, coalesce='min').coalesced
@@ -80,7 +121,7 @@ def test_claim_key_fences_stale_wakes_busy_leases_and_not_due_rows(rows):
 
 def test_privacy_fence_discards_before_claim(rows, monkeypatch):
     _enqueue(1.0)
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: True)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: True)
     assert outbox.claim_key(KEY, rows[0][KEY]['task_token'], 120, now=10) is Outcome.DISCARDED
 
 
@@ -154,6 +195,7 @@ def test_record_summary_keeps_a_dormant_receipt(rows):
     assert outbox.ack(claim, 'processed', now=11)
     receipt = state_rows[KEY]
     assert receipt['dormant'] and receipt['summary_seen'] and receipt['uid'] is None
+    assert receipt[RECEIPT_OWNER_FIELD] == receipt_owner_key('u')
     assert 'summary_seen_by' not in receipt
 
 
@@ -168,6 +210,42 @@ def test_defer_mints_a_new_wake_and_release_keeps_it(rows):
     assert outbox.release(claim, 'locked', now=601)
     assert state_rows[KEY]['lease_until'] == 0 and state_rows[KEY]['task_token'] == claim.wake_token
     assert isinstance(outbox.claim_key(KEY, claim.wake_token, 120, now=602), Claim)  # the queue retry claims
+
+
+def test_long_stuck_custody_deferral_polls_hourly_on_the_consumer_route(rows):
+    # The C3 consumer serves prod; the same episode rule as the sync handler's run() applies (#24264).
+    state_rows, _ = rows
+    grace = reprocess.STUCK_DEFER_GRACE_SECONDS
+    _enqueue(1.0)
+    claim = _claim(rows, now=10)
+    outbox.defer(claim, 130.0, 'redirect_unresolved', now=10)
+    assert state_rows[KEY]['deferred_since'] == 10 and state_rows[KEY]['due_at'] == 130.0  # fresh: cadence kept
+    late = 10 + grace
+    claim = _claim(rows, now=late)
+    outbox.defer(claim, late + 120, 'redirect_unresolved', now=late)
+    assert state_rows[KEY]['deferred_since'] == 10
+    assert state_rows[KEY]['due_at'] == late + reprocess.STUCK_DEFER_POLL_SECONDS
+    assert state_rows[KEY]['task_due_at'] == state_rows[KEY]['wake_check_after'] == state_rows[KEY]['due_at']
+
+
+def test_new_cause_or_completed_callback_restarts_the_consumer_episode(rows):
+    state_rows, _ = rows
+    grace = reprocess.STUCK_DEFER_GRACE_SECONDS
+    _enqueue(1.0)
+    outbox.defer(_claim(rows, now=10), 20.0, 'redirect_unresolved', now=10)
+    late = 10 + grace
+    # A different cause starts a new episode: its first deferral keeps the requested cadence.
+    outbox.defer(_claim(rows, now=late), late + 120, 'pending_live_bridge', now=late)
+    assert state_rows[KEY]['deferred_since'] == late and state_rows[KEY]['due_at'] == late + 120
+    # A cause outside the stuck set never backs off, however long it lasts.
+    later = late + grace
+    outbox.defer(_claim(rows, now=later), later + 30, 'not_due', now=later)
+    assert state_rows[KEY]['due_at'] == later + 30
+    # A completed callback ends the episode.
+    claim = _claim(rows, now=later + 40)
+    _enqueue(later + 1, now=later + 40)  # an append during processing: ack re-arms instead of retiring the row
+    assert outbox.ack(claim, 'processed', now=later + 41)
+    assert 'deferred_since' not in state_rows[KEY]
 
 
 def test_transactional_enqueue_defers_the_wake_to_the_caller(rows, monkeypatch):
@@ -290,3 +368,63 @@ def test_claim_stamps_a_fallback_snapshot_on_a_batch_row_without_one(rows):
     claim = _claim(rows, now=10)
     assert state_rows[KEY]['first_summary_policy_source'] == 'fallback'
     assert claim.payload['first_summary_policy'] == state_rows[KEY]['first_summary_policy']
+
+
+OPEN = {'due_at': 220.0, 'task_due_at': 220.0, 'task_token': 'old', 'lease_until': 0, 'version': 3}
+
+
+@pytest.mark.parametrize(
+    'row',
+    [
+        None,
+        {**OPEN, 'dormant': True},
+        {**OPEN, 'age_gate_parked': True},
+        {**OPEN, 'summary_blocked_reason': 'empty_output_exhausted'},
+        {**OPEN, 'lease_until': 150.0},
+        {**OPEN, 'due_at': 100.0},
+    ],
+    ids=['missing', 'dormant', 'parked', 'empty_blocked', 'leased', 'already_due'],
+)
+def test_expedite_never_creates_reopens_or_interrupts_an_obligation(row):
+    update = reprocess.expedite_update(100.0)
+    assert update(row) == (row, None)
+
+
+def test_expedite_makes_an_open_obligation_due_now_under_a_new_token():
+    new, result = reprocess.expedite_update(100.0)(dict(OPEN))
+    assert new is result
+    assert (new['due_at'], new['task_due_at'], new['version']) == (100.0, 100.0, 4)
+    assert new['task_token'] != 'old'
+    # Everything else on the obligation is untouched.
+    assert {k: v for k, v in new.items() if k not in {'due_at', 'task_due_at', 'task_token', 'version'}} == {
+        'lease_until': 0
+    }
+
+
+@pytest.mark.parametrize(
+    ('effects', 'version', 'revision', 'expected'),
+    [(True, 2, 7, 7), (False, 2, 7, None), (True, 3, 7, None), (True, 2, True, None), (True, 2, -1, None)],
+)
+def test_go_eager_metadata_is_scoped_to_the_published_effects_version(effects, version, revision, expected):
+    row = dict(
+        uid='u',
+        owner='owner',
+        task_token='a' * 32,
+        lease_until=123,
+        version=version,
+        effects_only=effects,
+        go_eager_version=2,
+        go_eager_revision=revision,
+    )
+    claim = outbox_firestore_module._claim(row, KEY)
+    assert claim.payload.get('go_eager_revision') == expected
+
+
+def test_expired_go_notes_reservation_keeps_its_paid_turn_and_releases_new_versions(rows):
+    _enqueue(1.0)
+    row = rows[0][KEY]
+    row.update(go_session_summary='session', go_batch_version=row['version'], go_batch_notes_key='operation')
+    assert outbox.claim_key(KEY, row['task_token'], 120, now=1000) == Outcome.BUSY
+    assert reprocess.run(KEY, row['task_token'], lambda *_: pytest.fail('duplicate paid turn'), now=1000) == 'busy'
+    _enqueue(50.0, now=20)
+    assert _claim(rows).lease_token

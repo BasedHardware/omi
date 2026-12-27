@@ -26,12 +26,30 @@ _ROUTE_DEFAULTS = {'stt_route': 'parakeet', 'provider_reason': 'none', 'provider
 _UNSET = object()
 
 
-def cohort_bucket(uid: str, salt: str, *, bits: int = 32) -> float:
-    # Listen deployed 64-bit buckets; batch retains its original 32-bit buckets.
+def cohort_bucket(
+    uid: str,
+    salt: str,
+    *,
+    bits: int = 32,
+    formula: str = 'fraction',
+    separator: str = ':',
+    clamp_upper: bool = False,
+    empty_salt_prefix: bool = False,
+) -> float:
+    """Shared hash primitive preserving each deployed cohort's assignment.
+
+    Fractional buckets use the first 32/64 bits scaled to [0, 100]. Older
+    modulo cohorts deliberately retain their modulo bias. A caller's salt,
+    width and separator are part of its persisted rollout contract.
+    """
     if bits not in (32, 64):
         raise ValueError('cohort bucket requires 32 or 64 bits')
-    payload = uid if not salt else f'{salt}:{uid}'
-    return int.from_bytes(hashlib.sha256(payload.encode()).digest()[: bits // 8], 'big') / 2**bits * 100
+    if formula not in ('fraction', 'modulo'):
+        raise ValueError('cohort bucket requires fraction or modulo formula')
+    payload = f'{salt}{separator}{uid}' if salt or empty_salt_prefix else uid
+    value = int.from_bytes(hashlib.sha256(payload.encode()).digest()[: bits // 8], 'big')
+    bucket = value % 100 if formula == 'modulo' else value / 2**bits * 100
+    return min(bucket, math.nextafter(100.0, 0.0)) if clamp_upper else bucket
 
 
 @dataclass(frozen=True)
@@ -160,6 +178,15 @@ def parse_percent(raw: str) -> float:
         return 0.0
 
 
+def rollout_env_percents(env: Mapping[str, str] | None = None) -> dict[str, float]:
+    """Shared fallback parsing for immutable admission and runtime telemetry."""
+    env = policy_environment() if env is None else env
+    return {
+        'batch-pipeline': parse_percent(env.get('BATCH_PIPELINE_PERCENT', '0')),
+        'batch-live-stt-retire': parse_percent(env.get('BATCH_LIVE_STT_RETIRE_PERCENT', '0')),
+    }
+
+
 def resolve_batch_policy(
     uid: str, *, flags: Mapping[str, str] | None = None, now=None, source='admission'
 ) -> BatchUnitPolicy:
@@ -175,10 +202,11 @@ def resolve_batch_policy(
         return member(uid, env, name, key, explicit=flags is not None)
 
     def enabled(key, default='false', *, strip=True):
-        return boolean(env, key, default, strip=strip)
+        return boolean(env, key, default, strip=strip, uid=uid)
 
     percent_raw = env.get('BATCH_PIPELINE_PERCENT', '0')
-    percent = parse_percent(percent_raw)
+    defaults = rollout_env_percents(env)
+    percent = defaults['batch-pipeline']
     try:
         valid_percent = math.isfinite(float(percent_raw)) and 0 <= float(percent_raw) <= 100
     except ValueError:
@@ -194,12 +222,12 @@ def resolve_batch_policy(
     allowlisted = eligible and cohort('batch-pipeline', 'BATCH_PIPELINE_UID_ALLOWLIST')
     batch = eligible and (allowlisted or cohort_bucket(uid, COHORT_SALTS['batch-pipeline']) < percent)
     live_admission = enabled('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', strip=False)
-    retire_raw = env.get('BATCH_LIVE_STT_RETIRE_PERCENT', '0')
+    retire = defaults['batch-live-stt-retire']
     if flags is None:
         ramped_retire = runtime_percent('batch-live-stt-retire', env_default=math.nan)
         if math.isfinite(ramped_retire):
-            retire_raw = str(ramped_retire)
-    retire = min(parse_percent(retire_raw), percent)
+            retire = parse_percent(str(ramped_retire))
+    retire = min(retire, percent)
     final_pass = False
     if env.get('TRANSCRIPTION_FINAL_PASS_DIARIZER', 'legacy') == 'pyannote_shadow':
         final_percent = max(0.0, min(100.0, float(env.get('TRANSCRIPTION_FINAL_PASS_PERCENT', '0'))))
@@ -238,7 +266,6 @@ SNAPSHOT_ENV_KEYS = frozenset(
         'BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED',
         'BATCH_PIPELINE_PROJECTION_TIMING_ENABLED',
         'BATCH_PIPELINE_HEAD_PRIORITY_ENABLED',
-        'BATCH_PIPELINE_SHARED_LIVE_ENABLED',
         'BATCH_PIPELINE_MAX_ATTEMPTS',
         'BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED',
         'BATCH_PIPELINE_TERMINAL_EMPTY_DISPOSITION_ENABLED',

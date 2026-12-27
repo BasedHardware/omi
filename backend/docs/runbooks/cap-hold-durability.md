@@ -45,6 +45,31 @@ consent, and excluded rows alone never finish the choice to waiting-choice.
 This change adds no scheduler lifecycle or indexes; the pre-existing job and
 index prerequisites below are unchanged and are not deployed by this lane.
 
+## Monthly live held-storage quota
+
+Listen reserves capacity for the UTC month of capture before it uploads held
+audio or hands it to the encrypted staging journal. When quota blocks a
+reservation, the affected PCM stays in the bounded, process-local hold for the
+existing final flush attempt. Previously committed held audio and its redrive
+remain available. If the final attempt also hits quota, the pending PCM has no
+held receipt and can be lost when the sink is released. The held-seconds client
+receipt includes only published audio.
+
+Listen normally offers incoming frames to a separate raw archive before STT
+admission. That path depends on private cloud sync consent, the active archive
+lane, and a successful commit. A held-storage refusal alone therefore shows a
+gap in held custody. Complete audio loss occurs when no other copy committed.
+The quota refusal has no durable user-facing receipt of its own.
+
+Use `omi_held_content_live_storage_quota_refusals_total` and
+`event=stt_cap_live_held outcome=storage_quota_refused` to count affected
+sessions. Both count the first refusal per session, including a session whose
+final retry succeeds. For a post-deploy readback, confirm the serving digest
+and count quota-caused `stt_shutdown` task exceptions over the first full hour
+on that digest. The expected count is zero. The quota metric and warning
+contain no owner or session identifiers, so neither can produce daily unique
+owner counts.
+
 ## Deployment prerequisites
 
 1. Merge and approve the production Firestore index apply. Three new ascending
@@ -84,10 +109,12 @@ fragment clock layout and is not a qualified reader rollback for those sources.
 A committed `processing_backlog/current` choice is the queue. The sweep never
 calls choose, creates upgrade intent, extends cutoff or adopts a new month. It
 visits existing `state=processing` summaries, then awaits the existing worker
-with up to five owners concurrently on existing executors. Each visit considers
-up to 100 candidates in ten-row audio/text pages, with a monotonic 900-second
-budget checked before each next candidate and frozen audio piece. A reserved
-item resumes first and also obeys the piece budget. No new compute is added. Current reservations are retried before a new page;
+with up to eight owners concurrently on existing executors. Each owner may
+consider up to ten candidates per round for at most 100 rounds (1,000
+candidates), in ten-row audio/text pages, with a monotonic 300-second budget
+checked before each next candidate and frozen audio piece. A reserved item
+resumes first and also obeys the piece budget. No new compute pool is added.
+Current reservations are retried before a new page;
 the existing UID worker lease and per-hold/per-text leases deduplicate concurrent
 sweeps/client paths. The month, chosen estimate, reservation, cursors, allowance
 and abuse checks remain authoritative. A busy or killed worker's 30-minute lease
@@ -99,20 +126,44 @@ listing times; it does not move authorized audio beyond the cutoff. A source
 created after cutoff remains excluded. Waiting-choice users are never processed.
 
 Each of three independent discovery streams (choices, staging/sealing, cleanup)
-reads at most five rows per sweep, ordered by full document name with a durable
-keyset cursor. Each wraps on a short/empty page. The cursor advances before work,
+reads a bounded page per sweep, ordered by full document name with a durable
+keyset cursor. Staging/sealing and cleanup stay at five rows; the choices page is
+`CAP_HOLD_REDRIVE_CHOICES_PAGE` (default and ceiling 8) while
+`CAP_HOLD_REDRIVE_PARALLEL_DRAIN_ENABLED` is on (default), and five when it is
+off — the legacy drain shape. The eight-owner bound uses half of the shared
+16-worker sync executor and is below the 24-worker database executor, leaving
+capacity for unrelated work. The sweep orders each bounded choices page by the
+current valid paid subscription using `get_user_valid_subscription(provision=False)`;
+paid owners go first, then basic, missing, or unreadable subscriptions. This
+page-bounded lookup cannot provision or write a default subscription.
+`CAP_HOLD_REDRIVE_ITEMS_PER_OWNER` (default and ceiling 10) bounds one owner's
+candidates per turn. Each of the eight slots runs on its own: its owner keeps
+taking turns, and when that owner has no work left the slot goes to the next paid
+owner in the rotation, until the 300-second budget ends or the rotation has gone
+once around. The budget is short because sealing, cleanup, hand-off erasure
+and the fleet gauge each run once per sweep, and the gauge alerts
+at 900 seconds. A slow owner holds one slot and never the other seven. The cursor
+moves one owner at a time, so owners the sweep did not reach start the next one.
+With the parallel drain off, all five owners wait for each other after every item
+and the budget is 900 seconds, as before. Each stream wraps on a short/empty page. The
+cursor advances before work,
 so a blocked owner cannot hide later existing users. A crash can defer that page
 until the next rotation; it cannot erase intent. For N queued owners, discovery
-latency is roughly `ceil(N/5)` successful scheduler executions; blocked choices
+latency is one trip around the rotation: one sweep when few owners have long work,
+more when eight or more owners fill every slot for the whole budget; blocked choices
 also consume visits. A long request delays subsequent scheduler delivery.
 [Cloud Scheduler's Job.schedule contract](https://docs.cloud.google.com/scheduler/docs/reference/rpc/google.cloud.scheduler.v1#job)
 serializes regular executions of the same job: a later scheduled execution waits
 for the current one to finish. This is bounded fair recovery, not a per-user
-two-minute SLA. A single owner's 100
-short items can now drain in one visit (plus a later no-op finish visit at an exact
-100-item boundary), rather than a minimum 200 minutes. Slow calls constrain this:
-900 seconds permits about three 300-second provider calls before the next-piece
-check stops the visit. Modulate has a 300-second read timeout (Parakeet 120),
+two-minute SLA. The per-owner candidate budget is up to 1,000 per sweep instead
+of 100; an exact 1,000-item boundary can require a later no-op finish visit.
+Slow calls constrain this:
+300 seconds permits about one 300-second provider call before the next-piece
+check stops the visit. The existing global recovery token bucket remains the
+capacity authority: 60 audio-seconds per wall second and 12,000 provider intents
+per hour by default. Fan-out and per-owner budgets do not raise that sustained
+rate or promise that every open hold, including owners without a processing
+choice, drains within a fixed wall-clock SLA. Modulate has a 300-second read timeout (Parakeet 120),
 plus connect/write/pool timeouts; these are per-phase IO limits, not an absolute
 wall deadline for a trickling response. A call started just before budget expiry
 may still add its adapter timeouts plus URL download/codec/ingest/finalization IO. Concurrent owner visits
@@ -123,6 +174,65 @@ no throughput or two-minute SLA is claimed under saturation. Budget expiry does
 not cancel a billable call mid-flight or clear a reservation. A killed owner can
 still wait for its 30-minute lease plus a discovery rotation. Endpoints await work;
 failed requests may be retried and never acknowledge memory-only work as done.
+Each completed sweep logs `duration_seconds`, `visited`, `choices_page`, and
+`owner_items`; compare that duration with the two-minute schedule to identify
+when Scheduler serialization is delaying the next run.
+
+The fleet gauge aggregation runs beside the sweep, never ahead of its discovery
+or owner work: the sweep schedules it, does its own work, then waits at most
+`CAP_HOLD_FLEET_SNAPSHOT_WAIT_SECONDS` (default 90) to publish before returning;
+a slower aggregation keeps running under its own budget and publishes late. At
+most one aggregation runs per process at a time and no more often than
+`CAP_HOLD_FLEET_SNAPSHOT_MIN_INTERVAL_SECONDS` (default 120 seconds). The
+held-content acceptance gate treats snapshots older than 300 seconds as stale,
+so this default leaves 180 seconds for aggregation completion and Scheduler
+delay. Each of its RPCs is bounded by
+`CAP_HOLD_FLEET_SNAPSHOT_TIMEOUT_SECONDS` (default 60; a fixed 10 s budget
+failed every sweep against the multi-million-row held population with
+RetryError). `CAP_HOLD_FLEET_SNAPSHOT_ENABLED=false` stops gauge refresh without
+touching drain work. A stored cursor of `None` means no cursor; any other
+malformed shape (including an empty map, list, string, or zero, null/boolean/
+non-finite `at`, or empty/non-string `id`) is logged once per encounter as
+`event=processing_backlog outcome=cursor_invalid` and rewound to newest — the
+same widening-preserving rewind `finish()` uses for skipped scope — instead of
+rebuilding a query the server rejects on every visit.
+
+After shipping the reader, the operator should trigger the existing
+`cap-hold-durable-redrive` Scheduler job once to resume persisted
+`state=processing` choices, then watch `event=cap_hold_redrive` completion and
+the held backlog gauge until it falls. The worker automatically rewinds a
+malformed cursor. If a valid-shaped cursor still defers, use its new traceback
+to identify the failing call. Only if the traceback identifies a cursor
+rejection, and after confirming that owner's lease is inactive, should an
+operator clear the affected `cursor_audio` or `cursor_text` field on that one
+`processing_backlog/current` document. Preserve its state,
+token, reservation, and all cap-hold receipts. Do not bulk-reset owners or
+manufacture new choices.
+
+## Fleet snapshot freshness alert
+
+`omi-held-content-snapshot-stale` is an agent-tier warning muted by
+`omi-tier-silent`. It fires when
+`time() - max(omi_held_content_fleet_snapshot_timestamp_seconds) > 3600` persists
+for ten minutes; `noDataState: Alerting` also catches a fleet that never published.
+The default 120-second cadence makes one hour about 30 missed publications.
+Select replicas using the newest snapshot timestamp, never the maximum held-content
+age: the fleet snapshot's age may stay fixed between publishes.
+
+Check cap-hold redrive completion, snapshot publication and supervised tick logs.
+Confirm the publisher is enabled, the scheduled sweep runs, and aggregation finishes
+within its documented budgets; verify a new timestamp and fresh held-content gauges.
+This alert authorizes no runtime changes. Preserve choices, leases, reservations
+and receipts; a stale snapshot does not justify data repair or changing drain policy.
+The N5 baseline measured 6859 seconds stale at 2026-11-08T14:08Z, so this warning is
+expected to fire on initial production import if that stall persists.
+
+After merge, an authorized deployer dispatches
+`grafana_dashboard_provisioning.yml` with `environment=prod`. Read back the UID,
+query, ten-minute pending window, agent tier, mute and no-data state with the
+provisioner's production drift check. Roll back by pausing this UID or reverting
+its split definition, regenerating the combined export and reapplying through that
+workflow. This alert has no backend lifecycle or storage side effects.
 
 ## Provider spend and uncertainty
 
@@ -216,12 +326,19 @@ slot is 128 KiB + 128 bytes; the extra covers four fragments coexisting with the
 composed source. A writer cannot advance until that group's cleanup succeeds.
 Slots are consumed after durable stage/publication receipt, never before upload.
 Retries keep the same fragment and acquisition identities. An unresolved reply
-prevents refund; clean partial close refunds unused slots plus the overlap slot.
-A full block conservatively leaves one spare reserved. A killed writer strands
+prevents refund. Clean close and block rollover refund every reserved byte beyond
+the encrypted size of the fragments published on that block, so a 10 ms clip is
+charged about 215 bytes instead of a minute slot. A fragment without a known size,
+such as a journal write, stays charged as a full slot. The group count is not
+refunded for short clips. Rollover and a month change refund before they acquire. A
+refund that fails or takes over 5 seconds leaves the old charge and never stops
+capture. Settling adds one transaction per full block, which the operation counts
+below do not include. A full block whose only spare is the overlap slot skips it.
+A killed writer strands
 its whole block, covering bounded orphan objects even when killed between GCS
 upload and the transaction commit. Such unreachable orphans remain until account
 deletion; no unbounded retry identity/object creation is allowed. The **8 GiB /
-100,000 group quota per user/capture UTC month** remains hard, shared across
+300,000 group quota per user/capture UTC month** remains hard, shared across
 sessions/channels. It is cumulative reservation capacity, not replenished by STT.
 Old v3 sources keep their prior reservation rules. Retained months accumulate;
 there is no lifetime retention cap.
@@ -330,3 +447,45 @@ separate budgets, and staging compose/reload/cleanup RPCs each use 10 s timeouts
 delivery + 2 s cleanup bound, but final cap custody runs outside that bound.
 There is no aggregate 8 s close deadline. Moving custody to an unowned detached
 task would weaken audio retention; it remains supervised and awaited.
+
+
+## Capture-order sliver regression (2026-10-22)
+
+The first `ro-prod` read of the fixed test account projected only hold shape
+fields; no encrypted metadata or content was read/decrypted, and no production
+logs or writes were used. Before recovery, it showed:
+
+| Created (UTC) | Seconds | Source frames | Stage part frames |
+| --- | ---: | ---: | --- |
+| 03:31:53.619 | 0.03 | 480 | 480 |
+| 03:31:54.462 | 0.03 | 480 | 480 |
+| 03:31:55.491 | 0.01 | 160 | 160 |
+| 03:32:08.191 | 44.9 | 718400 | 240000, 240000, 238400 |
+
+The first three capture starts were 03:31:57, 03:31:56 and 03:31:57 (the stored
+integer projection), not creation order. No plaintext session/group/owner keys
+were present in these projected rows. Sample indices and owner identities in
+encrypted metadata remain unread. The replay uses synthetic capture coordinates,
+not decrypted production metadata.
+
+`LiveHeldAudio.observe` previously appended unique denied pieces in callback
+order. `_append` queued the old run at a >100 ms wall discontinuity, bypassing
+`TailGrace.ready`. The 1 s updater published that pending run. `_flush` sealed
+its source at the next group-continuity mismatch and allocated another
+`Publication`; `live_cap_staging.append` creates the row at that group ID.
+Neither an updater tick itself nor a per-conversation/session document key
+creates a new hold. `live_cap_manifest` is the legacy fragment-off path.
+Thus a later receiver decision spanning the early pieces could deduplicate
+those bytes, but could no longer put the already-published pieces back in
+capture order. That is why the prior grace metric stayed zero.
+
+The behavioral regression drives the real `observe` / `observe_async` and
+publication coordinator with three 1 s-spaced early decisions, then an
+overlapping denied suffix. Unmodified source produces exactly the table's
+0.03/0.03/0.01/44.9 s, one/one/one/three-part shape. Ordered unpublished capture
+produces one 44.97 s source with 240000/240000/239520-frame parts, preserving
+all 719520 denied samples byte-for-byte while excluding the funded prefix.
+No new custody capacity or volatile-age allowance is introduced. Incompatible
+owners, rates, capture holes, months and wall discontinuities remain separate
+runs. The transition-tail counter now also observes coalesced/sealed tiny runs
+in this capture-order queue, rather than only explicit forced-seal grace.

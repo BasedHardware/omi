@@ -12,8 +12,12 @@ def configured_chain_enabled() -> bool:
     return True
 
 
+def window_language(requested: str | None, resolved: str) -> str:
+    return normalized_stt_language(requested if resolved == 'multi' else resolved)
+
+
 def window_language_supported(requested: str | None, resolved: str) -> bool:
-    language = normalized_stt_language(requested if resolved == 'multi' else resolved)
+    language = window_language(requested, resolved)
     return language not in ('', 'multi', 'auto') and parakeet_supports_language(STTServingSurface.PRERECORDED, language)
 
 

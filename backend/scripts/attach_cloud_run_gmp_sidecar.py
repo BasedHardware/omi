@@ -63,6 +63,14 @@ SYNC_SERVICES = frozenset({'backend-sync', 'backend-sync-backfill', 'backend-int
 # Dev services.replace --dry-run accepts app=2 + collector=0.08 (total=2.08),
 # gen2 and cpu-throttling=false. 128Mi is the minimum accepted memory limit.
 SYNC_COLLECTOR_LIMITS = {'cpu': '0.08', 'memory': '128Mi'}
+# Backend's broad scrape needs more memory than sync. Seven-day native per-container
+# metrics (container/cpu/usage, collector, 2026-12-15..22, 120s scrape) peaked at 1.14
+# CPU-seconds/minute at hourly p99, 1.41 at the highest sample; 0.08 CPU supplies 4.8
+# CPU-seconds/minute. Keep the existing 512Mi memory limit.
+BACKEND_COLLECTOR_CPU = '0.08'
+# Desktop's collector peaked at 1.15 CPU-seconds/minute at hourly p99 over
+# 2026-10-20..26. Keep 15 CPU-seconds/minute and the existing 512Mi limit.
+DESKTOP_COLLECTOR_CPU = '0.25'
 
 ConfigDict = dict[str, Any]
 
@@ -390,7 +398,14 @@ def patch_service(
     config_secret_version: str,
     desktop_backend_liveness_probe: bool = False,
     config_content: str | None = None,
+    backend_collector_cpu: str = BACKEND_COLLECTOR_CPU,
+    desktop_collector_cpu: str = DESKTOP_COLLECTOR_CPU,
+    cpu_throttling: bool = False,
 ) -> ConfigDict:
+    if backend_collector_cpu not in {BACKEND_COLLECTOR_CPU, '1'}:
+        raise ValueError('backend collector CPU must be 0.08 or 1')
+    if desktop_collector_cpu not in {DESKTOP_COLLECTOR_CPU, '1'}:
+        raise ValueError('desktop collector CPU must be 0.25 or 1')
     patched = cast(ConfigDict, json.loads(json.dumps(service)))
     patched.pop('status', None)
     metadata = cast(ConfigDict, patched.setdefault('metadata', {}))
@@ -415,7 +430,7 @@ def patch_service(
     template_annotations = cast(ConfigDict, template_metadata.setdefault('annotations', {}))
     _normalize_string_mapping(template_annotations)
     template_annotations['run.googleapis.com/execution-environment'] = 'gen2'
-    template_annotations['run.googleapis.com/cpu-throttling'] = 'false'
+    template_annotations['run.googleapis.com/cpu-throttling'] = 'true' if cpu_throttling else 'false'
     template_annotations['run.googleapis.com/container-dependencies'] = _merge_container_dependencies(
         template_annotations.get('run.googleapis.com/container-dependencies'),
         ingress_container_name=ingress_container_name,
@@ -458,7 +473,13 @@ def patch_service(
             'limits': (
                 dict(SYNC_COLLECTOR_LIMITS)
                 if metadata.get('name') in SYNC_SERVICES
-                else {'cpu': '1', 'memory': '512Mi'}
+                else {
+                    'cpu': {
+                        'backend': backend_collector_cpu,
+                        'desktop-backend': desktop_collector_cpu,
+                    }.get(metadata.get('name'), '1'),
+                    'memory': '512Mi',
+                }
             )
         },
         'livenessProbe': {
@@ -823,6 +844,9 @@ def attach_sidecar(args: argparse.Namespace) -> None:
         config_secret_version=config_secret_version,
         desktop_backend_liveness_probe=args.desktop_backend_liveness_probe,
         config_content=config_content,
+        backend_collector_cpu=getattr(args, 'backend_collector_cpu', BACKEND_COLLECTOR_CPU),
+        desktop_collector_cpu=getattr(args, 'desktop_collector_cpu', DESKTOP_COLLECTOR_CPU),
+        cpu_throttling=bool(getattr(args, 'cpu_throttling', False)),
     )
 
     path: Path | None = None
@@ -1081,6 +1105,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--config-secret', default='cloud-run-gmp-config')
     parser.add_argument('--config-secret-version', help='Numeric version prepared before revision mutation.')
     parser.add_argument(
+        '--backend-collector-cpu',
+        choices=(BACKEND_COLLECTOR_CPU, '1'),
+        default=BACKEND_COLLECTOR_CPU,
+        help='Backend service collector CPU; 1 restores the previous allocation. Other services retain their profiles.',
+    )
+    parser.add_argument(
+        '--desktop-collector-cpu',
+        choices=(DESKTOP_COLLECTOR_CPU, '1'),
+        default=DESKTOP_COLLECTOR_CPU,
+        help='Desktop-backend collector CPU; 1 restores the previous allocation. Other services retain their profiles.',
+    )
+    parser.add_argument(
         '--config-env',
         action='store_true',
         help='Deliver public RunMonitoring config in the collector env; no Secret Manager calls.',
@@ -1092,6 +1128,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--expected-env-state', type=Path)
     parser.add_argument('--tag', default='')
+    parser.add_argument(
+        '--cpu-throttling',
+        action='store_true',
+        help='Enable request-based Cloud Run CPU throttling on the final revision (dev cost saving).',
+    )
     parser.add_argument(
         '--desktop-backend-liveness-probe',
         action='store_true',

@@ -19,6 +19,7 @@ import httpx
 import numpy as np
 import pytest
 from starlette.websockets import WebSocketState
+from utils.observability.recording_stt import RecordingSTT
 from tests.unit.fixtures.replay_clock import virtual_clock  # noqa: F401
 
 from tests.unit.test_live_cost_router import controls  # noqa: F401
@@ -46,13 +47,11 @@ from config.live_stt_replay import (
 from routers.listen.runtime import ListenSessionRuntime
 from tests.unit.test_live_cost_router import MemoryRedis
 from tests.unit.test_live_replay_provider_pairs import Transport
-from tests.unit.test_live_health_reason_reconciliation import serving_leg
 from tests.unit.test_live_session_transcript_outcome import _runtime
-from tests.unit.test_live_stt_resilient_stream import receiver as make_receiver
 from tests.unit.test_parakeet_failover_exhausted import Replacement, setup_chain
 from tests.unit.test_modulate_capacity_failover import dead_receiver
 from utils.stt.soniox import SonioxRateLimitError
-from utils.stt import live_chain, live_health, live_router, recovery_state, replay_delivery, resilient_stream
+from utils.stt import live_chain, live_health, live_router, recovery_state, replay_delivery
 from utils.stt.connect_backoff import ConnectRefusalBackoff
 from utils.stt import soniox as soniox_module
 from utils.stt.live_failure import live_stt_terminal_reason
@@ -220,6 +219,8 @@ async def test_directed_recovery_matrix(monkeypatch, source, successor, duration
     successor_family = (
         'soniox' if successor == 'soniox' else 'modulate' if successor.startswith('modulate') else 'parakeet'
     )
+    evidence = actual.host.recording_stt = RecordingSTT(actual.host)
+    evidence.connected(source_family)
     labels = dict(source=source_family, successor=successor_family)
     skipped_before = REPLAY_SKIPPED.labels(**labels)._value.get()
     audio_before = REPLAY_AUDIO.labels(**labels)._value.get()
@@ -238,6 +239,9 @@ async def test_directed_recovery_matrix(monkeypatch, source, successor, duration
         assert await failover
 
         successor_leg = actual.stt_socket
+        assert evidence.error and evidence.provider == successor_family
+        assert evidence.changed == (source_family != successor_family)
+        assert evidence.speech_samples <= 480  # Only the live tail, never the retained prefix.
         assert not successor_leg.is_connection_dead
         actual.host.request.websocket.close.assert_not_awaited()
 
@@ -986,7 +990,7 @@ async def test_real_dials_each_get_the_full_per_dial_budget(monkeypatch, virtual
 
 @pytest.mark.asyncio
 async def test_wall_dial_cap_cancels_hung_connect_and_walks(monkeypatch, virtual_clock):
-    """A connect that never answers is cancelled at the real dial budget and
+    """Expire the real timeout context once the hung connect is ready;
     the next capable target still serves — two reservations, no exhaustion."""
 
     monkeypatch.setattr(live_router, '_target_circuits', {})
@@ -996,7 +1000,6 @@ async def test_wall_dial_cap_cancels_hung_connect_and_walks(monkeypatch, virtual
     monkeypatch.setattr(live_session, 'health', pod)
     for family in ('parakeet', 'modulate', 'soniox', 'deepgram'):
         monkeypatch.setattr(st, f'_{family}_circuit', ProviderCircuitBreaker(failure_threshold=3, cooldown_seconds=30))
-    monkeypatch.setattr(recovery_state, 'RECOVERY_DIAL_SECONDS', 0.001)
     monkeypatch.setenv('STT_ROUTING_MODE', 'on')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '100')
     monkeypatch.setenv(
@@ -1010,6 +1013,21 @@ async def test_wall_dial_cap_cancels_hung_connect_and_walks(monkeypatch, virtual
         ),
     )
     actual, base, previous, legs, capture = await setup_chain(monkeypatch)
+    dial_caps = []
+
+    class DialAsyncio:
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        def timeout(self, seconds):
+            # Only the chain's dial timer is controlled. Transport/cleanup
+            # tasks retain their own clocks. Expiry is triggered by the hung
+            # connector, so host scheduling cannot consume a healthy dial.
+            cap = asyncio.timeout(None)
+            dial_caps.append((seconds, cap))
+            return cap
+
+    monkeypatch.setattr(live_chain, 'asyncio', DialAsyncio())
     selected = []
     cancelled = []
     dialed = []
@@ -1023,6 +1041,7 @@ async def test_wall_dial_cap_cancels_hung_connect_and_walks(monkeypatch, virtual
             raw = SafeModulateSocket(transport, callback, asyncio.get_running_loop())
             dialed.append(raw)
             try:
+                dial_caps[-1][1].reschedule(asyncio.get_running_loop().time())
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
                 cancelled.append(target.id)
@@ -1039,6 +1058,11 @@ async def test_wall_dial_cap_cancels_hung_connect_and_walks(monkeypatch, virtual
         assert await actual._failover_stt_socket()
         assert cancelled == ['modulate-a']
         assert selected == ['modulate-a', 'modulate-b']
+        assert [seconds for seconds, _ in dial_caps] == [recovery_state.RECOVERY_DIAL_SECONDS] * 2
+        assert dial_caps[0][1].expired() and not dial_caps[1][1].expired()
+        # The ledger also retains the original cheap-source reservation.
+        assert actual.recovery.attempted_targets == {'parakeet-window', 'modulate-a', 'modulate-b'}
+        assert actual.recovery.dial_attempts == 3
         assert not actual.recovery.exhausted
         assert not actual.stt_socket.is_connection_dead
         assert dialed[0]._ws.closed
@@ -1287,8 +1311,6 @@ async def test_queued_live_frame_never_writes_past_capture_age_deadline(monkeypa
     wire write after its 28s residence bound — even when the episode budget
     itself is unlimited or already released by proof text."""
 
-    monkeypatch.setattr(st, 'clock', lambda: virtual_clock.now)
-    monkeypatch.setattr(soniox_module, 'clock', lambda: virtual_clock.now)
     transport = Transport()
     transport.timer = virtual_clock
     raw = kind(transport, lambda _: None, asyncio.get_running_loop())
@@ -1339,8 +1361,6 @@ async def test_unpaced_tail_write_blocked_through_residence_deadline_is_local_no
     default connection_lost, which votes on the provider circuit and counts as
     provider failure (review of #23074; lead ruling 603b95)."""
 
-    monkeypatch.setattr(st, 'clock', lambda: virtual_clock.now)
-    monkeypatch.setattr(soniox_module, 'clock', lambda: virtual_clock.now)
     transport = Transport()
     transport.timer = virtual_clock
     raw = kind(transport, lambda _: None, asyncio.get_running_loop())
@@ -1634,62 +1654,6 @@ async def test_abort_replay_socket_falls_back_to_inner_transport_abort(virtual_c
     await until(lambda: raw._send_task.done() and raw._recv_task.done())
 
 
-def _reconnect_receiver(monkeypatch):
-    listener = make_receiver(monkeypatch)
-    old = serving_leg(family='soniox')
-    old.raw.die('soniox_rotation')
-    listener.stt_socket = old
-    listener._resilient_audio.append(b'\x00\x00', 0)
-    listener._stt_rebuild = (lambda: (lambda _: None, lambda _: None, None), 2)
-    return listener, old
-
-
-@pytest.mark.asyncio
-async def test_same_provider_reconnect_hung_dial_cancels_inside_dial_budget(monkeypatch):
-    """A hung connect is cancelled by the episode's dial budget; the failed
-    reconnect reports and returns False so the caller walks on."""
-    listener, old = _reconnect_receiver(monkeypatch)
-    monkeypatch.setattr(recovery_state, 'RECOVERY_DIAL_SECONDS', 0.001)
-
-    async def hang(*args, **kwargs):
-        await asyncio.Event().wait()
-
-    hung = AsyncMock(side_effect=hang)
-    listener._create_stt_socket = hung
-    try:
-        assert not await resilient_stream.reconnect_live_stt_socket(listener)
-        hung.assert_awaited_once()
-    finally:
-        old.finish()
-
-
-@pytest.mark.asyncio
-async def test_same_provider_reconnect_serving_check_shares_dial_budget(monkeypatch, virtual_clock):
-    """The connect and the serving probe draw one episode-bound budget: with
-    the episode nearly spent a hung serving check is refused, and the episode
-    deadline is never reset."""
-    listener, old = _reconnect_receiver(monkeypatch)
-    listener.recovery.begin(old, 'soniox')
-    deadline = listener.recovery.deadline
-    virtual_clock.now = deadline - 0.2
-    assert listener.recovery.dial_budget() == pytest.approx(0.2)
-    new = serving_leg(family='soniox')
-    listener._create_stt_socket = AsyncMock(return_value=new)
-    listener._wrap_legacy_stt_socket = lambda raw, epoch: raw
-
-    async def hang(*args, **kwargs):
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(resilient_stream, 'fallback_socket_is_serving', hang)
-    try:
-        assert not await resilient_stream.reconnect_live_stt_socket(listener)
-        listener._create_stt_socket.assert_awaited_once()
-        assert listener.recovery.deadline == deadline
-    finally:
-        old.finish()
-        new.finish()
-
-
 def _seam_controller(ticks):
     host = SimpleNamespace(state=SimpleNamespace(active=True, shutdown_event=None), request=None)
     return recovery_state.LiveRecoveryController(host, clock=lambda: ticks[0])
@@ -1966,14 +1930,11 @@ async def test_receiver_returns_false_when_episode_cap_refuses_a_fresh_episode(m
         assert actual.recovery.episode_count == 1
         assert actual.recovery.deadline is None
 
-        reconnect = AsyncMock(return_value=True)
         rebuild = AsyncMock(return_value=True)
-        monkeypatch.setattr(actual, '_reconnect_stt_socket_locked', reconnect)
         monkeypatch.setattr(actual, '_rebuild_stt_socket_locked', rebuild)
         kill_source(actual, 'soniox')
         assert await actual._failover_stt_socket() is False
         assert actual.recovery.state is RecoveryState.exhausted
-        reconnect.assert_not_awaited()
         rebuild.assert_not_awaited()
         await actual._drain_stt_sockets()
         assert_legs_drained(legs, observations)
@@ -1988,24 +1949,44 @@ async def test_departed_receiver_latches_leaving_before_the_episode_cap(monkeypa
     monkeypatch.setattr(recovery_state, 'MAX_RECOVERY_EPISODES', 1)
     actual = dead_receiver()
     actual.host.state.active = False
-    reconnect = AsyncMock(return_value=True)
     rebuild = AsyncMock(return_value=True)
-    monkeypatch.setattr(actual, '_reconnect_stt_socket_locked', reconnect)
     monkeypatch.setattr(actual, '_rebuild_stt_socket_locked', rebuild)
     assert await actual._failover_stt_socket() is False
     assert actual.recovery.state is RecoveryState.client_leaving
-    reconnect.assert_not_awaited()
     rebuild.assert_not_awaited()
+
+
+class _SurgeWebSocket:
+    """Minimal websocket state for the surge; AsyncMock child mocks dominate
+    the fixture's CPU cost otherwise and trip the fast-unit guard."""
+
+    def __init__(self):
+        self.client_state = None
+        self.application_state = None
+        self.close_calls = 0
+
+    async def close(self, *args, **kwargs):
+        self.close_calls += 1
+
+
+def _surge_receiver():
+    return dead_receiver(_SurgeWebSocket())
+
+
+# Twice the 8-session Parakeet window, with half the surge deterministically
+# refused. Keeps the concurrent dial burst while staying well under the
+# fast-unit CPU guard's 1.0s ceiling.
+SURGE_SESSIONS = 20
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('rejection', ['exception', 'frame'])
 async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench(monkeypatch, virtual_clock, rejection):
-    """40 dead Modulate sources surge behind a full Parakeet window: all 40
-    dial Soniox once behind one barrier; a deterministic 20 are refused with
+    """20 dead Modulate sources surge behind a full Parakeet window: all 20
+    dial Soniox once behind one barrier; a deterministic 10 are refused with
     transient 429s (connect exception, or a real post-upgrade error frame)
     and each takes exactly one extra Deepgram dial inside the same episode,
-    while the other 20 serve on Soniox. No shared selection bench or
+    while the other 10 serve on Soniox. No shared selection bench or
     quarantine is raised for a 429, so a NEW session still dials Soniox.
 
     This is a capacity-error recovery proof over fake providers — not a
@@ -2016,6 +1997,17 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
     monkeypatch.setenv('PARAKEET_WINDOW_MAX_SESSIONS', '8')
     monkeypatch.setenv('DEEPGRAM_API_KEY', 'test')
     monkeypatch.setattr(st, 'stt_service_models', ['parakeet-window', 'modulate-velma-2', 'soniox', 'dg-nova-3'])
+    # Deepgram retired 2026-08-27; these storm regressions pin the pre-retirement
+    # seams so the post-soniox hop still exists under a listed dg deployment.
+    _policy_enabled = st.provider_is_enabled
+
+    def _admit_dg(provider, surface):
+        if provider in ('deepgram_cloud', 'deepgram_self_hosted') and surface is st.STTServingSurface.STREAMING:
+            return True
+        return _policy_enabled(provider, surface)
+
+    monkeypatch.setattr(st, 'provider_is_enabled', _admit_dg)
+    monkeypatch.setattr(st, 'deepgram_fallback_model', lambda language: 'nova-3')
     monkeypatch.setattr(live_chain.health, 'has_fresh_fleet_snapshot', lambda: False)
     monkeypatch.setattr(live_chain.health, 'cached_snapshot', lambda *args: {})
     monkeypatch.setattr(live_router, '_capacity_until', {})
@@ -2041,10 +2033,10 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
         wave[0] += 1
         soniox_dials.setdefault(controller, []).append(index)
         episode_deadlines[controller] = controller.deadline
-        if wave[0] == 40:
+        if wave[0] == SURGE_SESSIONS:
             started.set()
         await barrier.wait()
-        rejected = index < 40 and index % 2 == 0
+        rejected = index < SURGE_SESSIONS and index % 2 == 0
         if rejected and rejection == 'exception':
             raise SonioxRateLimitError('transient')
         raw = SafeSonioxSocket(Transport(), callback, asyncio.get_running_loop())
@@ -2063,7 +2055,7 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
     monkeypatch.setattr(st, 'process_audio_soniox', soniox)
     monkeypatch.setattr(st, 'process_audio_dg', deepgram)
 
-    actuals = [dead_receiver() for _ in range(40)]
+    actuals = [_surge_receiver() for _ in range(SURGE_SESSIONS)]
     tasks = []
     try:
         for actual in actuals:
@@ -2074,10 +2066,10 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
         tasks = [asyncio.create_task(actual._failover_stt_socket()) for actual in actuals]
         await until(lambda: started.is_set() or all(task.done() for task in tasks))
         barrier.set()
-        assert await asyncio.gather(*tasks) == [True] * 40
-        assert len(soniox_dials) == 40
+        assert await asyncio.gather(*tasks) == [True] * SURGE_SESSIONS
+        assert len(soniox_dials) == SURGE_SESSIONS
         assert all(len(dials) == 1 for dials in soniox_dials.values())
-        assert sum(len(dials) for dials in dg_dials.values()) == 20
+        assert sum(len(dials) for dials in dg_dials.values()) == SURGE_SESSIONS // 2
         assert all(len(dials) == 1 for dials in dg_dials.values())
         window_connect.assert_not_called()
         assert not [call for call in quarantined if call and call[0] == 'soniox']
@@ -2085,7 +2077,7 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
             websocket = actual.host.request.websocket
             assert websocket.client_state is WebSocketState.CONNECTED
             assert websocket.application_state is WebSocketState.CONNECTED
-            websocket.close.assert_not_awaited()
+            assert websocket.close_calls == 0
             controller = actual.recovery
             assert not actual.host.state.stt_terminal_failure
             assert controller.episode_count == 1
@@ -2101,7 +2093,7 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
                 assert controller.dial_attempts == 2, sorted(controller.attempted_targets)
         assert st._soniox_circuit.state == 'closed'
         assert st._soniox_circuit._failures == 0
-        fresh = dead_receiver()
+        fresh = _surge_receiver()
         fresh.host.request.websocket.client_state = WebSocketState.CONNECTED
         fresh.host.request.websocket.application_state = WebSocketState.CONNECTED
         fresh.recovery.mark_attempted('modulate-velma-2')
@@ -2109,7 +2101,7 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
         assert await fresh._failover_stt_socket()
         assert fresh.host.stt_service == st.STTService.soniox
         assert len(soniox_dials.get(fresh.recovery, ())) == 1
-        assert wave[0] == 41
+        assert wave[0] == SURGE_SESSIONS + 1
     finally:
         barrier.set()
         for task in tasks:
@@ -2142,6 +2134,17 @@ async def test_sustained_soniox_429_storm_skips_then_probe_recovers(monkeypatch,
     monkeypatch.setenv('PARAKEET_WINDOW_MAX_SESSIONS', '8')
     monkeypatch.setenv('DEEPGRAM_API_KEY', 'test')
     monkeypatch.setattr(st, 'stt_service_models', ['parakeet-window', 'modulate-velma-2', 'soniox', 'dg-nova-3'])
+    # Deepgram retired 2026-08-27; these storm regressions pin the pre-retirement
+    # seams so the post-soniox hop still exists under a listed dg deployment.
+    _policy_enabled = st.provider_is_enabled
+
+    def _admit_dg(provider, surface):
+        if provider in ('deepgram_cloud', 'deepgram_self_hosted') and surface is st.STTServingSurface.STREAMING:
+            return True
+        return _policy_enabled(provider, surface)
+
+    monkeypatch.setattr(st, 'provider_is_enabled', _admit_dg)
+    monkeypatch.setattr(st, 'deepgram_fallback_model', lambda language: 'nova-3')
     monkeypatch.setattr(live_chain.health, 'has_fresh_fleet_snapshot', lambda: False)
     monkeypatch.setattr(live_chain.health, 'cached_snapshot', lambda *args: {})
     monkeypatch.setattr(live_router, '_capacity_until', {})

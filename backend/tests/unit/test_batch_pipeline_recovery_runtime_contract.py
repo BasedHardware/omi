@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 import subprocess
+import sys
 
 import pytest
 import yaml
@@ -73,13 +74,27 @@ def test_recovery_queue_provisioning_is_bounded_and_inventory_errors_fail_closed
         i for i, step in enumerate(steps) if step['name'] == 'Configure production batch quarantine recovery queue'
     )
     step = steps[index]
-    assert step['if'] == "${{ inputs.runtime_env == 'prod' }}"
+    # The integration-only profile must leave the existing recovery queue alone;
+    # ordinary production deploys retain the same bounded reconciliation below.
+    assert (
+        step['if']
+        == "${{ inputs.cloud_run_service == 'all' && (inputs.integration_only != 'true' && (inputs.runtime_env == 'prod')) }}"
+    )
     assert index < next(i for i, s in enumerate(steps) if s.get('id') == 'deploy-backend-integration')
     script = (
         step['run']
         .replace('${{ inputs.project_id }}', 'synthetic-project')
         .replace('${{ inputs.region }}', 'synthetic-region')
     )
+    # A non-default cap proves a full deploy honors reviewed ops even after the next capacity change.
+    scripts = tmp_path / 'control/backend/scripts'
+    ops = scripts.parent / 'deploy/ops'
+    scripts.mkdir(parents=True)
+    ops.mkdir(parents=True)
+    (scripts / 'ops_train.py').write_bytes((ROOT / 'backend/scripts/ops_train.py').read_bytes())
+    config = yaml.safe_load((ROOT / 'backend/deploy/ops/prod.yaml').read_text())
+    config['cloud_tasks']['batch-quarantine-recovery']['max_concurrent_dispatches'] = 37
+    (ops / 'prod.yaml').write_text(yaml.safe_dump(config))
     trace = tmp_path / 'calls'
     fake = tmp_path / 'gcloud'
     fake.write_text('''#!/bin/bash
@@ -97,7 +112,13 @@ fi
     fake.chmod(0o755)
     result = subprocess.run(
         ['bash', '-c', script],
-        env={**os.environ, 'PATH': f'{tmp_path}:/usr/bin:/bin', 'TRACE': str(trace), 'INVENTORY': inventory},
+        env={
+            **os.environ,
+            'PATH': f'{tmp_path}:{Path(sys.executable).parent}:/usr/bin:/bin',
+            'DEPLOY_CONTROL_SCRIPTS': str(scripts),
+            'TRACE': str(trace),
+            'INVENTORY': inventory,
+        },
         capture_output=True,
         text=True,
     )
@@ -109,7 +130,7 @@ fi
         assert calls[1].startswith(f'tasks queues {operation} batch-quarantine-recovery ')
         for option in [
             # 10-19 01:27Z raise; the 07:07Z train reset it to 4/4 and failed the 5% re-qualification.
-            '--max-concurrent-dispatches=16',
+            '--max-concurrent-dispatches=37',
             '--max-dispatches-per-second=8',
             '--max-attempts=5',
             '--min-backoff=5s',

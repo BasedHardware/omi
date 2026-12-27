@@ -38,8 +38,37 @@ def github_json(path: str) -> object:
         return json.load(response)
 
 
-def require_quiesced_writers(fetch=github_json) -> None:
-    """Opening even a read edit invalidates another edit by this API user."""
+def scheduler_job_json() -> object:
+    credentials_raw = os.environ.get("GCLOUD_SERVICE_ACCOUNT_CREDENTIALS", "").strip()
+    if not credentials_raw:
+        raise BrakeError("cannot verify app-review-config-sweep-hourly is paused")
+    try:
+        from google.auth.transport.requests import AuthorizedSession
+        from google.oauth2 import service_account
+
+        credentials = service_account.Credentials.from_service_account_info(
+            json.loads(credentials_raw),
+            scopes=["https://www.googleapis.com/auth/cloud-scheduler"],
+        )
+        session = AuthorizedSession(credentials)
+        response = session.get(
+            "https://cloudscheduler.googleapis.com/v1/projects/based-hardware/locations/us-central1/"
+            "jobs/app-review-config-sweep-hourly",
+            timeout=30,
+        )
+        response.raise_for_status()
+        result = response.json()
+        if not isinstance(result, dict):
+            raise ValueError("Cloud Scheduler returned a non-object response")
+        return result
+    except Exception:
+        raise BrakeError("cannot verify app-review-config-sweep-hourly is paused") from None
+
+
+def require_quiesced_writers(fetch=None, scheduler_fetch=None) -> None:
+    """Require the scheduled sweep and both GitHub Play writers to be paused."""
+    fetch = fetch or github_json
+    scheduler_fetch = scheduler_fetch or scheduler_job_json
     try:
         for workflow in ("mobile_rollout_watch.yml", "mobile_daily_train.yml"):
             metadata = fetch(f"actions/workflows/{workflow}")
@@ -50,6 +79,9 @@ def require_quiesced_writers(fetch=github_json) -> None:
                 raise BrakeError("cannot verify Play writer workflows are drained")
             if any(not isinstance(run, dict) or run.get("status") != "completed" for run in payload["workflow_runs"]):
                 raise BrakeError("wait for all mobile Play writer workflow runs to finish before using the brake")
+        scheduler = scheduler_fetch()
+        if not isinstance(scheduler, dict) or scheduler.get("state") != "PAUSED":
+            raise BrakeError("pause app-review-config-sweep-hourly before using the brake")
     except BrakeError:
         raise
     except Exception as exc:
@@ -152,6 +184,12 @@ def stage_track(
     version = staged_source_version(sources, version_code)
     if halted_version is None or promote.version_parts(version) <= promote.version_parts(halted_version):
         raise BrakeError("stage version must be newer than the halted release")
+    # Only stage starts a new version. Halt, resume and status never reach these limits.
+    hold = train.android_weekly_hold(
+        production, train.PlayCandidate("stage", version, version_code)
+    ) or promote.submission_hold("android", version, version_code)
+    if hold:
+        raise BrakeError(hold)
     release = {
         "name": train._staged_name_with_receipt(version),
         "versionCodes": [version_code],
@@ -175,7 +213,19 @@ def commit_expected(client: object, edit_id: str, expected: object, open_edits: 
     # Attach it to the authenticated request without depending on SDK schema age.
     separator = "&" if "?" in commit.uri else "?"
     commit.uri += separator + urllib.parse.urlencode({"changesInReviewBehavior": "ERROR_IF_IN_REVIEW"})
-    commit.execute()
+    try:
+        commit.execute()
+    except Exception as exc:
+        # A held commit would only queue in Play Console and leave the live rollout as it is.
+        if (
+            getattr(getattr(exc, "resp", None), "status", None) == 400
+            and promote.PLAY_HELD_REQUIRED in str(exc).lower()
+        ):
+            raise BrakeError(
+                "Play requires manual review submission, so nothing was committed; make this change in Play Console "
+                "(Test and release → Production/track → rollout), then verify the live track there"
+            ) from exc
+        raise
     open_edits.remove(edit_id)
     # A committed edit cannot be reused. Open a fresh edit to read live state.
     read_id = client.edits().insert(packageName=promote.PACKAGE_NAME, body={}).execute()["id"]
@@ -207,7 +257,7 @@ def run_brake(
         fraction_target = parse_stage_fraction(user_fraction)
         if not promote.BUILD_RE.fullmatch(supersedes) or supersedes == version_code:
             raise BrakeError("stage requires BRAKE_SUPERSEDES_VERSION_CODE naming the halted release")
-        if not notes_line.strip() or "\n" in notes_line:
+        if notes_line.strip() in ("", "unset") or "\n" in notes_line:
             raise BrakeError("stage requires a one-line BRAKE_NOTES_LINE for the en-US What's New")
     (quiescence_check or require_quiesced_writers)()
     edit_factory = edit_factory or promote.play_edit

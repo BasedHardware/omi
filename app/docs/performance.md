@@ -19,20 +19,27 @@ with how much history the user had, not with the screen in front of them.
 | `listSync` of the documents directory (which holds every WAL file) on every resume | `LocalRecordingsProvider.refresh` | Async `dir.list()`; when scans overlap, only the newest publishes or rewrites the owners file |
 | The memories list re-filtered every memory for each row it built | `MemoriesPage` | Filter once per build |
 | Voice dictation notified the provider at 60 Hz, rebuilding the whole chat composer | `VoiceRecorderProvider` | A dedicated `waveformTick` that only the waveform listens to |
+| The iOS rage-click tracker held a `SemanticsHandle` for the app's lifetime, so every production iOS frame compiled the semantics tree (17–25% of UI pipeline time while scrolling a list); host harnesses never mounted it | `RageClickContextTracker` | Resolve the tapped control from the pointer's render hit-test path; semantics stays off unless an assistive technology turns it on |
+| Background sync re-sorted the whole recording history on each progress refresh and published every inventory read and identical progress tick | `SyncProvider` | Reuse the sort order while membership and timestamps are unchanged; coalesce scalar progress to 100 ms (phase, file and terminal changes publish immediately); drop identical progress |
+| Each finished recording fragment re-read, re-sorted and re-notified the whole WAL inventory, and the periodic flush re-encoded an unchanged multi-thousand-entry index | `SyncProvider.onWalSynced`, `LocalWalSyncImpl._saveWalsToFile` | Completions do O(1) bookkeeping and publish through the same 100 ms coalesced window as other WAL updates (`_publishSyncedCompletions` runs once per refresh); a snapshot whose `persistedIndexFingerprint` is unchanged skips the index write |
+| The breathing live marker rebuilt and relaid out its surroundings every animation frame | `omi_live_indicators.dart` | A fixed-size painter repaints only itself |
+| Sharing long Offline Sync recordings decoded every Opus/PCM frame and assembled WAVs on the UI isolate | `AudioPlayerUtils`, `wal_wav_worker.dart` | One worker owns disk/memory decode and streamed combination; the UI isolate owns platform selection/share only. Scratch ownership and native verification: [export pipeline](../lib/utils/audio/README.md) |
 
 Known remaining candidates (not yet changed): the chat sheet keeps a full-screen
 `BackdropFilter` (sigma 18) over the live home page for as long as chat is open
 (`lib/pages/chat/chat_route.dart`, a UX-contract D1 decision; measure raster on a device before
-changing it), SD-card/flash-page sync refreshes the WAL list per downloaded chunk
-(`SyncProvider.onWalUpdated`), and the batch audio buffer fsyncs once per second from the UI isolate
-(`MobileBatchBuffer`, a durability trade).
+changing it), sync backlog and filter getters still scan the WAL list linearly (refreshes are now
+coalesced to 100 ms and reuse the sort order), and the batch audio buffer fsyncs once per second from
+the UI isolate (`MobileBatchBuffer`, a durability trade).
 
 ## Rules of thumb
 
 - **Work that grows with history goes through `offUiIsolate`** (`lib/utils/off_ui_isolate.dart`).
   It runs inline below a size threshold and on a background isolate above it; the closure must be
   pure. Tests assert `offUiIsolateFallbacks == 0` so a payload that cannot cross isolates does not
-  silently move back to the UI.
+  silently move back to the UI. Build the closure in a static or top-level function that takes only
+  its input: all closures of one method share one context, so next to a closure that uses `this` it
+  carries the whole object, with its streams and their listeners.
 - **No synchronous `dart:io`** in `lib/`. `listSync`/`existsSync` on a directory with thousands of
   WAL files blocks the frame.
 - **Proxy update hooks return early when nothing changed.** They run on every upstream notify.
@@ -56,6 +63,9 @@ changing it), SD-card/flash-page sync refreshes the WAL list per downloaded chun
 | Guard | What it catches | Runs |
 |---|---|---|
 | `.github/scripts/check_mobile_ui_isolate.py` | New sync I/O, provider JSON, JSON outside `offUiIsolate` in the WAL index / live transcript / conversation list / preferences modules, fast timers, blur, unsized images, shrinkWrap lists in changed files (no-increase ratchet); any proxy hook that notifies without an `identical`/`==` early return, or whose declaration it cannot read | `mobile-ui-isolate` in `.github/checks-manifest.yaml` |
+| `swift-userdefaults-write-on-main`, `swift-sync-json-on-main`, `swift-sync-disk-space-on-main` in the same ratchet | In changed `app/ios/Runner/**/*.swift`: `UserDefaults.standard.set` / `defaults.set` / `SafeDefaults.store` / `SafeDefaults.setPlistRecords`, `SafeJSON.data` / `JSONSerialization.data` / `JSONSerialization.jsonObject` / `JSONEncoder().encode` / `JSONDecoder().decode`, and `volumeAvailableCapacity*Key` / `attributesOfFileSystem` outside an explicit background-queue closure. Off main means the innermost enclosing closure is `<queue>.async`/`.asyncAfter` on a non-`main` queue or `Task.detached` (without `@MainActor`); `DispatchQueue.main.*`, `MainActor.run`, `Task { @MainActor`, `Task(priority:) { @MainActor`, and `<queue>.sync` (blocks its caller) count. Plain `Task {` inherits its caller. Same per-file merge-base ratchet and `// omi-perf-allow: <rule> -- <reason>` hatch. | `mobile-ui-isolate` |
+| `wal-index-sha256` in the same ratchet | Direct SHA-256 conversion in the WAL index worker (#27165). The worker runs off the UI isolate but its CPU use grows with capture history. | `mobile-ui-isolate` |
+| `test/unit/wal_index_worker_reuse_test.dart` | A one-row change to the worker's own snapshot must preserve untouched rows without encoding them again. | `bash test.sh` |
 | `test/perf/notify_amplification_test.dart` | Proxy hooks re-notifying; capture notifies walking the transcript | `bash test.sh` |
 | `test/perf/home_after_detail_perf_test.dart` | An idle-priority scheduler task behind Home's live dot; the 1-second tick leaving its leaf; tickers or rebuilds left behind by a detail visit; list updates rebuilding more than one shell per mounted row | `bash test.sh` |
 | `test/perf/conversation_list_off_ui_test.dart` | Off-isolate parse/encode drift, stale cache writes, non-sendable payloads | `bash test.sh` |
@@ -72,6 +82,7 @@ Run the ratchet on your files before pushing:
 
 ```bash
 python3 .github/scripts/check_mobile_ui_isolate.py --report app/lib/pages/foo.dart
+python3 .github/scripts/check_mobile_ui_isolate.py --report app/ios/Runner/Ble/OmiBleManager.swift
 python3 .github/scripts/check_mobile_ui_isolate.py --graph
 ```
 
@@ -140,3 +151,23 @@ three visits leave `transientCallbackCount` at baseline, and ten list identity
 replacements cost one shell build per mounted row each (20 here; row content
 stays behind its `Selector`). That last number is the current cost of a
 completion landing on Home, not a floor.
+
+## Device lag capture (October 23, 2026)
+
+Host runs cannot raster, run AOT code, or reproduce a phone's data and thermal state. For lag a
+user feels, use the local recorder in `lib/utils/analytics/lag_recorder.dart`. It runs in release
+and TestFlight builds while Settings → Developer → Debug logs is on, and writes only to the local
+debug log. Per surface (the pushed page type or the Home tab) it records:
+
+- frames over 16.7, 33.3 and 100 ms on either thread, split into build-bound and raster-bound;
+- whether each slow frame came while scrolling, just after a tap, or idle;
+- the worst frames, with wall-clock time;
+- tap-to-frame latency, which includes the tap handler's own synchronous work;
+- UI-isolate stalls between frames, from a 250 ms watchdog that runs only while capture is on.
+
+To capture:
+
+1. Turn on Debug logs, then background and reopen the app.
+2. Use the app until it lags, then background it once. This writes `mobile_lag_report`.
+3. Share the log from Developer → Share logs.
+4. Run `python3 app/tool/lag_report.py omi_debug_YYYYMMDD.log`.

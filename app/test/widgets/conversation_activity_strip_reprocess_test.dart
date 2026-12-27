@@ -13,6 +13,7 @@ import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart'
 import 'package:omi/pages/conversation_detail/widgets/conversation_activity_strip.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
 
 import '../helpers/reprocess_fakes.dart';
 
@@ -75,7 +76,7 @@ void main() {
       addTearDown(detail.dispose);
 
       await tester.pumpWidget(
-        _app(detail, const ConversationActivityStrip(summaryTabVisible: false)),
+        _app(detail, const ConversationActivityStrip(visibleTab: ConversationTab.transcript)),
       );
       expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
 

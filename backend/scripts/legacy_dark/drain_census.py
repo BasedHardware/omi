@@ -27,6 +27,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
+from database.firestore_target import resolve_database_id
 from utils.sync.legacy_dark import (
     DARK_CONFIRMATION_SECONDS,
     LEGACY_QUEUES,
@@ -35,12 +36,15 @@ from utils.sync.legacy_dark import (
 )
 
 ENVIRONMENTS = {
-    # env: (project, firestore database, cloud tasks location)
-    'prod': ('based-hardware', '(default)', 'us-central1'),
+    # env: (project, environment-specific database override, cloud tasks location)
+    'prod': ('based-hardware', None, 'us-central1'),
     'staging': ('based-hardware-dev', 'staging', 'us-central1'),
 }
 MONITORING = 'https://monitoring.googleapis.com'
 ADMISSIONS_WINDOW = '30m'
+# database.cap_hold_redrive.PENDING_STATES (asserted equal in tests; not imported, to keep this script
+# free of the data-plane client import).
+CAP_HOLD_PENDING_STATES = ('held', 'staging', 'sealing', 'retained')
 
 
 def _count(query: Any) -> int:
@@ -120,11 +124,16 @@ def _legacy_admissions(session: Any, project: str, errors: dict[str, str]) -> Op
         return None
 
 
+def firestore_target(env: str) -> tuple[str, str]:
+    project, default_database, _ = ENVIRONMENTS[env]
+    return project, resolve_database_id(project, default=default_database)
+
+
 def take_census(env: str, *, with_ledger: bool = False) -> tuple[DrainCensus, dict[str, str]]:
     from google.cloud import firestore
     from google.cloud.firestore_v1.base_query import FieldFilter
 
-    project, database, _location = ENVIRONMENTS[env]
+    project, database = firestore_target(env)
     errors: dict[str, str] = {}
     client = firestore.Client(project=project, database=database)
     ledger = client.collection_group('sync_content_ledger')
@@ -149,15 +158,25 @@ def take_census(env: str, *, with_ledger: bool = False) -> tuple[DrainCensus, di
             'sequencer_active_owners',
         ),
         redrive_required=_safe(lambda: _count(client.collection('sync_redrive_required')), errors, 'redrive_required'),
-        cap_holds_awaiting_legacy=_safe(
-            lambda: _count(client.collection_group('stt_cap_holds')), errors, 'cap_holds_awaiting_legacy'
-        ),
         queue_depth_sync_jobs=depths['sync-jobs'],
         queue_depth_sync_jobs_fresh=depths['sync-jobs-fresh'],
         queue_depth_sync_backfill=depths['sync-backfill'],
         queue_depth_sync_backfill_fresh=depths['sync-backfill-fresh'],
         legacy_admissions_window=_legacy_admissions(session, project, errors),
     )
+    # Informational, never gates dark (DrainCensus docstring): pending holds through the state group index.
+    held: dict[str, str] = {}
+    census = replace(
+        census,
+        cap_holds_awaiting_legacy=_safe(
+            lambda: _count(
+                where(client.collection_group('stt_cap_holds'), 'state', 'in', list(CAP_HOLD_PENDING_STATES))
+            ),
+            held,
+            'cap_holds_awaiting_legacy',
+        ),
+    )
+    errors.update({f'informational:{key}': value for key, value in held.items()})
     if with_ledger:
         info: dict[str, str] = {}
         census = replace(

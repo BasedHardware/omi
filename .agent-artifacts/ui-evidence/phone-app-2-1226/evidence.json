@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-chat-goal-not-loaded-after.png",
+      "platform": "mobile-ios",
+      "description": "After: the goal card looks as usual when its goal could not load; a tap opens it (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

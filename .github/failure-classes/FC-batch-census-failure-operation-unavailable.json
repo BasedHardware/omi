@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-batch-census-failure-operation-unavailable",
+  "family": "observability-gap",
+  "violated_contract": "A failed batch census sample must identify the fixed Firestore operation and expose a bounded status or exception type. A generic retry error without operation context leaves operators unable to distinguish the count aggregation from the oldest-clock projection, while raw exception details can expose query or document data.",
+  "canonical_prevention": "Wrap each census read with a fixed operation name, extract only recognized status codes from the exception chain, and otherwise emit a sanitized exception type with the bounded stock key. Keep exception messages, row contents, and identifiers out of logs, and assert the operation/status fields and redaction in the unit test.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_batch_census_export.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/database/batch_census_export.py",
+    "backend/utils/sync/batch_census.py",
+    "backend/tests/unit/test_batch_census_export.py"
+  ],
+  "status": "open"
+}

@@ -1,0 +1,751 @@
+{
+  "base": {
+    "data_protection_level": "standard",
+    "finalization_job_id": "job",
+    "finalization_revision": 1,
+    "finished_at": "2023-11-14T22:36:40+00:00",
+    "id": "record",
+    "private_cloud_sync_enabled": true,
+    "record_audio_closed": true,
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "record_sealed_at": 1700000400.0,
+    "record_upload_revision": 7,
+    "recording": true,
+    "started_at": "2023-11-14T22:00:40+00:00",
+    "status": "completed",
+    "v3_manual_end_requested": true
+  },
+  "cases": [
+    {
+      "expected": {
+        "v3_manual_end": true,
+        "v3_native_manual_ready_proof": {
+          "intent": {
+            "finished_at": "2023-11-14T22:36:40+00:00",
+            "job_id": "job",
+            "revision": 1
+          },
+          "seal": 1700000400.0
+        },
+        "v3_native_manual_ready_revision": 7,
+        "v3_pending": true,
+        "v3_pending_since": "2023-11-14T22:36:40+00:00"
+      },
+      "fields": {
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-ready-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "is_locked": true,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-locked-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "deleted": true,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-deleted-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "discarded": true,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-discarded-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "sync_merged_into": "other",
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-merged-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_upload_revision": 8,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-changed-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "v3_manual_end": true,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-already-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_audio_partial": true,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-partial-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_upload_failed": true,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-failed-silent",
+      "silent": true
+    },
+    {
+      "expected": {
+        "v3_manual_end": true,
+        "v3_native_manual_ready_proof": {
+          "intent": {
+            "finished_at": "2023-11-14T22:36:40+00:00",
+            "job_id": "job",
+            "revision": 1
+          },
+          "seal": 1700000400.0
+        },
+        "v3_native_manual_ready_revision": 7,
+        "v3_pending": true,
+        "v3_pending_since": "2022-11-14T22:36:40+00:00"
+      },
+      "fields": {
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        },
+        "v3_pending_since": "2022-11-14T22:36:40+00:00"
+      },
+      "name": "stop-pending-silent",
+      "silent": true
+    },
+    {
+      "expected": {
+        "v3_manual_end": true,
+        "v3_native_manual_ready_proof": {
+          "intent": {
+            "finished_at": "2023-11-14T22:36:40+00:00",
+            "job_id": "job",
+            "revision": 1
+          },
+          "seal": 1700000400.0
+        },
+        "v3_native_manual_ready_revision": 7,
+        "v3_pending": true,
+        "v3_pending_since": "2023-11-14T22:36:40+00:00"
+      },
+      "fields": {
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-ready-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "is_locked": true,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-locked-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "deleted": true,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-deleted-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "discarded": true,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-discarded-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "sync_merged_into": "other",
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-merged-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_upload_revision": 8,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-changed-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "v3_manual_end": true,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-already-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_audio_partial": true,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-partial-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_upload_failed": true,
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        }
+      },
+      "name": "stop-failed-speech",
+      "silent": false
+    },
+    {
+      "expected": {
+        "v3_manual_end": true,
+        "v3_native_manual_ready_proof": {
+          "intent": {
+            "finished_at": "2023-11-14T22:36:40+00:00",
+            "job_id": "job",
+            "revision": 1
+          },
+          "seal": 1700000400.0
+        },
+        "v3_native_manual_ready_revision": 7,
+        "v3_pending": true,
+        "v3_pending_since": "2022-11-14T22:36:40+00:00"
+      },
+      "fields": {
+        "v3_native_manual_stop": {
+          "finished_at": "2023-11-14T22:36:40+00:00",
+          "job_id": "job",
+          "revision": 1
+        },
+        "v3_pending_since": "2022-11-14T22:36:40+00:00"
+      },
+      "name": "stop-pending-speech",
+      "silent": false
+    },
+    {
+      "expected": {
+        "v3_manual_end": true,
+        "v3_manual_finish_empty": true,
+        "v3_pending": true,
+        "v3_pending_since": "2023-11-14T22:36:40+00:00"
+      },
+      "fields": {
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-ready-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "is_locked": true,
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-locked-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "deleted": true,
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-deleted-silent",
+      "silent": true
+    },
+    {
+      "expected": {
+        "v3_manual_end_requested": false
+      },
+      "fields": {
+        "discarded": true,
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-discarded-silent",
+      "silent": true
+    },
+    {
+      "expected": {
+        "v3_manual_end_requested": false
+      },
+      "fields": {
+        "sync_merged_into": "other",
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-merged-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_upload_revision": 8,
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-changed-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "v3_finish_no_pointer_recording": true,
+        "v3_manual_end": true
+      },
+      "name": "record-already-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_audio_partial": true,
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-partial-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_upload_failed": true,
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-failed-silent",
+      "silent": true
+    },
+    {
+      "expected": {
+        "v3_manual_end": true,
+        "v3_manual_finish_empty": true,
+        "v3_pending": true,
+        "v3_pending_since": "2022-11-14T22:36:40+00:00"
+      },
+      "fields": {
+        "v3_finish_no_pointer_recording": true,
+        "v3_pending_since": "2022-11-14T22:36:40+00:00"
+      },
+      "name": "record-pending-silent",
+      "silent": true
+    },
+    {
+      "expected": {
+        "v3_manual_end": true,
+        "v3_pending": true,
+        "v3_pending_since": "2023-11-14T22:36:40+00:00"
+      },
+      "fields": {
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-ready-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "is_locked": true,
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-locked-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "deleted": true,
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-deleted-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "discarded": true,
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-discarded-speech",
+      "silent": false
+    },
+    {
+      "expected": {
+        "v3_manual_end_requested": false
+      },
+      "fields": {
+        "sync_merged_into": "other",
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-merged-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_upload_revision": 8,
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-changed-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "v3_finish_no_pointer_recording": true,
+        "v3_manual_end": true
+      },
+      "name": "record-already-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_audio_partial": true,
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-partial-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_upload_failed": true,
+        "v3_finish_no_pointer_recording": true
+      },
+      "name": "record-failed-speech",
+      "silent": false
+    },
+    {
+      "expected": {
+        "v3_manual_end": true,
+        "v3_pending": true,
+        "v3_pending_since": "2022-11-14T22:36:40+00:00"
+      },
+      "fields": {
+        "v3_finish_no_pointer_recording": true,
+        "v3_pending_since": "2022-11-14T22:36:40+00:00"
+      },
+      "name": "record-pending-speech",
+      "silent": false
+    },
+    {
+      "expected": {
+        "v3_manual_end": true,
+        "v3_manual_finish_empty": true,
+        "v3_pending": true,
+        "v3_pending_since": "2023-11-14T22:36:40+00:00"
+      },
+      "fields": {
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-ready-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "is_locked": true,
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-locked-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "deleted": true,
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-deleted-silent",
+      "silent": true
+    },
+    {
+      "expected": {
+        "v3_manual_end_requested": false
+      },
+      "fields": {
+        "discarded": true,
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-discarded-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "sync_merged_into": "other",
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-merged-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_upload_revision": 8,
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-changed-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "v3_finish_no_pointer_window_id": "live",
+        "v3_manual_end": true
+      },
+      "name": "window-already-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_audio_partial": true,
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-partial-silent",
+      "silent": true
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_upload_failed": true,
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-failed-silent",
+      "silent": true
+    },
+    {
+      "expected": {
+        "v3_manual_end": true,
+        "v3_manual_finish_empty": true,
+        "v3_pending": true,
+        "v3_pending_since": "2022-11-14T22:36:40+00:00"
+      },
+      "fields": {
+        "v3_finish_no_pointer_window_id": "live",
+        "v3_pending_since": "2022-11-14T22:36:40+00:00"
+      },
+      "name": "window-pending-silent",
+      "silent": true
+    },
+    {
+      "expected": {
+        "v3_manual_end": true,
+        "v3_pending": true,
+        "v3_pending_since": "2023-11-14T22:36:40+00:00"
+      },
+      "fields": {
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-ready-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "is_locked": true,
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-locked-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "deleted": true,
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-deleted-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "discarded": true,
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-discarded-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "sync_merged_into": "other",
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-merged-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_upload_revision": 8,
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-changed-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "v3_finish_no_pointer_window_id": "live",
+        "v3_manual_end": true
+      },
+      "name": "window-already-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_audio_partial": true,
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-partial-speech",
+      "silent": false
+    },
+    {
+      "expected": {},
+      "fields": {
+        "record_upload_failed": true,
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "name": "window-failed-speech",
+      "silent": false
+    },
+    {
+      "expected": {
+        "v3_manual_end": true,
+        "v3_pending": true,
+        "v3_pending_since": "2022-11-14T22:36:40+00:00"
+      },
+      "fields": {
+        "v3_finish_no_pointer_window_id": "live",
+        "v3_pending_since": "2022-11-14T22:36:40+00:00"
+      },
+      "name": "window-pending-speech",
+      "silent": false
+    },
+    {
+      "expected": {
+        "v3_manual_end_requested": false
+      },
+      "fields": {
+        "v3_finish_no_pointer_window_id": "live"
+      },
+      "locked": true,
+      "name": "locked-window",
+      "silent": true
+    }
+  ],
+  "window": {
+    "finished_at": "2023-11-14T22:36:40+00:00",
+    "status": "in_progress",
+    "tile_state": "live",
+    "v3_derived": true,
+    "v3_recording_ids": [
+      "record"
+    ]
+  }
+}

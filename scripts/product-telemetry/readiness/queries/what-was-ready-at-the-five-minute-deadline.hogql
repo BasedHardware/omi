@@ -1,0 +1,9 @@
+SELECT multiIf(period_kind = 'last3h', 'Last 3 hours', period_kind = 'today', 'Today', 'Trailing 7 days') AS period,
+    100.0 * combined_count / eligible AS both_ready,
+    100.0 * (transcript_count - combined_count) / eligible AS transcript_only,
+    100.0 * (record_count - combined_count) / eligible AS record_only,
+    100.0 * (eligible - record_count - transcript_count + combined_count) / eligible AS neither
+FROM conversation_readiness_periods
+WHERE period_kind IN ('last3h', 'today', 'last7d') AND cohort_name = 'all' AND audio_kind = 'all'
+ORDER BY start_epoch DESC
+LIMIT 3

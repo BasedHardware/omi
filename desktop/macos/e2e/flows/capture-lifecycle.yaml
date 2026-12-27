@@ -8,11 +8,14 @@ covers:
   - desktop/macos/Desktop/Sources/AppState/AppState+FinishedRecordingLifecycle.swift
   - desktop/macos/Desktop/Sources/AppState/AppState+Transcription.swift
   - desktop/macos/Desktop/Sources/AppState/AppState+MicrophoneCaptureArming.swift
+  - desktop/macos/Desktop/Sources/AppState/AppState+MaxDurationRotation.swift
+  - desktop/macos/Desktop/Sources/Services/RecordingOwnerScope.swift
   - desktop/macos/Desktop/Sources/AppState/ListenClientState.swift
   - desktop/macos/Desktop/Sources/AppState/AppState+CaptureDeviceManagement.swift
   - desktop/macos/Desktop/Sources/Audio/PreferredMicrophoneReconnect.swift
   - desktop/macos/Desktop/Sources/AppState/SharedCaptureSilentMicRecoveryPolicy.swift
   - desktop/macos/Desktop/Sources/AppState/ArmedCaptureRecoveryPolicy.swift
+  - desktop/macos/Desktop/Sources/AppState/SleepCaptureRearmPolicy.swift
   - desktop/macos/Desktop/Sources/AppState/ArmedMicrophoneRecoveryCoordinator.swift
   - desktop/macos/Desktop/Sources/AppState/AppState+SilentMicDiagnostics.swift
   - desktop/macos/Desktop/Sources/AppState/SilentMicDiagnostics.swift
@@ -24,6 +27,7 @@ covers:
   - desktop/macos/Desktop/Sources/WakeWord/WakeWordSegmentParser.swift
   - desktop/macos/Desktop/Sources/AppState/LocalTranscriptionDuplicatePolicy.swift
   - desktop/macos/Desktop/Sources/AppState/STTSessionState.swift
+  - desktop/macos/Desktop/Sources/AppState/STTLanguageCapability.swift
   - desktop/macos/Desktop/Sources/LocalTranscriptionService.swift
   - desktop/macos/Desktop/Sources/TranscriptionService.swift
   - desktop/macos/Desktop/Sources/APIClient.swift
@@ -53,13 +57,14 @@ covers:
   - desktop/macos/Desktop/Sources/Rewind/Core/ProactiveStorage.swift
   - desktop/macos/Desktop/Sources/LiveNotes/NoteStorage.swift
   - desktop/macos/Desktop/Sources/FileIndexing/KnowledgeGraphStorage.swift
-  - desktop/macos/Desktop/Sources/ProactiveAssistants/Services/AIUserProfileService.swift
+  - desktop/macos/Desktop/Sources/ProactiveAssistants/Services/LocalProfileHistoryRetirement.swift
   - desktop/macos/Desktop/Sources/APIClient.swift
   - desktop/macos/Desktop/Sources/OmiWAL/WALModel.swift
   - desktop/macos/Desktop/Sources/WAL/StorageSyncService.swift
   - desktop/macos/Desktop/Sources/WAL/StorageSyncView.swift
   - desktop/macos/Desktop/Sources/WAL/WifiSyncService.swift
   - desktop/macos/Desktop/Sources/WAL/WALCloudSyncLogic.swift
+  - desktop/macos/Desktop/Sources/WAL/WALOwnerStores.swift
   - desktop/macos/Desktop/Sources/WAL/WALService.swift
   - desktop/macos/Desktop/Sources/WAL/WALSyncReconciler.swift
   - desktop/macos/Desktop/Sources/TranscriptionService.swift

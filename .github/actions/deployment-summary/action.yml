@@ -27,14 +27,19 @@ runs:
       shell: bash
       env:
         DEPLOY_TAG: ${{ inputs.deployment_tag }}
+        # Inputs and run context reach the shell only as quoted variables.
+        RELEASE_VERSION_INPUT: ${{ inputs.release_version }}
+        SERVICE_INPUT: ${{ inputs.service }}
+        DEPLOY_ENVIRONMENT_INPUT: ${{ inputs.environment }}
+        DEPLOY_STATUS_INPUT: ${{ inputs.status }}
       run: |
-        [[ -n "${{ inputs.release_version }}" ]] && RELEASE_VERSION="${{ inputs.release_version }}" || RELEASE_VERSION="release-$(date +'%Y%m%d')-${{ github.run_number }}"
-        SERVICE="${{ inputs.service }}"
-        WORKFLOW_NAME="${{ github.workflow }}"
-        ENVIRONMENT="${{ inputs.environment }}"
-        DEPLOY_BRANCH="${{ github.ref_name }}"
+        [[ -n "$RELEASE_VERSION_INPUT" ]] && RELEASE_VERSION="$RELEASE_VERSION_INPUT" || RELEASE_VERSION="release-$(date +'%Y%m%d')-${GITHUB_RUN_NUMBER}"
+        SERVICE="$SERVICE_INPUT"
+        WORKFLOW_NAME="$GITHUB_WORKFLOW"
+        ENVIRONMENT="$DEPLOY_ENVIRONMENT_INPUT"
+        DEPLOY_BRANCH="$GITHUB_REF_NAME"
         DEPLOY_TAG="${DEPLOY_TAG:-${GITHUB_SHA::7}}"
-        STATUS="${{ inputs.status }}"
+        STATUS="$DEPLOY_STATUS_INPUT"
 
         {
           echo "### Deployment Summary"

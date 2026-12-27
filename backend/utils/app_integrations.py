@@ -1,4 +1,6 @@
 from utils.generated_compute import generated_compute_allowed, generated_compute_scope
+from config import historical_tier
+from config.llm_spend import pinecone_enabled
 import asyncio
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -8,10 +10,13 @@ import os
 import time
 
 import httpx
+from config.conversation_processing_retry import RetryableDependencyFailure
+from utils.plugin_transport import BACKUP_AUDIO, plugin_transport, replace_query_params
 
 from utils.http_client import (
     safe_request_target,
     UnsafeWebhookURLError,
+    get_pinned_delivery_client,
     get_webhook_client,
     get_webhook_circuit_breaker,
     get_webhook_semaphore,
@@ -19,10 +24,8 @@ from utils.http_client import (
     latest_wins_check,
 )
 from utils.executors import db_executor, postprocess_executor, run_blocking
-from utils import proactivity_flags
 from utils.async_tasks import gather_safe
 import utils.dev_cache as dev_cache
-import database.mentor_gate_state as mentor_gate_state
 
 import database.dev_api_key as dev_api_key_db
 from database import mem_db
@@ -40,11 +43,6 @@ from database.webhook_health import (
     disable_app_in_firestore,
 )
 from database.chat import add_app_message, get_app_messages
-from database.goals import get_user_goals
-from database.notifications import get_mentor_notification_frequency
-from database.users import get_user_language_preference  # used via module attribute by proactivity_producers
-from utils.subscription import is_trial_paywalled
-from utils.mentor_admission import mentor_plan_allows_evaluation
 from database.redis_db import (
     get_generic_cache,
     set_generic_cache,
@@ -56,8 +54,10 @@ from models.chat import Message
 from models.conversation import Conversation
 from models.transcript_segment import transcript_segment_for_client
 from models.conversation_enums import ConversationSource
+from utils.conversations import history_gate
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.render import conversations_to_string
+from utils.conversations.search import keyword_search_conversation_ids
 from utils.apps import get_available_apps
 from utils.notifications import send_notification
 from utils.notification_dispatch import (
@@ -65,21 +65,22 @@ from utils.notification_dispatch import (
     dispatch_notification,
     dispatch_notification_async,
 )
-from config.proactivity_v2 import ProactivityDenied
 from utils.llm.clients import generate_embedding, get_llm
-from utils.llm.proactive_notification import (
-    FREQUENCY_TO_BASE_THRESHOLD,
-    MAX_DAILY_NOTIFICATIONS,
-)
-from utils.llm.temporal import current_date_for_uid
+from utils.llm.proactive_notification import MAX_DAILY_NOTIFICATIONS
 from utils.llm.usage_tracker import track_usage, Features
 from utils.llms.memory import get_prompt_memories
 from database.vector_db import query_vectors_by_metadata
 import database.conversations as conversations_db
+from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from utils.app_integration_ownership import AppIntegrationAccountBlocked, AppIntegrationOwnershipLost
+from database.pushd_app_integration_claims import (
+    guarded_incr,
+    guarded_set,
+    publish_proactive_message,
+)
 from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration, serialize_datetimes
 from utils.log_sanitizer import sanitize
-from utils.mentor_notifications import process_mentor_notification
-from utils.episodes.live import on_realtime_segments
 from utils.journey_metrics_contract import ClientKind, bounded_client_kind, resolve_client_kind
 from utils.observability.fallback import record_fallback
 from utils.observability.journeys import ClientJourneyAttempt
@@ -88,8 +89,14 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-class ExternalIntegrationFanoutError(RuntimeError):
-    """At least one durable finalization webhook did not acknowledge delivery."""
+class ExternalIntegrationFanoutError(RetryableDependencyFailure):
+    """At least one durable finalization webhook did not acknowledge delivery.
+
+    Raised only for retryable HTTP outcomes (5xx, 408/425/429), request
+    transport errors, or an open circuit. Local setup and processing errors
+    stay deterministic; retryable delivery failures keep the full attempt
+    budget and are dropped on the terminal attempt.
+    """
 
 
 # A retry only helps when the destination may answer differently next time.
@@ -238,13 +245,17 @@ async def trigger_external_integrations(
     Finalization workers provide a durable key so a lease replay can safely
     retry an interrupted external fanout without creating a second effect.
     They also require a delivery acknowledgement, preserving the existing
-    best-effort behavior for non-finalization callers.
+    best-effort behavior for non-finalization callers. A retry reaches only the
+    apps that have not answered this key yet.
 
     `last_delivery_attempt` marks the finalization job's terminal attempt: the
     retry budget is spent, so a failed delivery is dropped with telemetry
     instead of failing the conversation's fanout one final time.
     """
-    if not conversation or conversation.discarded:
+    if not conversation or conversation.discarded or historical_tier.is_historical(conversation):
+        # Historical-tier rows are never exported (config/historical_tier.py).
+        return []
+    if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
         return []
     if conversation.is_locked:
         return []
@@ -253,19 +264,26 @@ async def trigger_external_integrations(
         x_app_platform=getattr(conversation, 'client_platform', None),
         user_agent=None,
     )
-    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid)
+    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_on_conversation_creation() and app.enabled]
     if not filtered_apps:
         return []
 
-    results = {}
+    messages: list = []
     failed_deliveries: list[str] = []
+    # Keep safe exception type names only; local config errors can contain secret values.
+    processing_failures: list[str] = []
 
     async def _single(app: App):
         if not app.external_integration.webhook_url:
             return
 
         if await run_blocking(db_executor, is_app_webhook_disabled, app.id):
+            return
+
+        if idempotency_key and await run_blocking(
+            db_executor, redis_db.is_app_delivery_settled, idempotency_key, app.id
+        ):
             return
 
         conversation_dict = redact_conversation_for_integration(conversation_to_dict(conversation))
@@ -276,10 +294,16 @@ async def trigger_external_integrations(
 
         url = app.external_integration.webhook_url
         journey_attempt = ClientJourneyAttempt('app_webhook_delivery', client_kind)
-        if '?' in url:
-            url += '&uid=' + uid
-        else:
-            url += '?uid=' + uid
+
+        try:
+            url = replace_query_params(url, uid=uid)
+            transport = plugin_transport(app.id)
+            if transport:
+                transport.validate_url(url)
+        except ValueError:
+            journey_attempt.fail('invalid_response')
+            logger.warning('Invalid plugin delivery configuration for app %s', app.id)
+            return
 
         # SSRF guard: a developer-configured webhook that resolves to a
         # private/loopback/link-local/metadata address is a configuration
@@ -306,19 +330,46 @@ async def trigger_external_integrations(
             return
 
         try:
-            payload = serialize_datetimes(conversation_dict)
+            payload = dict(serialize_datetimes(conversation_dict))
             headers = dict(pin_kwargs['headers'])
             if idempotency_key:
                 headers['X-Omi-Idempotency-Key'] = idempotency_key
             async with get_webhook_semaphore():
-                client = get_webhook_client()
-                response = await client.post(
-                    pinned_url,
-                    json=payload,
-                    headers=headers,
-                    extensions=pin_kwargs['extensions'],
-                    follow_redirects=False,
-                )
+                # Delivery may have waited in the queue after the original claim.
+                if await run_blocking(db_executor, deleted_ids, uid, [conversation.id]):
+                    cb.release_unused_probe()
+                    return
+                if transport:
+                    if BACKUP_AUDIO in transport.capabilities:
+                        payload['_omi_backup_audio_token'] = transport.token(
+                            uid, 'audio', conversation_id=conversation.id
+                        )
+                    headers.update(
+                        transport.delivery_headers(uid, url, payload, idempotency_key=idempotency_key or None)
+                    )
+                client = get_pinned_delivery_client() if transport else get_webhook_client()
+                try:
+                    response = await client.post(
+                        pinned_url,
+                        json=payload,
+                        headers=headers,
+                        extensions=pin_kwargs['extensions'],
+                        follow_redirects=False,
+                    )
+                except (httpx.RequestError, TimeoutError) as e:
+                    is_timeout = isinstance(e, (httpx.TimeoutException, TimeoutError))
+                    journey_attempt.fail('upstream_timeout' if is_timeout else 'provider_error')
+                    cb.record_failure()
+                    error_str = type(e).__name__
+                    action = await run_blocking(db_executor, record_app_webhook_failure, app.id, 0, error_str)
+                    await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str)
+                    logger.error('Plugin integration request failed app=%s error=%s', app.id, error_str)
+                    if require_delivery:
+                        if last_delivery_attempt:
+                            _drop_exhausted_delivery(app.id, 'timeout' if is_timeout else 'other')
+                        else:
+                            failed_deliveries.append(app.id)
+                    return
             if response.status_code < 200 or response.status_code >= 300:
                 journey_attempt.fail('upstream_rejected')
                 cb.record_failure()
@@ -352,10 +403,36 @@ async def trigger_external_integrations(
                             reason='auth' if response.status_code in (401, 403) else 'policy',
                             outcome='degraded',
                         )
+                        if idempotency_key:
+                            await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
                 return
 
             journey_attempt.succeed()
             cb.record_success()
+
+            try:
+                message = response.json().get('message', '')
+            except Exception:
+                message = ''
+            if message and isinstance(message, str):
+                # Before the app counts as settled: a retry skips a settled app, so its words must be kept by then.
+                try:
+                    stored = await run_blocking(
+                        db_executor,
+                        add_app_message,
+                        message,
+                        app.id,
+                        uid,
+                        conversation.id,
+                        delivery_key=idempotency_key,
+                    )
+                except Exception as e:
+                    logger.error('App message was not stored app=%s error=%s', app.id, type(e).__name__)
+                    processing_failures.append(type(e).__name__)
+                    return
+                messages.append(stored)
+            if idempotency_key:
+                await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
             await run_blocking(db_executor, record_app_webhook_success, app.id)
 
             if app.uid is not None:
@@ -377,13 +454,21 @@ async def trigger_external_integrations(
                     UsageHistoryType.memory_created_external_integration,
                     conversation_id=conversation.id,
                 )
-
-            try:
-                if message := response.json().get('message', ''):
-                    results[app.id] = message
-            except Exception:
-                pass
+        except ConversationMarkersUnavailable:
+            # Internal read failures must not count against the endpoint's health.
+            journey_attempt.fail('dependency_unavailable')
+            cb.release_unused_probe()
+            if require_delivery:
+                processing_failures.append('visibility_unavailable')
+            return
         except Exception as e:
+            if require_delivery:
+                # Only errors from the HTTP request above are retryable delivery failures.
+                journey_attempt.fail('unknown')
+                error_type = type(e).__name__
+                logger.error('Plugin integration processing failed app=%s error=%s', app.id, error_type)
+                processing_failures.append(error_type)
+                return
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
             cb.record_failure()
             error_str = type(e).__name__
@@ -399,14 +484,15 @@ async def trigger_external_integrations(
 
     await gather_safe(*[_single(app) for app in filtered_apps], label="trigger_integrations", max_concurrency=10)
 
+    if processing_failures:
+        raise RuntimeError(
+            f'{len(processing_failures)} finalization app integrations failed during processing '
+            f'({processing_failures[0]})'
+        )
+
     if failed_deliveries:
         raise ExternalIntegrationFanoutError(f'{len(failed_deliveries)} durable integration deliveries failed')
 
-    messages = []
-    for key, message in results.items():
-        if not message:
-            continue
-        messages.append(await run_blocking(db_executor, add_app_message, message, key, uid, conversation.id))
     return messages
 
 
@@ -417,43 +503,68 @@ async def trigger_realtime_integrations(
     source: str | None = None,
     *,
     client_kind: ClientKind = 'unknown',
+    ownership=None,
 ):
     logger.debug(f"trigger_realtime_integrations {uid}")
     """REALTIME STREAMING"""
+    if ownership is not None:
+        await ownership.check()
+    elif await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
+        return {}
     return await _async_trigger_realtime_integrations(
         uid,
         segments,
         conversation_id,
         source=source,
         client_kind=bounded_client_kind(client_kind),
+        ownership=ownership,
     )
 
 
 async def trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: bytearray):
     logger.debug(f"trigger_realtime_audio_bytes {uid}")
     """REALTIME AUDIO STREAMING"""
+    if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
+        return {}
     return await _async_trigger_realtime_audio_bytes(uid, sample_rate, data)
 
 
 # proactive notification
 def _retrieve_contextual_memories(uid: str, user_context):
+    # The developer webhook supplies this context: a null or wrong-typed value must not crash the
+    # reader (the dispatch boundary swallows the exception and drops the notification).
+    user_context = user_context if isinstance(user_context, Mapping) else {}
+    question = user_context.get('question')
+    if not pinecone_enabled():
+        # Pinecone Exit: the keyword index answers; no embedding and no ns1 metadata query.
+        if not isinstance(question, str) or not question.strip():
+            return []
+        conversation_ids = keyword_search_conversation_ids(uid=uid, query=question, limit=5)
+        convos = conversations_db.get_conversations_by_id(uid, conversation_ids) if conversation_ids else []
+        return [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')]
     with generated_compute_scope(uid):
-        vector = generate_embedding(user_context.get('question', '')) if user_context.get('question') else [0] * 3072
+        vector = generate_embedding(question) if isinstance(question, str) and question else [0] * 3072
     logger.info(f"query_vectors vector: {vector[:5]}")
 
     date_filters = {}  # not support yet
-    filters = user_context.get('filters', {})
+    filters = user_context.get('filters')
+    filters = filters if isinstance(filters, Mapping) else {}
+
+    def filter_list(key: str) -> list:
+        value = filters.get(key)
+        return value if isinstance(value, list) else []
+
     memories_id = query_vectors_by_metadata(
         uid,
         vector,
         dates_filter=[date_filters.get("start"), date_filters.get("end")],
-        people=filters.get("people", []),
-        topics=filters.get("topics", []),
-        entities=filters.get("entities", []),
-        dates=filters.get("dates", []),
+        people=filter_list('people'),
+        topics=filter_list('topics'),
+        entities=filter_list('entities'),
+        dates=filter_list('dates'),
     )
     convos = conversations_db.get_conversations_by_id(uid, memories_id)
-    return [c for c in convos if not c.get('is_locked')]
+    return [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')]
 
 
 def _hit_proactive_notification_rate_limits(uid: str, app: App):
@@ -516,247 +627,7 @@ def _proactive_daily_cap_reached(uid: str) -> bool:
     return (get_daily_notification_count(uid, _user_day_zone(uid)) or 0) >= MAX_DAILY_NOTIFICATIONS
 
 
-MENTOR_RATE_LIMIT_SECONDS = 300  # 5 minutes between mentor notifications
-
-# ---------------------------------------------------------------------------
-# Mentor gate debounce (always enabled; tuning knobs remain configurable)
-# ---------------------------------------------------------------------------
-#
-# MENTOR_RATE_LIMIT_SECONDS above throttles what the user SEES; it starts only
-# after a notification is actually sent, so it does not bound the gate LLM call
-# that decides whether to send one. Nothing did. The gate ran on every buffered
-# segment batch, which for a user in a long meeting is a ~22k-token evaluation
-# every time ten new segments land, and in the gateway ledger for
-# 2026-09-01..09-06 that was 34,806 calls/day — the largest paid-tier OpenAI
-# line in the product.
-#
-# This adds the missing throttle on the evaluation itself: a minimum amount of
-# genuinely new speech AND a minimum wall-clock gap since the last evaluation
-# for this user, plus a per-user daily ceiling for the heavy tail (the top 10%
-# of mentor-active paid users produce 44% of all gate calls). Developers are
-# exempt from the daily ceiling for the same reason they are exempt from the
-# notification cap (#3346): building an app must not be throttled.
-MENTOR_GATE_MIN_NEW_WORDS_ENV = 'MENTOR_GATE_MIN_NEW_WORDS'
-MENTOR_GATE_MIN_SECONDS_ENV = 'MENTOR_GATE_MIN_SECONDS'
-MENTOR_GATE_DAILY_CAP_ENV = 'MENTOR_GATE_DAILY_CAP'
-
-MENTOR_GATE_MIN_NEW_WORDS_DEFAULT = 120
-MENTOR_GATE_MIN_SECONDS_DEFAULT = 90
-MENTOR_GATE_DAILY_CAP_DEFAULT = 60
-
-
-def _mentor_gate_int_env(name: str, default: int, *, minimum: int, maximum: int) -> int:
-    """Read a tuning knob, clamped. A typo must not disable the mentor entirely."""
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    try:
-        return max(minimum, min(int(raw), maximum))
-    except (TypeError, ValueError):
-        return default
-
-
-def _mentor_conversation_word_count(conversation_messages: list[dict]) -> int:
-    # User speech only. The gate evaluates what THE USER said, and the buffer
-    # carries the other speaker too: a long other-speaker exchange must not
-    # satisfy MIN_NEW_WORDS on its own.
-    return sum(
-        len(str(message.get('text') or '').split()) for message in conversation_messages if message.get('is_user')
-    )
-
-
-def _mentor_gate_tail_anchor(conversation_messages: list[dict]) -> list | None:
-    """[timestamp, word_count] of the buffer's last user message, or None."""
-    for message in reversed(conversation_messages):
-        if message.get('is_user'):
-            return [float(message.get('timestamp') or 0), len(str(message.get('text') or '').split())]
-    return None
-
-
-def _mentor_gate_new_words(conversation_messages: list[dict], state: dict, word_count: int) -> int:
-    """User words that arrived after the last evaluation.
-
-    The buffer's tail user message at record time is the anchor. If it is still
-    present, everything after it — plus whatever 2-second coalescing appended to
-    it — is the new speech, and nothing else is. If it is gone, the buffer either
-    restarted (silence clears it) or evicted it from the 50-message cap — and an
-    evicted tail anchor means every retained message is newer than it, so the
-    whole buffer is post-evaluation speech either way. Both read as all-new. A
-    bare word-count delta cannot tell these apart from retained history, which
-    is exactly how a shrinking buffer used to replay old speech as new.
-    """
-    anchor = state.get('anchor')
-    if isinstance(anchor, (list, tuple)) and len(anchor) == 2:
-        anchor_ts, anchor_words = float(anchor[0]), int(anchor[1])
-        for index in range(len(conversation_messages) - 1, -1, -1):
-            message = conversation_messages[index]
-            if not message.get('is_user'):
-                continue
-            if float(message.get('timestamp') or 0) != anchor_ts:
-                continue
-            current_words = len(str(message.get('text') or '').split())
-            if current_words < anchor_words:
-                # Same recording offset but less speech: a restarted
-                # conversation that happens to reuse the offset, not the anchor.
-                continue
-            appended = current_words - anchor_words
-            after = sum(
-                len(str(m.get('text') or '').split()) for m in conversation_messages[index + 1 :] if m.get('is_user')
-            )
-            return appended + after
-        return word_count
-    # Pre-anchor record (or malformed state): keep the old delta heuristic.
-    previous_words = int(state.get('words') or 0)
-    return word_count - previous_words if word_count >= previous_words else word_count
-
-
-def _record_mentor_gate_evaluation(
-    uid: str, *, now: float, word_count: int, previous: dict | None, conversation_messages: list[dict]
-) -> None:
-    today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
-    count = 1
-    if previous and previous.get('day') == today:
-        count = int(previous.get('count') or 0) + 1
-    mentor_gate_state.record(
-        uid,
-        {
-            'ts': int(now),
-            'words': word_count,
-            'day': today,
-            'count': count,
-            'anchor': _mentor_gate_tail_anchor(conversation_messages),
-        },
-    )
-
-
-def _mentor_gate_debounce_skip_reason(
-    uid: str, state: dict | None, *, now: float, word_count: int, conversation_messages: list[dict]
-) -> str | None:
-    """Why this evaluation should be skipped, or None to evaluate.
-
-    Returns a reason string rather than a bool so the caller can emit it: the
-    whole point of the change is that its effect is measurable from the logs
-    before anyone trusts the ledger delta.
-    """
-    min_new_words = _mentor_gate_int_env(
-        MENTOR_GATE_MIN_NEW_WORDS_ENV, MENTOR_GATE_MIN_NEW_WORDS_DEFAULT, minimum=0, maximum=10000
-    )
-
-    if state is None:
-        # First evaluation for this user: there is no prior evaluation time to
-        # wait out, but a handful of words is still not "genuinely new speech"
-        # worth a ~22k-token evaluation — apply the word floor to this batch too.
-        if word_count < min_new_words:
-            return 'min_new_words'
-        return None
-
-    elapsed = now - float(state.get('ts') or 0)
-    if elapsed < _mentor_gate_int_env(
-        MENTOR_GATE_MIN_SECONDS_ENV, MENTOR_GATE_MIN_SECONDS_DEFAULT, minimum=0, maximum=3600
-    ):
-        return 'min_seconds'
-
-    new_words = _mentor_gate_new_words(conversation_messages, state, word_count)
-    if new_words < min_new_words:
-        return 'min_new_words'
-
-    today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
-    if state.get('day') == today:
-        cap = _mentor_gate_int_env(MENTOR_GATE_DAILY_CAP_ENV, MENTOR_GATE_DAILY_CAP_DEFAULT, minimum=1, maximum=100000)
-        if int(state.get('count') or 0) >= cap and not _is_developer(uid):
-            return 'daily_eval_cap'
-
-    return None
-
-
-def admit_mentor_evaluation(uid: str, conversation_messages: list[dict]) -> tuple[int, float] | None:
-    # 1. Get frequency setting
-    if not generated_compute_allowed(uid, 'proactive_notification', allow_byok=False):
-        return None
-    frequency = get_mentor_notification_frequency(uid)
-    if frequency == 0:
-        return None
-
-    base_threshold = FREQUENCY_TO_BASE_THRESHOLD.get(frequency)
-    if base_threshold is None:
-        return None
-
-    # 2. Rate limit check (5 min gap)
-    mentor_sent_at = mem_db.get_proactive_noti_sent_at(uid, 'mentor')
-    if mentor_sent_at and time.time() - mentor_sent_at < MENTOR_RATE_LIMIT_SECONDS:
-        logger.info(f"mentor_proactive rate_limited uid={uid}")
-        return None
-    # Check remote rate limit
-    remote_sent_at = redis_db.get_proactive_noti_sent_at(uid, 'mentor')
-    if remote_sent_at and time.time() - remote_sent_at < MENTOR_RATE_LIMIT_SECONDS:
-        logger.info(f"mentor_proactive rate_limited_remote uid={uid}")
-        return None
-
-    # 3. Daily cap check (shared budget across all proactive sources; devs exempt)
-    if _proactive_daily_cap_reached(uid):
-        logger.info(f"mentor_proactive daily_cap_reached uid={uid}")
-        return None
-
-    # 3b. Debounce the LLM evaluation itself (on by default). The checks above
-    # only bound what is SENT; without this the gate is evaluated on every buffered
-    # segment batch even when nothing new was said.
-    gate_state = None
-    gate_now = time.time()
-    gate_word_count = _mentor_conversation_word_count(conversation_messages)
-    gate_state = mentor_gate_state.read(uid)
-    skip_reason = _mentor_gate_debounce_skip_reason(
-        uid, gate_state, now=gate_now, word_count=gate_word_count, conversation_messages=conversation_messages
-    )
-    if skip_reason:
-        # Structured so the saved evaluations are countable in Cloud Logging
-        # without waiting for the billing ledger.
-        logger.info(f"mentor_gate_debounce skipped uid={uid} reason={skip_reason} words={gate_word_count}")
-        return None
-    # Serialize eligibility + recording across concurrent same-user workers
-    # (two hosts, or two threads of one). The mirror-read above answers only
-    # "evaluated recently?"; the authoritative decision below runs under a
-    # short-lived claim so two workers cannot both pass and double-bill the
-    # gate LLM call. Contention (claim held) skips this batch — the buffer
-    # keeps accumulating, so the words are only delayed, not lost — while a
-    # claim *error* falls open: a Redis hiccup must not silence the mentor,
-    # and the TTL bounds a holder that crashes.
-    if not mentor_gate_state.claim(uid):
-        logger.info(f"mentor_gate_debounce skipped uid={uid} reason=claim_busy words={gate_word_count}")
-        return None
-    try:
-        # Always re-read the authority under the claim — the mirror answer
-        # (including "no record") can be stale the moment another host
-        # records, and this re-check is what makes the decision genuinely
-        # single-writer.
-        gate_state = mentor_gate_state.read_authoritative(uid)
-        skip_reason = _mentor_gate_debounce_skip_reason(
-            uid,
-            gate_state,
-            now=gate_now,
-            word_count=gate_word_count,
-            conversation_messages=conversation_messages,
-        )
-        if skip_reason:
-            logger.info(f"mentor_gate_debounce skipped uid={uid} reason={skip_reason} words={gate_word_count}")
-            return None
-        # Resolve entitlement only after every cheap rejection. Free users
-        # consume neither a gate evaluation nor any context/model work.
-        if not mentor_plan_allows_evaluation(uid):
-            return None
-        _record_mentor_gate_evaluation(
-            uid,
-            now=gate_now,
-            word_count=gate_word_count,
-            previous=gate_state,
-            conversation_messages=conversation_messages,
-        )
-    finally:
-        mentor_gate_state.release(uid)
-
-    return frequency, base_threshold
-
-
-def _process_proactive_notification(uid: str, app: App, data):
+def _process_proactive_notification(uid: str, app: App, data, ownership=None):
     """Process proactive notifications for external/third-party apps.
 
     ``data`` is the webhook response's ``notification`` object. The realtime
@@ -768,6 +639,10 @@ def _process_proactive_notification(uid: str, app: App, data):
     ERROR level, which is the exact signature this guard used to emit for
     every no-notification webhook response in production.
     """
+    if ownership is not None:
+        ownership.check_sync()
+    elif account_deletion_blocks_user_work(uid):
+        return None
     if not generated_compute_allowed(uid, 'app_integration'):
         return None
     if not app.has_capability("proactive_notification"):
@@ -806,34 +681,47 @@ def _process_proactive_notification(uid: str, app: App, data):
     max_prompt_char_limit = 128000
     min_message_char_limit = 5
 
-    # `data.get(k, default)` returns the stored value even when it's an
-    # explicit JSON null — a default only fires on a MISSING key. `or` coerces
-    # {"prompt": null} to the default so len()/iteration/.get can't TypeError.
-    prompt = data.get('prompt') or ''
+    prompt = data.get('prompt')
+    if not isinstance(prompt, str):
+        # An explicit null (or any non-string) prompt is a present-but-invalid payload: treat it as
+        # absent so the len()/replace() below cannot raise into the dispatch boundary's `except: pass`.
+        prompt = ''
     if len(prompt) > max_prompt_char_limit:
-        send_app_notification(
-            uid,
-            app.name,
-            app.id,
-            f"Prompt too long: {len(prompt)}/{max_prompt_char_limit} characters. Please shorten.",
-        )
+        if ownership is None or ownership.begin_sync(f'app:{app.id}:prompt_too_long_fcm'):
+            if ownership is not None:
+                ownership.check_sync()
+            send_app_notification(
+                uid,
+                app.name,
+                app.id,
+                f"Prompt too long: {len(prompt)}/{max_prompt_char_limit} characters. Please shorten.",
+            )
+            if ownership is not None:
+                ownership.finish_sync(f'app:{app.id}:prompt_too_long_fcm')
         logger.info(f"App {app.id}, prompt too long, length: {len(prompt)}/{max_prompt_char_limit} {uid}")
         return None
 
-    # params/context can also be explicit JSON nulls — coerce to the default so
-    # iteration/lookup can't TypeError/AttributeError on None.
-    filter_scopes = app.filter_proactive_notification_scopes(data.get('params') or [])
+    params = data.get('params')
+    params = [param for param in params if isinstance(param, str)] if isinstance(params, list) else []
+    filter_scopes = app.filter_proactive_notification_scopes(params)
+
+    if ownership is not None and not ownership.begin_sync(f'app:{app.id}:proactive_processor'):
+        return None
 
     user_name, user_facts = get_prompt_memories(uid)
 
     context = None
     if 'user_context' in filter_scopes:
+        if ownership is not None:
+            ownership.check_sync()
         memories = _retrieve_contextual_memories(uid, data.get('context') or {})
         if len(memories) > 0:
             context = conversations_to_string(deserialize_conversations(memories))
 
     chat_messages = []
     if 'user_chat' in filter_scopes:
+        if ownership is not None:
+            ownership.check_sync()
         # Skip any malformed/legacy stored message rather than letting one bad record raise a
         # ValidationError that aborts the whole notification. The sole caller swallows exceptions
         # from here, so an unguarded build silently dropped the proactive notification every run
@@ -855,23 +743,64 @@ def _process_proactive_notification(uid: str, app: App, data):
             )
     prompt = prompt.replace('    ', '').strip()
 
+    if ownership is not None:
+        ownership.check_sync()
     with track_usage(uid, Features.PROACTIVE_NOTIFICATION):
         message = get_llm('app_integration').invoke(prompt).content
+    if ownership is not None:
+        # A non-cancellable provider call may finish after lease loss. Its output
+        # is discarded before any user-facing effect.
+        ownership.check_sync()
     if not message or len(message) < min_message_char_limit:
         logger.info(f"Plugins {app.id}, message too short {uid}")
         return None
 
-    send_app_notification(uid, app.name, app.id, message)
+    fcm_effect = f'app:{app.id}:proactive_fcm'
+    if ownership is None or ownership.begin_sync(fcm_effect):
+        if ownership is not None:
+            ownership.check_sync()
+        send_app_notification(uid, app.name, app.id, message)
+        if ownership is not None:
+            ownership.finish_sync(fcm_effect)
+    else:
+        return None
 
-    _set_proactive_noti_sent_at(uid, app)
+    rate_effect = f'app:{app.id}:proactive_rate_limit'
+    if ownership is None or ownership.begin_sync(rate_effect):
+        if ownership is not None:
+            ownership.check_sync()
+            ts = int(time.time())
+            if not guarded_set(
+                ownership.claim,
+                rate_effect,
+                f'{uid}:{app.id}:proactive_noti_sent_at',
+                ts,
+                PROACTIVE_NOTI_LIMIT_SECONDS,
+            ):
+                raise AppIntegrationOwnershipLost('pushd app integration token cannot set rate limit')
+            ownership.check_sync()
+            mem_db.set_proactive_noti_sent_at(uid, app_id=app.id, ts=ts, ttl=PROACTIVE_NOTI_LIMIT_SECONDS)
+        else:
+            _set_proactive_noti_sent_at(uid, app)
     # Count this against the user's daily proactive budget so mentor + app
     # notifications share one ceiling rather than each having their own.
-    incr_daily_notification_count(uid, _user_day_zone(uid))
+    count_effect = f'app:{app.id}:proactive_daily_count'
+    if ownership is None or ownership.begin_sync(count_effect):
+        if ownership is not None:
+            ownership.check_sync()
+            guarded_incr(
+                ownership.claim,
+                count_effect,
+                redis_db._daily_notification_key(uid, _user_day_zone(uid)),
+                172800,
+            )
+        else:
+            incr_daily_notification_count(uid, _user_day_zone(uid))
     return message
 
 
 async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: bytearray):
-    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid)
+    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_realtime_audio_bytes() and app.enabled]
     if not filtered_apps:
         return {}
@@ -889,10 +818,15 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
             return
 
         url = app.external_integration.webhook_url
-        # The configured webhook_url may already carry a query string (auth token,
-        # routing param), so pick the right separator instead of always using '?'.
-        separator = '&' if '?' in url else '?'
-        url += f'{separator}sample_rate={sample_rate}&uid={uid}'
+
+        try:
+            url = replace_query_params(url, sample_rate=str(sample_rate), uid=uid)
+            transport = plugin_transport(app.id)
+            if transport:
+                transport.validate_url(url)
+        except ValueError:
+            logger.warning('Invalid plugin delivery configuration for app %s', app.id)
+            return
 
         # SSRF guard (see trigger_external_integrations): a non-public
         # developer-configured webhook URL is a config error, not a delivery
@@ -907,16 +841,19 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
         if not cb.allow_request():
             return
 
+        body = bytes(data)
         try:
             headers = dict(pin_kwargs['headers'])
             headers['Content-Type'] = 'application/octet-stream'
             async with get_webhook_semaphore():
                 if not latest_wins_check(uid, version):
                     return  # Check again after acquiring semaphore
-                client = get_webhook_client()
+                if transport:
+                    headers.update(transport.raw_delivery_headers(uid, url, body))
+                client = get_pinned_delivery_client() if transport else get_webhook_client()
                 response = await client.post(
                     pinned_url,
-                    content=bytes(data),
+                    content=body,
                     headers=headers,
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
@@ -956,37 +893,11 @@ async def _async_trigger_realtime_integrations(
     source: str | None = None,
     *,
     client_kind: ClientKind = 'unknown',
+    ownership=None,
 ) -> dict:
-    # Paywall: skip mentor + third-party proactive notifications when this
-    # transcription session belongs to a paywalled desktop user.
-    # Reactivates automatically when the user upgrades or activates BYOK.
-    if await run_blocking(db_executor, is_trial_paywalled, uid, source):
-        return {}
-
-    # Live episode moments (utils/episodes/live.py): buffers in process and
-    # schedules its own fail-open background update; never blocks this fan-out.
-    await on_realtime_segments(uid, segments, conversation_id, source)
-
-    # The mentor lane is v2-only: the legacy mentor pipeline was deleted once
-    # v2 reached 100%. Shared buffering/admission still gates it, and any
-    # non-cohort env value (unset, stale legacy/v2, typo) invokes nothing.
-    if os.getenv('MENTOR_PIPELINE') == 'cohort':
-        conversation_messages = await run_blocking(db_executor, process_mentor_notification, uid, segments)
-        if conversation_messages and conversation_id:
-            # Cohort selection can call PostHog: only resolve it after the shared
-            # paid/opt-in/buffering/debounce gate has admitted actual messages.
-            # A flag error denies the mentor lane (fail closed, rate-limited
-            # diagnostic in proactivity_flags) without touching app fanout.
-            try:
-                lane = await run_blocking(db_executor, proactivity_flags.mentor_pipeline, uid)
-            except ProactivityDenied:
-                lane = None
-            if lane == 'v2':
-                from utils.proactivity_producers import evaluate_mentor_event
-
-                await evaluate_mentor_event(uid, conversation_id, conversation_messages)
-
-    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid)
+    if ownership is not None:
+        await ownership.check()
+    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_realtime() and app.enabled]
     if not filtered_apps:
         return {}
@@ -996,16 +907,24 @@ async def _async_trigger_realtime_integrations(
     async def _single(app: App):
         if not app.external_integration.webhook_url:
             return
-
+        webhook_effect = f'app:{app.id}:webhook'
         if await run_blocking(db_executor, is_app_webhook_disabled, app.id):
             return
+        if ownership is not None:
+            await ownership.check()
 
         url = app.external_integration.webhook_url
         journey_attempt = ClientJourneyAttempt('app_webhook_delivery', bounded_client_kind(client_kind))
-        if '?' in url:
-            url += '&uid=' + uid
-        else:
-            url += '?uid=' + uid
+
+        try:
+            url = replace_query_params(url, uid=uid)
+            transport = plugin_transport(app.id)
+            if transport:
+                transport.validate_url(url)
+        except ValueError:
+            journey_attempt.fail('invalid_response')
+            logger.warning('Invalid plugin delivery configuration for app %s', app.id)
+            return
 
         # SSRF guard (see trigger_external_integrations): a non-public
         # developer-configured webhook URL is a config error, not a delivery
@@ -1023,17 +942,28 @@ async def _async_trigger_realtime_integrations(
             logger.info(f'trigger_realtime_integrations: circuit breaker open for {app.id}')
             return
 
+        payload = {"session_id": uid, "segments": [transcript_segment_for_client(s) for s in segments]}
         try:
+            headers = dict(pin_kwargs['headers'])
             async with get_webhook_semaphore():
-                client = get_webhook_client()
+                if transport:
+                    headers.update(transport.delivery_headers(uid, url, payload))
+                client = get_pinned_delivery_client() if transport else get_webhook_client()
+                if ownership is not None:
+                    await ownership.check()
+                    if not await ownership.begin(webhook_effect):
+                        return
                 response = await client.post(
                     pinned_url,
-                    json={"session_id": uid, "segments": [transcript_segment_for_client(s) for s in segments]},
-                    headers=pin_kwargs['headers'],
+                    json=payload,
+                    headers=headers,
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
                 )
             if response.status_code < 200 or response.status_code >= 300:
+                if ownership is not None:
+                    await ownership.finish(webhook_effect)
+                    await ownership.check()
                 journey_attempt.fail('upstream_rejected')
                 cb.record_failure()
                 error_str = f'HTTP {response.status_code}'
@@ -1047,10 +977,18 @@ async def _async_trigger_realtime_integrations(
                 return
 
             journey_attempt.succeed()
+            if ownership is not None:
+                if not await ownership.finish(webhook_effect):
+                    raise AppIntegrationOwnershipLost('app integration request token was lost')
+                await ownership.check()
             cb.record_success()
+            if ownership is not None:
+                await ownership.check()
             await run_blocking(db_executor, record_app_webhook_success, app.id)
 
             if (app.uid is None or app.uid != uid) and conversation_id is not None:
+                if ownership is not None:
+                    await ownership.check()
                 await run_blocking(
                     db_executor,
                     record_app_usage,
@@ -1065,12 +1003,6 @@ async def _async_trigger_realtime_integrations(
                 if not response_data:
                     return
 
-                # message
-                message = response_data.get('message', '')
-                if message and len(message) > 5:
-                    await send_app_notification_async(uid, app.name, app.id, message)
-                    results[app.id] = message
-
                 # proactive_notification
                 # The webhook contract (docs/doc/developer/apps/Notifications.mdx)
                 # documents a response shape with no ``notification`` object —
@@ -1078,7 +1010,22 @@ async def _async_trigger_realtime_integrations(
                 # An absent notification is that documented no-op, not an error:
                 # skip dispatch instead of forwarding ``None`` into a processor
                 # whose old guard logged it at ERROR level on every such call.
-                if app.has_capability("proactive_notification") and 'notification' in response_data:
+                ordinary_message = response_data.get('message', '')
+                ordinary_ok = isinstance(ordinary_message, str) and len(ordinary_message) > 5
+                process_notification = app.has_capability("proactive_notification") and 'notification' in response_data
+                if ordinary_ok:
+                    if ownership is None:
+                        await send_app_notification_async(uid, app.name, app.id, ordinary_message)
+                        results[app.id] = ordinary_message
+                    else:
+                        effect = f'app:{app.id}:ordinary_fcm'
+                        if await ownership.begin(effect):
+                            await ownership.check()
+                            await send_app_notification_async(uid, app.name, app.id, ordinary_message)
+                            await ownership.finish(effect)
+                            results[app.id] = ordinary_message
+
+                if process_notification:
                     with track_usage(uid, Features.REALTIME_INTEGRATIONS):
                         message = await run_blocking(
                             postprocess_executor,
@@ -1086,16 +1033,29 @@ async def _async_trigger_realtime_integrations(
                             uid,
                             app,
                             response_data.get('notification'),
+                            ownership,
                         )
                     if message:
                         results[app.id] = message
             except Exception:
+                if ownership is not None:
+                    try:
+                        await ownership.check()
+                    except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):
+                        raise
                 pass
 
+        except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):
+            raise
         except Exception as e:
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
             cb.record_failure()
             error_str = type(e).__name__
+            if ownership is not None:
+                try:
+                    await ownership.check()
+                except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):
+                    raise
             action = await run_blocking(db_executor, record_app_webhook_failure, app.id, 0, error_str)
             await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str)
             logger.error(f"App integration error: {e}")
@@ -1108,16 +1068,44 @@ async def _async_trigger_realtime_integrations(
     for key, message in results.items():
         if not message:
             continue
-        messages.append(await run_blocking(db_executor, add_app_message, message, key, uid))
-        await run_blocking(
-            db_executor,
-            redis_db.publish_proactive_message,
-            uid,
-            key,
-            app_name_by_id.get(key, 'Omi'),
-            message,
-            conversation_id,
-        )
+        if ownership is None:
+            messages.append(await run_blocking(db_executor, add_app_message, message, key, uid))
+            await run_blocking(
+                db_executor,
+                redis_db.publish_proactive_message,
+                uid,
+                key,
+                app_name_by_id.get(key, 'Omi'),
+                message,
+                conversation_id,
+            )
+        else:
+            app_message_effect = f'app:{key}:chat_message'
+            if await ownership.begin(app_message_effect):
+                stored = await run_blocking(
+                    db_executor,
+                    add_app_message,
+                    message,
+                    key,
+                    uid,
+                    conversation_id,
+                    request_id=ownership.claim.request_id,
+                    owner_token=ownership.claim.token,
+                    owner_epoch=ownership.claim.epoch,
+                )
+                await ownership.finish(app_message_effect)
+                messages.append(stored)
+            publish_effect = f'app:{key}:listen_publish'
+            if await ownership.begin(publish_effect):
+                await run_blocking(
+                    db_executor,
+                    publish_proactive_message,
+                    ownership.claim,
+                    key,
+                    app_name_by_id.get(key, 'Omi'),
+                    message,
+                    conversation_id,
+                )
 
     return messages
 

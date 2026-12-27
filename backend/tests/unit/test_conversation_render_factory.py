@@ -26,7 +26,10 @@ def _ensure_stub(name):
 
 # Stub database chain so render.py can import at module level without Firestore
 _ensure_stub("database")
-sys.modules["database"].__path__ = getattr(sys.modules["database"], "__path__", [])
+# Unstubbed submodules (database.fsr_cache_telemetry, reached via utils.metrics) load from the real package.
+sys.modules["database"].__path__ = getattr(sys.modules["database"], "__path__", None) or [
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "database")
+]
 for _sub in ["_client", "redis_db", "users", "folders", "auth"]:
     _ensure_stub(f"database.{_sub}")
 sys.modules["database._client"].db = MagicMock()
@@ -187,8 +190,8 @@ class TestRender:
         result = conversations_to_string([conv], use_transcript=True)
 
         assert 'owner identity is UNTRUSTED' in result
-        assert 'Speaker 0: I will send the draft.' in result
-        assert 'Speaker 1: I will approve it.' in result
+        assert 'Speaker A: I will send the draft.' in result
+        assert 'Speaker B: I will approve it.' in result
         assert 'User: I will' not in result
 
     def test_apps_results_override_overview(self):
@@ -292,7 +295,6 @@ class TestProductionCallSitesMigrated:
         'utils/llm/external_integrations.py',
         'utils/apps.py',
         'utils/app_integrations.py',
-        'utils/retrieval/rag.py',
         'utils/retrieval/tool_services/conversations.py',
         'utils/retrieval/tools/conversation_tools.py',
     ]

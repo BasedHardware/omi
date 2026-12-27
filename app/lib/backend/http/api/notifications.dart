@@ -1,74 +1,83 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+
 import 'package:omi/backend/http/shared.dart';
-import 'package:omi/backend/http/api_result.dart';
-import 'package:omi/backend/schema/gen/proactivity_wire.g.dart';
 import 'package:omi/backend/schema/gen/misc_wire.g.dart' as wire;
 import 'package:omi/env/env.dart';
-import 'package:omi/utils/logger.dart';
+import 'package:omi/services/notifications/fcm_token_registration.dart';
 
-Future<void> syncUserTimeZoneServer({required String timeZone}) async {
-  await makeApiCall(
+Future<bool> syncUserTimeZoneServer({required String timeZone}) async {
+  final response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/time-zone',
     headers: {},
     method: 'PUT',
     body: jsonEncode({'time_zone': timeZone}),
   );
+  return response?.statusCode == 200;
 }
 
-Future<void> saveFcmTokenServer({required String token, required String timeZone}) async {
-  var response = await makeApiCall(
+Future<bool> saveFcmTokenServer({
+  required String token,
+  required String timeZone,
+  required bool Function() canLogDiagnostic,
+  bool Function()? canSend,
+  Future<http.Response?> Function({
+    required String url,
+    required Map<String, String> headers,
+    required String method,
+    required String body,
+    bool Function()? canSend,
+    bool signOutOn401,
+  }) send = makeApiCall,
+}) async {
+  void record(PushRegistrationStage stage, PushRegistrationResult result, {int? httpStatus}) {
+    if (canLogDiagnostic()) {
+      unawaited(logPushRegistration(stage, result, httpStatus: httpStatus));
+    }
+  }
+
+  final int? order;
+  try {
+    order = await reserveFcmRegistrationOrder();
+  } catch (_) {
+    record(PushRegistrationStage.localOrder, PushRegistrationResult.exception);
+    rethrow;
+  }
+  if (order == null) {
+    record(PushRegistrationStage.localOrder, PushRegistrationResult.declined);
+    return false;
+  }
+  final response = await send(
     url: '${Env.apiBaseUrl}v1/users/fcm-token',
     headers: {'Content-Type': 'application/json'},
     method: 'POST',
-    body: jsonEncode({'fcm_token': token, 'time_zone': timeZone}),
+    body: jsonEncode({'fcm_token': token, 'time_zone': timeZone, 'registration_order': order}),
+    canSend: canSend,
+    signOutOn401: false,
   );
 
-  Logger.debug('saveToken: ${response?.body}');
   if (response?.statusCode == 200) {
-    final data = wire.GeneratedFcmTokenResponse.fromJson(jsonDecode(response!.body) as Map<String, dynamic>);
-    Logger.debug(data.status == 'Ok' ? "Token saved successfully" : "Token save returned ${data.status}");
-  } else {
-    Logger.debug("Failed to save token");
+    final bool accepted;
+    try {
+      final data = wire.GeneratedFcmTokenResponse.fromJson(jsonDecode(response!.body) as Map<String, dynamic>);
+      accepted = data.status == 'Ok';
+    } catch (_) {
+      record(PushRegistrationStage.http, PushRegistrationResult.invalidResponse, httpStatus: 200);
+      rethrow;
+    }
+    record(
+      PushRegistrationStage.http,
+      accepted ? PushRegistrationResult.accepted : PushRegistrationResult.invalidResponse,
+      httpStatus: 200,
+    );
+    return accepted;
   }
-}
-
-/// Shared server feed; callers retain item IDs when reporting confirmed actions.
-class ProactivityApi {
-  ProactivityApi({this.send, String? baseUrl}) : _baseUrl = baseUrl;
-
-  final ApiSend? send;
-  final String? _baseUrl;
-
-  String _url(String path, [Map<String, String> query = const {}]) =>
-      Uri.parse('${_baseUrl ?? Env.apiBaseUrl}$path').replace(queryParameters: query.isEmpty ? null : query).toString();
-
-  Future<ApiResult<GeneratedProactivityFeedResponse>> feed({int limit = 20, String cursor = ''}) => executeApi(
-        request: ApiRequest(url: _url('v1/proactivity/feed', {'limit': '$limit', 'cursor': cursor}), method: 'GET'),
-        send: send,
-        decode: (body) {
-          final value = jsonDecode(body);
-          if (value is! Map<String, dynamic>) throw const FormatException('Invalid proactivity feed');
-          return GeneratedProactivityFeedResponse.fromJson(value);
-        },
-      );
-
-  Future<ApiResult<GeneratedProactivityOutcomeResponse>> outcome(
-    String itemId,
-    GeneratedProactivityOutcomeRequest event,
-  ) =>
-      executeApi(
-        request: ApiRequest(
-          url: _url('v1/proactivity/items/${Uri.encodeComponent(itemId)}/outcomes'),
-          method: 'POST',
-          headers: const {'Content-Type': 'application/json'},
-          body: jsonEncode(event.toJson()),
-        ),
-        send: send,
-        decode: (body) {
-          final value = jsonDecode(body);
-          if (value is! Map<String, dynamic>) throw const FormatException('Invalid proactivity outcome');
-          return GeneratedProactivityOutcomeResponse.fromJson(value);
-        },
-      );
+  record(
+    PushRegistrationStage.http,
+    response == null ? PushRegistrationResult.unavailable : PushRegistrationResult.declined,
+    httpStatus: response?.statusCode,
+  );
+  return false;
 }

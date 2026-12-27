@@ -22,13 +22,7 @@ diarizer/               # Subservice: speaker audio analysis (separate Docker, G
                         #   - POST /v1/embedding — speaker vector extraction (pyannote/embedding)
                         #   - POST /v2/embedding — alt speaker vectors (wespeaker-voxceleb-resnet34-LM)
 
-nllb_translation/       # Subservice: self-hosted NLLB translation (separate Docker, GPU/CUDA)
-                        #   - POST /v1/translate — batch sentence translation (NLLB-200 + CTranslate2)
-                        #   - Prometheus metrics at /metrics, health at /health, readiness at /ready
-                        #   - Fallback to Gemini 2.5 Flash-Lite when NLLB is unavailable
-
 modal/                  # Serverless GPU services (deployed on Modal) + Cloud Run Jobs
                         #   - VAD: voice activity detection (pyannote/voice-activity-detection)
                         #   - notifications-job: hourly push notifications + X sync (Cloud Run Job)
-                        #   - memory-maintenance-job: canonical ST→LT maintenance (Cloud Run Job)
 ```

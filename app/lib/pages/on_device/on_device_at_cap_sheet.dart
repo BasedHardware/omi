@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:omi/models/subscription.dart';
 import 'package:omi/backend/schema/gen/storefront_wire.g.dart';
 
 import 'package:omi/pages/on_device/on_device_components.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/pages/held_audio/allowance_block_observation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 enum OnDeviceAtCapChoice { transcribeOnPhone, upgrade }
 
@@ -11,14 +14,21 @@ enum OnDeviceAtCapChoice { transcribeOnPhone, upgrade }
 /// upgrade. Returns the reader's choice, or null when they close the sheet. Recording continues
 /// either way.
 Future<OnDeviceAtCapChoice?> showOnDeviceAtCapSheet(BuildContext context,
-    {DateTime? liveHoursReturnOn, GeneratedStorefrontCapChoice? copy, ValueChanged<bool>? onDontAskAgain}) {
+    {DateTime? liveHoursReturnOn,
+    GeneratedStorefrontCapChoice? copy,
+    ValueChanged<bool>? onDontAskAgain,
+    UserSubscriptionResponse? subscription}) {
   return showOmiSheet<OnDeviceAtCapChoice>(
     context: context,
-    builder: (sheetContext) => OnDeviceAtCapSheet(
-      liveHoursReturnOn: liveHoursReturnOn,
-      copy: copy,
-      onDontAskAgain: onDontAskAgain,
-      onContinue: (choice) => Navigator.of(sheetContext).pop(choice),
+    builder: (sheetContext) => AllowanceBlockObservation(
+      subscription: subscription,
+      source: AllowanceBlockShownSource.onDeviceAtCap,
+      child: OnDeviceAtCapSheet(
+        liveHoursReturnOn: liveHoursReturnOn,
+        copy: copy,
+        onDontAskAgain: onDontAskAgain,
+        onContinue: (choice) => Navigator.of(sheetContext).pop(choice),
+      ),
     ),
   );
 }

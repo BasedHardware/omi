@@ -124,9 +124,10 @@ async def x_oauth_callback(
     error: Optional[str] = Query(None),
 ):
     if error or not code or not state:
-        return _redirect_html(f'{DEFAULT_DEEP_LINK}?error={error or "missing_code"}', False, 'Connection cancelled')
+        error_code = 'access_denied' if error else 'missing_code'
+        return _redirect_html(f'{DEFAULT_DEEP_LINK}?error={error_code}', False, 'Connection cancelled')
 
-    st = x_connector.consume_oauth_state(state)
+    st = await run_blocking(db_executor, x_connector.consume_oauth_state, state)
     if not st:
         return _redirect_html(f'{DEFAULT_DEEP_LINK}?error=invalid_state', False, 'Link expired')
 

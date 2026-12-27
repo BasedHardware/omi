@@ -3,12 +3,11 @@
 from functools import lru_cache
 from pathlib import Path
 import json
+import os
 from typing import Any, Callable, Literal
 
-from config import ladder_v1 as ladder_policy
 from models.storefront import (
     StorefrontCapChoice,
-    ChatAtCap,
     StorefrontCurrent,
     StorefrontPrice,
     StorefrontResponse,
@@ -16,9 +15,9 @@ from models.storefront import (
     StorefrontUsage,
 )
 from models.users import Subscription
+from utils import local_currency
 from utils.storefront_copy import (
     copy_for,
-    chat_at_cap,
     format_date,
     format_money,
     blocked_line,
@@ -169,12 +168,14 @@ def offered_intervals(
     return ordered
 
 
-def _valid_price_rows(rows: list[dict[str, Any]], *, current: bool = False) -> list[dict[str, Any]]:
+def _valid_price_rows(
+    rows: list[dict[str, Any]], *, current: bool = False, currency: str = 'usd'
+) -> list[dict[str, Any]]:
     valid = [
         row
         for row in rows
         if isinstance(row.get('id'), str)
-        and row.get('currency') == 'usd'
+        and row.get('currency') == currency
         and type(row.get('unit_amount')) is int
         and row['unit_amount'] > 0
         and (current or row.get('active') is True)
@@ -192,8 +193,10 @@ def _prices_for(
     locale: str | None,
     current: bool = False,
     switch_yearly: bool = False,
+    currency: str = 'usd',
+    money: Callable[[int, str], str] | None = None,
 ) -> list[StorefrontPrice]:
-    valid = _valid_price_rows(rows, current=current)
+    valid = _valid_price_rows(rows, current=current, currency=currency)
     monthly = next((row for row in valid if row['recurring']['interval'] == 'month'), None)
     monthly_minor = monthly['unit_amount'] if monthly else None
     rendered = []
@@ -208,6 +211,7 @@ def _prices_for(
             currency=row['currency'],
             monthly_minor=monthly_minor,
             locale=locale,
+            **({'money': money} if money is not None else {}),
         )
         if switch_yearly and interval == 'year' and monthly_minor is not None:
             # The toggle can still read Monthly. Keep the headline on the price
@@ -219,6 +223,9 @@ def _prices_for(
                 currency=row['currency'],
                 locale=locale,
             )
+            if payload['cta_label']:
+                payload['cta_label_template'] = copy_for(locale)['cta']['switch_yearly']
+                payload['saving_minor'] = monthly_minor * 12 - row['unit_amount']
         rendered.append(StorefrontPrice(**payload))
     return rendered
 
@@ -230,9 +237,15 @@ def _compact(*, is_current: bool, action: str, prices: list[StorefrontPrice]) ->
     return not any(price.cta_label for price in prices)
 
 
-def _free_price(currency: str, locale: str | None) -> StorefrontPrice:
+def _free_price(currency: str, locale: str | None, money: Callable[[int, str], str] | None = None) -> StorefrontPrice:
     rendered = render_price(
-        price_id=None, interval='month', amount_minor=0, currency=currency, monthly_minor=None, locale=locale
+        price_id=None,
+        interval='month',
+        amount_minor=0,
+        currency=currency,
+        monthly_minor=None,
+        locale=locale,
+        **({'money': money} if money is not None else {}),
     )
     # The paid renewal sentence does not apply to the zero price.
     rendered['renewal_line'] = None
@@ -284,13 +297,29 @@ def build_storefront(
     source: str | None = None,
     trigger: str | None = None,
     locale: str | None = None,
+    subscription_currency: str | None = None,
 ) -> StorefrontResponse:
     del source  # Opening surface is accepted; header selection uses trigger, legacy, and usage.
     current_plan = subscription.plan.value
     current_price_id = subscription.current_price_id
     binding_set = set(bindings)
     legacy = is_legacy_plan(current_plan, current_price_id, binding_set)
-    current_row = _retrieve(retrieve_price, current_price_id)
+    current_row: dict[str, Any] | None = _retrieve(retrieve_price, current_price_id)
+    # A subscription billed through a local currency option keeps that currency on every
+    # card; USD offers are dropped rather than shown in a foreign currency.
+    offer_currency = 'usd'
+    money = None
+    if subscription_currency == local_currency.UNKNOWN_CURRENCY:
+        current_row = None  # billed currency unreadable: show no price rather than the base one
+    elif current_row and subscription_currency and current_row.get('currency') != subscription_currency:
+        try:
+            amount = local_currency.billed_option_amount(current_row, subscription_currency)
+        except local_currency.OptionLookupFailed:
+            amount, current_row = None, None  # unknown: show no price rather than the base one
+        if amount is not None:
+            offer_currency = subscription_currency
+            money = local_currency.display_money
+            current_row = {**(current_row or {}), 'currency': offer_currency, 'unit_amount': amount}
     current_interval = None
     current_amount = None
     current_currency = 'usd'
@@ -339,13 +368,13 @@ def build_storefront(
                 row = _retrieve(retrieve_price, price_id)
                 if row and (row.get('recurring') or {}).get('interval') == registration['interval']:
                     rows.append(row)
-        available = [row['recurring']['interval'] for row in _valid_price_rows(rows)]
+        available = [row['recurring']['interval'] for row in _valid_price_rows(rows, currency=offer_currency)]
         if plan == 'basic':
             available = ['month']
         is_current = plan == current_plan and not legacy
         switch = False
         if plan == 'basic':
-            prices = [_free_price(currency, locale)]
+            prices = [_free_price(offer_currency if money else currency, locale, money)]
         else:
             resubscribe_this = resubscribe_only and is_current
             offered = offered_intervals(
@@ -357,7 +386,14 @@ def build_storefront(
                 legacy=legacy,
             )
             want_switch = is_current and current_interval == 'month' and not resubscribe_only and 'year' in offered
-            prices = _prices_for(rows, offered=offered, locale=locale, switch_yearly=want_switch)
+            prices = _prices_for(
+                rows,
+                offered=offered,
+                locale=locale,
+                switch_yearly=want_switch,
+                currency=offer_currency,
+                money=money,
+            )
             if want_switch and subscription.current_period_end:
                 for item in prices:
                     if item.interval == 'year' and item.cta_label:
@@ -368,12 +404,16 @@ def build_storefront(
                             )
                             for line in copy_for(locale)['prices']['confirm_yearly_lines']
                         ]
+                        item.confirm_line_templates = [
+                            line.format(date=format_date(subscription.current_period_end, locale), amount='{price}')
+                            for line in copy_for(locale)['prices']['confirm_yearly_lines']
+                        ]
             if resubscribe_this and current_price_id:
                 prices = [item for item in prices if item.price_id == current_price_id]
             switch = want_switch and any(item.cta_label for item in prices)
             if want_switch and not switch:
                 month_offered = ['month'] if 'month' in available else []
-                prices = _prices_for(rows, offered=month_offered, locale=locale)
+                prices = _prices_for(rows, offered=month_offered, locale=locale, currency=offer_currency, money=money)
         if plan != 'basic' and not prices and plan != 'architect':
             continue
         action = tier_action(
@@ -434,7 +474,9 @@ def build_storefront(
                 resubscribe_only=resubscribe_only,
                 legacy=legacy,
             )
-            current_prices = _prices_for([current_row], offered=offered, locale=locale, current=True)
+            current_prices = _prices_for(
+                [current_row], offered=offered, locale=locale, current=True, currency=offer_currency, money=money
+            )
             if resubscribe_only and current_price_id:
                 current_prices = [item for item in current_prices if item.price_id == current_price_id]
         if action == 'checkout' and not current_prices:
@@ -469,25 +511,22 @@ def build_storefront(
         legacy=legacy,
         locale=locale,
         currency=current_currency,
+        price_label=money(current_amount, current_currency) if money and current_amount is not None else None,
+    )
+    line_template, _ = current_line(
+        plan_id=current_plan,
+        plan_name_text=plan_name(current_plan, ladder),
+        amount_minor=current_amount,
+        interval=current_interval,
+        period_end=subscription.current_period_end,
+        cancel=subscription.cancel_at_period_end,
+        legacy=legacy,
+        locale=locale,
+        currency=current_currency,
+        price_label='{price}',
     )
     at_cap = None
     chat_pause = None
-    if (
-        ladder_policy.enabled('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED')
-        and not legacy
-        and usage.kind == 'usage_budget'
-        and usage.percent is not None
-        and usage.percent >= 100
-        and usage.period_id is not None
-    ):
-        from datetime import datetime, timezone
-
-        # usage period_id is the charged calendar month; reset is its next month.
-        year, month = map(int, usage.period_id.split('-'))
-        reset_at = int(datetime(year + (month == 12), month % 12 + 1, 1, tzinfo=timezone.utc).timestamp())
-        chat_pause = ChatAtCap(**chat_at_cap(current_plan, reset_at, locale))
-        at_cap = dict(copy_for(locale)['at_cap'])
-        at_cap['body'] = at_cap['body'].format(date=format_date(reset_at, locale))
     return StorefrontResponse(
         chat_at_cap=chat_pause,
         at_cap=StorefrontCapChoice(**at_cap) if at_cap is not None else None,
@@ -512,7 +551,135 @@ def build_storefront(
             cancel_at_period_end=subscription.cancel_at_period_end,
             line=line,
             legacy_note=note,
+            amount_minor=current_amount,
+            currency=current_currency if current_amount is not None else None,
+            line_template=line_template if current_amount is not None else None,
         ),
         usage=usage,
         yearly_toggle_label=None if resubscribe_only else yearly_toggle_label(_sheet_months_free(tiers), locale),
+    )
+
+
+def _configured_unlimited_v2_rows(retrieve_price: Callable[[str], dict[str, Any]]) -> list[dict[str, Any]]:
+    """Live Stripe rows for the configured Omi Pro (`unlimited_v2`) prices.
+
+    Mirrors `_configured_plan_price_id(PRIMARY_BILLING_ENV_VARS[unlimited_v2])`
+    in utils.subscription without importing it (that would cycle). A missing
+    env price or a failed retrieval just drops that interval.
+    """
+    rows = []
+    for interval, env in (
+        ('month', 'STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID'),
+        ('year', 'STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID'),
+    ):
+        price_id = os.getenv(env)
+        if not price_id:
+            continue
+        row = _retrieve(retrieve_price, price_id)
+        if row and (row.get('recurring') or {}).get('interval') == interval:
+            rows.append(row)
+    return rows
+
+
+def build_single_plan_storefront(
+    *,
+    catalog_revision: int,
+    subscription: Subscription,
+    usage: StorefrontUsage,
+    retrieve_price: Callable[[str], dict[str, Any]],
+    trigger: str | None = None,
+    locale: str | None = None,
+    local_offer: local_currency.BuyerOffer | None = None,
+) -> StorefrontResponse | None:
+    """Omi Pro (`unlimited_v2`) offer sheet for a buyer with no current paid plan.
+
+    Omi Pro is the only plan sold, on every platform. The ladder sheet has no
+    Omi Pro card, so this single-tier v2 sheet is served instead; current
+    subscribers keep the ladder sheet via `build_storefront`.
+
+    With ``local_offer`` (utils.local_currency.new_buyer_offer) every price, the Free card
+    included, is in the buyer's currency; None when a configured price is not in the offer.
+    """
+    ladder = load_ladder()
+    current_plan = subscription.plan.value
+    raw_currency = ladder.get('currency')
+    currency = raw_currency if isinstance(raw_currency, str) else 'usd'
+    rows = _configured_unlimited_v2_rows(retrieve_price)
+    money = None
+    local_currency_code = local_offer.currency if local_offer else None
+    if local_offer and local_currency_code:
+        amounts = local_offer.amounts or {}
+        if len(rows) != 2 or any(row['id'] not in amounts for row in rows):
+            return None
+        rows = [{**row, 'currency': local_currency_code, 'unit_amount': amounts[row['id']]} for row in rows]
+        currency, money = local_currency_code, local_currency.display_money
+    prices = _prices_for(
+        rows, offered=['month', 'year'], locale=locale, currency=local_currency_code or 'usd', money=money
+    )
+    action: Literal['checkout', 'current', 'none'] = 'checkout' if prices else 'none'
+    tier = StorefrontTier(
+        tier_id='unlimited_v2:single_plan',
+        plan_id='unlimited_v2',
+        name=plan_name('unlimited_v2', ladder),
+        recommended=bool(prices),
+        is_current=False,
+        hours_line=hours_line('unlimited_v2', locale),
+        bullets=bullets('unlimited_v2', trigger, locale),
+        action=action,
+        cta_label=cta_label(action=action, tier_plan='unlimited_v2', current_plan=current_plan, locale=locale),
+        blocked_line=None,
+        compact=False,
+        prices=prices,
+    )
+    # The Free current card keeps the sheet shape every other golden has (a
+    # current row: no bullets, no CTA, the $0 price) so clients render the Omi
+    # Pro offer next to where the buyer already is.
+    free_tier = StorefrontTier(
+        tier_id='basic:single_plan',
+        plan_id='basic',
+        name=plan_name('basic', ladder),
+        recommended=False,
+        is_current=True,
+        hours_line=hours_line('basic', locale),
+        bullets=[],
+        action='current',
+        cta_label=None,
+        blocked_line=None,
+        compact=True,
+        prices=[_free_price(currency, locale, money)],
+    )
+    line, _ = current_line(
+        plan_id=current_plan,
+        plan_name_text=plan_name(current_plan, ladder),
+        amount_minor=None,
+        interval=None,
+        period_end=subscription.current_period_end,
+        cancel=subscription.cancel_at_period_end,
+        legacy=False,
+        locale=locale,
+    )
+    return StorefrontResponse(
+        catalog_revision=catalog_revision,
+        header=header(
+            legacy=False,
+            trigger=trigger,
+            percent=usage.percent,
+            mcp_daily_cap=_mcp_cap(ladder, current_plan),
+            locale=locale,
+            cancel_scheduled=False,
+            plan_name_text=plan_name(current_plan, ladder),
+            period_end=None,
+        ),
+        tiers=[tier, free_tier],
+        current=StorefrontCurrent(
+            plan_id=current_plan,
+            name=plan_name(current_plan, ladder),
+            price_id=subscription.current_price_id,
+            interval=None,
+            legacy=False,
+            cancel_at_period_end=subscription.cancel_at_period_end,
+            line=line,
+        ),
+        usage=usage,
+        yearly_toggle_label=yearly_toggle_label(_sheet_months_free([tier]), locale),
     )

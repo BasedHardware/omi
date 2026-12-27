@@ -7,6 +7,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from utils.listen_session_bootstrap import project_listen_connect_decisions
+from utils.transcription_allowance import TranscriptionAllowance
+
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 BOOTSTRAP_PATH = BACKEND_DIR / "utils" / "listen_session_bootstrap.py"
 RUNTIME_PATH = BACKEND_DIR / "routers" / "listen" / "runtime.py"
@@ -26,7 +29,7 @@ def test_bootstrap_offloads_firestore_reads():
                 awaited_targets.append(call.args[1].id)
     for required in (
         "is_exists_user",
-        "has_transcription_credits",
+        "resolve_transcription_allowance",
         "get_user_transcription_preferences",
         "get_enforcement_stage",
         "is_dg_budget_exhausted",
@@ -42,12 +45,10 @@ def test_runtime_uses_listen_connect_bootstrap():
     assert "load_listen_connect_base" in bootstrap
     assert "finalize_listen_connect_context" in bootstrap
     assert "get_user_transcription_preferences(" not in bootstrap
-    assert "has_transcription_credits(" not in bootstrap
+    assert "resolve_transcription_allowance(" not in bootstrap
 
 
 def test_project_listen_connect_decisions_pins_vocabulary_and_translation():
-    from utils.listen_session_bootstrap import project_listen_connect_decisions
-
     single_language_mode, vocabulary, language, translation_language = project_listen_connect_decisions(
         language="auto",
         onboarding_mode=False,
@@ -76,7 +77,7 @@ async def test_load_listen_connect_context_returns_offloaded_state():
         new=AsyncMock(
             side_effect=[
                 True,
-                True,
+                TranscriptionAllowance("managed", None, "plan_unlimited"),
                 prefs,
                 "none",
                 False,
@@ -101,7 +102,7 @@ async def test_load_listen_connect_context_returns_offloaded_state():
 
 @pytest.mark.asyncio
 async def test_custom_stt_skips_stt_credits_but_still_admits(monkeypatch):
-    """#7690: custom-STT never asks has_transcription_credits; connect still admits."""
+    """#7690: custom-STT never asks resolve_transcription_allowance; connect still admits."""
     from utils import listen_session_bootstrap as bootstrap
 
     called: list[str] = []
@@ -109,7 +110,7 @@ async def test_custom_stt_skips_stt_credits_but_still_admits(monkeypatch):
     async def fake_run_blocking(_executor, fn, *args, **kwargs):
         name = getattr(fn, "__name__", "")
         called.append(name)
-        if name == "has_transcription_credits":
+        if name == "resolve_transcription_allowance":
             raise AssertionError("custom-STT must skip STT credits")
         if name == "is_exists_user":
             return True
@@ -130,7 +131,7 @@ async def test_custom_stt_skips_stt_credits_but_still_admits(monkeypatch):
     )
 
     assert ctx.user_has_credits is True
-    assert "has_transcription_credits" not in called
+    assert "resolve_transcription_allowance" not in called
     assert "is_exists_user" in called
 
 
@@ -149,6 +150,7 @@ async def test_expired_fair_use_restriction_does_not_meter_dg_budget(monkeypatch
     redis_client.get.return_value = None
     monkeypatch.setattr(fair_use, "fair_use_db", fair_use_db)
     monkeypatch.setattr(fair_use, "redis_client", redis_client)
+    monkeypatch.setattr(fair_use, "FAIR_USE_THROTTLE_DECAY_ENABLED", True)
 
     async def fake_run_blocking(_executor, fn, *args, **kwargs):
         name = getattr(fn, "__name__", "")
@@ -156,8 +158,10 @@ async def test_expired_fair_use_restriction_does_not_meter_dg_budget(monkeypatch
             return fn(*args, **kwargs)
         if name == "is_dg_budget_exhausted":
             raise AssertionError("an expired restriction must not meter the DG budget")
-        if name in ("is_exists_user", "has_transcription_credits"):
+        if name == "is_exists_user":
             return True
+        if name == "resolve_transcription_allowance":
+            return TranscriptionAllowance("managed", None, "plan_unlimited")
         if name == "get_user_transcription_preferences":
             return {"single_language_mode": True, "vocabulary": [], "language": "en"}
         raise AssertionError(f"unexpected offload {name}")
@@ -166,11 +170,23 @@ async def test_expired_fair_use_restriction_does_not_meter_dg_budget(monkeypatch
     monkeypatch.setattr(bootstrap, "FAIR_USE_RESTRICT_DAILY_DG_MS", 1800000)
     monkeypatch.setattr(bootstrap, "run_blocking", fake_run_blocking)
 
+    before = datetime.now(timezone.utc)
     base = await bootstrap.load_listen_connect_base("uid-expired-restrict", source="omi", use_custom_stt=False)
+    after = datetime.now(timezone.utc)
 
     assert base.fair_use_init_stage == "throttle"
     assert base.fair_use_track_dg_usage is False
     assert base.fair_use_dg_budget_exhausted is False
+    fair_use_db.update_fair_use_state.assert_called_once()
+    stage_entered_at = fair_use_db.update_fair_use_state.call_args.args[1]["stage_entered_at"]
+    assert before <= stage_entered_at <= after
     fair_use_db.update_fair_use_state.assert_called_once_with(
-        "uid-expired-restrict", {"stage": "throttle", "restrict_until": None}
+        "uid-expired-restrict",
+        {
+            "stage": "throttle",
+            "restrict_until": None,
+            "stage_entered_at": stage_entered_at,
+            "throttle_until": stage_entered_at + timedelta(days=7),
+            "warning_until": None,
+        },
     )

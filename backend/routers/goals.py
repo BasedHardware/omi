@@ -43,24 +43,6 @@ IdempotencyHeader = Annotated[str, Header(alias='Idempotency-Key', min_length=1,
 AccountGenerationHeader = Annotated[int, Header(alias='X-Account-Generation', ge=0)]
 
 
-@router.get('/v1/goals', tags=['goals'], response_model=Optional[GoalResponse])
-def get_current_goal(uid: str = Depends(auth.get_current_user_uid)) -> Optional[dict]:
-    """Get the current active goal for the user (backward compatibility)."""
-    goal = goals_db.get_user_goal(uid)
-    return normalize_goal_response(goal) if goal else None
-
-
-@router.get('/v1/goals/all', tags=['goals'], response_model=List[GoalResponse])
-def get_all_goals(
-    include_ended: bool = Query(False),
-    uid: str = Depends(auth.get_current_user_uid),
-) -> List[dict]:
-    """Get all active goals; canonical clients opt into ended history."""
-    goals = goals_db.get_all_goals(uid, include_inactive=include_ended)
-
-    return [normalize_goal_response(goal) for goal in goals]
-
-
 @router.get('/v1/goals/canonical/list', tags=['goals'], response_model=List[GoalResponse])
 def get_canonical_goals(
     include_ended: bool = Query(False),
@@ -213,15 +195,6 @@ def append_goal_progress_event(
         raise AssertionError('unreachable')
 
 
-@router.get('/v1/goals/{goal_id}/progress-events', tags=['goals'], response_model=list[GoalProgressEvent])
-def list_goal_progress_events(
-    goal_id: str,
-    limit: int = Query(100, ge=1, le=500),
-    uid: str = Depends(require_canonical_task_user),
-) -> list[GoalProgressEvent]:
-    return goals_db.list_goal_progress_events(uid, goal_id, limit=limit)
-
-
 @router.patch('/v1/goals/{goal_id}', tags=['goals'], response_model=GoalResponse)
 def update_goal(goal_id: str, updates: GoalUpdate, uid: str = Depends(auth.get_current_user_uid)) -> dict:
     """Update an existing goal."""
@@ -299,10 +272,13 @@ def get_current_goal_advice(
 ) -> dict:
     """Get AI-generated advice for the current active goal."""
     goal = goals_db.get_user_goal(uid)
-    if not goal:
+    if not goal or not goal.get('id'):
         return {'advice': 'Set a goal to get personalized advice!'}
 
-    return get_goal_advice(goal_id=goal['id'], uid=uid)
+    try:
+        return get_goal_advice(goal_id=goal['id'], uid=uid)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Goal not found")
 
 
 class ProgressExtractRequest(BaseModel):

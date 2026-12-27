@@ -4,7 +4,10 @@ Collection: users/{uid}/staged_tasks
 """
 
 import logging
+import json
+import functools
 import uuid
+from database.action_item_fence import fenced_action_item_commit
 from datetime import datetime, timezone
 from typing import Any, List, Optional
 
@@ -16,7 +19,8 @@ from ._client import db, get_firestore_client
 from .action_items_cache import bump_action_items_list_version
 from .firestore_index_registry import LEGACY_CONVERSATION_RECOVERY_QUERY
 import database.action_items as action_items_db
-from database.staged_promote_cache import invalidate_around_write
+from database import redis_db
+from database.staged_promote_cache import compatibility_version_key, invalidate_around_write
 
 logger = logging.getLogger(__name__)
 
@@ -54,13 +58,15 @@ def create_staged_task(uid: str, description: str, **kwargs) -> dict:
     """
     col = _user_col(uid, 'staged_tasks')
 
-    # Deduplicate
+    # Deduplicate against active (uncompleted) staged tasks
     desc_norm = action_items_db._normalize_description(description)
     for doc in col.stream():
-        if action_items_db._normalize_description(doc.to_dict().get('description', '')) == desc_norm:
-            existing = doc.to_dict()
-            existing['id'] = doc.id
-            return existing
+        data = doc.to_dict() or {}
+        if data.get('completed'):
+            continue
+        if action_items_db._normalize_description(data.get('description', '')) == desc_norm:
+            data['id'] = doc.id
+            return data
 
     task_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
@@ -68,10 +74,11 @@ def create_staged_task(uid: str, description: str, **kwargs) -> dict:
         'id': task_id,
         'description': description,
         'completed': False,
+        'relevance_score': kwargs.get('relevance_score', 0) if kwargs.get('relevance_score') is not None else 0,
         'created_at': now,
         'updated_at': now,
     }
-    for field in ('due_at', 'source', 'priority', 'metadata', 'category', 'relevance_score'):
+    for field in ('due_at', 'source', 'priority', 'metadata', 'category'):
         if field in kwargs and kwargs[field] is not None:
             doc[field] = kwargs[field]
 
@@ -105,6 +112,61 @@ def get_all_staged_tasks_for_migration(uid: str) -> List[dict[str, Any]]:
         data['id'] = snapshot.id
         items.append(data)
     return items
+
+
+@functools.lru_cache(maxsize=1)
+def _clear_redis():
+    return redis_db.create_bounded_redis_client(0.1)
+
+
+def load_clear_cursor(uid: str, generation: int) -> tuple[str, str, str]:
+    """A missing checkpoint or intervening write restarts the idempotent scan."""
+    try:
+        client = _clear_redis()
+        raw = client.get(f'staged-clear:v1:{generation}:{uid}')
+        if raw:
+            version, phase, after, evidence = json.loads(raw)
+            if version == str(client.get(compatibility_version_key(uid))):
+                return phase, after, evidence
+    except Exception:
+        logger.warning('Staged clear checkpoint unavailable')
+    return 'candidates', '', ''
+
+
+def save_clear_cursor(uid: str, generation: int, cursor: tuple[str, str, str] | None) -> None:
+    key = f'staged-clear:v1:{generation}:{uid}'
+    try:
+        client = _clear_redis()
+        if cursor is None:
+            client.delete(key)
+        else:
+            version = str(client.get(compatibility_version_key(uid)))
+            client.set(key, json.dumps([version, *cursor]), ex=3600)
+    except Exception:
+        logger.warning('Staged clear checkpoint write unavailable')
+        if cursor is not None:
+            raise
+
+
+def clear_page(uid: str, collection: str, after: str, limit: int, *, firestore_client=None):
+    """Page raw documents so malformed, completed and pre-completed-field rows all advance."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    rows = client.collection('users').document(uid).collection(collection)
+    query = rows.order_by('__name__')
+    if after:
+        query = query.start_after({'__name__': rows.document(after)})
+    return list(query.limit(limit).stream())
+
+
+def active_rows_by_id(uid: str, ids: list[str], *, firestore_client=None) -> dict[str, dict]:
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    rows = client.collection('users').document(uid).collection('staged_tasks')
+    active = {}
+    for snapshot in client.get_all([rows.document(key) for key in ids]):
+        data = snapshot.to_dict()
+        if data is not None and not data.get('completed'):
+            active[snapshot.id] = {**data, 'id': snapshot.id}
+    return active
 
 
 def get_active_staged_tasks_for_compatibility(uid: str) -> List[dict]:
@@ -460,7 +522,8 @@ def restore_legacy_conversation_items(
             delete_option = client.write_option(last_update_time=staged_snapshot.update_time)
             batch.delete(staged_ref, option=delete_option)
             try:
-                batch.commit()
+                with fenced_action_item_commit(uid):
+                    batch.commit()
             except (AlreadyExists, Conflict):
                 # An action-item collision preserves both copies for the next
                 # recovery pass or manual inspection.

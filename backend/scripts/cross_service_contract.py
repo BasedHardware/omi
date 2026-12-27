@@ -181,6 +181,20 @@ TASK_EDGES: tuple[TaskEdge, ...] = (
         audience_fallback=True,  # create_wake(): PROVIDER_STT_TASKS_OIDC_AUDIENCE or handler URL
         empty_target_ok=True,  # unset handler = provider-STT dispatch not configured on that host
         deadline_seconds=1500,
+        append_route=True,  # create_wake() joins ROUTE onto the handler origin, so the URL carries no path
+    ),
+    TaskEdge(
+        id='import-jobs',
+        route='/v2/internal/imports/limitless/run',
+        # utils/cloud_tasks.py dispatches Limitless import chunks whenever IMPORT_JOBS_HANDLER_URL is set.
+        dispatch_when={},
+        target_env='IMPORT_JOBS_HANDLER_URL',
+        dispatch_audience_env='IMPORT_JOBS_TASKS_OIDC_AUDIENCE',
+        verify_audience_env='IMPORT_JOBS_TASKS_OIDC_AUDIENCE',
+        verify_audience_fallback_env='IMPORT_JOBS_HANDLER_URL',
+        audience_fallback=True,  # _import_jobs_oidc_audience(): audience or handler URL
+        empty_target_ok=True,  # unset handler = falls back to in-process background task
+        deadline_seconds=1500,
     ),
 )
 
@@ -189,7 +203,6 @@ TASK_EDGES: tuple[TaskEdge, ...] = (
 # per-host behavior.
 COUPLED_FLAGS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ('BATCH_PIPELINE_HEAD_PRIORITY_ENABLED', ('gke/backend-listen', 'helm/batch-pipeline-worker')),
-    ('BATCH_PIPELINE_SHARED_LIVE_ENABLED', ('gke/backend-listen', 'helm/batch-pipeline-worker')),
     ('BATCH_PIPELINE_UNIT_SECONDS', ('cloud_run/backend-sync', 'gke/backend-listen', 'helm/batch-pipeline-worker')),
 )
 
@@ -198,6 +211,9 @@ COUPLED_FLAGS: tuple[tuple[str, tuple[str, ...]], ...] = (
 READER_SPLIT_SCOPES: dict[str, tuple[str, ...]] = {
     'helm/batch-pipeline-worker': ('BATCH_PIPELINE_', 'STT_CAP_', 'PARAKEET_'),
 }
+# Backend hosts whose overrides are role-local by design, so they never define the fleet value a
+# reader-split compares against.
+READER_SPLIT_ROLE_LOCAL: frozenset[str] = frozenset()
 
 # Charts rendered with ``helm template`` exactly like their deploy workflow does. Values files are
 # ``{env}_omi_{name}_values.yaml``; ``image_set`` is the workflow's --set-string image argument.
@@ -207,7 +223,8 @@ HELM_CHARTS: tuple[tuple[str, str, str], ...] = (
 
 # Process entrypoints (module paths under backend/) per deployment kind, for "who reads this flag".
 BACKEND_ENTRYPOINT = 'main'
-GKE_ENTRYPOINTS = {'backend-listen': BACKEND_ENTRYPOINT, 'pusher': 'pusher.main'}
+PARAKEET_ENTRYPOINT = 'parakeet.main'
+GKE_ENTRYPOINTS = {'backend-listen': BACKEND_ENTRYPOINT, 'pusher': 'pusher.main', 'parakeet': PARAKEET_ENTRYPOINT}
 
 # Keys whose literal values must never carry user identifiers in this public repository.
 UID_KEY_PATTERN = re.compile(r'(UID|USER|OWNER)S?_?(ALLOW|DENY)?LIST|_UIDS$|COHORT_UIDS|TEST_UIDS')
@@ -640,8 +657,8 @@ def _literal_key(node: ast.AST, constants: dict[str, str]) -> str | None:
     return None
 
 
-def _is_env_call(node: ast.AST, constants: dict[str, str]) -> str | None:
-    """Env key for os.getenv(K), os.environ.get(K), os.environ[K] and *env*(K) helpers; K literal or constant."""
+def _is_env_call(node: ast.AST, constants: dict[str, str], *, reads_env_mapping: bool = False) -> str | None:
+    """Env key for os.getenv(K), os.environ.get(K), os.environ[K], *env*(K) and shared boolean helpers."""
     if isinstance(node, ast.Call) and node.args:
         key = _literal_key(node.args[0], constants)
         if key is None:
@@ -651,11 +668,22 @@ def _is_env_call(node: ast.AST, constants: dict[str, str]) -> str | None:
         if name == 'getenv' or (
             name == 'get'
             and isinstance(func, ast.Attribute)
-            and isinstance(func.value, ast.Attribute)
-            and func.value.attr == 'environ'
+            and (
+                (isinstance(func.value, ast.Attribute) and func.value.attr == 'environ')
+                or (reads_env_mapping and isinstance(func.value, ast.Name) and func.value.id == 'env')
+            )
         ):
             return key
-        if 'env' in name.lower():
+        if 'env' in name.lower() or name in {
+            '_default_on',
+            'default_on',
+            'modes_default_on',
+            'rollout_default_on',
+            '_default_off',
+            'default_off',
+            'modes_default_off',
+            'rollout_default_off',
+        }:
             return key
     if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) and node.value.attr == 'environ':
         return _literal_key(node.slice, constants)
@@ -792,8 +820,14 @@ def scan_env_reads(source: Source, module_paths: list[str]) -> dict[str, EnvRead
     for rel, index in indexes.items():
         constants = {**shared, **index.constants}
         collections = {**shared_collections, **index.collections}
+        # Parakeet passes its process environment into StreamAdmissionController.from_env.
+        # These helpers receive an explicit env mapping instead of reading os.environ directly.
+        reads_env_mapping = rel in {
+            'backend/config/policy/kill_switches.py',
+            'backend/parakeet/admission.py',
+        }
         for node in index.candidates:
-            key = _is_env_call(node, constants)
+            key = _is_env_call(node, constants, reads_env_mapping=reads_env_mapping)
             if key:
                 read = reads.setdefault(key, EnvRead())
                 read.modules.add(rel)
@@ -826,6 +860,11 @@ def import_closure(source: Source, entrypoint: str) -> list[str]:
     paths: list[str] = []
     while stack:
         module = stack.pop()
+        # The standalone Parakeet image runs from its own source directory.
+        if entrypoint == PARAKEET_ENTRYPOINT and module and not module.startswith('parakeet.'):
+            local_module = f'parakeet.{module}'
+            if _module_path(source, local_module) is not None:
+                module = local_module
         if module in seen:
             continue
         seen.add(module)
@@ -983,6 +1022,8 @@ def _check_edge_audience(
     if not edge.audience_fallback and not edge.dispatch_audience_env and not edge.verify_audience_env:
         return
     sent = (deployment.env.get(edge.dispatch_audience_env, '') if edge.dispatch_audience_env else '').strip()
+    if edge.audience_fallback and not sent:
+        sent = (deployment.env.get(edge.target_env, '')).strip()
     verify_key = edge.verify_audience_env or ''
     verified = (target.env.get(verify_key, '') if verify_key else '').strip()
     fallback_key = edge.verify_audience_fallback_env or edge.target_env
@@ -1188,7 +1229,11 @@ def check_reader_split(ctx: Context) -> list[Violation]:
     never set on the separately deployed worker that also reads it)."""
     out: list[Violation] = []
     for model in ctx.models.values():
-        backend = [d for d in model.deployments.values() if d.entrypoint == BACKEND_ENTRYPOINT]
+        backend = [
+            d
+            for d in model.deployments.values()
+            if d.entrypoint == BACKEND_ENTRYPOINT and d.id not in READER_SPLIT_ROLE_LOCAL
+        ]
         for process in model.deployments.values():
             prefixes = READER_SPLIT_SCOPES.get(process.id)
             if not prefixes or process.entrypoint in (None, BACKEND_ENTRYPOINT):

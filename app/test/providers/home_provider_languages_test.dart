@@ -194,8 +194,19 @@ void main() {
       expect(provider.hasSetPrimaryLanguage, isFalse);
     });
 
+    testWidgets('does not open over consent for a returning person on a new install', (tester) async {
+      SharedPreferencesUtil().onboardingCompleted = true;
+      SharedPreferencesUtil().aiConsentGiven = false;
+
+      final provider = await start(tester);
+
+      expect(find.text('Tell us your primary language'), findsNothing);
+      expect(provider.hasSetPrimaryLanguage, isFalse);
+    });
+
     testWidgets('still opens once onboarding is done', (tester) async {
       SharedPreferencesUtil().onboardingCompleted = true;
+      SharedPreferencesUtil().aiConsentGiven = true;
 
       await start(tester);
 

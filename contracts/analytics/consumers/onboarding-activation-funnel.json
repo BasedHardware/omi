@@ -10,11 +10,17 @@
     "onboardingGetStartedTapped",
     "signInStarted",
     "signInFailed",
+    "signInFailureDetail",
+    "onboardingNotificationRequest",
     "onboardingPermissionResult",
     "devicePairingBlocked",
     "deviceScanEmpty",
     "deviceConnectFailed",
-    "deviceConnectFailureShown"
+    "deviceConnectFailureShown",
+    "devicePairingSettingsOpened",
+    "onboardingWaitingRoom",
+    "onboardingAboutYouAnswered",
+    "onboardingOrderShown"
   ],
   "namespace_property": "$app_namespace",
   "dimensions": [

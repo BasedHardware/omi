@@ -17,6 +17,8 @@ from types import ModuleType, SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
@@ -143,7 +145,12 @@ if not isinstance(getattr(sys.modules['database._client'], '__file__', None), st
     sys.modules['database._client'].document_id_from_seed = lambda seed: 'id-' + str(abs(hash(seed)) % (10**12))
 sys.modules['dependencies'].get_uid_from_mcp_api_key = MagicMock(return_value='user-1')
 sys.modules['dependencies'].get_current_user_id = MagicMock(return_value='user-1')
-sys.modules['dependencies'].require_mcp_scope = MagicMock(side_effect=lambda scope: MagicMock(name=f"require_{scope}"))
+sys.modules['dependencies'].require_mcp_scope = MagicMock(
+    side_effect=lambda scope, **kwargs: MagicMock(name=f"require_{scope}")
+)
+sys.modules['dependencies'].require_mcp_scope_auth = MagicMock(
+    side_effect=lambda scope: MagicMock(name=f"require_auth_{scope}")
+)
 sys.modules['utils.other.endpoints'].with_rate_limit = MagicMock(side_effect=lambda dependency, _policy: dependency)
 sys.modules['utils.other.endpoints'].with_rate_limit_context = MagicMock(
     side_effect=lambda dependency, _policy: dependency
@@ -153,6 +160,7 @@ sys.modules['utils.other.endpoints'].check_api_key_rate_limit = MagicMock()
 sys.modules['utils.apps'].update_personas_async = MagicMock()
 sys.modules['utils.executors'].db_executor = MagicMock()
 sys.modules['utils.executors'].postprocess_executor = MagicMock()
+sys.modules['utils.executors'].ExecutorSaturatedError = type('ExecutorSaturatedError', (RuntimeError,), {})
 sys.modules['utils.llm.memories'].identify_category_for_memory = MagicMock(return_value='other')
 sys.modules['firebase_admin.auth'].InvalidIdTokenError = type('InvalidIdTokenError', (Exception,), {})
 sys.modules['firebase_admin.auth'].ExpiredIdTokenError = type('ExpiredIdTokenError', (Exception,), {})
@@ -166,6 +174,7 @@ _existing_fp = getattr(_api_core_exc, 'FailedPrecondition', None)
 if not (isinstance(_existing_fp, type) and issubclass(_existing_fp, BaseException)):
     _api_core_exc.FailedPrecondition = type('FailedPrecondition', (Exception,), {})
 
+from database import conversation_markers  # noqa: E402
 from routers import mcp as rest  # noqa: E402
 from routers import mcp_sse as sse  # noqa: E402
 from utils.mcp_server import registry  # noqa: E402
@@ -198,6 +207,8 @@ def test_memory_list_has_one_auth_dependency_and_uses_its_authorized_uid(monkeyp
     authorization = SimpleNamespace(allowed=True)
     memory_service = MagicMock()
     memory_service.read.return_value = []
+    memory_service.read_mcp_filtered.return_value = ([], 0)
+    memory_service.read_page.return_value = SimpleNamespace(memories=[], next_cursor=None, truncated=False)
     shared_budget = rest.list_read_budget_for_request(None, route='mcp-memories')
     with (
         patch.object(rest, 'list_read_budget_for_request', return_value=shared_budget) as make_budget,
@@ -217,12 +228,15 @@ def test_memory_list_has_one_auth_dependency_and_uses_its_authorized_uid(monkeyp
         )
 
     authorize.assert_called_once_with(auth_context, db_client=rest.db)
-    if budget_enabled and sort != 'scoring_desc':
+    reader = memory_service.read if sort == 'created_desc' else memory_service.read_page
+    assert reader.call_args.args == ('auth-user',)
+    if budget_enabled and sort == 'created_desc':
         make_budget.assert_called_once_with(None, route='mcp-memories', owner_uid='auth-user', context=auth_context)
-        memory_service.read.assert_called_once_with('auth-user', limit=5000, offset=0, budget=shared_budget)
+        assert memory_service.read.call_args.kwargs['budget'] is shared_budget
     else:
         make_budget.assert_not_called()
-        memory_service.read.assert_called_once_with('auth-user', limit=100, offset=0)
+        assert 'budget' not in reader.call_args.kwargs
+    memory_service.read_mcp_filtered.assert_not_called()
 
 
 async def _run_blocking_inline(_executor, func, *args, **kwargs):
@@ -316,6 +330,7 @@ def test_oauth_authentication_carries_memory_identity_into_advertised_memory_too
     }
     service = MagicMock()
     service.read.return_value = []
+    service.read_mcp_filtered.return_value = ([], 0)
     service.search_mcp.return_value = []
     grant_state = {
         'grants': {
@@ -451,6 +466,7 @@ def test_get_memories_advertises_and_executes_default_limit_20():
 
     service = MagicMock()
     service.read.return_value = []
+    service.read_mcp_filtered.return_value = ([], 0)
     with (
         patch.object(
             sse_memories, 'authorize_memory_external_default_memory_read', return_value=_allowed_empty_result()
@@ -463,32 +479,23 @@ def test_get_memories_advertises_and_executes_default_limit_20():
     assert result['scanned_count'] == 0
 
 
-def test_get_memories_created_desc_scan_is_capped_for_hosted_mcp():
+def test_get_memories_filtered_created_desc_never_trusts_an_incomplete_service_prefix():
     service = MagicMock()
-
-    def _read(_uid, *, limit, offset):
-        return [
-            SimpleNamespace(
-                model_dump=lambda mode, memory_id=offset + index: {
-                    'id': f'memory-{memory_id}',
-                    'content': 'Durable fact',
-                }
-            )
-            for index in range(limit)
-        ]
-
-    service.read.side_effect = _read
+    service.read.return_value = []
+    service.read_mcp_filtered.side_effect = sse.ToolExecutionError(
+        'memory_filter_window_exceeded: narrow the filter', code=-32009, http_status=413
+    )
     with (
         patch.object(
             sse_memories, 'authorize_memory_external_default_memory_read', return_value=_allowed_empty_result()
         ),
         patch.object(sse_memories, 'MemoryService', return_value=service),
+        pytest.raises(sse.ToolExecutionError, match='memory_filter_window_exceeded'),
     ):
-        result = sse.execute_tool(UID, 'get_memories', {}, auth_context=_sse_auth_context())
-
-    assert result['scanned_count'] == 200
-    assert result['scan_truncated'] is True
-    assert service.read.call_count == 2
+        sse.execute_tool(
+            UID, 'get_memories', {'updated_after': '2026-10-01T00:00:00Z'}, auth_context=_sse_auth_context()
+        )
+    service.read.assert_not_called()
 
 
 def test_get_memories_locked_null_content_does_not_crash():
@@ -502,6 +509,7 @@ def test_get_memories_locked_null_content_does_not_crash():
             }
         )
     ]
+    service.read_mcp_filtered.return_value = ([row.model_dump(mode='json') for row in service.read.return_value], 1)
     with (
         patch.object(
             sse_memories, 'authorize_memory_external_default_memory_read', return_value=_allowed_empty_result()
@@ -526,6 +534,7 @@ def test_rest_get_memories_locked_null_content_does_not_crash():
             }
         )
     ]
+    service.read_mcp_filtered.return_value = ([row.model_dump(mode='json') for row in service.read.return_value], 1)
     with (
         patch.object(rest, 'authorize_memory_external_default_memory_read', return_value=_allowed_empty_result()),
         patch.object(sse_memories, 'MemoryService', return_value=service),
@@ -602,7 +611,7 @@ def test_conversation_fetch_is_text_only_and_reports_truncation():
         result = sse.execute_tool(
             UID,
             'get_conversation_by_id',
-            {'conversation_id': 'conv-1', 'max_segments': 1, 'max_chars': 24},
+            {'conversation_id': 'conv-1', 'max_segments': 1, 'max_chars': 24, 'format': 'segments'},
         )
 
     conversation = result['conversation']
@@ -635,6 +644,8 @@ async def test_conversation_index_failure_is_json_rpc_http_200(tool_name, argume
         patch.object(sse_transport, 'authenticate_mcp_request', return_value=auth_context),
         patch.object(sse_conversations.mcp_conversation_pages, 'get_mcp_conversation_cards_page', side_effect=failure),
         patch.object(sse_conversations, 'resolve_mcp_conversation_search_ids', side_effect=failure),
+        # A building vector index alone falls back to keyword search; with keyword down too it is the index error.
+        patch.object(sse_conversations, 'keyword_search_conversation_ids', side_effect=RuntimeError('keyword down')),
     ):
         response = await sse.mcp_streamable_http(request, authorization='Bearer token', accept=None)
 
@@ -829,6 +840,10 @@ def _action_item(item_id='a1', desc='Email Bob', completed=False, deleted=False,
 
 
 class TestActionItems:
+    @pytest.fixture(autouse=True)
+    def _live_sources(self, monkeypatch):
+        monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kw: set())
+
     @patch('utils.mcp_server.handlers.action_items.action_items_db')
     def test_rest_returns_items_and_drops_deleted(self, mock_db):
         mock_db.get_action_items.return_value = [_action_item('a1'), _action_item('a2', deleted=True)]
@@ -891,9 +906,13 @@ class TestChat:
 
     @patch('utils.mcp_server.handlers.other.chat_db')
     def test_tool(self, mock_db):
-        mock_db.get_messages.return_value = [{'id': 'm1', 'text': 'hi', 'sender': 'ai', 'type': 'text'}]
+        mock_db.get_messages.return_value = [
+            {'id': 'm1', 'text': 'hi', 'sender': 'ai', 'type': 'text'},
+            {'id': 'm2', 'text': 'hi', 'sender': 'human', 'type': 'text', 'server_input_source': 'voice_upload'},
+        ]
         result = sse.execute_tool(UID, 'get_chat_messages', {'limit': 10})
-        assert result['messages'][0]['sender'] == 'ai'
+        assert 'input_source' not in result['messages'][0]
+        assert result['messages'][1]['input_source'] == 'voice_upload'
 
 
 class TestPeople:
@@ -1074,6 +1093,14 @@ class TestScreenActivity:
             'first_observed_at': '2026-07-03 01:00:00.000',
             'last_observed_at': '2026-07-03 12:00:00.000',
             'capture_completeness': 'unknown',
+            'devices': [
+                {
+                    'device_id': 'synthetic-device',
+                    'first_observed_at': '2026-07-03 01:00:00.000',
+                    'last_observed_at': '2026-07-03 12:00:00.000',
+                    'synced_through': None,
+                }
+            ],
         }
         summary = {'apps': {}, 'total_screenshots': 5000, 'coverage': coverage}
         monkeypatch.setattr(
@@ -1086,8 +1113,9 @@ class TestScreenActivity:
         with TestClient(app) as client:
             response = client.get('/v1/mcp/screen-activity?summary=true')
         assert response.status_code == 200
-        assert response.json()['coverage'] == coverage
-        assert sse.execute_tool(UID, 'get_screen_activity', {'summary': True})['coverage'] == coverage
+        expected = coverage
+        assert response.json()['coverage'] == expected
+        assert sse.execute_tool(UID, 'get_screen_activity', {'summary': True})['coverage'] == expected
 
     def _row(self):
         return {
@@ -1157,7 +1185,8 @@ class TestDailySummaries:
     @patch('utils.mcp_server.handlers.other.daily_summaries_db')
     def test_rest(self, mock_db):
         mock_db.get_daily_summaries.return_value = [{'date': '2026-06-11', 'content': 'Worked on MCP'}]
-        result = rest.get_daily_summaries(SimpleNamespace(headers={}), uid=UID)
+        auth = SimpleNamespace(uid=UID, app_id='mcp-app', key_id='mcp-key', scopes=['conversations.read'])
+        result = rest.get_daily_summaries(SimpleNamespace(headers={}), auth=auth)
         assert result[0]['date'] == '2026-06-11'
 
     @patch('utils.mcp_server.handlers.other.daily_summaries_db')
@@ -1241,6 +1270,7 @@ def _allowed_empty_result():
 def _rest_universal_patches(result):
     service = MagicMock()
     service.read.return_value = []
+    service.read_mcp_filtered.return_value = ([], 0)
     service.search_mcp.return_value = []
     return (
         patch.object(rest, 'authorize_memory_external_default_memory_read', return_value=result),
@@ -1255,6 +1285,7 @@ def _rest_universal_patches(result):
 def _sse_universal_patches(result):
     service = MagicMock()
     service.read.return_value = []
+    service.read_mcp_filtered.return_value = ([], 0)
     service.search_mcp.return_value = []
     return (
         patch.object(sse_memories, 'authorize_memory_external_default_memory_read', return_value=result),
@@ -1269,9 +1300,13 @@ def _run_rest_list(result):
 
 
 def _run_rest_search(result):
+    async def _inline(read, budget, *, executor):
+        assert executor is rest.mcp_memory_search_executor
+        return read()
+
     a, b, c, d = _rest_universal_patches(result)
-    with a, b, c, d:
-        return rest.search_memories(query='espresso', auth_context=SimpleNamespace(uid=UID))
+    with a, b, c, d, patch.object(rest, '_read_within_budget', _inline):
+        return asyncio.run(rest.search_memories(query='espresso', auth_context=SimpleNamespace(uid=UID)))
 
 
 def _sse_auth_context():
@@ -1353,13 +1388,34 @@ def test_invalid_batch_conversation_id_rejected_before_firestore():
     assert raised.value.code == -32602
 
 
+def test_rest_detail_keeps_segment_json_while_the_hosted_tool_defaults_to_lines(monkeypatch):
+    # The hosted tool's format default is lines; REST callers keep the per-segment JSON contract.
+    row = _fat_conversation() | {'apps_results': []}
+    row['transcript_segments'][1].update(start=3.0, end=4.0)
+    monkeypatch.setattr(rest.mcp_conversation_handlers, 'fetch_conversation_for_detail', lambda *a, **k: row)
+    monkeypatch.setattr(rest, 'populate_speaker_names', lambda *a, **k: None)
+
+    async def _inline(read, budget):
+        return read()
+
+    monkeypatch.setattr(rest, '_read_within_budget', _inline)
+    detail = asyncio.run(rest.get_conversation_by_id('conv-1', uid=UID))
+    assert [segment.id for segment in detail.transcript_segments] == ['seg-1', 'seg-2']
+    assert detail.truncated is False
+
+    with patch.object(sse.conversations_db, 'get_mcp_conversations_by_id', return_value=[_fat_conversation()]):
+        hosted = sse.execute_tool(UID, 'get_conversation_by_id', {'conversation_id': 'conv-1'})
+    assert hosted['conversation']['transcript'].endswith(': second segment')
+    assert 'transcript_segments' not in hosted['conversation']
+
+
 @pytest.mark.parametrize("bad_id", ["..", "__stats__", "has/slash"])
 def test_rest_invalid_conversation_id_returns_400_without_firestore(bad_id):
     with patch.object(
         sse.conversations_db, 'get_mcp_conversations_by_id', side_effect=AssertionError("firestore touched")
     ):
         with pytest.raises(HTTPException) as raised:
-            rest.get_conversation_by_id(bad_id, uid=UID)
+            asyncio.run(rest.get_conversation_by_id(bad_id, uid=UID))
     assert raised.value.status_code == 400
 
 
@@ -1449,3 +1505,32 @@ async def test_action_item_index_failure_is_json_rpc_http_200():
     assert response.status_code == 200
     assert payload['result']['isError'] is True
     assert payload['result']['structuredContent']['error']['code'] == 'unavailable'
+
+
+@pytest.mark.parametrize(
+    'query,expected',
+    [
+        ('', '2026-10-22T02:15:00'),
+        ('?timestamp_format=iso_offset', '2026-10-22T02:15:00Z'),
+        ('?timezone=UTC', '2026-10-22T02:15:00Z'),
+        ('?timezone=Asia%2FHo_Chi_Minh', '2026-10-22T09:15:00+07:00'),
+    ],
+)
+def test_rest_screen_timestamp_opt_in_survives_response_model(monkeypatch, query, expected):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(
+        rest.mcp_other_handlers.screen_activity_db,
+        'get_screen_activity_page',
+        lambda *a, **k: ([{'timestamp': '2026-10-22 02:15:00.000'}], False),
+    )
+    app = FastAPI()
+    app.include_router(rest.router)
+    app.dependency_overrides[rest.get_uid_with_mcp_screen_activity_read] = lambda: UID
+    with TestClient(app) as client:
+        response = client.get('/v1/mcp/screen-activity' + query)
+    assert response.status_code == 200
+    # The released REST datetime model normalizes separators and zero fractions;
+    # the MCP tool preserves the exact stored string. Neither adds an offset by default.
+    assert response.json()[0]['timestamp'] == expected

@@ -83,11 +83,11 @@ actor APIClient {
     set { transport.testAuthHeader = newValue }
   }
 
-  // Short-lived caches to deduplicate simultaneous calls from multiple services
-  private var goalsCacheTime: Date?
-  private var goalsCache: [Goal]?
-  // Keyed by the query parameters so a cached total for one filter set is never
-  // returned for a different one (e.g. includeDiscarded / statuses).
+  // Short-lived caches to deduplicate simultaneous calls from multiple services,
+  // answered only to the account they were loaded for.
+  private var goalsCache: (owner: String?, goals: [Goal], time: Date)?
+  // Keyed by the account and the query parameters so a cached total for one filter
+  // set is never returned for a different one (e.g. includeDiscarded / statuses).
   private var conversationsCountCache: [String: (count: Int, time: Date)] = [:]
 
   init() {
@@ -113,12 +113,14 @@ actor APIClient {
     includeBYOK: Bool = true,
     expectedAuthOwnerId: String? = nil
   ) async throws -> [String: String] {
-    try await transport.buildHeaders(
+    let headers = try await transport.buildHeaders(
       requireAuth: requireAuth,
       forceRefreshAuth: forceRefreshAuth,
       includeBYOK: includeBYOK,
-      expectedAuthOwnerId: expectedAuthOwnerId
+      expectedAuthOwnerId: expectedAuthOwnerId ?? RecordingOwnerScope.authorization?.ownerID
     )
+    try RecordingOwnerScope.requireAuthorization()
+    return headers
   }
 
   /// Executes a fresh public-only lookup through the desktop chat endpoint.
@@ -158,9 +160,11 @@ actor APIClient {
 
   func get<T: Decodable>(
     _ endpoint: String,
+    queryItems: [URLQueryItem] = [],
     requireAuth: Bool = true,
     customBaseURL: String? = nil,
     includeBYOK: Bool = true,
+    recordingDetailOpen: Bool = false,
     expectedOwnerId: String? = nil,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
   ) async throws -> T {
@@ -170,8 +174,21 @@ actor APIClient {
     let authOwnerId = authPolicy.expectedAuthOwnerId
     try validateExpectedOwner(authPolicy)
     let base = customBaseURL ?? baseURL
-    guard let url = URL(string: base + endpoint) else {
-      throw APIError.invalidResponse
+    let url: URL
+    if queryItems.isEmpty {
+      guard let endpointURL = URL(string: base + endpoint) else {
+        throw APIError.invalidResponse
+      }
+      url = endpointURL
+    } else {
+      guard var components = URLComponents(string: base + endpoint) else {
+        throw APIError.invalidResponse
+      }
+      components.queryItems = (components.queryItems ?? []) + queryItems
+      guard let endpointURL = components.url else {
+        throw APIError.invalidResponse
+      }
+      url = endpointURL
     }
     var request = URLRequest(url: url)
     request.httpMethod = "GET"
@@ -179,6 +196,9 @@ actor APIClient {
       requireAuth: requireAuth,
       includeBYOK: includeBYOK,
       expectedAuthOwnerId: authOwnerId)
+    if recordingDetailOpen {
+      request.setValue("1", forHTTPHeaderField: "X-Omi-Recording-Detail")
+    }
     try validateExpectedOwner(authPolicy)
 
     return try await performRequest(
@@ -198,7 +218,8 @@ actor APIClient {
     expectedOwnerId: String? = nil,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil,
     allowsAuthRetry: Bool = true,
-    requestTimeout: TimeInterval? = nil
+    requestTimeout: TimeInterval? = nil,
+    idempotencyKey: String? = nil
   ) async throws -> T {
     var authPolicy = try resolvedRequestAuthPolicy(
       expectedOwnerId: expectedOwnerId,
@@ -221,6 +242,9 @@ actor APIClient {
       includeBYOK: includeBYOK,
       expectedAuthOwnerId: authOwnerId)
     try validateExpectedOwner(authPolicy)
+    if let idempotencyKey {
+      request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+    }
     request.httpBody = try transport.encoder.encode(body)
 
     return try await performRequest(
@@ -234,7 +258,8 @@ actor APIClient {
     customBaseURL: String? = nil,
     includeBYOK: Bool = true,
     expectedOwnerId: String? = nil,
-    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil,
+    idempotencyKey: String? = nil
   ) async throws -> T {
     let authPolicy = try resolvedRequestAuthPolicy(
       expectedOwnerId: expectedOwnerId,
@@ -252,6 +277,9 @@ actor APIClient {
       includeBYOK: includeBYOK,
       expectedAuthOwnerId: authOwnerId)
     try validateExpectedOwner(authPolicy)
+    if let idempotencyKey {
+      request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+    }
 
     return try await performRequest(
       request,
@@ -532,7 +560,9 @@ actor APIClient {
     retriedAuth: Bool,
     authPolicy: RequestAuthPolicy
   ) async throws -> URLRequest? {
+    // A rejection of an earlier session's credential says nothing about the current one.
     if retriedAuth {
+      try validateExpectedOwner(authPolicy)
       await invalidateSessionAfterUnauthorized(
         endpoint: endpointLabel(for: request),
         signOutOn401: authPolicy.signOutOn401
@@ -543,7 +573,7 @@ actor APIClient {
     do {
       var retry = request
       let authHeader: String
-      if let expectedOwnerId = authPolicy.expectedAuthOwnerId {
+      if let expectedOwnerId = authPolicy.expectedAuthOwnerId ?? RecordingOwnerScope.authorization?.ownerID {
         authHeader = try await authService.getAuthHeader(
           forceRefresh: true,
           expectedUserId: expectedOwnerId
@@ -555,6 +585,7 @@ actor APIClient {
       retry.setValue(authHeader, forHTTPHeaderField: "Authorization")
       return retry
     } catch AuthError.notSignedIn {
+      try validateExpectedOwner(authPolicy)
       await invalidateSessionAfterUnauthorized(
         endpoint: endpointLabel(for: request),
         signOutOn401: authPolicy.signOutOn401
@@ -568,6 +599,7 @@ actor APIClient {
     authPolicy: RequestAuthPolicy = .default,
     retriedAuth: Bool = false
   ) async throws -> (Data, HTTPURLResponse) {
+    let authPolicy = boundToCredentialOwner(authPolicy, of: request)
     try validateExpectedOwner(authPolicy)
     let endpoint = endpointLabel(for: request)
     let (data, response) = try await session.data(for: request)
@@ -639,6 +671,7 @@ actor APIClient {
     onChunk: @Sendable (Data) -> Void
   ) async throws -> (Data, HTTPURLResponse) {
     precondition(chunkSize > 0)
+    let authPolicy = boundToCredentialOwner(authPolicy, of: request)
     try validateExpectedOwner(authPolicy)
     let endpoint = endpointLabel(for: request)
     let (bytes, response) = try await session.bytes(for: request)
@@ -701,14 +734,15 @@ actor APIClient {
       try Task.checkCancellation()
       chunk.append(byte)
       if chunk.count == chunkSize {
+        try validateExpectedOwner(authPolicy)
         onChunk(chunk)
         chunk.removeAll(keepingCapacity: true)
       }
     }
+    try validateExpectedOwner(authPolicy)
     if !chunk.isEmpty {
       onChunk(chunk)
     }
-    try validateExpectedOwner(authPolicy)
     return (Data(), httpResponse)
   }
 
@@ -726,6 +760,7 @@ actor APIClient {
   /// so never let that response flow into the new owner's local state.
   nonisolated func validateExpectedOwner(_ authPolicy: RequestAuthPolicy) throws {
     try ScreenTaskWorkAuthority.require()
+    try RecordingOwnerScope.requireAuthorization()
     if let authorizationSnapshot = authPolicy.authorizationSnapshot {
       guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) else {
         throw AuthError.userChangedDuringRequest
@@ -915,12 +950,30 @@ extension APIClient {
     return try await get(endpoint, authorizationSnapshot: authorizationSnapshot)
   }
 
+  /// Resolve a source the user clicked before passing the row to shared navigation.
+  /// Pending selections also carry restores, so they must never imply an open.
+  func openSourceConversation(id: String) async throws -> ServerConversation {
+    try await getConversation(id: id, userOpen: true)
+  }
+
   /// Fetches a single conversation by ID
   func getConversation(
     id: String,
-    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+    includeDiscarded: Bool? = nil,
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil,
+    polling: Bool = false,
+    userOpen: Bool = false
   ) async throws -> ServerConversation {
-    return try await get("v1/conversations/\(id)", authorizationSnapshot: authorizationSnapshot)
+    var queryItems =
+      includeDiscarded.map {
+        [URLQueryItem(name: "include_discarded", value: String($0))]
+      } ?? []
+    if polling { queryItems.append(URLQueryItem(name: "status_poll", value: "1")) }
+    return try await get(
+      "v1/conversations/\(id)",
+      queryItems: queryItems,
+      recordingDetailOpen: userOpen && !polling,
+      authorizationSnapshot: authorizationSnapshot)
   }
 
   /// Reads conversation-lifetime photo bytes. Storage-backed photos no longer
@@ -946,12 +999,6 @@ extension APIClient {
   /// conversation detail API.
   func getOmiCapture(id: String) async throws -> ServerConversation {
     try await get("v1/conversations/\(id)?source=omi&include_discarded=false")
-  }
-
-  /// Deletes a conversation by ID
-  func deleteConversation(id: String) async throws {
-    try await delete("v1/conversations/\(id)?cascade=true")
-    invalidateConversationsCountCache()
   }
 
   /// Updates the starred status of a conversation
@@ -1134,7 +1181,10 @@ extension APIClient {
       starred: starred
     )
 
-    if let cache = conversationsCountCache[endpoint], Date().timeIntervalSince(cache.time) < 5 {
+    try RecordingOwnerScope.requireAuthorization()
+    let owner = RuntimeOwnerIdentity.currentOwnerId()
+    let cacheKey = "\(owner ?? "") \(endpoint)"
+    if owner != nil, let cache = conversationsCountCache[cacheKey], Date().timeIntervalSince(cache.time) < 5 {
       return cache.count
     }
 
@@ -1143,7 +1193,9 @@ extension APIClient {
     }
 
     let response: CountResponse = try await get(endpoint)
-    conversationsCountCache[endpoint] = (count: response.count, time: Date())
+    if owner != nil, owner == RuntimeOwnerIdentity.currentOwnerId() {
+      conversationsCountCache[cacheKey] = (count: response.count, time: Date())
+    }
     return response.count
   }
 
@@ -1251,18 +1303,18 @@ extension APIClient {
   func getGoals(authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil) async throws
     -> [Goal]
   {
-    // The short-lived shared cache is not owner-validated; owner-bound callers
-    // must always hit the network under their snapshot.
-    if authorizationSnapshot == nil, let cache = goalsCache, let time = goalsCacheTime,
-      Date().timeIntervalSince(time) < 5
+    try RecordingOwnerScope.requireAuthorization()
+    // Owner-bound callers must always hit the network under their snapshot.
+    let owner = RuntimeOwnerIdentity.currentOwnerId()
+    if authorizationSnapshot == nil, owner != nil, let cache = goalsCache, cache.owner == owner,
+      Date().timeIntervalSince(cache.time) < 5
     {
-      return cache
+      return cache.goals
     }
     let goals: [Goal] = try await get(
       "v1/goals/all", authorizationSnapshot: authorizationSnapshot)
-    if authorizationSnapshot == nil {
-      goalsCache = goals
-      goalsCacheTime = Date()
+    if authorizationSnapshot == nil, owner != nil, owner == RuntimeOwnerIdentity.currentOwnerId() {
+      goalsCache = (owner, goals, Date())
     }
     return goals
   }
@@ -1356,10 +1408,8 @@ extension APIClient {
     return goal
   }
 
-  /// Gets completed goals for history
-  func getCompletedGoals() async throws -> [Goal] {
-    let goals: [Goal] = try await get("v1/goals/completed")
-    return goals
+  func getGoalsIncludingEnded() async throws -> [OmiAPI.GoalResponse] {
+    try await get("v1/goals/all", queryItems: [URLQueryItem(name: "include_ended", value: "true")])
   }
 
   /// Completes a goal (marks as inactive with completed_at)

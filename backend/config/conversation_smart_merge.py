@@ -18,6 +18,8 @@ Pure module: stdlib only, flags read at the call boundary, never at import.
 from __future__ import annotations
 
 import os
+
+from config.refactor_switches import default_on as rollout_default_on
 from enum import Enum
 
 SMART_MERGE_MODE_ENV = 'CONVERSATION_SMART_MERGE_MODE'
@@ -58,7 +60,7 @@ def smart_merge_audit_enabled() -> bool:
     typo in the kill switch therefore turns the audit off, never the merge.
     """
     raw = os.getenv(SMART_MERGE_AUDIT_ENV, '').strip().lower()
-    return not raw or raw in _ON
+    return rollout_default_on(SMART_MERGE_AUDIT_ENV, not raw or raw in _ON)
 
 
 def smart_merge_flatten_enabled() -> bool:
@@ -71,7 +73,7 @@ def smart_merge_flatten_enabled() -> bool:
     after the flag is turned off: completing queued work is not new permission.
     """
     raw = os.getenv(SMART_MERGE_FLATTEN_ENV, '').strip().lower()
-    return not raw or raw in _ON
+    return rollout_default_on(SMART_MERGE_FLATTEN_ENV, not raw or raw in _ON)
 
 
 def smart_merge_flatten_chain_repair_enabled() -> bool:
@@ -84,7 +86,7 @@ def smart_merge_flatten_chain_repair_enabled() -> bool:
     one-hop check, which rejects the whole absorb.
     """
     raw = os.getenv(SMART_MERGE_FLATTEN_CHAIN_REPAIR_ENV, '').strip().lower()
-    return not raw or raw in _ON
+    return rollout_default_on(SMART_MERGE_FLATTEN_CHAIN_REPAIR_ENV, not raw or raw in _ON)
 
 
 # Sources the benchmark measured. Pendant pairs were 113 of 138; desktop recall
@@ -96,11 +98,15 @@ ELIGIBLE_SOURCES = frozenset({'omi'})
 MERGE_THRESHOLD = 0.35
 
 # Ask only inside this gap window. The minimum is the live split itself
-# (``utils/conversation_continuity.DEFAULT_GAP_SECONDS``); both the recorded gap
+# (``models/conversation_continuity.DEFAULT_GAP_SECONDS``); both the recorded gap
 # and the speech gap must reach it, which also skips sync shards whose start
 # drifted. Above one hour only 2 of 9 pairs were continuations.
-MIN_GAP_SECONDS = 120
-MAX_GAP_SECONDS = 60 * 60
+from config import recorded_time_tolerances as tolerances
+
+MIN_GAP_SECONDS = tolerances.CONTINUE_GAP_SECONDS
+STRETCH_LINK_SECONDS = tolerances.CLOSE_GAP_SECONDS
+MAX_GAP_SECONDS = tolerances.MERGE_ELIGIBILITY_GAP_SECONDS
+MAX_MERGED_SPAN_SECONDS = tolerances.MERGE_STORAGE_SPAN_SECONDS
 
 # Both sides need this many transcript words; the benchmark sampled only such
 # pairs, and near-empty fragments were its main missed-merge class.
@@ -113,7 +119,6 @@ JEV_MAX_ATTEMPTS = 1
 # Chain-aware state (benchmark input variant iv). A stretch links conversations
 # whose recorded gap is strictly under STRETCH_LINK_SECONDS.
 MAX_STRETCH_FRAGMENTS = 4
-STRETCH_LINK_SECONDS = 30 * 60
 STRETCH_SUMMARY_CHARS = 400
 TRANSCRIPT_EXCERPT_CHARS = 2_500
 # A fragment is A (full summary) in the next decision, so the ledger keeps more than the stretch shows.
@@ -122,7 +127,6 @@ LEDGER_TITLE_CHARS = 300
 
 # Snowball guards. The benchmark scored pairs, not merged spans; it suggested a
 # 3-4 h cap without measuring one, so this takes the conservative end.
-MAX_MERGED_SPAN_SECONDS = 3 * 60 * 60
 MAX_MERGED_SEGMENTS = 4_000
 MAX_FRAGMENTS = 12
 
@@ -132,4 +136,4 @@ PRECEDING_QUERY_LIMIT = 6
 # A survivor refresh lease outlives one slow reprocess, never a crashed worker for long.
 REFRESH_LEASE_SECONDS = 10 * 60
 
-QUESTION_VERSION = 'adjacent_merge_a_iv1'
+QUESTION_VERSION = 'adjacent_merge_a_iv2'

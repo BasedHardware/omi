@@ -2,7 +2,7 @@
 Tools for accessing user conversations.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple, cast
 import contextvars
 import threading
@@ -13,8 +13,11 @@ from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]
 import database.conversations as conversations_db
 import database.users as users_db
 import database.vector_db as vector_db
+from config.lexical_recall import lexical_recall_enabled
+from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.other import Person
+from utils.conversations import history_gate
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.mcp_transcript_search import (
     ChatTranscriptSearch,
@@ -33,12 +36,16 @@ from utils.metrics import OMI_CHAT_SEARCH_TOOL_OUTCOMES_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
 from utils.retrieval.turn_refs import register_record_ref
+from utils.retrieval.lexical_recall import conversation_missing_words, keyword_result_header
+from utils.retrieval.tool_services.transcript_search import search_saved_transcripts_text
+from utils.retrieval.transcript_recall import begin_transcript_recall
 import logging
 from utils.model_text import (
     DisplayClock,
     ELAPSED_LEGEND,
     UNTRUSTED_LEGEND,
     format_date,
+    lookup_failed,
     none_found,
     truncation_note,
     untrusted_block,
@@ -78,7 +85,7 @@ def _scoped_conversation_fetch(
     # Prefer get_conversations_by_id so missing stored `id` is backfilled from the doc key
     # (same as list/search hydration); get_conversation alone can silently drop those rows.
     convs = conversations_db.get_conversations_by_id(uid, [conversation_id], include_discarded=True)
-    conv = convs[0] if convs else None
+    conv = history_gate.HistoryGate(uid).row(convs[0]) if convs else None
     if not conv:
         return [], none_found('conversations', f"for scoped conversation {conversation_id}")
     if conv.get('is_locked', False):
@@ -289,6 +296,7 @@ def get_conversations_tool(
 
     **IMPORTANT for summarization queries:**
     When user asks for weekly, monthly, or yearly summaries/overviews:
+    - If get_daily_recaps_tool is available, call it first; use this tool only for detail or days without a recap
     - Set a high limit (e.g. 200) and max_transcript_segments=0 to retrieve summaries without transcripts
     - For very wide ranges the result is automatically capped to the most recent conversations so it cannot
       overflow context; summarize what is returned and offer to narrow the range if the user needs more detail
@@ -339,7 +347,7 @@ def get_conversations_tool(
         configurable: Any = cfg.get('configurable')
         uid = configurable.get('user_id')
     except (KeyError, TypeError, AttributeError) as e:
-        logger.error(f"❌ get_conversations_tool - error accessing config: {e}")
+        logger.error("❌ get_conversations_tool - error accessing config: %s", type(e).__name__)
         return "Error: Configuration not available"
 
     if not uid:
@@ -369,8 +377,10 @@ def get_conversations_tool(
             if start_dt.tzinfo is None:
                 return f"Error: start_date must include timezone in user's timezone format YYYY-MM-DDTHH:MM:SS+HH:MM (e.g., '2024-01-19T15:00:00-08:00'): {start_date}"
             logger.info("Parsed conversation start_date")
-        except ValueError as e:
-            return f"Error: Invalid start_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {start_date} - {str(e)}"
+        except ValueError:
+            return (
+                f"Error: Invalid start_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {start_date}"
+            )
 
     if end_date:
         try:
@@ -379,8 +389,8 @@ def get_conversations_tool(
             if end_dt.tzinfo is None:
                 return f"Error: end_date must include timezone in user's timezone format YYYY-MM-DDTHH:MM:SS+HH:MM (e.g., '2024-01-19T23:59:59-08:00'): {end_date}"
             logger.info("Parsed conversation end_date")
-        except ValueError as e:
-            return f"Error: Invalid end_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {end_date} - {str(e)}"
+        except ValueError:
+            return f"Error: Invalid end_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {end_date}"
 
     limit = min(limit, 5000)
 
@@ -422,10 +432,11 @@ def get_conversations_tool(
 
         # Count withholding metadata, then discard rows before deserialization or rendering.
         if conversations_data:
+            conversations_data = history_gate.apply(uid, conversations_data)
             locked_count = sum(1 for conversation in conversations_data if conversation.get('is_locked', False))
             conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
     except Exception as e:
-        logger.error(f"❌ Unexpected error retrieving conversations: {e}", exc_info=True)
+        logger.error("❌ Unexpected error retrieving conversations: %s", type(e).__name__, exc_info=True)
         return "An unexpected error occurred while fetching conversations. Please try again later."
 
     # Bound how many conversations are formatted for the chat model so a wide date range cannot
@@ -495,7 +506,7 @@ def get_conversations_tool(
 
                 conversations.append(conversation)
             except Exception as e:
-                logger.error(f"Error parsing conversation {conv_data.get('id')}: {str(e)}")
+                logger.error("Error parsing conversation %s: %s", conv_data.get('id'), type(e).__name__)
                 continue
 
         logger.info(f"🔍 get_conversations_tool - Converted {len(conversations)} conversation objects")
@@ -519,7 +530,7 @@ def get_conversations_tool(
         return result
 
     except Exception as e:
-        logger.error(f"❌ Unexpected error in get_conversations_tool: {e}", exc_info=True)
+        logger.error("❌ Unexpected error in get_conversations_tool: %s", type(e).__name__, exc_info=True)
         return "An unexpected error occurred while fetching conversations. Please try again later."
 
 
@@ -532,6 +543,8 @@ def search_conversations_tool(
     max_transcript_segments: int = 0,
     include_transcript: bool = True,
     include_timestamps: bool = False,
+    transcript_query: Optional[str] = None,
+    transcript_cursor: Optional[str] = None,
     config: RunnableConfig = None,  # type: ignore[reportAssignmentType]  # langchain injects at runtime; None default for direct calls
 ) -> str:
     """
@@ -540,10 +553,17 @@ def search_conversations_tool(
     Natural-language queries search titles/summaries and indexed transcript chunks - USE THIS FOR EVENTS/INCIDENTS.
     Canonical UUIDs and h.omi.me conversation links resolve to one exact conversation.
 
-    This tool combines exact keyword matching on conversation titles/summaries (best for proper names
-    like people or places) with AI embeddings that find semantically similar conversations even if
-    they don't contain the exact keywords. Perfect for finding when specific events happened or
-    conversations with a specific person (e.g. "When did I talk to Steph?").
+    When asked to search transcripts or verify an exact spoken detail, set transcript_query to a few literal
+    words (e.g. "invoice", not "what was the invoice amount?"). This reads actual saved transcripts directly,
+    including unindexed old and new recordings, without relying on semantic search. Continue with the returned
+    transcript_cursor and unchanged query/dates until you find evidence or reach the end. A page with no match
+    is not a complete search. Never guess a detail after pushback; cite the returned verbatim source.
+
+    This tool matches words in conversation titles and summaries, with common synonyms, and ranks by how
+    much of the query matches. It may not match meaning. Put the distinctive words in query (names,
+    places, products, the thing itself), in the language the user speaks in recordings, and leave out
+    words like "what did I say about". Good for finding when specific events happened or conversations
+    with a specific person (e.g. "Steph").
 
     **CRITICAL: Use this tool for EVENT/INCIDENT questions:**
     - "When did a dog bite me?" → USE THIS TOOL
@@ -555,8 +575,7 @@ def search_conversations_tool(
 
     **When to use this tool:**
     - Questions about SPECIFIC EVENTS or INCIDENTS that happened to the user
-    - Searching for concepts, themes, or topics (e.g., "discussions about personal growth", "health-related talks")
-    - Finding similar conversations even without exact keyword matches
+    - Searching for topics (e.g., "knee injury", "salary raise")
     - Broad subject searches (e.g., "what have I talked about regarding relationships?")
     - Understanding overall themes or patterns in conversations
 
@@ -564,7 +583,8 @@ def search_conversations_tool(
     - Not for recency/latest questions; use get_conversations_tool for those.
     - For user preferences/facts (use get_memories_tool for "what's my favorite X?", "do I like Y?")
 
-    **Tip:** For best results, use descriptive phrases about the event or concept you're looking for.
+    **Tip:** On an empty or off-topic result, call again with other words for the same thing before
+    telling the user nothing was found.
     A no-match result may reflect an unavailable or incomplete transcript index. Never infer
     that a precise detail was absent from all recordings, and never guess an answer without
     transcript or other cited evidence, even if the user asks you to check again.
@@ -584,6 +604,8 @@ def search_conversations_tool(
         max_transcript_segments: Limit transcript segments (default: 0=none, suggest 20-50 for normal use, max: 1000)
         include_transcript: Include full transcript (default: True)
         include_timestamps: Add timestamps to transcript segments (default: False)
+        transcript_query: Literal words/phrase to search in saved transcripts directly, at most 200 characters.
+        transcript_cursor: Opaque continuation from direct transcript search; omit for a new query/date scope.
     Returns:
         Formatted string with matching conversations, including transcripts, summaries, action items, events, and
         metadata.
@@ -605,7 +627,7 @@ def search_conversations_tool(
         configurable: Any = cfg.get('configurable')
         uid = configurable.get('user_id')
     except (KeyError, TypeError, AttributeError) as e:
-        logger.error(f"❌ search_conversations_tool - error accessing config: {e}")
+        logger.error("❌ search_conversations_tool - error accessing config: %s", type(e).__name__)
         return "Error: Configuration not available"
 
     if not uid:
@@ -643,8 +665,10 @@ def search_conversations_tool(
             logger.info("Parsed conversation search start_date")
             start_dt = dt
             starts_at = int(dt.timestamp())
-        except ValueError as e:
-            return f"Error: Invalid start_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {start_date} - {str(e)}"
+        except ValueError:
+            return (
+                f"Error: Invalid start_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {start_date}"
+            )
 
     if end_date:
         try:
@@ -654,8 +678,8 @@ def search_conversations_tool(
             logger.info("Parsed conversation search end_date")
             end_dt = dt
             ends_at = int(dt.timestamp())
-        except ValueError as e:
-            return f"Error: Invalid end_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {end_date} - {str(e)}"
+        except ValueError:
+            return f"Error: Invalid end_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {end_date}"
 
     # Limit to reasonable max
     limit = min(limit, 20)
@@ -664,16 +688,56 @@ def search_conversations_tool(
     if scoped_id and exact_conversation_id and exact_conversation_id != str(scoped_id):
         return f"Error: Chat is scoped to conversation {scoped_id}; " f"cannot load a different conversation reference."
 
+    if transcript_cursor is not None and transcript_query is None:
+        return 'Error: transcript_cursor requires the original transcript_query.'
+    if transcript_query is not None:
+        if not include_transcript:
+            return 'Error: direct transcript search requires include_transcript=true.'
+        recall_evidence = begin_transcript_recall(configurable)
+
+        def cite_transcript(conversation):
+            with _collected_conversations_lock:
+                collected = configurable.setdefault('conversations_collected', [])
+                for index, card in enumerate(collected, start=1):
+                    if card.get('id') == conversation.id:
+                        number = index
+                        break
+                else:
+                    collected.append(conversation_to_citation_card(conversation))
+                    number = len(collected)
+                register_record_ref(configurable, 'conversations', conversation.id)
+                recall_evidence.found = True
+            return f'[{number}]'
+
+        return search_saved_transcripts_text(
+            str(uid),
+            transcript_query,
+            start_date=start_dt,
+            end_date=end_dt,
+            limit=limit,
+            cursor=transcript_cursor,
+            conversation_id=str(scoped_id or exact_conversation_id) if (scoped_id or exact_conversation_id) else None,
+            clock=display_clock,
+            citation_for=cite_transcript,
+        )
+
     conversations_data: List[Dict[str, Any]] = []
     withheld_locked = 0
     withheld_discarded = 0
     transcript_search = ChatTranscriptSearch([], False)
     keyword_degraded = False
+    vector_skipped = False
     active_path = 'firestore'
+    history = history_gate.HistoryGate(str(uid))
+    history_note = ''
 
     def with_keyword_note(result: str) -> str:
+        if history_note:
+            result += '\n\n' + history_note
         if keyword_degraded:
-            return result + '\n\n[Keyword index temporarily unavailable; results are semantic-only]'
+            result += '\n\n[Keyword index temporarily unavailable; results are semantic-only]'
+        if vector_skipped:
+            result += '\n\n[Summary-vector search did not run; results may be incomplete]'
         return result
 
     def record_path(path: str, count: int, degraded: bool = False) -> None:
@@ -700,6 +764,7 @@ def search_conversations_tool(
         elif exact_conversation_id:
             conversation_ids = [exact_conversation_id]
             conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+            conversations_data = history.rows(conversations_data)
             conversations_data = [
                 c for c in conversations_data if conversation_matches_date_range(c, starts_at, ends_at)
             ]
@@ -721,6 +786,10 @@ def search_conversations_tool(
             # Search title/overview, summary vectors, and indexed transcript chunks. Share
             # one embedding across both vector namespaces when the index is available.
             active_path = 'keyword'
+            history_note = history_gate.search_note(history.cutoff())
+            if history_note:
+                starts_at = history.floor_timestamp(starts_at)
+                ends_at = ends_at or int(datetime.now(timezone.utc).timestamp()) + 86400
             try:
                 keyword_ids = keyword_search_conversation_ids(
                     uid=uid, query=query, limit=limit, start_date=starts_at, end_date=ends_at, raise_on_error=True
@@ -733,29 +802,38 @@ def search_conversations_tool(
             if query.strip():
                 record_path('keyword', len(keyword_ids), keyword_degraded)
             active_path = 'vector'
-            index_available = getattr(vector_db, 'index', None) is not None
-            query_vector = vector_db.embeddings.embed_query(query) if index_available else None
-            vector_ids = vector_db.query_vectors(
-                query=query,
-                uid=uid,
-                starts_at=starts_at,
-                ends_at=ends_at,
-                k=limit,
-                **({'query_vector': query_vector} if query_vector is not None else {}),
-            )
-            record_path('vector', len(vector_ids), not index_available)
-            active_path = 'transcript'
-            transcript_search = search_chat_transcript_chunks(
-                uid,
-                query,
-                limit=limit,
-                starts_at=starts_at,
-                ends_at=ends_at,
-                query_vector=query_vector,
-                index_available=index_available,
-                search_transcript_chunks=vector_db.search_transcript_chunks,
-            )
-            record_path('transcript', len(transcript_search.conversation_ids), not transcript_search.searched)
+            index_available = getattr(vector_db, 'index', None) is not None and pinecone_enabled()
+            vector_skipped = not index_available
+            # Vector and transcript failures must not discard keyword hits already in hand.
+            try:
+                query_vector = vector_db.embeddings.embed_query(query) if index_available else None
+                vector_ids = vector_db.query_vectors(
+                    query=query,
+                    uid=uid,
+                    starts_at=starts_at,
+                    ends_at=ends_at,
+                    k=limit,
+                    **({'query_vector': query_vector} if query_vector is not None else {}),
+                )
+                record_path('vector', len(vector_ids), not index_available)
+                active_path = 'transcript'
+                transcript_search = search_chat_transcript_chunks(
+                    uid,
+                    query,
+                    limit=limit,
+                    starts_at=starts_at,
+                    ends_at=ends_at,
+                    query_vector=query_vector,
+                    index_available=index_available,
+                    search_transcript_chunks=vector_db.search_transcript_chunks,
+                )
+                record_path('transcript', len(transcript_search.conversation_ids), not transcript_search.searched)
+            except Exception as e:
+                if not keyword_ids and not vector_ids:
+                    raise
+                vector_skipped = vector_skipped or active_path == 'vector'
+                record_path(active_path, 0, degraded=True)
+                logger.warning("search_conversations_tool %s search failed (%s)", active_path, type(e).__name__)
             conversation_ids = merge_chat_conversation_ids(
                 keyword_ids, transcript_search.conversation_ids, vector_ids, limit
             )
@@ -770,6 +848,9 @@ def search_conversations_tool(
             'exact-reference' if exact_conversation_id else 'semantic',
         )
 
+        if not conversation_ids and keyword_degraded:
+            # Part of the search failed, so this is not an empty result.
+            return with_keyword_note(lookup_failed('conversations'))
         if not conversation_ids:
             date_range = f" {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             msg = (
@@ -795,9 +876,9 @@ def search_conversations_tool(
             # hard chat window before counting rows as withheld or rendering evidence.
             start_bound = start_dt.timestamp() if start_dt is not None else None
             end_bound = end_dt.timestamp() if end_dt is not None else None
-            conversations_data = [
+            conversations_data = history.rows(
                 c for c in conversations_data if conversation_matches_date_range(c, start_bound, end_bound)
-            ]
+            )
             withheld_locked += sum(
                 1 for row in conversations_data if row.get('is_locked', False) and not row.get('discarded', False)
             )
@@ -877,6 +958,10 @@ def search_conversations_tool(
             result_header = f"Found {len(conversations)} conversations in the active chat scope '{query}':"
         elif exact_conversation_id:
             result_header = f"Found {len(conversations)} conversations matching exactly '{query}':"
+        elif vector_skipped and lexical_recall_enabled():
+            result_header = keyword_result_header(
+                query, len(conversations), conversation_missing_words(query, conversations_data)
+            )
         else:
             result_header = (
                 f"{len(conversations)} nearest conversations for '{query}' "
@@ -944,5 +1029,5 @@ def search_conversations_tool(
 
     except Exception as e:
         record_path(active_path, 0, degraded=True)
-        logger.warning("search_conversations_tool vector search failed (%s)", type(e).__name__)
-        return with_keyword_note("Found vector search results but encountered an error processing them.")
+        logger.warning("search_conversations_tool %s lookup failed (%s)", active_path, type(e).__name__)
+        return with_keyword_note(lookup_failed('conversations'))

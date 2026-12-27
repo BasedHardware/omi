@@ -4,7 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // usage-weighted shares, honest D-2 window, labeled fallback to the legacy
 // estimated path when BigQuery is unavailable.
 
-vi.mock("@/lib/auth", () => ({ verifyAdmin: vi.fn() }));
+vi.mock("@/lib/auth", async () => {
+  const { testIdentity } = await import("./support/test-identity");
+  return { requireScope: vi.fn().mockResolvedValue(testIdentity()) };
+});
 vi.mock("@/lib/payload-cache", () => ({
   getPayload: vi.fn(async () => null),
   setPayload: vi.fn(async () => {}),
@@ -242,7 +245,10 @@ describe("computeInfraCosts billing mode", () => {
       overheadMonthly: 57447,
     });
 
-    expect(payload.summary.coverage?.gatewayLedger).toBe(true);
+    expect(payload.summary.coverage?.gatewayLedger).toBe(false);
+    expect(payload.summary.partial).toBe(true);
+    expect(payload.summary.directPath).toBeUndefined();
+    expect(payload.summary.gatewayLedger).toBeUndefined();
     expect(payload.daily[0].desktop).toBeCloseTo(
       400 * measuredDesktopShare(LEDGER_DAYS[0]) + 100 * 0.5464 + 600 * 0.4673,
       2

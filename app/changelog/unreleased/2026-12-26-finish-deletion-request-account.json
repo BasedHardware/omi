@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Finishing an account deletion uses the account read when the request was sent; no screen or text changes."
+}
