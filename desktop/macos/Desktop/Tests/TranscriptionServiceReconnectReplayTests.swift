@@ -71,6 +71,49 @@ import os
       range.reduce(into: Data()) { $0.append(chunk($1)) }
     }
 
+    func testFailedHandshakesExhaustRetriesAndLeaveAudioForFallback() throws {
+      let service = try makeService(FrameLog())
+      service.connectHookForTesting = {}
+      var errors = 0
+      service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { _ in errors += 1 })
+      service.reconnectAttempts = 5
+      service.handleWebSocketOpen()
+      XCTAssertEqual(service.reconnectAttempts, 5)
+      service.socketOpenedAt = .now - .seconds(120)
+      service.handleDisconnection()
+      XCTAssertEqual(service.reconnectAttempts, 1)
+      for _ in 1...service.maxReconnectAttempts {
+        service.cleanupAndReconnect()
+      }
+      XCTAssertEqual(service.reconnectAttempts, service.maxReconnectAttempts)
+      XCTAssertEqual(errors, 1)
+      service.sendAudio(chunk(1))
+      XCTAssertEqual(service.stop(), chunk(1))
+    }
+
+    func testDropsEveryNinetySecondsForTwoHoursKeepRecording() async throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      let calls = Calls()
+      service.reconnectDelayOverrideForTesting = 0
+      service.connectHookForTesting = { @Sendable in calls.connects += 1 }
+      service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { @Sendable _ in calls.errors += 1 })
+      let drops = 2 * 60 * 60 / 90
+      for drop in 1...drops {
+        service.handleWebSocketOpen()
+        service.socketOpenedAt = .now - .seconds(90)
+        service.handleDisconnection()
+        service.sendAudio(chunk(drop))
+        await service.reconnectTaskForTesting?.value
+        XCTAssertEqual(calls.connects, drop + 1)
+        XCTAssertEqual(service.reconnectAttempts, min(drop, service.maxReconnectAttempts))
+        XCTAssertTrue(service.shouldReconnect)
+        XCTAssertEqual(calls.errors, 0)
+      }
+      service.handleWebSocketOpen()
+      XCTAssertEqual(log.bytes, chunks(1..<(drops + 1)))
+    }
+
     func testAudioDuringDisconnectIsReplayedInOrderBeforeLiveAudio() throws {
       let log = FrameLog()
       let service = try makeService(log)
