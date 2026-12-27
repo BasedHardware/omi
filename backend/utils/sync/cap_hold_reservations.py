@@ -36,6 +36,7 @@ from database import batch_pipeline_backfill_usage as backfill_usage, llm_usage,
 from utils.batch_pipeline import speech_steps
 from utils.batch_pipeline.cap_hold_admission import held_content_id
 from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.observability.held_content import UNDATED_RETENTION
 from utils.sync.cap_hold import RETAINED_NEXT_ATTEMPT_AT
 from utils.sync.stage import current_stage
 
@@ -329,13 +330,15 @@ def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> 
     if committed is None:
         return False
     amount, at, keep_audio = committed
+    if not amount and keep_audio:
+        UNDATED_RETENTION.labels('unprojected').inc()
     if amount > 0:
         content = held_content_id(uid, snapshot.id)
         binding = ProjectionBinding(uid, handle, content, (content,))
         speech_steps.record_speech_steps(binding, 'sync_backfill', [0.0, amount], [at], time.time())
         if keep_audio:
 
-            def finish(tx: Any) -> None:
+            def finish(tx: Any) -> bool:
                 row = snapshot.reference.get(transaction=tx).to_dict() or {}
                 if (
                     row.get('state') == 'batch_admitted'
@@ -343,7 +346,10 @@ def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> 
                     and row.get('go_retain_audio') is True
                 ):
                     tx.update(snapshot.reference, retained)
+                    return True
+                return False
 
-            backfill_usage.publish(client, uid, finish)
+            if backfill_usage.publish(client, uid, finish):
+                UNDATED_RETENTION.labels('unprojected').inc()
             return False  # A later receipt cannot authorize erasing a mixed hold.
     return True

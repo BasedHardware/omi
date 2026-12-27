@@ -30,7 +30,7 @@ from utils import funded_processing
 from utils.batch_pipeline import cap_hold_admission, go_backfill, go_session
 from utils.sync import cap_hold, cap_hold_reservations, cap_recovery_plan, cap_work_budget
 from utils.sync.cap_hold_erasure import cleanup_due, erase as _erase
-from utils.observability.held_content import record_recovery, record_pacing, record_deferred_erasure
+from utils.observability.held_content import UNDATED_RETENTION, record_recovery, record_pacing, record_deferred_erasure
 from utils.observability.reasons import HeldRecoverySkipOutcome
 from utils.observability.stt_cap_dispatch import record_reconciliation
 from utils.sync.cap_recovery_audio import prepare as prepare_audio
@@ -641,7 +641,13 @@ def _settle_and_erase(uid: str, snapshot: Any, row: dict) -> None:
         update: dict[str, Any] = {'state': 'retained', 'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT}
         if not failed:
             update.update(settled=True, cleanup_pending=False)
+        # Preserve any known legacy destinations as evidence only. A partial
+        # receipt can never authorize automatic erasure of the whole source.
+        if not row.get('batch_job_id'):
+            update.update(_retained_links(uid, row, {}))
+        update['retained_links_complete'] = False
         snapshot.reference.update(update, option=firestore.LastUpdateOption(fresh.update_time))
+        UNDATED_RETENTION.labels('failed_reconciliation' if failed else 'retain_audio').inc()
         return
     if not row.get('settled'):
         update = {'settled': True, 'cleanup_pending': True}
