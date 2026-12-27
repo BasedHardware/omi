@@ -103,6 +103,10 @@ def get_memories_text(
             # older than start_date no later row can match. Each further page would re-read the whole prefix.
             if start_dt and -memory_sort_key(batch[-1])[0] < start_dt.timestamp() - _MEMORY_CLOCK_SLACK_SECONDS:
                 break
+        else:
+            # A short read or an exhausted date range breaks above. Hitting the
+            # window before filling the requested page proves neither.
+            scan_truncated = scan_offset >= max_scan and len(visible) < offset + limit
         memories = visible[offset:target_end]
     except Exception as e:
         logger.error("get_memories_text failed uid=%s (error_type=%s)", uid, type(e).__name__)

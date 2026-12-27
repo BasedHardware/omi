@@ -130,3 +130,23 @@ def test_tools_rest_search_memories_text_preserves_empty_result(monkeypatch):
         memory_services.search_memories_text(uid="uid-arbitrary-account", query="coffee")
         == "No memories found matching 'coffee'."
     )
+
+
+@pytest.mark.parametrize("hits", [0, 1])
+def test_memory_date_filter_reports_partial_scan_at_window_limit(monkeypatch, hits):
+    recent = SimpleNamespace(created_at=datetime(2026, 2, 1, tzinfo=timezone.utc), is_locked=False)
+    old = SimpleNamespace(created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), is_locked=False, content="older")
+    rows = [recent] * (5000 - hits) + [old] * (hits + 1)
+
+    def read(uid, *, offset, limit, now):
+        return rows[offset : offset + limit]
+
+    monkeypatch.setattr(memory_services, "MemoryService", lambda **kw: SimpleNamespace(read=read))
+    result = memory_services.get_memories_text("uid", limit=2, end_date="2026-01-15T00:00:00Z")
+
+    if hits:
+        assert '"older"' in result
+        assert "bounded scan; more may exist" in result
+        assert "Next list offset" not in result
+    else:
+        assert "bounded scan reached its safety limit" in result
