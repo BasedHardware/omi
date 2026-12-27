@@ -99,6 +99,48 @@ void main() {
     }
   });
 
+  for (final pinned in [true, false]) {
+    test('failed pin change from $pinned rolls back even after deleting another person', () async {
+      final at = pinned ? DateTime.utc(2026, 1, 2) : null;
+      final rows = SharedPreferencesUtil().cachedPeople;
+      rows[0] = rows.first.copyWith(pinned: pinned, pinnedAt: () => at);
+      SharedPreferencesUtil().cachedPeople = rows;
+      final reply = Completer<bool>();
+      final provider = PeopleProvider(setPinned: (_, __) => reply.future, deletePersonById: (_) async => true);
+      addTearDown(provider.dispose);
+      final change = provider.setPinned('a', !pinned);
+      expect(provider.people.first.pinned, !pinned);
+      expect(await provider.deletePeople(['b']), 1);
+      expect(SharedPreferencesUtil().cachedPeople.single.pinned, pinned);
+      reply.complete(false);
+      expect(await change, isFalse);
+      for (final person in [provider.people.single, SharedPreferencesUtil().cachedPeople.single]) {
+        expect(person.id, 'a');
+        expect(person.pinned, pinned);
+        expect(person.pinnedAt?.toUtc(), at);
+      }
+    });
+  }
+
+  test('a failed unpin restores the latest server pin timestamp', () async {
+    final at = DateTime.utc(2026, 1, 2);
+    final newer = DateTime.utc(2026, 1, 3);
+    final original = SharedPreferencesUtil().cachedPeople.first.copyWith(pinned: true, pinnedAt: () => at);
+    SharedPreferencesUtil().cachedPeople = [original];
+    final reply = Completer<bool>();
+    final provider = PeopleProvider(
+      setPinned: (_, __) => reply.future,
+      loadPeople: () async => PeopleListResponse(people: [original.copyWith(pinnedAt: () => newer)]),
+    );
+    addTearDown(provider.dispose);
+    final change = provider.setPinned('a', false);
+    await provider.refresh();
+    expect(provider.people.single.pinned, isFalse);
+    reply.complete(false);
+    expect(await change, isFalse);
+    expect(provider.people.single.pinnedAt?.toUtc(), newer);
+  });
+
   for (final throws in [false, true]) {
     test('an older pin failure (throws=$throws) cannot roll back a newer pin', () async {
       final first = Completer<bool>();
