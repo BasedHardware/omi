@@ -157,16 +157,18 @@ def test_web_generate_recap_bounds_a_heavy_day():
     ), patch.object(
         users_router, '_memories_learned_payload', return_value=[]
     ):
-        notif_db.get_user_time_zone.return_value = 'UTC'
+        notif_db.get_user_time_zone.return_value = 'America/Havana'
         notif_db.get_all_tokens.return_value = ['token']
         convs_db.get_conversations.side_effect = lambda *_args, limit=100, **_kwargs: seen.update(limit=limit) or [
             {'id': c.id} for c in day
         ]
         with pytest.raises(_Stop):
             users_router.test_daily_summary(
-                users_router.TestDailySummaryRequest(date='2026-09-01'), uid='u1', x_app_platform='web'
+                users_router.TestDailySummaryRequest(date='2026-11-01'), uid='u1', x_app_platform='web'
             )
 
+    # Both occurrences of midnight belong to the review.
+    assert convs_db.get_conversations.call_args.kwargs['start_date'] == datetime(2026, 11, 1, 4, tzinfo=timezone.utc)
     assert seen['ids'] == ['c2', 'c3']
     assert seen['limit'] == users_router.recap_window.MAX_ROWS
 

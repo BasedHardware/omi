@@ -461,12 +461,8 @@ func checkJSON(contentType string, body []byte) *reply {
 	if len(body) == 0 {
 		return nil
 	}
-	if contentType != "" {
-		media, _, _ := strings.Cut(contentType, ";")
-		main, sub, _ := strings.Cut(strings.ToLower(strings.TrimSpace(media)), "/")
-		if main != "application" || (sub != "json" && !strings.HasSuffix(sub, "+json")) {
-			return nil
-		}
+	if contentType != "" && !jsonMediaType(contentType) {
+		return nil
 	}
 	// Starlette passes bytes to json.loads, which strips a leading UTF-8 BOM.
 	body = bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})

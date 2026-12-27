@@ -114,6 +114,17 @@ func (b *batch) entitlements() (apix.Unit, error) {
 	return entitlements.Unit(entitlements.Ports{Store: entitlementstore.NewUsage(b.docs), Clock: clock.System{}}), nil
 }
 
+func (b *batch) integrationWrites() (apix.Unit, error) {
+	if b.docs == nil {
+		return integrations.Writes(nil, nil), nil
+	}
+	store, err := integrationsstore.New(b.docs, b.redis)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return integrations.Writes(store, clock.System{}), nil
+}
+
 func (b *batch) integrations() (apix.Unit, error) {
 	if b.docs == nil {
 		return integrations.UserUnit(integrations.Handlers{}), nil
@@ -167,6 +178,13 @@ func (b *batch) conversations() (apix.Unit, error) {
 		}
 		b.conversationReads = m
 	}
+	list := b.listConfig()
+	list.Redis = homemode.RedisExists(b.redis)
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).WithList(list, clock.System{}, b.conversationReads)
+	return conversations.Unit(views, clock.System{}), nil
+}
+
+func (b *batch) listConfig() conversationviews.ListConfig {
 	list := b.conversationList
 	if b.flags != nil {
 		gate := syncreceipts.Gate{Snapshot: b.flags.Snapshot}
@@ -175,10 +193,7 @@ func (b *batch) conversations() (apix.Unit, error) {
 			return gate.FreshPayload(ctx, call, historygate.Key, historygate.MaxFlagAge)
 		}
 	}
-	list.Redis = homemode.RedisExists(b.redis)
-	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
-		WithList(list, clock.System{}, b.conversationReads)
-	return conversations.Unit(views, clock.System{}), nil
+	return list
 }
 
 // taskPresence serves the one pure-read route of pipelinehttp. Presence reads the document
@@ -193,7 +208,7 @@ func (b *batch) taskPresence() (apix.Unit, error) {
 
 func (b *batch) folders() (apix.Unit, error) {
 	s := folderstore.New(b.docs, newID)
-	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.conversationList, clock.System{}, nil)
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.listConfig(), clock.System{}, nil)
 	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: views, Clock: clock.System{}}), nil
 }
 
@@ -256,6 +271,7 @@ func (b *batch) notifications() (apix.Unit, error) {
 func (b *batch) content() (apix.Unit, error) {
 	c := clock.System{}
 	s := usercontentstore.New(b.docs, b.redis, c, rand.Text)
+	b.bindPeople(s)
 	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: s, Profiles: s, People: s}, c)
 	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{})
 	v := usercontent.SliceBUnit(extra, extra)

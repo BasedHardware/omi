@@ -26,7 +26,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-from .providers import PROVIDER_BASE_URL_ENV, ProviderStub, redirect_github_api, redirect_twilio_api
+from .disconnect import disconnect_at
+from .providers import PROVIDER_BASE_URL_ENV, ProviderStub, redirect_http_apis, redirect_twilio_api
 from .snapshot import SERVER_TIME, Emulator, changed_documents
 
 BACKEND_DIR = Path(__file__).resolve().parents[3] / 'backend'
@@ -233,7 +234,7 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
         **TEST_SECRETS,
     )
     os.environ.pop('GITHUB_TOKEN', None)
-    redirect_github_api(stub.url)
+    redirect_http_apis(stub.url)
     if unit == 'phone-calls':
         os.environ.update(
             TWILIO_ACCOUNT_SID='ACtest00000000000000000000000000',
@@ -254,9 +255,13 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
         if not isinstance(value, str):
             raise ValueError(f'given.env[{name!r}] must be a string')
         if value:
-            os.environ[name] = value
+            os.environ[name] = project if name == "OMI_FLAGS_FIRESTORE_PROJECT" and value == PROJECT else value
         else:
             os.environ.pop(name, None)
+
+    if unit == 'x-account' and env and 'X_OAUTH_SCOPES' in env:
+        # The X connector distinguishes an explicit empty scope from an unset one.
+        os.environ['X_OAUTH_SCOPES'] = env['X_OAUTH_SCOPES']
 
     import google.auth
     import google.auth.credentials
@@ -610,10 +615,29 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         from fastapi.testclient import TestClient
 
         logging.disable(logging.CRITICAL)
+        if given.get('disconnect'):
+            app = disconnect_at(app, stub, given['disconnect'])
         client = TestClient(app, raise_server_exceptions=False)
         baseline = set(threading.enumerate())
         started = time.time()
         with ExitStack() as stack:
+            if unit == 'task-provider' and given.get('deletion_at_expiry_check'):
+                from utils import task_integrations_ops
+
+                check_token = task_integrations_ops.ensure_valid_oauth_token
+
+                async def delete_then_check(*args, **kwargs):
+                    # The connection has been read, but no provider request has started.
+                    emulator.seed(given['deletion_at_expiry_check'])
+                    return await check_token(*args, **kwargs)
+
+                stack.enter_context(patch.object(task_integrations_ops, 'ensure_valid_oauth_token', delete_then_check))
+            if unit == 'x-account':
+                random = stack.enter_context(patch('utils.x_connector.secrets'))
+                random.token_bytes.side_effect = bytes
+                random.token_urlsafe.return_value = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+            if unit in ('task-oauth', 'integration-url'):
+                stack.enter_context(patch('secrets.token_urlsafe', return_value='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))
             if unit == 'telemetry':
                 from database import csat
 
@@ -625,6 +649,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             # fake afterwards, as they do for every other case.
             with _redis_outage(fake_redis) if given.get('redis_down') else nullcontext():
                 response = client.request(when['method'], when['path'], **request)
+                if given.get('disconnect') and not app.fired:
+                    raise AssertionError('disconnect point never reached')
                 quiet = _quiesce(cost, baseline)
             # Emitters finish before the frozen `time.time` is released: fakeredis stamps each
             # expiry on that clock, so a key written with a TTL reads as expired on the real one.
