@@ -137,9 +137,16 @@ def load(sources: Sequence[str]) -> Dict[str, Dict[str, Any]]:
             if not isinstance(item, dict):
                 raise ValueError(f"{source_label} item {idx}: each action item must be an object")
             item_id = item.get("id")
-            sanitized_id = ics_text(item_id).strip()
-            if sanitized_id:
-                clean_id = sanitized_id
+            # Keep the raw normalized ID for loading and deduplication; it is escaped
+            # once, at emission, when the UID and DESCRIPTION are written.
+            if isinstance(item_id, str):
+                raw_id = item_id.strip()
+            elif item_id is None:
+                raw_id = ""
+            else:
+                raw_id = str(item_id).strip()
+            if raw_id:
+                clean_id = raw_id
             else:
                 clean_id = f"auto_{uuid.uuid4().hex}"
                 while clean_id in items_by_id:

@@ -277,6 +277,28 @@ class TestActionItemsToICS(unittest.TestCase):
         self.assertNotEqual(uids[0], uids[1])
         self.assertNotIn("UID:omi-action-unknown@omi-cli", ics_text)
 
+    def test_special_character_ids_are_escaped_once(self):
+        items = [
+            {"id": "a,b", "description": "Comma id", "due_at": "2026-10-01T10:00:00Z"},
+            {"id": "c;d", "description": "Semicolon id", "due_at": "2026-10-01T11:00:00Z"},
+            {"id": "e\\f", "description": "Backslash id", "due_at": "2026-10-01T12:00:00Z"},
+        ]
+        src = self.tmp / "special_ids.json"
+        dest = self.tmp / "special_ids.ics"
+        src.write_text(json.dumps(items), encoding="utf-8")
+
+        written, _ = ai2ics.convert([str(src)], destination=str(dest))
+        self.assertEqual(written, 3)
+        ics_text = dest.read_text(encoding="utf-8")
+
+        self.assertIn("UID:omi-action-a\\,b@omi-cli", ics_text)
+        self.assertIn("UID:omi-action-c\\;d@omi-cli", ics_text)
+        self.assertIn("UID:omi-action-e\\\\f@omi-cli", ics_text)
+        self.assertNotIn("a\\\\,", ics_text)
+        self.assertNotIn("c\\\\;", ics_text)
+        self.assertNotIn("e\\\\\\\\f", ics_text)
+        self.assertIn("DESCRIPTION:Omi action item: a\\,b", ics_text)
+
     def test_main_skipped_items_to_stderr_on_stdout(self):
         src = self.tmp / "items_skipped.json"
         src.write_text(json.dumps(self.sample_items), encoding="utf-8")
