@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:firebase_auth/firebase_auth.dart' show User, UserMetadata;
@@ -494,6 +495,50 @@ void main() {
         OmiRailSpace.systemItemsEnd.value = null;
       });
     });
+
+    for (final (name, size, padding) in const [
+      ('closed', closed, closedEdge),
+      ('an ordinary phone', Size(393, 852), EdgeInsets.only(top: 59, bottom: 34)),
+    ]) {
+      testWidgets('$name, what a chat is about keeps its remove control, also over the keyboard', (tester) async {
+        await onDuo(tester, size: size, padding: padding, () async {
+          final messages = tester.element(home).read<MessageProvider>();
+          await tester.tap(find.byType(ConversationListItem).first);
+          await settleRenderFrames(tester, frames: 20);
+          final rail = find.byKey(const Key('conversation_rail_ask_omi'));
+          await tester.tap(rail.evaluate().isNotEmpty ? rail : find.bySemanticsLabel('Ask Omi').last);
+          await settleRenderFrames(tester, frames: 20);
+          final about = find.textContaining('About: Dinner, a Mall Walk');
+          final remove = find.descendant(
+              of: find.ancestor(of: about, matching: find.byType(Row)).first, matching: find.byIcon(Icons.close));
+          expect(tester.getRect(remove).right, lessThan(size.width - padding.right));
+
+          messages
+            ..messages = _dinnerChat()
+            ..historyProblem = const ApiProblem(ApiProblemKind.transport)
+            ..selectedFiles = [for (var i = 0; i < 4; i++) File('/tmp/$i.pdf')]
+            ..selectedFileTypes = List.filled(4, 'file')
+            ..notifyListeners();
+          await settleRenderFrames(tester);
+          expect(find.text('Try Again'), findsOneWidget);
+          await tester.showKeyboard(find.byKey(const ValueKey('omi.chat.input')));
+          tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+          await settleRenderFrames(tester);
+          expect(tester.takeException(), isNull);
+          expect(find.text('Try Again'), findsNothing, reason: 'back when the keyboard closes');
+          await tester.tap(remove);
+          await tester.pump();
+          expect(about, findsNothing);
+          tester.view.viewInsets = FakeViewPadding.zero;
+          messages
+            ..selectedFiles = []
+            ..selectedFileTypes = []
+            ..notifyListeners();
+          await settleRenderFrames(tester);
+          expect(find.text('Try Again'), findsOneWidget);
+        });
+      });
+    }
 
     testWidgets('unfolded, only the page beside the strip uses it, and folding keeps the page', (tester) async {
       await onDuo(tester, size: open, padding: openEdge, () async {

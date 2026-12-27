@@ -181,6 +181,33 @@ class _OmiSideRailState extends State<OmiSideRail> {
       );
 }
 
+/// Fades a row that scrolls sideways where the strip begins. On an ordinary phone such a row runs off
+/// the glass; beside the strip the same cut is in the middle of the screen and reads as a mistake.
+/// The row's own end padding should be at least [width], so its last item is never faded at rest.
+class OmiStripEdgeFade extends StatelessWidget {
+  const OmiStripEdgeFade({super.key, required this.child});
+
+  static const double width = 24;
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final onRight = context.dependOnInheritedWidgetOfExactType<_RailScope>()?.space.onRight;
+    if (onRight == null) return child;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => LinearGradient(
+        begin: onRight ? Alignment.centerRight : Alignment.centerLeft,
+        end: onRight ? Alignment.centerLeft : Alignment.centerRight,
+        colors: const [Colors.transparent, Colors.black],
+        stops: [0, bounds.width <= width ? 1 : width / bounds.width],
+      ).createShader(bounds),
+      child: child,
+    );
+  }
+}
+
 /// The rail's main control, at its foot: a 56 pt circle in the accent colour.
 class OmiRailPrimaryButton extends StatelessWidget {
   const OmiRailPrimaryButton({super.key, required this.icon, required this.label, required this.onPressed});

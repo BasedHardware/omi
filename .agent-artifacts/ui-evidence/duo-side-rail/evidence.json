@@ -25,9 +25,9 @@
     {
       "file": "004-mobile-ios-duo-rail-chat.png",
       "platform": "mobile-ios",
-      "description": "Live iPhone Duo Simulator (closed 466x678, iOS 27.2): Ask Omi with its controls in the side strip, synthetic data",
+      "description": "Closed iPhone Duo (466x678) widget render: Ask Omi with its controls in the side strip and a long conversation title that keeps its remove control; system clock is a drawn stand-in, synthetic data",
       "captured_by": "agent",
-      "source": "screencapture"
+      "source": "visual-audit"
     },
     {
       "file": "005-mobile-ios-duo-rail-recording.png",

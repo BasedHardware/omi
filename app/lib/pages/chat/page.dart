@@ -426,7 +426,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                     child: Column(
                       children: [
                         // Hidden while its retry runs: the loading state below is the one indicator.
-                        if (historyFailed && provider.messages.isNotEmpty) _HiddenWhenShort(child: historyError),
+                        if (historyFailed && provider.messages.isNotEmpty)
+                          _HiddenWhenShort(tight: true, child: historyError),
                         if (provider.hasOlderMessages)
                           _HiddenWhenShort(
                             child: TextButton(
@@ -625,6 +626,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
         final recording = voiceRecorderProvider.state == VoiceRecorderState.recording;
         return Column(
           mainAxisSize: MainAxisSize.min,
+          // Painted from the card up, so its shadow dims the transcript but not the chips above it.
+          verticalDirection: VerticalDirection.up,
           children: [
             // Selected images display above the composer
             const ChatSelectedFilesStrip(),
@@ -641,15 +644,12 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                 final l10n = context.l10n;
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _ComposerChip(
-                          label: l10n.chatScopeAbout(scope!.title ?? l10n.conversationTab),
-                          onRemove: () => setState(() => _chatScope = null),
-                        ),
-                      ],
+                  // Never wider than the page: a long title ends in an ellipsis, before the remove control.
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: _ComposerChip(
+                      label: l10n.chatScopeAbout(scope!.title ?? l10n.conversationTab),
+                      onRemove: () => setState(() => _chatScope = null),
                     ),
                   ),
                 );
@@ -843,7 +843,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                 ),
               ),
             ),
-          ],
+          ].reversed.toList(),
         );
       },
     );
@@ -1630,7 +1630,13 @@ class _ShortWindow extends StatelessWidget {
 
   static const double _plenty = 400;
 
+  /// Below this an error above the transcript and a full composer do not both fit.
+  static const double _plentyForError = 560;
+
   final Widget child;
+
+  static bool _isTight(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ShortWindowHeight>()?.tight ?? false;
 
   static double? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_ShortWindowHeight>()?.height;
 
@@ -1638,27 +1644,31 @@ class _ShortWindow extends StatelessWidget {
   Widget build(BuildContext context) {
     final height =
         MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom - MediaQuery.paddingOf(context).top;
-    return _ShortWindowHeight(height: height < _plenty ? height : null, child: child);
+    return _ShortWindowHeight(height: height < _plenty ? height : null, tight: height < _plentyForError, child: child);
   }
 }
 
 class _ShortWindowHeight extends InheritedWidget {
-  const _ShortWindowHeight({required this.height, required super.child});
+  const _ShortWindowHeight({required this.height, required this.tight, required super.child});
 
   final double? height;
+  final bool tight;
 
   @override
-  bool updateShouldNotify(_ShortWindowHeight oldWidget) => height != oldWidget.height;
+  bool updateShouldNotify(_ShortWindowHeight oldWidget) => height != oldWidget.height || tight != oldWidget.tight;
 }
 
 /// Gives its space to the composer while the window is short; it is back when the keyboard closes.
 class _HiddenWhenShort extends StatelessWidget {
-  const _HiddenWhenShort({required this.child});
+  const _HiddenWhenShort({this.tight = false, required this.child});
 
+  /// Also hidden in a window that is only tight, as over most keyboards.
+  final bool tight;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => _ShortWindow.of(context) == null ? child : const SizedBox.shrink();
+  Widget build(BuildContext context) =>
+      (tight ? _ShortWindow._isTight(context) : _ShortWindow.of(context) != null) ? const SizedBox.shrink() : child;
 }
 
 /// Keeps the composer inside a short window: attachments and chips above the field scroll, and the
