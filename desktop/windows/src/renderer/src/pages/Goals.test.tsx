@@ -83,6 +83,38 @@ describe('Goals — error vs empty', () => {
     expect(screen.queryByRole('spinbutton')).not.toBeNull()
   })
 
+  it('keeps pending edits locked across remounts and restores both confirmed titles', async () => {
+    localStorage.setItem('omi.lastSignedInUid', 'u1')
+    getMock.mockResolvedValue({ data: [goal({}), goal({ id: 'g2', title: 'Walk' })] })
+    const failures: (() => void)[] = []
+    patch.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          failures.push(() => reject(new Error('offline')))
+        })
+    )
+    const rename = (title: string): void => {
+      fireEvent.click(screen.getByText(title))
+      const input = screen.getByDisplayValue(title)
+      fireEvent.change(input, { target: { value: title + ' daily' } })
+      fireEvent.blur(input)
+    }
+    await renderGoals()
+    await screen.findByText('Read more')
+    rename('Read more')
+    cleanup()
+    await renderGoals()
+    rename('Walk')
+    expect(patch).toHaveBeenCalledTimes(2)
+    expect((screen.getByText('Read more daily') as HTMLButtonElement).disabled).toBe(true)
+    failures[0]()
+    await screen.findByText('Read more')
+    failures[1]()
+    await screen.findByText('Walk')
+    expect((screen.getByText('Read more') as HTMLButtonElement).disabled).toBe(false)
+    expect(localStorage.getItem('omi.cache.goals.u1')).not.toContain('daily')
+  })
+
   it.each(['rename', 'progress', 'delete'])(
     'keeps a saved rename when a different goal’s %s fails later',
     async (action) => {

@@ -28,6 +28,11 @@ import { getCacheUid } from '../lib/persistentCache'
 
 type GoalPatch = Partial<Pick<Goal, 'title' | 'target_value' | 'unit'>>
 
+// Requests outlive the page. A remount must see the lock and the eventual rollback.
+const busy = new Set<string>()
+const goalListeners = new Set<() => void>()
+const busyKey = (uid: string | null, id: string): string => JSON.stringify([uid, id])
+
 function apiError(e: unknown): string {
   return (
     (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ??
@@ -94,7 +99,13 @@ export function Goals(): React.JSX.Element {
   const [editDraft, setEditDraft] = useState('')
   const [progressId, setProgressId] = useState<string | null>(null)
   const [progressDraft, setProgressDraft] = useState('')
-  const [busy, setBusy] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    const sync = (): void => setGoals([...(cache.goals ?? [])])
+    goalListeners.add(sync)
+    return () => {
+      goalListeners.delete(sync)
+    }
+  }, [])
   // The goal whose completion is currently being celebrated (full-screen
   // confetti overlay). Set when progress reaches the target; cleared when the
   // celebration finishes.
@@ -142,13 +153,10 @@ export function Goals(): React.JSX.Element {
   // or the manual button did). Keeps an open Goals page live with the auto job.
   useEffect(() => window.omi?.onGoalsChanged?.(() => void load()), [load])
 
-  const markBusy = (id: string, on: boolean): void =>
-    setBusy((s) => {
-      const next = new Set(s)
-      if (on) next.add(id)
-      else next.delete(id)
-      return next
-    })
+  const finishSave = (uid: string | null, id: string): void => {
+    busy.delete(busyKey(uid, id))
+    if (uid === getCacheUid()) goalListeners.forEach((sync) => sync())
+  }
 
   // Other goals can change while this request is pending. Undo only our row,
   // and leave a newer replacement from another write or refresh alone.
@@ -162,7 +170,6 @@ export function Goals(): React.JSX.Element {
     if (optimistic) restored[restored.indexOf(optimistic)] = goals[index]
     else restored.splice(index, 0, goals[index])
     writeCache(restored)
-    setGoals(restored)
   }
 
   const updateGoal = async (id: string, patch: GoalPatch): Promise<void> => {
@@ -171,14 +178,14 @@ export function Goals(): React.JSX.Element {
     const next = prev.map((g) => (g.id === id ? { ...g, ...patch } : g))
     setGoals(next)
     writeCache(next)
-    markBusy(id, true)
+    busy.add(busyKey(originUid, id))
     try {
       await omiApi.patch(`/v1/goals/${id}`, patch)
     } catch (e) {
       rollback(originUid, id, next)
       toast('Could not update goal', { tone: 'error', body: apiError(e) })
     } finally {
-      markBusy(id, false)
+      finishSave(originUid, id)
     }
   }
 
@@ -194,7 +201,7 @@ export function Goals(): React.JSX.Element {
     const next = prev.map((x) => (x.id === g.id ? { ...x, current_value: value } : x))
     setGoals(next)
     writeCache(next)
-    markBusy(g.id, true)
+    busy.add(busyKey(originUid, g.id))
     try {
       await omiApi.patch(`/v1/goals/${g.id}/progress`, null, { params: { current_value: value } })
       if (reachedTarget) setCelebrating({ ...g, current_value: value })
@@ -202,7 +209,7 @@ export function Goals(): React.JSX.Element {
       rollback(originUid, g.id, next)
       toast('Could not update progress', { tone: 'error', body: apiError(e) })
     } finally {
-      markBusy(g.id, false)
+      finishSave(originUid, g.id)
     }
   }
 
@@ -232,6 +239,7 @@ export function Goals(): React.JSX.Element {
       await omiApi.delete(`/v1/goals/${id}`)
     } catch (e) {
       rollback(originUid, id, next)
+      if (originUid === getCacheUid()) goalListeners.forEach((sync) => sync())
       toast('Could not delete goal', { tone: 'error', body: apiError(e) })
     }
   }
@@ -363,8 +371,9 @@ export function Goals(): React.JSX.Element {
       )
   }, [goals, filter])
 
+  const account = getCacheUid()
   const renderCard = (g: Goal): React.JSX.Element => {
-    const isBusy = busy.has(g.id)
+    const isBusy = busy.has(busyKey(account, g.id))
     const done = isCompleted(g)
     const pct = progressPct(g)
     return (
