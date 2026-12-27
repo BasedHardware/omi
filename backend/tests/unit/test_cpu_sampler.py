@@ -1,11 +1,13 @@
 """Verify CPU sampler lifetime, privacy boundaries and independent accounting."""
 
 import gc
+import re
 import sys
 import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -68,7 +70,8 @@ def test_fail_open():
 
 
 @pytest.mark.parametrize('timeout', [True, False])
-def test_stop_and_routes(monkeypatch, timeout):
+def test_stop_and_routes(monkeypatch, timeout, caplog):
+    caplog.set_level('INFO', logger=cpu.logger.name)
     app = FastAPI()
 
     @app.get('/v1/conversations/{conversation_id}')
@@ -104,12 +107,43 @@ def test_stop_and_routes(monkeypatch, timeout):
 
         wait = Mock(side_effect=tick)
         monkeypatch.setattr(run.stop, 'wait', wait)
+        spent = cost()
         run.run(app)
         assert wait.call_count == 1
+        reason = 'time_limit' if timeout else 'slow_tick'
+        lines = [r.getMessage() for r in caplog.records if r.name == cpu.logger.name]
+        assert lines[0].startswith('cpu_sampler started') and f'reason={reason} cost_s=' in lines[1] and len(lines) == 2
+        assert cost() - spent > (0 if timeout else 0.05)
         assert run.stop.is_set() and run.on_gc not in gc.callbacks
         assert app.routes[-3].dependant.call is detail
     assert [c.args for c in counter.labels.call_args_list] == [('/v1/conversations/{conversation_id}',), ('other',)]
     assert counter.labels.return_value.inc.call_count == 2
+
+
+def cost():
+    return sum(s.value for m in cpu._COST.collect() for s in m.samples if s.name.endswith('_total'))
+
+
+@pytest.mark.parametrize('crash', [True, False])
+def test_end_reason(monkeypatch, caplog, crash):
+    caplog.set_level('INFO', logger=cpu.logger.name)
+    run = cpu._Run()
+    if crash:
+        monkeypatch.setattr(cpu, '_sample', Mock(side_effect=ValueError('private')))
+    else:
+        run.stop.set()
+    run.run(FastAPI())
+    assert f"reason={'error:ValueError' if crash else 'shutdown'} cost_s=" in caplog.text
+    assert 'private' not in caplog.text
+
+
+@pytest.mark.parametrize('profile', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_backend_integration.yaml'])
+def test_scrape_profiles_keep_every_counter(profile):
+    text = (Path(cpu._ROOT) / 'deploy' / profile).read_text()
+    keeps = [k.strip().strip('\'"') for k in re.findall(r'regex: (.*omi_.*)', text)]
+    for counter in (v for v in vars(cpu).values() if isinstance(v, cpu.Counter)):
+        name = next(iter(counter.collect())).name + '_total'
+        assert any(re.fullmatch(keep, name) for keep in keeps), (profile, name)
 
 
 def test_rolling_budget():
@@ -118,11 +152,11 @@ def test_rolling_budget():
     for tick in range(1, 31):
         # A quiet first ten seconds would trip the old per-tick check.
         process += 20_000_000 if tick <= 5 else 560_000_000
-        assert not cpu._over_budget(history, tick * 2, process, tick * 2_000_000)
+        assert cpu._budget_stop(history, tick * 2, process, tick * 2_000_000) is None
     # Sustained 2% eventually replaces the healthy samples in the window.
     for tick in range(31, 61):
         process += 100_000_000
-        if cpu._over_budget(history, tick * 2, process, tick * 2_000_000):
+        if cpu._budget_stop(history, tick * 2, process, tick * 2_000_000) == 'budget':
             break
     assert 31 < tick < 60
 
@@ -130,8 +164,9 @@ def test_rolling_budget():
 def test_first_window_and_runaway():
     history = deque([(0, 0, 0)])
     for tick in range(1, 31):
-        assert cpu._over_budget(history, tick * 2, tick * 100_000_000, tick * 2_000_000) == (tick == 30)
-    assert cpu._over_budget(deque([(0, 0, 0)]), 2, 1_000_000_000, 50_000_001)
+        stop = cpu._budget_stop(history, tick * 2, tick * 100_000_000, tick * 2_000_000)
+        assert stop == ('budget' if tick == 30 else None)
+    assert cpu._budget_stop(deque([(0, 0, 0)]), 2, 1_000_000_000, 50_000_001) == 'slow_tick'
 
 
 def test_module_cap(monkeypatch):

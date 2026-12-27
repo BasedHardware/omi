@@ -1,6 +1,7 @@
 """Opt-in Linux CPU accounting. Stack attribution is a snapshot, never a trace."""
 
 import gc
+import logging
 import os
 import random
 import sys
@@ -13,6 +14,8 @@ from functools import wraps
 from fastapi.routing import APIRoute
 from prometheus_client import Counter
 
+logger = logging.getLogger(__name__)
+
 _started = False
 _LIMIT = 3600
 _GROUP = Counter('omi_cpu_group_samples', 'Active thread snapshots by activity', ['group'])
@@ -21,6 +24,7 @@ _POOL = Counter('omi_cpu_pool_seconds', 'Linux task user and system CPU', ['pool
 _MODULE = Counter('omi_cpu_module_samples', 'Active snapshots by innermost backend module', ['module'])
 _ROUTE = Counter('omi_cpu_handler_seconds', 'Synchronous endpoint body thread CPU', ['route'])
 _PROCESS = Counter('omi_cpu_process_seconds', 'Independent process CPU during sampling', ['source'])
+_COST = Counter('omi_cpu_sampler_seconds', 'CPU spent by the sampler and its hooks', ['source'])
 
 _POOLS = frozenset("""critical db mcp_auth conversation-list mcp-memory-search free-allowance read-cache-shadow
     record-barrier gateway-idempotency gateway-settlement llm admission batch-vocabulary stripe
@@ -84,20 +88,21 @@ def _stack(frame):
     return group or ('first_party' if first else 'other'), first or 'none'
 
 
-def _over_budget(history, now, process, cost):
+def _budget_stop(history, now, process, cost):
     if cost - history[-1][2] > 50_000_000:
-        return True
+        return 'slow_tick'
     history.append((now, process, cost))
     cutoff = now - 60
     if history[0][0] > cutoff:
-        return False
+        return None
     while history[1][0] <= cutoff:
         history.popleft()
     # Interpolate the oldest partial tick when scheduling drifts.
     t0, p0, c0 = history[0]
     t1, p1, c1 = history[1]
     fraction = (cutoff - t0) / (t1 - t0)
-    return (cost - c0 - fraction * (c1 - c0)) * 100 > process - p0 - fraction * (p1 - p0)
+    over = (cost - c0 - fraction * (c1 - c0)) * 100 > process - p0 - fraction * (p1 - p0)
+    return 'budget' if over else None
 
 
 def _pool(tid, loop, thread):
@@ -194,6 +199,10 @@ class _Run:
         start = time.monotonic()
         deadline = start + _LIMIT
         history = deque([(start, time.process_time_ns(), time.thread_time_ns())])
+        _, first_process, first_cost = history[0]
+        last_cost = first_cost
+        reason = 'shutdown'
+        logger.info('cpu_sampler started limit_s=%d', _LIMIT)
         try:
             for route in app.routes:
                 if not isinstance(route, APIRoute):
@@ -222,12 +231,17 @@ class _Run:
                 _PROCESS.labels('clock').inc((now - last) / 1e9)
                 current = time.thread_time_ns() + self.extra_ns
                 tick = time.monotonic()
-                if tick >= deadline or _over_budget(history, tick, now, current):
+                _COST.labels('clock').inc((current - last_cost) / 1e9)
+                last_cost = current
+                stop = 'time_limit' if tick >= deadline else _budget_stop(history, tick, now, current)
+                if stop:
+                    reason = stop
                     break
                 last = now
                 next_tick = min(deadline, tick + 2)
-        except Exception:
-            pass
+        except Exception as error:
+            # The class name only: a message could carry request data.
+            reason = f'error:{type(error).__name__}'
         finally:
             self.stop.set()
             with suppress(ValueError):
@@ -235,6 +249,15 @@ class _Run:
             for dep, original, wrapped in handlers:
                 if dep.call is wrapped:
                     dep.call = original
+            with suppress(Exception):
+                cost = time.thread_time_ns() + self.extra_ns
+                _COST.labels('clock').inc((cost - last_cost) / 1e9)
+                logger.info(
+                    'cpu_sampler ended reason=%s cost_s=%.3f process_s=%.3f',
+                    reason,
+                    (cost - first_cost) / 1e9,
+                    (time.process_time_ns() - first_process) / 1e9,
+                )
 
 
 def start_cpu_sampler(app):
