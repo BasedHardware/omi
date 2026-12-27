@@ -44,8 +44,13 @@ def _shared(metadata, conversation_id, *, finished=False):
         if finished and archive_links.final_ids(metadata) - {conversation_id}:
             return True
     except (TypeError, ValueError):
+        links = None
+    if not isinstance(links, list) or any(not isinstance(link, str) for link in links):
+        from database.merged_sources import SOURCES
+
+        SOURCES.labels('kept', 'unreadable_links').inc()
         return True
-    return not isinstance(links, list) or any(link != conversation_id for link in [*links, owner or conversation_id])
+    return any(link != conversation_id for link in [*links, owner or conversation_id])
 
 
 def _open_paths(uid):
