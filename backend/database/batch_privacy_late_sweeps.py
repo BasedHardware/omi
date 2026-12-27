@@ -24,7 +24,6 @@ from database.batch_account_authority_schema import (
     recording_policy_denies,
 )
 from database.batch_pipeline_conversation_purge import purge_cursor
-from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD
 from database.batch_pipeline_privacy import BatchPrivacyReason, privacy_owner_key
 from database.batch_pipeline_privacy_queries import owner_documents
 from database.batch_pipeline_purge import NAMESPACES, retire_recording_audio_job
@@ -89,8 +88,12 @@ ACCOUNT_DELETED_SCAN = 500
 # a receipt is erased only when its job is a head the scheduler retired as
 # recording_privacy_changed. Removing the token is the kill switch; Release owns rollout.
 DEAD_HEADS = 'recording_policy_dead_heads'
-DEAD_HEAD_REASON = BatchPrivacyReason.RECORDING_PRIVACY_CHANGED.value
-LIVE_JOB_STATES = frozenset({'ready', 'leased', 'retry', ALLOWANCE_HELD})
+# A fenced unit is never transcribed. Retirement names the reason; lease recovery
+# (quarantine_fenced) writes none, so a missing reason is a fenced unit too.
+DEAD_HEAD_REASONS = frozenset({BatchPrivacyReason.RECORDING_PRIVACY_CHANGED.value, None})
+# Custody has left the compute queue (batch_pipeline_store.is_queue_dispositioned). Any other
+# state, including provider STT and states added later, can still be fenced: the intent waits.
+TERMINAL_JOB_STATES = frozenset({'dead', 'quarantined', 'quarantine_parked', 'committed', 'privacy_blocked'})
 # Proof that history cannot settle parks the intent (no schedule, row kept)
 # instead of dead-lettering it; resolve_unresolved_proofs re-drives it.
 UNRESOLVED_CAUSES = frozenset({'scope_history_ambiguous', 'scope_history_unavailable'})
@@ -590,9 +593,10 @@ def _legacy_history_expiry(event, data, commit=None) -> datetime | None:
 def _head_state(client, namespace, uid, receipt) -> str:
     """Classify the job behind a receipt for dead-heads-only execution.
 
-    ``dead``: a head the scheduler retired because the owner's cloud sync is off (terminal).
-    ``live``: the job can still be retired or transcribed; the intent waits for it.
-    ``finished`` / ``ambiguous``: anything else, including no job; never erased in this mode.
+    ``dead``: a unit the privacy fence refused for recording policy (terminal, never transcribed).
+    ``live``: any non-terminal state; the job can still be fenced or transcribed, so the intent waits.
+    ``other_reason`` (fenced for another reason, erased by its own purge), ``finished`` (committed:
+    transcribed), ``terminal`` (dead or quarantined) and ``ambiguous`` (no such job): kept.
     """
     segment_id = receipt.get('segment_id')
     if not _document_id(segment_id):
@@ -601,9 +605,12 @@ def _head_state(client, namespace, uid, receipt) -> str:
     data = (job.to_dict() or {}) if job.exists else {}
     if data.get('owner_id') != uid:
         return 'ambiguous'
-    if data.get('state') == 'privacy_blocked' and data.get('privacy_blocked_reason') == DEAD_HEAD_REASON:
-        return 'dead'
-    return 'live' if data.get('state') in LIVE_JOB_STATES else 'finished'
+    state = data.get('state')
+    if state == 'privacy_blocked':
+        return 'dead' if data.get('privacy_blocked_reason') in DEAD_HEAD_REASONS else 'other_reason'
+    if state not in TERMINAL_JOB_STATES:
+        return 'live'
+    return 'finished' if state == 'committed' else 'terminal'
 
 
 def _run(client, event, now, origin=None, dead_heads_only=False):

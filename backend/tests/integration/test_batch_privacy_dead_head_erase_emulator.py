@@ -25,6 +25,7 @@ pytestmark = pytest.mark.integration
 
 NAMESPACE = 'batch_pipeline_prod'
 BUCKET = 'synthetic-late-batch'
+RETIRED = 'recording_privacy_changed'
 
 
 class Plane:
@@ -100,8 +101,8 @@ def _drain(plane, clock, ticks=20):
     return seen
 
 
-def _skipped():
-    labels = {'reason': 'recording_policy', 'sink': 'skipped_finished'}
+def _skipped(sink):
+    labels = {'reason': 'recording_policy', 'sink': f'skipped_{sink}'}
     return REGISTRY.get_sample_value('omi_batch_pipeline_privacy_post_window_operations_total', labels) or 0.0
 
 
@@ -111,23 +112,35 @@ def _only_intent(plane):
 
 
 def test_erases_only_the_dead_head_and_keeps_finished_and_unadmitted_audio(plane, monkeypatch):
-    dead, dead_job, dead_blob = plane.unit('a-dead', 'privacy_blocked', sweeps.DEAD_HEAD_REASON)
-    span, span_job, span_blob = plane.unit('b-capture-span', 'done')
-    other, other_job, other_blob = plane.unit('c-deleted', 'privacy_blocked', 'conversation_deleted')
+    dead, dead_job, dead_blob = plane.unit('a-dead', 'privacy_blocked', RETIRED)
+    # Lease recovery (quarantine_fenced) fences a unit without naming the reason.
+    fenced, fenced_job, fenced_blob = plane.unit('b-fenced', 'privacy_blocked')
+    span, span_job, span_blob = plane.unit('c-capture-span', 'committed')
+    other, other_job, other_blob = plane.unit('d-deleted', 'privacy_blocked', 'conversation_deleted')
+    failed, failed_job, failed_blob = plane.unit('e-quarantined', 'quarantined')
     intent, clock = _opt_out(plane, monkeypatch)
-    for blob in (dead_blob, span_blob, other_blob):
+    for blob in (dead_blob, fenced_blob, span_blob, other_blob, failed_blob):
         blob.upload_from_string(b'in-flight audio')
-    span_before, other_before = span_job.get().to_dict(), other_job.get().to_dict()
-    before = _skipped()
+    kept = {
+        ref.id: (ref, job, blob, job.get().to_dict())
+        for ref, job, blob in (
+            (span, span_job, span_blob),
+            (other, other_job, other_blob),
+            (failed, failed_job, failed_blob),
+        )
+    }
+    before = {sink: _skipped(sink) for sink in ('finished', 'other_reason', 'terminal')}
 
     _drain(plane, clock)
 
     assert not intent.reference.get().exists
-    assert not dead.get().exists and not dead_blob.exists()
-    assert dead_job.get().get('audio_erased_at') is not None
-    assert span.get().exists and span_blob.exists() and span_job.get().to_dict() == span_before
-    assert other.get().exists and other_blob.exists() and other_job.get().to_dict() == other_before
-    assert _skipped() >= before + 2
+    for ref, job, blob in ((dead, dead_job, dead_blob), (fenced, fenced_job, fenced_blob)):
+        assert not ref.get().exists and not blob.exists()
+        assert job.get().get('audio_erased_at') is not None
+    for ref, job, blob, snapshot in kept.values():
+        assert ref.get().exists and blob.exists() and job.get().to_dict() == snapshot
+    for sink, count in before.items():
+        assert _skipped(sink) >= count + 1
 
 
 def test_live_job_holds_the_intent_until_the_scheduler_retires_it(plane, monkeypatch):
@@ -142,26 +155,27 @@ def test_live_job_holds_the_intent_until_the_scheduler_retires_it(plane, monkeyp
     assert intent.reference.get().get('execute_at') > clock[0]
 
     # The pull retires the head (SCA-9622 path); the next due tick erases it.
-    job.update({'state': 'privacy_blocked', 'privacy_blocked_reason': sweeps.DEAD_HEAD_REASON})
+    job.update({'state': 'privacy_blocked', 'privacy_blocked_reason': RETIRED})
     clock[0] += sweeps.RETRY
     _drain(plane, clock)
     assert not intent.reference.get().exists and not blob.exists() and not head.get().exists
 
 
-def test_live_job_that_finishes_is_kept_and_the_intent_completes(plane, monkeypatch):
-    head, job, blob = plane.unit('a-span', 'leased')
+@pytest.mark.parametrize('state', ['leased', 'provider_pending', 'provider_running', 'vendor_held', 'result_ready'])
+def test_live_job_that_finishes_is_kept_and_the_intent_completes(plane, monkeypatch, state):
+    head, job, blob = plane.unit('a-span', state)
     intent, clock = _opt_out(plane, monkeypatch)
     blob.upload_from_string(b'in-flight audio')
     assert {'waiting_for_head': 1} in _drain(plane, clock, ticks=3)
 
-    job.update({'state': 'done'})
+    job.update({'state': 'committed'})
     clock[0] += sweeps.RETRY
     _drain(plane, clock)
     assert not intent.reference.get().exists and blob.exists() and head.get().exists
 
 
 def test_failed_object_delete_retries_and_acknowledges_only_after_erasure(plane, monkeypatch):
-    dead, _, blob = plane.unit('a-dead', 'privacy_blocked', sweeps.DEAD_HEAD_REASON)
+    dead, _, blob = plane.unit('a-dead', 'privacy_blocked', RETIRED)
     intent, clock = _opt_out(plane, monkeypatch)
     blob.upload_from_string(b'in-flight audio')
     real = sweeps.delete_batch_object
@@ -183,7 +197,7 @@ def test_failed_object_delete_retries_and_acknowledges_only_after_erasure(plane,
 
 
 def test_re_enabling_sync_mid_run_keeps_the_obligation(plane, monkeypatch):
-    dead, _, blob = plane.unit('a-dead', 'privacy_blocked', sweeps.DEAD_HEAD_REASON)
+    dead, _, blob = plane.unit('a-dead', 'privacy_blocked', RETIRED)
     intent, clock = _opt_out(plane, monkeypatch)
     blob.upload_from_string(b'in-flight audio')
     plane.client.collection('users').document(plane.uid).update({'private_cloud_sync_enabled': True})
@@ -193,7 +207,7 @@ def test_re_enabling_sync_mid_run_keeps_the_obligation(plane, monkeypatch):
 
 
 def test_without_the_token_recording_policy_stays_out_of_execution(plane, monkeypatch):
-    dead, _, blob = plane.unit('a-dead', 'privacy_blocked', sweeps.DEAD_HEAD_REASON)
+    dead, _, blob = plane.unit('a-dead', 'privacy_blocked', RETIRED)
     intent, clock = _opt_out(plane, monkeypatch)
     blob.upload_from_string(b'in-flight audio')
     monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted')
