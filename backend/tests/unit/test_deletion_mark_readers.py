@@ -458,8 +458,8 @@ def test_finish_makes_nothing_of_a_line_that_is_deleted_and_tells_no_app(world):
 
 
 def _recorded(world, readable=True):
-    """The conversation with a second line, as one recording has both. The returned call deletes the time of the first:
-    only the recording says so."""
+    """The conversation with a second line, as one recording has both. The returned call deletes the time of the first,
+    or of both: only the recording says so."""
     row = world.rows['new']
     start = row['created_at']
     first = dict(id='s1', text='Fresh words', start=0.0, end=1.0, is_user=True)
@@ -470,7 +470,8 @@ def _recorded(world, readable=True):
         transcript_segments=[first, dict(first, id='s2', text='Other words', start=5.0, end=6.0)],
     )
     span = dict(start=start, end=start + timedelta(seconds=10))
-    source = dict(span, id='rec', recording=True, claims=[dict(span, conversation_id='new')], updated_at=None)
+    source = dict(id='rec', recording=True, claims=[dict(span, conversation_id='new')], updated_at=None)
+    source.update(started_at=span['start'], finished_at=span['end'])
 
     def load(*_a, **_k):
         if not readable:
@@ -478,8 +479,10 @@ def _recorded(world, readable=True):
         return {'rec': (source, False)}
 
     world.patch(app_routes.media_disclosure, _load=load)
-    gone = dict(conversation_id='gone', start=start, end=start + timedelta(seconds=2))
-    return lambda: source.update(deleted_spans=[gone])
+    world.source = source
+    return lambda seconds=2: source.update(
+        deleted_spans=[dict(conversation_id='gone', start=start, end=start + timedelta(seconds=seconds))]
+    )
 
 
 @pytest.mark.parametrize('when', ['before', 'when taken', 'while it writes', 'after it wrote'])
@@ -498,6 +501,21 @@ def test_finish_makes_nothing_of_a_time_that_only_the_recording_says_is_deleted(
     assert world.made == (['new'] if when in ('while it writes', 'after it wrote') else []) and world.told == []
     assert answer.conversation.status == 'in_progress' and 'Other words' in str(answer)
     assert not [note for note in NOTES if note in str(answer)]
+
+
+def test_finish_shows_no_word_when_the_whole_time_is_deleted(world):
+    _recorded(world)(seconds=10)
+    answer = _ended_here(world)
+    assert world.made == world.told == [] and answer.conversation.status == 'in_progress'
+    assert not [note for note in (*NOTES, 'Other words') if note in str(answer)]
+
+
+def test_finish_writes_the_notes_beside_a_recording_that_the_plan_locks(world):
+    """Its lines are withheld on the page, and nobody deleted them."""
+    _recorded(world)
+    world.source['is_locked'] = True
+    _ended_here(world)
+    assert world.made == ['new'] and len(world.told) == 1
 
 
 def test_finish_can_be_asked_again_while_the_deletions_cannot_be_read(world):

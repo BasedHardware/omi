@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
@@ -324,6 +324,8 @@ conv.redact_conversations_for_list = MagicMock()
 conv.transcribing_hold.project = lambda row: row
 conv.v3_sync_repeats.as_served = lambda row: row
 conv.media_disclosure.without_named_lines = lambda row, **_: row
+# Nothing was deleted from these conversations.
+conv.media_disclosure.read_card = lambda _uid, _cid, row, **_: SimpleNamespace(view=row, cut=False, holds_deleted=False)
 # `_get_valid_conversation_by_id` now 404s tombstones via is_soft_deleted. The
 # AutoMock stub is truthy, which would 404 every live fixture. Bind the real
 # predicate so live rows pass and deleted rows still 404.
