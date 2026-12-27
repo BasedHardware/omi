@@ -26,6 +26,7 @@ STAMP_MARGIN = timedelta(minutes=10)
 # and an empty recording never had any. More than this many in a row counts as a deletion.
 AUTOMATIC_FIELDS = (
     'sync_merged_into',
+    'kept_by_merge',
     'empty_recording',
     'absorbed_by_refinement',
     'removed_by_backfill_rederive',
@@ -184,23 +185,25 @@ def require_current(uid: str, profile: dict, *, client: Any) -> None:
         raise ProfileSourcesDeleted('a source of the profile was deleted')
 
 
-def exploration_read_at(uid: str, text: str, existing: dict, *, client: Any) -> Optional[str]:
+def exploration_read_at(text: str, stored: dict) -> Optional[str]:
     """Since when a deletion can concern a text the Mac made from the profile it read and new insights.
 
-    ``None`` if that is not known: the text it built on is not the one that is used now.
+    ``None`` if that is not known: the text it built on is not the stored one or the person's own.
     """
     base, separator, _ = text.rpartition(EXPLORATION_SEPARATOR)
-    known = [datetime.now(timezone.utc) - EXPLORATION_TAKES]
-    if separator:
-        current = usable_profile(uid, existing, client=client) or {}
-        if not base.strip() or not str(current.get('profile_text') or '').strip().startswith(base.strip()):
-            return None
-        if current.get('source') != SOURCE_USER_EDIT:
-            read = _window(current)[1]
-            if read is None:
-                return None
-            known.append(read)
-    return min(known).isoformat()
+    base = base.strip()
+    at = datetime.now(timezone.utc) - EXPLORATION_TAKES
+    if not separator:
+        return at.isoformat()
+    if not base:
+        return None
+    if stored.get('source') == SOURCE_USER_EDIT or not str(stored.get('profile_text') or '').strip().startswith(base):
+        return at.isoformat() if (user_text(stored) or '').startswith(base) else None
+    # Also right for a text that a deletion has ended: the same deletion then ends the new one.
+    since, read = _window(stored)
+    if not since:
+        return None
+    return min(at, read or since).isoformat()
 
 
 def usable_profile(uid: str, profile: Optional[dict], **options: Any) -> Optional[dict]:

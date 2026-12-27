@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from uuid import uuid4
@@ -52,7 +53,7 @@ from database.conversation_effect_fence import (
     ConversationEffectSourceChanged,
     ProfileConversationInput,
 )
-from database.conversation_sources import undeleted_records
+from database.conversation_sources import CHECK_SECONDS, reusable_messages, undeleted_records
 from models.knowledge_ledger_policy import is_prompt_memory_eligible, is_prompt_memory_visible
 from models.memories import MemoryDB
 from utils.executors import postprocess_executor, submit_with_context
@@ -61,6 +62,7 @@ from utils.llm import ai_user_profile as profile_llm
 from utils.llm import background_flex
 from utils.memory.memory_service import MemoryService
 from utils.observability.ai_profile import SOURCE_FENCE_RETRY_EXHAUSTED
+from utils.other.list_budget import ListReadBudget
 
 logger = logging.getLogger(__name__)
 
@@ -115,9 +117,12 @@ def is_stale(profile: Optional[dict], now: Optional[datetime] = None) -> bool:
 
 
 def _safe(name: str, uid: str, read) -> list[str]:
-    # One unreadable source degrades the profile; it must not abort the refresh.
+    # One unreadable source degrades the profile; it must not abort the refresh. An unreadable deletion check
+    # does: the next text would replace a good one and lack all that could not be checked.
     try:
         return [line for line in read() if line and line.strip()]
+    except ConversationMarkersUnavailable:
+        raise
     except Exception as error:
         logger.warning('event=ai_profile_source_failed source=%s uid=%s exc=%s', name, uid, type(error).__name__)
         return []
@@ -210,15 +215,21 @@ def _conversations(uid: str, now: datetime) -> tuple[list[str], tuple[ProfileCon
         if not title or not conversation_id or not isinstance(updated_at, datetime):
             continue
         # Legacy deletion paths can leave a visible row behind the durable intent.
-        if conversation_tombstones_db.is_deleted(uid, conversation_id):
-            continue
+        try:
+            if conversation_tombstones_db.is_deleted(uid, conversation_id):
+                continue
+        except Exception as error:
+            raise ConversationMarkersUnavailable('Conversation visibility unavailable') from error
         lines.append(f"{title}: {structured.get('overview') or ''}".strip())
         inputs.append(ProfileConversationInput(conversation_id, row.get('sync_content_revision'), updated_at))
     return lines, tuple(inputs)
 
 
 def _messages(uid: str) -> list[str]:
-    rows = chat_db.get_messages(uid, limit=MESSAGE_LIMIT, for_answer=True) or []
+    rows = chat_db.get_messages(uid, limit=MESSAGE_LIMIT, caller_checks_sources=True) or []
+    # With a budget a failed check raises. Without one it would leave out every answer with a source.
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + CHECK_SECONDS)
+    rows = reusable_messages(uid, rows, client=chat_db.db, budget=budget)
     return [f"[{row.get('sender')}] {row.get('text')}" for row in rows if row.get('text')]
 
 
@@ -228,11 +239,15 @@ def collect_sources(
     now = now or datetime.now(timezone.utc)
     try:
         conversations, inputs = _conversations(uid, now)
+    except ConversationMarkersUnavailable:
+        raise
     except Exception as error:
         logger.warning('event=ai_profile_source_failed source=conversations uid=%s exc=%s', uid, type(error).__name__)
         conversations, inputs = [], ()
     try:
         memories = _memories(uid)
+    except ConversationMarkersUnavailable:
+        raise
     except Exception as error:
         logger.warning('event=ai_profile_source_failed source=memories uid=%s exc=%s', uid, type(error).__name__)
         memories = []
@@ -267,7 +282,10 @@ def _generate(
     now = datetime.now(timezone.utc)
     stored, previous, sources_read_at = before
     previous_text = str(previous.get('profile_text') or '').strip()
-    sources, conversation_inputs = collect_sources(uid, now)
+    try:
+        sources, conversation_inputs = collect_sources(uid, now)
+    except ConversationMarkersUnavailable as error:
+        raise RefreshError('ai_profile_refresh_unavailable') from error
     if sources.total_items() == 0:
         raise RefreshError('ai_profile_insufficient_data')
     user_edited = previous.get('source') == SOURCE_USER_EDIT

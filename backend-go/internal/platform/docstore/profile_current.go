@@ -26,8 +26,8 @@ const (
 // automaticMarkers name the records the server writes on its own, which removed no words.
 func automaticMarkers() []string {
 	return []string{
-		"sync_merged_into", "empty_recording", "absorbed_by_refinement", "removed_by_backfill_rederive",
-		"retired_by_repair", "removed_by_undo",
+		"sync_merged_into", "kept_by_merge", "empty_recording", "absorbed_by_refinement",
+		"removed_by_backfill_rederive", "retired_by_repair", "removed_by_undo",
 	}
 }
 
@@ -93,10 +93,14 @@ func trimmed(value any) string {
 }
 
 // SetProfileText puts a new text and its source into a stored profile. The person's own text stays next
-// to one an app or the server made from it. current is the profile the Mac could read when it added
-// insights, see explorationReadAt.
-func SetProfileText(profile map[string]any, text, source any, current map[string]any, now time.Time) {
+// to one an app or the server made from it.
+func SetProfileText(profile map[string]any, text, source any, now time.Time) {
 	own := ProfileUserText(profile)
+	var at time.Time
+	known := false
+	if source == "exploration" {
+		at, known = explorationReadAt(text, profile, now)
+	}
 	for _, key := range []string{"source_memory_ids", "sources_read_at", profileUserText} {
 		delete(profile, key)
 	}
@@ -104,16 +108,14 @@ func SetProfileText(profile map[string]any, text, source any, current map[string
 	if own != "" && source != "user_edit" {
 		profile[profileUserText] = own
 	}
-	if source == "exploration" {
-		if at, known := explorationReadAt(text, current, now); known {
-			profile["sources_read_at"] = at.UTC().Format(time.RFC3339Nano)
-		}
+	if known {
+		profile["sources_read_at"] = at.UTC().Format(time.RFC3339Nano)
 	}
 }
 
 // explorationReadAt tells since when a deletion can concern a text the Mac made from the profile it read
-// and new insights. It is unknown if the text it built on is not the one that is used now.
-func explorationReadAt(value any, current map[string]any, now time.Time) (time.Time, bool) {
+// and new insights. It is unknown if the text it built on is not the stored one or the person's own.
+func explorationReadAt(value any, stored map[string]any, now time.Time) (time.Time, bool) {
 	at := now.Add(-explorationTakes)
 	text, ok := value.(string)
 	base, _, built := strings.CutLast(text, explorationSeparator)
@@ -121,13 +123,17 @@ func explorationReadAt(value any, current map[string]any, now time.Time) (time.T
 		return at, true
 	}
 	base = strings.TrimSpace(base)
-	if base == "" || !strings.HasPrefix(trimmed(current["profile_text"]), base) {
+	if base == "" {
 		return time.Time{}, false
 	}
-	if current["source"] == "user_edit" {
-		return at, true
+	if stored["source"] == "user_edit" || !strings.HasPrefix(trimmed(stored["profile_text"]), base) {
+		return at, strings.HasPrefix(ProfileUserText(stored), base)
 	}
-	_, read := profileWindow(current)
+	// Also right for a text that a deletion has ended: the same deletion then ends the new one.
+	since, read := profileWindow(stored)
+	if read.IsZero() {
+		read = since
+	}
 	if read.Before(at) {
 		at = read
 	}

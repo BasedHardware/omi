@@ -3,13 +3,15 @@ package docstore
 import (
 	"maps"
 	"slices"
+	"strings"
 )
 
 // GoneConversations reports which of these conversations may not be used again, and which have neither a
 // row nor a marker. It mirrors backend/database/live_sources.py: a merge names the conversation that took
 // over the words, on the removed row or on its marker, and then that one decides. A merge can leave a
-// marker without a target, so the row is asked too. A recording that may be someone else's, and merges
-// that can't be followed to an end, are gone as well. An owner without any of these costs three reads.
+// marker without a target, so the row is asked too. A merge by hand removes the row and can leave nothing;
+// then only the merged conversation names its sources. A recording that may be someone else's, and merges
+// that can't be followed to an end, are gone as well. An owner without a marker costs one read and the rows.
 func (t TenantReadTx) GoneConversations(ids []string) (gone, missing map[string]bool, err error) {
 	gone, missing = map[string]bool{}, map[string]bool{}
 	now := map[string]string{}
@@ -21,22 +23,25 @@ func (t TenantReadTx) GoneConversations(ids []string) (gone, missing map[string]
 	if len(now) == 0 {
 		return gone, missing, nil
 	}
-	if check, err := t.hasUnusable(); err != nil || !check {
-		return gone, missing, err
+	marked, err := t.ScanChildren(nil, GroupScan{Collection: "deleted_conversations", Fields: []string{"__name__"}, Limit: 1})
+	if err != nil {
+		return nil, nil, err
 	}
 	for range maxMergeHops {
 		keys := slices.Compact(slices.Sorted(maps.Values(now)))
 		if len(keys) == 0 {
 			break
 		}
-		found, err := t.removals(keys)
+		found, err := t.removals(keys, len(marked) > 0)
 		if err != nil {
 			return nil, nil, err
 		}
 		for id, key := range now {
 			at := found[key]
 			gone[id] = gone[id] || at.removed
-			if at.into != "" && at.into != key {
+			if at.into == key {
+				gone[id] = true // It can't be followed to an end.
+			} else if at.into != "" {
 				now[id] = at.into
 				continue
 			}
@@ -50,21 +55,6 @@ func (t TenantReadTx) GoneConversations(ids []string) (gone, missing map[string]
 	return gone, missing, nil
 }
 
-// hasUnusable tells whether the owner has any deleted conversation, or one that may be someone else's.
-func (t TenantReadTx) hasUnusable() (bool, error) {
-	for _, scan := range []GroupScan{
-		{Collection: "deleted_conversations"},
-		{Collection: "conversations", Filters: []Filter{{Field: untrustedField, Operator: "==", Value: true}}},
-		{Collection: "conversations", Filters: []Filter{{Field: "home_hidden_reason", Operator: "==", Value: untrustedReason}}},
-	} {
-		scan.Fields, scan.Limit = []string{"__name__"}, 1
-		if rows, err := t.ScanChildren(nil, scan); err != nil || len(rows) > 0 {
-			return true, err
-		}
-	}
-	return false, nil
-}
-
 // What marks a recording that may be someone else's, see backend/models/pre_pairing_quarantine.py.
 const (
 	untrustedField  = "pre_pairing_quarantined"
@@ -76,33 +66,98 @@ type removal struct {
 	into             string // The conversation that took over a merged one.
 }
 
-func (t TenantReadTx) removals(ids []string) (map[string]removal, error) {
+func (t TenantReadTx) removals(ids []string, marked bool) (map[string]removal, error) {
 	found := map[string]removal{}
+	var lost []string // Gone, and nothing says that its owner did it.
 	for chunk := range slices.Chunk(ids, 100) {
 		rows, err := t.GetMasked("conversations", chunk, []string{"id", "deleted", "sync_merged_into", untrustedField, "home_hidden_reason"})
 		if err != nil {
 			return nil, err
 		}
-		markers, err := t.removalMarkers(chunk, rows)
-		if err != nil {
-			return nil, err
+		markers := make([]Snapshot, len(chunk))
+		if marked {
+			if markers, err = t.removalMarkers(chunk, rows); err != nil {
+				return nil, err
+			}
 		}
 		for i, id := range chunk {
-			row, marker := rows[i].Fields, markers[i]
-			merged := markerTarget(marker.Fields)
-			if merged == "" && row["deleted"] == true {
-				merged = markerTarget(row)
-			}
-			untrusted := row[untrustedField] == true || row["home_hidden_reason"] == untrustedReason
-			found[id] = removal{
-				removed: untrusted || merged == "" && (marker.Exists || row["deleted"] == true),
-				missing: merged == "" && !marker.Exists && !rows[i].Exists,
-				into:    merged,
+			at := judge(rows[i], markers[i])
+			if found[id] = at; at.into == "" && !rows[i].Exists && (!markers[i].Exists || markers[i].Fields["kept_by_merge"] == true) {
+				lost = append(lost, id)
 			}
 		}
 	}
+	into, err := t.mergedByHand(lost)
+	if err != nil {
+		return nil, err
+	}
+	for id, merged := range into {
+		found[id] = removal{into: merged}
+	}
 	return found, nil
 }
+
+// judge tells from its row and its marker what happened to one conversation.
+func judge(stored, marker Snapshot) removal {
+	row := stored.Fields
+	merged := markerTarget(marker.Fields)
+	if merged == "" && row["deleted"] == true {
+		merged = markerTarget(row)
+	}
+	untrusted := row[untrustedField] == true || row["home_hidden_reason"] == untrustedReason
+	return removal{
+		removed: untrusted || merged == "" && (marker.Exists || row["deleted"] == true),
+		missing: merged == "" && !marker.Exists && !stored.Exists,
+		into:    merged,
+	}
+}
+
+// mergedByHand finds for each id the conversation that lists it as a source, a deleted one only if no other does.
+func (t TenantReadTx) mergedByHand(ids []string) (map[string]string, error) {
+	into, deleted := map[string]string{}, map[string]string{}
+	for chunk := range slices.Chunk(ids, 30) { // As many as one filter takes.
+		for _, field := range []string{"source_conversation_ids", "earlier_source_ids", "joined_source_ids"} {
+			path := "external_data.merge_metadata." + field
+			rows, err := t.ScanChildren(nil, GroupScan{
+				Collection: "conversations", Fields: []string{"deleted", path}, Limit: 100,
+				Filters: []Filter{{Field: path, Operator: "array-contains-any", Value: chunk}},
+			})
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				target := into
+				if row.Fields["deleted"] == true {
+					target = deleted
+				}
+				addSources(target, chunk, mergeSources(row.Fields, field), lastSegment(row.Path))
+			}
+		}
+	}
+	maps.Copy(deleted, into)
+	return deleted, nil
+}
+
+func addSources(into map[string]string, wanted []string, sources []any, holder string) {
+	for _, id := range wanted {
+		if id != holder && slices.Contains(sources, any(id)) {
+			into[id] = holder
+		}
+	}
+}
+
+func mergeSources(row map[string]any, field string) []any {
+	if external, ok := row["external_data"].(map[string]any); ok {
+		if merge, ok := external["merge_metadata"].(map[string]any); ok {
+			if sources, ok := merge[field].([]any); ok {
+				return sources
+			}
+		}
+	}
+	return nil
+}
+
+func lastSegment(path string) string { return path[strings.LastIndex(path, "/")+1:] }
 
 // removalMarkers reads the marker of each row, which can also carry the id that the row stores.
 func (t TenantReadTx) removalMarkers(ids []string, rows []Snapshot) ([]Snapshot, error) {

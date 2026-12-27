@@ -3620,7 +3620,7 @@ def update_ai_user_profile(
     existing = _get_ai_user_profile_from_firestore(uid) or {}
     if profile_text is not None:
         own = user_text(existing)
-        read_at = exploration_read_at(uid, profile_text, existing, client=db) if source == SOURCE_EXPLORATION else None
+        read_at = exploration_read_at(profile_text, existing) if source == SOURCE_EXPLORATION else None
         for field in ('source_memory_ids', 'sources_read_at', USER_TEXT):
             existing.pop(field, None)
         existing['profile_text'] = profile_text

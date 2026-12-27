@@ -13,7 +13,6 @@ from database.conversation_markers import (
     ConversationMarkersUnavailable,
     deleted_ids,
     has_markers,
-    has_untrusted,
 )
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined
@@ -33,6 +32,19 @@ _TOOL_IDS = re.compile(
 # The ids it says are a source: one, or a list.
 _TOOL_SOURCES = re.compile(r'(?:source|conversation)_?ids?[\\"\s:=]+(\[[^\]]*|[^\\"/\s,\[\]{}]+)', re.I)
 _LISTED = re.compile(r'[^\\"/\s,\[\]{}]+')
+# What a tool that reads conversations calls one. An id at the end of the text can be cut short.
+_TOOL_CONVERSATIONS = re.compile(r'conversation_ids?[\\"\s:=]+(\[[^\]]*\]|[^\\"/\s,:=\[\]{}]+(?=[\\"\s,\]}]))', re.I)
+# The fields that name a conversation wherever they stand: cards, evidence, provenance, attachments.
+_NAMES_ONE = ('conversation_id', 'conversationId', 'source_conversation_id')
+_NAMES_SOME = ('memories_id', 'cited_conversation_ids')
+_NAMES_BY_KIND = (
+    ('kind', 'conversation', 'id'),
+    ('kind', 'conversation', 'sourceId'),
+    ('kind', 'capture', 'id'),
+    ('source_type', 'conversation', 'source_id'),
+    ('targetKind', 'conversation', 'targetId'),
+    ('referenceKind', 'conversation', 'sourceID'),
+)
 
 
 def _field(row, name):
@@ -160,16 +172,6 @@ def _tool_call_ids(row):
                         yield from (named or bare for named, bare in _TOOL_IDS.findall(text))
 
 
-def _tool_sources(row):
-    """The sources a Mac tool call read, by name. Ids it only mentions can be tasks."""
-    for container in _block_containers(row):
-        for block in container['content_blocks']:
-            if _field(block, 'type') == 'toolCall':
-                for text in (_field(block, 'inputDetails'), _field(block, 'output')):
-                    for named in _TOOL_SOURCES.findall(text) if isinstance(text, str) else ():
-                        yield from (key for key in _LISTED.findall(named) if key.lower() not in ('null', 'none'))
-
-
 def memory_conversation_ids(row):
     memory = getattr(row, 'memory', row)
     yield _field(memory, 'source_conversation_id')
@@ -236,22 +238,56 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 
-def _cited(message, tools: bool) -> set[str]:
+def _named(node):
+    """Every conversation that a stored value names, however deep. ``AnswerSources`` in Go reads the same fields."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _named(item)
+    if not isinstance(node, Mapping):
+        return
+    yield from map(node.get, _NAMES_ONE)
+    for key in _NAMES_SOME:
+        yield from node[key] if isinstance(node.get(key), (list, tuple)) else ()
+    linked = node.get('memories')
+    yield from (_field(item, 'id') for item in (linked if isinstance(linked, (list, tuple)) else ()))
+    yield from (node.get(key) for field, kind, key in _NAMES_BY_KIND if node.get(field) == kind)
+    if node.get('type') == 'toolCall' and 'conversation' in str(node.get('name')).lower():
+        yield from _tool_ids(node, _TOOL_CONVERSATIONS)
+    for value in node.values():
+        yield from _named(value)
+
+
+def _tool_ids(block, pattern):
+    for text in (_field(block, 'inputDetails'), _field(block, 'output')):
+        for found in pattern.findall(text) if isinstance(text, str) else ():
+            yield from (key for key in _LISTED.findall(found) if key.lower() not in ('null', 'none'))
+
+
+def _cited(message) -> tuple[set[str], set[str]]:
+    """The conversations a stored answer names, and the ids that only a Mac tool call calls a source.
+
+    One of the latter can also be a task. The person's own messages are their own words.
+    """
     if message.get('sender') == 'human':
-        return set()
-    cited = chain(memory_conversation_ids(message), _public_sources(message), _tool_sources(message) if tools else ())
-    return {key for key in cited if isinstance(key, str) and names_a_document(key)}
+        return set(), set()
+    calls = (block for part in _block_containers(message) for block in part['content_blocks'])
+    tools = (key for block in calls if _field(block, 'type') == 'toolCall' for key in _tool_ids(block, _TOOL_SOURCES))
+    named, called = (
+        {key for key in keys if isinstance(key, str) and names_a_document(key)}
+        for keys in (chain(_named(message), _named(_metadata(message))), tools)
+    )
+    return named, called - named
 
 
 def answer_sources(message) -> set[str]:
-    """Conversations a stored answer cites. The person's own messages are their own words."""
-    return _cited(message, tools=True)
+    """Conversations a stored answer cites."""
+    return set().union(*_cited(message))
 
 
 def sources_now(uid: str, ids: Iterable[str], *, client, budget=None) -> 'dict[str, Source]':
     """Where the words of each cited conversation are now, through every merge. Raises if that can't be read.
 
-    Empty for an owner without a deleted or untrusted conversation, which two reads show.
+    The row itself is always asked: an import can be removed, or a row hidden, without a deletion record.
     """
     from database import live_sources
 
@@ -261,12 +297,10 @@ def sources_now(uid: str, ids: Iterable[str], *, client, budget=None) -> 'dict[s
     budget = budget or ListReadBudget(deadline_monotonic=time.monotonic() + CHECK_SECONDS)
     for _ in range(2):  # A second try within the same time.
         try:
-            if not has_markers(uid, client=client, budget=budget):
-                if not has_untrusted(uid, client=client, budget=budget):
-                    return {}
+            marked = has_markers(uid, client=client, budget=budget)
         except ConversationMarkersUnavailable:
             continue
-        found = live_sources.read(uid, ids, client=client, budget=budget)
+        found = live_sources.read(uid, ids, client=client, budget=budget, marked=marked)
         if all(source.state is not live_sources.State.unread for source in found.values()):
             return found
     raise ConversationMarkersUnavailable('Conversation visibility unavailable')
@@ -293,16 +327,16 @@ def summary_can_stay(uid: str, ids: Iterable[str], *, client, budget=None) -> bo
 def kept_messages(uid: str, messages: list[dict], *, client, budget=None) -> list[tuple[dict, set[str]]]:
     """The messages whose words may be used again, each with the conversations that hold what it cites.
 
-    A conversation that is gone without a trace was deleted or merged before either left a record,
-    so an answer that cites it is left out too. A tool call can name an id that is no conversation.
+    A conversation that is gone without a trace was removed before that left a record, so an answer
+    that names it is left out too. An id from a tool call can be no conversation.
     """
-    cited = [answer_sources(message) for message in messages]
-    found = sources_now(uid, set().union(*cited), client=client, budget=budget)
+    cited = [_cited(message) for message in messages]
+    found = sources_now(uid, set().union(*chain(*cited)), client=client, budget=budget)
     refused, missing = _refused(found), _missing(found)
     return [
-        (message, {held for key in ids - missing for held in (key, found[key].id if key in found else key)})
-        for message, ids in zip(messages, cited)
-        if ids.isdisjoint(refused) and (ids.isdisjoint(missing) or _cited(message, tools=False).isdisjoint(missing))
+        (message, {held for key in (named | called) - missing for held in (key, found[key].id)})
+        for message, (named, called) in zip(messages, cited)
+        if (named | called).isdisjoint(refused) and named.isdisjoint(missing)
     ]
 
 

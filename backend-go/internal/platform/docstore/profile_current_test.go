@@ -35,6 +35,7 @@ func TestCurrentProfileFollowsDeletions(t *testing.T) {
 		"odd recording date":      {generated, marker(later, map[string]any{"created_at": "31/02/1970", "started_at": -1}), false},
 		"held":                    {generated, marker(later, map[string]any{"legal_hold_deferred": true}), false},
 		"merged":                  {generated, marker(later, map[string]any{"sync_merged_into": "other"}), true},
+		"joined by a merge":       {generated, marker(later, map[string]any{"kept_by_merge": true}), true},
 		"empty recording":         {generated, marker(later, map[string]any{"empty_recording": true}), true},
 		"the person's own edit":   {map[string]any{"profile_text": "text", "source": "user_edit"}, marker(later, nil), true},
 		"unknown age":             {map[string]any{"profile_text": "text"}, marker(written, nil), false},

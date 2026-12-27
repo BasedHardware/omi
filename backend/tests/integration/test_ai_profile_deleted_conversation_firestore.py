@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from database import ai_profile_current, auth as auth_db, conversations_v3_context, users as users_db
+from database import ai_profile_current, auth as auth_db, conversations_v3_context, live_sources, users as users_db
 from database.conversation_markers import ConversationMarkersUnavailable
 from models.memories import MemoryDB
 from routers import users as users_router
@@ -302,8 +302,11 @@ def hold_locks(monkeypatch):
         monkeypatch.setattr(ai_profile_refresh.redis_db, name, lambda *args, value=value, **kwargs: value)
 
 
-def refresh_outcome(monkeypatch):
+def refresh_outcome(monkeypatch, *sources):
+    """One refresh by the trigger, with a model that says it used ``sources``."""
     hold_locks(monkeypatch)
+    new = ProfileSynthesis(profile_text='- Buys tape', data_sources_used=[*sources], item_count=1)
+    monkeypatch.setattr(ai_profile_refresh.profile_llm, 'synthesize_ai_user_profile', lambda *args, **kwargs: new)
     monkeypatch.setattr(ai_profile_refresh, 'generated_compute_allowed', lambda *args: True)
     return ai_profile_refresh.refresh_if_stale(UID)
 
@@ -329,11 +332,44 @@ def test_a_failed_check_never_replaces_a_good_profile(db, generate, monkeypatch,
     good = profile(written=datetime.now(timezone.utc) - (timedelta() if failing == 1 else timedelta(days=2)))
     store(db, good)
     checks.failing = failing
-    new = ProfileSynthesis(profile_text='- Buys tape', data_sources_used=['tasks'], item_count=1)
-    monkeypatch.setattr(ai_profile_refresh.profile_llm, 'synthesize_ai_user_profile', lambda *args, **kwargs: new)
-    outcome = refresh_outcome(monkeypatch)
+    outcome = refresh_outcome(monkeypatch, 'tasks')
     assert len(checks.calls) >= failing and 'unavailable' in outcome, (outcome, len(checks.calls))
     assert user(db).get().to_dict()['ai_user_profile'] == good
+
+
+CHECKS = {
+    '_memories': (live_sources, 'get_all'),
+    '_tasks': (live_sources, 'get_all'),
+    '_messages': (live_sources, 'get_all'),
+    '_conversations': (ai_profile_refresh.conversation_tombstones_db, 'is_deleted'),
+}
+
+
+@pytest.mark.parametrize('reader', CHECKS)
+def test_a_source_that_cannot_be_checked_keeps_the_good_profile(db, generate, monkeypatch, reader):  # noqa: F811
+    good = profile(written=datetime.now(timezone.utc) - timedelta(days=2))
+    store(db, good)
+    say(db, 'a', 'ai', f'{SECRET} sells the paint.', 'kept')
+    stored = {'title': 'x', 'structured': {'title': 'x'}, 'updated_at': NOW, 'created_at': NOW, 'started_at': NOW}
+    user(db).collection('conversations').document('kept').set(
+        {**stored, 'status': 'completed', 'discarded': False}, merge=True
+    )
+    read, failing = getattr(ai_profile_refresh, reader), []
+
+    def fail(*args, **kwargs):
+        failing.append(reader)
+        raise TimeoutError
+
+    def unchecked(*args):
+        with monkeypatch.context() as patch:
+            patch.setattr(*CHECKS[reader], fail)
+            return read(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ai_profile_refresh, reader, unchecked)
+        assert refresh_outcome(patch, 'tasks') == 'ai_profile_refresh_unavailable' and failing
+    assert user(db).get().to_dict()['ai_user_profile'] == good
+    assert refresh_outcome(monkeypatch, 'tasks') == 'written'
 
 
 @pytest.mark.parametrize('source', ['user_edit', 'backend'])
@@ -402,7 +438,7 @@ def test_file_insights_keep_what_the_person_wrote(db):  # noqa: F811
     [
         pytest.param(None, 'files', True, id='only files'),
         pytest.param(profile(sources_read_at=NOW.isoformat()), TEXT + FILES, True, id='added to the profile in use'),
-        pytest.param(profile(), TEXT + FILES, False, id='added to a profile without a read time'),
+        pytest.param(profile(), TEXT + FILES, True, id='added to a profile without a read time'),
         pytest.param(profile('client'), TEXT + FILES, False, id='added to an app text'),
         pytest.param(profile(sources_read_at=NOW.isoformat()), 'Old words' + FILES, False, id='added to another text'),
     ],
@@ -424,6 +460,24 @@ def test_file_insights_keep_the_earlier_read_time(db):  # noqa: F811
     store(db, profile(sources_read_at=read.isoformat()))
     users_db.update_ai_user_profile(UID, profile_text=TEXT + FILES, source='exploration')
     assert user(db).get().to_dict()['ai_user_profile']['sources_read_at'] == read.isoformat()
+
+
+@pytest.mark.parametrize('read_at', [True, False])
+def test_file_insights_survive_a_moment_without_the_check(db, monkeypatch, read_at):  # noqa: F811
+    delete(db, 'old', at=NOW - timedelta(days=4))
+    time.sleep(0.05)
+    now = datetime.now(timezone.utc)
+    store(db, profile(written=now, **({'sources_read_at': now.isoformat()} if read_at else {})))
+
+    def fail(*args, **kwargs):
+        raise TimeoutError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ai_profile_current, 'deleted_since', fail)
+        assert users_db.update_ai_user_profile(UID, profile_text=TEXT + FILES, source='exploration') == {}
+    assert users_db.get_ai_user_profile(UID)['profile_text'] == TEXT + FILES
+    delete(db, 'new')
+    assert users_db.get_ai_user_profile(UID) is None
 
 
 def test_a_deletion_of_one_owner_leaves_the_others_profile(db):  # noqa: F811

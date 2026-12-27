@@ -28,6 +28,11 @@ func TestAnswerSourcesNamesEveryCitedConversation(t *testing.T) {
 		"Mac tool output":       card(Row{"type": "toolCall", "output": `{\"conversation_id\": \"c\", \"id\": \"t\"}`}),
 		"Mac tool input":        card(Row{"type": "toolCall", "inputDetails": `{"conversationIds":["c", null]`}),
 		"Mac citation guide":    card(Row{"type": "toolCall", "output": `[{"kind":"conversation","source_id":"c"}] task 0b1c2d3e-0000-4000-8000-000000000000`}),
+		"conversation tool":     card(Row{"type": "toolCall", "name": "get_conversations", "output": `{"conversation_id":"c","source_id":null}`}),
+		"conversation list":     card(Row{"type": "toolCall", "name": "searchConversations", "output": `{"conversation_ids":["c", "c"]}`}),
+		"Mac tool chat":         card(Row{"type": "toolCall", "name": "get_conversations", "output": `{"conversationId":"c"}`}),
+		"Mac tool cut off":      card(Row{"type": "toolCall", "name": "get_conversations", "output": `{"conversation_id":"c`}),
+		"nested evidence":       {"metadata": `{"evidence":{"references":[{"kind":"segment","conversation_id":"c"}]}}`},
 		"with a task card also": card(Row{"type": "itemLink", "kind": "task", "id": "t", "conversation_id": "c"}),
 	} {
 		row["sender"] = "ai"

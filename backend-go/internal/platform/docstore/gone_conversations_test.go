@@ -29,8 +29,8 @@ func TestGoneConversationsFollowsMerges(t *testing.T) {
 	merged := func(into string) map[string]any { return map[string]any{"deleted": true, "sync_merged_into": into} }
 	write("conversations/kept", map[string]any{"id": "kept"})
 	write("conversations/removed", map[string]any{"deleted": true})
-	if got, missing := look("kept", "removed", "never-stored"); got["removed"] || missing["never-stored"] {
-		t.Errorf("no marker at all, so nothing was deleted: %v %v", got, missing)
+	if got, missing := look("kept", "removed", "never-stored"); got["kept"] || !got["removed"] || !missing["never-stored"] {
+		t.Errorf("without any marker the rows decide: %v %v", got, missing)
 	}
 	for id, row := range map[string]map[string]any{
 		"early": {"pre_pairing_quarantined": true}, "earlier": {"home_hidden_reason": "pre_account_untrusted_capture"},
@@ -40,7 +40,7 @@ func TestGoneConversationsFollowsMerges(t *testing.T) {
 			t.Errorf("only %s may be someone else's: %v", id, got)
 		}
 		write("conversations/"+id, map[string]any{"id": id})
-		if got, _ := look("kept", "removed", id); got[id] || got["removed"] {
+		if got, _ := look("kept", "removed", id); got[id] || got["kept"] {
 			t.Errorf("%s was opened again: %v", id, got)
 		}
 	}
@@ -64,11 +64,25 @@ func TestGoneConversationsFollowsMerges(t *testing.T) {
 	write("conversations/lost", merged("nowhere"))
 	write("conversations/loop-a", merged("loop-b"))
 	write("conversations/loop-b", merged("loop-a"))
+	write("conversations/self", merged("self"))
+	// A merge by hand removed these rows. Only the merged conversation names them.
+	for target, row := range map[string]map[string]any{"kept": {}, "gone": {}, "kept-later": {"deleted": true, "sync_merged_into": "kept"}} {
+		row["external_data"] = map[string]any{"merge_metadata": map[string]any{
+			"source_conversation_ids": []string{"source-" + target}, "earlier_source_ids": []string{"earlier-" + target},
+			"joined_source_ids": []string{"joined-" + target},
+		}}
+		write("conversations/"+target, row)
+		write(marker+"joined-"+target, map[string]any{"conversation_id": "x", "kept_by_merge": true})
+	}
+	write(marker+"joined-nowhere", map[string]any{"conversation_id": "x", "kept_by_merge": true})
 	want := map[string]bool{
 		"kept": false, "removed": true, "gone": true, "alias": true, "never-stored": false, "loop-a": true,
 		"early": true, "early-later": true, "chain0": true, "chain10": false, "lost": false,
 		"sync-kept": false, "refined-kept": false, "hand-kept": false, "twice-kept": false,
-		"sync-gone": true, "refined-gone": true, "hand-gone": true, "twice-gone": true,
+		"sync-gone": true, "refined-gone": true, "hand-gone": true, "twice-gone": true, "self": true,
+		"source-kept": false, "earlier-kept": false, "joined-kept": false, "joined-nowhere": true,
+		"source-gone": true, "earlier-gone": true, "joined-gone": true,
+		"source-kept-later": false, "earlier-kept-later": false, "joined-kept-later": false,
 	}
 	ids := []string{"a/b", "__x__"}
 	for id := range want {

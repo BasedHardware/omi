@@ -16,6 +16,8 @@ var reservedID = regexp.MustCompile(`(?s)^__.*__$`)
 var (
 	toolSources = regexp.MustCompile(`(?i)(?:source|conversation)_?ids?[\\"\s:=]+(\[[^\]]*|[^\\"/\s,\[\]{}]+)`)
 	listedIDs   = regexp.MustCompile(`[^\\"/\s,\[\]{}]+`)
+	// What a tool that reads conversations calls one. An id at the end of the text can be cut short.
+	toolConversations = regexp.MustCompile(`(?i)conversation_ids?[\\"\s:=]+(\[[^\]]*\]|[^\\"/\s,:=\[\]{}]+[\\"\s,\]}])`)
 )
 
 // AnswerSources lists the conversations a stored answer cites, as answer_sources does in
@@ -59,7 +61,10 @@ func cited(value any, add func(id any, tool bool)) {
 	case Row:
 		named(node, add)
 		if node["type"] == "toolCall" {
-			toolCall(node, add)
+			toolCall(node, toolSources, func(id string) { add(id, true) })
+			if name, ok := node["name"].(string); ok && strings.Contains(strings.ToLower(name), "conversation") {
+				toolCall(node, toolConversations, func(id string) { add(id, false) })
+			}
 		}
 		for _, item := range node {
 			cited(item, add)
@@ -93,16 +98,16 @@ func named(node Row, add func(id any, tool bool)) {
 	}
 }
 
-func toolCall(node Row, add func(id any, tool bool)) {
+func toolCall(node Row, sources *regexp.Regexp, add func(id string)) {
 	for _, key := range []string{"inputDetails", "output"} {
 		text, ok := node[key].(string)
 		if !ok {
 			continue
 		}
-		for _, match := range toolSources.FindAllStringSubmatch(text, -1) {
+		for _, match := range sources.FindAllStringSubmatch(text, -1) {
 			for _, id := range listedIDs.FindAllString(match[1], -1) {
 				if lower := strings.ToLower(id); lower != "null" && lower != "none" {
-					add(id, true)
+					add(id)
 				}
 			}
 		}

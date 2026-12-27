@@ -184,11 +184,12 @@ func TestMCPRPCChatLeavesOutAnswersFromDeletedConversations(t *testing.T) {
 		}
 		f.write(root+"messages/"+m.id, row)
 	}
-	for _, id := range []string{"kept", "target"} {
+	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text b", "text d"}, []string{"text a", "text c", "isError"})
+	for _, id := range []string{"kept", "target", "gone"} {
 		f.write(root+"conversations/"+id, rpcDoc{"id": id})
 	}
 	f.write(root+"conversations/moved", rpcDoc{"pre_pairing_quarantined": true})
-	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text b", "text c", "text d"}, []string{"text a", "text e", "isError"})
+	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text a", "text b", "text c", "text d"}, []string{"text e", "isError"})
 	f.write(root+"conversations/moved", rpcDoc{"id": "moved"})
 	f.write(root+"deleted_conversations/gone", rpcDoc{"deleted_at": now})
 	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text b", "text c", "text d", "text e"}, []string{"text a", "null,", "isError"})
@@ -208,6 +209,9 @@ func TestMCPChatPageWithoutItsDeletionCheck(t *testing.T) {
 	docs := docstoretest.Open(t)
 	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
 	if _, err := docs.Raw.Doc("users/owner/messages/a").Set(t.Context(), rpcDoc{"id": "a", "plugin_id": nil, "sender": "ai", "created_at": time.Now(), "text": "text a", "memories_id": []string{"c"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := docs.Raw.Doc("users/owner/conversations/c").Set(t.Context(), rpcDoc{"id": "c"}); err != nil {
 		t.Fatal(err)
 	}
 	query := mcpoauth.ReadQuery{Limit: 5}

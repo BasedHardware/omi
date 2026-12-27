@@ -310,12 +310,24 @@ func TestExplorationKeepsWhatThePersonWrote(t *testing.T) {
 func TestProfileWithoutItsDeletionCheck(t *testing.T) {
 	docs := docstoretest.Open(t)
 	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
-	if _, err := docs.Raw.Doc("users/owner").Set(t.Context(), map[string]any{"ai_user_profile": map[string]any{"profile_text": "text", "refreshed_at": "2026-12-10T00:00:00+00:00"}}); err != nil {
+	if _, err := docs.Raw.Doc("users/owner").Set(t.Context(), map[string]any{"ai_user_profile": map[string]any{"profile_text": "text", "source": "backend", "refreshed_at": "2026-12-10T00:00:00+00:00"}}); err != nil {
 		t.Fatal(err)
 	}
 	store := usercontentstore.New(docs.Refusing(t, codes.PermissionDenied, "deleted_conversations"), nil, clock.System{}, nil)
 	if got, err := store.Profile(t.Context(), call); err == nil || got != nil {
 		t.Fatalf("an unchecked profile was returned: %v %v", got, err)
+	}
+	// Insights saved meanwhile are there again once the check works, until the next deletion.
+	const text = "text\n\n--- File Exploration Insights ---\nfiles"
+	if _, err := docs.Raw.Doc("users/owner/deleted_conversations/old").Set(t.Context(), map[string]any{"deleted_at": time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.PatchProfile(t.Context(), call, usercontent.Record{"profile_text": text, "source": "exploration"}); err != nil || got["profile_text"] != nil {
+		t.Fatalf("patch: %v %v", got, err)
+	}
+	checked := usercontentstore.New(docs.Store, nil, clock.System{}, nil)
+	if got, err := checked.Profile(t.Context(), call); err != nil || got["profile_text"] != text {
+		t.Fatalf("insights saved without the check: %v %v", got, err)
 	}
 	// The write itself worked, so it is not reported as failed.
 	if got, err := store.PatchProfile(t.Context(), call, usercontent.Record{"data_sources_used": int64(3)}); err != nil || got == nil || got["profile_text"] != nil {

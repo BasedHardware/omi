@@ -331,8 +331,9 @@ def test_an_older_mcp_client_gets_a_retryable_error_for_a_failed_check(rest_chat
 
 
 def test_an_owner_without_deletions_pages_as_before(rest_chat, mcp_chat):
-    for name in ('has_markers', 'has_untrusted'):
-        mcp_chat.setattr(conversation_sources, name, lambda uid, **options: False)
+    everything = lambda uid, ids, **options: {key: live_sources.Source(live_sources.State.live, key) for key in ids}
+    mcp_chat.setattr(conversation_sources, 'has_markers', lambda uid, **options: False)
+    mcp_chat.setattr(live_sources, 'read', everything)
     assert rest_chat(limit=2, offset=1)[0] == ['b', 'c']
 
 

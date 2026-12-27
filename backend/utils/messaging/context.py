@@ -225,8 +225,20 @@ class ContextPreparation:
         for phase, operation in (('summary_load', continuity()), ('digest', activity_digest())):
             self.tasks.append(start_background_task(read(phase, operation), name='shaped-context-' + phase))
 
-    def take(self, *, guard_error=None):
-        """Sample completed data; the fresh mount guard is checked separately."""
+    def _sample(self):
+        """What each read has returned by now, or an error."""
+        results = []
+        for phase, task in zip(('summary', 'digest'), self.tasks):
+            if task.done() and not task.cancelled():
+                results.append(task.result())
+            else:
+                error = TimeoutError()
+                setattr(error, 'shaped_context_phase', phase + '_not_ready')
+                results.append(error)
+        return results
+
+    def take(self, *, guard_error=None, results=None):
+        """Sample completed data; the fresh mount guard is checked separately, on ``results`` sampled before it."""
         if self.result is not None:
             if guard_error is not None:
                 degraded(guard_error)
@@ -236,14 +248,7 @@ class ContextPreparation:
             CONTEXT_TURNS.labels(context_surface(), 'unscoped').inc()
             self.result = {'summary': '', 'digest': ''}
             return self.result
-        results = []
-        for phase, task in zip(('summary', 'digest'), self.tasks):
-            if task.done() and not task.cancelled():
-                results.append(task.result())
-            else:
-                error = TimeoutError()
-                setattr(error, 'shaped_context_phase', phase + '_not_ready')
-                results.append(error)
+        results = results or self._sample()
         if guard_error is not None:
             results[0] = guard_error
         self.result = _prepared_result(
@@ -257,15 +262,16 @@ class ContextPreparation:
     async def checked_take(self):
         # Re-read projected access and invalidation fences at injection, not at
         # the beginning of potentially long setup. One BatchGet, no queue.
+        results = None
         if self.scoped and self.tasks[0].done() and not self.tasks[0].cancelled():
-            state = self.tasks[0].result()
+            results = self._sample()  # An activity digest that arrives during the check is not checked, so not used.
+            state, digest = results
             if isinstance(state, dict):
                 try:
                     assert self.store is not None
                     started = time.monotonic()
                     checks: list[tuple] = [(self.store.validate_for_turn, *self.identity, state, FENCE_SECONDS)]
-                    digest = self.tasks[1]
-                    if state.get('summary') or (digest.done() and not digest.cancelled() and digest.result()):
+                    if state.get('summary') or (digest and isinstance(digest, str)):
                         uid = self.identity[0]
                         checks.append((self.store.assert_nothing_deleted_for_turn, uid, state, FENCE_SECONDS))
                     await measured(
@@ -278,8 +284,8 @@ class ContextPreparation:
                         setattr(error, 'shaped_context_phase', 'fence_check')
                         raise error
                 except Exception as error:
-                    return self.take(guard_error=error)
-        return self.take()
+                    return self.take(guard_error=error, results=results)
+        return self.take(results=results)
 
     async def close(self):
         for task in self.tasks:
