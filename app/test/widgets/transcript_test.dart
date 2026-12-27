@@ -288,8 +288,8 @@ void main() {
         speaker: 'SPEAKER_00',
         isUser: true,
         personId: null,
-        start: 0,
-        end: 2,
+        start: -5,
+        end: 3,
         translations: [],
       );
       final theirs = TranscriptSegment(
