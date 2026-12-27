@@ -45,6 +45,55 @@ Future<ApiResult<AccountDeletionStatus>> readForSettledSession({
   }
 }
 
+/// The deletion checks of one signed-in account. Checks can overlap and answer out of order: the server's
+/// answer to the latest check that got one counts, for the open screen, whoever still waits and the saved mark.
+class AccountDeletionChecks {
+  AccountDeletionChecks(this.uid, {required this.isCurrent, required this.onAnswer});
+
+  final String uid;
+
+  /// Whether this account is still the signed-in one.
+  final bool Function(AccountDeletionChecks) isCurrent;
+
+  /// Called with each answer that counts. [repeated] when an open screen may show an earlier one.
+  final Future<void> Function(AccountDeletionStatus answer, {required bool repeated}) onAnswer;
+
+  Future<ApiResult<AccountDeletionStatus>>? _latest;
+  ApiResult<AccountDeletionStatus>? _answer;
+  int _answeredCheck = 0;
+  int _started = 0;
+  bool _latestRunning = false;
+
+  /// [read] says whether the server answered: an account let in without a connection is only assumed active.
+  Future<ApiResult<AccountDeletionStatus>> latest(
+    Future<({ApiResult<AccountDeletionStatus> result, bool answered})> Function() read, {
+    bool refresh = false,
+  }) {
+    final latest = _latest;
+    if (latest != null && !refresh) return latest;
+    _latestRunning = true;
+    return _latest = _check(++_started, read);
+  }
+
+  Future<ApiResult<AccountDeletionStatus>> _check(
+    int check,
+    Future<({ApiResult<AccountDeletionStatus> result, bool answered})> Function() read,
+  ) async {
+    final (:result, :answered) = await read();
+    if (check == _started) _latestRunning = false;
+    if (!isCurrent(this)) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+    if (check < _answeredCheck) return _answer!;
+    if (result is! ApiSuccess<AccountDeletionStatus>) return result;
+    if (!answered) return _answer ?? result;
+    _answeredCheck = check;
+    _answer = result;
+    // The latest check ended without the server's answer, so this one is the latest known.
+    if (check != _started && !_latestRunning) _latest = Future.value(result);
+    await onAnswer(result.data, repeated: _started > 1);
+    return isCurrent(this) ? _answer! : const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+  }
+}
+
 /// Preserve an existing owner's offline startup without admitting another account
 /// or overriding a deletion decision the server already confirmed.
 bool canUseCachedAccountOffline({

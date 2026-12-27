@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/account_deletion.dart';
@@ -165,13 +167,53 @@ class AccountDeletionGate extends StatefulWidget {
 }
 
 class _AccountDeletionGateState extends State<AccountDeletionGate> {
-  late Future<ApiResult<AccountDeletionStatus>> _status = widget.check();
+  late Future<ApiResult<AccountDeletionStatus>> _status;
+  Future<ApiResult<AccountDeletionStatus>>? _following;
+
+  /// The last check on this screen kept the product closed, so the shell behind it never finished starting.
+  bool _blocked = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _show(widget.check());
+  }
+
+  @override
+  void didUpdateWidget(AccountDeletionGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    unawaited(_followLatest());
+  }
+
+  void _show(Future<ApiResult<AccountDeletionStatus>> status) {
+    _status = status;
+    _following = null;
+    unawaited(status.then((result) {
+      if (identical(status, _status)) _blocked = !_admits(result);
+    }));
+  }
+
+  static bool _admits(ApiResult<AccountDeletionStatus> result) =>
+      result is ApiSuccess<AccountDeletionStatus> && !result.data.pendingDeletion;
+
+  /// This account may have been checked again while the screen was open. The later answer replaces the one
+  /// shown; a later check without an answer changes nothing.
+  Future<void> _followLatest() async {
+    final latest = widget.check();
+    if (identical(latest, _status) || identical(latest, _following)) return;
+    _following = latest;
+    final result = await latest;
+    if (!mounted || !identical(latest, _following) || result is! ApiSuccess<AccountDeletionStatus>) return;
+    final restart = _blocked && _admits(result);
+    // A page opened over the product would cover the restore screen.
+    if (result.data.pendingDeletion && !_blocked) Navigator.of(context).popUntil((route) => route.isFirst);
+    setState(() => _show(latest));
+    if (restart) widget.onRestored();
+  }
 
   Future<void> _retry() async {
     final next = widget.check(refresh: true);
-    setState(() {
-      _status = next;
-    });
+    setState(() => _show(next));
     final result = await next;
     if (!mounted) return;
     // Restart shell initialization too: its first attempt may have stopped
@@ -191,7 +233,7 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
             return RestoreAccount(
               status: data,
               onRestored: () {
-                _status = widget.check(refresh: true);
+                _show(widget.check(refresh: true));
                 widget.onRestored();
               },
               onFinished: widget.onFinished,

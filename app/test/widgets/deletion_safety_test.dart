@@ -235,4 +235,55 @@ void main() {
     expect(productBuilds, 0);
     expect(find.text('Restore my account'), findsOneWidget);
   });
+
+  for (final pending in [true, false]) {
+    for (final answeredFirst in [true, false]) {
+      testWidgets('an open screen shows the later answer, pending=$pending answeredFirst=$answeredFirst',
+          (tester) async {
+        final first = Completer<ApiResult<AccountDeletionStatus>>();
+        final second = Completer<ApiResult<AccountDeletionStatus>>();
+        var latest = first.future;
+        var restarts = 0;
+        Widget gate() => deletionTestHost(AccountDeletionGate(
+              check: ({bool refresh = false}) => latest,
+              productBuilder: (_) => const Text('Product'),
+              onFinished: () {},
+              onRestored: () => restarts++,
+            ));
+        final earlier = ApiSuccess(AccountDeletionStatus(pendingDeletion: !pending));
+        await tester.pumpWidget(gate());
+        if (answeredFirst) {
+          first.complete(earlier);
+          await tester.pumpAndSettle();
+          expect(find.text(pending ? 'Product' : 'Restore my account'), findsOneWidget);
+        }
+        latest = second.future;
+        await tester.pumpWidget(gate());
+        second.complete(ApiSuccess(AccountDeletionStatus(pendingDeletion: pending)));
+        await tester.pump();
+        if (!answeredFirst) first.complete(earlier);
+        await tester.pumpAndSettle();
+        expect(find.text('Product'), pending ? findsNothing : findsOneWidget);
+        expect(find.text('Restore my account'), pending ? findsOneWidget : findsNothing);
+        // A shell that stopped behind the restore screen has to start again.
+        expect(restarts, answeredFirst && !pending ? 1 : 0);
+      });
+    }
+  }
+
+  testWidgets('a later check without an answer leaves the open screen alone', (tester) async {
+    var latest = Future<ApiResult<AccountDeletionStatus>>.value(const ApiSuccess(AccountDeletionStatus()));
+    Widget gate() => deletionTestHost(AccountDeletionGate(
+          check: ({bool refresh = false}) => latest,
+          productBuilder: (_) => const Text('Product'),
+          onFinished: () {},
+          onRestored: () {},
+        ));
+    await tester.pumpWidget(gate());
+    await tester.pumpAndSettle();
+    latest = Future.value(const ApiFailure(ApiProblem(ApiProblemKind.transport)));
+    await tester.pumpWidget(gate());
+    await tester.pumpAndSettle();
+    expect(find.text('Product'), findsOneWidget);
+  });
 }
