@@ -1,11 +1,19 @@
 """Whether everything behind an answer that anyone can open can still be shown."""
 
-import re
 from collections.abc import Callable, Iterable, Iterator
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
+from google.cloud.firestore_v1 import FieldFilter
 
-from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, MarkerReadUnavailable
+from database.conversation_markers import (
+    BATCH_READ_SECONDS,
+    MERGE_FIELDS,
+    ConversationMarkersUnavailable,
+    MarkerReadUnavailable,
+    as_deleted,
+    merge_is_unclear,
+    names_a_document,
+)
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from models.pre_pairing_quarantine import OPENED_FIELD, PAIRING_READ_FIELDS, is_pairing_pending
 
@@ -45,12 +53,6 @@ class _Hidden(Exception):
     """One of the rows can't be shown, whatever the others say."""
 
 
-def names_a_document(key: str) -> bool:
-    """Firestore refuses to look up any other id, so it names no conversation."""
-    refused = re.fullmatch(r'\.\.?|__.*__|.*[/\ud800-\udfff].*', key, re.S)
-    return not refused and 0 < len(key.encode()) <= 1500
-
-
 def _listed(row: dict, path: tuple[str, ...]) -> list[str]:
     value = row
     for name in path:
@@ -79,7 +81,7 @@ class _Behind:
         for _step in range(_MOST_STEPS):
             if not ids:
                 break
-            self.markers |= self._read('deleted_conversations', ids, ['sync_merged_into'])
+            self.markers |= self._read('deleted_conversations', ids, MERGE_FIELDS)
             self.rows |= self._read('conversations', ids, _FIELDS)
             links |= {key: self._linked(key) for key in ids}
             ids = set().union(*(links[key] for key in ids)) - links.keys()
@@ -98,6 +100,10 @@ class _Behind:
         unreadable = MarkerReadUnavailable if collection == 'deleted_conversations' else ConversationMarkersUnavailable
         rows = self.known.setdefault(collection, {})
         keys = sorted(set(ids) - rows.keys())
+        if collection == 'deleted_conversations' and len(keys) >= 10:
+            on_record = self._on_record(keys)
+            rows |= dict.fromkeys(set(keys) - set(on_record))
+            keys = on_record
         for start in range(0, len(keys), 100):
             batch = keys[start : start + 100]
             refs = [self.user.collection(collection).document(key) for key in batch]
@@ -109,8 +115,27 @@ class _Behind:
             if sorted(doc.id for doc in docs) != batch:
                 # An answer that leaves one out does not say that it is there.
                 raise unreadable('Conversation visibility unavailable')
-            rows |= {doc.id: (doc.to_dict() or {}) if doc.exists else None for doc in docs}
+            found = {doc.id: (doc.to_dict() or {}) if doc.exists else None for doc in docs}
+            if collection == 'deleted_conversations':
+                found = {key: None if marker is None else as_deleted(marker) for key, marker in found.items()}
+            rows |= found
         return {key: rows[key] for key in ids}
+
+    def _on_record(self, keys: list[str]) -> list[str]:
+        """Leaves out groups in which nothing has a deletion marker. A count tells that for 30 at the price of one."""
+        markers = self.user.collection('deleted_conversations')
+        left = []
+        for start in range(0, len(keys), 30):
+            group = keys[start : start + 30]
+            named = FieldFilter('__name__', 'in', [markers.document(key) for key in group])
+            seconds = self.allow(1)
+            try:
+                found = markers.where(filter=named).count().get(timeout=seconds, retry=FIRESTORE_NO_RETRY)
+            except (GoogleAPICallError, RetryError, TimeoutError) as exc:
+                raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
+            if found[0][0].value:
+                left += group
+        return left
 
     def _linked(self, key: str) -> set[str]:
         """The other conversations to look at because of this one. Raises if its row can't be shown."""
@@ -137,9 +162,14 @@ class _Behind:
         return into | self.donors[key] | recordings
 
     def _merged_into(self, key: str) -> str | None:
-        """Where a merge took the words. A marker decides over the row. The one of an owner's deletion names nothing."""
-        marker = self.markers[key]
-        into = (marker if marker is not None else self.rows[key] or {}).get('sync_merged_into')
+        """Where a merge took the words. A marker decides over the row. The one of an owner's deletion names nothing.
+
+        Nobody can say it if the marker is broken, or if the row names another place. That is no answer, not a no.
+        """
+        marker, redirect = self.markers[key], (self.rows[key] or {}).get('sync_merged_into')
+        into = redirect if marker is None else marker.get('sync_merged_into')
+        if marker is not None and (merge_is_unclear(marker, key) or into and redirect and into != redirect):
+            raise MarkerReadUnavailable('Conversation visibility unavailable')
         if into and not (isinstance(into, str) and names_a_document(into)):
             raise _Hidden
         return into or None
@@ -149,6 +179,8 @@ class _Behind:
         seen: set[str] = set()
         at: str | None = key
         while at:
+            if at in seen and any(self.markers[step] is not None for step in seen):
+                raise MarkerReadUnavailable('Conversation visibility unavailable')
             if at in seen or len(seen) == _MOST_STEPS:
                 raise _Hidden
             seen.add(at)

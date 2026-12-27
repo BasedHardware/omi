@@ -18,6 +18,9 @@ const mostSteps = 32
 // errHidden means one of the rows can't be shown, whatever the others say.
 var errHidden = errors.New("usercontentstore: source hidden")
 
+// errUnclear means that a deletion marker doesn't say what became of the words. That is no answer, not a no.
+var errUnclear = errors.New("usercontentstore: unclear deletion marker")
+
 // mergedBySync and mergedByHand are _MERGED_BY_SYNC and _MERGED_BY_HAND: what was merged into a
 // conversation.
 const mergedBySync = "sync_merged_from"
@@ -215,12 +218,43 @@ func (b *behind) account() (record, error) {
 	return b.user, nil
 }
 
+// ownerDeletedFields are set only by the owner's delete of a conversation. It can come after a merge
+// that left a marker.
+func ownerDeletedFields() []string {
+	return []string{"owner_deleted", "deleted", "erases_voice_samples", "erasure_armed", "legal_hold_deferred"}
+}
+
+// ownerDeleted reports whether a deletion marker is the owner's, so that no merge kept the words. The
+// caller reads kept_by_merge and ownerDeletedFields. As as_deleted (backend/database/conversation_markers.py).
+func ownerDeleted(marker record) bool {
+	set := func(field string) bool { return playback.Truthy(marker[field]) }
+	return marker["kept_by_merge"] == false || slices.ContainsFunc(ownerDeletedFields(), set)
+}
+
+// unclearMerge reports whether a marker that is not the owner's doesn't say for sure if a merge kept the
+// words, or where. As merge_is_unclear (backend/database/conversation_markers.py).
+func unclearMerge(marker record, id string) bool {
+	into, isText := marker["sync_merged_into"].(string)
+	_, isBool := marker["kept_by_merge"].(bool)
+	return marker["conversation_id"] != nil && marker["conversation_id"] != id ||
+		marker["kept_by_merge"] != nil && !isBool ||
+		marker["sync_merged_into"] != nil && !(isText && docstore.StorableID(into))
+}
+
 // mergedInto is where a merge took the words of a conversation, empty for nowhere. A marker decides
-// over the row. The one of an owner's deletion names nothing.
+// over the row. The one of an owner's deletion names nothing. It is errUnclear if the marker is broken, or
+// if the row names another place.
 func (b *behind) mergedInto(id string) (string, error) {
 	fields := b.rows[id].Fields
 	if b.markers[id].Exists {
 		fields = b.markers[id].Fields
+		if ownerDeleted(fields) {
+			return "", nil
+		}
+		redirect := b.rows[id].Fields["sync_merged_into"]
+		if unclearMerge(fields, id) || fields["sync_merged_into"] != nil && playback.Truthy(redirect) && redirect != fields["sync_merged_into"] {
+			return "", errUnclear
+		}
 	}
 	if !playback.Truthy(fields["sync_merged_into"]) {
 		return "", nil
@@ -232,11 +266,16 @@ func (b *behind) mergedInto(id string) (string, error) {
 	return into, nil
 }
 
+func (b *behind) marked(id string) bool { return b.markers[id].Exists }
+
 // way lists the conversation and those its words went to, up to holder if they get there. It is
-// errHidden where that has no end.
+// errHidden where that has no end, and errUnclear if a deletion marker is part of the circle.
 func (b *behind) way(id, holder string) ([]string, error) {
 	var way []string
 	for id != "" {
+		if slices.Contains(way, id) && slices.ContainsFunc(way, b.marked) {
+			return nil, errUnclear
+		}
 		if len(way) == mostSteps || slices.Contains(way, id) {
 			return nil, errHidden
 		}
@@ -255,7 +294,7 @@ func (b *behind) way(id, holder string) ([]string, error) {
 // endsLive reports whether the words are in a live conversation, here or where merges took them.
 func (b *behind) endsLive(id string) (bool, error) {
 	way, err := b.way(id, "")
-	if err != nil || slices.ContainsFunc(way, func(step string) bool { return b.markers[step].Exists }) {
+	if err != nil || slices.ContainsFunc(way, b.marked) {
 		return false, err
 	}
 	end := b.rows[way[len(way)-1]]

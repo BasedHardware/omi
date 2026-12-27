@@ -3,6 +3,7 @@ package usercontentstore
 import (
 	"context"
 	"errors"
+	"path"
 	"slices"
 	"time"
 
@@ -62,7 +63,9 @@ func deletedDay(tx docstore.TenantReadTx, row record) (bool, error) {
 	written, known := playback.StoredInstant(row["created_at"])
 	query := docstore.Stream{
 		Collection: "deleted_conversations", Limit: maxDeletionRecords,
-		Fields: []string{"deleted_at", "started_at", "created_at", "has_merged_sources", "sync_merged_into"},
+		Fields: append([]string{
+			"deleted_at", "started_at", "created_at", "has_merged_sources", "sync_merged_into", "kept_by_merge", "conversation_id",
+		}, ownerDeletedFields()...),
 	}
 	if known {
 		query.Filters = []docstore.Filter{{Field: "deleted_at", Operator: ">=", Value: written.Add(-recapWritingTime)}}
@@ -78,7 +81,10 @@ func deletedDay(tx docstore.TenantReadTx, row record) (bool, error) {
 		created, _ := playback.StoredInstant(found.Fields["created_at"])
 		within := func(at time.Time) bool { return !at.IsZero() && !at.Before(first) && at.Before(end) }
 		// A merge keeps the words in another conversation. A record without a start can be of any day.
-		covered = covered || !playback.Truthy(found.Fields["sync_merged_into"]) &&
+		// A marker that doesn't say for sure where counts as a deletion.
+		merged := playback.Truthy(found.Fields["sync_merged_into"]) && !ownerDeleted(found.Fields) &&
+			!unclearMerge(found.Fields, path.Base(found.Path))
+		covered = covered || !merged &&
 			(err != nil || !dated || playback.Truthy(found.Fields["has_merged_sources"]) || within(started) || within(created))
 		return false, nil
 	})

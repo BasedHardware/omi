@@ -11,7 +11,13 @@ from typing import Any, NamedTuple, TypeVar
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids, has_markers
+from database.conversation_markers import (
+    BATCH_READ_SECONDS,
+    MERGE_FIELDS,
+    ConversationMarkersUnavailable,
+    as_deleted,
+    deleted_ids,
+)
 from database.conversation_sources import (
     SUMMARY_SOURCE_FIELDS,
     earlier_recap_ids,
@@ -50,20 +56,14 @@ _TAKEN_BACK = 'v3_rederive_live_undone'
 # What a conversation was made of: recordings, and what merges put into it.
 _MADE_OF = ('v3_recording_ids', 'sync_merged_from', MERGED_BY_HAND, MERGED_EARLIER)
 _ROW_FIELDS = ['deleted', 'sync_merged_into', _TAKEN_BACK, *PAIRING_READ_FIELDS, *_MADE_OF]
-_MARKER_FIELDS = ['sync_merged_into', 'kept_by_merge']
 _DELETED = FieldFilter('deleted', '==', True)
-# A row with one of the first is hidden from everybody. With one of the second it waits for its proof.
+# A row with one of these is hidden from everybody.
 _MARKED = (
     FieldFilter('pre_pairing_quarantined', '==', True),
     FieldFilter('home_hidden_reason', '==', QUARANTINE_REASON),
 )
-_UNPROVEN = (
-    FieldFilter('pairing_pending', '==', True),
-    FieldFilter('home_hidden_reason', '==', 'pairing_pending'),
-    FieldFilter('capture_time_trust', '==', 'untrusted'),
-)
-# The quick questions start from the deletions and merges of the account. They read this many of each, or as many as
-# there are sources to save the look-up of. With more, every source is looked up.
+# The owner's quick question starts from the deletions and marks of the account. It reads this many of each, or as many
+# as there are sources to save the look-up of. With more, every source is looked up.
 _FEW = 20
 
 # The entries of a recap, and those of them that hold its text.
@@ -254,7 +254,8 @@ def _within_reach(uid: str, *, most: int, client, budget) -> set[str] | None:
     rows, markers = user.collection('conversations'), user.collection('deleted_conversations')
     jobs = client.collection('conversation_finalization_jobs')
     try:
-        records = _few(reads, markers, ['sync_merged_into', MARKED_WITH], most)
+        records = _few(reads, markers, [*MERGE_FIELDS, MARKED_WITH], most)
+        records = {key: as_deleted(marker) for key, marker in records.items()}
         reached = set().union(*(_few(reads, rows.where(filter=mark), [], most) for mark in _MARKED))
         left = _few(reads, rows.where(filter=_DELETED), ['sync_merged_into'], most)
 
@@ -306,54 +307,6 @@ def _limit(budget) -> Callable[[], float]:
     return lambda: BATCH_READ_SECONDS if budget is None else min(BATCH_READ_SECONDS, budget.rpc_timeout() / 2)
 
 
-def _nothing_hidden(uid: str, *, most: int, client, budget) -> set[str] | None:
-    """None if something in this account may be deleted, hidden or waiting for its proof.
-
-    Almost every account has nothing. Then this answers where merges by sync took the words of the rows they left.
-    Sound is only marked as erased together with a deletion marker.
-    """
-    limit = _limit(budget)
-    rows = client.collection('users').document(uid).collection('conversations')
-
-    def found(mark: FieldFilter, most: int) -> list:
-        query = rows.where(filter=mark).select(['sync_merged_into']).limit(most)
-        docs = _twice(lambda timeout: list(query.stream(timeout=timeout, retry=FIRESTORE_NO_RETRY)), limit)
-        if budget is not None:
-            budget.charge(max(1, len(docs)))
-        return docs
-
-    if _twice(lambda timeout: has_markers(uid, client=client, budget=budget, timeout_limit=timeout), limit):
-        return None
-    try:
-        if any(found(mark, 1) for mark in _MARKED + _UNPROVEN):
-            return None
-        left = {doc.id: (doc.to_dict() or {}).get('sync_merged_into') for doc in found(_DELETED, most)}
-    except ConversationMarkersUnavailable:
-        return None  # looking up every source decides, and says so if that fails too
-    into = {key: end for key, end in left.items() if isinstance(end, str) and names_a_document(end)}
-    if len(left) == most or into.keys() != left.keys():
-        return None
-    ends = set(into.values())
-    for _step in into:
-        ends = {into.get(key, key) for key in ends}
-    return ends if ends.isdisjoint(into) else None
-
-
-def _all_stored(uid: str, ids: set[str], *, client, budget) -> bool:
-    """Whether each of these is stored. A count costs one read for 30 of them. One without a row may have been deleted
-    before deletions were recorded."""
-    rows, keys = client.collection('users').document(uid).collection('conversations'), sorted(ids)
-    for start in range(0, len(keys), 30):
-        refs = [rows.document(key) for key in keys[start : start + 30]]
-        count = rows.where(filter=FieldFilter('__name__', 'in', refs)).count()
-        answer = _twice(lambda timeout: count.get(timeout=timeout, retry=FIRESTORE_NO_RETRY), _limit(budget))
-        if budget is not None:
-            budget.charge()
-        if answer[0][0].value != len(refs):
-            return False
-    return True
-
-
 def _follow_merges(reads: _Reads, uid: str, ids: set[str], marks: set[str]) -> Sources:
     """The conversations that are gone: those the owner deleted, and those that are just missing.
 
@@ -367,9 +320,10 @@ def _follow_merges(reads: _Reads, uid: str, ids: set[str], marks: set[str]) -> S
     parts: dict[str, set[str]] = {}
     by_hand: dict[str, set[str]] = {}
     for hop in range(_MERGE_HOPS + 1):
-        markers = _those_stored(reads, user.collection('deleted_conversations'), ids if hop else marks, _MARKER_FIELDS)
+        markers = _those_stored(reads, user.collection('deleted_conversations'), ids if hop else marks, MERGE_FIELDS)
         if not hop and markers.keys() != marks:
             raise ConversationMarkersUnavailable('Conversation visibility unavailable')
+        markers = {key: as_deleted(marker) for key, marker in markers.items()}
         marks = set(markers)
         seen |= ids
         rows = _stored_rows(reads, user.collection('conversations'), ids - marks, _ROW_FIELDS)
@@ -511,11 +465,16 @@ def _readable(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def _entries(row: Mapping, field: str) -> list:
+    stored = row.get(field)
+    return stored if isinstance(stored, list) else []
+
+
 def _kept_entries(row: dict, field: str, gone: set[str]) -> list[dict]:
     """The entries of a list that surely come from other conversations, with the fields a client may see."""
     model, texts = _FIELDS[field]
     kept = []
-    for entry in row.get(field) or ():
+    for entry in _entries(row, field):
         named = _names(entry, field)
         if named and not named & gone and (not texts or any(_readable(entry.get(text)) for text in texts)):
             # A task keeps its id, so a client can still open it.
@@ -528,7 +487,7 @@ def _is_finished(row: dict) -> bool:
     entries = [
         entry.get(text)
         for field in _TEXT
-        for entry in row.get(field) or ()
+        for entry in _entries(row, field)
         for text in _FIELDS[field][1]
         if isinstance(entry, Mapping)
     ]
@@ -542,7 +501,7 @@ def _what_is_left(row: dict, gone: set[str]) -> dict | None:
     An entry stays only if it names its conversations and each is there. The headline, the overview and
     the remembered facts name none, so they go.
     """
-    if any(isinstance(key, str) and key in gone for key in earlier_recap_ids(row)):
+    if not earlier_recaps_readable(row) or not gone.isdisjoint(earlier_recap_ids(row)):
         return None  # an earlier day's recap was at hand for every entry
     left = {field: _kept_entries(row, field, gone) for field in _ENTRIES}
     if not any(left[field] for field in _TEXT):
@@ -556,10 +515,10 @@ def _what_is_left(row: dict, gone: set[str]) -> dict | None:
     lengths = [ref.get('duration_seconds') for ref in refs]
     seconds = [value for value in lengths if isinstance(value, (int, float))]
     known = bool(refs) and len(seconds) == len(refs)
-    carried = row.get('carry_conversation_ids')
+    carried = [key for key in _entries(row, 'carry_conversation_ids') if isinstance(key, str) and key not in gone]
     return {
         **{field: row[field] for field in _ABOUT_THE_RECAP if field in row},
-        **({'carry_conversation_ids': [key for key in carried if key not in gone]} if carried else {}),
+        **({'carry_conversation_ids': carried} if carried else {}),
         **{field: entries for field, entries in left.items() if entries},
         'stats': {
             # Screen time comes from the Mac app, not from a conversation.
@@ -575,8 +534,9 @@ def visible_summaries(uid: str, rows: list[dict], reader: str, *, client=None, b
     """The recaps this reader may see, each without the parts whose conversation is gone for them.
 
     A whole recap is returned as the same object. A finished one replaces an incomplete one of the same day.
-    The owner loses only what a deletion on record or the mark covers. For everybody outside a source that is hidden or missing
-    counts as well, a recap whose sources can't be read is left out, and a check that can't be made raises.
+    The owner loses only what a deletion on record or the mark covers, or may cover: a source nobody can look up can be
+    the deleted one. For everybody outside a source that is hidden or missing counts as well, a recap that names such a
+    source is left out, and a check that can't be made raises.
     """
     from database._client import db
 
@@ -586,19 +546,21 @@ def visible_summaries(uid: str, rows: list[dict], reader: str, *, client=None, b
     if outside:
         rows = [row for row in rows if _sources_readable(row)]
     ids = set().union(*map(summary_conversation_ids, rows))
-    if not ids:
+    if not ids and all(map(_sources_readable, rows)):
         return rows
-    if page.asked is False:
-        ask = _nothing_hidden if outside else _within_reach
-        page.asked = ask(uid, most=max(_FEW, len(ids)), client=client, budget=budget)
     if outside:
-        if page.asked is not None and _all_stored(uid, ids | page.asked, client=client, budget=budget):
-            return rows
         gone = hidden_conversations(uid, ids, client=client, budget=budget, page=page)
     else:
+        if page.asked is False:
+            page.asked = _within_reach(uid, most=max(_FEW, len(ids)), client=client, budget=budget)
         suspects = ids if page.asked is None else ids & page.asked
         gone = check_sources(uid, suspects, client=client, budget=budget, page=page).gone
-    shown = [(row, row if gone.isdisjoint(summary_conversation_ids(row)) else _what_is_left(row, gone)) for row in rows]
+
+    def whole(row: dict) -> bool:
+        # Where nothing was deleted or marked, a source nobody can look up was not deleted either.
+        return gone.isdisjoint(summary_conversation_ids(row)) and (page.asked == set() or _sources_readable(row))
+
+    shown = [(row, row if whole(row) else _what_is_left(row, gone)) for row in rows]
     whole_days = {row.get('date') for row, left in shown if left is row and _is_finished(row)}
     return [left for row, left in shown if left is not None and (left is row or row.get('date') not in whole_days)]
 

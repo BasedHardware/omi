@@ -102,6 +102,10 @@ def opened(router, path):
     return response.status_code
 
 
+def status(case):
+    return 200 if case['shown'] else 503 if case.get('unclear') else 404
+
+
 NAMED = {
     'recap': lambda store: recap(store, conversation_refs=[{'id': 'source'}]),
     'earlier-recap': lambda store: recap(
@@ -116,14 +120,14 @@ NAMED = {
 def test_what_is_behind_a_source_decides(store, name, place):
     fill(store, CASES[name])
 
-    assert NAMED[place](store) == (200 if CASES[name]['shown'] else 404)
+    assert NAMED[place](store) == status(CASES[name])
 
 
 @pytest.mark.parametrize('name', [name for name in CASES if 'recap' in CASES[name]])
 def test_how_a_recap_names_its_sources(store, name):
     fill(store, CASES[name])
 
-    assert recap(store, **CASES[name]['recap']) == (200 if CASES[name]['shown'] else 404)
+    assert recap(store, **CASES[name]['recap']) == status(CASES[name])
 
 
 @pytest.mark.parametrize('place', NAMED)

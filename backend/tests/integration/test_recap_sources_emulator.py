@@ -21,6 +21,7 @@ from database.recap_sources import OUTSIDE, OWNER
 from database.conversation_markers import ConversationMarkersUnavailable
 from routers import users
 from tests.support.recap_accounts import (  # noqa: F401 - the fixtures are used by name
+    BY_THE_OWNER,
     DAY,
     DELETED,
     GONE,
@@ -37,6 +38,7 @@ from tests.support.recap_accounts import (  # noqa: F401 - the fixtures are used
     SENT,
     STATES,
     THERE,
+    UNCLEAR,
     account,
     billed,
     chat,
@@ -82,8 +84,12 @@ def test_every_path_leaves_out_what_came_from_a_gone_source(account, http, sent,
 
     assert for_owner(shown) == {(True, whole)}, shown
     # The developer API and MCP follow the rule of the link.
-    assert for_others(shown) == {(True, leaves)}, shown
-    link_opens = http.get('/v1/daily-summaries/recap/shared').status_code == 200
+    assert for_others(shown) == {(state not in UNCLEAR, leaves)}, shown
+    link = http.get('/v1/daily-summaries/recap/shared').status_code
+    link_opens = link == 200
+    assert (link == 503) == (state in UNCLEAR)
+    if state in UNCLEAR:
+        nobody_else_gets_it(account, http)
     can_share = http.patch('/v1/users/daily-summaries/recap/visibility?value=shared').status_code == 200
     assert can_share == (whole and link_opens)
     assert http.patch('/v1/users/daily-summaries/recap/visibility?value=private').status_code == 200
@@ -223,7 +229,10 @@ def test_an_entry_without_words_keeps_no_recap_and_an_unknown_length_is_not_zero
     assert 'total_duration_minutes' not in stats and stats['total_conversations'] == 1
 
 
-def test_a_field_nobody_knows_never_brings_words_back(account, http):
+@pytest.mark.parametrize(
+    'carried, left_over', [(['live', 'source'], ['live']), ('live', None), (['live', {'id': 'source'}], ['live'])]
+)
+def test_a_field_nobody_knows_never_brings_words_back(account, carried, left_over):
     account.put(DELETED['marker'])
     fields = entries(KEPT, 'live')
     for rows in fields.values():
@@ -231,16 +240,17 @@ def test_a_field_nobody_knows_never_brings_words_back(account, http):
     fields['action_items'][0]['id'] = 'task'
     account.recap(
         **{**fields, 'conversation_refs': [*fields['conversation_refs'], {'id': 'source', 'title': GONE}]},
-        carry_conversation_ids=['live', 'source'],
+        carry_conversation_ids=carried,
     )
 
     left = daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER)
 
     assert GONE not in str(left)
     assert left['action_items'][0]['id'] == 'task'
-    assert left['carry_conversation_ids'] == ['live']
+    assert left.get('carry_conversation_ids') == left_over
 
 
+LATER = datetime(2026, 12, 25, tzinfo=timezone.utc)
 UNLISTED = {key: value for key, value in LIVE.items() if key != 'conversation_refs'}
 MALFORMED = [
     *({'earlier_recap_refs': value} for value in (7, 'live', {'id': 'live'}, [None], [{'id': ['live']}], [{'id': 7}])),
@@ -252,9 +262,11 @@ MALFORMED = [
 ]
 
 
-@pytest.mark.parametrize('markers', [{}, {'deleted_conversations/unrelated': {}}], ids=['no marker', 'a marker'])
+@pytest.mark.parametrize(
+    'markers', [{}, {'deleted_conversations/unrelated': {}}, MANY_DELETIONS], ids=['none', 'a marker', 'many markers']
+)
 @pytest.mark.parametrize('stored', MALFORMED, ids=str)
-def test_a_recap_whose_sources_cannot_be_read_stays_with_its_owner(account, http, sent, stored, markers):
+def test_what_nobody_can_look_up_stays_with_its_owner_only_if_nothing_was_deleted(account, http, sent, stored, markers):
     account.put(markers)
     fields = {**LIVE, **stored}
     row = account.recap(**fields)
@@ -263,7 +275,24 @@ def test_a_recap_whose_sources_cannot_be_read_stays_with_its_owner(account, http
     deliver(account, row)
     assert (sent.posts, sent.pushes) == ([], [])
     assert for_others(told(account, http)) == {(False, False)}
+    left = daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER)
+    assert daily_summaries.get_daily_summaries(account.uid, reader=OWNER) == ([left] if left else [])
+    if not markers:
+        assert left == row
+    elif 'earlier_recap_refs' in stored:
+        assert left is None
+    else:
+        readable = lambda name: LIVE[name] if LIVE[name][0] in list(fields[name]) else []
+        assert {name: left.get(name, []) for name in LIVE} == {name: readable(name) for name in LIVE}
+
+
+def test_a_recap_that_names_nothing_anybody_can_look_up_is_hidden_after_a_deletion(account):
+    row = account.recap(**{**LIVE, **{name: [{'topic': GONE, 'conversation_id': 7}] for name in LIVE}})
     assert daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER) == row
+
+    account.put({'deleted_conversations/unrelated': {}})
+
+    assert daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER) is None
 
 
 @pytest.mark.parametrize('value', [None, '', []])
@@ -283,7 +312,7 @@ def test_an_entry_that_names_no_conversation_is_no_mistake(account, http, sent, 
 def test_a_recap_that_does_not_list_its_conversations_goes_by_its_day(account, http, sent, refs):
     row = account.recap(**UNLISTED, **refs)
     link = lambda: http.get('/v1/daily-summaries/recap/shared').status_code
-    another_day = {'deleted_at': datetime(2026, 12, 25, tzinfo=timezone.utc), 'started_at': '2026-12-01T10:00:00+00:00'}
+    another_day = {'deleted_at': LATER, 'started_at': '2026-12-01T10:00:00+00:00'}
     account.put({'deleted_conversations/another day': another_day})
     assert (set(told(account, http).values()), link()) == ({(True, False)}, 200)
 
@@ -351,7 +380,7 @@ def test_a_recap_made_from_the_settings_follows_the_same_check(account, http, se
 @pytest.mark.parametrize('records, there', [(499, True), (500, False)])
 def test_a_recap_without_a_list_is_closed_behind_too_many_deletions(account, records, there):
     account.recap(**UNLISTED)
-    long_ago = {'deleted_at': datetime(2026, 12, 25, tzinfo=timezone.utc), 'started_at': '2026-11-01T10:00:00+00:00'}
+    long_ago = {'deleted_at': LATER, 'started_at': '2026-11-01T10:00:00+00:00'}
     account.put({f'deleted_conversations/{n}': long_ago for n in range(records)})
 
     assert bool(daily_summaries.get_daily_summary(account.uid, 'recap', reader=OUTSIDE)) == there
@@ -379,13 +408,11 @@ def test_a_recap_written_after_the_deletion_stays_beside_one_from_before(account
 
 
 @pytest.mark.parametrize('refs', [7, 'live', [None], [{'id': ['live']}], [{'id': 7}]], ids=str)
-def test_unreadable_earlier_sources_do_not_break_the_owner_list(account, http, refs):
+def test_a_recap_from_earlier_ones_nobody_can_look_up_is_hidden_after_a_deletion(account, http, refs):
     account.put(DELETED['marker'])
     account.recap(**MIXED, earlier_recap_refs=refs)
 
-    shown = told(account, http)
-
-    assert (for_owner(shown), for_others(shown)) == ({(True, False)}, {(False, False)})
+    assert set(told(account, http).values()) == {(False, False)}
 
 
 def test_a_recap_that_does_not_list_its_conversations_is_never_sent(account, sent):
@@ -468,8 +495,25 @@ def test_the_mark_counts_by_its_reason_alone(account, http):
     assert set(told(account, http).values()) == {(True, False)}
 
 
-def test_a_recording_that_is_missing_without_a_record_closes_what_leaves_the_server(account, http, sent):
-    account.put({'conversations/source': {'v3_recording_ids': ['never stored']}, 'deleted_conversations/unrelated': {}})
+@pytest.mark.parametrize('markers', [{}, {'deleted_conversations/unrelated': {}}], ids=['no marker', 'a marker'])
+@pytest.mark.parametrize(
+    'source',
+    [
+        {'v3_audio_erased': True},
+        {'v3_audio_purge_pending': True},
+        {'owner_uid': 'someone-else'},
+        {'id': 'another'},
+        {'v3_recording_ids': ['never stored']},
+        {'v3_recording_ids': 'recording'},
+        {'v3_recording_ids': ['a/b']},
+        {'sync_merged_from': ['never stored']},
+        {'sync_merged_from': {'live': True}},
+        {'external_data': {'merge_metadata': {'source_conversation_ids': [7]}}},
+    ],
+    ids=str,
+)
+def test_whatever_closes_the_link_closes_all_that_leaves_the_server(account, http, sent, source, markers):
+    account.put({'conversations/source': source, **markers})
     row = account.recap()
 
     shown = told(account, http)
@@ -477,6 +521,40 @@ def test_a_recording_that_is_missing_without_a_record_closes_what_leaves_the_ser
     assert http.get('/v1/daily-summaries/recap/shared').status_code == 404
     deliver(account, row)
     assert (sent.posts, sent.pushes) == ([], [])
+
+
+@pytest.mark.parametrize('by_owner', BY_THE_OWNER, ids=str)
+@pytest.mark.parametrize(
+    'documents',
+    [
+        {'deleted_conversations/source': {'sync_merged_into': 'other'}, 'conversations/other': {}},
+        {
+            'conversations/source': {'sync_merged_from': ['donor']},
+            'deleted_conversations/donor': {'sync_merged_into': 'source'},
+        },
+    ],
+    ids=['itself', 'merged into it'],
+)
+def test_a_merge_keeps_no_words_that_the_owner_deleted_later(account, http, documents, by_owner):
+    account.put(documents)
+    account.recap()
+    assert for_owner(told(account, http)) == {(True, True)}
+
+    marker = next(path for path in documents if path.startswith('deleted_conversations/'))
+    account.put({marker: {**documents[marker], **by_owner}})
+
+    assert set(told(account, http).values()) == {(True, False)}
+    assert http.get('/v1/daily-summaries/recap/shared').status_code == 404
+
+
+@pytest.mark.parametrize('by_owner', [{}, *BY_THE_OWNER], ids=str)
+def test_the_day_of_one_that_was_merged_and_then_deleted_counts(account, by_owner):
+    account.recap(**UNLISTED)
+    marker = {'started_at': f'{DAY}T10:00:00+00:00', 'sync_merged_into': 'live', 'deleted_at': LATER}
+    account.put({'deleted_conversations/merged': {**marker, **by_owner}})
+
+    for reader in ({'reader': OUTSIDE}, {'public': True}):
+        assert bool(daily_summaries.get_daily_summary(account.uid, 'recap', **reader)) == (not by_owner)
 
 
 @pytest.mark.parametrize('state', [*MISSING, *THERE])
@@ -497,15 +575,14 @@ def test_the_deletion_of_something_else_changes_nothing(account, http, sent, sta
 
 
 @pytest.mark.parametrize('merged', [0, 3])
-def test_an_account_with_nothing_hidden_is_asked_only_small_questions(account, monkeypatch, merged):
+def test_an_owner_with_nothing_deleted_waits_only_for_small_questions(account, monkeypatch, merged):
     account.put({f'conversations/merged-{n}': {'deleted': True, 'sync_merged_into': 'live'} for n in range(merged)})
     row = account.recap(**LIVE)
     more = MagicMock(side_effect=AssertionError('must not run'))
     monkeypatch.setattr(account.client, 'get_all', more)
 
-    for reader in (OWNER, OUTSIDE):
-        assert daily_summaries.get_daily_summary(account.uid, 'recap', reader=reader) == row
-        assert daily_summaries.get_daily_summaries(account.uid, reader=reader) == [row]
+    assert daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER) == row
+    assert daily_summaries.get_daily_summaries(account.uid, reader=OWNER) == [row]
 
 
 def test_many_merges_do_not_hide_a_deletion_behind_them(account, http):
@@ -517,16 +594,14 @@ def test_many_merges_do_not_hide_a_deletion_behind_them(account, http):
     assert set(told(account, http).values()) == {(True, False)}
 
 
-@pytest.mark.parametrize('reader', [OWNER, OUTSIDE])
-def test_a_list_asks_about_the_account_once(account, monkeypatch, reader):
+def test_a_list_asks_about_the_account_once(account, monkeypatch):
     account.put({f'conversations/{day}': {} for day in range(1, 29)})
     for day in range(1, 29):
         account.recap(f'{day}', date=f'2026-11-{day:02}', **entries(KEPT, f'{day}'))
-    question = '_within_reach' if reader == OWNER else '_nothing_hidden'
-    asked = MagicMock(side_effect=getattr(recap_sources, question))
-    monkeypatch.setattr(recap_sources, question, asked)
+    asked = MagicMock(side_effect=recap_sources._within_reach)
+    monkeypatch.setattr(recap_sources, '_within_reach', asked)
 
-    assert len(daily_summaries.get_daily_summaries(account.uid, limit=28, reader=reader)) == 28
+    assert len(daily_summaries.get_daily_summaries(account.uid, limit=28, reader=OWNER)) == 28
     assert asked.call_count == 1
 
 
@@ -554,6 +629,7 @@ def one_of_each_link(pick, names):
             put[f'deleted_conversations/{name}'] = {
                 **into(),
                 **pick.choice([{}, {}, {'kept_by_merge': True}]),
+                **pick.choice([{}, {}, *BY_THE_OWNER[:2], BY_THE_OWNER[-1]]),
                 **pick.choice([{}, {'merged_source_ids': some()}]),
             }
     for n in range(pick.choice([0, 0, 1])):
@@ -608,6 +684,17 @@ def test_what_the_list_costs_its_owner_after_deletions(account, billed, deletion
     assert billed.reads <= most
 
 
+@pytest.mark.parametrize('deletions', [0, 300])
+def test_what_a_page_costs_that_leaves_the_server(account, http, billed, deletions):
+    a_long_list(account, deletions)
+    billed.reads = 0
+
+    assert len(http.get('/v1/dev/user/daily-summaries?limit=25').json()['summaries']) == 25
+
+    # 250 conversations and 250 recordings, and a count for 30 of them at a time instead of a look for each marker.
+    assert billed.reads <= 555
+
+
 def outage(monkeypatch, account, broken, *, how='fails', times=99):
     """The named reads fail from now on. Returns the calls that hit it."""
     hits = []
@@ -630,9 +717,6 @@ def outage(monkeypatch, account, broken, *, how='fails', times=99):
             return SimpleNamespace(limit=lambda _n: SimpleNamespace(stream=lambda **_k: bad(lambda: ())))
 
         monkeypatch.setattr(firestore.Query, 'select', select)
-    elif broken == 'any marker':
-        real_probe = recap_sources.has_markers
-        monkeypatch.setattr(recap_sources, 'has_markers', lambda *a, **k: bad(lambda: real_probe(*a, **k)))
     else:
         queries = [(firestore.Query, 'stream'), (AggregationQuery, 'get')]
         broken_ones = {
@@ -759,10 +843,11 @@ def test_without_the_deletion_records_every_path_says_try_again_as_before(accoun
     assert (sent.pushes, sent.posts) == ([], [])
 
 
-def test_programs_of_others_wait_if_nobody_can_say_whether_there_are_deletions(account, http, monkeypatch):
-    account.put(THERE['stored'])
-    account.recap()
-    outage(monkeypatch, account, 'any marker')
+def test_programs_of_others_wait_if_the_deletions_of_many_sources_cannot_be_counted(account, http, monkeypatch):
+    names = [f'there-{n:02}' for n in range(12)]
+    account.put({f'conversations/{name}': {} for name in names})
+    account.recap(**{**LIVE, 'conversation_refs': [{'id': name, 'title': KEPT} for name in names]})
+    outage(monkeypatch, account, 'deleted_conversations')
 
     nobody_else_gets_it(account, http)
 
@@ -866,7 +951,7 @@ def test_a_list_reads_each_source_once_and_stops_at_its_limit(account, monkeypat
     assert len(page(40)) == 28
     assert sorted(name.rsplit('/', 2)[1] for name in read) == ['conversations', 'deleted_conversations']
     with pytest.raises((ListReadBudgetExhausted, ConversationMarkersUnavailable)):
-        page(30)
+        page(29)
 
 
 def test_after_one_failure_a_list_does_not_wait_for_each_recap(account, monkeypatch):

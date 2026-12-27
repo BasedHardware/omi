@@ -1,5 +1,5 @@
 {
-  "about": "Public answers that name the conversation 'source'. shown: whether the text may be opened. OWNER stands for the account. signed_up: when Firebase Auth created it. go_status: what Go answers where it can't know; it doesn't read Firebase Auth. recap: how a recap names the conversations, if not as the only source. Read by test_public_answer_sources.py and TestSharedFollowsWhatIsBehindASource (Go).",
+  "about": "Public answers that name the conversation 'source'. shown: whether the text may be opened. OWNER stands for the account. signed_up: when Firebase Auth created it. go_status: what Go answers where it can't know; it doesn't read Firebase Auth. unclear: a deletion marker is broken, so the answer is to try again. recap: how a recap names the conversations, if not as the only source. Read by test_public_answer_sources.py and TestSharedFollowsWhatIsBehindASource (Go).",
   "cases": {
     "merged in by sync": {
       "shown": true,
@@ -319,7 +319,8 @@
             "source"
           ]
         }
-      }
+      },
+      "unclear": true
     },
     "a marker decides over the row": {
       "shown": false,
@@ -338,7 +339,8 @@
         "donor": {
           "sync_merged_into": "elsewhere"
         }
-      }
+      },
+      "unclear": true
     },
     "an early one was merged in": {
       "shown": false,
@@ -1232,7 +1234,8 @@
         "b": {
           "sync_merged_into": "a"
         }
-      }
+      },
+      "unclear": true
     },
     "merged in from a circle of a marker and a row": {
       "shown": false,
@@ -1252,7 +1255,8 @@
         "a": {
           "sync_merged_into": "b"
         }
-      }
+      },
+      "unclear": true
     },
     "a marker that names its own conversation": {
       "shown": false,
@@ -1267,7 +1271,8 @@
         "a": {
           "sync_merged_into": "a"
         }
-      }
+      },
+      "unclear": true
     },
     "merged by sync into a missing one next to it": {
       "shown": false,
@@ -3955,6 +3960,330 @@
       "deleted_conversations": {
         "another": {
           "started_at": "2026-12-01T10:00:00+00:00"
+        }
+      }
+    },
+    "a marker of a merge that kept the words": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "sync_merged_into": "source",
+          "kept_by_merge": true
+        }
+      }
+    },
+    "merged in, then deleted by its owner: owner_deleted": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "sync_merged_into": "source",
+          "kept_by_merge": true,
+          "owner_deleted": true
+        }
+      }
+    },
+    "merged in, then deleted by its owner: deleted": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "sync_merged_into": "source",
+          "kept_by_merge": true,
+          "deleted": true
+        }
+      }
+    },
+    "merged in, then deleted by its owner: erases_voice_samples": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "sync_merged_into": "source",
+          "kept_by_merge": true,
+          "erases_voice_samples": true
+        }
+      }
+    },
+    "merged in, then deleted by its owner: erasure_armed": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "sync_merged_into": "source",
+          "kept_by_merge": true,
+          "erasure_armed": true
+        }
+      }
+    },
+    "merged in, then deleted by its owner: legal_hold_deferred": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "sync_merged_into": "source",
+          "kept_by_merge": true,
+          "legal_hold_deferred": true
+        }
+      }
+    },
+    "merged in, then deleted by its owner: not kept": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "sync_merged_into": "source",
+          "kept_by_merge": false
+        }
+      }
+    },
+    "merged in, no sign of a delete by its owner": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "sync_merged_into": "source",
+          "owner_deleted": false,
+          "deleted": false,
+          "erases_voice_samples": false,
+          "erasure_armed": false,
+          "legal_hold_deferred": false
+        }
+      }
+    },
+    "no list, one of that day merged, then deleted": {
+      "shown": false,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-20T10:00:00+00:00",
+          "sync_merged_into": "source",
+          "owner_deleted": true
+        }
+      }
+    },
+    "no list, one of that day merged, then its sound to erase": {
+      "shown": false,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-20T10:00:00+00:00",
+          "sync_merged_into": "source",
+          "erasure_armed": true
+        }
+      }
+    },
+    "no list, one of that day merged, not kept": {
+      "shown": false,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-20T10:00:00+00:00",
+          "sync_merged_into": "source",
+          "kept_by_merge": false
+        }
+      }
+    },
+    "a marker that names an empty place": {
+      "shown": false,
+      "unclear": true,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "sync_merged_into": ""
+        }
+      }
+    },
+    "a marker of another conversation": {
+      "shown": false,
+      "unclear": true,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "conversation_id": "another",
+          "sync_merged_into": "source"
+        }
+      }
+    },
+    "a marker that keeps in an unknown way": {
+      "shown": false,
+      "unclear": true,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "sync_merged_into": "source",
+          "kept_by_merge": "yes"
+        }
+      }
+    },
+    "a broken marker on the conversation itself": {
+      "shown": false,
+      "unclear": true,
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "source": {
+          "sync_merged_into": 7
+        }
+      }
+    },
+    "a marker of its own conversation": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "conversation_id": "donor",
+          "sync_merged_into": "source"
+        }
+      }
+    },
+    "a broken marker that its owner deleted": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "sync_merged_into": 7,
+          "owner_deleted": true
+        }
+      }
+    },
+    "no list, one of that day with a broken marker": {
+      "shown": false,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-20T10:00:00+00:00",
+          "sync_merged_into": [
+            "source"
+          ]
         }
       }
     }

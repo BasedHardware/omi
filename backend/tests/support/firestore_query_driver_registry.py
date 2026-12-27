@@ -198,8 +198,9 @@ BODY_DIGEST = {
     'database.daily_summaries.get_daily_summary': 'f9ff69a3ec687a2e5c854dd79604ae8bb45d8c84e76b82ea726b532cc5375364',
     'database.daily_summaries._may_be_public': '2635bc63586e90e6560b07734168954ec6933137733456b0bcf923166ba1c390',
     'database.daily_summaries.may_be_shared': '3d45e410aeecca6e82a224395e44790d549c7a3438a8dec08c296e811cec0bd4',
-    'database.recap_sources.visible_summaries': '0269c4fb6731cc79f2709ec045cf702a7218a0938054463a5174c9aaabd29035',
-    'database.recap_sources._follow_merges': 'd330e802e2d19b41551ef7361d8ec24e053ab56fecdf8eabef6bffc33609f352',
+    'database.public_sources._Behind._on_record': '3a216c586016f5411738f391d515512306ce3625304b1578d1745962db507bec',
+    'database.recap_sources.visible_summaries': '72b2a531fc88c5eb624128cfc042942fd008f229206a693ee40152921effdde5',
+    'database.recap_sources._follow_merges': 'b4cd7e173b265ba9b2c58015c55b59898be143f80633c2960227f01a3844b497',
     'database.recap_sources._named_by_markers': 'b00c750d4ce4ce159fd1e5cc9fb52edad7abd6a034a09945f6a1b0ffa484b016',
     'database.recap_sources._merged_away': '64579b96e259c314379079b1666f57939b9212be8ce9eee86dc342ae37efcbba',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
@@ -1858,28 +1859,12 @@ _add(
             'budget': (None, 'timeout and accounting only'),
             'page': (None, 'remembers a failed read; no query effect'),
         },
-        # An account without a deletion marker reads nothing more.
-        patchers=(lambda client: unittest.mock.patch('database.recap_sources.has_markers', return_value=True),),
-    )
-)
-_add(
-    DriverEntry(
-        'database.recap_sources._nothing_hidden',
-        base={'uid': UID, 'client': CLIENT, 'most': 20},
-        neutrals={'budget': (None, 'timeout and accounting only')},
     )
 )
 _add(
     DriverEntry(
         'database.recap_sources._within_reach',
         base={'uid': UID, 'client': CLIENT, 'most': 20},
-        neutrals={'budget': (None, 'timeout and accounting only')},
-    )
-)
-_add(
-    DriverEntry(
-        'database.recap_sources._all_stored',
-        base={'uid': UID, 'ids': {'conv-1', 'conv-2'}, 'client': CLIENT},
         neutrals={'budget': (None, 'timeout and accounting only')},
     )
 )
@@ -1899,6 +1884,15 @@ _add(
             'ids': {f'conv-{i}' for i in range(31)},
             'fields': ['sync_merged_into'],
         },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.public_sources._Behind._on_record',
+        covered_by=('database.recap_sources._those_stored',),
+        reason='counts documents by id, as that function does, at most 30 per query',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.public_sources._Behind._on_record'],
     )
 )
 _add(

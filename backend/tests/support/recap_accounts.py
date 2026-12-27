@@ -17,6 +17,7 @@ from google.cloud.firestore_v1.aggregation import AggregationQuery
 from database import _client
 from routers import developer, users
 from utils import notifications as push, webhooks
+from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import other as mcp
 from utils.other import notifications as recap_job
 from utils.retrieval.tools import daily_recap_tools
@@ -54,6 +55,15 @@ def merged_times(hops):
     return {**merged, 'conversations/last': {}}
 
 
+# What only the owner's delete puts on a marker. It can come after a merge that left one.
+BY_THE_OWNER = [
+    {'owner_deleted': True},
+    {'deleted': True},
+    {'erases_voice_samples': True},
+    {'erasure_armed': True},
+    {'legal_hold_deferred': True},
+    {'kept_by_merge': False},
+]
 MADE_OF_A_RECORDING = {'conversations/source': {'v3_recording_ids': ['recording']}}
 MADE_BY_SYNC = {'conversations/source': {'sync_merged_from': ['donor']}}
 DELETED = {
@@ -109,6 +119,23 @@ DELETED = {
         'deleted_conversations/source': {'sync_merged_into': 'other'},
         'deleted_conversations/other': {'sync_merged_into': 'source'},
     },
+    'merged by the server, then deleted by its owner': {
+        'deleted_conversations/source': {'sync_merged_into': 'other', 'owner_deleted': True},
+        'conversations/other': {},
+    },
+    'removed by a merge, then deleted by its owner': {
+        'deleted_conversations/source': {'kept_by_merge': True, 'owner_deleted': True},
+        'conversations/other': MERGED_BY_HAND,
+    },
+    'one that was merged into it, then deleted by its owner': {
+        **MADE_BY_SYNC,
+        'deleted_conversations/donor': {'sync_merged_into': 'source', 'owner_deleted': True},
+    },
+    'its marker is broken': {'conversations/source': {}, 'deleted_conversations/source': {'sync_merged_into': 7}},
+    'the marker of one that was merged into it is broken': {
+        **MADE_BY_SYNC,
+        'deleted_conversations/donor': {'sync_merged_into': {'to': 'source'}},
+    },
     'deleted after a merge into a hidden one': {
         'deleted_conversations/source': {'sync_merged_into': 'other'},
         'conversations/other': {'deleted': True},
@@ -159,6 +186,11 @@ THERE = {
         'deleted_conversations/source': {'sync_merged_into': 'other'},
         'conversations/other': {},
     },
+    'its marker and its row name two places': {
+        'conversations/source': {'deleted': True, 'sync_merged_into': 'other'},
+        'deleted_conversations/source': {'sync_merged_into': 'live'},
+        'conversations/other': {},
+    },
     'merged in every way, one after another': {
         'conversations/hop-1': {'deleted': True, 'sync_merged_into': 'hop-2', **MERGED_BY_HAND},
         'deleted_conversations/hop-2': {'sync_merged_into': 'other'},
@@ -175,6 +207,13 @@ SENT = [
     'merged',
     'merged as often as a merge is followed',
     'merged too many times to follow',
+]
+# Where a marker doesn't say what became of the words, everybody else is told to try again.
+UNCLEAR = [
+    'its marker is broken',
+    'the marker of one that was merged into it is broken',
+    'its marker and its row name two places',
+    'merged by the server in a circle',
 ]
 # So many deletions that every source is looked up, instead of asking where these lead.
 MANY_DELETIONS = {f'deleted_conversations/unrelated-{n}': {} for n in range(20)}
@@ -302,6 +341,13 @@ def chat(account):
     )
 
 
+def tool(account, days):
+    try:
+        return str(mcp.get_daily_summaries(account.uid, days))
+    except ToolExecutionError as error:
+        return str(error)
+
+
 def reads(account, http):
     """What each path that shows a recap answers. All but ``OWNER_PATHS`` hand it to somebody else's program."""
     get = lambda path: http.get(path).text
@@ -312,8 +358,8 @@ def reads(account, http):
         'create': http.post('/v1/users/daily-summaries', json={'date': DAY}).text,
         'developer list': get('/v1/dev/user/daily-summaries'),
         'developer detail': get('/v1/dev/user/daily-summaries/recap'),
-        'mcp by day': str(mcp.get_daily_summaries(account.uid, {'start_date': DAY, 'end_date': DAY})),
-        'mcp page': str(mcp.get_daily_summaries(account.uid, {})),
+        'mcp by day': tool(account, {'start_date': DAY, 'end_date': DAY}),
+        'mcp page': tool(account, {}),
         'chat': chat(account),
     }
 

@@ -53,6 +53,7 @@ func TestSharedFollowsWhatIsBehindASource(t *testing.T) {
 	var contract struct {
 		Cases map[string]struct {
 			Shown         bool                      `json:"shown"`
+			Unclear       bool                      `json:"unclear"`
 			GoStatus      int                       `json:"go_status"`
 			Recap         map[string]any            `json:"recap"`
 			User          map[string]any            `json:"user"`
@@ -87,6 +88,8 @@ func TestSharedFollowsWhatIsBehindASource(t *testing.T) {
 			switch {
 			case tc.GoStatus != 0:
 				want = tc.GoStatus
+			case tc.Unclear:
+				want = 503
 			case tc.Shown:
 				want = 200
 			}

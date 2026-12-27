@@ -1,5 +1,6 @@
 """Live, owner-scoped conversation visibility checks."""
 
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -55,6 +56,42 @@ def changes_protection_level(row: Mapping[str, Any]) -> bool:
     """Whether a protection-level change covers this conversation. A shared one keeps its level; a deleted
     one, or one with the pre-pairing mark, is answered as missing."""
     return not (row.get('deleted') or row.get('visibility') in ('public', 'shared') or is_pre_pairing_quarantined(row))
+
+
+# Only the owner's delete of a conversation sets one of these. It can come after a merge that left a marker.
+_BY_THE_OWNER = ('owner_deleted', 'deleted', 'erases_voice_samples', 'erasure_armed', 'legal_hold_deferred')
+_BY_A_MERGE = ('sync_merged_into', 'kept_by_merge')
+MERGE_FIELDS = ['conversation_id', *_BY_A_MERGE, *_BY_THE_OWNER]
+
+
+def names_a_document(key: str) -> bool:
+    """Firestore refuses to look up any other id, so it names no conversation."""
+    refused = re.fullmatch(r'\.\.?|__.*__|.*[/\ud800-\udfff].*', key, re.S)
+    return not refused and 0 < len(key.encode()) <= 1500
+
+
+def as_deleted(marker: Mapping[str, Any]) -> dict[str, Any]:
+    """The marker as readers have to take it: if its owner deleted the conversation, no merge kept its words.
+
+    The caller reads ``MERGE_FIELDS``. The Go readers have the same rule (ownerDeleted, public_sources.go).
+    """
+    if marker.get('kept_by_merge') is not False and not any(marker.get(field) for field in _BY_THE_OWNER):
+        return dict(marker)
+    return {field: value for field, value in marker.items() if field not in _BY_A_MERGE}
+
+
+def merge_is_unclear(marker: Mapping[str, Any], conversation_id: str) -> bool:
+    """Whether a marker, taken by ``as_deleted``, doesn't say for sure if a merge kept the words, or where.
+
+    The Go readers have the same rule (unclearMerge, public_sources.go).
+    """
+    into = marker.get('sync_merged_into')
+    return (
+        marker.get('conversation_id') not in (None, conversation_id)
+        or marker.get('kept_by_merge') not in (None, True, False)
+        or into is not None
+        and not (isinstance(into, str) and names_a_document(into))
+    )
 
 
 def marker_ids(conversation_id: str, stored_id: object = None) -> list[str]:

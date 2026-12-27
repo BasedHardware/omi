@@ -38,7 +38,7 @@ from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_stream_iter
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
-from database.conversation_markers import ConversationMarkersUnavailable
+from database.conversation_markers import MERGE_FIELDS, ConversationMarkersUnavailable, as_deleted, merge_is_unclear
 from database.conversation_sources import shared_summary_source_gone, visible_records
 from database.recap_sources import OUTSIDE, one_page, visible_summaries
 from database.live_account_writes import set_for_account
@@ -326,19 +326,21 @@ def without_deleted_days(
     query = client.collection('users').document(uid).collection('deleted_conversations')
     if all(written):
         query = query.where(filter=FieldFilter('deleted_at', '>=', min(filter(None, written)) - _RECAP_WRITING_TIME))
-    query = query.select(['deleted_at', 'started_at', 'created_at', 'has_merged_sources', 'sync_merged_into'])
+    query = query.select(['deleted_at', 'started_at', 'created_at', 'has_merged_sources', *MERGE_FIELDS])
     seconds = _DELETIONS_SECONDS if budget is None else min(_DELETIONS_SECONDS, budget.rpc_timeout())
     try:
         found = query.limit(_MAX_DELETION_RECORDS).stream(retry=FIRESTORE_NO_RETRY, timeout=seconds)
-        records = [doc.to_dict() or {} for doc in found]
+        records = {doc.id: as_deleted(doc.to_dict() or {}) for doc in found}
     except (GoogleAPICallError, RetryError, TimeoutError) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
     if budget is not None:
         budget.charge(max(1, len(records)))
     if len(records) == _MAX_DELETION_RECORDS:
         return [row for row in summaries if row.get('conversation_refs')]
-    # A merge keeps the words in another conversation.
-    records = [record for record in records if not record.get('sync_merged_into')]
+    # A merge keeps the words in another conversation. A marker that doesn't say for sure where counts as a deletion.
+    records = [
+        record for key, record in records.items() if not record.get('sync_merged_into') or merge_is_unclear(record, key)
+    ]
     return [
         row
         for row in summaries

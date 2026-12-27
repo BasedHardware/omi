@@ -42,7 +42,6 @@ def reads(monkeypatch):
     )
     monkeypatch.setattr(daily_summaries, 'db', client)
     monkeypatch.setattr(daily_summaries, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(recap_sources, '_nothing_hidden', lambda *_args, **_options: None)
     return query, markers
 
 
