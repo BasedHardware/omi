@@ -142,9 +142,9 @@ def _recovery_owners(rid, source, existing):
     by_card = {}
     for claim in source.get('claims') or ():
         by_card.setdefault(claim.get('conversation_id'), []).append(claim)
-    if all(_claimed_card(rid, source, existing, claims, recovering=True) for claims in by_card.values()):
-        return tuple(by_card)
-    return ()
+    return tuple(
+        cid for cid, claims in by_card.items() if _claimed_card(rid, source, existing, claims, recovering=True)
+    )
 
 
 def recovered_text(lines, recordings):
@@ -161,7 +161,7 @@ def _claimed_notice(rid, source, existing):
 
 
 def _claimed_card(rid, source, existing, claims, *, recovering):
-    if source.get('deleted_spans') or source.get('sync_merged_from'):
+    if source.get('sync_merged_from') or (not recovering and source.get('deleted_spans')):
         return None
     if any(not c.get('start') or not c.get('end') or c['start'] > c['end'] for c in claims):
         return None
@@ -179,7 +179,9 @@ def _claimed_card(rid, source, existing, claims, *, recovering):
         or not (recovered or (prior.get('v3_transcript_unavailable') is True and not prior.get('transcript_segments')))
         or prior.get('v3_recording_ids') != [rid]
         or not prior.get('terminal_no_derived_effects')
-        or any(prior.get(k) for k in ('deleted', 'discarded', 'is_locked', 'v3_manual_cut_at', '_v3_protected'))
+        or any(prior.get(k) for k in ('deleted', 'discarded', 'is_locked', '_v3_protected'))
+        or (prior.get(planner.CUT_FIELD) and not (recovered and planner.ended_by_owner(prior)))
+        or planner.crosses_deleted(source, start, end)
         or not source.get('finished_at')
         or not source.get('started_at')
         or start != prior.get('started_at')

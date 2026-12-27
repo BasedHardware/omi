@@ -26,7 +26,7 @@ from utils.conversations.v3 import (
 import utils.conversations.v3.quality_guards as quality_guards
 import utils.conversations.v3.section_clip as section_clip
 from utils.conversations.v3.late_absorb import ABSORB_REACH, absorb_unowned
-from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
+from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown, utc
 from utils.conversations.admission import user_curated, home_hide_reason
 from utils.conversations.pre_pairing_quarantine import OPENED_FIELD, settle_quarantine
 from utils.conversations.v3.word_floor import text_word_count
@@ -244,12 +244,14 @@ def present_in(old_segments, *, recordings=None):
 def _extend_recovered_lines(stored, incoming):
     """An updated end for the same utterance must not duplicate speech or overwrite a correction."""
     by_start = {_place(s)[:2]: s for s in incoming if s.get('id')}
+    split = {s['id'] for s in unsplit_lines(stored)}
     for old in stored:
         new = by_start.get(_place(old)[:2])
-        if new and new['end'] > (old.get('end') or 0):
-            old['end'] = new['end']
-            if not old.get('original_text') and old.get('text') and (new.get('text') or '').startswith(old['text']):
-                old['text'] = new['text']
+        if not new or new['end'] <= (old.get('end') or 0) or old['id'] in split:
+            continue
+        old['end'] = new['end']
+        if old.get('original_text') is None and new.get('text'):
+            old['text'] = new['text']
 
 
 def append_dedupe(old_segments, lines, recordings):
@@ -1513,35 +1515,42 @@ def _fragment(window, lines):
     return {**window, 'lines': lines, **{key: named.get(key) or value for key, value in blank.items()}}
 
 
+def crosses_deleted(source, start, end):
+    return any(start < utc(span['end']) and utc(span['start']) < end for span in source.get('deleted_spans') or ())
+
+
 def _recovery_owner(lines, owners, recordings, existing, silence_gap, cuts):
     """Extend a single reciprocal owner only within this planned stretch."""
     rid = lines[0]['conversation_id']
     source = (recordings or {}).get(rid, {})
     candidates = source.get('_v3_recovery_owners')
-    if not candidates or any(cid not in existing for cid in candidates):
-        return None
-    if not all(
+    if not candidates or not all(
         line['conversation_id'] == rid and source['started_at'] <= line['start'] <= line['end'] <= source['finished_at']
         for line in lines
     ):
         return None
     start, end = lines[0]['start'], max(line['end'] for line in lines)
-    if len(candidates) > 1:
-        # After a split only the card whose own bounds overlap may grow.
-        candidates = [
-            cid for cid in candidates if existing[cid]['started_at'] < end and start < existing[cid]['finished_at']
-        ]
-        if len(candidates) != 1:
-            return None
-    cid = candidates[0]
-    if any(owner and owner['id'] != cid for owner in owners):
-        return None
-    left, right = existing[cid]['started_at'], existing[cid]['finished_at']
-    if max(start - right, left - end) >= silence_gap or max(right, end) - min(left, start) > CAP:
-        return None
-    if any(min(left, start) < cut <= max(left, start) for cut in cuts or ()):
-        return None
-    return cid
+    # A distant sibling may have arrived first. Test each card against the same
+    # stretch boundaries, even when the new words start just past its claim.
+    matches = []
+    for cid in candidates:
+        row = existing.get(cid)
+        if not row or any(owner and owner['id'] != cid for owner in owners):
+            continue
+        left, right = row['started_at'], row['finished_at']
+        lo, hi = min(left, start), max(right, end)
+        if max(start - right, left - end) >= silence_gap or hi - lo > CAP:
+            continue
+        if ended_by_owner(row) and any(line['start'] >= row[CUT_FIELD] for line in lines):
+            continue
+        if any(lo < cut <= max(left, start) for cut in cuts or ()):
+            continue
+        if crosses_deleted(source, lo, hi):
+            continue
+        if any(c['conversation_id'] != cid and lo < c['end'] and c['start'] < hi for c in source['claims']):
+            continue
+        matches.append(cid)
+    return matches[0] if len(matches) == 1 else None
 
 
 def preserve_finished_windows(

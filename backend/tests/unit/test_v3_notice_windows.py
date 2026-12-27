@@ -125,3 +125,128 @@ async def test_a_revised_line_keeps_the_owners_correction(strict, monkeypatch, e
         assert card['id'] == cid
         (line,) = card['transcript_segments']
         assert line['text'] == ('My correction' if edited else extended) and line['end'] == 12
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'before,after',
+    [
+        ('I will call you.', 'I will call you tomorrow at noon.'),
+        ('I will fall', 'I will call the bank tomorrow'),
+    ],
+)
+@pytest.mark.parametrize('ended', [False, True])
+async def test_revision_replaces_the_whole_unedited_utterance(strict, monkeypatch, before, after, ended):
+    cid = await notice(strict, monkeypatch)
+    if ended:
+        monkeypatch.setattr(service.manual_cuts, 'enabled', lambda uid: True)
+        monkeypatch.setattr(service.manual_cuts, 'load', lambda uid, eligible: [at(20)])
+    word = dict(speech(1)[0], text=before, start=7, end=9)
+    (card,) = await deliver(strict, monkeypatch, 2, [word])
+    if ended:
+        assert card['v3_manual_cut_at'] == at(20)
+    for day in (3, 4):
+        (card,) = await deliver(strict, monkeypatch, day, [dict(word, text=after, end=12)])
+        assert card['id'] == cid
+        (line,) = card['transcript_segments']
+        assert line['text'] == after and line['end'] == 12
+        assert pieces(card) == [(0, 6), (7, 12)]
+        if ended:
+            assert card['v3_manual_cut_at'] == at(20)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('start', [4, 6, 7])
+@pytest.mark.parametrize('ended', [False, True])
+async def test_distant_speech_arriving_first_does_not_steal_the_notice(strict, monkeypatch, start, ended):
+    cid = await notice(strict, monkeypatch)
+    if ended:
+        monkeypatch.setattr(service.manual_cuts, 'enabled', lambda uid: True)
+        monkeypatch.setattr(service.manual_cuts, 'load', lambda uid, eligible: [at(2720)])
+    late = dict(speech(2)[1], start=2700, end=2710)
+    _, other = await deliver(strict, monkeypatch, 2, [late])
+    if ended:
+        assert other['v3_manual_cut_at'] == at(2720)
+    for day in (3, 4):
+        first, last = await deliver(strict, monkeypatch, day, [dict(speech(1)[0], start=start, end=9), late])
+        assert first['id'] == cid and last['id'] == other['id']
+        assert pieces(first) == ([(0, 9)] if start <= 6 else [(0, 6), (7, 9)])
+        assert pieces(last) == [(2700, 2710)]
+        assert [[s['id'] for s in c['transcript_segments']] for c in (first, last)] == [['s0'], ['s1']]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('removed', [0, 1])
+async def test_cutting_one_recovered_card_preserves_the_other(strict, monkeypatch, removed):
+    from tests.unit.fixtures.card_cut import cut_card
+    from tests.unit.test_conversations_v3_claim_growth import UID
+
+    await notice(strict, monkeypatch)
+    words = [dict(speech(2)[0], start=4, end=5), dict(speech(2)[1], start=2700, end=2710)]
+    cards = await deliver(strict, monkeypatch, 2, words)
+    gone, kept = cards[removed], cards[1 - removed]
+    cut_card(UID, gone, firestore_client=strict)
+    gone['deleted'] = True
+    strict.rows['users', UID, 'deleted_conversations', gone['id']] = {'deleted': True}
+    assert strict.rows[path('r')]['deleted_spans']
+    revised = words[1 - removed]
+    revised.update(end=9 if removed else 2715, text='Keep these extra words.')
+    for day in (3, 4):
+        (card,) = await deliver(strict, monkeypatch, day, words)
+        assert card['id'] == kept['id']
+        (line,) = card['transcript_segments']
+        assert line['id'] == revised['id'] and line['text'] == revised['text']
+        assert pieces(card) == ([(0, 9)] if removed else [(2700, 2715)])
+        assert {c['conversation_id'] for c in strict.rows[path('r')]['claims']} == {kept['id']}
+
+
+@pytest.mark.asyncio
+async def test_replaying_a_speaker_split_does_not_regrow_the_first_piece(strict, monkeypatch):
+    from utils.conversations.final_pass_split import split_segment_id
+
+    await notice(strict, monkeypatch)
+    word = dict(speech(1)[0], text='Good morning. Hello again.', start=4, end=9)
+    (card,) = await deliver(strict, monkeypatch, 2, [word])
+    parts = [
+        dict(word, end=6, text='Good morning.'),
+        dict(word, id=split_segment_id('s0', 1), start=6, text='Hello again.'),
+    ]
+    card['transcript_segments'] = parts
+    for day in (3, 4):
+        (shown,) = await deliver(strict, monkeypatch, day, [word])
+        assert [(s['start'], s['end'], s['text']) for s in shown['transcript_segments']] == [
+            (4, 6, 'Good morning.'),
+            (6, 9, 'Hello again.'),
+        ]
+
+
+@pytest.mark.asyncio
+async def test_saved_end_keeps_new_speech_on_its_own_side(strict, monkeypatch):
+    cid = await notice(strict, monkeypatch)
+    monkeypatch.setattr(service.manual_cuts, 'enabled', lambda uid: True)
+    monkeypatch.setattr(service.manual_cuts, 'load', lambda uid, eligible: [at(20)])
+    first = dict(speech(1)[0], start=7, end=9)
+    (card,) = await deliver(strict, monkeypatch, 2, [first])
+    assert card['v3_manual_cut_at'] == at(20)
+    for day in (3, 4):
+        before, after = await deliver(
+            strict, monkeypatch, day, [dict(first, end=12), dict(speech(2)[1], start=20, end=25)]
+        )
+        assert before['id'] == cid and before['v3_manual_cut_at'] == at(20)
+        assert pieces(before) == [(0, 6), (7, 12)]
+        assert pieces(after) == [(20, 25)]
+        assert [s['id'] for s in before['transcript_segments']] == ['s0']
+        assert [s['id'] for s in after['transcript_segments']] == ['s1']
+
+
+@pytest.mark.asyncio
+async def test_deleted_gap_cannot_be_reclaimed_by_a_later_window(strict, monkeypatch):
+    cid = await notice(strict, monkeypatch)
+    strict.rows[path('r')]['deleted_spans'] = [dict(start=at(6), end=at(8), conversation_id='deleted')]
+    words = [dict(speech(2)[0], start=7, end=9, text='Removed.'), dict(speech(2)[1], start=10, end=12)]
+    for day in (2, 3):
+        before, after = await deliver(strict, monkeypatch, day, words)
+        assert before['id'] == cid and not before['transcript_segments']
+        assert pieces(before) == [(0, 6)] and pieces(after) == [(10, 12)]
+        assert [s['id'] for s in after['transcript_segments']] == ['s1']
+        assert all(c['end'] <= at(6) or c['start'] >= at(8) for c in strict.rows[path('r')]['claims'])
