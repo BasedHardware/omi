@@ -19,7 +19,8 @@ No grace date is stored as a billing date or sent to clients.
 
 A confirmed contiguous renewal advances only that same row. A signed paid invoice can confirm payment
 during an outage while HTTP 503 preserves the existing Stripe retry and charge verification. Direct negative
-results and negative webhooks close the receipt. Cancellation intent closes it before the Stripe call.
+results and negative webhooks close the receipt. The next subscription GET can still recover a genuine
+paid renewal through normal reconciliation. Cancellation intent closes the receipt before the Stripe call.
 A failed charge with only a customer link conservatively vetoes that customer's receipt. Cancellation
 and past-due policies operate independently.
 

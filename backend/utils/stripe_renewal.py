@@ -177,10 +177,12 @@ async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> 
     if not policy.binding() or int(time.time()) >= end + policy.CAP:
         return False
     state = await read_billing_db(receipts.check, uid, sid, end, claim=True, due=due)
-    if not state:
+    # Closing the receipt ends only provisional access. A later payment retry
+    # may have succeeded, so leave ordinary paid-period repair available to GET.
+    if not state or state.get('stopped'):
         return False
     now = int(time.time())
-    if state.get('stopped') or now >= end + policy.CAP:
+    if now >= end + policy.CAP:
         return True
     if not state.get('claimed'):
         if due is not None and due == state['due']:

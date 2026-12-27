@@ -29,7 +29,7 @@ from tests.unit.fixtures.stripe_renewal import (
     live,
     wake,
 )
-from utils import stripe_renewal as renewal
+from utils import stripe_renewal as renewal, subscription
 
 
 def test_default_off_cohorts_kill_and_switch_failure(env, monkeypatch):
@@ -250,6 +250,28 @@ def test_negative_webhook_wins_against_inflight_outage(env, kind, obj):
     asyncio.run(renewal.observe_negative(dict(type=kind, data=dict(object=obj))))
     assert not receipts.finish(UID, SID, pending, next_due=END + 600)
     assert effective().plan == PlanType.basic
+
+
+def test_stopped_receipt_does_not_block_normal_healing_after_successful_payment_retry(env, monkeypatch):
+    enroll(env)
+    wake(env)
+    asyncio.run(renewal.observe_negative(dict(type='invoice.payment_failed', data=dict(object={'subscription': SID}))))
+    assert effective().plan == PlanType.basic
+    assert env.db.rows[PROOF]['stopped']
+    # The payment retry succeeds. A delayed webhook must not hide a now-current paid period.
+    renewed = live(END)
+    direct = Mock(return_value=SimpleNamespace(to_dict=lambda: renewed))
+    persist = Mock()
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', direct)
+    monkeypatch.setattr(subscription.stripe_uid_heal, 'stripe_binding_guard', lambda uid: False)
+    monkeypatch.setattr(subscription, '_persist_reconciled_subscription', persist)
+    stored = Subscription(**env.user['subscription'])
+    result = asyncio.run(subscription.reconcile_basic_plan_with_stripe(UID, stored))
+    assert result.plan == PlanType.plus and result.current_period_end == END + MONTH
+    direct.assert_called_once_with(SID)
+    persist.assert_called_once_with(UID, result, CUSTOMER)
+    assert env.db.rows[PROOF]['stopped']
+    assert env.provider.call_count == 1
 
 
 def test_recovery_is_contiguous_idempotent_and_old_results_obsolete(env):
