@@ -149,23 +149,54 @@ def test_erases_fenced_and_orphaned_audio_and_keeps_only_retained_transcribed_au
     assert _skipped('finished') == before + 2
 
 
+def _retry_row(plane, receipt):
+    rows = [row for row in plane.client.collection(intents.COLLECTION).stream() if row.get('artifact_id') == receipt.id]
+    return rows[0] if rows else None
+
+
 @pytest.mark.parametrize('state', ['quarantined', 'quarantine_parked', 'dead', 'committed'])
-def test_recoverable_or_unretained_job_keeps_a_retryable_obligation(plane, monkeypatch, state):
+def test_parked_job_keeps_a_receipt_obligation_without_blocking_the_owner(plane, monkeypatch, state):
     # Committed without a retention deadline: nothing owns cleanup yet, so the obligation stays.
-    ref, job, blob = plane.unit('a-parked', state)
+    parked, job, parked_blob = plane.unit('a-parked', state)
+    later, _, later_blob = plane.unit('b-fenced', 'privacy_blocked')
+    intent, clock = _opt_out(plane, monkeypatch)
+    parked_blob.upload_from_string(b'in-flight audio')
+    later_blob.upload_from_string(b'in-flight audio')
+
+    for _ in range(20):
+        sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.client)
+        if not intent.reference.get().exists:
+            break
+        clock[0] += sweeps.PAGE_RETRY
+
+    # The receipt after the parked one is erased; the owner's scan completes.
+    assert not intent.reference.get().exists and not later.get().exists and not later_blob.exists()
+    # The parked receipt keeps its own retry intent, off the due queue, nothing erased.
+    retry = _retry_row(plane, parked)
+    assert retry is not None and retry.get('execute_at') > clock[0]
+    assert parked.get().exists and parked_blob.exists()
+
+    # Recovery requeues the unit and the fence refuses it: the retry erases it.
+    job.update({'state': 'privacy_blocked'})
+    clock[0] += sweeps.RETRY
+    for _ in range(5):
+        sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.client)
+        clock[0] += sweeps.PAGE_RETRY
+    assert _retry_row(plane, parked) is None and not parked.get().exists and not parked_blob.exists()
+
+
+def test_a_job_that_never_settles_dead_letters_visibly(plane, monkeypatch):
+    parked, _, blob = plane.unit('a-parked', 'quarantined')
     intent, clock = _opt_out(plane, monkeypatch)
     blob.upload_from_string(b'in-flight audio')
+    for _ in range(40):
+        sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.client)
+        clock[0] += sweeps.RETRY
 
-    assert {'waiting_for_head': 1} in _drain(plane, clock, ticks=3)
-    # Off the due queue, on the hourly cadence, and nothing erased or acknowledged.
-    assert intent.reference.get().get('execute_at') >= clock[0] + sweeps.HOLD_RETRY - timedelta(seconds=30)
-    assert ref.get().exists and blob.exists()
-
-    # Recovery requeues the unit and the fence refuses it: the next due tick erases it.
-    job.update({'state': 'privacy_blocked'})
-    clock[0] += sweeps.HOLD_RETRY
-    _drain(plane, clock)
-    assert not intent.reference.get().exists and not ref.get().exists and not blob.exists()
+    retry = _retry_row(plane, parked)
+    assert not intent.reference.get().exists
+    assert retry is not None and retry.get('dead_letter_error') == 'recording_job_parked'
+    assert 'execute_at' not in retry.to_dict() and parked.get().exists and blob.exists()
 
 
 def test_live_job_holds_the_intent_until_the_scheduler_retires_it(plane, monkeypatch):

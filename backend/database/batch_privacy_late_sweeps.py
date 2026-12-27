@@ -88,8 +88,8 @@ ACCOUNT_DELETED_SCAN = 500
 # a receipt is erased only when its job is a head the scheduler retired as
 # recording_privacy_changed. Removing the token is the kill switch; Release owns rollout.
 DEAD_HEADS = 'recording_policy_dead_heads'
-# Quarantine recovery can requeue these (requeue_quarantined), so they may still be fenced or
-# transcribed: the intent waits for them, on the legal-hold cadence.
+# Recovery may requeue some of these (requeue_quarantined), so they are not erased outright: the
+# receipt gets its own retry intent and dead-letters as recording_job_parked for operator action.
 PARKED_JOB_STATES = frozenset({'dead', 'quarantined', 'quarantine_parked'})
 # Proof that history cannot settle parks the intent (no schedule, row kept)
 # instead of dead-lettering it; resolve_unresolved_proofs re-drives it.
@@ -595,8 +595,9 @@ def _head_state(client, namespace, uid, receipt) -> str:
     ``finished``: committed (transcribed) or no job, and retention owns the object: the receipt
     carries ``cleanup_after`` (set with the commit, ``stage_completion_expiry``) or is already
     cleaned. Kept: the capture span stays transcribed.
-    ``parked``: dead, quarantined, or committed without a retention deadline; recovery can still
-    move it, so the intent waits an hour. ``live``: any other state; the intent waits 5 minutes.
+    ``parked``: dead, quarantined, or committed without a retention deadline. The scan moves on;
+    the receipt keeps a retry intent that dead-letters visibly if the job never settles.
+    ``live``: any other state; the intent waits 5 minutes.
     """
     retained = 'cleanup_after' in receipt or _already_cleaned(receipt, privacy_owner_key(uid))
     segment_id = receipt.get('segment_id')
@@ -717,12 +718,17 @@ def _run(client, event, now, origin=None, dead_heads_only=False):
                 return 'waiting_for_upload'
             if dead_heads_only:
                 head = _head_state(client, namespace, uid, receipt)
-                if head in ('live', 'parked'):
+                if head == 'live':
                     # Wait until it is fenced or committed; acknowledging now would drop the obligation.
-                    retry_at = now + (RETRY if head == 'live' else HOLD_RETRY)
-                    _advance(client, event.reference, authority, event, uid, reason, park({'execute_at': retry_at}))
-                    POST_WINDOW_OPERATIONS.labels(reason, f'waiting_{head}').inc()
+                    _advance(client, event.reference, authority, event, uid, reason, park({'execute_at': now + RETRY}))
+                    POST_WINDOW_OPERATIONS.labels(reason, 'waiting_live').inc()
                     return 'waiting_for_head'
+                if head == 'parked':
+                    # Never park the owner's whole scan on one receipt, and never drop it.
+                    error = PermanentSweepError('recording_job_parked')
+                    return _receipt_failure(
+                        client, event, authority, uid, reason, now, snapshot, error, changed_at, origin
+                    )
                 if head == 'finished':
                     POST_WINDOW_OPERATIONS.labels(reason, 'skipped_finished').inc()
                     continue

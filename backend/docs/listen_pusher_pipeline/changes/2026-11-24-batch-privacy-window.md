@@ -198,11 +198,13 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
    receipt is handled by its job. A `privacy_blocked` job (any reason) or no job
    with no retention deadline (an upload never admitted) is erased. A committed
    job, or no job, whose receipt retention already owns (`cleanup_after` or
-   already cleaned) is kept: the capture span stays transcribed. Dead,
-   quarantined and unretained committed jobs hold the intent for an hour, since
-   recovery can still requeue them; any other state holds it for 5 minutes
-   (`waiting_for_head`, off the due queue). Counts:
-   `omi_batch_pipeline_privacy_post_window_operations_total{sink=~"skipped_finished|waiting_.*"}`.
+   already cleaned) is kept: the capture span stays transcribed. A dead,
+   quarantined or unretained committed job gets its own receipt retry intent
+   (the scan moves on), which erases it once fenced, keeps it once retained, and
+   otherwise dead-letters as `recording_job_parked` for operator action. Any
+   other state holds the intent for 5 minutes (`waiting_for_head`, off the due
+   queue). Counts:
+   `omi_batch_pipeline_privacy_post_window_operations_total{sink=~"skipped_finished|waiting_live"}`.
    The intent completes only after every receipt is erased or owned by retention. Kill
    switch: remove the token; already-erased heads stay erased. Release owns the
    rollout and brings the prod step to David.
