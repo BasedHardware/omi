@@ -9,10 +9,12 @@ from fastapi import HTTPException
 
 from config import prepaid_code_redeem
 from config.plan_catalog import PAID_PLAN_TYPES
+from config.refactor_modes import uid_digest
 from database import promotion_redemptions, users as users_db
 from models.stripe_subscription_write import StripeHandover, StripeSubscriptionWrite
-from models.users import Subscription
-from utils import stripe_uid_heal
+from models.users import Subscription, SubscriptionStatus
+from utils import stripe_uid_heal, stripe as stripe_utils
+from utils.stripe_handover_retry import Decision
 from utils.executors import db_executor, run_blocking, stripe_executor
 from utils.observability import billing_ledger
 from utils.observability.fallback import record_fallback
@@ -74,12 +76,7 @@ def _active_paid(obj: dict, project: Project) -> Subscription | None:
     now = int(time.time())
     start = obj.get('current_period_start')
     end = obj.get('current_period_end')
-    if (
-        obj.get('status') != 'active'
-        or type(end) is not int
-        or end <= now
-        or (start is not None and (type(start) is not int or start > now))
-    ):
+    if obj.get('status') != 'active' or type(end) is not int or end <= now or type(start) is not int or start > now:
         return None
     items = (obj.get('items') or {}).get('data')
     if not items or not (items[0].get('price') or {}).get('id'):
@@ -110,66 +107,180 @@ def _renewal_hint(uid: str, event: dict, bound_id: str, customer: str, project: 
         or not _active_paid(obj, project)
     ):
         return None
-    return dict(
-        bound_id=bound_id, bound_customer=customer, id=obj['id'], customer=obj['customer'], created=event['created']
+    return dict(id=obj['id'], customer=obj['customer'], created=event['created'])
+
+
+def _hints(expected: dict | None, bound_id: str, customer: str) -> list[dict]:
+    if not expected:
+        return []
+    matched = expected.get('bound_id') == bound_id and expected.get('bound_customer') == customer
+    # A new binding must reverify every customer. No continuity evidence crosses that boundary.
+    return [
+        h if matched else dict(h, paid_until=0)
+        for h in expected.get('candidates', [])
+        if _other_subscription(h, bound_id, customer)
+    ]
+
+
+def _customer_matches(uid: str, customer_id: str) -> bool:
+    # Some older customer objects lack metadata. A conflicting owner always vetoes the subscription.
+    customer = stripe.Customer.retrieve(customer_id)
+    tags = customer.get('metadata') or {}
+    return (
+        customer.get('id') == customer_id
+        and not customer.get('deleted')
+        and tags.get('uid', uid) == uid
+        and not tags.get('app_id')
     )
 
 
 def _verified_handover(uid: str, hint: dict, project: Project) -> tuple[Subscription, dict] | None:
-    """Recheck the hint even if Search has not indexed the renewal yet."""
-    try:
-        candidate = stripe_uid_heal.verified_candidate(uid, hint['id'], hint['customer'])
-    except (stripe.StripeError, TimeoutError):
-        # A known subscription may still be paying, even after the search settling window.
-        billing_ledger.BINDING_UNAVAILABLE.inc()
-        logger.info('stripe_handover result=retry reason=unavailable')
-        raise HTTPException(503, 'Checking replacement subscription') from None
+    candidate = stripe_uid_heal.verified_candidate(uid, hint['id'], hint['customer'])
     if candidate is not None:
         live = candidate.to_dict()
         sub = _active_paid(live, project)
-        if sub:
+        if sub and _customer_matches(uid, hint['customer']):
             return sub, live
-    logger.info('stripe_handover result=rejected')
     return None
 
 
-async def other_customer_event(
-    uid: str, event: dict, previous: Subscription, customer: str, expected: dict | None, keep: bool, project: Project
-) -> dict | None:
-    """Keep a live binding until it ends. If it already ended, use only a verified live renewal."""
-    bound_id = previous.stripe_subscription_id
-    if not bound_id:
-        return None
-    hint = _renewal_hint(uid, event, bound_id, customer, project)
-    if not hint:
-        return None
+def _paid_until(live: dict, sub: Subscription) -> int:
+    """Only a confirmed paid invoice can support continuity during a later provider outage."""
+    invoice = live.get('latest_invoice')
+    if isinstance(invoice, str):
+        invoice = stripe.Invoice.retrieve(invoice)
+        if invoice.get('id') != live['latest_invoice']:
+            return 0
     if (
-        keep
-        and isinstance(expected, dict)
-        and expected.get('bound_id') == bound_id
-        and expected.get('bound_customer') == customer
-        and type(expected.get('created')) is int
-        and expected['created'] >= hint['created']
+        invoice
+        and invoice.get('status') == 'paid'
+        and invoice.get('subscription', live['id']) == live['id']
+        and invoice.get('customer', live['customer']) == live['customer']
     ):
-        return None
-    verified = await run_blocking(stripe_executor, _verified_handover, uid, hint, project)
-    if not verified:
-        return None
-    if not keep:
-        return verified[1]
+        return min(live['current_period_end'], sub.current_period_end or 0)
+    return 0
+
+
+async def _save(uid: str, previous: Subscription, customer: str, update: StripeHandover) -> None:
     saved = await run_blocking(
         db_executor,
         users_db.update_user_subscription,
         uid,
         previous.model_dump(),
-        stripe_write=StripeSubscriptionWrite(previous, None, customer, StripeHandover(expected, hint)),
+        stripe_write=StripeSubscriptionWrite(previous, None, customer, update),
     )
     if saved == 'changed':
         billing_ledger.BINDING_CHANGED.inc()
         raise HTTPException(503, 'Subscription changed during reconciliation')
-    if saved == 'applied':
-        logger.info('stripe_handover result=remembered')
+
+
+async def other_customer_event(
+    uid: str,
+    event: dict,
+    previous: Subscription,
+    customer: str,
+    expected: dict | None,
+    keep: bool,
+    project: Project,
+    decision: Decision,
+) -> dict | None:
+    """Keep each observed customer. A later event for C must not hide B."""
+    bound_id = previous.stripe_subscription_id
+    if not bound_id:
+        return None
+    hints = _hints(expected, bound_id, customer)
+    obj = event['data']['object']
+    old = next((h for h in hints if h['id'] == obj.get('id')), None)
+    if (
+        old
+        and expected
+        and obj.get('customer') == old['customer']
+        and obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
+        and event['created'] >= old['created']
+        and old.get('paid_until')
+    ):
+        # A known cancellation removes continuity evidence even if Stripe later becomes unavailable.
+        revised = [dict(h, paid_until=0, created=event['created']) if h == old else h for h in hints]
+        hold = expected.get('hold') or {}
+        restore = hold.get('original') if previous.current_period_end == hold.get('until') else None
+        state: dict = dict(expected, candidates=revised)
+        if restore:
+            state['hold'] = dict(hold, until=restore)
+        await _save(uid, previous, customer, StripeHandover(expected, state, restore))
+        return None
+    hint = _renewal_hint(uid, event, bound_id, customer, project)
+    if not hint:
+        return None
+    if old and (
+        old['customer'] != hint['customer']
+        or (keep and old.get('owner') == uid_digest(uid) and old['created'] >= hint['created'])
+    ):
+        return None
+    try:
+        verified = await run_blocking(stripe_executor, _verified_handover, uid, hint, project)
+        if not verified:
+            return None
+        if not keep:
+            return verified[1]
+        hint['paid_until'] = await run_blocking(stripe_executor, _paid_until, verified[1], verified[0])
+        hint['owner'] = uid_digest(uid)
+    except (stripe.StripeError, TimeoutError):
+        # The signed coordinates can be checked at cancellation, even if the renewal retry is delayed.
+        # They carry no paid evidence until Stripe confirms both subscription and invoice.
+        if not old:
+            pending = dict(expected or {}, bound_id=bound_id, bound_customer=customer, candidates=[*hints, hint])
+            await _save(uid, previous, customer, StripeHandover(expected, pending))
+        raise HTTPException(503, 'Checking renewed subscription') from None
+    state = dict(bound_id=bound_id, bound_customer=customer, candidates=[h for h in hints if h != old] + [hint])
+    if expected and expected.get('bound_id') == bound_id and expected.get('hold') and hints:
+        state['hold'] = expected['hold']
+    await _save(uid, previous, customer, StripeHandover(expected, state))
+    decision.outcome = 'remembered'
     return None
+
+
+class Pending(HTTPException):
+    def __init__(self, paid_until: int):
+        super().__init__(503, 'Checking replacement subscription')
+        self.paid_until = paid_until
+
+
+HOLD_SECONDS = 3600
+
+
+async def retain_during_retry(
+    uid: str,
+    event: dict,
+    previous: Subscription,
+    customer: str,
+    expected: dict | None,
+    paid_until: int,
+) -> None:
+    """Never change a plan on unavailable evidence. A repeat attempt cannot slide the deadline."""
+    obj = event['data']['object']
+    if (
+        not expected
+        or not previous.current_period_end
+        or previous.status != SubscriptionStatus.active
+        or previous.plan not in PAID_PLAN_TYPES
+        or previous.provider
+        or previous.stripe_subscription_id != obj.get('id')
+        or (obj.get('metadata') or {}).get('uid') != uid
+        or (obj.get('metadata') or {}).get('app_id')
+    ):
+        return
+    now = int(time.time())
+    hold = expected.get('hold') or {}
+    original = hold.get('original', previous.current_period_end)
+    deadline = hold.get('deadline', now + HOLD_SECONDS)
+    if hold and previous.current_period_end != hold.get('until'):
+        return
+    until = min(deadline, paid_until)
+    end = max(original, until) if until > now else original
+    if end == previous.current_period_end:
+        return
+    state = dict(expected, hold=dict(original=original, deadline=deadline, until=end, created=event['created']))
+    await _save(uid, previous, customer, StripeHandover(expected, state, end))
 
 
 def _search(
@@ -178,12 +289,19 @@ def _search(
     for candidate in stripe_uid_heal.verified_candidates(uid, ended_id, customer=customer):
         live = candidate.to_dict()
         # Search must not rebind a rejected hint to a different customer.
-        hint = handover.expected if handover else None
-        if isinstance(hint, dict) and hint.get('id') == live.get('id') and hint.get('customer') != live.get('customer'):
+        if (
+            handover
+            and handover.expected
+            and any(
+                h['id'] == live.get('id') and h['customer'] != live.get('customer')
+                for h in handover.expected.get('candidates', [])
+            )
+        ):
             continue
         sub = _active_paid(live, project) if handover else project(live)
         if sub and sub.plan in PAID_PLAN_TYPES and (sub.current_period_end or 0) > now:
-            return sub, live
+            if not handover or _customer_matches(uid, live['customer']):
+                return sub, live
     return None
 
 
@@ -198,19 +316,11 @@ def replacement(
     """Only a completed customer lookup can establish absence for an opted-in binding."""
     ended = event['data']['object']
     ended_id = ended['id']
-    hint = handover.expected if handover else None
-    matched = (
-        isinstance(hint, dict)
-        and hint.get('bound_id') == ended_id
-        and hint.get('bound_customer') == ended.get('customer')
-        and _other_subscription(hint, ended_id, ended['customer'])
-    )
+    hints = _hints(handover.expected, ended_id, ended['customer']) if handover else []
     incomplete = False
+    paid_until = 0
     if handover:
-        # An observed customer may now be paying on a different subscription ID.
-        customers = [ended['customer']]
-        if matched and hint:
-            customers.append(hint['customer'])
+        customers = dict.fromkeys([ended['customer'], *(h['customer'] for h in hints)])
         for customer in customers:
             try:
                 result = _search(uid, ended_id, now, project, handover, customer)
@@ -219,17 +329,25 @@ def replacement(
             else:
                 if result:
                     return result
-    if matched and hint:
-        direct = _verified_handover(uid, hint, project)
-        if direct:
-            return direct
+        for hint in hints:
+            try:
+                direct = _verified_handover(uid, hint, project)
+            except (stripe.StripeError, TimeoutError):
+                incomplete = True
+                if hint.get('owner') == uid_digest(uid):
+                    paid_until = max(paid_until, hint.get('paid_until', 0))
+            else:
+                if direct:
+                    return direct
     created = event.get('created')
     settling = isinstance(created, int) and -60 <= now - created < SEARCH_SETTLE_SECONDS
     unavailable = False
     for _ in range(1 if settling or not losing_access else 2):
         try:
             result = _search(uid, ended_id, now, project, handover)
-        except stripe.StripeError as exc:
+        except (stripe.StripeError, TimeoutError) as exc:
+            if isinstance(exc, TimeoutError) and not handover:
+                raise
             unavailable = True
             logger.warning('Stripe replacement search failed (%s)', type(exc).__name__)
         else:
@@ -240,7 +358,7 @@ def replacement(
         unavailable = unavailable or incomplete
         (billing_ledger.BINDING_UNAVAILABLE if unavailable else billing_ledger.BINDING_EMPTY).inc()
         logger.info('stripe_binding_guard result=retry reason=%s', 'unavailable' if unavailable else 'empty')
-        raise HTTPException(status_code=503, detail='Checking replacement subscription')
+        raise Pending(paid_until)
     if losing_access:
         logger.info("stripe_binding_guard result=no_replacement reason=%s", "unavailable" if unavailable else "empty")
     if unavailable:

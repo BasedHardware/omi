@@ -1,43 +1,67 @@
 # Stripe subscription handover
 
-The subscription webhook requires two independent selections. The existing
-`ops_kill_switches/stripe_binding_guard` protects the stored subscription.
-Only owners also selected by `ops_kill_switches/stripe_entitlement_handover`
-use the handover path. Both reads use the billing rollout parser, including
-the QA digest list, percentage and disable override. A missing, invalid,
-disabled or unreadable second rule keeps the existing guard behavior.
-This change creates neither document. Schedule callbacks require the
-separate protection in #30097 before rollout.
+`ops_kill_switches/stripe_entitlement_handover` selects subscription webhooks
+independently of `stripe_binding_guard`. It uses the existing billing rollout
+parser for QA digests, percentage and the disable override. A missing,
+invalid, disabled or unreadable rule keeps existing webhook behavior. No
+configuration is created here. App-open repair and same-ID renewal policy
+are unchanged.
 
-When another customer renews while the owner still has a paid Stripe term,
-the webhook checks the subscription directly. It saves only the two
-subscription and customer ID pairs and the signed event timestamp in
-`users/{uid}.stripe_handover_candidate`. A newer candidate replaces the
-previous one. This field grants no access. A late edit to the current term
-leaves it intact.
+## Recognition and handover
 
-When that term ends, list active subscriptions on the stored customer,
-then on the customer learned from the verified renewal. This also works
-when the second subscription ID changes. If neither list reveals a live
-plan, check the remembered ID directly, then search by owner.
-The live subscription must match the ID, customer and owner metadata,
-have no marketplace app ID, and be active on a recognized paid plan with
-a period that has started and has time left. The same checks apply to a
-different customer's renewal arriving after the old term expires.
-The transaction checks the previous subscription, customer, candidate and
-account deletion marker before switching the plan and customer together.
-A committed terminal decision clears the candidate. Existing checkout
-and app-open logic ignore the field.
+A second customer's signed renewal cannot replace a current paid Stripe
+term. The webhook records lookup coordinates for each candidate in
+`users/{uid}.stripe_handover_candidate`. An unavailable renewal check can
+leave a reference with no paid evidence. Only a live, owner-matched
+consumer subscription with a recognized paid plan, active status and a
+current period qualifies for adoption. A deleted customer or conflicting
+customer metadata vetoes the match.
 
-With no verified replacement, an incomplete customer check, failed provider
-lookup or conflicting write returns HTTP 503. The webhook leaves the existing
-term intact. An expired term confers no access during a retry. Only after
-successful customer checks and the five-minute Search settling window can
-an empty result lead to Basic. A renewal on an unknown customer invisible
-to Search can still require a later verified event. The existing event
-ledger suppresses acknowledged duplicates when enabled.
+On termination, list active subscriptions for the stored and remembered
+customers, including additional pages. Check the original references by
+ID if the lists miss them. Search by owner provides additional candidates.
+Re-read the live subscription and customer before adoption. An empty Search
+can lead to Basic only after the settling window and successful known payer
+checks. An unknown customer whose renewal never arrives and remains absent
+from Search cannot be discovered this way.
 
-Look for `stripe_handover` log results `remembered`, `rejected`, `retry`
-and `adopted`. The binding guard's retry counters include unavailable
-lookups and changed snapshots. Disabling the additional rule stops further
-use of the candidate. It does not reverse completed writes.
+The existing guarded transaction compares the subscription, customer,
+candidate state and deletion marker. It switches the customer and plan
+together. An unrelated third customer's references survive without any
+temporary access evidence.
+
+## Incomplete checks
+
+A failed provider lookup or an unsettled cancellation returns HTTP 503.
+A named Cloud Task uses the existing first-report queue and backend origin,
+with a distinct OIDC audience for `POST /v2/internal/stripe/handover`.
+The payload holds an owner, event reference and fingerprint of the original
+term. No webhook body or customer data appears in task names or metrics.
+The service must have the existing queue, invoker and Stripe event-read
+permissions before activation. A failed enqueue leaves the webhook retryable.
+
+The worker rechecks selection, deletion, binding, the original Stripe event
+and the current status of an ending subscription. It runs the same
+reconciliation without an app open or another webhook. Further failures
+return 503 to the queue. Queue retry limits apply. Disabling the rule stops
+new work and queued writes. Completed writes remain.
+
+If a previously verified second subscription cannot be checked by ID,
+only a confirmed paid invoice can support a temporary hold. Preserve the
+existing plan and identity through the earlier of that paid period's end
+and one hour from the first hold. The original end and fixed deadline stay
+in the candidate state so repeated failures cannot extend the window.
+A signed cancellation removes that evidence. A single subscription, an
+unverified renewal or conflicting ownership cannot earn a hold. Access
+can lapse if no safe evidence is available or the outage exceeds the cap.
+
+## Observability and schedule dependency
+
+`omi_stripe_handover_total` uses fixed source and outcome labels.
+`omi_stripe_handover_seconds` records latency by source. Both include
+decisions before broader rollout and contain no account labels.
+
+Schedule callbacks are owned by #30097. Before rollout, its schedule fence
+must select the union of the binding and handover cohorts. Its original
+binding-only check would leave handover-only owners exposed to late schedule
+events. This change leaves the schedule implementation separate.

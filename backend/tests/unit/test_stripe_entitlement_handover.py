@@ -4,6 +4,9 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 import pytest
 import stripe
 
@@ -19,6 +22,8 @@ from database.users import (
 from models.stripe_subscription_write import HANDOVER_FIELD
 from models.users import PlanType, Subscription
 from routers import payment
+from utils import cloud_tasks, stripe_handover_retry
+from utils.observability import billing_ledger
 from tests.unit.test_stripe_missing_customer import store
 from tests.unit.test_subscription_ingestion_characterization import EVENTS, NOW, _post_webhook, event, lane
 
@@ -72,6 +77,35 @@ def owner(lane, store, monkeypatch):
     lane.listed = []
     lane.customers = {}
     lane.row = row
+    lane.jobs = {}
+    monkeypatch.setattr(stripe.Customer, 'retrieve', lambda cid: dict(id=cid, metadata={'uid': UID}))
+    lane.receipts = {}
+    monkeypatch.setenv('SUPERWALL_FIRST_REPORT_TASKS_QUEUE', 'fixture-queue')
+    monkeypatch.setenv(
+        'SUPERWALL_FIRST_REPORT_HANDLER_URL', 'https://billing.invalid/v2/internal/superwall/first-report'
+    )
+    monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'fixture-invoker')
+
+    def enqueue(queue, url, task_id, payload, *, audience, schedule_at, timeout):
+        assert queue == 'fixture-queue' and url == audience == 'https://billing.invalid' + stripe_handover_retry.PATH
+        assert UID not in task_id and 'sub-a' not in task_id
+        assert schedule_at > lane.now and timeout > 0
+        lane.jobs.setdefault(task_id, payload)
+        lane.receipts[payload['event']] = deepcopy(lane.event)
+
+    monkeypatch.setattr(cloud_tasks, 'enqueue_named_task', enqueue)
+    monkeypatch.setattr(
+        stripe.Event, 'retrieve', lambda eid: SimpleNamespace(to_dict_recursive=lambda: deepcopy(lane.receipts[eid]))
+    )
+
+    def retry(*, auth=True):
+        app = FastAPI()
+        app.include_router(payment.router)
+        if auth:
+            app.dependency_overrides[stripe_handover_retry.verify_task] = lambda: 0
+        return TestClient(app).post(stripe_handover_retry.PATH, json=next(iter(lane.jobs.values()))).status_code
+
+    lane.retry = retry
 
     def subscriptions(*, customer, status, limit):
         lane.listed.append(customer)
@@ -160,9 +194,11 @@ def test_bad_customer_list_does_not_hide_a_verified_renewal(owner):
 
 @pytest.mark.parametrize('offset', [-60, 0, 60], ids=['ends-before-renewal', 'simultaneous', 'ends-after-renewal'])
 @pytest.mark.parametrize('reversed_order', [False, True], ids=['renew-first', 'delete-first'])
-def test_two_customer_renewal_timeline(owner, monkeypatch, offset, reversed_order):
+@pytest.mark.parametrize('legacy', [False, True])
+def test_two_customer_renewal_timeline(owner, monkeypatch, offset, reversed_order, legacy):
     """Signed timestamps describe the billing timeline, independent of HTTP delivery order."""
     monkeypatch.setenv('BILLING_WEBHOOK_LEDGER_ENABLED', 'true')
+    owner.checkout_store.rows[BINDING]['enabled'] = legacy
     end_a = NOW + offset
     owner.row['subscription']['current_period_end'] = end_a
     renew = _event('renew-b', created=NOW)
@@ -210,7 +246,9 @@ def test_renew_then_late_update_then_delete_with_empty_search(owner, monkeypatch
     assert not owner.calls
     assert owner.reads == ['sub-b']
     assert owner.row[HANDOVER_FIELD] == dict(
-        id='sub-b', customer='cus-b', bound_id='sub-a', bound_customer='cus-a', created=NOW
+        bound_id='sub-a',
+        bound_customer='cus-a',
+        candidates=[dict(id='sub-b', customer='cus-b', created=NOW, owner=uid_digest(UID), paid_until=NOW + 86400)],
     )
     assert owner.send('update-a', created=NOW - 10) == 200
     assert owner.row['subscription']['stripe_subscription_id'] == 'sub-a'
@@ -318,7 +356,9 @@ def test_known_candidate_read_failure_is_retryable_even_after_search_deadline(ow
     with monkeypatch.context() as patch:
         patch.setattr(stripe.Subscription, 'retrieve', unavailable)
         assert owner.send('delete-a', created=NOW - 301) == 503
-    assert owner.row == before and not owner.calls
+    assert owner.row['subscription']['plan'] == before['subscription']['plan'] and not owner.calls
+    assert owner.row['subscription']['current_period_end'] == NOW + 3600
+    assert len(owner.jobs) == 1
     assert owner.send('delete-a', created=NOW - 301) == 200
     _assert_b(owner)
 
@@ -391,11 +431,225 @@ def test_binding_guard_alone_still_ignores_other_active_subscription(owner, monk
     assert owner.row['subscription']['plan'] == PlanType.basic
 
 
-def test_new_switch_cannot_turn_on_the_binding_guard(lane, monkeypatch):
-    lane.checkout_store.rows[HANDOVER] = {'enabled': True, 'percent': 100}
-    lane.current = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-a', current_period_end=NOW + 100)
-    lane.event = _event('renew-b')
-    lane.stripe_obj = lane.event['data']['object']
-    monkeypatch.setattr(users_db, 'get_existing_user_subscription_and_fields', lambda *args: pytest.fail('guard ran'))
+@pytest.mark.parametrize('legacy', [False, True])
+def test_own_switch_checks_all_known_customers_after_five_minutes(owner, legacy):
+    owner.checkout_store.rows[BINDING]['enabled'] = legacy
+    assert owner.send('renew-b') == 200
+    owner.event = _event('renew-b', created=NOW + 1)
+    owner.event['id'] = 'evt-renew-c'
+    incoming = owner.event['data']['object']
+    incoming.update(id='sub-c', customer='cus-c')
+    owner.live['sub-c'] = deepcopy(incoming)
     assert _post_webhook().status_code == 200
-    assert lane.current.stripe_subscription_id == 'sub-b'
+    owner.live['sub-c']['status'] = 'canceled'
+    owner.live['sub-b']['status'] = 'canceled'
+    owner.live['sub-new'] = dict(owner.live['sub-b'], id='sub-new', status='active')
+    owner.customers['cus-b'] = [owner.live['sub-new']]
+    owner.now += 600
+    assert owner.send('delete-a') == 200
+    assert 'cus-b' in owner.listed
+    assert owner.row['subscription']['stripe_subscription_id'] == 'sub-new'
+    assert owner.row['stripe_customer_id'] == 'cus-b'
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_protected_retry_alone_reconciles_expired_owner_and_cannot_slide_hold(owner, monkeypatch, legacy):
+    owner.checkout_store.rows[BINDING]['enabled'] = legacy
+    now = int(datetime.now(timezone.utc).timestamp())
+    end_a = now - 600
+    owner.now = end_a - 10
+    owner.row['subscription']['current_period_end'] = end_a
+    owner.event = _event('renew-b', created=owner.now)
+    obj = owner.event['data']['object']
+    obj.update(current_period_start=owner.now, current_period_end=now + 1800)
+    owner.live['sub-b'] = deepcopy(obj)
+    assert _post_webhook().status_code == 200
+    owner.now = now
+    owner.event = _event('delete-a', created=end_a)
+    owner.live['sub-a'] = owner.event['data']['object']
+    owner.customers['cus-b'] = None
+    original = stripe.Subscription.retrieve
+
+    def offline(sid):
+        if sid == 'sub-b':
+            raise stripe.APIConnectionError('fixture')
+        return original(sid)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(stripe.Subscription, 'retrieve', offline)
+        assert _post_webhook().status_code == 503
+        effective = get_user_valid_subscription(UID, provision=False)
+        assert effective.plan == PlanType.plus and effective.current_period_end == now + 1800
+        assert effective.stripe_subscription_id == 'sub-a'
+        owner.now += 120
+        assert _post_webhook().status_code == 503
+        assert len(owner.jobs) == 1 and not owner.calls
+        assert owner.retry(auth=False) == 403
+        assert owner.retry() == 503
+        assert len(owner.jobs) == 1
+        assert owner.row['subscription']['current_period_end'] == now + 1800
+    owner.customers['cus-b'] = []
+    assert owner.retry() == 200
+    _assert_b(owner)
+    assert get_user_valid_subscription(UID, provision=False).plan == PlanType.unlimited_v2
+    state = deepcopy(owner.row), list(owner.calls)
+    assert owner.retry() == 200
+    assert (owner.row, owner.calls) == state
+
+
+def test_enqueue_failure_is_replayable_and_ledger_never_acknowledges_basic(owner, monkeypatch):
+    monkeypatch.setenv('BILLING_WEBHOOK_LEDGER_ENABLED', 'true')
+    owner.customers['cus-a'] = None
+    owner.live['sub-a'] = _event('delete-a')['data']['object']
+    with monkeypatch.context() as patch:
+        patch.setattr(cloud_tasks, 'enqueue_named_task', lambda *a, **k: (_ for _ in ()).throw(TimeoutError()))
+        assert owner.send('delete-a', created=NOW - 600) == 503
+        assert not owner.jobs
+    assert owner.send('delete-a', created=NOW - 600) == 503
+    assert len(owner.jobs) == 1 and owner.row['subscription']['plan'] == PlanType.plus
+    owner.customers['cus-a'] = []
+    assert owner.retry() == 200
+    assert owner.row['subscription']['plan'] == PlanType.basic
+
+
+@pytest.mark.parametrize('change', ['rule', 'customer', 'plan', 'renewed', 'deletion', 'owner', 'event', 'period'])
+def test_retry_refuses_stale_or_ambiguous_work(owner, change):
+    owner.customers['cus-a'] = None
+    owner.live['sub-a'] = _event('delete-a')['data']['object']
+    assert owner.send('delete-a', created=NOW - 600) == 503
+    owner.customers['cus-a'] = []
+    if change == 'rule':
+        owner.checkout_store.rows[HANDOVER]['disabled'] = True
+    elif change == 'customer':
+        owner.row['stripe_customer_id'] = 'cus-new'
+    elif change == 'plan':
+        owner.row['subscription']['stripe_subscription_id'] = 'sub-new'
+    elif change == 'renewed':
+        owner.live['sub-a']['status'] = 'active'
+    elif change == 'deletion':
+        owner.deletion_blocked = True
+    elif change == 'owner':
+        owner.live['sub-a']['metadata'] = {'uid': 'other'}
+    elif change == 'event':
+        owner.receipts['evt-delete-a']['data']['object']['metadata'] = {}
+    else:
+        owner.row['subscription']['current_period_end'] += 100
+    before = deepcopy(owner.row)
+    assert owner.retry() == 200
+    assert owner.row == before and not owner.calls and 'deletion_cancel' not in dict(owner.calls)
+
+
+def test_negative_search_never_bypasses_incomplete_second_customer_list(owner):
+    assert owner.send('renew-b') == 200
+    owner.live['sub-b']['status'] = 'canceled'
+    owner.live['sub-a'] = _event('delete-a')['data']['object']
+    owner.customers['cus-b'] = None
+    owner.now += 600
+    assert owner.send('delete-a') == 503
+    assert owner.row['subscription']['current_period_end'] == NOW + 100
+    owner.customers['cus-b'] = []
+    assert owner.retry() == 200
+    assert owner.row['subscription']['plan'] == PlanType.basic
+
+
+def test_metrics_have_closed_labels_and_count_once_per_decision(owner):
+    def value(outcome):
+        return REGISTRY.get_sample_value('omi_stripe_handover_total', {'source': 'webhook', 'outcome': outcome})
+
+    before = {outcome: value(outcome) for outcome in billing_ledger.HANDOVER_OUTCOMES}
+    count = REGISTRY.get_sample_value('omi_stripe_handover_seconds_count', {'source': 'webhook'})
+    assert owner.send('renew-b') == 200
+    assert owner.send('delete-a', created=NOW - 600) == 200
+    assert {key: value(key) - old for key, old in before.items() if value(key) != old} == {
+        'remembered': 1,
+        'adopted': 1,
+    }
+    assert REGISTRY.get_sample_value('omi_stripe_handover_seconds_count', {'source': 'webhook'}) == count + 2
+    with pytest.raises(ValueError):
+        billing_ledger.record_handover('webhook', UID, 0)
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_disabled_does_not_queue_or_apply_handover(owner, legacy):
+    owner.checkout_store.rows[BINDING]['enabled'] = legacy
+    del owner.checkout_store.rows[HANDOVER]
+    assert owner.send('renew-b') == 200
+    assert owner.row['subscription']['stripe_subscription_id'] == ('sub-a' if legacy else 'sub-b')
+    assert dict(owner.calls).get('customer') == (None if legacy else (UID, 'cus-b'))
+    assert not owner.jobs and not owner.row.get(HANDOVER_FIELD)
+
+
+@pytest.mark.parametrize('invalid', [{'id': 'different'}, {'deleted': True}, {'metadata': {'uid': 'another'}}])
+def test_live_customer_must_agree_with_the_subscription(owner, invalid, monkeypatch):
+    assert owner.send('renew-b') == 200
+    monkeypatch.setattr(stripe.Customer, 'retrieve', lambda cid: {**dict(id=cid), **invalid})
+    owner.customers['cus-b'] = [owner.live['sub-b']]
+    assert owner.send('delete-a', created=NOW - 600) == 200
+    assert owner.row['subscription']['plan'] == PlanType.basic
+    assert not owner.jobs
+
+
+def test_unverified_renewal_during_outage_cannot_extend_access_and_can_recover_via_task(owner, monkeypatch):
+    original = owner.row['subscription']['current_period_end']
+    with monkeypatch.context() as patch:
+        patch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+        assert owner.send('renew-b') == 503
+        owner.now += 600
+        assert owner.send('delete-a') == 503
+        assert len(owner.jobs) == 2
+        assert owner.row['subscription']['current_period_end'] == original
+        assert not owner.row[HANDOVER_FIELD].get('hold')
+    assert owner.retry() == 200
+    _assert_b(owner)
+
+
+@pytest.mark.parametrize('mode', ['unpaid', 'revoked', 'timeout', 'duplicate'])
+def test_hold_requires_unrevoked_payment_and_never_moves_forward(owner, monkeypatch, mode):
+    if mode == 'unpaid':
+        owner.live['sub-b']['latest_invoice']['status'] = 'open'
+    assert owner.send('renew-b') == 200
+    if mode == 'revoked':
+        owner.event = _event('renew-b', created=NOW + 10)
+        owner.event.update(id='evt-delete-b', type=EVENTS[2])
+        owner.event['data']['object']['status'] = 'canceled'
+        assert _post_webhook().status_code == 200
+    owner.now = NOW + 600
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    assert owner.send('delete-a') == 503
+    end = owner.row['subscription']['current_period_end']
+    assert end == (NOW + 100 if mode in ('unpaid', 'revoked') else NOW + 4200)
+    owner.now += 3700 if mode == 'timeout' else 120
+    assert owner.send('delete-a') == 503
+    assert owner.row['subscription']['current_period_end'] <= end
+    assert len(owner.jobs) == 1
+
+
+def test_late_update_does_not_undo_hold_or_invalidate_queued_recovery(owner, monkeypatch):
+    assert owner.send('renew-b') == 200
+    owner.now += 600
+    owner.live['sub-a'] = _event('delete-a')['data']['object']
+    with monkeypatch.context() as patch:
+        patch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+        assert owner.send('delete-a') == 503
+        snapshot = deepcopy(owner.row)
+        assert owner.send('update-a', created=NOW - 1) == 200
+        assert owner.row == snapshot
+    assert owner.retry() == 200
+    _assert_b(owner)
+
+
+def test_task_does_not_write_if_disabled_during_provider_reads(owner, monkeypatch):
+    assert owner.send('renew-b') == 200
+    owner.live['sub-a'] = _event('delete-a')['data']['object']
+    with monkeypatch.context() as patch:
+        patch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+        assert owner.send('delete-a', created=NOW - 600) == 503
+    before = deepcopy(owner.row)
+
+    def disable(cid):
+        owner.checkout_store.rows[HANDOVER]['disabled'] = True
+        return dict(id=cid)
+
+    monkeypatch.setattr(stripe.Customer, 'retrieve', disable)
+    assert owner.retry() == 200
+    assert owner.row == before and not owner.calls

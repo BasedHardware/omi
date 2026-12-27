@@ -31,7 +31,7 @@ def stripe_binding_guard(uid: str) -> bool:
 
 
 def handover_enabled(uid: str) -> bool:
-    """Additional opt-in for subscription webhooks already protected by the binding guard."""
+    """Independent subscription webhook opt-in. The binding guard has its own rollout."""
     return _enabled(uid, 'stripe_entitlement_handover')
 
 

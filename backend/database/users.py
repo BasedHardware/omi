@@ -2338,7 +2338,10 @@ def update_user_subscription(
                 if data.get(HANDOVER_FIELD) != handover.expected:
                     return 'changed'
                 if handover.remember:
-                    transaction.update(user_ref, {HANDOVER_FIELD: handover.remember})
+                    patch = {HANDOVER_FIELD: handover.remember}
+                    if handover.hold_end is not None:
+                        patch['subscription'] = {**stored, 'current_period_end': handover.hold_end}
+                    transaction.update(user_ref, patch)
                     return 'applied'
                 if (
                     stripe_write
@@ -2348,7 +2351,7 @@ def update_user_subscription(
                 ):
                     return 'changed'
                 if handover.expected is not None:
-                    checkout_patch[HANDOVER_FIELD] = None
+                    checkout_patch[HANDOVER_FIELD] = handover.remaining(stripe_write.customer if stripe_write else None)
             if stripe_write is not None and stripe_write.customer:
                 checkout_patch['stripe_customer_id'] = stripe_write.customer
             paid_patch = {}

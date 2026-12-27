@@ -1,6 +1,6 @@
 """Closed, zero-initialized billing delivery counters. No account/event labels."""
 
-from prometheus_client import Counter
+from prometheus_client import Counter, Histogram
 
 OUTCOMES = (
     'claimed',
@@ -36,3 +36,35 @@ BINDING_KEPT = BINDING_DECISIONS.labels(result='kept_active', reason='none')
 BINDING_EMPTY = BINDING_DECISIONS.labels(result='retry', reason='empty')
 BINDING_UNAVAILABLE = BINDING_DECISIONS.labels(result='retry', reason='unavailable')
 BINDING_CHANGED = BINDING_DECISIONS.labels(result='retry', reason='changed')
+
+
+HANDOVER_OUTCOMES = (
+    'disabled',
+    'ignored',
+    'remembered',
+    'adopted',
+    'ended',
+    'retained',
+    'queued',
+    'retry',
+    'enqueue_error',
+    'error',
+)
+HANDOVER = Counter('omi_stripe_handover_total', 'Stripe handover decisions.', ['source', 'outcome'])
+HANDOVER_SECONDS = Histogram(
+    'omi_stripe_handover_seconds',
+    'Stripe handover decision latency.',
+    ['source'],
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60),
+)
+for source in ('webhook', 'task'):
+    HANDOVER_SECONDS.labels(source)
+    for outcome in HANDOVER_OUTCOMES:
+        HANDOVER.labels(source, outcome)
+
+
+def record_handover(source: str, outcome: str, elapsed: float) -> None:
+    if source not in ('webhook', 'task') or outcome not in HANDOVER_OUTCOMES:
+        raise ValueError('unknown handover decision')
+    HANDOVER.labels(source, outcome).inc()
+    HANDOVER_SECONDS.labels(source).observe(elapsed)
