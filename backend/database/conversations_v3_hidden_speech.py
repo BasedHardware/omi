@@ -93,6 +93,17 @@ def _over(row: dict[str, Any], now: datetime) -> bool:
     return until is not None and until <= now
 
 
+def _pass(row: dict[str, Any], now: datetime) -> dict[str, Any]:
+    return {'v3_pending': True, 'v3_pending_since': row.get('v3_pending_since') or now}
+
+
+def _a_day_later(row: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """When to look again. What keeps the hidden speech does not keep new speech that nobody could tell from it: the
+    builder shows that as soon as it can read again what is hidden."""
+    unread = row.get(HIDDEN_UNREAD) and all_named(row) and not row.get(OWNER_DELETED) and not row.get('deleted')
+    return {HIDDEN_UNTIL: now + LATER, **(_pass(row, now) if unread else {})}
+
+
 def _put_off(client: Any, uid: str, rid: str, now: datetime) -> dict[str, Any]:
     """Look again a day later. Returns the recording as it was."""
     ref = client.collection('users').document(uid).collection('conversations').document(rid)
@@ -101,7 +112,7 @@ def _put_off(client: Any, uid: str, rid: str, now: datetime) -> dict[str, Any]:
     def later(tx: Any) -> dict[str, Any]:
         row = ref.get(transaction=tx).to_dict() or {}
         if _over(row, now):
-            tx.update(ref, {HIDDEN_UNTIL: now + LATER})
+            tx.update(ref, _a_day_later(row, now))
         return row
 
     return later(client.transaction())
@@ -113,6 +124,9 @@ def _note_late(row: dict[str, Any], now: datetime, outcome: str) -> None:
     that nobody knows counts too. An alert reads this: three days are left then (``deleted_copies.TERM``)."""
     hidden = row.get(HIDDEN_SPANS) or []
     ends = [utc(span.get(UNTIL)) for span in hidden] or ([None] if row.get(HIDES_SPEECH) else [])
+    if row.get(HIDDEN_UNREAD) and not ends:  # New speech that waits for a pass, and nothing else is hidden any more.
+        since = utc(row.get(HIDDEN_SINCE))
+        ends = [since and since + TERM]
     if _shows_nothing(row, []):
         # A part that was hidden later keeps the first one stored: that counts from when it was hidden.
         since = utc(row.get(HIDDEN_SINCE))
@@ -225,20 +239,13 @@ def _end(client: Any, uid: str, rid: str, now: datetime) -> str:
             return kept or 'not_erased'
         asked_for = _asked_for(client, uid, tx, row)
         if kept or asked_for is None:
-            tx.update(ref, {HIDDEN_UNTIL: now + LATER})
+            tx.update(ref, _a_day_later(row, now))
             return kept or 'mark_gone'
         if (row.get('v3_pending') or row.get(HIDDEN_UNREAD) or asked_for) and not row.get(OWNER_DELETED):
             # The builder decides: the hidden speech may be shown again, and new speech of this recording not be shown yet.
             # The sweep wakes it when nobody else does. Not for a recording that its owner deleted: the builder makes no
             # conversation of it any more.
-            tx.update(
-                ref,
-                {
-                    'v3_pending': True,
-                    'v3_pending_since': row.get('v3_pending_since') or now,
-                    HIDDEN_UNTIL: now + LATER,
-                },
-            )
+            tx.update(ref, {**_pass(row, now), HIDDEN_UNTIL: now + LATER})
             return 'pass_owed'
         cuts, left = term_cuts(row, now)
         ends = [end for span in row.get(HIDDEN_SPANS) or [] if (end := utc(span[UNTIL])) is not None]

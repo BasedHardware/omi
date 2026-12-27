@@ -32,9 +32,9 @@ margin, when a line of the recording really lies in that time). Differences from
 - A conversation around deleted time neither claims nor plays that time. It still opens with its title and notes:
   `media_disclosure.py` reads the hole as a pause when a recording of the conversation has the field `v3_hides_speech`,
   and so does Go's reader (`conversationviews/readmodel/disclosure`).
-- What one pass has hidden stays hidden until an operator opens the deletion, also when a later pass cannot compare the
-  recording or read what is stored about it, or the mark is gone or not named. It comes back only with a line that comes
-  later, stays and covers it: what is left in one piece is then at most a second, or its middle is not in deleted time.
+- What one pass has hidden stays hidden until an operator opens the deletion, also when a later pass cannot compare or
+  read the recording, or the mark is gone or not named. Two things bring it back: a line that comes later, stays and
+  covers it, or nothing that proves the deletion after a repair, if the pass that hid it could not read what is stored.
 - `late-sound show` brings the speech back at the person's request for 26 days from the deletion, and never less than 14
   days from when it was hidden, as in Go. It opens the marks and plans the recordings of all their time again. It also
   writes on those recordings, so that they stay pending after a pass which had already read the marks, and the next pass

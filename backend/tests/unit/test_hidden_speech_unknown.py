@@ -569,6 +569,41 @@ async def test_opening_one_of_two_deletions_shows_only_its_part(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('stops', ['mark_gone', 'no_list', 'legal_hold', 'failed'])
+async def test_what_stops_the_end_does_not_stop_the_new_speech(owner, monkeypatch, sweep, stops):  # noqa: F811
+    """Nobody deleted that speech. Its pass is asked for although the hidden speech has to stay."""
+    await _new_speech_that_nobody_can_judge(owner, monkeypatch, words(2000, 2058))
+    await _opens(owner)
+    assert not owner.rows[OTHER].get('v3_pending')
+    if stops == 'mark_gone':
+        del owner.rows[MARK]
+    elif stops == 'legal_hold':
+        owner.rows['legal_holds', 'u'] = HOLD
+    elif stops == 'failed':
+        monkeypatch.setattr(term, '_asked_for', lambda *_: 1 / 0)
+
+    found = await sweep(until(owner), *([None] if stops == 'no_list' else []))
+    assert found == (([], 1) if stops == 'failed' else ([stops], 0))
+    assert owner.rows[OTHER]['v3_pending'] and owner.rows[OTHER]['v3_pending_since']
+    assert sorted(await cards_after(owner, monkeypatch, owner.rows[OTHER])) == [(100, 158), (2000, 2058)]
+    assert 'deleted_spans' not in owner.rows[OTHER] and hidden(owner)
+
+
+@pytest.mark.asyncio
+async def test_new_speech_that_waits_alone_is_late_too(owner, monkeypatch, sweep):  # noqa: F811
+    """An operator opened the only deletion, so nothing but the new speech waits, and its pass does not come."""
+    await _new_speech_that_nobody_can_judge(owner, monkeypatch, words(2000, 2058))
+    owner.rows[MARK]['late_sound_shown_at'] = at(4000)
+    await _opens(owner)
+    row = owner.rows[OTHER]
+    assert not row.get('v3_hidden_spans') and row['v3_hides_speech'] is False
+    since, told = row['v3_hidden_since'], late('pass_owed')
+    assert await sweep(since + deleted_copies.TERM) == (['pass_owed'], 0) and late('pass_owed') == told
+    when = since + deleted_copies.TERM + DAY + timedelta(minutes=5)
+    assert await sweep(when) == (['pass_owed'], 0) and late('pass_owed') == told + 1
+
+
+@pytest.mark.asyncio
 async def test_what_is_a_day_late_is_counted_by_its_reason(owner, monkeypatch, sweep):  # noqa: F811
     """An alert reads this while three days are left."""
     await cards_after(owner, monkeypatch, recording(words(2, 58)))
