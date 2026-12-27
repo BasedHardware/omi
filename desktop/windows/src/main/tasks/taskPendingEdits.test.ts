@@ -82,7 +82,7 @@ beforeEach(() => {
   h.send.mockClear()
   h.db = new DatabaseSync(':memory:')
   db().exec(store.TASK_TABLES_SCHEMA)
-  h.meta = { tasksFullSyncCompleted_v2_u1: '1', tasksFullSyncCompleted_v2_u2: '1' }
+  h.meta = { tasksFullSyncCompleted_v3_u1: '1', tasksFullSyncCompleted_v3_u2: '1' }
   h.meta.tasksOwnerUid = 'u1'
   clock = Date.parse('2026-01-01T00:00:00Z')
   remote = { id: 'b1', completed: false, created_at: new Date(clock).toISOString() }
@@ -107,6 +107,7 @@ beforeEach(() => {
   h.netFetch.mockImplementation(async (url: string, init: { method: string; body?: string }) => {
     const answer = (status: number, data: unknown = {}): unknown => ({
       ok: status < 300,
+      headers: new Headers(),
       status,
       json: async () => data
     })
@@ -114,7 +115,10 @@ beforeEach(() => {
     if (!isTask) {
       if (mode === 'offline') throw new TypeError('offline')
       if (String(url).includes('/ids'))
-        return answer(200, { ids: remote && url.endsWith('false') ? ['b1'] : [] })
+        return answer(200, {
+          ids: remote && url.endsWith('false') ? ['b1'] : [],
+          completed_scope: url.endsWith('true')
+        })
       const rows = remote && url.includes('completed=false') ? [remote] : []
       return answer(200, { action_items: rows, has_more: false })
     }
@@ -133,6 +137,26 @@ beforeEach(() => {
     }
     return answer(200, remote)
   })
+})
+
+it('repairs a v2 install once without overwriting an unsent edit', async () => {
+  h.meta = { tasksOwnerUid: 'u1', tasksFullSyncCompleted_v2_u1: '1' }
+  const { engine } = await start()
+  mode = 503 // single-item reads and writes fail, listings still work
+  engine.updateTask('b1', { description: B })
+  await flush()
+  change({ due_at: new Date(DUE).toISOString() })
+  remote!.updated_at = new Date(Date.now() + 60_000).toISOString()
+  await engine.scheduleBackgroundSync()
+  expect(local()).toMatchObject({ description: B, dueAt: DUE })
+  expect(waiting()).toEqual([B])
+  expect(h.meta.tasksFullSyncCompleted_v3_u1).toBe('1')
+  const listings = () =>
+    h.netFetch.mock.calls.filter(([url]) => String(url).includes('/v1/action-items?'))
+  expect(listings()).toHaveLength(2)
+  engine.resetPendingDeletes()
+  await engine.scheduleBackgroundSync()
+  expect(listings()).toHaveLength(2)
 })
 
 describe('an edit whose answer was lost', () => {

@@ -344,7 +344,7 @@ async function fetchPage(
   offset: number,
   external?: AbortSignal,
   newestFirst = false
-): Promise<{ items: BackendActionItem[]; hasMore: boolean }> {
+): Promise<{ items: BackendActionItem[]; hasMore: boolean; truncated: boolean }> {
   const q = new URLSearchParams({ limit: String(PAGE_LIMIT), offset: String(offset) })
   q.set('completed', String(completed))
   if (newestFirst) q.set('start_date', '2000-01-01T00:00:00Z')
@@ -354,10 +354,18 @@ async function fetchPage(
   roundServedBackendRead = true
   const res = await apiFetch('GET', `/v1/action-items?${q.toString()}`, undefined, external)
   if (!res.ok) throw new HttpError(res.status)
-  const json = (await res.json()) as { action_items?: BackendActionItem[]; has_more?: boolean }
+  const json = (await res.json()) as {
+    action_items?: BackendActionItem[]
+    has_more?: boolean
+    truncated?: boolean
+  } | null
+  if (!Array.isArray(json?.action_items) || typeof json.has_more !== 'boolean') {
+    throw new Error('Invalid task page')
+  }
   return {
-    items: Array.isArray(json.action_items) ? json.action_items : [],
-    hasMore: json.has_more === true
+    items: json.action_items,
+    hasMore: json.has_more,
+    truncated: json.truncated === true || res.headers.get('x-omi-list-truncated') === 'true'
   }
 }
 
@@ -387,12 +395,15 @@ async function fetchAll(
 ): Promise<void> {
   let offset = 0
   for (let page = 0; page < MAX_PAGES; page++) {
-    if (getSessionEpoch() !== epoch) break
-    const { items, hasMore } = await fetchPage(completed, offset, external)
+    if (getSessionEpoch() !== epoch) return
+    const { items, hasMore, truncated } = await fetchPage(completed, offset, external)
     out.push(...items)
-    if (!hasMore || items.length === 0) break
+    // Keep usable rows, but never checkpoint or reconcile an interrupted listing.
+    if (truncated || (hasMore && items.length === 0)) throw new Error('Incomplete task page')
+    if (!hasMore) return
     offset += items.length
   }
+  throw new Error('Task listing exceeded page limit')
 }
 
 /** One bucket of the ID census: `GET /v1/action-items/ids?completed=<bucket>`.
@@ -632,11 +643,9 @@ async function syncAllContent(epoch: number, external?: AbortSignal): Promise<vo
 /** Once per (user, schema version): full-populate the local store, then reconcile.
  *  The flag lives in app_meta (survives sign-out, keyed per uid) so it runs exactly
  *  once per install per account, whether or not the census that follows succeeds.
- *  Returns true when the populate ran (it includes that round's census). v2: the sync model changed from every-read full listings to the ID
- *  census, and census buckets cannot see in-place content edits — so every
- *  existing install re-populates ONCE after updating (repairing drift accumulated
- *  under v1); content afterwards flows through mutations, the census, and the
- *  explicit reconcile. */
+ *  Returns true when the populate ran (it includes that round's census).
+ *  v3 repairs installs where a truncated page was counted as the end. A census
+ *  cannot see edits to the contents of an existing task. */
 async function maybeFullSync(
   session: BackendSession,
   epoch: number,
@@ -644,7 +653,7 @@ async function maybeFullSync(
 ): Promise<boolean> {
   const uid = uidFromToken(session.token)
   if (!uid) return false
-  const key = `tasksFullSyncCompleted_v2_${uid}`
+  const key = `tasksFullSyncCompleted_v3_${uid}`
   if (getAppMeta(key)) return false
   await syncAllContent(epoch, external)
   if (getSessionEpoch() !== epoch) return false
