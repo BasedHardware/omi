@@ -26,7 +26,10 @@ NEW = {'routers/developer.py': 3, 'routers/integration.py': 1}
 def _calls():
     for folder in ('routers', 'utils', 'services', 'jobs', 'database'):
         for path in sorted((BACKEND / folder).rglob('*.py')):
-            for node in ast.walk(ast.parse(path.read_text())):
+            text = path.read_text()
+            if not any(f'process_conversation{end}' in text for end in '(,)'):
+                continue  # To parse every file takes seconds.
+            for node in ast.walk(ast.parse(text)):
                 if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'process_conversation':
                     yield path.relative_to(BACKEND).as_posix(), node
                 # run_blocking(executor, process_conversation, ...)
