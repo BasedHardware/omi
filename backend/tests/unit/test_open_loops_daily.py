@@ -137,9 +137,9 @@ def _seed_loops(pass_env, loops):
         upsert_loop(UID, loop, firestore_client=pass_env.fake)
 
 
-def _run(pass_env, llm, **kwargs):
+def _run(pass_env, llm, *, tz='UTC', **kwargs):
     return daily.run_daily_pass(
-        UID, date_str=DATE_STR, tz='UTC', now=NOW, firestore_client=pass_env.fake, llm=llm, **kwargs
+        UID, date_str=DATE_STR, tz=tz, now=NOW, firestore_client=pass_env.fake, llm=llm, **kwargs
     )
 
 
@@ -760,3 +760,15 @@ def test_inactive_tasks_do_not_take_daily_prompt_slots(pass_env, monkeypatch):
     assert _run(pass_env, llm) == daily.RAN
     payload = json.loads(llm.messages[1]['content'].split('INPUT (JSON):\n', 1)[1])
     assert [task['task_id'] for task in payload['open_tasks']] == ['t1']
+
+
+@pytest.mark.parametrize(
+    'tz,created_hour,age',
+    [('Asia/Tokyo', 16, 1), ('America/Los_Angeles', 2, 3)],
+)
+def test_task_age_uses_the_same_local_calendar_as_the_review(pass_env, tz, created_hour, age):
+    pass_env.tasks[0]['created_at'] = NOW.replace(day=24, hour=created_hour)
+    llm = FakeLLM()
+    assert _run(pass_env, llm, tz=tz) == daily.RAN
+    payload = json.loads(llm.messages[1]['content'].split('INPUT (JSON):\n', 1)[1])
+    assert payload['open_tasks'][0]['age_days'] == age

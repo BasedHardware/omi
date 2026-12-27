@@ -177,14 +177,14 @@ def render_day(rows: Sequence[Mapping[str, Any]]) -> str:
     return conversations_to_string(bounded.conversations)
 
 
-def open_tasks_view(uid: str, today: date) -> List[Dict[str, Any]]:
+def open_tasks_view(uid: str, today: date, tz: Optional[str]) -> List[Dict[str, Any]]:
     """The owner's open tasks with created/due dates and age, capped."""
     items = action_items_db.get_action_items(uid, completed=False) or []
     items = [item for item in items if item.get('status', 'active') == 'active']
     view: List[Dict[str, Any]] = []
     for item in items[: store.OPEN_TASKS_PROMPT_CAP]:
         created = item.get('created_at')
-        created_day = created.date() if created is not None and hasattr(created, 'date') else today
+        created_day = local_today(tz, created) if isinstance(created, datetime) else today
         view.append(
             {
                 'task_id': item.get('id'),
@@ -497,7 +497,7 @@ def _run_claimed_pass(
     """Build the prompt, obtain one result and persist it under this claim."""
     carried = sorted(open_loops, key=store.carried_relevance)[: store.CARRIED_LOOPS_PROMPT_CAP]
     carried_views = [store.carried_view(loop, today) for loop in carried]
-    tasks = open_tasks_view(uid, today)
+    tasks = open_tasks_view(uid, today, tz)
     day_summary = day_summary_view(uid, date_str)
 
     conversation_meta = {
