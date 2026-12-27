@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
+	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // Correlate the attempts of one piece without exposing its storage key or an owner identifier.
-func noWordsLogger(logger *slog.Logger, secret []byte) func(session.Chunk, bool) {
+func noWordsLogger(logger *slog.Logger, secret []byte, clk clock.Clock) func(session.Chunk, bool) {
 	if logger == nil || len(secret) == 0 {
 		return nil
 	}
@@ -20,7 +22,8 @@ func noWordsLogger(logger *slog.Logger, secret []byte) func(session.Chunk, bool)
 			return
 		}
 		mac := hmac.New(sha256.New, secret)
-		mac.Write([]byte("no-words-piece:" + string(c.Key)))
+		day := clk.Now().UTC().Format(time.DateOnly)
+		mac.Write([]byte("no-words-piece:" + day + ":" + string(c.Key)))
 		seconds := c.CaptureEnd - c.CaptureStart
 		var meta session.Metadata
 		order := "unknown"
