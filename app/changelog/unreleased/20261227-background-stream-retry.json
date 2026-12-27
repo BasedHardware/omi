@@ -1,0 +1,4 @@
+{
+  "change": "With Background Mode on, live transcription can resume sooner after a connection problem while your screen is off",
+  "platforms": ["android"]
+}
