@@ -2526,11 +2526,12 @@ _PORT_MUTATION = (None, 'dormant receipt id; point-document IO only, no query fi
 _PORT_REVISION = (None, 'dormant document revision guard; no query filter change')
 _add(
     DriverEntry(
-        'database.folders.FirestoreFolders.list',
+        'database.folders.FirestoreFolders._list_with_budget',
         base={'self': _FOLDER_SELF},
         neutrals={
             'limit': _LIMIT_OPT,
             'cursor': (None, 'opaque keyset cursor; first-page query shape'),
+            'budget': _BUDGET,
         },
     )
 )
@@ -2562,7 +2563,7 @@ _add(
     CoveredByEntry(
         'database.folders.FirestoreFolders._stream',
         covered_by=(
-            'database.folders.FirestoreFolders.list',
+            'database.folders.FirestoreFolders._list_with_budget',
             'database.folders.FirestoreFolders.create',
             'database.folders.FirestoreFolders.conversations_in_folder',
         ),

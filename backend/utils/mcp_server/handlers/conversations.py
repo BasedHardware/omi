@@ -202,9 +202,7 @@ def conversation_cards_page_core(
         else:
             after = conversation_keyset_position(position)
 
-    marker_timeout_options = (
-        {'marker_timeout_limit': marker_timeout_limit} if marker_timeout_limit is not None else {}
-    )
+    marker_timeout_options = {'marker_timeout_limit': marker_timeout_limit} if marker_timeout_limit is not None else {}
     options: Dict[str, Any] = {
         'start_date': start_dt,
         'end_date': end_dt,
