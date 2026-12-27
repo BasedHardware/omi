@@ -1095,6 +1095,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum by (reason) (increase(omi_conversations_v3_backoff_owners_total[75m]))",
+      "file": "alerts/conversations-v3.json",
+      "issues": [],
+      "metrics": [
+        "omi_conversations_v3_backoff_owners_total"
+      ],
+      "owner_title": "V3 owners in builder back-off over two hours with recent speech",
+      "owner_uid": "omi-v3-backoff-owners",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "(((max(omi_batch_timeliness_backlog_units{leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))) > 1000) and on() (delta((max(omi_batch_timeliness_backlog_units{leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))))[1h:5m]) > 50)) or (max(omi_batch_timeliness_backlog_units{leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))) >= 10000) or on() vector(0))",
       "file": "alerts/critical-failures.json",
       "issues": [],
@@ -7787,7 +7800,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 506
+    "query_consumers": 507
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

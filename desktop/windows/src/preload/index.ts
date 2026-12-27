@@ -535,6 +535,7 @@ const omi: OmiBridgeApi = {
     ipcRenderer.on('whatsnew:toast', listener)
     return () => ipcRenderer.removeListener('whatsnew:toast', listener)
   },
+  whatsNewShow: () => ipcRenderer.send('whatsnew:show'),
   whatsNewGetPending: () => ipcRenderer.invoke('whatsnew:getPending'),
   whatsNewOpenNotes: () => ipcRenderer.send('whatsnew:openNotes'),
   openMicPrivacySettings: () => ipcRenderer.send('settings:openMicPrivacy'),

@@ -33,6 +33,7 @@ beforeEach(() => {
     vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
+      headers: new Headers(),
       json: async () => [],
       text: async () => '',
       // sendMessageStream reads the body as a stream; an empty one ends the
