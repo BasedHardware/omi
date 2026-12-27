@@ -603,7 +603,7 @@ def _settle_and_erase(uid: str, snapshot: Any, row: dict) -> None:
                 raise RuntimeError('hold content ledger ownership changed')
     # A stale completion cannot re-arm cleanup or replace a terminal decision.
     if failed or row.get('retain_audio'):
-        update = {'state': 'retained', 'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT}
+        update: dict[str, Any] = {'state': 'retained', 'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT}
         if not failed:
             update.update(settled=True, cleanup_pending=False)
         snapshot.reference.update(update, option=firestore.LastUpdateOption(fresh.update_time))
