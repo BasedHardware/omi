@@ -126,6 +126,9 @@ func New(tx docstore.TenantReadTx, owner string, c crypt.Codec, clk clock.Clock,
 func newFacts(get getter, owner string, c crypt.Codec, clk clock.Clock, zones *ZoneCache,
 	b *readmodel.Budget,
 ) readmodel.OwnerFacts {
+	if zones == nil {
+		zones = NewZoneCache(1) // No shared cache configured: retain only this request's owner.
+	}
 	f := &facts{get: get, owner: owner, codec: c, clk: clk, zones: zones, b: b, overlays: map[string]overlayRead{}}
 	return readmodel.OwnerFacts{TimeZone: f.timeZone, Overlay: f.overlay}
 }

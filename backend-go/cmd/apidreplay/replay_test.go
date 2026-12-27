@@ -136,8 +136,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	t.Helper()
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
-	// Signed continuations and encrypted transcripts are bound to the recorded owner.
-	if route == "/v3/memories" || route == "/v3/memories/ledger-history" || id == "owner-people-people-encrypted-assignment" {
+	// Signed continuations and sealed transcripts are bound to the recorded owner.
+	if route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
+		id == "owner-people-people-encrypted-assignment" {
 		uid = caseUID
 	}
 	raw = renameOwner(raw, uid)
@@ -204,6 +205,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
 	checkMemoryWire(t, c.ID, raw, got, want, in)
+	checkProductContent(t, c.ID, got.Body.String())
 	if got.Code != want.Status {
 		t.Errorf("status %d, Python %d", got.Code, want.Status)
 	}
