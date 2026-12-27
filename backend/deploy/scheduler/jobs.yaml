@@ -402,6 +402,7 @@ environments:
         region: us-central1
         # The full sweep starts at :00 and :30 and must reach its own parts step within 450 s. Stay out of that window:
         # both use one attempt per marker, and a refused attempt counts as a failed run here.
+        # If the schedule of conversations-v3-sweep changes, change this one with it.
         schedule: "8-28/5,38-58/5 * * * *"
         time_zone: UTC
         state: PAUSED
