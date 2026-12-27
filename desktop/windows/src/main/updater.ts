@@ -103,7 +103,7 @@ function runPreparedUpdateCheck(): Promise<ElectronUpdateCheckResult> {
 /**
  * Manual update check for Settings -> About. In unpackaged dev or on an
  * unsupported platform the updater never starts, so there is nothing to check.
- * When active, a staged download reports `update-available`, a newer feed
+ * When active, a staged download reports `update-available`, an eligible
  * version reports `update-available`, otherwise `up-to-date`. Never throws.
  */
 export async function checkForUpdatesNow(): Promise<UpdateCheckResult> {
@@ -113,7 +113,10 @@ export async function checkForUpdatesNow(): Promise<UpdateCheckResult> {
   try {
     const res = await runPreparedUpdateCheck()
     const found = typeof res?.updateInfo?.version === 'string' ? res.updateInfo.version : undefined
-    if (found && found !== current) return { status: 'update-available', version: found }
+    // Even a rejected feed (older, incompatible or outside the rollout) carries updateInfo.
+    if (res?.isUpdateAvailable && found && found !== current) {
+      return { status: 'update-available', version: found }
+    }
     return { status: 'up-to-date', version: current }
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
@@ -131,7 +134,12 @@ export async function checkForUpdatesNow(): Promise<UpdateCheckResult> {
 export function installUpdateNow(): boolean {
   if (!started || !pendingUpdate) return false
   markQuitting()
-  autoUpdater.quitAndInstall(true, true)
+  // Defer so Electron finishes the quit handshake before NSIS update.exe runs.
+  // Launching synchronously from IPC can leave the assisted installer stuck after
+  // uninstall (#10849 — app removed, update never applied).
+  setImmediate(() => {
+    autoUpdater.quitAndInstall(true, true)
+  })
   return true
 }
 

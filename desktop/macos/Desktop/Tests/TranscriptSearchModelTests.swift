@@ -126,6 +126,13 @@ final class SharedTranscriptBubbleTests: XCTestCase {
       personName: personName)
   }
 
+  func testSpeechPlacedWithNoVoiceShowsNoNumber() {
+    let bubble = saved(speaker: "BATCH_UNASSIGNED_unit_1", isUser: false)
+    XCTAssertEqual(bubble.speakerLabel, "Speaker")
+    XCTAssertEqual(bubble.avatarInitial, "?")
+    XCTAssertEqual(saved(speaker: "SPEAKER_01", isUser: false).speakerLabel, "Speaker 2")
+  }
+
   func testLiveAndSavedOtherSpeakerRenderIdentically() {
     let pairs = [
       (saved(speaker: "SPEAKER_02", isUser: false), live(speaker: 2, isUser: false)),

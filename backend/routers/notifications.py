@@ -1,4 +1,3 @@
-import os
 from typing import Any, Dict, Optional, cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -6,13 +5,15 @@ from fastapi.responses import JSONResponse
 
 from database.redis_db import get_enabled_apps
 from database.chat import add_integration_chat_message
+from utils.admin_key import has_valid_admin_key
+from utils.app_account_access import require_account_open_to_apps
 from utils.apps import (
     verify_api_key,
     get_available_app_by_id,
 )
 import database.notifications as notification_db
 from utils.integration_telemetry import emit_posthog_event
-from models.other import FcmTokenResponse, SaveFcmTokenRequest, SyncUserTimeZoneRequest
+from models.other import FcmTokenResponse, RemoveFcmTokenRequest, SaveFcmTokenRequest, SyncUserTimeZoneRequest
 from models.integrations import IntegrationNotificationResponse
 from utils.notifications import (
     send_notification,
@@ -48,7 +49,8 @@ def save_token(
     token_data: Dict[str, Any] = data.model_dump()
     token_data['device_key'] = device_key
 
-    notification_db.save_token(uid, token_data)
+    if notification_db.save_token(uid, token_data) is False:
+        raise HTTPException(status_code=409, detail='Push token registration was superseded')
     # Analytics-only lifecycle signal (Firestore stays the eligibility source of
     # truth): a recent `registered` event is how churn/re-engagement analysis
     # knows a uid had a deliverable push token as of a date. Low cardinality —
@@ -61,13 +63,26 @@ def save_token(
     return FcmTokenResponse(status='Ok')
 
 
+@router.delete('/v1/users/fcm-token', response_model=FcmTokenResponse)
+def remove_token(
+    data: RemoveFcmTokenRequest,
+    uid: str = Depends(auth.get_current_user_uid),
+) -> FcmTokenResponse:
+    """Stop push delivery to one device of the signed-in account."""
+    notification_db.remove_token(uid, data.fcm_token)
+    return FcmTokenResponse(status='Ok')
+
+
 @router.put('/v1/users/time-zone', response_model=FcmTokenResponse)
 def sync_user_time_zone(
     data: SyncUserTimeZoneRequest,
     uid: str = Depends(auth.get_current_user_uid),
 ) -> FcmTokenResponse:
     """Persist the device's IANA timezone without requiring push notification registration."""
-    notification_db.sync_user_time_zone_from_client(uid, data.time_zone)
+    try:
+        notification_db.sync_user_time_zone_from_client(uid, data.time_zone, strict=True)
+    except Exception:
+        raise HTTPException(status_code=503, detail='Time zone could not be saved; retry later') from None
     return FcmTokenResponse(status='Ok')
 
 
@@ -78,7 +93,7 @@ def sync_user_time_zone(
 
 @router.post('/v1/notification')
 def send_notification_to_user(data: Dict[str, Any], secret_key: str = Header(...)) -> Dict[str, str]:
-    if secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     if not data.get('uid'):
         raise HTTPException(status_code=400, detail='uid is required')
@@ -116,7 +131,7 @@ def send_app_notification_to_user(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Get app details and convert to App model; a malformed stored app is treated as missing, not a 500.
-    app = App.deserialize_safe(get_available_app_by_id(aid, uid))
+    app = App.deserialize_safe(get_available_app_by_id(aid, uid, fresh=True))
     if not app:
         raise HTTPException(status_code=404, detail='App not found')
 
@@ -124,6 +139,7 @@ def send_app_notification_to_user(
     user_enabled = set(get_enabled_apps(uid))
     if app.id not in user_enabled:
         raise HTTPException(status_code=403, detail='User does not have this app installed')
+    require_account_open_to_apps(uid, 'User does not have this app installed')
 
     message = cast(str, data['message'])
 
@@ -131,8 +147,12 @@ def send_app_notification_to_user(
     # Resolve it before dispatch so the typed payload carries the same navigation
     # destination as the chat message written below.
     target = 'app'
+    push = True
     if app.external_integration and app.external_integration.chat_messages_enabled:
         target = app.external_integration.chat_messages_target
+        # Read the stored value, not the model default: only an app that chose `notify: false` is
+        # stored as False here (an unset manifest field is stored as True, a missing one still pushes).
+        push = app_data['external_integration'].get('chat_messages_notify') is not False
 
     intent = NotificationIntent.app_integration(
         user_id=uid,
@@ -142,6 +162,7 @@ def send_app_notification_to_user(
         target=target,
         source='api.v1.integration',
         policy=NotificationPolicy.EXTERNAL_APP_HOURLY,
+        push=push,
     )
     outcome = dispatch_notification(intent)
     if outcome.rate_limit is None:

@@ -609,6 +609,7 @@ export function Tasks(): React.JSX.Element {
             {conv && (
               <Link
                 to={`/conversations/${t.conversationId}`}
+                state={{ userOpen: t.conversationId }}
                 className="inline-flex items-center gap-1.5 truncate hover:text-white/70"
               >
                 {conv.emoji && <span>{conv.emoji}</span>}

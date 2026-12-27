@@ -6,12 +6,14 @@
 #include <BLEScan.h>
 #include <BLEUtils.h>
 
+#include "audio_tx_ring.h"
 #include "config.h" // Use config.h for all configurations
 #include "esp_camera.h"
 #include "esp_sleep.h"
 #include "mic.h"
 #include "opus_encoder.h"
 #include "ota.h"
+#include "power_policy.h"
 
 // Battery state
 float batteryVoltage = 0.0f;
@@ -261,14 +263,15 @@ void exitPowerSave()
 
 void enableLightSleep()
 {
-    if (!lightSleepEnabled || !connected || photoDataUploading) {
-        return; // Don't sleep if disabled, not connected, or uploading
+    // Light sleep would freeze the OTA task's Wi-Fi and HTTP mid-download.
+    if (!lightSleepEnabled || ota_is_busy()) {
+        return;
     }
 
     unsigned long now = millis();
 
-    // Don't sleep if there was recent activity (within 5 seconds)
-    if (now - lastActivity < 5000) {
+    // Sleep only while connected, idle for 5 s, and not streaming audio or a photo
+    if (!light_sleep_allowed(connected, photoDataUploading, audioSubscribed, (uint32_t) (now - lastActivity))) {
         return;
     }
 
@@ -329,8 +332,8 @@ void onMicData(int16_t *data, size_t samples)
 
 void onOpusEncoded(uint8_t *data, size_t len)
 {
-    // Store encoded data in TX ring buffer
-    if (len > OPUS_OUTPUT_MAX_BYTES) {
+    // Nobody is reading the ring without a subscriber; don't fill it.
+    if (!audioSubscribed || len == 0 || len > OPUS_OUTPUT_MAX_BYTES) {
         return;
     }
 
@@ -338,11 +341,8 @@ void onOpusEncoded(uint8_t *data, size_t len)
     size_t packet_size = len + 2;
     size_t next_write = (audio_tx_write_pos + packet_size) % AUDIO_TX_BUFFER_SIZE;
 
-    // Check for buffer overflow
-    if ((audio_tx_write_pos < audio_tx_read_pos && next_write >= audio_tx_read_pos) ||
-        (audio_tx_write_pos >= audio_tx_read_pos && next_write < audio_tx_write_pos &&
-         next_write >= audio_tx_read_pos)) {
-        // Buffer full, skip this packet
+    // Skip the frame unless it fits in the free space without reaching the reader
+    if (!audio_tx_can_write(audio_tx_write_pos, audio_tx_read_pos, packet_size, AUDIO_TX_BUFFER_SIZE)) {
         return;
     }
 
@@ -394,9 +394,9 @@ void processAudioTx()
             audio_tx_buffer[audio_tx_read_pos] | (audio_tx_buffer[(audio_tx_read_pos + 1) % AUDIO_TX_BUFFER_SIZE] << 8);
 
         if (len == 0 || len > OPUS_OUTPUT_MAX_BYTES) {
-            // Invalid packet, skip
-            audio_tx_read_pos = (audio_tx_read_pos + 2) % AUDIO_TX_BUFFER_SIZE;
-            continue;
+            // Lost framing: drop everything queued instead of reading garbage lengths
+            audio_tx_read_pos = audio_tx_write_pos;
+            break;
         }
 
         // Read data
@@ -821,7 +821,7 @@ void setup_app()
     lastActivity = millis();
 
     configure_ble();
-    configure_camera();
+    // Camera and mic start on the first BLE connection (syncSensorsToLink).
 
     // Allocate buffer for photo chunks (200 bytes + 2 for frame index)
     s_compressed_frame_2 = (uint8_t *) ps_calloc(202, sizeof(uint8_t));
@@ -851,13 +851,8 @@ void setup_app()
     Serial.println("Initializing audio subsystem...");
     if (opus_encoder_init()) {
         opus_set_callback(onOpusEncoded);
-
-        if (mic_start()) {
-            mic_set_callback(onMicData);
-            Serial.println("Audio subsystem initialized successfully.");
-        } else {
-            Serial.println("Failed to start microphone!");
-        }
+        mic_set_callback(onMicData);
+        Serial.println("Audio subsystem initialized; mic starts on connect.");
     } else {
         Serial.println("Failed to initialize Opus encoder!");
     }
@@ -866,9 +861,38 @@ void setup_app()
     Serial.println("Light sleep optimization enabled for extended battery life.");
 }
 
+// Camera and mic run only while a central is connected. Started and stopped here,
+// on the loop task, so they never change state under mic_process or take_photo.
+static bool sensorsActive = false;
+
+static void syncSensorsToLink()
+{
+    if (connected && !sensorsActive) {
+        configure_camera();
+        if (!mic_start()) {
+            Serial.println("Failed to start microphone!");
+        }
+        sensorsActive = true;
+    } else if (!connected && sensorsActive) {
+        mic_stop();
+        if (fb) {
+            esp_camera_fb_return(fb);
+            fb = nullptr;
+        }
+        photoDataUploading = false;
+        (void) esp_camera_deinit();
+        audio_tx_write_pos = 0;
+        audio_tx_read_pos = 0;
+        sensorsActive = false;
+        Serial.println("Camera and mic stopped while disconnected.");
+    }
+}
+
 void loop_app()
 {
     unsigned long now = millis();
+
+    syncSensorsToLink();
 
     // Handle button presses
     handleButton();
@@ -894,9 +918,10 @@ void loop_app()
     if (!connected && !photoDataUploading && (now - lastActivity > IDLE_THRESHOLD_MS)) {
         enterPowerSave();
     } else if (connected || photoDataUploading) {
+        // lastActivity is stamped by connect, button, photo and upload events only,
+        // so a quiet connection can reach light sleep.
         if (powerSaveMode)
             exitPowerSave();
-        lastActivity = now;
     }
 
     // Check battery level periodically

@@ -8,9 +8,9 @@ import XCTest
 
   private func meetingProbeSnapshot(detected: Bool) -> CallAudioSnapshot {
     CallAudioSnapshot(
-      processes: [],
+      processes: detected ? [.init(bundleID: "us.zoom.xos", pid: 1, isRunningInput: true, isRunningOutput: false)] : [],
       defaultInputDeviceID: 0,
-      browserWindowTitles: detected ? ["Meet - abc-defg-hij"] : [])
+      browserWindows: [])
   }
 
   private final class Box<T>: @unchecked Sendable {
@@ -51,14 +51,41 @@ import XCTest
     func testJoinedMeetCodeTitleCountsAsABrowserCall() {
       XCTAssertTrue(ConferencingApps.isBrowserCallTitle("Meet - amc-iajq-asx"))
       XCTAssertTrue(ConferencingApps.isBrowserCallTitle("Meet – amc-iajq-asx"))  // en dash
-      XCTAssertFalse(ConferencingApps.isBrowserCallTitle("Meet - notacode"))
+      XCTAssertTrue(ConferencingApps.isBrowserCallTitle("Meet — amc-iajq-asx"))  // em dash
       XCTAssertFalse(ConferencingApps.isBrowserCallTitle("Meeting notes - Acme"))
+      XCTAssertFalse(ConferencingApps.isBrowserCallTitle("Meet the team - Acme"))
+      XCTAssertFalse(ConferencingApps.isBrowserCallTitle("Notes - Meet - Acme"))
 
       // The keyword shapes must keep matching: this replaced an inline keyword loop.
       XCTAssertTrue(ConferencingApps.isBrowserCallTitle("Google Meet — Standup"))
       XCTAssertTrue(ConferencingApps.isBrowserCallTitle("https://meet.google.com/abc-defg"))
       XCTAssertTrue(ConferencingApps.isBrowserCallTitle("Teams - Microsoft Teams"))
       XCTAssertFalse(ConferencingApps.isBrowserCallTitle("GitHub - omi"))
+    }
+
+    /// A named Meet title needs a matching active calendar event. Treating every "Meet - ..." page
+    /// as a call can start capture on a document or mail tab with unrelated Chrome audio.
+    func testNamedMeetTabRequiresCalendarContext() {
+      for title in [
+        "Meet - Weekly sync",
+        "Meet – Team check-in",  // en dash
+        "Meet — Weekly Update 🔊",  // em dash
+        "Meet - Quick chat (Example Person) - Camera and microphone recording",
+        "Meet - notacode",
+      ] {
+        XCTAssertFalse(ConferencingApps.isBrowserCallTitle(title), title)
+      }
+      XCTAssertNil(
+        ConferencingApps.meetingCode(fromTitle: "Meet - Weekly sync"),
+        "a named Meet carries no code identity")
+
+      let snapshot = CallAudioSnapshot(
+        processes: [.init(bundleID: "com.google.chrome.helper", pid: 2, isRunningInput: true, isRunningOutput: true)],
+        defaultInputDeviceID: 1,
+        browserWindows: [.init(bundleID: "com.google.chrome", title: "Meet - Weekly sync")])
+      XCTAssertFalse(
+        MeetingCallObservation.isDetected(snapshot: snapshot, mode: .onlyMeetings, processInputAPIAvailable: true),
+        "the calendar rule must match a named Meet title to its active event")
     }
 
     func testBrowserRequiresCallKeywordInTitle() {
@@ -214,7 +241,7 @@ import XCTest
       )
     }
 
-    func testTurnsOnImmediatelyWhenMeetingDetected() {
+    func testProvisionalCaptureTurnsOnImmediatelyWhenMeetingDetected() {
       var changes = [Bool]()
       let detector = makeDetector(onChange: { changes.append($0) })
 
@@ -223,6 +250,7 @@ import XCTest
 
       XCTAssertTrue(detector.hasObservedState)
       XCTAssertTrue(detector.isMeetingActive)
+      XCTAssertFalse(detector.isMeetingConfirmed)
       XCTAssertEqual(changes, [true])
     }
 
@@ -511,6 +539,7 @@ import XCTest
           meetingStateReady: true,
           shouldCapture: false,
           segmentCount: 12,
+          conversationRole: .meeting,
           hasSpeakerSegments: false
         )
       )
@@ -523,6 +552,7 @@ import XCTest
           meetingStateReady: true,
           shouldCapture: false,
           segmentCount: 0,
+          conversationRole: .meeting,
           hasSpeakerSegments: true
         )
       )
@@ -535,6 +565,7 @@ import XCTest
           meetingStateReady: true,
           shouldCapture: false,
           segmentCount: 0,
+          conversationRole: .meeting,
           hasSpeakerSegments: false
         )
       )
@@ -547,6 +578,7 @@ import XCTest
           meetingStateReady: true,
           shouldCapture: false,
           segmentCount: 12,
+          conversationRole: .meeting,
           hasSpeakerSegments: true
         )
       )
@@ -556,6 +588,7 @@ import XCTest
           meetingStateReady: true,
           shouldCapture: false,
           segmentCount: 12,
+          conversationRole: .meeting,
           hasSpeakerSegments: true
         )
       )
@@ -568,6 +601,7 @@ import XCTest
           meetingStateReady: true,
           shouldCapture: true,
           segmentCount: 12,
+          conversationRole: .meeting,
           hasSpeakerSegments: true
         )
       )
@@ -580,6 +614,7 @@ import XCTest
           meetingStateReady: false,
           shouldCapture: false,
           segmentCount: 12,
+          conversationRole: .meeting,
           hasSpeakerSegments: true
         )
       )

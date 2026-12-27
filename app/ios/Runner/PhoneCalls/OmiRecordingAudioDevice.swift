@@ -115,12 +115,7 @@ final class OmiRecordingAudioDevice: NSObject {
     }
 
     deinit {
-        if let unit = _audioUnit {
-            AudioOutputUnitStop(unit)
-            AudioUnitUninitialize(unit)
-            AudioComponentInstanceDispose(unit)
-        }
-        cleanupCallbacks()
+        disposeAudioUnit()
     }
 
     // MARK: - Bridge Methods (thread-safe access for C callbacks)
@@ -133,14 +128,7 @@ final class OmiRecordingAudioDevice: NSObject {
     // MARK: - Core Audio Setup
 
     private func setupAudioUnit() -> Bool {
-        // Dispose existing
-        if let unit = _audioUnit {
-            AudioOutputUnitStop(unit)
-            AudioUnitUninitialize(unit)
-            AudioComponentInstanceDispose(unit)
-            _audioUnit = nil
-        }
-        cleanupCallbacks()
+        disposeAudioUnit()
 
         // Find VoiceProcessingIO
         var desc = AudioComponentDescription(
@@ -172,6 +160,7 @@ final class OmiRecordingAudioDevice: NSObject {
                                       &enableInput, UInt32(MemoryLayout<UInt32>.size))
         guard status == noErr else {
             print("OmiAudioDevice: enable input failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
@@ -182,6 +171,7 @@ final class OmiRecordingAudioDevice: NSObject {
                                       &enableOutput, UInt32(MemoryLayout<UInt32>.size))
         guard status == noErr else {
             print("OmiAudioDevice: enable output failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
@@ -204,6 +194,7 @@ final class OmiRecordingAudioDevice: NSObject {
                                       &format, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
         guard status == noErr else {
             print("OmiAudioDevice: set input format failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
@@ -213,6 +204,7 @@ final class OmiRecordingAudioDevice: NSObject {
                                       &format, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
         guard status == noErr else {
             print("OmiAudioDevice: set output format failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
@@ -229,6 +221,7 @@ final class OmiRecordingAudioDevice: NSObject {
                                       &renderCB, UInt32(MemoryLayout<AURenderCallbackStruct>.size))
         guard status == noErr else {
             print("OmiAudioDevice: set render callback failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
@@ -242,6 +235,7 @@ final class OmiRecordingAudioDevice: NSObject {
                                       &inputCB, UInt32(MemoryLayout<AURenderCallbackStruct>.size))
         guard status == noErr else {
             print("OmiAudioDevice: set input callback failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
@@ -249,17 +243,40 @@ final class OmiRecordingAudioDevice: NSObject {
         status = AudioUnitInitialize(unit)
         guard status == noErr else {
             print("OmiAudioDevice: initialize failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
         status = AudioOutputUnitStart(unit)
         guard status == noErr else {
             print("OmiAudioDevice: start failed: \(status)")
+            disposeAudioUnit()
             return false
         }
 
         print("OmiAudioDevice: audio unit setup complete (48kHz mono 16-bit)")
         return true
+    }
+
+    /// Stops and disposes the unit, then drops the callbacks' retain of self.
+    /// The retain is released only after the unit is stopped and disposed, so a
+    /// Core Audio callback can never run against a released refCon.
+    private func disposeAudioUnit() {
+        if let unit = _audioUnit {
+            AudioOutputUnitStop(unit)
+            _audioUnit = nil
+            AudioUnitUninitialize(unit)
+            AudioComponentInstanceDispose(unit)
+        }
+        cleanupCallbacks()
+    }
+
+    /// Ends the call's audio I/O: the VoiceProcessingIO unit is disposed (it would
+    /// otherwise stay armed for the process lifetime, since the callbacks' retain
+    /// of self keeps deinit from ever running). The next call re-creates it.
+    func teardown() {
+        _pendingStartRequested = false
+        disposeAudioUnit()
     }
 
     private func cleanupCallbacks() {
@@ -365,6 +382,8 @@ extension OmiRecordingAudioDevice: AudioDeviceCapturer {
     }
 
     func startCapturing(_ context: AudioDeviceContext) -> Bool {
+        // A previous call's teardown() disposed the unit; re-create it for this call.
+        if _audioUnit == nil, !setupAudioUnit() { return false }
         guard let unit = _audioUnit else { return false }
         // Pre-allocate buffer here — never on the audio thread
         _capturingContext = CapturingContext(

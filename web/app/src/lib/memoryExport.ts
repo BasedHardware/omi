@@ -1,4 +1,5 @@
 import type { Memory } from '@/types/conversation';
+import { withoutOwnerOnly } from './ownerOnlyMemories';
 
 /**
  * Export memories to CSV format
@@ -40,7 +41,7 @@ export function exportMemoriesToMarkdown(memories: Memory[]): string {
  * Copy memories to clipboard as plain text
  */
 export async function copyMemoriesToClipboard(memories: Memory[]): Promise<void> {
-  const text = memories
+  const text = withoutOwnerOnly(memories)
     .map((m) => {
       const tags = (m.tags ?? []).length > 0 ? ` [${(m.tags ?? []).join(', ')}]` : '';
       return `[${m.category}]${tags}\n${m.content}`;
@@ -72,26 +73,23 @@ export function downloadMemories(
   memories: Memory[],
   format: 'csv' | 'json' | 'markdown',
 ): void {
+  const shared = withoutOwnerOnly(memories);
   const timestamp = new Date().toISOString().split('T')[0];
 
   switch (format) {
     case 'csv':
-      downloadFile(
-        exportMemoriesToCSV(memories),
-        `memories-${timestamp}.csv`,
-        'text/csv',
-      );
+      downloadFile(exportMemoriesToCSV(shared), `memories-${timestamp}.csv`, 'text/csv');
       break;
     case 'json':
       downloadFile(
-        exportMemoriesToJSON(memories),
+        exportMemoriesToJSON(shared),
         `memories-${timestamp}.json`,
         'application/json',
       );
       break;
     case 'markdown':
       downloadFile(
-        exportMemoriesToMarkdown(memories),
+        exportMemoriesToMarkdown(shared),
         `memories-${timestamp}.md`,
         'text/markdown',
       );

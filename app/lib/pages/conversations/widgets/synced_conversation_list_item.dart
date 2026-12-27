@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -18,12 +21,16 @@ class SyncedConversationListItem extends StatefulWidget {
   final ServerConversation conversation;
   final bool showReprocess;
 
+  /// Optional reprocess override for tests.
+  final Future<ReprocessResult> Function(String conversationId)? reprocess;
+
   const SyncedConversationListItem({
     super.key,
     required this.conversation,
     required this.date,
     required this.conversationIdx,
     this.showReprocess = false,
+    this.reprocess,
   });
 
   @override
@@ -68,7 +75,9 @@ class _SyncedConversationListItemState extends State<SyncedConversationListItem>
         padding: const EdgeInsets.only(top: 12, left: 16, right: 16),
         child: Container(
           width: double.maxFinite,
-          decoration: BoxDecoration(color: OmiColors.conversationCard, borderRadius: BorderRadius.circular(24.0)),
+          decoration: BoxDecoration(
+              color: ExperimentalDesign.of(context) ? Colors.transparent : OmiColors.conversationCard,
+              borderRadius: BorderRadius.circular(24.0)),
           child: Padding(
             padding: const EdgeInsetsDirectional.all(16),
             child: Row(
@@ -88,7 +97,7 @@ class _SyncedConversationListItemState extends State<SyncedConversationListItem>
                               maxLines: 1,
                             )
                           : Text(
-                              conversation.structured.title.decodeString,
+                              presentableConversationTitleOrFallback(conversation, context.l10n),
                               style: Theme.of(context).textTheme.titleLarge,
                               maxLines: 1,
                             ),
@@ -98,18 +107,7 @@ class _SyncedConversationListItemState extends State<SyncedConversationListItem>
                 ),
                 widget.showReprocess || conversation.discarded
                     ? GestureDetector(
-                        onTap: () async {
-                          setReprocessing(true);
-                          var mem = await reProcessConversationServer(conversation.id);
-                          if (!context.mounted) return;
-                          if (mem != null) {
-                            setState(() {
-                              conversation = mem;
-                            });
-                            context.read<ConversationProvider>().updateSyncedConversation(mem);
-                          }
-                          setReprocessing(false);
-                        },
+                        onTap: () => _reprocess(context),
                         child: isReprocessing
                             ? const Center(
                                 child: Padding(
@@ -127,6 +125,40 @@ class _SyncedConversationListItemState extends State<SyncedConversationListItem>
         ),
       ),
     );
+  }
+
+  Future<void> _reprocess(BuildContext context) async {
+    if (isReprocessing) return;
+    setReprocessing(true);
+    try {
+      final result = await (widget.reprocess ?? reProcessConversationServer)(conversation.id);
+      if (!context.mounted) return;
+      // A still-transcribing copy is the server's own waiting state: show it like a result.
+      final updated = result.conversation;
+      if (updated != null) {
+        setState(() => conversation = updated);
+        context.read<ConversationProvider>().updateSyncedConversation(updated);
+      }
+      switch (result) {
+        case ReprocessSuccess():
+          break;
+        case ReprocessTranscriptionPending():
+          OmiFeedback.info(
+              context,
+              TranscriptionPendingConversations.body(context.l10n, conversation) ??
+                  TranscriptionPendingConversations.title(context.l10n, conversation));
+        case ReprocessBusy():
+          OmiFeedback.info(context, context.l10n.summaryBusyBody);
+        case ReprocessRateLimited():
+          OmiFeedback.info(context, context.l10n.summaryLimitBody);
+        default:
+          OmiFeedback.error(context, context.l10n.somethingWentWrong);
+      }
+    } catch (_) {
+      if (context.mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+    } finally {
+      setReprocessing(false);
+    }
   }
 
   _getConversationHeader() {

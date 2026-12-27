@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-test-asserts-randomized-layout",
+  "family": "test-fidelity",
+  "violated_contract": "A widget test that asserts a consequence of a layout must drive the input that produces it. When the production widget derives that input from unseeded randomness, the assertion depends on the draw: on an unchanged commit it passes on most runs and takes the other branch when the sampled layout does not need the behavior under test. memory_graph_fit_to_bounds_test.dart asserts the page scales below the 0.72 initial zoom, but MemoryGraphPage drew each non-user node's start position from an unseeded Random and then settles 200 ticks before fitting. About 2-3% of draws settle inside the 360x500 test viewport, the fit clamps to initialZoom and the assertion fails. The test failed at head 3454a375 (run 46877110222) with zoom exactly 0.72 and passed when the same commit was rerun; a sweep of 80 draws reproduces it on 2 of them.",
+  "canonical_prevention": "Let the test supply the input the production widget derives (here explicit node start positions) while the product keeps its unseeded spread, so the test exercises the real logic on a fixed input. Do not weaken or delete the assertion, skip or mark the test expected-to-fail, or make production behavior deterministic only for the test's benefit.",
+  "canonical_prevention_artifact": [
+    "app/lib/pages/memories/widgets/memory_graph_page.dart",
+    "app/test/widgets/memory_graph_fit_to_bounds_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/test/widgets/memory_graph_fit_to_bounds_test.dart"
+  ],
+  "status": "open"
+}

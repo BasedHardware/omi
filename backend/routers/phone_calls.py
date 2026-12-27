@@ -1,6 +1,6 @@
+import logging
 import os
 import re
-import traceback
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
@@ -12,10 +12,12 @@ from twilio.base.exceptions import TwilioRestException
 from twilio.twiml.voice_response import VoiceResponse, Dial
 
 import database.phone_calls as phone_calls_db
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.phone_calls import check_call_access, check_destination_allowed, get_quota_snapshot, reserve_phone_call_quota
 from utils.other import endpoints as auth
 from utils.other.endpoints import rate_limit_dependency
 from utils.executors import critical_executor, db_executor, run_blocking
+from utils.log_sanitizer import sanitize
 from utils.multipart import MultipartMaxPartSizeRoute, PHONE_CALL_MAX_PART_SIZE, parse_multipart_form
 from utils.twilio_service import (
     generate_access_token,
@@ -25,6 +27,8 @@ from utils.twilio_service import (
     get_caller_id,
     validate_twilio_signature,
 )
+
+logger = logging.getLogger(__name__)
 
 E164_PATTERN = re.compile(r'^\+[1-9]\d{1,14}$')
 
@@ -109,7 +113,7 @@ class TokenResponse(BaseModel):
 @router.post("/v1/phone/numbers/verify", response_model=VerifyPhoneNumberResponse, tags=['phone-calls'])
 def verify_phone_number(
     request: VerifyPhoneNumberRequest,
-    uid: str = Depends(auth.get_current_user_uid),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'phone:verify', fail_closed=True)),
     _: None = Depends(rate_limit_dependency(endpoint="phone_verify", requests_per_window=5, window_seconds=3600)),
 ):
     """Initiate phone number verification via Twilio caller ID validation."""
@@ -144,11 +148,11 @@ def verify_phone_number(
                     status_code=409,
                     detail="A verification call is already in progress for this number. Please answer the call and enter the code.",
                 )
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"Failed to start verification: {str(e)}")
+        logger.error("Failed to start phone verification: status=%s code=%s", e.status, e.code)
+        raise HTTPException(status_code=500, detail="Failed to start phone number verification")
     except Exception as e:
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"Failed to start verification: {str(e)}")
+        logger.error("Unexpected error starting phone verification: error_type=%s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to start phone number verification")
 
 
 @router.post("/v1/phone/numbers/verify/check", response_model=CheckVerificationResponse, tags=['phone-calls'])
@@ -214,8 +218,8 @@ def remove_phone_number(phone_number_id: str, uid: str = Depends(auth.get_curren
 
     # Delete from Twilio if we have the SID
     twilio_sid = phone_number.get('twilio_sid')
-    if twilio_sid:
-        delete_caller_id(twilio_sid)
+    if twilio_sid and not delete_caller_id(twilio_sid):
+        raise HTTPException(status_code=503, detail="Could not remove the phone number. Please try again.")
 
     phone_calls_db.delete_phone_number(uid, phone_number_id)
     return {'success': True}
@@ -239,7 +243,8 @@ def get_phone_token(uid: str = Depends(auth.get_current_user_uid)):
         token_data = generate_access_token(uid)
         return TokenResponse(**token_data)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to generate token: {str(e)}")
+        logger.error(f"Failed to generate phone token for user {uid}: {sanitize(str(e))}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to generate phone access token")
 
 
 # ************************************************
@@ -291,6 +296,9 @@ async def twiml_voice_webhook(request: Request):
     caller_number = None
 
     if uid:
+        if await run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=True):
+            _say(response, 'This account cannot place calls. Goodbye.')
+            return Response(content=str(response), media_type='text/xml')
         # Offloaded: the Firestore read is sync and blocks the event loop in this async handler.
         primary = await run_blocking(db_executor, phone_calls_db.get_primary_phone_number, uid)
         if primary:

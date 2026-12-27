@@ -1,0 +1,10 @@
+SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS period,
+    round(max(if(stage_name = 'admitted', @@stat@@, NULL)) / 60.0, 4) AS admitted_minutes,
+    round(max(if(stage_name = 'recognized', @@stat@@, NULL)) / 60.0, 4) AS recognized_minutes,
+    round(max(if(stage_name = 'ordered', @@stat@@, NULL)) / 60.0, 4) AS ordered_minutes,
+    round(max(if(stage_name = 'written', @@stat@@, NULL)) / 60.0, 4) AS written_minutes,
+    round(max(if(stage_name = 'record_tail', @@stat@@, NULL)) / 60.0, 4) AS record_tail_minutes
+FROM conversation_user_end_checkpoint_times
+WHERE window_kind = @@timeline_grain@@ AND observed > 0 AND {filters(toDateTime(start_epoch) AS timestamp)}
+GROUP BY period
+ORDER BY period LIMIT 1000

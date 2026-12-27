@@ -53,6 +53,16 @@ _list_budget_path = _BACKEND / "utils" / "other" / "list_budget.py"
 _list_budget_spec = _importlib_util.spec_from_file_location("_omi_real_list_budget", str(_list_budget_path))
 list_budget_real = _importlib_util.module_from_spec(_list_budget_spec)
 _list_budget_spec.loader.exec_module(list_budget_real)
+_request_deadline_path = _BACKEND / "utils" / "other" / "request_deadline.py"
+_request_deadline_spec = _importlib_util.spec_from_file_location(
+    "_omi_real_request_deadline_events", str(_request_deadline_path)
+)
+request_deadline_real = _importlib_util.module_from_spec(_request_deadline_spec)
+_request_deadline_spec.loader.exec_module(request_deadline_real)
+_raise_site_path = _BACKEND / "utils" / "other" / "raise_site.py"
+_raise_site_spec = _importlib_util.spec_from_file_location("_omi_real_raise_site_events", str(_raise_site_path))
+raise_site_real = _importlib_util.module_from_spec(_raise_site_spec)
+_raise_site_spec.loader.exec_module(raise_site_real)
 
 
 def _pkg(name):
@@ -133,6 +143,39 @@ def router():
     setattr(request_validation, "NonNegativeOffset", int)
     setattr(request_validation, "PositiveLimit", int)
 
+    # utils.cloud_tasks imports the Google SDK at module scope, which cannot load
+    # under the faked "google" package below. The router only binds the durable
+    # dispatch flag from it; keep the env-unset inline default.
+    cloud_tasks = _pkg("utils.cloud_tasks")
+    cloud_tasks.is_listen_finalization_dispatch_enabled = MagicMock(return_value=False)
+
+    deletion_marker = ModuleType("database.account_deletion_marker")
+    deletion_marker.account_deletion_blocks_user_work = lambda _uid: False
+
+    conversation_markers = _pkg("database.conversation_markers")
+    conversation_markers.ConversationMarkersUnavailable = type("ConversationMarkersUnavailable", (RuntimeError,), {})
+
+    v3_fence = ModuleType("database.conversations_v3_fence")
+    v3_fence.ProcessingPersistenceFenced = type("ProcessingPersistenceFenced", (RuntimeError,), {})
+
+    gateway_error_contract = ModuleType("utils.llm.gateway_error_contract")
+    gateway_error_contract.BYOK_INVALID_KEY_ERROR_DETAIL = {"code": "byok_invalid_key"}
+    gateway_error_contract.BYOK_QUOTA_ERROR_DETAIL = {"code": "byok_quota"}
+    gateway_error_contract.RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL = {
+        "code": "conversation_processing_retryable"
+    }
+    gateway_error_contract.RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS = "2"
+    gateway_error_contract.reprocess_not_completed_http_exception = lambda _error: HTTPException(status_code=503)
+    gateway_error_contract.reprocess_request_budget_http_exception = lambda **kwargs: HTTPException(status_code=503)
+
+    legal_holds = _pkg("database.legal_holds")
+    for error_name in (
+        "DestructiveGateTakeover",
+        "DestructiveOperationInProgress",
+        "LegalHoldAuthorityUnavailable",
+    ):
+        setattr(legal_holds, error_name, type(error_name, (RuntimeError,), {}))
+
     fakes = {
         # top-level third-party
         "ulid": _pkg("ulid"),
@@ -141,7 +184,16 @@ def router():
         # database (parent package faked; _client is the rich stub)
         "database": _pkg("database"),
         "database._client": client_mod,
+        "database.account_deletion_marker": deletion_marker,
+        "database.conversations_v3_fence": v3_fence,
+        "database.legal_holds": legal_holds,
         "database.conversations": _pkg("database.conversations"),
+        "database.conversation_scan": _pkg("database.conversation_scan"),
+        "database.conversation_markers": conversation_markers,
+        "database.conversation_merge_policy": _pkg("database.conversation_merge_policy"),
+        "database.conversation_disclosure": _pkg("database.conversation_disclosure"),
+        "utils.speech_profile_deletion": _pkg("utils.speech_profile_deletion"),
+        "database.hidden_noise_counts": _pkg("database.hidden_noise_counts"),
         "database.screen_frames": _pkg("database.screen_frames"),
         "database.action_items": _pkg("database.action_items"),
         "database.memories": _pkg("database.memories"),
@@ -184,14 +236,23 @@ def router():
         # utils.* -- intermediate packages faked; ``utils`` itself stays real.
         "utils.other": _pkg("utils.other"),
         "utils.other.endpoints": endpoints,
+        "utils.other.account_gate_http": _pkg("utils.other.account_gate_http"),
         "utils.other.list_budget": list_budget_real,
+        "utils.other.request_deadline": request_deadline_real,
+        "utils.other.raise_site": raise_site_real,
+        # These tests exercise event/speaker handlers, not list serving. Keep
+        # the new router collaborator inside this fixture's existing isolation.
+        "utils.cloud_tasks": cloud_tasks,
         "utils.other.storage": _pkg("utils.other.storage"),
         # utils.conversations.* is DERIVED, not listed: a new module in that package
         # must not break this suite at collection. See package_submodule_stubs.
         **package_submodule_stubs("utils.conversations"),
         "utils.llm": _pkg("utils.llm"),
         "utils.llm.conversation_processing": _pkg("utils.llm.conversation_processing"),
+        "utils.llm.gateway_error_contract": gateway_error_contract,
         "utils.speaker_identification": _pkg("utils.speaker_identification"),
+        "utils.speaker_tag_prompts.service": _pkg("utils.speaker_tag_prompts.service"),
+        "utils.subscription": _pkg("utils.subscription"),
         "utils.app_integrations": _pkg("utils.app_integrations"),
         "utils.memory": _pkg("utils.memory"),
         "utils.memory.memory_service": memory_service,
@@ -203,10 +264,19 @@ def router():
         "utils.retrieval.tools": _pkg("utils.retrieval.tools"),
         "utils.retrieval.tools.calendar_tools": _pkg("utils.retrieval.tools.calendar_tools"),
         "utils.retrieval.tools.google_utils": _pkg("utils.retrieval.tools.google_utils"),
+        # Detail escalation is outside these bounds tests; keep its outbox behind a stubbed seam.
         "utils.request_validation": request_validation,
     }
 
+    fakes["utils.conversations.v3.manual_cuts"].ENDED_AT_HEADER = "X-Omi-Ended-At"
+    fakes["utils.conversations.v3.end_requests"].TAPPED_AT_HEADER = "X-Omi-End-Tapped-At"
+
     with stub_modules(fakes):
+        # Teaching binds conversations_db at import. It must use this fixture's database too.
+        load_module_fresh(
+            "utils.speaker_assignment_teaching",
+            str(_BACKEND / "utils" / "speaker_assignment_teaching.py"),
+        )
         conv = load_module_fresh(
             "routers.conversations",
             os.path.join(str(_BACKEND), "routers", "conversations.py"),
@@ -312,7 +382,7 @@ def _segment_assign_handler(conv):
 def manual_command_seam(router, monkeypatch):
     """Route contract uses real selection policy; transaction coverage is separate."""
 
-    def assign(uid, cid, **kwargs):
+    def assign(uid, cid, *, live_capture, **kwargs):
         convo = router.conv.deserialize_conversation({})
         raw = dict(
             status=getattr(convo, 'status', None),
@@ -450,7 +520,40 @@ def test_bulk_assign_exact_id_still_supports_user_assignment(router):
     assert segments[0].is_user is True
     assert segments[0].person_id is None
     assert segments[1].is_user is False
-    assert background_tasks.tasks == []
+    assert len(background_tasks.tasks) == 1
+    assert background_tasks.tasks[0].kwargs["segment_ids"] == ["segment-0"]
+
+
+def test_is_user_false_assignment_records_an_explicit_not_me(router):
+    convo, segments = _fake_conversation_with_segments(
+        1, status=router.conv.ConversationStatus.completed, with_ids=True
+    )
+    captured = {}
+
+    def commit(uid, cid, **kwargs):
+        captured.update(kwargs)
+        return {'id': cid, 'transcript_segments': []}, [], [], []
+
+    handler = _segment_assign_handler(router.conv)
+    with patch.object(router.conv, "_get_valid_conversation_by_id", return_value={"id": "c1"}), patch.object(
+        router.conv, "deserialize_conversation", return_value=convo
+    ), patch.object(router.conv, "commit_manual_assignment", side_effect=commit), patch.object(
+        router.conv, "emit_product_event"
+    ):
+        handler("c1", 0, "is_user", value="false", uid="u1")
+
+    assert captured["is_user"] is False
+    assert captured["rejection"] == {"kind": "not_me", "person_id": None}
+
+    captured.clear()
+    with patch.object(router.conv, "_get_valid_conversation_by_id", return_value={"id": "c1"}), patch.object(
+        router.conv, "deserialize_conversation", return_value=convo
+    ), patch.object(router.conv, "commit_manual_assignment", side_effect=commit), patch.object(
+        router.conv, "emit_product_event"
+    ):
+        handler("c1", 0, "person_id", value="null", uid="u1")
+
+    assert captured["rejection"] is None
 
 
 def test_bulk_assign_rejects_unresolved_target_without_partial_mutation(router):
@@ -536,6 +639,8 @@ class _FakeActionItem:
         self.completed = False
         self.created_at = None
         self.completed_at = None
+        # Unlinked row: the mirror keeps the legacy description-wide path.
+        self.target_task_id = None
 
     def model_dump(self):
         return {"description": self.description, "completed": self.completed}
@@ -554,9 +659,13 @@ def _set_action_item_status(router, mirrored, values):
     ), patch.object(router.conv.conversations_db, "update_conversation_action_items"), patch.object(
         router.conv.action_items_db, "get_action_items_by_conversation", return_value=mirrored
     ), patch.object(
-        router.conv.action_items_db, "mark_action_item_completed"
+        router.conv.action_items_db, "mark_action_item_completed", return_value=True
     ) as mark, patch.dict(
         "sys.modules", {"utils.notifications": notifications}
+    ), patch.object(
+        router.conv.action_items_db,
+        "get_action_item",
+        return_value={**mirrored[0], 'completed': values[0], 'status': 'completed' if values[0] else 'active'},
     ):
         router.conv.set_action_item_status(data, "c1", uid="u1")
     return mark, notifications.sync_action_item_reminder
@@ -570,7 +679,13 @@ def test_checking_off_a_conversation_task_cancels_its_reminder(router):
 
     mark.assert_called_once_with("u1", "task-1", True)
     reminder.assert_called_once_with(
-        user_id="u1", action_item_id="task-1", description="Send the budget", completed=True, due_at=due
+        user_id="u1",
+        action_item_id="task-1",
+        description="Send the budget",
+        completed=True,
+        due_at=due,
+        status='completed',
+        deleted=False,
     )
 
 
@@ -582,7 +697,13 @@ def test_unchecking_a_conversation_task_rearms_its_reminder(router):
 
     mark.assert_called_once_with("u1", "task-1", False)
     reminder.assert_called_once_with(
-        user_id="u1", action_item_id="task-1", description="Send the budget", completed=False, due_at=due
+        user_id="u1",
+        action_item_id="task-1",
+        description="Send the budget",
+        completed=False,
+        due_at=due,
+        status='active',
+        deleted=False,
     )
 
 

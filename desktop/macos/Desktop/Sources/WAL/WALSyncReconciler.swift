@@ -27,9 +27,11 @@ final class WALSyncReconciler {
   }
 
   /// Poll each distinct `jobId` among `.uploaded` WALs once and apply terminal transitions.
+  /// Jobs are looked up with `ownerID`'s session only.
   func reconcileUploadedWals(
     wals: inout [WALEntry],
-    walDirectory: URL?
+    walDirectory: URL?,
+    ownerID: String? = nil
   ) async -> Bool {
     var byJob: [String: [WALEntry]] = [:]
     for wal in wals where wal.status == .uploaded {
@@ -44,7 +46,7 @@ final class WALSyncReconciler {
     for jobId in entries {
       guard let members = byJob[jobId] else { continue }
       let memberIds = members.map(\.id)
-      let fetch = await apiClient.fetchSyncJobStatus(jobId: jobId)
+      let fetch = await apiClient.fetchSyncJobStatus(jobId: jobId, expectedOwnerId: ownerID)
       let didChange = WALCloudSyncLogic.applyReconcileFetch(
         wals: &wals,
         memberWalIds: memberIds,

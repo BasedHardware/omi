@@ -29,8 +29,15 @@ class TranslationMetrics(Protocol):
 
     def decision(self, target_language: str, decision: str, reason: str) -> None: ...
 
+    def demand(self, state: str, mode: str, platform: str) -> None: ...
+
+    def deprecated_provider(self, token: str) -> None: ...
+
 
 class NoopTranslationMetrics:
+    def demand(self, state: str, mode: str, platform: str) -> None:
+        return None
+
     def cache(self, layer: str, result: str) -> None:
         return None
 
@@ -55,6 +62,9 @@ class NoopTranslationMetrics:
         return None
 
     def decision(self, target_language: str, decision: str, reason: str) -> None:
+        return None
+
+    def deprecated_provider(self, token: str) -> None:
         return None
 
 
@@ -107,6 +117,29 @@ class PrometheusTranslationMetrics:
             'Translations skipped',
             ['target_lang', 'reason'],
         )
+        self._demand = _counter(
+            'omi_translation_demand_reports_total',
+            'Socket-local transcript visibility reports and expiry decisions',
+            ['state', 'mode', 'platform'],
+        )
+        self._deprecated_providers = _counter(
+            'omi_translation_deprecated_provider_tokens_total',
+            'Translation calls whose TRANSLATION_SERVICE_MODELS used a retired Luna spelling',
+            ['token'],
+        )
+
+    def demand(self, state: str, mode: str, platform: str) -> None:
+        state_label = (
+            state
+            if state in {'legacy_unknown', 'legacy_stale', 'viewed', 'hidden', 'lease_expired', 'closed'}
+            else 'other'
+        )
+        mode_label = mode if mode in {'shadow', 'enforced'} else 'other'
+        platform_label = platform if platform in {'ios', 'android', 'macos', 'web', 'unknown'} else 'other'
+        self._demand.labels(state=state_label, mode=mode_label, platform=platform_label).inc()
+
+    def deprecated_provider(self, token: str) -> None:
+        self._deprecated_providers.labels(token=token if token in {'gemini', 'google'} else 'other').inc()
 
     def cache(self, layer: str, result: str) -> None:
         self._cache_ops.labels(layer=_bounded(layer), result=_bounded(result)).inc()
@@ -179,7 +212,7 @@ def _bounded(value: str) -> str:
 
 def _bounded_provider(value: str) -> str:
     normalized = _bounded(value)
-    return normalized if normalized in {'google', 'gemini', 'nllb', 'cache'} else 'other'
+    return normalized if normalized in {'luna', 'nllb', 'cache'} else 'other'
 
 
 def _bounded_language(value: str) -> str:
@@ -206,6 +239,7 @@ def _bounded_reason(value: str) -> str:
         in {
             'empty',
             'target_language',
+            'unsupported_target',
             'cached',
             'unchanged',
             'near_copy',
@@ -213,6 +247,13 @@ def _bounded_reason(value: str) -> str:
             'uncertain',
             'eligible',
             'output_guard',
+            'no_demand',
+            'budget_denied',
+            'duplicate_suppressed',
+            'redis_unavailable',
+            'oversized',
+            'stale_result',
+            'lease_lost',
         }
         else 'other'
     )

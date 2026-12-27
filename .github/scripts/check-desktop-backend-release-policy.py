@@ -94,7 +94,7 @@ def _validate_production_python_runtime(text: str, *, workflow: str) -> list[str
         "REDIS_DB_PASSWORD=DESKTOP_REDIS_DB_PASSWORD:latest",
         "REDIS_DB_HOST=DESKTOP_REDIS_DB_HOST:latest",
         "REDIS_DB_PORT=DESKTOP_REDIS_DB_PORT:latest",
-        "--remove-secrets=PINECONE_API_KEY,PINECONE_HOST,/secrets/firebase/service-account.json",
+        "--remove-secrets=PINECONE_API_KEY,PINECONE_HOST,AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,/secrets/firebase/service-account.json",
         "--remove-env-vars=GOOGLE_APPLICATION_CREDENTIALS,",
     ):
         if fragment not in text:
@@ -112,8 +112,16 @@ def _validate_production_python_runtime(text: str, *, workflow: str) -> list[str
         "REDIS_DB_PASSWORD=REDIS_DB_PASSWORD:latest",
         "REDIS_DB_HOST=REDIS_DB_HOST:latest",
         "REDIS_DB_PORT=REDIS_DB_PORT:latest",
+        # V2 producers and feed/outcome routes run on the main backend, not this service.
+        # Do not introduce an unnecessary Secret Manager dependency for its runtime SA.
+        "PROACTIVITY_REDIS_",
         "PINECONE_API_KEY=",
         "PINECONE_HOST=",
+        # Retired Agent VM keys (SCA-7071): leaked publicly, revoked; never bind them again.
+        "AGENT_ANTHROPIC_API_KEY=",
+        "AGENT_GEMINI_API_KEY=",
+        # Retired desktop client-config key; never bind it again.
+        "DESKTOP_LEGACY_ANTHROPIC_KEY=",
     ):
         if forbidden in text:
             errors.append(f"{workflow}: forbidden production runtime configuration {forbidden!r}")
@@ -339,16 +347,16 @@ def validate_deploy_workflow(text: str, *, production: bool) -> list[str]:
             "DEVELOPMENT_DESKTOP_BACKEND_URL: https://desktop-backend-dt5lrfkkoa-uc.a.run.app",
             'revision_suffix="${image_tag}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"',
             "--service-account=dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com",
-            "--remove-secrets=/secrets/firebase/service-account.json",
+            "--remove-secrets=AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,/secrets/firebase/service-account.json",
             "FIREBASE_AUTH_PROJECT_ID=${{ env.FIREBASE_AUTH_PROJECT_ID }}",
             "FIREBASE_PROJECT_ID=${{ env.FIREBASE_AUTH_PROJECT_ID }}",
             "GOOGLE_CLOUD_PROJECT=${{ vars.GCP_PROJECT_ID }}",
             "USE_VERTEX_AI=true",
             "GCP_LOCATION=us-central1",
             "FIREBASE_API_KEY=FIREBASE_API_KEY:latest",
-            "FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT: ${{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}",
-            '--signer-service-account "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT"',
-            'if [[ -z "${FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT:-}" ]]; then',
+            "FIREBASE_PROBE_PASSWORD_SECRET: FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS",
+            '--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET"',
+            'if [[ -z "${FIREBASE_PROBE_PASSWORD_SECRET:-}" ]]; then',
         ):
             if fragment not in text:
                 errors.append(f"{workflow}: missing development traffic guard {fragment!r}")
@@ -361,18 +369,21 @@ def validate_deploy_workflow(text: str, *, production: bool) -> list[str]:
                     "--remove-env-vars" in line and credential_env in line for line in desktop_block.splitlines()
                 ):
                     errors.append(f"{workflow}: candidate must remove inherited {credential_env} for dev ADC")
+        if "DESKTOP_LEGACY_ANTHROPIC_KEY=" in text:
+            errors.append(f"{workflow}: retired desktop client-config key must not be bound")
         if "GCP_SERVICE_ACCOUNT:latest" in text or "GCP_SERVICE_ACCOUNT=GCP_SERVICE_ACCOUNT" in text:
             errors.append(
                 f"{workflow}: the Firebase probe signer must never become desktop-backend runtime configuration"
             )
         if "${{ secrets.GCP_SERVICE_ACCOUNT }}" in text:
-            # Phase C credential rotation: the development probe signs via IAM
-            # signJwt as vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT. A JSON
-            # key staged through this secret is exactly the material this
-            # policy exists to keep out of the runner.
             errors.append(
-                f"{workflow}: development probe signing must use the named signer "
-                'vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT, not the GCP_SERVICE_ACCOUNT key secret'
+                f"{workflow}: development probe auth must use the fixed synthetic user password secret "
+                "FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS, not the GCP_SERVICE_ACCOUNT key secret"
+            )
+        if "--signer-service-account" in text or "FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT" in text:
+            errors.append(
+                f"{workflow}: development probe auth must use --probe-password-secret "
+                "(fixed synthetic user), not IAM signJwt via --signer-service-account"
             )
         if "FIREBASE_AUTH_PROJECT_ID: based-hardware-dev" in text or "FIREBASE_PROJECT_ID=based-hardware-dev" in text:
             errors.append(f"{workflow}: development serving must retain the production Firebase project")

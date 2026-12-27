@@ -10,5 +10,9 @@ export function friendlyConversationError(raw: string): string {
   if (low.includes('404') || low.includes('not found')) {
     return 'This conversation no longer exists.'
   }
+  // The server keeps this conversation behind a paid plan; trying again can't help.
+  if (low.includes('status code 402')) {
+    return 'You need a paid plan to open this conversation. Upgrade in Settings, under Plan & Usage.'
+  }
   return 'Couldn’t load this conversation.'
 }

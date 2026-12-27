@@ -31,7 +31,7 @@ because the digest bound only words; once it binds attribution, two
 transcripts that render differently must not share a digest. The empty
 text frame is ASCII ``0\\n``. Whitespace-only text is that same empty frame
 after strip, not a skipped segment. Only an empty *list* hashes the empty
-byte string. from-segments still 422s empty text
+byte string. from-segments never stores empty text
 (``stored_transcript_segment`` returns ``None``); that ingest path is not a
 reason to omit empty rows other writers already persist. Clients hashing
 their JSON must include an empty-text segment's speaker, ``speaker_id``,
@@ -206,7 +206,7 @@ def canonical_segment(segment: Any) -> CanonicalSegment:
     Empty-after-strip text is still returned: the empty text frame plus the
     identity the renderer would emit. Clients apply this same
     canonicalization to their JSON before hashing. ``stored_transcript_segment``
-    separately returns ``None`` because from-segments 422s empty text.
+    separately returns ``None`` because from-segments never stores empty text.
     """
     text = _segment_field(segment, 'text')
     speaker = _segment_field(segment, 'speaker', DEFAULT_SPEAKER)
@@ -235,6 +235,9 @@ def stored_transcript_segment(segment: Any) -> TranscriptSegment | None:
         speaker_id=kept.speaker_id,
         is_user=kept.is_user,
         person_id=kept.person_id,
+        stt_provider=(
+            segment.get('stt_provider') if isinstance(segment, Mapping) else getattr(segment, 'stt_provider', None)
+        ),
         start=_segment_timing(segment, 'start', 0.0),
         end=_segment_timing(segment, 'end', 1.0),
     )
@@ -338,6 +341,19 @@ def transcript_sha256_for_binding(segments: Iterable[Any] | None) -> str | None:
     items = list(segments or [])
     if not stored_transcript_is_canonical(items):
         return None
+    # v5 predates scope-aware unnamed-voice labels. Preserve its wire framing,
+    # but never trust a projection when an unbound scope can change attribution.
+    # None (legacy/unscoped) is a scope too. Bound people and the owner do not
+    # acquire unnamed-voice ordinals, so their scopes do not affect this guard.
+    scopes: set[str | None] = set()
+    for segment in items:
+        kept = canonical_segment(segment)
+        if kept.is_user or kept.person_id:
+            continue
+        scope = _raw_field(segment, 'speaker_id_scope')
+        scopes.add(scope if isinstance(scope, str) else None)
+        if len(scopes) > 1:
+            return None
     return transcript_sha256(items)
 
 

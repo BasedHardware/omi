@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from google.cloud.firestore_v1 import FieldFilter, LastUpdateOption, Query
 
 from config.memory_confidence import CONFIDENCE_BANDS
+from database.legal_holds import assert_destructive_gate_still_ours
 from database import memory_ledger
 from database.firestore_index_registry import (
     REVIEW_QUEUE_BY_CONFLICT_QUERY,
@@ -21,10 +22,9 @@ from database.memory_non_active_routes import (
     NonActiveRouteOutcome,
     persist_non_active_route_outcome,
 )
-from database.read_boundary import parse_snapshot_or_none
-from models.memory_review import build_memory_review_conflict
+from database.read_boundary import parse_snapshot_or_none, parse_snapshot_strict
 from models.product_memory import MemoryItem, MemoryItemStatus
-from ._client import db
+from ._client import db, get_firestore_client
 
 users_collection = 'users'
 review_queue_collection = 'memory_review_queue'
@@ -38,6 +38,8 @@ REVIEW_LIST_MAX_LIMIT = 500
 REVIEW_LIST_LEGACY_SCAN_LIMIT = 100
 REVIEW_LIST_LEGACY_CURSOR_SCHEMA_VERSION = 'memory_review_legacy_scan_cursor.v1'
 REVIEW_LIST_LEGACY_CREATED_AT_SENTINEL = datetime.min.replace(tzinfo=timezone.utc)
+REVIEW_EXPIRE_PAGE_SIZE = 100
+REVIEW_EXPIRE_REASON = 'review_queue_expired_by_owner'
 _UNREAD_SOURCE_SNAPSHOT = object()
 
 ACTION_POLICY: Dict[str, Set[str]] = {
@@ -47,13 +49,14 @@ ACTION_POLICY: Dict[str, Set[str]] = {
     'contradicted': {'uncertainty_history'},
     'rejected': {'audit_debug'},
     'dropped': set(),
+    'expired': set(),
     'tombstoned': set(),
     'source_tombstoned': set(),
 }
 
 
 def permitted_uses(status: str) -> Set[str]:
-    return ACTION_POLICY.get(status or 'accepted', ACTION_POLICY['accepted'])
+    return ACTION_POLICY.get(status, set())
 
 
 def can_use_for_action(status: str, action_kind: str) -> bool:
@@ -62,46 +65,68 @@ def can_use_for_action(status: str, action_kind: str) -> bool:
     return bool(permitted_uses(status))
 
 
-def impact_score(new_fact: Dict[str, Any], conflict_fact: Dict[str, Any]) -> float:
-    qualifiers_raw: object = new_fact.get('qualifiers')
-    qualifiers: Dict[str, Any] = cast(Dict[str, Any], qualifiers_raw) if isinstance(qualifiers_raw, dict) else {}
-    importance = qualifiers.get('importance', new_fact.get('importance', 0.5))
-    new_veracity: float = cast(float, new_fact.get('veracity') or 0.0)
-    conflict_veracity: float = cast(float, conflict_fact.get('veracity') or 0.0)
-    return float(importance) * abs(conflict_veracity - new_veracity)
-
-
-def should_escalate_conflict(new_fact: Dict[str, Any], conflict_fact: Dict[str, Any]) -> bool:
-    new_veracity: float = cast(float, new_fact.get('veracity') or 0.0)
-    conflict_veracity: float = cast(float, conflict_fact.get('veracity') or 0.0)
-    ambiguous = new_veracity < CONFIDENCE_BANDS['medium'] and conflict_veracity >= CONFIDENCE_BANDS['high']
-    return ambiguous and impact_score(new_fact, conflict_fact) >= 0.1
-
-
-def create_review_conflict(
+def expire_review_conflicts(
     uid: str,
     *,
-    fact: Dict[str, Any],
-    conflict_with: List[str],
-    source_commit_id: Optional[str] = None,
-    source_short_term_id: Optional[str] = None,
-    impact: Optional[float] = None,
-    ttl_hours: int = 72,
-    db_client: Any = None,
-) -> Dict[str, Any]:
-    item = build_memory_review_conflict(
-        fact=fact,
-        conflict_with=conflict_with,
-        source_commit_id=source_commit_id,
-        source_short_term_id=source_short_term_id,
-        impact=impact,
-        ttl_hours=ttl_hours,
-    )
-    client = db_client if db_client is not None else db
-    client.collection(users_collection).document(uid).collection(review_queue_collection).document(
-        item["review_id"]
-    ).set(item)
-    return item
+    created_before: datetime,
+    dry_run: bool = True,
+    firestore_client: Any = None,
+) -> Dict[str, Dict[str, int]]:
+    """Retire old pending reviews without invoking any memory resolution authority.
+
+    Counts cover eligible rows only, grouped by resulting status and authority.
+    Scan document IDs so sparse historical rows need no new composite index.
+    A concurrent update fails the precondition instead of overwriting a decision;
+    rerunning is safe, including after a partially completed pass.
+    """
+    if created_before.tzinfo is None or created_before.utcoffset() is None:
+        raise ValueError('created_before must be timezone-aware')
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    queue_ref = client.collection(users_collection).document(uid).collection(review_queue_collection)
+    query = queue_ref.select(['status', 'authority', 'created_at']).order_by('__name__')
+    counts: Dict[str, Dict[str, int]] = {}
+    cursor: Any = None
+    while True:
+        page_query = query.start_after(cursor) if cursor is not None else query
+        documents = list(page_query.limit(REVIEW_EXPIRE_PAGE_SIZE).stream())
+        if not documents:
+            break
+        for document in documents:
+            item = document.to_dict() or {}
+            status = item.get('status')
+            created_at = item.get('created_at')
+            if status not in {'pending', 'pending_review'}:
+                continue
+            if (
+                not isinstance(created_at, datetime)
+                or created_at.tzinfo is None
+                or created_at.utcoffset() is None
+                or created_at >= created_before
+            ):
+                continue
+            authority = item.get('authority')
+            authority = (
+                'canonical_memory' if authority == 'canonical_memory' else 'legacy' if not authority else 'other'
+            )
+            if not dry_run:
+                now = datetime.now(timezone.utc)
+                document.reference.update(
+                    {
+                        'status': 'expired',
+                        'resolved_at': now,
+                        'updated_at': now,
+                        'reason': REVIEW_EXPIRE_REASON,
+                        'permitted_uses': [],
+                    },
+                    option=LastUpdateOption(document.update_time),
+                )
+                status = 'expired'
+            status_counts = counts.setdefault(status, {})
+            status_counts[authority] = status_counts.get(authority, 0) + 1
+        if len(documents) < REVIEW_EXPIRE_PAGE_SIZE:
+            break
+        cursor = documents[-1]
+    return counts
 
 
 def purge_stale_review_conflicts_for_memories(
@@ -112,8 +137,15 @@ def purge_stale_review_conflicts_for_memories(
     db_client: Any = None,
     include_legacy_commits: bool = False,
     preserve_source_replacement_receipts: bool = False,
+    revalidate_gate: bool = False,
+    gate_kind: str = "explicit_memory_deletion",
+    keep_live: bool = False,
 ) -> List[str]:
-    """Purge every review-derived record that references removed memories."""
+    """Purge every review-derived record that references removed memories.
+
+    ``keep_live`` is for a delivery that may be older than the memory: it deletes only what the
+    stored memories, read after the reviews, show to be stale. A deletion never passes it.
+    """
     target_ids = sorted({memory_id for memory_id in memory_ids if memory_id})
     if not target_ids:
         return []
@@ -151,7 +183,10 @@ def purge_stale_review_conflicts_for_memories(
                 page = list(page_query.limit(REVIEW_PURGE_PAGE_SIZE).stream())
                 if not page:
                     break
+                live = _live_review_ids(uid, page, set(target_chunk), db_client=client) if keep_live else set()
                 for doc in page:
+                    if doc.id in live:
+                        continue
                     document_path = str(getattr(doc.reference, 'path', '') or f'{uid}:{doc.id}')
                     if document_path in seen_documents:
                         continue
@@ -167,15 +202,23 @@ def purge_stale_review_conflicts_for_memories(
                     # material, so even a redacted row is a dictionary oracle.
                     # The server-keyed deletion receipt is the only surviving
                     # audit fence; remove this derived document whole.
+                    if revalidate_gate:
+                        assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=client)
                     doc.reference.delete()
                     purged.add(str(item.get('review_id') or doc.id))
 
                 if len(page) < REVIEW_PURGE_PAGE_SIZE:
                     break
                 cursor = page[-1]
+    if keep_live:
+        # Correction history of a memory that still exists is its owner's audit trail.
+        stored = _read_memory_items(uid, target_ids, db_client=client)
+        target_ids = [memory_id for memory_id in target_ids if _memory_is_gone(stored.get(memory_id))]
     _purge_correction_history_for_memories(
         uid,
         target_ids,
+        revalidate_gate=revalidate_gate,
+        gate_kind=gate_kind,
         reason=reason,
         db_client=client,
     )
@@ -185,8 +228,45 @@ def purge_stale_review_conflicts_for_memories(
             target_ids,
             firestore_client=client,
             preserve_source_replacement_receipts=preserve_source_replacement_receipts,
+            revalidate_gate=revalidate_gate,
+            gate_kind=gate_kind,
         )
     return sorted(purged)
+
+
+def _read_memory_items(uid: str, memory_ids: List[str], *, db_client: Any) -> Dict[str, MemoryItem]:
+    """Stored memories by id. A malformed one raises, so a caller cannot take it for a deleted one."""
+    path = f'{users_collection}/{uid}/memory_items'
+    refs = [db_client.document(f'{path}/{memory_id}') for memory_id in memory_ids]
+    found = (snapshot for snapshot in db_client.get_all(refs) if snapshot.exists) if refs else ()
+    return {snapshot.id: parse_snapshot_strict(MemoryItem, snapshot) for snapshot in found}
+
+
+def _memory_is_gone(item: Optional[MemoryItem]) -> bool:
+    return item is None or item.status == MemoryItemStatus.tombstoned
+
+
+def _live_review_ids(uid: str, page: List[Any], target_ids: Set[str], *, db_client: Any) -> Set[str]:
+    """Pending reviews on this page that still ask about their memory's current revision.
+
+    Canonical apply writes a memory and its review in one transaction, and the memories are read
+    here after the reviews. So a review that does not match has been overtaken for good, and one
+    that does match is newer than the delivery asking for the purge.
+    """
+    reviews = {doc.id: cast(Dict[str, Any], doc.to_dict() or {}) for doc in page}
+    needed = {
+        review_id: {str(review.get('fact_id') or '')} | (_review_referenced_memory_ids(review) & target_ids)
+        for review_id, review in reviews.items()
+        if _is_canonical_review_item(review) and review.get('status') in {'pending', 'pending_review'}
+    }
+    memory_ids = sorted({memory_id for ids in needed.values() for memory_id in ids if memory_id})
+    stored = _read_memory_items(uid, memory_ids, db_client=db_client)
+    return {
+        review_id
+        for review_id, ids in needed.items()
+        if not any(_memory_is_gone(stored.get(memory_id)) for memory_id in ids)
+        and _review_matches_source(reviews[review_id], stored[reviews[review_id]['fact_id']])
+    }
 
 
 def _contains_deleted_memory_identity(value: Any, target_ids: Set[str]) -> bool:
@@ -207,6 +287,8 @@ def _purge_correction_history_for_memories(
     *,
     reason: str,
     db_client: Any,
+    revalidate_gate: bool = False,
+    gate_kind: str = "explicit_memory_deletion",
 ) -> List[str]:
     """Exhaustively scrub legacy and current correction rows for deleted IDs.
 
@@ -241,6 +323,8 @@ def _purge_correction_history_for_memories(
             # payload redaction alone cannot meet source-identifier deletion.
             # The canonical deletion receipt is the bounded audit authority;
             # derived correction history is removed completely.
+            if revalidate_gate:
+                assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=db_client)
             doc.reference.delete()
             scrubbed.append(str(item.get('correction_id') or doc.id))
         if len(page) < REVIEW_PURGE_PAGE_SIZE:
@@ -274,6 +358,17 @@ def _review_conflict_sort_key(item: Dict[str, Any]) -> tuple[float, datetime]:
     return (impact_value, created_value)
 
 
+def _review_matches_source(item: Dict[str, Any], source: MemoryItem) -> bool:
+    """Whether a canonical review was written for exactly this revision of its memory."""
+    return (
+        source.status == MemoryItemStatus.active
+        and source.ledger_commit_id == item.get('source_commit_id')
+        and source.item_revision == item.get('source_item_revision')
+        and source.content_hash == item.get('source_content_hash')
+        and (source.promotion or {}).get('route') == 'review'
+    )
+
+
 def _authoritative_canonical_review_projection(
     uid: str,
     item: Dict[str, Any],
@@ -304,13 +399,7 @@ def _authoritative_canonical_review_projection(
     source = parse_snapshot_or_none(MemoryItem, snapshot)
     if source is None:
         return {**redacted, 'status': 'tombstoned', 'reason': 'canonical_review_source_invalid'}
-    if (
-        source.status != MemoryItemStatus.active
-        or source.ledger_commit_id != item.get('source_commit_id')
-        or source.item_revision != item.get('source_item_revision')
-        or source.content_hash != item.get('source_content_hash')
-        or (source.promotion or {}).get('route') != 'review'
-    ):
+    if not _review_matches_source(item, source):
         return {**redacted, 'status': 'tombstoned', 'reason': 'canonical_review_source_stale'}
     return item
 
@@ -398,9 +487,9 @@ def _repair_scanned_review_documents(
             raise RuntimeError('review queue snapshot is missing its document reference')
         update_time = getattr(document, 'update_time', None)
         if update_time is None:
-            reference.update(update)
-        else:
-            reference.update(update, option=LastUpdateOption(update_time))
+            # Without a snapshot version this repair cannot protect a concurrent resolution.
+            continue
+        reference.update(update, option=LastUpdateOption(update_time))
 
 
 def _legacy_scan_cursor_ref(uid: str, status: str) -> Any:

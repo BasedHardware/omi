@@ -51,28 +51,23 @@ from routers.listen.conversations import LiveConversationController
 
 
 class OutOfMemoryError(Exception):
-    """Shape-matched to redis.exceptions.OutOfMemoryError by class name.
-
-    Defined locally (not imported) so the name-match logic in
-    ``_cache_set_fail_open`` — which cannot import the type from redis-py
-    typings — is exercised exactly as it runs in production.
-    """
+    """Local stand-in for supervisor tests that raise outside the Redis matcher."""
 
 
 class _MaxMemorySocket:
-    """Redis socket at maxmemory: every write command raises OOM."""
+    """Redis socket at maxmemory: every write command raises redis-py OOM."""
 
     def set(self, key: str, value: Any, ex: Optional[int] = None) -> None:
-        raise OutOfMemoryError("command not allowed when used memory > 'maxmemory'.")
+        raise redis_db.redis.exceptions.OutOfMemoryError("command not allowed when used memory > 'maxmemory'.")
 
     def expire(self, key: str, ttl: int) -> None:
-        raise OutOfMemoryError("command not allowed when used memory > 'maxmemory'.")
+        raise redis_db.redis.exceptions.OutOfMemoryError("command not allowed when used memory > 'maxmemory'.")
 
     def get(self, key: str) -> Optional[bytes]:
         return None
 
     def delete(self, key: str) -> None:
-        raise OutOfMemoryError("command not allowed when used memory > 'maxmemory'.")
+        raise redis_db.redis.exceptions.OutOfMemoryError("command not allowed when used memory > 'maxmemory'.")
 
 
 class _RecordingSocket:
@@ -209,7 +204,7 @@ class _Host:
             if read_site is not None and 'LISTEN_CLIENT_ID_PROBE' in str(read_site):
                 return self._client_probe.get(args[1])
             return self._lifecycle_conversations.get(args[1])
-        if fn.__name__ == 'retrieve_in_progress_conversation':
+        if fn.__name__ == 'conversation_to_resume':
             return self._retrieve_in_progress
         if fn.__name__ == 'get_meetings_in_time_range':
             return self._meetings
@@ -643,6 +638,7 @@ def test_retrieve_in_progress_conversation_falls_back_to_firestore(monkeypatch: 
     monkeypatch.setattr(pc.redis_db, 'get_in_progress_conversation_id', _empty_pointer)
     monkeypatch.setattr(pc.conversations_db, 'get_conversation', lambda *a, **k: None)
     monkeypatch.setattr(pc.conversations_db, 'get_in_progress_conversation', _firestore_in_progress)
+    monkeypatch.setattr(pc, 'deleted_ids', lambda *_: set())
 
     assert (pc.retrieve_in_progress_conversation('uid-1') or {}).get('id') == 'conv-fs'
 
@@ -667,6 +663,7 @@ def test_retrieve_in_progress_conversation_prefers_pointer_when_present(
         return None
 
     monkeypatch.setattr(pc.conversations_db, 'get_in_progress_conversation', _firestore_in_progress)
+    monkeypatch.setattr(pc, 'deleted_ids', lambda *_: set())
 
     assert (pc.retrieve_in_progress_conversation('uid-1') or {}).get('id') == 'conv-redis'
 
@@ -682,7 +679,7 @@ def test_meeting_context_reader_survives_raising_redis():
 
     class _RaisingGetSocket(_MaxMemorySocket):
         def get(self, key: str) -> Optional[bytes]:
-            raise OutOfMemoryError("command not allowed when used memory > 'maxmemory'.")
+            raise redis_db.redis.exceptions.OutOfMemoryError("command not allowed when used memory > 'maxmemory'.")
 
     conversation = Conversation(
         id='conv-1',

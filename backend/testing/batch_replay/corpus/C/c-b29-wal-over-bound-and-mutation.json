@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "name": "c-b29-wal-over-bound-and-mutation",
+  "tier": "C",
+  "rules": [
+    "B29"
+  ],
+  "clock": {
+    "epoch": "2026-01-02T12:00:00Z",
+    "mode": "virtual"
+  },
+  "policy": {
+    "batch_unit_policy": {
+      "schema_version": 1,
+      "batch_enabled": true,
+      "batch_percent": 100.0,
+      "live_admission_enabled": true,
+      "live_record_enabled": true
+    },
+    "flags": {
+      "max_unit_seconds": 35,
+      "BATCH_SHARD_SPREAD_ENABLED": false,
+      "lease_seconds": 120
+    }
+  },
+  "owners": [
+    {
+      "ref": "o1",
+      "id": "replay-c-b29-wal-over-bound-and-mutation-o1",
+      "privacy_generation": 1,
+      "funding": {
+        "generation": 3,
+        "exhausted": false,
+        "own_key": false
+      }
+    }
+  ],
+  "audio": [
+    {
+      "ref": "a-u1",
+      "generator": "public_libri",
+      "seconds": 35,
+      "seed": 0,
+      "sha256": "d556fb4755433205499fe48c4dc03e69703aad7cb9b8385d2e41be7e536b3701"
+    },
+    {
+      "ref": "a-u2",
+      "generator": "public_libri",
+      "seconds": 35,
+      "seed": 1,
+      "sha256": "f2b4c685fa4145d875384fd29198c869eb14619a4a002b2b71b009e0c5ef9b09"
+    },
+    {
+      "ref": "a-u3",
+      "generator": "public_libri",
+      "seconds": 35,
+      "seed": 2,
+      "sha256": "5064d1276100b0f462535198659a547e2cbf49b1ed973d67dd2aa1bdbda69702"
+    },
+    {
+      "ref": "a-u4",
+      "generator": "public_libri",
+      "seconds": 35,
+      "seed": 3,
+      "sha256": "e12fcf9e065fa84e4f3d0561bb532f9067dd23d7446cce02740be17d0eb95589"
+    },
+    {
+      "ref": "a-u5",
+      "generator": "public_libri",
+      "seconds": 35,
+      "seed": 4,
+      "sha256": "1cdd3d027fbd18bab36042476cb9778ad78b9dcc0be5caf69776c57922c6d38a"
+    }
+  ],
+  "uploads": [
+    {
+      "ref": "u1",
+      "owner": "o1",
+      "audio": [
+        "a-u1"
+      ],
+      "mode": "wal_bundle",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b29-wal-over-bound-and-mutation-c-u1",
+      "device": "d1",
+      "wal": {
+        "file_count": 21
+      }
+    },
+    {
+      "ref": "u2",
+      "owner": "o1",
+      "audio": [
+        "a-u2"
+      ],
+      "mode": "wal_bundle",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b29-wal-over-bound-and-mutation-c-u2",
+      "device": "d1",
+      "wal": {
+        "file_bytes": 16777217
+      }
+    },
+    {
+      "ref": "u3",
+      "owner": "o1",
+      "audio": [
+        "a-u3"
+      ],
+      "mode": "wal_bundle",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b29-wal-over-bound-and-mutation-c-u3",
+      "device": "d1",
+      "wal": {
+        "total_bytes": 167772161
+      }
+    },
+    {
+      "ref": "u4",
+      "owner": "o1",
+      "audio": [
+        "a-u4"
+      ],
+      "mode": "wal_bundle",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b29-wal-over-bound-and-mutation-c-u4",
+      "device": "d1",
+      "wal": {
+        "frames_per_file": 200001
+      }
+    },
+    {
+      "ref": "u5",
+      "owner": "o1",
+      "audio": [
+        "a-u5"
+      ],
+      "mode": "wal_bundle",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b29-wal-over-bound-and-mutation-c-u5",
+      "device": "d1",
+      "wal": {
+        "mutate_after_inspect": true
+      }
+    }
+  ],
+  "recognizer": {
+    "timeline": "public-libri-v1",
+    "faults": {}
+  },
+  "script": [
+    {
+      "do": "upload",
+      "upload": "u1"
+    },
+    {
+      "do": "upload",
+      "upload": "u2"
+    },
+    {
+      "do": "upload",
+      "upload": "u3"
+    },
+    {
+      "do": "upload",
+      "upload": "u4"
+    },
+    {
+      "do": "upload",
+      "upload": "u5"
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "checkpoint"
+    }
+  ],
+  "requires": [
+    "wal_bundle"
+  ]
+}

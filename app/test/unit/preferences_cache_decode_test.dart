@@ -79,8 +79,29 @@ void main() {
       expect(prefs.getPersonById('p1')?.name, 'Alex');
     });
 
-    test('cachedConversations', () async {
+    test('getPersonById decodes the people once per write', () async {
       final prefs = await _prefs();
+      expect(prefs.getPersonById('p1'), isNull);
+      prefs.cachedPeople = [_person('p1'), _person('p2')];
+      final first = prefs.getPersonById('p1');
+      expect(first?.name, 'Alex');
+      expect(prefs.getPersonById('p1'), same(first), reason: 'a header asks once per line');
+      prefs.addCachedPerson(_person('p3'));
+      expect(prefs.getPersonById('p3'), isNotNull);
+      prefs.removeCachedPerson('p1');
+      expect(prefs.getPersonById('p1'), isNull);
+      prefs.clearAccountDisplayData('user-1');
+      expect(prefs.getPersonById('p2'), isNull);
+      // A new process, or a new account's preferences, never answers from the last one's people.
+      final restored = await _prefs({
+        'cachedPeople': [jsonEncode(_person('p2').toJson())]
+      });
+      expect(restored.getPersonById('p2')?.name, 'Alex');
+      expect(restored.getPersonById('p1'), isNull);
+    });
+
+    test('cachedConversations', () async {
+      final prefs = await _prefs({'uid': 'fixture-owner'});
       prefs.cachedConversations = [_conversation('c1')];
       await _appendUnreadable(prefs, 'cachedConversations');
       expect(prefs.cachedConversations.map((c) => c.id), ['c1']);
@@ -107,32 +128,20 @@ void main() {
       expect(prefs.pendingMemories.map((m) => m.id), ['pending-1']);
     });
 
-    test('cachedMemories preserves temporal assessment fields', () async {
+    test('cachedMemories ignores retired temporal assessment fields', () async {
       final prefs = await _prefs({'uid': 'user-1'});
-      prefs.cachedMemories = [
-        Memory(
-          id: 'cached-1',
-          uid: 'user-1',
-          content: 'cached',
-          category: MemoryCategory.manual,
-          createdAt: DateTime.utc(2026),
-          updatedAt: DateTime.utc(2026),
-          visibility: MemoryVisibility.private,
-          asOf: DateTime.utc(2026, 9, 12),
-          currency: 0.7,
-          currencyBand: 'fading',
-          beliefComputedAt: DateTime.utc(2026, 9, 13),
-        ),
-      ];
-      expect(prefs.cachedMemories.single.currencyBand, 'fading');
-      expect(
-        prefs.cachedMemories.single.beliefComputedAt?.toUtc(),
-        DateTime.utc(2026, 9, 13),
-      );
-      expect(
-        prefs.cachedMemories.single.asOf?.toUtc(),
-        DateTime.utc(2026, 9, 12),
-      );
+      final legacy = _memory('cached-1').toJson()
+        ..['as_of'] = DateTime.utc(2026, 9, 12).toIso8601String()
+        ..['currency'] = 0.7
+        ..['currency_band'] = 'fading'
+        ..['belief_computed_at'] = DateTime.utc(2026, 9, 13).toIso8601String();
+      await prefs.saveStringList('cachedMemories:user-1', [jsonEncode(legacy)]);
+
+      final cached = prefs.cachedMemories.single;
+      expect(cached.id, 'cached-1');
+      expect(cached.content, 'unsynced');
+      expect(cached.toJson().containsKey('as_of'), isFalse);
+      expect(cached.toJson().containsKey('currency'), isFalse);
     });
   });
 

@@ -13,6 +13,10 @@ import {
 vi.mock('../analytics', () => ({ trackEvent: vi.fn() }))
 import { trackEvent } from '../analytics'
 
+vi.mock('../geminiClient', () => ({ generate: vi.fn(async () => 'note') }))
+import { generate as geminiGenerate } from '../geminiClient'
+import { GeminiLane } from '../../../../shared/geminiAttribution'
+
 // A transcript line with `n` words under a stable id.
 function line(id: string, n: number): TranscriptLine {
   return { id, text: Array.from({ length: n }, (_, i) => `w${i}`).join(' ') }
@@ -180,6 +184,38 @@ describe('LiveNotesMonitor', () => {
     expect(monitor.getNotes()).toHaveLength(0)
   })
 
+  it('keeps a note typed before the first words when the session connects', async () => {
+    const live = makeFakeLive()
+    const storage = makeFakeStorage()
+    const monitor = new LiveNotesMonitor(async () => 'ai', storage, live)
+    monitor.start()
+
+    await monitor.addManualNote('ask about the budget')
+    live.push([]) // connecting → live, nobody has spoken yet
+    expect(monitor.getNotes().map((n) => n.text)).toEqual(['ask about the budget'])
+
+    // The first words join the same session instead of starting a blank one.
+    live.push([line('a', 3)])
+    expect(monitor.getNotes()).toHaveLength(1)
+    expect(storage.createSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('adds a note typed after the conversation was saved to the notes on screen', async () => {
+    const live = makeFakeLive()
+    const monitor = new LiveNotesMonitor(async () => 'ai', makeFakeStorage(), live)
+    monitor.start()
+    live.push([line('a', 3)])
+    await monitor.addManualNote('first')
+    live.push([line('a', 3)], true)
+
+    await monitor.addManualNote('one more thing')
+    expect(monitor.getNotes().map((n) => n.text)).toEqual(['first', 'one more thing'])
+    expect(new Set(monitor.getNotes().map((n) => n.sessionId)).size).toBe(1)
+
+    live.push([line('b', 3)]) // the next conversation still starts blank
+    expect(monitor.getNotes()).toEqual([])
+  })
+
   it('edits and deletes notes', async () => {
     const live = makeFakeLive()
     const storage = makeFakeStorage()
@@ -263,5 +299,22 @@ describe('LiveNotesMonitor', () => {
     live.push([line('a', 500)])
     await vi.waitFor(() => expect(monitor.getNotes()).toHaveLength(1))
     expect(generator).toHaveBeenCalledTimes(4)
+  })
+
+  it('the default generator attributes the call to the liveNotes lane', async () => {
+    vi.mocked(geminiGenerate).mockClear()
+    const live = makeFakeLive()
+    const storage = makeFakeStorage()
+    const monitor = new LiveNotesMonitor(undefined, storage, live)
+    monitor.start()
+
+    live.push([line('a', 60)])
+    await vi.waitFor(() => expect(geminiGenerate).toHaveBeenCalled())
+    expect(vi.mocked(geminiGenerate).mock.calls[0][0]).toMatchObject({
+      model: 'gemini-2.5-flash',
+      lane: GeminiLane.liveNotes,
+      workload: 'extraction',
+      thinkingBudget: 0
+    })
   })
 })

@@ -1,0 +1,19 @@
+{
+  "name": "account_deletion_recheck_failed",
+  "description": "A check after an account wipe (T+0 or T+7) found leftovers, could not read a store, or the monitor itself failed.",
+  "filter": "resource.type=(\"cloud_run_revision\" OR \"k8s_container\") AND (textPayload =~ \"event=account_deletion_recheck_failed \" OR jsonPayload.message =~ \"event=account_deletion_recheck_failed \")",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {
+        "key": "stage",
+        "valueType": "STRING"
+      }
+    ]
+  },
+  "labelExtractors": {
+    "stage": "REGEXP_EXTRACT(textPayload, \"stage=([a-z0-9_]+)\")"
+  }
+}

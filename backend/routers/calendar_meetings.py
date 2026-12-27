@@ -1,12 +1,14 @@
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, ValidationError
+from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgument, ServiceUnavailable
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 import database.calendar_meetings as calendar_db
-from models.calendar_context import CalendarMeetingContext, MeetingParticipant
+from database.firestore_transaction_retry import FirestoreContentionExhausted, is_expired_transaction
+from models.calendar_context import CalendarMeetingContext, MeetingParticipant, MeetingParticipantSources
 from utils.other import endpoints as auth
 from utils.request_validation import CalendarMeetingsLimit
 
@@ -31,6 +33,12 @@ class StoreMeetingRequest(BaseModel):
     meeting_link: Optional[str] = Field(default=None, description="URL to join the meeting")
     participants: List[MeetingParticipant] = Field(default_factory=list, description="Meeting participants")
     notes: Optional[str] = Field(default=None, description="Meeting notes/description")
+    participant_sources: Optional[MeetingParticipantSources] = None
+
+    @field_validator('participant_sources', mode='before')
+    @classmethod
+    def discard_client_provenance(cls, value):
+        return None
 
 
 class StoreMeetingResponse(BaseModel):
@@ -64,18 +72,69 @@ def store_calendar_meeting(
         duration_minutes=duration_minutes,
         notes=request.notes,
         calendar_source=request.calendar_source,
+        participant_sources=request.participant_sources,
     )
     meeting_dict = meeting_context.model_dump()
     meeting_dict['end_time'] = end_utc
-    existing_meeting_id = calendar_db.get_meeting_id_by_calendar_event(
-        uid, request.calendar_event_id, request.calendar_source
-    )
-    if existing_meeting_id:
-        calendar_db.update_meeting(uid, existing_meeting_id, meeting_dict)
-        meeting_id = existing_meeting_id
-    else:
-        meeting_id = calendar_db.create_meeting(uid, meeting_dict)
+    # An event the device dropped and later restored is live again.
+    meeting_dict['removed_at'] = None
+    try:
+        existing_meeting_id = calendar_db.get_meeting_id_by_calendar_event(
+            uid, request.calendar_event_id, request.calendar_source
+        )
+        if existing_meeting_id:
+            calendar_db.update_meeting(uid, existing_meeting_id, meeting_dict)
+            meeting_id = existing_meeting_id
+        else:
+            meeting_id = calendar_db.create_meeting(uid, meeting_dict)
+    except (Aborted, DeadlineExceeded, FirestoreContentionExhausted, InvalidArgument, ServiceUnavailable) as exc:
+        if isinstance(exc, InvalidArgument) and not is_expired_transaction(exc):
+            raise
+        raise HTTPException(
+            status_code=503,
+            detail="Calendar meeting storage is temporarily unavailable. Retry with the same event ID and source.",
+            headers={'Retry-After': '1'},
+        ) from exc
     return StoreMeetingResponse(meeting_id=meeting_id, calendar_event_id=request.calendar_event_id)
+
+
+DEVICE_CALENDAR_SOURCES = frozenset({'ios_calendar', 'android_calendar'})
+_RECONCILE_MAX_WINDOW = timedelta(days=31)
+
+
+class ReconcileDeviceMeetingsRequest(BaseModel):
+    """The device's complete event-ID snapshot for one sync window."""
+
+    calendar_source: str
+    window_start: datetime
+    window_end: datetime
+    live_event_ids: List[str] = Field(default_factory=list, max_length=5000)
+
+
+class ReconcileDeviceMeetingsResponse(BaseModel):
+    removed: int
+
+
+@router.post('/v1/calendar/meetings/reconcile', response_model=ReconcileDeviceMeetingsResponse, tags=['calendar'])
+def reconcile_device_calendar_meetings(
+    request: ReconcileDeviceMeetingsRequest,
+    uid: str = Depends(auth.get_current_user_uid),
+):
+    """Tombstone future device-calendar meetings the phone no longer has (deleted, canceled or deselected).
+
+    Only future meetings are touched, so past meetings linked to conversations stay as they were.
+    """
+    if request.calendar_source not in DEVICE_CALENDAR_SOURCES:
+        raise HTTPException(status_code=422, detail="calendar_source must be a device calendar")
+    now = datetime.now(timezone.utc)
+    start = max(_to_utc(request.window_start), now)
+    end = min(_to_utc(request.window_end), now + _RECONCILE_MAX_WINDOW)
+    if end <= start:
+        return ReconcileDeviceMeetingsResponse(removed=0)
+    removed = calendar_db.mark_device_meetings_removed(
+        uid, request.calendar_source, start, end, set(request.live_event_ids), now
+    )
+    return ReconcileDeviceMeetingsResponse(removed=removed)
 
 
 @router.get('/v1/calendar/meetings/{meeting_id}', response_model=CalendarMeetingContext, tags=['calendar'])
@@ -90,7 +149,7 @@ def get_calendar_meeting(
         raise HTTPException(status_code=404, detail="Meeting not found")
 
     try:
-        return CalendarMeetingContext(**meeting)
+        return CalendarMeetingContext(**meeting).without_tile_provenance()
     except ValidationError as exc:
         # A malformed/legacy stored meeting cannot be rendered; treat it as unavailable
         # (the list endpoint already skips such records) rather than 500 the request. Log a
@@ -114,11 +173,12 @@ def list_calendar_meetings(
 ):
     """List calendar meetings within a date range"""
     meetings = calendar_db.list_meetings(uid, start_date=start_date, end_date=end_date, limit=limit)
+    meetings = [meeting for meeting in meetings if not meeting.get('removed_at')]
     # Skip any malformed stored meeting rather than 500 the whole list, so one bad
     # record cannot hide every other meeting the user has. Log a safe identifier plus
     # the exception class only: a ValidationError's str() renders the field input_value,
     # which for a meeting can be sensitive (title, participant emails, link, notes).
-    return CalendarMeetingContext.from_records(
+    contexts = CalendarMeetingContext.from_records(
         meetings,
         on_error=lambda record, exc: logger.warning(
             'Skipping malformed calendar meeting for uid=%s event_id=%s: %s',
@@ -127,3 +187,5 @@ def list_calendar_meetings(
             type(exc).__name__,
         ),
     )
+
+    return [context.without_tile_provenance() for context in contexts]

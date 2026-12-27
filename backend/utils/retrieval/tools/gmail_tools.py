@@ -15,10 +15,23 @@ from utils.retrieval.tools.integration_base import (
     prepare_access,
     retry_on_auth_async,
 )
+from utils.model_text import (
+    DisplayClock,
+    UNTRUSTED_LEGEND,
+    count_header,
+    format_instant,
+    sign_in_failed,
+    truncation_note,
+    untrusted_block,
+)
+from utils.user_clock import clock_for_config
 
 # Import shared Google utilities
+from utils.integrations_registry import scope_consent_pending
+from utils.retrieval.turn_refs import register_record_ref
 from utils.retrieval.tools.google_utils import (
     GMAIL_READONLY_SCOPE,
+    GOOGLE_INTEGRATION_KEY,
     google_api_request,
     google_integration_has_scope,
     refresh_google_token,
@@ -26,6 +39,8 @@ from utils.retrieval.tools.google_utils import (
 import logging
 
 logger = logging.getLogger(__name__)
+
+SIGN_IN_EXPIRED = "Google authentication expired. Please reconnect your Google account from settings."
 
 
 async def get_gmail_messages(
@@ -96,7 +111,7 @@ async def get_gmail_messages(
     return messages
 
 
-def parse_gmail_message(message: Dict[str, Any]) -> Dict[str, Any]:
+def parse_gmail_message(message: Dict[str, Any], clock: Optional[DisplayClock] = None) -> Dict[str, Any]:
     """
     Parse a Gmail message object into a readable format.
 
@@ -149,10 +164,72 @@ def parse_gmail_message(message: Dict[str, Any]) -> Dict[str, Any]:
         'subject': header_dict.get('subject', '(No subject)'),
         'from': header_dict.get('from', 'Unknown'),
         'to': header_dict.get('to', 'Unknown'),
-        'date': date_parsed.isoformat() if date_parsed else date_str,
+        'date': (
+            format_instant(date_parsed, clock or DisplayClock.utc())
+            if date_parsed
+            else 'unknown time (email date could not be parsed)'
+        ),
         'snippet': message.get('snippet', ''),
         'body': body_text,
     }
+
+
+def _format_gmail_messages(
+    messages: List[Dict[str, Any]],
+    clock: DisplayClock,
+    *,
+    max_results: int,
+    query: Optional[str],
+    label: Optional[str],
+) -> str:
+    """Render Gmail search results with source text fenced and page caps explained."""
+    del query, label  # The result scope is already represented by the search that produced this page.
+    result = (
+        count_header(
+            "Gmail Messages",
+            shown=len(messages),
+            order="Gmail search order",
+            more_may_exist=len(messages) >= max_results,
+        )
+        + "\n\n"
+    )
+
+    for i, message in enumerate(messages, 1):
+        parsed = parse_gmail_message(message, clock)
+        result += f"{i}. Subject: {untrusted_block('Gmail subject', str(parsed['subject']))}\n"
+        result += f"   From: {untrusted_block('Gmail sender', str(parsed['from']))}\n"
+        result += f"   To: {untrusted_block('Gmail recipient', str(parsed['to']))}\n"
+        result += f"   Received: {parsed['date']}\n"
+        snippet = str(parsed['snippet'] or '')
+        if snippet:
+            preview = snippet[:200]
+            if len(snippet) > 200:
+                preview += '...'
+            result += f"   Preview: {untrusted_block('Gmail snippet', preview)}\n"
+            if len(snippet) > 200:
+                result += (
+                    "   "
+                    + truncation_note(
+                        shown=200,
+                        total=len(snippet),
+                        unit="email preview characters",
+                        how_to_get_more="Open or search for the full email body.",
+                    )
+                    + "\n"
+                )
+        result += "\n"
+
+    if len(messages) >= max_results:
+        result += "\n" + truncation_note(
+            shown=len(messages),
+            total=None,
+            cut=True,
+            unit="email messages",
+            how_to_get_more="Narrow the Gmail query or ask for another label to inspect additional messages.",
+        )
+    if messages:
+        result += "\n\n" + UNTRUSTED_LEGEND
+    return result.strip()
 
 
 @tool
@@ -197,6 +274,12 @@ async def get_gmail_messages_tool(
     Returns:
         Formatted list of emails with their details.
     """
+    # No new grant can carry the Gmail scope while it is pending, so never ask the user to (re)connect.
+    unavailable = (
+        'Gmail access is not available in Omi yet.'
+        if scope_consent_pending(GOOGLE_INTEGRATION_KEY, GMAIL_READONLY_SCOPE)
+        else None
+    )
     try:
         uid, integration, access_token, access_err = await run_blocking(
             db_executor,
@@ -204,19 +287,21 @@ async def get_gmail_messages_tool(
             cast(Optional[Dict[str, Any]], config),
             'google_calendar',
             'Gmail',
-            'Gmail is not connected. Please connect your Google account from settings to view your emails.',
-            'Gmail access token not found. Please reconnect your Google account from settings.',
+            unavailable
+            or 'Gmail is not connected. Please connect your Google account from settings to view your emails.',
+            unavailable or 'Gmail access token not found. Please reconnect your Google account from settings.',
             'Error checking Gmail connection',
         )
         if access_err:
             return access_err
         if not uid or not integration or not access_token:
             return 'Error checking Gmail connection'
+        clock = clock_for_config(config, uid)
 
         # A Google grant created before Gmail was requested carries no Gmail scope; calling
-        # the Gmail API with it fails with an opaque 403, so ask for a reconnect instead.
+        # the Gmail API with it fails with an opaque 403. Only suggest consent when it is available.
         if not google_integration_has_scope(integration, GMAIL_READONLY_SCOPE):
-            return (
+            return unavailable or (
                 'Gmail access has not been granted for this Google account. '
                 'Please reconnect Gmail from settings and approve email access.'
             )
@@ -250,7 +335,7 @@ async def get_gmail_messages_tool(
             refresh_google_token,
             uid,
             integration,
-            "Google authentication expired. Please reconnect your Google account from settings.",
+            unavailable or SIGN_IN_EXPIRED,
             (
                 "Authentication failed",
                 "401",
@@ -259,6 +344,8 @@ async def get_gmail_messages_tool(
             ),
         )
         if err:
+            if err == SIGN_IN_EXPIRED and not unavailable:
+                return sign_in_failed(err, must_reconnect=bool(integration.get('reauth_required')))
             return err
 
         if not messages:
@@ -266,23 +353,9 @@ async def get_gmail_messages_tool(
             label_info = f" in {label}" if label else ""
             return f"No emails found{query_info}{label_info}."
 
-        # Format messages
-        result = f"Gmail Messages ({len(messages)} found):\n\n"
-
-        for i, message in enumerate(messages, 1):
-            parsed = parse_gmail_message(message)
-
-            result += f"{i}. {parsed['subject']}\n"
-            result += f"   From: {parsed['from']}\n"
-            result += f"   To: {parsed['to']}\n"
-            if parsed['date']:
-                result += f"   Date: {parsed['date']}\n"
-            if parsed['snippet']:
-                snippet = parsed['snippet'][:200] + '...' if len(parsed['snippet']) > 200 else parsed['snippet']
-                result += f"   Preview: {snippet}\n"
-            result += "\n"
-
-        return result.strip()
+        for message in messages:
+            register_record_ref((config or {}).get('configurable'), 'gmail_messages', message.get('id'))
+        return _format_gmail_messages(messages, clock, max_results=max_results, query=query, label=label)
     except Exception as e:
         logger.error(f"❌ Unexpected error in get_gmail_messages_tool: {e}", exc_info=True)
         return "An unexpected error occurred while fetching Gmail messages. Please try again later."
