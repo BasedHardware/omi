@@ -110,7 +110,7 @@ def test_migrate_deletes_quality_failures_and_updates(monkeypatch):
     def fake_extract(_bytes, _name):
         return _FakeEmbedding([0.1, 0.2])
 
-    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding):
+    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding, expected_updated_at=None):
         updates.append(
             {
                 "uid": uid,
@@ -175,7 +175,7 @@ def test_migrate_missing_sample_marks_for_deletion(monkeypatch):
     def fake_extract(_bytes, _name):
         return _FakeEmbedding([1.0])
 
-    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding):
+    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding, expected_updated_at=None):
         updates.append(
             {
                 "uid": uid,
@@ -290,7 +290,7 @@ def test_migrate_v2_to_v3_regenerates_embedding(monkeypatch):
     def fake_extract(_bytes, _name):
         return _FakeEmbedding([0.5, 0.6, 0.7])  # new v2 embedding
 
-    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding):
+    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding, expected_updated_at=None):
         updates.append(
             {
                 "uid": uid,
