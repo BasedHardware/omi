@@ -579,12 +579,14 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   says in those minutes, for as long as the marker stands and one of the listed recordings waits. Words that
   `deleted_spans` cover do not count, nor do minutes the card already has. Speech at other times is planned as usual.
   Entries exist from the first refusal after this deploy on.
-- **Deleted starts.** A load also reads `deleted_conversations` by `created_at`, ten seconds around each time at which
-  a waiting recording starts to speak after a silence: one query per pass, none when nothing new starts, further pages
-  of 32 only when more was deleted there. A card that the builder made (`v3_derived`, or its id is the one of that
-  start) and that began there is then looked up by the save too, so that its words enter no neighbour from the first
-  pass on, also when another device heard them a moment earlier or later. A recording whose `deleted_spans` name that
-  conversation counts only inside its minutes.
+- **Deleted minutes.** A load also reads `deleted_conversations` by `created_at`, from twelve hours before the first
+  waiting line that is on no card yet to the last one: one query per pass, none when nothing new waits, a further page
+  only when more was deleted there. A card that the builder made (`v3_derived`, or its id is the one of that start) counts.
+  Markers name its end (`finished_at`) since Dec 27 2026. A waiting recording that says anything in those minutes, or
+  starts to speak up to ten seconds before them, is refused and set aside like above, from the first pass on, whichever
+  recording the conversation came from. One that is still going on is planned without those lines and is refused when it
+  ends. A marker without an end, or of a manual merge, counts only for recordings that start to speak within ten seconds
+  of its start. A recording whose `deleted_spans` name that conversation counts only inside its minutes.
 - **Long waits.** A deleted conversation refused again two days or more after its first refusal counts its waiting
   recordings once a day in `omi_conversations_v3_deleted_talk_waits_total{sound}`, and one warning line
   `event=v3_deleted_talk_waits` gives the number of recordings, the days and `sound_days_left`. `sound` is `kept` when

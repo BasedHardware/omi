@@ -559,8 +559,10 @@ HEAD_SET_ASIDE_MAX = 32
 HEAD_PEERS_LIMIT = 32
 # How many reads of that size look for the rest of a refused talk (_whole_talks).
 WHOLE_TALK_PAGES = 4
-# How many deletion markers one read takes (_mark_deleted_starts).
+# How many deletion markers the first read of a pass takes, the next ones eight times as many, and how long before a line
+# a deleted conversation can have begun that it belongs to (_mark_deleted_talks).
 MARKERS_PAGE = 32
+MARKERS_REACH = timedelta(hours=12)
 HEAD_PEERS_REACH = timedelta(hours=12)
 # How far apart in time two recordings can be and still hold lines the outline matches: its duplicate rule pairs
 # lines DUPLICATE_OVERLAP_SLACK apart, and a sync copy's phrase is hidden by a live one (a deleted one too) up to
@@ -1089,26 +1091,33 @@ def _silence_gap():
     return timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0])
 
 
-def _mark_deleted_starts(client, uid, recordings):
-    """Mark the waiting recordings that start to speak when a deleted conversation began (v3/refused_talks). Its marker is
-    found by that time, so one read answers for all of them. Many deletions between two starts are passed over."""
-    gap, near, tick = _silence_gap(), SET_ASIDE_SLACK, timedelta(microseconds=1)
-    started = {rid: found for rid, row in recordings.items() if (found := refused_talks.starts(row, gap))}
-    ahead = sorted({start for found in started.values() for start, _ in found})
+def _mark_deleted_talks(client, uid, recordings):
+    """Mark the waiting recordings that speak in the minutes of a deleted conversation, or start to speak when it began
+    (v3/refused_talks). Its marker is found by when it began, up to MARKERS_REACH before the first of their lines that is
+    on no card yet, so one read answers for all of them. Deletions of a longer time without such lines are passed over.
+    """
+    near, size = SET_ASIDE_SLACK, MARKERS_PAGE
+    pending = {rid: row for rid, row in recordings.items() if row.get('v3_pending') is True}
+    said = {rid: found for rid, row in pending.items() if (found := refused_talks.waiting_lines(row))}
+    started = {rid: refused_talks.starts(recordings[rid], _silence_gap()) for rid in said}
+    # When a conversation can have begun that a line belongs to.
+    ahead = sorted((start - MARKERS_REACH, max(start + near, end)) for found in said.values() for start, end in found)
     markers = client.collection('users').document(uid).collection('deleted_conversations')
-    left = ahead[0] - near if ahead else None
+    left, last, read = ahead[0][0] if ahead else None, max((end for _, end in ahead), default=None), None
     while ahead:
         window = markers.where(filter=FieldFilter('created_at', '>=', left))
-        window = window.where(filter=FieldFilter('created_at', '<=', ahead[-1] + near))
-        page = [(doc.id, doc.to_dict()) for doc in window.order_by('created_at').limit(MARKERS_PAGE).stream()]
-        for cid, marker in page:
+        window = window.where(filter=FieldFilter('created_at', '<=', last)).order_by('created_at')
+        page = list((window if read is None else window.start_after(read)).limit(size).stream())
+        for doc in page:
+            marker = doc.to_dict() or {}
             if not removed_by_merge(marker):
-                refused_talks.mark_begun(uid, recordings, started, cid, marker, near)
-        if len(page) < MARKERS_PAGE:
+                refused_talks.mark_deleted(uid, recordings, said, started, doc.id, marker, near)
+        if len(page) < size:
             return
-        read = page[-1][1]['created_at']
-        ahead = [start for start in ahead if start + near > read]
-        left = max(ahead[0] - near, read + tick) if ahead else None
+        size, read, began = 8 * MARKERS_PAGE, page[-1], page[-1].to_dict()['created_at']
+        ahead = [times for times in ahead if times[1] >= began]
+        if ahead and ahead[0][0] > began:
+            left, read = ahead[0][0], None
 
 
 def _whole_talks(client, uid, refused, loaded, known):
@@ -2113,8 +2122,8 @@ def load(
     # Last, so every read above (time neighbours, successors, sibling holds) is main's.
     for rid in recordings.keys() & (held - size_held):
         recordings[rid][HELD_WHOLE] = True
+    _mark_deleted_talks(client, uid, recordings)
     refused_talks.mark(recordings, state.get(refused_talks.FIELD))
-    _mark_deleted_starts(client, uid, recordings)
     frozen = sorted(recordings.keys() & size_held)
     if frozen:
         owed = sum(freeze_size_held(recordings[rid]) for rid in frozen)

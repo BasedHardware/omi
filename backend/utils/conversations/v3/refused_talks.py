@@ -32,21 +32,28 @@ def mark(recordings, talks):
     for recording in recordings.values() if talks else ():
         said = lines(recording)
         if found := {cid: talk for cid, talk in talks.items() if _speaks(said, talk)}:
-            recording[MARK] = found
+            recording.setdefault(MARK, {}).update(found)
 
 
 def lines(recording):
     """When the recording says something that no deletion mark hides (as outline.stretches)."""
-    origin, said = utc(recording.get('started_at')), []
-    marks = [(utc(span['start']), utc(span['end'])) for span in recording.get('deleted_spans') or ()]
-    for segment in recording.get('transcript_segments') or ():
-        if origin is None or not str(segment.get('text') or '').strip():
-            continue
-        offset = float(segment.get('start') or 0)
-        start, end = (origin + timedelta(seconds=s) for s in (offset, max(float(segment.get('end') or 0), offset)))
-        if not any(start < b and end > a for a, b in marks):
-            said.append((start, end))
-    return said
+    marks = _times(recording.get('deleted_spans'))
+    said = [_line(recording, segment) for segment in recording.get('transcript_segments') or ()]
+    return [line for line in said if line and not any(line[0] < b and line[1] > a for a, b in marks)]
+
+
+def _line(recording, segment):
+    origin = utc(recording.get('started_at'))
+    if origin is None or not str(segment.get('text') or '').strip():
+        return None
+    offset = float(segment.get('start') or 0)
+    return tuple(origin + timedelta(seconds=s) for s in (offset, max(float(segment.get('end') or 0), offset)))
+
+
+def _times(spans):
+    """Those of the stored stretches that have both times."""
+    found = [span for span in spans or () if isinstance(span, dict) and span.get('start') and span.get('end')]
+    return [(utc(span['start']), utc(span['end'])) for span in found]
 
 
 def waiting_lines(recording):
@@ -67,21 +74,41 @@ def starts(recording, gap):
     return found
 
 
-def mark_begun(uid, recordings, started, cid, marker, near):
-    """Mark the recordings that start to speak within ``near`` of the start of a deleted conversation, which is a copy
-    of its first words by another clock. ``started``: ``starts`` by recording. Only a card that the builder made counts:
-    its marker says so, and the id of an older one does."""
+def mark_deleted(uid, recordings, said, started, cid, marker, near):
+    """Mark the waiting recordings that say something in the minutes of a deleted conversation: ``said`` are their
+    waiting lines and ``started`` their ``starts``, by recording. One that starts to speak within ``near`` before them is
+    a copy of its first words by another clock. A marker without an end tells only where the conversation began, so that
+    a start within ``near`` counts on both sides. A recording that still goes on is planned without those lines: it
+    cannot wait for its end with all that follows. Only a card that the builder made counts: its marker says so, and the
+    id of an older one does."""
     began = utc(marker.get('created_at'))
     if not (marker.get('v3_derived') or cid == str(uuid5(NAMESPACE_URL, f'v3:{uid}:{began.isoformat()}'))):
         return
-    ended = utc(marker.get('finished_at'))
-    for rid, said in started.items():
-        # The mark of this conversation hides its words in the recording. What it says right after them is not deleted.
-        own = any(span.get('conversation_id') == cid for span in recordings[rid].get('deleted_spans') or ())
-        for line in said:
-            inside = line[0] == began or ended and began <= line[0] < ended
-            if inside if own else abs(line[0] - began) <= near:
-                recordings[rid].setdefault(BEGAN, {})[cid] = began, line
+    ended = _named_end(marker, began)
+    for rid, waiting in said.items():
+        recording = recordings[rid]
+        # The mark of this conversation hides its words in the recording. What it says beside them is not deleted.
+        own = any(span.get('conversation_id') == cid for span in recording.get('deleted_spans') or ())
+        inside = {line for line in waiting if ended and _meet(*line, began, ended)}
+        after = timedelta() if own or ended else near
+        beside = {
+            line
+            for line in started.get(rid, ())
+            if line not in inside and (timedelta() if own else -near) <= line[0] - began <= after
+        }
+        if recording.get('status') == 'in_progress' and ended:
+            _leave_out(recording, inside | beside)
+            continue
+        if inside:
+            recording.setdefault(MARK, {})[cid] = {'start': began, 'end': ended, 'over': ended}
+        for line in beside:
+            recording.setdefault(BEGAN, {})[cid] = began, line
+
+
+def _leave_out(recording, said):
+    if said:
+        segments = recording['transcript_segments']
+        recording['transcript_segments'] = [each for each in segments if _line(recording, each) not in said]
 
 
 def begun(rows, recordings, near):
@@ -123,7 +150,7 @@ def refusal(markers, rows, existing, recordings, *, begins, sources, gap):
         if cid in existing:
             continue
         if cid in remembered:
-            talk = {**remembered[cid], 'over': FOREVER}
+            talk = {'over': FOREVER, **remembered[cid]}
         elif cid in planned:
             row = planned[cid]
             talk = _bounded(marker, row['started_at'], row['finished_at'])
@@ -145,12 +172,16 @@ def refusal(markers, rows, existing, recordings, *, begins, sources, gap):
 def _bounded(marker, start, end):
     """The minutes of the deleted conversation, and when it was over at the latest. Markers name its end since
     Dec 27 2026, but the card of a manual merge has the times of one of its sources only."""
-    named = None if marker.get('has_merged_sources') else utc(marker.get('finished_at'))
-    if named and named >= start:
+    if named := _named_end(marker, start):
         return {'start': start, 'end': named, 'over': named}
     deleted = utc(marker.get('deleted_at'))
     over = deleted if deleted and deleted > start else FOREVER
     return {'start': start, 'end': min(end, over), 'over': over}
+
+
+def _named_end(marker, start):
+    named = None if marker.get('has_merged_sources') else utc(marker.get('finished_at'))
+    return named if named and named >= start else None
 
 
 def follow(end, said, gap, over):
@@ -223,11 +254,8 @@ def _speaks(said, talk):
 
 def _placed(recording, cid=None):
     """What cards have of the recording, or only the card ``cid``."""
-    return [
-        (claim['start'], claim['end'])
-        for claim in recording.get('claims') or ()
-        if claim.get('start') and claim.get('end') and cid in (None, claim.get('conversation_id'))
-    ]
+    claims = [claim for claim in recording.get('claims') or () if isinstance(claim, dict)]
+    return _times(claim for claim in claims if cid in (None, claim.get('conversation_id')))
 
 
 def _taken(row, rid, recordings):

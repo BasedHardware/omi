@@ -4484,7 +4484,7 @@ for entry in (
         'A target_deleted refusal also names, from the plan and the tombstone reads it already made, the deleted '
         'conversations and the waiting recordings that speak in their minutes (Conflict.refused, Conflict.head). '
         'Re-reviewed 2026-12-26: the same transactional BatchGet of tombstones takes the ids of remembered refused '
-        'conversations and of the deleted conversations that _mark_deleted_starts found at load; point documents only. '
+        'conversations and of the deleted conversations that _mark_deleted_talks found at load; point documents only. '
         'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query. '
         'Re-reviewed 2026-12-12: failed first splits reuse inline sizes for quarantine without additional reads. '
         'SCA-2520 prepares claim growth from the fenced source snapshot and writes immutable parts by digest. '

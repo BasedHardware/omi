@@ -219,7 +219,7 @@ def entries():
             patchers=(_decode,),
         ),
         DriverEntry(
-            'database.conversations_v3._mark_deleted_starts',
+            'database.conversations_v3._mark_deleted_talks',
             base={
                 'client': CLIENT,
                 'uid': SHAPE_UID,

@@ -187,36 +187,78 @@ def id_of(seconds):
     return str(uuid5(NAMESPACE_URL, f'v3:u:{at(seconds).isoformat()}'))
 
 
+BEGAN, MARK = refused_talks.BEGAN, refused_talks.MARK
+
+
 @pytest.mark.parametrize(
     'said, marker, mark, found',
     [
-        (0, {}, None, True),
-        (10, {}, None, True),
-        (-10, {}, None, True),
-        (11, {}, None, False),
-        (-11, {}, None, False),
-        (0, {'conversation_id': 'moved'}, None, False),  # Not a card of the builder, as far as anyone can tell.
-        (0, {'conversation_id': 'moved', 'v3_derived': True}, None, True),
-        (5, {}, 'dead', False),  # What the recording says right after its own deleted words.
-        (-5, {}, 'dead', False),
-        (0, {}, 'dead', True),
-        (5, {'finished_at': 9}, 'dead', True),  # The mark is not complete.
-        (9, {'finished_at': 9}, 'dead', False),
-        (5, {}, 'another', True),
+        (0, {}, None, BEGAN),
+        (10, {}, None, BEGAN),
+        (-10, {}, None, BEGAN),
+        (11, {}, None, None),
+        (-11, {}, None, None),
+        (0, {'conversation_id': 'moved'}, None, None),  # Not a card of the builder, as far as anyone can tell.
+        (0, {'conversation_id': 'moved', 'v3_derived': True}, None, BEGAN),
+        (5, {}, 'dead', None),  # What the recording says right after its own deleted words.
+        (-5, {}, 'dead', None),
+        (0, {}, 'dead', BEGAN),
+        (5, {'finished_at': 9}, 'dead', MARK),  # The mark is not complete.
+        (9, {'finished_at': 9}, 'dead', None),
+        (5, {}, 'another', BEGAN),
+        (0, {'finished_at': 9}, None, MARK),
+        (8, {'finished_at': 9}, None, MARK),
+        (9, {'finished_at': 9}, None, None),  # Said right after it.
+        (-4, {'finished_at': 9}, None, MARK),
+        (-5, {'finished_at': 9}, None, BEGAN),
+        (-10, {'finished_at': 9}, None, BEGAN),
+        (-11, {'finished_at': 9}, None, None),
+        (-5, {'finished_at': 9}, 'dead', None),
+        (3, {'finished_at': 0}, None, None),
+        (200, {'finished_at': 300}, None, MARK),
+        (200, {'finished_at': 300, 'has_merged_sources': True}, None, None),  # The end of one of its sources.
+        (5, {'finished_at': 300, 'has_merged_sources': True}, None, BEGAN),
+        (5, {'finished_at': -1}, None, BEGAN),
     ],
 )
-def test_a_recording_that_starts_when_a_deleted_conversation_began_is_marked(said, marker, mark, found):
+def test_a_recording_that_speaks_in_deleted_minutes_or_starts_when_they_began_is_marked(said, marker, mark, found):
     recordings = saying(a=[(said, said + 5)], landed=[(0, 5)])
     if mark:
         recordings['a']['deleted_spans'] = [{'conversation_id': mark, 'start': at(-90), 'end': at(-80)}]
         recordings['a']['deleted_spans'][0]['conversation_id'] = id_of(0) if mark == 'dead' else mark
     marker = {name: at(value) if type(value) is int else value for name, value in marker.items()}
     cid = marker.pop('conversation_id', id_of(0))
-    started = {rid: lines for rid, row in recordings.items() if (lines := refused_talks.starts(row, GAP))}
-    refused_talks.mark_begun('u', recordings, started, cid, {'created_at': at(0), **marker}, NEAR)
-    line = (at(said), at(said + 5))
-    assert recordings['a'].get(refused_talks.BEGAN) == ({cid: (at(0), line)} if found else None)
-    assert refused_talks.BEGAN not in recordings['landed']
+    waiting = {'a': refused_talks.waiting_lines(recordings['a'])}
+    started = {'a': refused_talks.starts(recordings['a'], GAP)}
+    refused_talks.mark_deleted('u', recordings, waiting, started, cid, {'created_at': at(0), **marker}, NEAR)
+    line, ended = (at(said), at(said + 5)), marker.get('finished_at')
+    marks = {BEGAN: {cid: (at(0), line)}, MARK: {cid: {'start': at(0), 'end': ended, 'over': ended}}}
+    assert {field: recordings['a'][field] for field in marks if field in recordings['a']} == (
+        {found: marks[found]} if found else {}
+    )
+    assert not marks.keys() & recordings['landed'].keys()
+
+
+def test_only_the_line_that_starts_beside_the_deleted_minutes_makes_it_a_copy():
+    """What goes on without a silence before them is other speech, and so is what comes later."""
+    recordings, started = saying(a=[(-300, -290), (-8, -4), (100, 110)]), {'a': [(at(-300), at(-290))]}
+    waiting = {'a': refused_talks.waiting_lines(recordings['a'])}
+    refused_talks.mark_deleted('u', recordings, waiting, started, id_of(0), {'created_at': at(0)}, NEAR)
+    refused_talks.mark_deleted(
+        'u', recordings, waiting, started, id_of(0), {'created_at': at(0), 'finished_at': at(50)}, NEAR
+    )
+    assert not {MARK, BEGAN} & recordings['a'].keys()
+
+
+@pytest.mark.parametrize('claims', [['x'], [{'start': str(AT), 'end': str(at(9))}], [{'start': at(0)}], [{}]])
+@pytest.mark.parametrize('spans', [None, [{}], [{'start': None, 'end': None}], [{'start': str(at(20)), 'end': at(30)}]])
+def test_odd_stored_rows_are_read(claims, spans):
+    """Times stored as text count. What has no times says nothing."""
+    recording = {**saying(a=[(0, 9), (20, 29)])['a'], 'claims': claims, 'deleted_spans': spans}
+    left = [(0, 9)] if spans and spans[0].get('end') else [(0, 9), (20, 29)]
+    placed = [(0, 9)] if claims[0] != 'x' and claims[0].get('end') else []
+    assert refused_talks.lines(recording) == [(at(a), at(b)) for a, b in left]
+    assert refused_talks.waiting_lines(recording) == [(at(a), at(b)) for a, b in left if (a, b) not in placed]
 
 
 @pytest.mark.parametrize(
