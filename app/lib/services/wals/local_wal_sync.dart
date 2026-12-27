@@ -3506,20 +3506,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       await _hydrateCold(WalColdQuery(rowKey: walRowKey(wal)));
       if (!_isCurrent(generation)) return null;
     }
-    target ??= _wals
-        .where(
-          (w) =>
-              w.id == wal.id &&
-              w.storage == wal.storage &&
-              w.codec == wal.codec &&
-              w.ownerUid == wal.ownerUid &&
-              w.recordingSessionId == wal.recordingSessionId &&
-              (wal.filePath == null ||
-                  wal.filePath!.isEmpty ||
-                  ((w.filePath != null && w.filePath!.isNotEmpty) ? w.filePath!.split('/').last : w.getFileName()) ==
-                      wal.filePath!.split('/').last),
-        )
-        .singleOrNull;
+    target ??= _wals.where((w) => _matchesDeleteTarget(w, wal)).singleOrNull;
     if (target == null) {
       _notifyUpdated(generation);
       return null;
