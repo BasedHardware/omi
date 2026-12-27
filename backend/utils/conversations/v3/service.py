@@ -3352,8 +3352,9 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
                 return
             failed = False
             try:
-                if await _process_leased(uid, row, token) == DELETION_WAIT:
-                    counts[DELETION_WAIT] = counts.get(DELETION_WAIT, 0) + 1
+                result = await _process_leased(uid, row, token)
+                if result == DELETION_WAIT or (result == NOT_BEGUN and not policy.awaiting_end_transcript(row)):
+                    counts[result] = counts.get(result, 0) + 1
                     return
             except models.BackfillNotesDeletionBlocked:
                 counts['account_deletion'] = 1
@@ -3366,12 +3367,14 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
                 writers.settle_backfill_processing,
                 uid,
                 row['id'],
+                token=token,
+                revision=row.get('sync_content_revision'),
                 failed=failed,
                 max_attempts=BACKFILL_NOTES_ATTEMPTS,
             )
         finally:
             await run_blocking(db_executor, leases.release, uid, 'summary-' + row['id'], token)
-        counts[{'settled': 'processed', 'absent': 'processed', 'failed': 'failed', 'retry': 'retry'}[outcome]] += 1
+        counts['processed' if outcome in ('settled', 'absent') else outcome] += 1
 
     for start in range(0, len(rows), concurrency):
         if (

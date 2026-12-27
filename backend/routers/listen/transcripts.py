@@ -458,7 +458,7 @@ class TranscriptProcessor:
                         return_segments=True,
                     )
                     if isinstance(written, list) and conversation_id == self.host.state.current_conversation_id:
-                        self.cache.update_segments(written)
+                        self.cache.update_segments(conversation_id, written)
                         accepted = next((s for s in written if s['id'] == segment_id), None)
                         if accepted is not None:
                             self.host.send_event(TranslationEvent(segments=[accepted]))
@@ -624,7 +624,7 @@ class TranscriptProcessor:
             removed = written.removed_ids
             if speaker_dirty and getattr(self.host.state, 'speaker_map_version', 0) == speaker_version:
                 self.host.state.speaker_map_dirty = False
-            self.cache.update_segments(serialised)
+            self.cache.update_segments(conversation.id, serialised)
         if photos:
             stored = await self.host.persistence.call(
                 conversations_db.store_conversation_photos, self.host.request.uid, conversation.id, photos
@@ -733,7 +733,7 @@ class TranscriptProcessor:
             return
         if isinstance(written, list):
             serialised = written
-        self.cache.update_segments(serialised)
+        self.cache.update_segments(conversation.id, serialised)
         changed_while_writing = getattr(self.host.state, 'speaker_map_version', 0) != speaker_version
         if not changed_while_writing:
             self.host.state.speaker_map_dirty = False
