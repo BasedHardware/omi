@@ -17,7 +17,7 @@ func ownerCase(id string) bool {
 }
 
 func memoryCase(id string) bool {
-	return ownerCase(id) || strings.HasPrefix(id, "developer-keys-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
+	return ownerCase(id) || strictCase(id) || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
 }
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
@@ -46,8 +46,8 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 		if taskIntegrationCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("task integration reads exceed Python budget")
 		}
-		if strings.HasPrefix(id, "developer-keys-") && reads.Load() > int64(c.Then.Cost.Reads) {
-			t.Errorf("inventory reads exceed Python")
+		if strictCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
+			t.Errorf("Firestore reads exceed Python")
 		}
 		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
 	})
@@ -72,11 +72,11 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 			}
 		}
 	}
-	if strings.HasPrefix(id, "developer-keys-") {
+	if strictCase(id) {
 		for name, values := range got.Header() {
 			key := strings.ToLower(name)
 			if key != "content-length" && (len(values) != 1 || want.Headers[key] != values[0]) {
-				t.Errorf("unexpected inventory header %s", name)
+				t.Errorf("unexpected header %s", name)
 			}
 		}
 	}
@@ -118,4 +118,8 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	if !same(t, in.mask(body), c.Then.Body) {
 		t.Errorf("wire body\n  go: %s\n  python: %s", compact(t, in.mask(body)), compact(t, c.Then.Body))
 	}
+}
+
+func strictCase(id string) bool {
+	return strings.HasPrefix(id, "import-jobs-") || strings.HasPrefix(id, "entity-pages-") || strings.HasPrefix(id, "developer-keys-") || strings.HasPrefix(id, "searchtools-")
 }

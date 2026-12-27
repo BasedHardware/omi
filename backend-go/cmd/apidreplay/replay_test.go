@@ -140,7 +140,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
 	// Signed continuations and sealed transcripts are bound to the recorded owner.
-	if route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
+	if strings.HasPrefix(route, "/v1/entities/") && strings.HasSuffix(route, "/page") || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
 		id == "owner-people-people-encrypted-assignment" {
 		uid = caseUID
 	}
@@ -182,6 +182,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	// invalidates Python's batch privacy decision cache in Redis.
 	docs.OnPrivacyCommits(privacywindow.New(served, clock.System{}, project, "").Invalidate)
 	emulator := restEmulator{base: "http://" + host, documents: "projects/" + project + "/databases/(default)/documents"}
+	if strings.HasPrefix(c.ID, "entity-pages-") {
+		pageSeed(t, raw, &c)
+	}
 	emulator.seed(t, c.Given.Firestore)
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
 	for key, value := range c.Given.Redis {
@@ -214,6 +217,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	finished := clock.System{}.Now()
 	after := emulator.dump(t)
 	taskConnectionID(t, c.ID, uid, after, want)
+	if strings.HasPrefix(c.ID, "entity-pages-") {
+		revealOffers(t, uid, before, after)
+	}
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
 	checkMemoryWire(t, c.ID, raw, got, want, in)

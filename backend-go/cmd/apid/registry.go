@@ -49,6 +49,7 @@ func requiresRedis(name string) bool {
 		"memories",
 		"review",
 		"screen-frames",
+		"searchtools",
 		"speech-stt-availability",
 		"task-asana",
 		"task-clickup",

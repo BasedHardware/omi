@@ -124,8 +124,10 @@ allowlist before any client opens.
 | developer-keys | 3 | 3 | 3 | 3 | 3 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
+| entity-pages | 1 | 0 | 0 | 0 | 0 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
+| import-jobs | 2 | 0 | 0 | 0 | 0 |
 | insights | 9 | 4 | 4 | 4 | 4 |
 | integration-callback | 1 | 0 | 0 | 0 | 0 |
 | integration-url | 1 | 0 | 0 | 0 | 0 |
@@ -140,6 +142,7 @@ allowlist before any client opens.
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
+| searchtools | 1 | 1 | 1 | 1 | 1 |
 | speakers | 5 | 4 | 4 | 4 | 4 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |

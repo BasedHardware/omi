@@ -89,6 +89,7 @@
 {"method": "GET", "path": "/v1/users/me/paywall", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/me/trial", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/me/usage", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/entities/{entity_id}/page", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/folders/{folder_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/folders", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/folders/{folder_id}", "python": "served", "records": "get_current_user_uid"}
@@ -116,6 +117,8 @@
 {"method": "POST", "path": "/v1/goals/{goal_id}/focus", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/goals/{goal_id}/lifecycle", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/goals/{goal_id}/progress-events", "python": "served", "records": "get_current_user_uid"}
+{"method": "DELETE", "path": "/v1/import/jobs/{job_id}", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/import/jobs/{job_id}/cancel", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/advice/{advice_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/knowledge-graph", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/advice", "python": "served", "records": "get_current_user_uid"}
@@ -187,6 +190,7 @@
 {"method": "POST", "path": "/v1/frame-requests/{request_id}/state", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/frame-requests/{request_id}/upload", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/screen-activity/sync", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/search/overview", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/speaker-tag-prompts/ignored-voices", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/voice-profile-settings", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v3/speech-profile", "python": "served", "records": "get_current_user_uid"}

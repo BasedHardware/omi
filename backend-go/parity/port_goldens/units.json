@@ -385,6 +385,66 @@
         "GET /v1/mcp/keys",
         "GET /v1/mcp/keys/scopes"
       ]
+    },
+    "searchtools": {
+      "python_sources": [
+        "backend/routers/search.py",
+        "backend/database/folders.py",
+        "backend/database/conversation_visibility_counts.py",
+        "backend/database/daily_summaries.py",
+        "backend/database/users.py",
+        "backend/database/memories.py"
+      ],
+      "routes": [
+        "GET /v1/search/overview"
+      ]
+    },
+    "import-jobs": {
+      "python_sources": [
+        "backend/routers/imports.py",
+        "backend/database/import_jobs.py",
+        "backend/models/import_job.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/import/jobs/{job_id}",
+        "POST /v1/import/jobs/{job_id}/cancel"
+      ]
+    },
+    "entity-pages": {
+      "kind": "http",
+      "python_sources": [
+        "backend/config/dream_agent.py",
+        "backend/database/action_item_codec.py",
+        "backend/database/conversation_markers.py",
+        "backend/database/conversation_sources.py",
+        "backend/database/conversations.py",
+        "backend/database/free_history.py",
+        "backend/database/knowledge_graph.py",
+        "backend/database/memories.py",
+        "backend/database/review_queries.py",
+        "backend/database/review_store.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/database/users.py",
+        "backend/models/entity_pages.py",
+        "backend/models/memory_evidence.py",
+        "backend/models/product_memory.py",
+        "backend/models/review.py",
+        "backend/routers/review.py",
+        "backend/utils/action_item_visibility.py",
+        "backend/utils/conversations/history_gate.py",
+        "backend/utils/entity_pages.py",
+        "backend/utils/memory/canonical_memory_adapter.py",
+        "backend/utils/memory/canonical_visibility_filter.py",
+        "backend/utils/memory/memory_service.py",
+        "backend/utils/memory/product_memory_read_service.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/other/list_budget.py",
+        "backend/utils/review.py"
+      ],
+      "routes": [
+        "GET /v1/entities/{entity_id}/page"
+      ]
     }
   },
   "version": 1

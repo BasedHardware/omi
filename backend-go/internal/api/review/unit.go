@@ -18,7 +18,7 @@ const (
 // Reasons lists Review's serving and staging refusals.
 func Reasons() []apix.Reason {
 	return []apix.Reason{
-		disabled, malformedProjection, invalidChangeCursor, reviewGateBusy, spacesDisabled, spaceNotFound, spaceNotCellServed,
+		disabled, malformedProjection, EntityRead, invalidChangeCursor, reviewGateBusy, spacesDisabled, spaceNotFound, spaceNotCellServed,
 		directoryUnavailable, cellUnavailable, cellContention, resyncRequired,
 	}
 }

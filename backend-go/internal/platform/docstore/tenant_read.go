@@ -33,12 +33,17 @@ func (l tenantLive) AdmissionFenced() bool { return admittedAtGate(l.Live) }
 func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx) error) error {
 	owner := live.Tenant()
 	return s.FencedRead(ctx, tenantLive{Live: live, owner: owner}, owner, func(tx *Tx) error {
-		// Bind the aggregation to this read so callers cannot detach it from cancellation.
-		count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
-			return tx.countOrdered(ctx, parent, collection, orders, filters)
-		}
-		return fn(TenantReadTx{tx: tx, countChildren: count})
+		return fn(tx.TenantReader(ctx))
 	})
+}
+
+// TenantReader binds the existing fenced transaction's owner-scoped reads.
+// Use only within the transaction callback, before staging any writes.
+func (tx *Tx) TenantReader(ctx context.Context) TenantReadTx {
+	count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
+		return tx.countOrdered(ctx, parent, collection, orders, filters)
+	}
+	return TenantReadTx{tx: tx, countChildren: count}
 }
 
 // Get reads a tenant document into dst, reporting false for an absent document.
