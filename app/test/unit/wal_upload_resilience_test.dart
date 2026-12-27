@@ -1340,8 +1340,11 @@ void main() {
         ..conversationId = 'c-$name'
         ..recordingSessionId = 's-$name';
       final newer = row('newer.bin', 86400), older = row('older.bin', 40 * 86400);
-      final expired = row('expired.bin', 61 * 86400), unnamed = row('unnamed.bin', 86400)..conversationId = null;
-      final wals = [newer, older, expired, unnamed];
+      final expired = row('expired.bin', 61 * 86400), unnamed = row('unnamed.bin', 86300)..conversationId = null;
+      final unbound = row('unbound.bin', 86200)
+        ..conversationId = null
+        ..recordingSessionId = null;
+      final wals = [newer, older, expired, unnamed, unbound];
       for (final wal in wals) {
         await File('${tempDir.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 42]);
       }
@@ -1386,13 +1389,13 @@ void main() {
       await phone.syncParkedBurst(burstBudget: const Duration(seconds: 5));
       expect(asked, isEmpty, reason: 'only a full pass asks');
       await phone.syncAll();
-      expect(asked, ['c-older.bin/s-older.bin', 'c-newer.bin/s-newer.bin']);
+      expect(asked, ['c-older.bin/s-older.bin', 'c-newer.bin/s-newer.bin', '/s-unnamed.bin']);
       expect(uploadAttempts, isEmpty);
       now = now.add(const Duration(hours: 1));
       await phone.syncAll();
       expect(uploadAttempts.expand((batch) => batch),
-          unorderedEquals(allowed ? ['older.bin', 'newer.bin'] : const <String>[]));
-      expect(asked, hasLength(2));
+          unorderedEquals(allowed ? ['older.bin', 'newer.bin', 'unnamed.bin'] : const <String>[]));
+      expect(asked, hasLength(3));
       for (final wal in wals) {
         expect(await File('${tempDir.path}/${wal.filePath}').readAsBytes(), [1, 0, 0, 0, 42]);
       }

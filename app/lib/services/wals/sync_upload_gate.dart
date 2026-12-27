@@ -206,6 +206,13 @@ class SyncUploadGate {
   bool blocksFileRecovery(String? filePath) =>
       _recordingWaits.blocksRecovery(RecordingWaitDeferrals.key(filePath: filePath));
 
+  bool isParkedFile(String? filePath) => _recordingWaits.isParked(RecordingWaitDeferrals.key(filePath: filePath));
+
+  bool canRetry503(String? filePath) => _recordingWaits.canRetry503(RecordingWaitDeferrals.key(filePath: filePath));
+
+  Future<void> retry503(Iterable<String?> paths) =>
+      _recordingWaits.retry503(paths.map((path) => RecordingWaitDeferrals.key(filePath: path)));
+
   bool isDailyProbe(String? filePath) => _recordingWaits.isDailyProbe(RecordingWaitDeferrals.key(filePath: filePath));
 
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
@@ -220,7 +227,7 @@ class SyncUploadGate {
   int? recordingWaitEndsAt({String? recordingGroup, String? filePath}) =>
       _recordingWaits.waitEndsAt(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
 
-  /// Ask the server about recordings an earlier build parked without a reason. Sends two IDs per recording,
+  /// Ask the server about recordings an earlier build parked without a reason. Sends recording IDs only,
   /// never audio. An allowed recording joins the daily retry; the normal upload still runs every check.
   /// [candidates] is only read when a check may be sent now, and must be ordered by urgency.
   Future<void> recheckParkedRecordings(Iterable<ParkedRecordingFile> Function() candidates,
@@ -244,13 +251,19 @@ class SyncUploadGate {
     for (final file in candidates()) {
       (byRecording[(file.conversationId, file.recordingSessionId)] ??= []).add(file);
     }
+    // A session-only question cannot distinguish cards. Never use it around a known refusal.
+    final refused = {
+      for (final file in byRecording.values.expand((files) => files))
+        if (_recordingWaits.isExplainedPark(RecordingWaitDeferrals.key(filePath: file.path)))
+          (file.conversationId, file.recordingSessionId),
+    };
+    final refusedSessions = refused.map((pair) => pair.$2).toSet();
     final recordings = <(String, String), Set<String>>{};
     for (final MapEntry(key: recording, value: files) in byRecording.entries) {
       if (recordings.length >= allowance) break;
       // The question says no reason is stored, so one file with a known refusal rules out the whole recording.
-      if (files.any((file) => _recordingWaits.isExplainedPark(RecordingWaitDeferrals.key(filePath: file.path)))) {
-        continue;
-      }
+      if (refused.contains(recording) || refused.contains(('', recording.$2))) continue;
+      if (recording.$1.isEmpty && refusedSessions.contains(recording.$2)) continue;
       final keys = {
         for (final file in files)
           if (file.askable)
@@ -275,6 +288,8 @@ class SyncUploadGate {
           if (!valid()) return;
           if (answer == SyncPrivacyAnswer.none) {
             failed = true;
+            // A missing binding can be specific to this session. Let other recordings use their reserved checks.
+            if (conversation.isEmpty) continue;
             return;
           }
           final allowed = answer == SyncPrivacyAnswer.allowed;

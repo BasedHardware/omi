@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-offline-sync-retry.png",
+      "platform": "mobile-android",
+      "description": "Offline Sync with a retryable upload and a recording kept on the phone. Flutter widget test with Android theme and synthetic files.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

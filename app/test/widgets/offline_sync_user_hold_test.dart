@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -32,6 +34,12 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   List<Wal> wals;
   int sortedReads = 0;
   Wal? failed;
+  final retries = <Wal>[];
+  @override
+  Future<void> syncWal(Wal wal) async {
+    retries.add(wal);
+  }
+
   @override
   SyncState get syncState => const SyncState();
   @override
@@ -162,8 +170,9 @@ class _Disk {
   static _Disk of(Iterable<Wal> wals) => _Disk({for (final w in wals) w.filePath!: 16384});
 }
 
-Future<void> _pump(WidgetTester tester, Widget page, _Sync sync, {bool autoSync = false}) async {
-  SharedPreferences.setMockInitialValues({'autoSyncOfflineRecordings': autoSync, 'uid': 'owner-a'});
+Future<void> _pump(WidgetTester tester, Widget page, _Sync sync,
+    {bool autoSync = false, Map<String, Object> extra = const {}}) async {
+  SharedPreferences.setMockInitialValues({'autoSyncOfflineRecordings': autoSync, 'uid': 'owner-a', ...extra});
   await SharedPreferencesUtil.init();
   tester.view.physicalSize = const Size(402, 1600);
   tester.view.devicePixelRatio = 1;
@@ -206,6 +215,34 @@ final _pages = <String, Widget Function()>{
 };
 
 void main() {
+  testWidgets('a parked recording says it is saved here and a daily 503 offers a retry', (tester) async {
+    String id(String value) => sha256.convert(utf8.encode(value)).toString();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final parked = _phone(0, held: false, tries: 0, session: 'a');
+    final daily = _phone(8, held: false, tries: 0, session: 'b');
+    final key = id('wal:${daily.filePath}');
+    final saved = jsonEncode({
+      'owner': 'owner-a',
+      'waits': {
+        id('wal:${parked.filePath}'): [-1, 120, now - 1000],
+        key: [now + 3600000, 86400, now - 1000],
+      },
+      'daily': [key],
+      'manual503After': {key: now - 100},
+    });
+    final sync = _Sync([parked, daily]);
+    await _pump(tester, const AutoSyncPage(), sync, autoSync: true, extra: {
+      'recordingCustodyWaitsV2.${id('owner-a')}': saved,
+    });
+    expect(find.text('1m ready to sync'), findsOneWidget);
+    expect(find.text('Your audio is saved on this phone.'), findsOneWidget);
+    expect(find.text('Try Again'), findsOneWidget);
+    expect(find.text(waiting), findsOneWidget);
+    await tester.tap(find.text('Try Again'));
+    await tester.pump();
+    expect(sync.retries, [daily]);
+  });
+
   group('held candidates', () {
     test('backups, playback, record-wait copies and released files never count (#28564)', () {
       final waitCopy = _phone(5)..noteRecordWait(nowSeconds: _start, longestServerHint: false);

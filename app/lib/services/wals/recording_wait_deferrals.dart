@@ -48,6 +48,9 @@ class RecordingWaitDeferrals {
   final Map<String, ({int deadlineMs, int baseSeconds, int firstMs})> _waits = {};
   // Keep the persisted wait tuples readable by clients that predate daily probes.
   final Set<String> _daily = {};
+  // Only a general 503 can have its local daily delay shortened by a confirmed Sync.
+  // Persist the server deadline separately from the daily schedule and from telemetry.
+  final Map<String, int> _manual503After = {};
   // Files the server held for the monthly allowance and then failed. An accepted resend clears the
   // wait but not this, so a second failure waits a day too.
   final Set<String> _failedHolds = {};
@@ -232,6 +235,33 @@ class RecordingWaitDeferrals {
     return _daily.isNotEmpty && _daily.contains(_storageKey(key));
   }
 
+  bool canRetry503(String? key) {
+    if (key == null || !isDailyProbe(key) || isParked(key) || !WalTemporary503Retry.enabled) return false;
+    final after = _manual503After[_storageKey(key)];
+    return after != null && _now().millisecondsSinceEpoch >= after;
+  }
+
+  Future<void> retry503(Iterable<String?> keys) async {
+    _loadOwner();
+    if (_manual503After.isEmpty || !WalTemporary503Retry.enabled) return;
+    final now = _now().millisecondsSinceEpoch;
+    var changed = false;
+    for (final key in keys) {
+      if (key == null || !canRetry503(key)) continue;
+      final id = _storageKey(key);
+      final wait = _waits[id]!;
+      if (wait.deadlineMs <= now) continue;
+      _waits[id] = (deadlineMs: now, baseSeconds: wait.baseSeconds, firstMs: wait.firstMs);
+      _manual503After.remove(id);
+      releases++;
+      changed = true;
+    }
+    if (changed) {
+      _recomputeMaxDeadline();
+      await _save();
+    }
+  }
+
   bool isWaiting(String? key) {
     if (key == null) return false;
     _loadOwner();
@@ -286,6 +316,7 @@ class RecordingWaitDeferrals {
       changed = true;
       target._refusals.forget(id);
       target._daily.remove(id);
+      target._manual503After.remove(id);
       target._waits[id] = (deadlineMs: _parked, baseSeconds: defaultWaitSeconds, firstMs: now);
       if (fingerprints?[key] case final fingerprint?) {
         target._accountHolds[id] = (fingerprint: fingerprint, nextMs: 0);
@@ -361,6 +392,7 @@ class RecordingWaitDeferrals {
         }
         continue;
       }
+      _manual503After.remove(id);
       // Only [park] is a 409. A file on the daily retry without a mark got there by one, or in an older build.
       if (park) {
         _refusals.forget(id);
@@ -374,6 +406,9 @@ class RecordingWaitDeferrals {
       if (terminal && !park && !allowDailyRetry && !_daily.contains(id)) expired503++;
       if ((terminal && (allowDailyRetry || (retry503 && !park))) || (!park && _daily.contains(id))) {
         transientOnly = false;
+        if (!recordingOnly && !park && !allowDailyRetry && retry503) {
+          _manual503After[id] = now + hint * 1000;
+        }
         _daily.add(id);
         _waits[id] = (deadlineMs: now + _maxBaseSeconds * 1000, baseSeconds: _maxBaseSeconds, firstMs: first);
         continue;
@@ -421,6 +456,7 @@ class RecordingWaitDeferrals {
     for (final key in keys) {
       final id = _storageKey(key);
       if (isWaiting(key)) releases++;
+      _manual503After.remove(id);
       final daily = _daily.remove(id), hold = _accountHolds.remove(id);
       if (daily || hold != null) transientOnly = false;
       final wait = _waits.remove(id);
@@ -479,6 +515,7 @@ class RecordingWaitDeferrals {
     _accountHolds.clear();
     _waits.clear();
     _daily.clear();
+    _manual503After.clear();
     _failedHolds.clear();
     _refusals.clear();
     _maxDeadlineMs = 0;
@@ -532,6 +569,13 @@ class RecordingWaitDeferrals {
       }
       final daily = decoded['daily'];
       if (daily is List) _daily.addAll(daily.whereType<String>().where(_waits.containsKey));
+      if (decoded['manual503After'] case final Map<String, dynamic> deadlines) {
+        for (final id in _daily) {
+          if (deadlines[id] case final int after when after > 0 && after <= _waits[id]!.deadlineMs) {
+            _manual503After[id] = after;
+          }
+        }
+      }
     } on FormatException {
       // Corrupt pacing metadata expires independently of the audio ledger.
     }
@@ -574,6 +618,7 @@ class RecordingWaitDeferrals {
         jsonEncode({
           if (owner == prefs.uid) 'owner': owner else 'ownerHash': _storageKey(owner),
           if (_daily.isNotEmpty) 'daily': _daily.toList(),
+          if (_manual503After.isNotEmpty) 'manual503After': Map.of(_manual503After),
           if (_nextParkCheckMs > 0)
             'parkChecks': [
               _nextParkCheckMs,

@@ -123,6 +123,93 @@ void main() {
     });
   });
 
+  test('1927 session-only wait needs a positive answer before any audio leaves', () async {
+    await File(path('a')).writeAsString('keep');
+    await SharedPreferencesUtil().saveString(
+      row(owner),
+      jsonEncode({
+        'owner': owner,
+        'waits': {
+          id('wal:a'): [-1, 120, 1796083200000]
+        },
+      }),
+    );
+    restart();
+    answer = (_) async => SyncPrivacyAnswer.none;
+    await recheck([file('a', '')]);
+    await gate.retry503([path('a')]);
+    await expectLater(upload('a'), held);
+    expect(posts, 0);
+    expect(await File(path('a')).readAsString(), 'keep');
+    now = now.add(const Duration(hours: 2));
+    restart();
+    answer = (_) async => SyncPrivacyAnswer.allowed;
+    await recheck([file('a', '')]);
+    expect(asked, ['/s', '/s']);
+    expect(posts, 0);
+    await gate.upload([File(path('a'))], recordingSessionId: 's');
+    expect(posts, 1);
+  });
+
+  test('a known refusal protects a sibling even if one of them lost its card ID', () async {
+    await parkedByOldBuild(['a']);
+    restart();
+    await waits.parkRefusal(owner, {'wal:b'});
+    await recheck([file('a', ''), file('b', 'c')]);
+    now = now.add(const Duration(days: 2));
+    await recheck([file('a', 'c'), file('b', '')]);
+    expect(asked, isEmpty);
+    expect(parked('a'), isTrue);
+  });
+
+  test('a session without a binding does not block checks for another recording', () async {
+    await parkedByOldBuild(['a', 'b']);
+    restart();
+    answer = (id) async => id.isEmpty ? SyncPrivacyAnswer.none : SyncPrivacyAnswer.allowed;
+    await recheck([file('a', ''), (path: path('b'), conversationId: 'b', recordingSessionId: 'other', askable: true)]);
+    expect(asked, ['/s', 'b/other']);
+    expect([parked('a'), parked('b')], [true, false]);
+  });
+
+  test('a denied session-only check survives restart and manual sync', () async {
+    await parkedByOldBuild(['a']);
+    restart();
+    answer = (_) async => SyncPrivacyAnswer.refused;
+    await recheck([file('a', '')]);
+    now = now.add(const Duration(days: 10));
+    restart();
+    await gate.retry503([path('a')]);
+    await recheck([file('a', '')]);
+    await expectLater(upload('a'), held);
+    expect(asked, ['/s']);
+    expect(posts, 0);
+  });
+
+  test('a manual sync advances a general 503 after Retry-After, never a conflict or privacy refusal', () async {
+    restart();
+    for (final name in ['a', 'b', 'c']) {
+      await File(path(name)).writeAsString(name);
+    }
+    for (final hours in [0, 73]) {
+      now = now.add(Duration(hours: hours));
+      await waits.defer({'wal:a', 'wal:b', 'wal:c'}, 120);
+    }
+    await waits.parkRefusal(owner, {'wal:b'});
+    await waits.defer({'wal:c'}, null, park: true, allowDailyRetry: true);
+    restart();
+    final paths = [path('a'), path('b'), path('c')];
+    await gate.retry503(paths);
+    await expectLater(upload('a'), held);
+    now = now.add(const Duration(seconds: 120));
+    expect(gate.canRetry503(path('a')), isTrue);
+    await gate.retry503(paths);
+    await expectLater(upload('b'), held);
+    await expectLater(upload('c'), held);
+    await upload('a');
+    expect(posts, 1);
+    expect(await File(path('a')).readAsString(), 'a');
+  });
+
   test('allowed: one check covers every parked file of the recording, then the daily retry applies', () async {
     await parkedByOldBuild(['a1', 'a2']);
     restart();
@@ -415,9 +502,11 @@ void main() {
     }
 
     expect(await askUnexplainedPark('c', 's', () => true, send: olderServer), SyncPrivacyAnswer.none);
+    expect(await askUnexplainedPark('', 's', () => true, send: olderServer), SyncPrivacyAnswer.none);
     expect(await checkSyncPrivacy('c', 's', () => true, send: olderServer), isFalse);
     expect(bodies, [
       {'conversation_id': 'c', 'recording_session_id': 's', 'no_stored_reason': true},
+      {'recording_session_id': 's', 'no_stored_reason': true},
       {'conversation_id': 'c', 'recording_session_id': 's'},
     ]);
   });

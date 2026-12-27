@@ -3,7 +3,7 @@
 from typing import TYPE_CHECKING, TypeGuard
 
 from prometheus_client import Counter
-from pydantic import BaseModel, ConfigDict, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, StrictBool, field_validator, model_validator
 
 from config.capture_retention import RETAINED_AT
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, has_duplicate_custody
@@ -34,10 +34,17 @@ def _valid(key: object) -> TypeGuard[str]:
 
 class ResumeCheck(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    conversation_id: str
+    # Only legacy waits with no stored reason may omit the card. Explicit invalid IDs still fail validation.
+    conversation_id: str = ''
     recording_session_id: str
     # The app parked this file under a build that kept no reason. Never sent for a known privacy refusal.
     no_stored_reason: StrictBool = False
+
+    @model_validator(mode='after')
+    def require_target(self):
+        if not self.conversation_id and not self.no_stored_reason:
+            raise ValueError('Missing recording key')
+        return self
 
     @field_validator('conversation_id', 'recording_session_id')
     @classmethod
@@ -107,6 +114,11 @@ def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> boo
 def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
     sid, cid = body.recording_session_id, body.conversation_id
     first = _binding(view, uid, sid)
+    if not cid:
+        # Never guess a target from the time of the audio. A missing binding is inconclusive, not a denial.
+        if not first:
+            raise LookupError('Recording binding unavailable')
+        cid = first
     if not first:
         return 'refused'
     authority = {}
@@ -139,6 +151,10 @@ def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
     if not all(_eligible(rows[key], uid, key) for key in {first, cid}):
         return 'refused'
     origin, target = rows[first], rows[cid]
+    if not body.conversation_id and any(
+        origin.get(key) for key in ('deleted_spans', 'send_blocked_spans', 'v3_audio_erased', 'v3_audio_purge_pending')
+    ):
+        return 'refused'
     initial = origin.get('external_data') or {}
     current = target.get('external_data') or {}
     if not isinstance(initial, dict) or not isinstance(current, dict) or initial.get('recording_session_id') != sid:

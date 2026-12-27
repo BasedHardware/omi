@@ -99,7 +99,7 @@ class OfflineRecordingCache {
 /// Backup copies of saved conversations ([walIsConversationCopy]) are internal custody, never
 /// waiting user work (ruling David 2026-12-14); they still upload and are kept on disk.
 class PendingAudio {
-  PendingAudio(this.source) {
+  PendingAudio(this.source, {bool Function(Wal)? parked}) {
     for (final w in source) {
       if (w.status == WalStatus.uploaded) {
         hasUploads = true;
@@ -110,6 +110,10 @@ class PendingAudio {
           hasTranscribing = true;
         }
       } else if (w.status == WalStatus.miss && !walIsConversationCopy(w)) {
+        if (parked?.call(w) == true) {
+          hasParked = true;
+          continue;
+        }
         hasWaiting = true;
         waitingSeconds += max<int>(0, w.seconds);
         waiting.add(w);
@@ -119,6 +123,7 @@ class PendingAudio {
 
   final List<Wal> source;
   bool hasUploads = false;
+  bool hasParked = false;
   bool hasWaiting = false;
   int processingSeconds = 0;
   int waitingSeconds = 0;

@@ -9,7 +9,7 @@ import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/local_storage_page.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart'
-    show AutoUploadOffLine, walAttentionLabel, walWaitingLabel;
+    show AutoUploadOffLine, canRetryDailyUpload, parkedOnPhone, walAttentionLabel, walWaitingLabel;
 import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/widgets/synced_history_footer.dart';
@@ -207,7 +207,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         .toList();
     // Backup copies of conversations the server already has are not ready to sync and never headline
     // the card (ruling David 2026-12-14); only the sync details support export counts them.
-    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w)).toList();
+    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w) && !parkedOnPhone(w)).toList();
     final pipeline = p.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
     final isActive = s.isSyncing || s.isFetchingConversations;
@@ -316,6 +316,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
       action = pill(l.sync, OmiColors.accent, startSync);
+    } else if (waitingWals.any((w) => !walIsConversationCopy(w) && parkedOnPhone(w))) {
+      title = l.syncCardPausedOnPhone;
     } else if (heldOnly) {
       // Only after every action the user can take: held audio needs nothing from them here.
       title = heldTitle;
@@ -1022,7 +1024,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       // A row leaving the device draws its download meter; no spinner beside it.
       return _rowDownloadFraction(wal) != null ? const SizedBox.shrink() : const OmiSpinner(size: OmiSpinnerSize.small);
     }
-    if (walRetryCanHelpOrRetrying(wal)) {
+    if (walRetryCanHelpOrRetrying(wal) || canRetryDailyUpload(wal)) {
       return OmiButton.secondary(
         label: context.l10n.tryAgain,
         size: OmiButtonSize.compact,

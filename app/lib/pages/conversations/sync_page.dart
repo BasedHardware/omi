@@ -14,7 +14,7 @@ import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart'
-    show AutoUploadOffLine, walAttentionLabel, walWaitingLabel;
+    show AutoUploadOffLine, canRetryDailyUpload, parkedOnPhone, walAttentionLabel, walWaitingLabel;
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -225,7 +225,10 @@ class WalListItem extends StatelessWidget {
     final uploadRefusal = state == WalSyncDisplayState.uploadRejected;
     if (!wal.onDeviceOnly &&
         !uploadRefusal &&
-        (hasError || walRetryCanHelp(wal) || state == WalSyncDisplayState.retrying)) {
+        (hasError ||
+            walRetryCanHelp(wal) ||
+            state == WalSyncDisplayState.retrying ||
+            (_members.length == 1 && canRetryDailyUpload(wal)))) {
       return OmiButton.secondary(
         label: context.l10n.tryAgain,
         size: OmiButtonSize.compact,
@@ -659,7 +662,7 @@ class _SyncPageState extends State<SyncPage> {
     final isActive = syncProvider.isSyncing;
     final views = syncProvider.derivedWals;
     final pending = views.pendingMembers;
-    if (!identical(_audio?.source, pending)) _audio = PendingAudio(pending);
+    if (!identical(_audio?.source, pending)) _audio = PendingAudio(pending, parked: parkedOnPhone);
     final audio = _audio!;
     // Upload completion depends on rows that have left pending, not byte progress.
     final key = (
@@ -773,6 +776,8 @@ class _SyncPageState extends State<SyncPage> {
           OmiFeedback.error(context, l.internetRequired);
         }
       });
+    } else if (audio.hasParked) {
+      title = l.syncCardPausedOnPhone;
     } else if (heldOnly) {
       // Only after every action the user can take: held audio needs nothing from them here.
       title = audio.allowanceHeldSeconds > 0

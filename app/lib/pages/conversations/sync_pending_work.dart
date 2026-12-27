@@ -14,6 +14,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart' show RateLimitReason;
+import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/ui/ui.dart';
@@ -45,8 +46,22 @@ String walAttentionLabel(WalSyncDisplayState state, AppLocalizations l, {String?
 
 /// The status of a recording no upload is running for. "Waiting to sync" promises the app sends it
 /// by itself; with automatic upload [off], a recording on the phone waits for the user's Sync.
-String walWaitingLabel(Iterable<Wal> wals, AppLocalizations l, AutoUploadOff? off) =>
-    off != null && wals.any(walWaitsForManualSync) ? l.syncStatusAutoUploadOff : l.syncStatusWaiting;
+String walWaitingLabel(Iterable<Wal> wals, AppLocalizations l, AutoUploadOff? off) {
+  if (wals.any(parkedOnPhone)) return l.syncCardPausedOnPhone;
+  return off != null && wals.any(walWaitsForManualSync) ? l.syncStatusAutoUploadOff : l.syncStatusWaiting;
+}
+
+bool parkedOnPhone(Wal wal) =>
+    wal.storage == WalStorage.disk &&
+    wal.status == WalStatus.miss &&
+    SyncUploadGate.instance.isParkedFile(wal.filePath);
+
+bool canRetryDailyUpload(Wal wal) =>
+    walWaitsForManualSync(wal) &&
+    !SharedPreferencesUtil().useCustomStt &&
+    !wal.holdForUser &&
+    !wal.onDeviceOnly &&
+    SyncUploadGate.instance.canRetry503(wal.filePath);
 
 /// Why automatic upload is off and what sends the recordings, in one line.
 String autoUploadOffLine(AutoUploadOff off, AppLocalizations l) => switch (off) {

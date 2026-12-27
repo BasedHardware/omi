@@ -267,3 +267,22 @@ def test_disabled_account_sparse_miss_then_full_upload_parks(client, rollover, m
     full = rollover.post()
     assert full.status_code == 409 and full.headers[HEADER] == 'account'
     assert rollover.rows == before
+
+
+def test_legacy_file_without_card_needs_a_completed_binding(check, client, rollover):
+    body = {'recording_session_id': ORIGIN, **NO_REASON}
+    assert client.post(PATH, json={'recording_session_id': ORIGIN}).status_code == 422
+    for invalid in ('', None, 'a/b'):
+        assert client.post(PATH, json={**body, 'conversation_id': invalid}).status_code == 422
+    assert client.post(PATH, json=body).json() == {'allowed': True}
+    for key in ('deleted_spans', 'send_blocked_spans', 'deleted', 'v3_audio_erased', 'v3_audio_purge_pending'):
+        rollover.rows[FIRST][key] = True
+        assert client.post(PATH, json=body).json() == {'allowed': False}
+        del rollover.rows[FIRST][key]
+    rollover.rows[ACCOUNT][FIELD] = False
+    assert client.post(PATH, json=body).json() == {'allowed': False}
+    rollover.rows[ACCOUNT][FIELD] = True
+    rollover.rows[session(ORIGIN)]['uid'] = 'someone-else'
+    assert client.post(PATH, json=body).status_code == 503
+    del rollover.rows[session(ORIGIN)]
+    assert client.post(PATH, json=body).status_code == 503

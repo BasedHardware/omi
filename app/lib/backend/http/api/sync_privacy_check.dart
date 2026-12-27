@@ -32,7 +32,7 @@ Future<SyncPrivacyAnswer> _ask(String conversation, String session, bool Functio
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({
-        'conversation_id': conversation,
+        if (!noStoredReason || conversation.isNotEmpty) 'conversation_id': conversation,
         'recording_session_id': session,
         if (noStoredReason) 'no_stored_reason': true
       }),
