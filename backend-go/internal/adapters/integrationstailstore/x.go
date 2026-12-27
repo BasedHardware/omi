@@ -47,19 +47,16 @@ func (s Store) Authorize(ctx context.Context, c apix.Call, target *string) (stri
 	}
 	verifier, state := random(64), random(32)
 	sum := sha256.Sum256([]byte(verifier))
-	params := url.Values{"client_id": {s.ClientID}, "redirect_uri": {s.Callback}, "response_type": {"code"}, "scope": {s.scopes()}, "state": {state}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}}
-	ok, err := s.Redis.SetNX(ctx, stateKey+state, c.Tenant()+"\n"+verifier+"\n"+dest, 10*time.Minute)
-	if err != nil {
+	if err := s.Redis.SetEX(ctx, stateKey+state, c.Tenant()+"\n"+verifier+"\n"+dest, 10*time.Minute); err != nil {
 		return "", err
 	}
-	if !ok {
-		return "", errors.New("state already exists")
-	}
-	return "https://x.com/i/oauth2/authorize?" + params.Encode(), nil
+	return "https://x.com/i/oauth2/authorize?response_type=code&client_id=" + url.QueryEscape(s.ClientID) +
+		"&redirect_uri=" + url.QueryEscape(s.Callback) + "&scope=" + url.QueryEscape(s.scopes()) +
+		"&state=" + state + "&code_challenge=" + base64.RawURLEncoding.EncodeToString(sum[:]) + "&code_challenge_method=S256", nil
 }
 func (s Store) scopes() string {
-	if s.Scopes != "" {
-		return s.Scopes
+	if s.Scopes != nil {
+		return *s.Scopes
 	}
 	return "tweet.read users.read bookmark.read like.read offline.access"
 }
@@ -114,7 +111,17 @@ func (s Store) Connect(ctx context.Context, c apix.Call, g tail.Grant, t tail.To
 	return s.integration(ctx, callbackOwner{c, g.Owner}, "x", data, now)
 }
 
-// Disconnect clears credentials and removes the sync registry entry atomically.
+// Disconnect commits the integration first. Python treats unregistering as best effort.
 func (s Store) Disconnect(ctx context.Context, c apix.Call, now time.Time) error {
-	return s.integration(ctx, c, "x", fields{"connected": false, "access_token": "", "refresh_token": ""}, now)
+	if err := s.integration(ctx, c, "x", fields{"connected": false, "access_token": "", "refresh_token": ""}, now); err != nil {
+		return err
+	}
+	reg, err := docstore.Doc("x_connector_users", c.Tenant())
+	if err != nil {
+		return err
+	}
+	if err := s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error { return tx.Delete(reg) }); err != nil {
+		return c.Err()
+	}
+	return nil
 }

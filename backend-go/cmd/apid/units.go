@@ -114,6 +114,17 @@ func (b *batch) entitlements() (apix.Unit, error) {
 	return entitlements.Unit(entitlements.Ports{Store: entitlementstore.NewUsage(b.docs), Clock: clock.System{}}), nil
 }
 
+func (b *batch) integrationWrites() (apix.Unit, error) {
+	if b.docs == nil {
+		return integrations.Writes(nil, nil), nil
+	}
+	store, err := integrationsstore.New(b.docs, b.redis)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return integrations.Writes(store, clock.System{}), nil
+}
+
 func (b *batch) integrations() (apix.Unit, error) {
 	if b.docs == nil {
 		return integrations.UserUnit(integrations.Handlers{}), nil
@@ -260,6 +271,7 @@ func (b *batch) notifications() (apix.Unit, error) {
 func (b *batch) content() (apix.Unit, error) {
 	c := clock.System{}
 	s := usercontentstore.New(b.docs, b.redis, c, rand.Text)
+	b.bindPeople(s)
 	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: s, Profiles: s, People: s}, c)
 	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{})
 	v := usercontent.SliceBUnit(extra, extra)

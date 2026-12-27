@@ -27,6 +27,8 @@
 #                       to match. A retry replays the privacy SQL, so a half-finished migration is completed.
 #                       Enabling Batch intake also requires enable-intake:<rendered_sha256>.
 #   workerd-rollback    Restore prod workerd to workerd_helm_revision, keeping settings changed outside Helm.
+#                       Installs and restores require the image revision to include origin/main's workerd
+#                       floor in backend/deploy/release_floor.json. If the floor itself needs a fix, roll forward.
 #   workerd-install-batchshadow / workerd-rollback-batchshadow
 #                       The same job for release prod-omi-batchshadow (chart backend-go/deploy/batchshadowd,
 #                       same workerd image, same CI identity). Install renders an activation values
@@ -962,6 +964,12 @@ jobs:
           fi
 
           python3 .github/scripts/verify_backend_release_floor.py --sha "$DEPLOY_SHA"
+          # pushd pins the same image and verifies its revision label equals this SHA before applying it.
+          # Route closure and teardown to zero replicas must remain available.
+          case "${WORKFLOW_MODE:-}" in
+            pushd-install|pushd-mirror|pushd-mirror-stop|pushd-serve)
+              python3 .github/scripts/verify_backend_release_floor.py --workerd-sha "$DEPLOY_SHA" ;;
+          esac
 
           if [[ "${SKIP_PROOF:-false}" == "true" ]]; then
             if [[ "$BREAK_GLASS_CONFIRM" != "deploy-without-proof" ]]; then
@@ -1723,6 +1731,30 @@ jobs:
             fi
           fi
 
+      # Keep controls on the workflow commit. Full history supplies origin/main and image ancestry,
+      # even when the admitted release predates the floor or restore planner.
+      - name: Checkout ledger reader
+        if: env.ACTION != 'rollback' || env.RELEASE != 'prod-omi-batchshadow' || inputs.workerd_helm_revision != '0'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: ledger-control
+          fetch-depth: 0
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Verify workerd install floor
+        if: env.ACTION == 'install'
+        working-directory: ledger-control
+        env:
+          ADMITTED_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          WORKERD_DIGEST: ${{ inputs.workerd_digest }}
+        run: |
+          set -euo pipefail
+          # Tree reuse can give an admitted chart an image built at a different commit.
+          python3 .github/scripts/verify_backend_release_floor.py --workerd-sha "$ADMITTED_SHA"
+          python3 .github/scripts/verify_backend_release_floor.py --workerd-image "$REPOSITORY@$WORKERD_DIGEST"
+
       - name: Verify release identity
         if: env.ACTION == 'install' || env.ACTION == 'migrate' || env.ACTION == 'ledger'
         env:
@@ -1763,17 +1795,6 @@ jobs:
             printf 'computed: %s\nexpected: %s\n' "$identity" "$EXPECTED_IDENTITY" >&2
             exit 1
           fi
-
-      # The admitted release may predate the ledger reader and the restore planner. Only workflow control supplies the
-      # code, and before any change, so a failed install never depends on this checkout.
-      - name: Checkout ledger reader
-        if: env.ACTION == 'ledger' || inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback'
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: ledger-control
-          sparse-checkout: .github/scripts
-          persist-credentials: false
 
       - name: Compare workerd ledgers
         if: env.ACTION == 'ledger'
@@ -2036,6 +2057,7 @@ jobs:
             exit 0
           fi
           [[ "$REVISION" =~ ^[1-9][0-9]*$ ]] || { echo '::error::workerd_helm_revision must be a Helm revision number.' >&2; exit 1; }
+          (cd ledger-control && python3 .github/scripts/verify_backend_release_floor.py --workerd-revision "$REVISION")
           if [[ "$RELEASE" == prod-omi-workerd ]]; then
             # The same decision as the automatic restore below.
             python3 ledger-control/.github/scripts/workerd_restore.py "$RUNNER_TEMP/restore" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -2086,6 +2108,7 @@ jobs:
             echo "- **First install failed; no prior revision to restore.**" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          (cd ledger-control && python3 .github/scripts/verify_backend_release_floor.py --workerd-revision "$REVISION")
           if [[ "$RELEASE" == prod-omi-workerd ]]; then
             prior_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REVISION" --all -o json)"
             install_values="$(cat "$RELEASE_VALUES")"

@@ -140,11 +140,23 @@ func listMaxDocuments(raw string) int {
 // the override, else HTTP_GET_TIMEOUT less 6 s of serialization headroom (at least 1 s), never
 // more than 24 s.
 func listReadBudget(override, httpGet string) time.Duration {
+	return min(24*time.Second, requestListBudget(override, httpGet))
+}
+
+// resolve_list_read_budget_seconds lets an explicit override exceed the default.
+// The recap list uses this directly, without the conversation page's extra cap.
+func requestListBudget(override, httpGet string) time.Duration {
 	seconds := 24.0
 	if v, err := strconv.ParseFloat(strings.TrimSpace(override), 64); err == nil {
-		seconds = min(24, max(0, v))
+		seconds = max(0, v)
 	} else if v, err := strconv.ParseFloat(strings.TrimSpace(httpGet), 64); err == nil && v > 0 {
 		seconds = min(24, max(1, v-6))
 	}
 	return time.Duration(seconds * float64(time.Second))
+}
+
+// quietSuccess drops successful request lines (SCA-3664). Counts and latency
+// remain in metrics. Errors and undeclared reasons still log.
+func quietSuccess(getenv func(string) string) bool {
+	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
 }
