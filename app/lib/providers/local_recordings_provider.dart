@@ -334,7 +334,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
   Future<List<double>?> getWaveform(LocalRecording r) async {
     final wal = _walFor(r);
     if (wal == null) return null;
-    String? wavPath = _audio.getCachedAudioPath(wal.id);
+    String? wavPath = _audio.getCachedAudioPath(wal);
     if (wavPath == null && _audio.canPlayOrShare(wal)) {
       wavPath = await _audio.ensureAudioFileExists(wal);
     }

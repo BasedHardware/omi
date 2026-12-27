@@ -43,6 +43,7 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
     final codec = _codec;
     final fps = _framesPerSecond <= 0 ? 100 : _framesPerSecond;
     final owner = _currentWalOwnerUid();
+    if (owner == 'legacy') return;
     final payloads = [for (final frame in frames) frame.payload];
     final startSeconds = endSeconds - payloads.length ~/ fps;
     _playbackCopyQueue = _playbackCopyQueue.then((_) async {
@@ -98,7 +99,15 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
     final path = await (_playbackCopyPathOverride ?? Wal.getFilePath)(wal.filePath);
     if (path == null || !_isCurrent(generation)) return;
     final file = File(path);
-    if (created) await file.parent.create(recursive: true);
+    if (created) {
+      await file.parent.create(recursive: true);
+      // An earlier session can still own this second. Never append its audio to a new copy.
+      try {
+        await file.create(exclusive: true);
+      } on FileSystemException {
+        return;
+      }
+    }
     final bytes = encodeWalFrames(payloads);
     final write = _playbackCopyWriteOverride;
     if (write == null) {
@@ -135,9 +144,9 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
   /// Sign-out: playback copies belong to the session that heard them and are never retired for
   /// a later account. Files are deleted off the caller's path; rows leave memory at once.
   bool _dropPlaybackCopiesForSignOut() {
-    final copies = _wals.where((wal) => wal.playbackCopy).toList();
+    final copies = _wals.where(LocalWalSyncImpl._canAutoRemove).toList();
     if (copies.isEmpty) return false;
-    _wals.removeWhere((wal) => wal.playbackCopy);
+    _wals.removeWhere(LocalWalSyncImpl._canAutoRemove);
     _playbackCopyWal = null;
     unawaited(() async {
       for (final wal in copies) {
