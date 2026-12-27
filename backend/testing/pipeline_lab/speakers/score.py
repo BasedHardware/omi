@@ -1,4 +1,4 @@
-"""Speaker scorecards: production's own scorer (``utils.stt.diarization_eval``) on lab truth, plus owner precision.
+"""Speaker scorecards: production's own scorer (``utils.stt.diarization_eval``) on lab truth, plus identity precision and recall.
 
 Truth is per word: the corpus words (on the audio clock) take the truth turn they overlap, through the product's
 ``assign_words``. Predicted turns are what an arm persisted (segments with ``speaker_id``, ``is_user``,
@@ -8,6 +8,8 @@ Metrics, per conversation and pooled (sums, never averages of rates):
 
 - ``attribution``: Hungarian 1:1 word accuracy of the voices (who spoke with whom), identity-blind;
 - ``owner_precision`` / ``owner_recall``: words labelled as the owner that the owner spoke / owner words labelled so;
+- ``taught_precision`` / ``taught_recall``: exact person matches over non-owner claims / taught truth;
+- ``stranger_false_name_rate``: any identity claim on an explicitly unenrolled voice over stranger truth;
 - ``named_accuracy``: words of enrolled truth speakers (owner and enrolled people) carrying the right identity;
 - ``wrong_name_rate``: words labelled with a wrong person or wrongly as the owner, over all scored words;
 - ``named_coverage``: words carrying any identity;
@@ -32,6 +34,15 @@ COUNTS = (
     'owner_claimed_correct',
     'owner_truth',
     'owner_truth_found',
+    'taught_claimed',
+    'taught_correct',
+    'taught_truth',
+    'stranger_named',
+    'stranger_truth',
+    'abstentions',
+    'unknown_words',
+    'excluded_words',
+    'failed_words',
     'enrolled_words',
     'enrolled_correct',
     'wrong_name_words',
@@ -85,8 +96,11 @@ def score_conversation(words: list[dict], truth: dict, turns: list[dict], scope:
     """One conversation's counts and rates. ``turns`` are predicted segments on the audio clock. ``scope``
     (word indexes) limits scoring to the words the conversation owns, the same set for every arm."""
 
-    reference = truth_words(words, truth)
-    identities = truth.get('identities') or {}
+    return score_reference(truth_words(words, truth), truth.get('identities') or {}, turns, scope)
+
+
+def score_reference(reference: list[dict], identities: dict, turns: list[dict], scope: Optional[set] = None) -> dict:
+    """Score words with known speaker labels, preserving each label even during overlapping speech."""
     valid = sorted(
         (t for t in turns if t['end'] > t['start']), key=lambda t: (t['start'], t['end'])
     )  # zero-length point words cannot hold a word
@@ -96,12 +110,14 @@ def score_conversation(words: list[dict], truth: dict, turns: list[dict], scope:
     for position, (word, index) in enumerate(zip(reference, chosen)):
         label = word['speaker']
         if label in IGNORED or (scope is not None and position not in scope):
+            counts['excluded_words'] += 1
             continue
         turn = valid[index] if index is not None else None
-        claim, expected = _claim(turn), identities.get(label)
+        claim, expected = _claim(turn), identities.get(label, UNKNOWN_IDENTITY)
         counts['words'] += 1
         pairs.append(({'speaker': label}, _voice(turn)))
-        if expected == UNKNOWN_IDENTITY:  # silver voice of uncertain identity: attribution only
+        if expected in (UNKNOWN_IDENTITY, ''):  # only explicit null means an unenrolled stranger
+            counts['unknown_words'] += 1
             continue
         counts['identity_words'] += 1
         counts['named_words'] += claim is not None
@@ -109,6 +125,12 @@ def score_conversation(words: list[dict], truth: dict, turns: list[dict], scope:
         counts['owner_claimed_correct'] += claim == 'user' and expected == 'user'
         counts['owner_truth'] += expected == 'user'
         counts['owner_truth_found'] += expected == 'user' and claim == 'user'
+        counts['taught_claimed'] += claim not in (None, 'user')
+        counts['taught_truth'] += expected not in (None, 'user')
+        counts['taught_correct'] += expected not in (None, 'user') and claim == expected
+        counts['stranger_truth'] += expected is None
+        counts['stranger_named'] += expected is None and claim is not None
+        counts['abstentions'] += claim is None
         counts['enrolled_words'] += expected is not None
         counts['enrolled_correct'] += expected is not None and claim == expected
         counts['wrong_name_words'] += claim is not None and claim != expected
@@ -134,16 +156,22 @@ def _ratio(a: int, b: int) -> Optional[float]:
     return round(a / b, 4) if b else None
 
 
+# Gates use these same denominators before display rounding.
+RATIOS = {
+    'attribution': ('attributed_correct', 'words'),
+    'owner_precision': ('owner_claimed_correct', 'owner_claimed'),
+    'owner_recall': ('owner_truth_found', 'owner_truth'),
+    'taught_precision': ('taught_correct', 'taught_claimed'),
+    'taught_recall': ('taught_correct', 'taught_truth'),
+    'stranger_false_name_rate': ('stranger_named', 'stranger_truth'),
+    'named_accuracy': ('enrolled_correct', 'enrolled_words'),
+    'wrong_name_rate': ('wrong_name_words', 'identity_words'),
+    'named_coverage': ('named_words', 'identity_words'),
+}
+
+
 def rates(counts: dict) -> dict:
-    return {
-        'attribution': _ratio(counts['attributed_correct'], counts['words']),
-        'owner_precision': _ratio(counts['owner_claimed_correct'], counts['owner_claimed']),
-        'owner_recall': _ratio(counts['owner_truth_found'], counts['owner_truth']),
-        'named_accuracy': _ratio(counts['enrolled_correct'], counts['enrolled_words']),
-        # Identity rates count only words whose identity truth can judge (silver ``?`` voices are excluded).
-        'wrong_name_rate': _ratio(counts['wrong_name_words'], counts['identity_words']),
-        'named_coverage': _ratio(counts['named_words'], counts['identity_words']),
-    }
+    return {name: _ratio(counts[num], counts[den]) for name, (num, den) in RATIOS.items()}
 
 
 def pool(cards: Iterable[dict]) -> dict:

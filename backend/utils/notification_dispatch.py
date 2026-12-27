@@ -35,6 +35,7 @@ class NotificationKind(str, Enum):
     SILENT_DEVICE = 'silent_device'
     SUMMARY_READY = 'summary_ready'
     NEW_OWNER_OFFER = 'new_owner_offer'
+    BUTTON_AGENT_FAILED = 'button_agent_failed'
 
 
 class NotificationPolicy(str, Enum):

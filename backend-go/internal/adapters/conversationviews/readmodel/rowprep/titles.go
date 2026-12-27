@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata" // the distroless apid image has no zoneinfo; Python reads its own tzdata
+	"unicode"
 )
 
 // Neutral Home titles: utils/conversations/home_titles.neutralize_minimum_title, with its kill
@@ -13,6 +14,27 @@ import (
 // the row's real title yet reads as "Recording · 3:14 PM" in the owner's time zone.
 
 const titleMaxChars = 60
+
+// project_home withholds legacy End notes before deferring titles or applying corrections.
+func maskEndNotes(row map[string]any) {
+	if !equal(row["status"], "completed") || !truthy(row["v3_end_record"]) {
+		return
+	}
+	for _, item := range asList(row[fieldSegments]) {
+		if strings.IndexFunc(pyStr(textOr(asMap(item))), contentUnit) >= 0 {
+			return
+		}
+	}
+	row["status"], row["tile_state"], row["home_step"] = "processing", "transcribing", "transcribing"
+	row["structured"] = map[string]any{"title": asString(row["user_title"]), "overview": ""}
+	row["summary_output_present"], row["summary_covers_through"], row["v3_notes_written"] = false, nil, false
+}
+
+// summary_quality.content_units counts the two explicit ranges and Unicode
+// alphanumerics. Only the presence of a first match matters here.
+func contentUnit(r rune) bool {
+	return (r >= 0x3040 && r <= 0x30ff) || (r >= 0x3400 && r <= 0x9fff) || unicode.IsLetter(r) || unicode.IsNumber(r)
+}
 
 // neutralizeTitle returns the row, or a copy with the neutral title. The owner's time zone is
 // read only when a title is replaced.

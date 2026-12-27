@@ -6022,6 +6022,25 @@
         "title": "BulkMoveConversationsResponse",
         "type": "object"
       },
+      "ButtonAgentSetup": {
+        "description": "What the person sends to the agent so that it answers the button, and the page to send it from.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "url"
+        ],
+        "title": "ButtonAgentSetup",
+        "type": "object"
+      },
       "ButtonEventRequest": {
         "properties": {
           "button_event": {
@@ -9410,6 +9429,22 @@
           "end"
         ],
         "title": "ChunkSpan",
+        "type": "object"
+      },
+      "ClaudeRoutine": {
+        "description": "What Claude shows for a routine's API trigger: the token and the example request.",
+        "properties": {
+          "pasted": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Pasted",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pasted"
+        ],
+        "title": "ClaudeRoutine",
         "type": "object"
       },
       "CleanerMemory": {
@@ -22308,6 +22343,58 @@
         "title": "HomeFeedResponse",
         "type": "object"
       },
+      "HostedAgent": {
+        "description": "ChatGPT or Claude. ``ready`` once the person set up a chat or routine that takes the button.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivered At"
+          },
+          "last_delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivery Error"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "name",
+          "ready"
+        ],
+        "title": "HostedAgent",
+        "type": "object"
+      },
       "IgnoredVoice": {
         "description": "A voice the user marked Not a Person; Omi does not ask about it again.",
         "properties": {
@@ -22808,7 +22895,16 @@
         "type": "object"
       },
       "LeadAgentResponse": {
+        "description": "``lead_agent_key_id`` is an API key id or a hosted agent's ``id``; null while Omi answers the button.",
         "properties": {
+          "hosted_agents": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HostedAgent"
+            },
+            "title": "Hosted Agents",
+            "type": "array"
+          },
           "lead_agent_key_id": {
             "anyOf": [
               {
@@ -73833,7 +73929,7 @@
     },
     "/v1/mcp/voice-inbox/wait": {
       "get": {
-        "description": "Return prompts that arrived after the cursor at once, or wait for the next one.",
+        "description": "Return prompts that arrived after the cursor at once, or wait for the next one. 0 seconds only looks.",
         "operationId": "wait_for_voice_prompts_v1_mcp_voice_inbox_wait_get",
         "parameters": [
           {
@@ -73854,7 +73950,7 @@
             "schema": {
               "default": 20,
               "maximum": 50,
-              "minimum": 1,
+              "minimum": 0,
               "title": "Wait Seconds",
               "type": "integer"
             }
@@ -83567,6 +83663,273 @@
           }
         ],
         "summary": "Put Budget Choice"
+      }
+    },
+    "/v1/users/button-agents/claude": {
+      "put": {
+        "description": "Save the person's Claude routine once it accepts a first test prompt, which also shows them the answer.",
+        "operationId": "connect_claude_routine_v1_users_button_agents_claude_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaudeRoutine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Connect Claude Routine",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/v1/users/button-agents/{agent}": {
+      "delete": {
+        "operationId": "disconnect_button_agent_v1_users_button_agents__agent__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Disconnect Button Agent",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/v1/users/button-agents/{agent}/setup": {
+      "get": {
+        "description": "Served from here so that the words can follow ChatGPT and Claude without an app release.",
+        "operationId": "get_button_agent_setup_v1_users_button_agents__agent__setup_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ButtonAgentSetup"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Button Agent Setup",
+        "tags": [
+          "users"
+        ]
       }
     },
     "/v1/users/client-state": {

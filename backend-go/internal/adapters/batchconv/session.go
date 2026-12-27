@@ -15,7 +15,10 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-const sessionBinding = "sync_batch_session_id"
+const (
+	sessionBinding  = "sync_batch_session_id"
+	sessionRevision = "sync_batch_session_revision"
+)
 
 // SessionWriter publishes session conversations with document and privacy fences.
 type SessionWriter struct {
@@ -24,6 +27,10 @@ type SessionWriter struct {
 	Clock              clock.Clock
 	Count              func(path, operation string, n int)
 	ObserveAmbientText func(seconds float64)
+	// ObserveCaptureText gets the wait from the end of the sound to its words,
+	// and how old the sound was when it arrived. Both are negative or zero for a
+	// phone clock ahead of the server's.
+	ObserveCaptureText func(wait, late time.Duration)
 	// WakeV3 asks for a builder pass after words reach a v3 source. The pending mark is
 	// already stored, so a lost wake waits for Python's sweep.
 	WakeV3 V3Waker
@@ -116,7 +123,7 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		}
 		if live != "" && !outsideNative(fields, row) {
 			target = session.Conversation{ID: live, Live: true, Protection: value[string](fields, "data_protection_level")}
-			return s.bindLive(tx, path, row, live)
+			return s.bindLive(tx, path, row, live, fields)
 		}
 		return s.createSessionPlaceholder(tx, path, user, row, fields, &target)
 	})
@@ -224,7 +231,7 @@ func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row sessio
 		},
 		Orders: []docstore.ScanOrder{{Field: "started_at", Descending: true}},
 		Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
-			"record_lane_owner", "record_audio_closed", "is_locked", "data_protection_level", sessionBinding}}
+			"record_lane_owner", "record_audio_closed", "is_locked", "data_protection_level", sessionBinding, sessionRevision}}
 	var id string
 	var fields map[string]any
 	reads := 0
@@ -315,7 +322,7 @@ func relativeConversation(path string) string {
 
 // newScopes collects a write's new speaker scopes, or is nil when nobody observes them.
 func (s SessionWriter) newScopes(row session.Session) map[string]bool {
-	if s.ObserveAmbientText == nil || row.Finish != nil || row.Metadata.UntrustedCapture {
+	if row.Metadata.UntrustedCapture || s.ObserveCaptureText == nil && s.ObserveAmbientText == nil {
 		return nil
 	}
 	return make(map[string]bool)
@@ -335,17 +342,23 @@ func (s SessionWriter) readBoundSession(tx *docstore.Tx, ref docstore.Ref, row s
 	return stored, nil
 }
 
-func (s SessionWriter) observeFlush(chunks []session.Chunk, added map[string]bool, err error) error {
+func (s SessionWriter) observeFlush(row session.Session, chunks []session.Chunk, added map[string]bool, err error) error {
 	if err != nil || len(added) == 0 {
 		return err
 	}
 	now := s.Clock.Now()
 	for _, c := range chunks {
-		if !added["final:batch:"+string(c.Key)] || c.ReceivedAt.IsZero() || now.Before(c.ReceivedAt) {
+		// A vendor result without speaker turns gets the "sync:" scope (BuildAssignmentSegments).
+		turns, words := added["final:batch:"+string(c.Key)], added["sync:"+string(c.Key)]
+		if !turns && !words || c.ReceivedAt.IsZero() || now.Before(c.ReceivedAt) {
 			continue
 		}
-		lag := c.ReceivedAt.Sub(partTime(c.CaptureEnd))
-		if lag >= 0 && lag <= 15*time.Minute {
+		captured := partTime(c.CaptureEnd)
+		lag := c.ReceivedAt.Sub(captured)
+		if s.ObserveCaptureText != nil {
+			s.ObserveCaptureText(now.Sub(captured), lag)
+		}
+		if s.ObserveAmbientText != nil && turns && row.Finish == nil && lag >= 0 && lag <= 15*time.Minute {
 			s.ObserveAmbientText(now.Sub(c.ReceivedAt).Seconds())
 		}
 	}
