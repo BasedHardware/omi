@@ -39,10 +39,11 @@ def test_explicit_offsets_take_precedence_over_time_zone():
     )
 
 
-def test_absent_or_invalid_zone_keeps_existing_utc_interpretation():
+@pytest.mark.parametrize('zone', ['Unknown/City', 'America', 'x' * 300], ids=['unknown', 'directory', 'too-long'])
+def test_absent_or_invalid_zone_keeps_existing_utc_interpretation(zone):
     event = {
         'start': {'dateTime': '2026-07-01T09:00:00'},
-        'end': {'dateTime': '2026-07-01T10:00:00', 'timeZone': 'Unknown/City'},
+        'end': {'dateTime': '2026-07-01T10:00:00', 'timeZone': zone},
     }
     assert parse_event_times(event) == (
         datetime(2026, 7, 1, 9, tzinfo=timezone.utc),

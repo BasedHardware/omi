@@ -13,7 +13,7 @@ def _event_datetime(bound: Dict[str, Any]) -> datetime:
     if value.tzinfo is None and isinstance(zone, str) and zone:
         try:
             return value.replace(tzinfo=ZoneInfo(zone))
-        except (ValueError, ZoneInfoNotFoundError):
+        except (OSError, ValueError, ZoneInfoNotFoundError):
             # Preserve the existing UTC interpretation if the zone is unusable.
             pass
     return value
