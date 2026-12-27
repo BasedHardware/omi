@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"
-	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -114,7 +113,7 @@ func (s *Polls) checked(ctx context.Context, c apix.Call, e convwrite.Edit, rend
 		if err != nil {
 			return err
 		}
-		if err = s.check(tx, uid, e.ID, data, now); err != nil {
+		if err = s.check(ctx, tx, uid, e.ID, data, now); err != nil {
 			return err
 		}
 		if on && s.Hidden(tx, e, raw, data, now) {
@@ -183,7 +182,7 @@ func (s *Polls) invalidate(ctx context.Context, uid string) {
 	s.signal(ctx, "people_stats:v1:"+uid+":generation", token(), "86400")
 }
 
-func (s *Polls) check(tx docstore.TenantReadTx, uid, id string, data row, now time.Time) error {
+func (s *Polls) check(ctx context.Context, tx docstore.TenantReadTx, uid, id string, data row, now time.Time) error {
 	if truthy(data["deleted"]) || truthy(data["recording"]) {
 		return convwrite.ErrMissing
 	}
@@ -205,33 +204,7 @@ func (s *Polls) check(tx docstore.TenantReadTx, uid, id string, data row, now ti
 		if _, err = tx.Get(nil, &user); err != nil {
 			return convwrite.ErrRecovery
 		}
-		return s.checkRecovery(user, now)
-	}
-	return nil
-}
-
-// PaidLockRecovery.eligible disables the own-key bypass. Only an unlimited
-// plan can be resolved without reading usage.
-func (s *Polls) checkRecovery(user row, now time.Time) error {
-	sub, err := rules.EffectiveSubscription(user, now, false)
-	if err != nil {
-		return convwrite.ErrRecovery
-	}
-	if !sub.Active {
-		return convwrite.ErrLocked
-	}
-	plan, err := sub.ValidPlan(now, nil)
-	if err != nil {
-		return convwrite.ErrRecovery
-	}
-	if plan == "" || plan == rules.Basic {
-		return convwrite.ErrLocked
-	}
-	if !rules.UnlimitedTranscription(plan) {
-		if s.RefusePaidLock != nil {
-			s.RefusePaidLock()
-		}
-		return convwrite.ErrRecovery
+		return s.checkRecovery(ctx, tx, uid, user, now.UTC())
 	}
 	return nil
 }

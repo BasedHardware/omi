@@ -35,8 +35,8 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
 	wantWrites := c.Then.Cost.Writes
-	if strings.HasPrefix(id, "convwrite-") {
-		wantWrites = actionWrites(t, c)
+	if strings.HasPrefix(id, "convwrite-") && c.ExpectGo != nil {
+		t.Fatal("conversation actions must match Python")
 	}
 	var reads, writes atomic.Int64
 	t.Cleanup(func() {
