@@ -666,6 +666,7 @@ class _SyncPageState extends State<SyncPage> {
     final pending = views.pendingMembers;
     if (!identical(_audio?.source, pending)) _audio = PendingAudio(pending);
     final audio = _audio!;
+    final dueRefusals = syncProvider.dueRefusals;
     // Upload completion depends on rows that have left pending, not byte progress.
     final key = (
       pending,
@@ -763,11 +764,14 @@ class _SyncPageState extends State<SyncPage> {
       title = l.uploadsNotGoingThrough;
       subtitle = l.uploadsSafeOnPhone(_pending.phoneCount);
       action = pill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
-    } else if (audio.hasWaiting) {
-      final seconds = audio.waitingSeconds;
+    } else if (audio.hasWaiting || dueRefusals.isNotEmpty) {
+      // A refusal that may be sent again is ready too.
+      final seconds = audio.waitingSeconds + walSeconds(dueRefusals);
+      final now = clock.now().millisecondsSinceEpoch ~/ 1000;
       title = seconds > 0
           ? l.syncCardReadyAmount(dur(seconds))
-          : l.syncCardReadyCount(audio.waitingRecordings(nowSeconds: clock.now().millisecondsSinceEpoch ~/ 1000));
+          : l.syncCardReadyCount(
+              audio.waitingRecordings(nowSeconds: now) + groupOfflineRecordings(dueRefusals, nowSeconds: now).length);
       // Recordings kept for the owner are not in the ready amount; name them once, apart.
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
@@ -1012,7 +1016,8 @@ class _SyncPageState extends State<SyncPage> {
                       _buildProcessCard(syncProvider),
                       AutoUploadOffLine(
                           wals: views.pendingMembers,
-                          off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
+                          off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing),
+                          dueRefusals: syncProvider.dueRefusals),
                       PhoneRecordings(syncProvider),
                       const OnDeviceChargerWaitLine(),
                       const SizedBox(height: 16),

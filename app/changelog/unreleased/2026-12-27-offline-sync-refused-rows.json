@@ -1,3 +1,3 @@
 {
-  "change": "Offline Sync now lists recordings the server refused on both layouts, with the reason, instead of hiding them or saying everything is synced."
+  "change": "Offline Sync now lists recordings the server refused on both layouts with the reason, and lets you sync one again when the server may take it."
 }

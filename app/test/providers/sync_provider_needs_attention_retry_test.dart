@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -11,6 +12,7 @@ import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -80,6 +82,7 @@ void main() {
   late Directory tempDir;
   late List<List<String>> uploads;
   Object? uploadFailure;
+  late Duration ahead;
   late SyncUploadGate gate;
   late LocalWalSyncImpl localSync;
   late _LocalSyncs stores;
@@ -102,8 +105,10 @@ void main() {
 
     uploads = [];
     uploadFailure = null;
+    ahead = Duration.zero;
     gate = SyncUploadGate(
       limiter: SyncRateLimiter.instance,
+      recordingWaits: RecordingWaitDeferrals(() => DateTime.now().add(ahead)),
       uploader: (files,
           {onUploadProgress,
           conversationId,
@@ -155,6 +160,37 @@ void main() {
     provider = syncProvider;
     await syncProvider.initialized;
     return syncProvider;
+  }
+
+  for (final (code, sentAgain) in [
+    ('record_capture_conflict', true),
+    ('record_capture_privacy_blocked', false),
+    ('record_capture_byok_conflict', false),
+  ]) {
+    test('with Auto-Sync off, 409 $code ${sentAgain ? 'is sent by Sync after a day' : 'stays held'}', () async {
+      SharedPreferencesUtil().uid = 'owner';
+      SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+      final wal = await diskWal('refused.bin', timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 900);
+      final syncProvider = await start([wal]);
+      uploadFailure = SyncUploadHttpException.refused(http.Response('{"code":"$code"}', 409));
+      await syncProvider.syncWal(wal);
+      expect(uploads, hasLength(1));
+      expect(wal.syncDisplayState, WalSyncDisplayState.uploadRejected);
+      expect(syncProvider.terminallyFailedWalsCount, 1);
+      expect(syncProvider.needsAttentionWalsCount, 0);
+      expect(syncProvider.dueRefusals, isEmpty, reason: 'the gate would stop it now');
+      await syncProvider.syncWalsAfterConfirmation();
+      expect(uploads, hasLength(1));
+
+      ahead = const Duration(hours: 25);
+      expect(syncProvider.dueRefusals, sentAgain ? [wal] : isEmpty);
+      wal.retryCount = walMaxAutoRetries;
+      uploadFailure = null;
+      await syncProvider.syncWalsAfterConfirmation();
+      expect(uploads, hasLength(sentAgain ? 2 : 1));
+      expect(wal.status, sentAgain ? WalStatus.uploaded : WalStatus.miss);
+      expect(syncProvider.dueRefusals, isEmpty);
+    });
   }
 
   test('Use this month’s minutes reaches the allowance ledger through the real provider', () async {

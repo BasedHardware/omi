@@ -848,9 +848,11 @@ void main() {
 
   testWidgets('a persisted HTTP refusal hides Retry and keeps Share Recording reachable', (tester) async {
     final wals = _tooOldAfternoon().take(2).toList();
-    wals.first
-      ..status = WalStatus.uploadRejected
-      ..filePath = 'audio_refused.bin';
+    for (final (i, wal) in wals.indexed) {
+      wal
+        ..status = WalStatus.uploadRejected
+        ..filePath = 'audio_refused_$i.bin';
+    }
     final sync = await _pump(tester, wals);
 
     expect(find.text('Delete'), findsOneWidget);
@@ -861,6 +863,26 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Share Recording'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing, reason: 'automatic recovery owns deterministic refusals');
+  });
+
+  testWidgets('deleting refused files claims nothing about copies on the server or on the Omi', (tester) async {
+    final wals = _tooOldAfternoon().take(2).toList();
+    for (final (i, wal) in wals.indexed) {
+      wal
+        ..status = WalStatus.uploadRejected
+        ..filePath = 'audio_refused_$i.bin'
+        ..originalStorage = WalStorage.sdcard;
+    }
+    final sync = await _pump(tester, wals);
+    final before = tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).toSet();
+    await tester.tap(find.text('Delete'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('This deletes all 2 audio files in this recording.\n\nThis cannot be undone.'), findsOneWidget);
+    await tester.tap(find.text('Delete').last);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(sync.deleted, hasLength(2));
+    final added = tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).toSet().difference(before);
+    expect(added.where((t) => RegExp('server|erase|copy|Omi').hasMatch(t ?? '')), isEmpty);
   });
 
   testWidgets('swiping a grouped recording row confirms once and deletes every file in the block', (tester) async {
@@ -1036,7 +1058,7 @@ void main() {
       await _pump(tester, [phoneWal(10, WalStatus.uploaded), phoneWal(11, WalStatus.miss)]);
       expect(find.byType(Dismissible), findsOneWidget);
       await swipe(tester);
-      expect(find.text(en.thisCannotBeUndone), findsOneWidget);
+      expect(find.text('${en.syncDeleteWholeRecording(2)}\n\n${en.thisCannotBeUndone}'), findsOneWidget);
       expect(find.text(uploadedCopy), findsNothing);
     });
 

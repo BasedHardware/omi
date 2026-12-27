@@ -601,15 +601,22 @@ bounded reason and status. `SyncProvider.refusalSummary` exposes count, seconds,
 reported count and `userActionCanHelp=false`; refused rows do not enter user
 attention or offer Retry. Original audio remains in the full inventory.
 
-Both Offline Sync screens list every refused recording with its reason, and neither says
-"All recordings synced" while one is there. A 409 that leaves the file on the phone
+Both Offline Sync screens list every refused recording with its reason, and neither says "All
+recordings synced" while one is there. A 409 that leaves the file on the phone
 (`SyncUploadHttpException.keepsAudioOnPhone`) keeps the row `miss`, so the row remembers it
 (`Wal.refusedByServer`, saved as `refused_by_server`) and displays as `uploadRejected`, also when it
-is a backup copy of a saved conversation. A record wait, an acceptance or a status change ends it; a
-later 5xx does not. The three-tab screen shows refusals under Failed
-(`WalDerivedViews.listedFailed`), without counting them as attention. The gate alone decides when the
-file is offered again, and `SyncProvider.hasTransferWork` keeps such a row waking the automatic
-passes. Rows refused before this field existed get it with their next answer.
+is a backup copy of a saved conversation. Once `server_audio` with `custody_sha256` proves the
+server holds the sound, it is an ordinary backup copy and leaves the lists; unknown stays listed. A
+refusal proves nothing about other copies: the server can archive a file before it answers 409, and
+the Omi may still hold what it sent. So no delete text says that this is the only copy. A record
+wait, an acceptance or a status change clears `refusedByServer`; a later 5xx does not. The three-tab
+screen shows refusals under Failed (`WalDerivedViews.listedFailed`), without counting them as
+attention. The gate alone decides when the file is offered again, and `SyncProvider.hasTransferWork`
+keeps such a row waking the automatic passes. Rows refused before this field existed get it with
+their next answer. Once the gate would take a 409 file again (`SyncProvider.dueRefusals`), both
+screens offer Sync for it, because no automatic pass sends it while Auto-Sync is off. A park is
+never offered. Files refused in different ways never share a row (`groupRecordingBlocks`,
+`groupOfflineRecordings`).
 Guard: `test/unit/refused_recording_views_test.dart`, `test/widgets/offline_sync_refused_rows_test.dart`.
 
 The Catching up dates cover the latest contiguous pending run on one local day.

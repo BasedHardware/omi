@@ -47,6 +47,10 @@ mixin WalDerivedSyncViews on ChangeNotifier implements SyncProvider {
   int get needsAttentionWalsCount => attentionWals.length;
   @override
   int get terminallyFailedWalsCount => derivedWals.displayCounts[WalSyncDisplayState.uploadRejected] ?? 0;
+
+  /// Stand-ins have no upload gate; one that models a refusal that is due again overrides this.
+  @override
+  List<Wal> get dueRefusals => const [];
   @override
   WalRefusalSummary get refusalSummary => derivedWals.refusalSummary();
 

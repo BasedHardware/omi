@@ -1011,7 +1011,8 @@ class Wal implements CustodyIndexRow {
   /// The server refused this recording's upload (409) and asked the phone to keep the file. The row
   /// stays `miss`, because the upload gate may offer it again. Until the server takes it or answers with
   /// the record wait, it reads as refused ([WalSyncDisplayState.uploadRejected]), never as waiting its
-  /// turn. Display only: custody, deletion, retention and retries never read it.
+  /// turn, unless the server confirmed it holds the sound ([needsAudioProofForCleanup]). Display only:
+  /// custody, deletion, retention and retries never read it.
   bool _refusedByServer;
   bool get refusedByServer => _refusedByServer;
 
@@ -1195,7 +1196,9 @@ class Wal implements CustodyIndexRow {
       case WalStatus.uploadRejected:
         return WalSyncDisplayState.uploadRejected;
       case WalStatus.miss:
-        if (_refusedByServer && !onDeviceOnly) return WalSyncDisplayState.uploadRejected;
+        if (_refusedByServer && !onDeviceOnly) {
+          return needsAudioProofForCleanup ? WalSyncDisplayState.uploadRejected : WalSyncDisplayState.waiting;
+        }
         if (retryCount >= walMaxAutoRetries) return WalSyncDisplayState.failed;
         if (retryCount > 0) return WalSyncDisplayState.retrying;
         return WalSyncDisplayState.waiting;

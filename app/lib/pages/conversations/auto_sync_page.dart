@@ -116,6 +116,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
             SyncProvider.isPendingUploadError(syncState.errorMessage) &&
             singleRowRetry &&
             (syncState.failedWal == null || syncProvider.retryableAttentionWals.contains(syncState.failedWal));
+        // The row names the refusal, and the gate would stop an immediate Try Again.
+        final failedWal = syncState.failedWal;
+        final refused = failedWal != null &&
+            (failedWal.refusedByServer || failedWal.syncDisplayState == WalSyncDisplayState.uploadRejected);
         final blocks = hasAnyRecording && _filter == WalDisplayFilter.synced
             // Older history lives in wal_index.sqlite; loaded pages join the list in place.
             ? _synced.of(history?.merge(syncProvider.walsForDisplayFilter(WalDisplayFilter.synced), walDisplaySynced) ??
@@ -139,10 +143,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     _buildOverallStatusCard(syncProvider, syncState, ringFirmware: ringFirmware),
                     AutoUploadOffLine(
                         wals: syncProvider.derivedWals.pendingWork,
-                        off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
+                        off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing),
+                        dueRefusals: syncProvider.dueRefusals),
                     PhoneRecordings(syncProvider),
                     const OnDeviceChargerWaitLine(),
-                    if (syncState.hasError && !rowShowsError) ...[
+                    if (syncState.hasError && !rowShowsError && !refused) ...[
                       const SizedBox(height: 16),
                       _buildErrorCard(syncState, syncProvider),
                     ],
@@ -207,7 +212,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         .toList();
     // Backup copies of conversations the server already has are not ready to sync and never headline
     // the card (ruling David 2026-12-14); only the sync details support export counts them.
-    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w)).toList();
+    // A refusal that may be sent again is ready too.
+    final readyWals = [...waitingWals.where((w) => !walIsConversationCopy(w)), ...p.dueRefusals];
     final pipeline = p.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
     final isActive = s.isSyncing || s.isFetchingConversations;
@@ -716,19 +722,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
             direction: block.wals.any((w) => w.syncDisplayState == WalSyncDisplayState.syncing)
                 ? DismissDirection.none
                 : DismissDirection.endToStart,
-            confirmDismiss: (direction) async {
-              final copy =
-                  walDeleteConfirmation(context.l10n, block.wals, notUploadedMessage: context.l10n.thisCannotBeUndone);
-              final confirmed = await showOmiConfirm(
-                context,
-                title: copy.title,
-                message: copy.message,
-                confirmLabel: context.l10n.delete,
-                destructive: true,
-              );
-              if (!confirmed || !mounted) return false;
-              return _deleteWalsVerified(syncProvider, List<Wal>.of(block.wals));
-            },
+            confirmDismiss: (_) => _confirmDeleteWals(block.wals),
             background: Container(
               alignment: Alignment.centerRight,
               padding: const EdgeInsets.only(right: 20.0),
@@ -1063,17 +1057,21 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         (state == WalSyncDisplayState.uploadRejected && !wal.refusedByServer);
   }
 
-  Future<void> _confirmDeleteWals(List<Wal> wals) async {
+  Future<bool> _confirmDeleteWals(List<Wal> wals) async {
+    final l = context.l10n;
     final syncProvider = context.read<SyncProvider>();
+    final selection = List<Wal>.of(wals);
+    final copy = walDeleteConfirmation(l, selection, notUploadedMessage: l.thisCannotBeUndone);
     final confirmed = await showOmiConfirm(
       context,
-      title: context.l10n.deleteRecording,
-      message: context.l10n.thisCannotBeUndone,
-      confirmLabel: context.l10n.delete,
+      title: copy.title,
+      message:
+          selection.length == 1 ? copy.message : '${l.syncDeleteWholeRecording(selection.length)}\n\n${copy.message}',
+      confirmLabel: l.delete,
       destructive: true,
     );
-    if (!confirmed || !mounted) return;
-    await _deleteWalsVerified(syncProvider, wals);
+    if (!confirmed || !mounted) return false;
+    return _deleteWalsVerified(syncProvider, selection);
   }
 
   Future<void> _confirmDeleteWal(Wal wal) => _confirmDeleteWals([wal]);

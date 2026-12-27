@@ -2,9 +2,11 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'package:clock/clock.dart';
 import 'package:crypto/crypto.dart';
 
 import 'package:omi/services/pending_work/pending_work_store.dart' show FailedRecordings;
+import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
@@ -97,6 +99,9 @@ bool _onDevice(Wal wal) => wal.storage == WalStorage.sdcard || wal.storage == Wa
 bool _copiedFromDevice(Wal wal) =>
     wal.originalStorage == WalStorage.sdcard || wal.originalStorage == WalStorage.flashPage;
 
+Object? _refusalKey(Wal wal) =>
+    wal.syncDisplayState == WalSyncDisplayState.uploadRejected ? walRecordingKey(wal) : null;
+
 /// Groups [newestFirst] into recordings. A file joins the open block from the
 /// same device and the same place (on the device or on the phone — the same
 /// audio can exist in both) when it ends within [recordingBlockGapSeconds] of
@@ -106,13 +111,18 @@ bool _copiedFromDevice(Wal wal) =>
 /// With [joinDeviceCopies], a phone copy of device audio counts as on the device: a device drain
 /// that stopped part way leaves copied pieces beside the rest still on the device, and both are one
 /// recording still on its way.
+///
+/// A refused file joins only files refused the same way, by the rule of the classic page
+/// ([groupOfflineRecordings]): each reason keeps its row, and both pages count the same recordings.
 List<RecordingBlock> groupRecordingBlocks(List<Wal> newestFirst, {bool joinDeviceCopies = false}) {
   groupRecordingBlocksCallsForTesting++;
   final blocks = <List<Wal>>[];
-  final open = <(String, bool), List<Wal>>{};
+  final open = <(String, bool, Object?), List<Wal>>{};
+  final nowSeconds = clock.now().millisecondsSinceEpoch ~/ 1000;
   for (final wal in newestFirst) {
-    final key = (wal.device, _onDevice(wal) || (joinDeviceCopies && _copiedFromDevice(wal)));
-    final current = open[key];
+    final refusal = _refusalKey(wal);
+    final key = (wal.device, _onDevice(wal) || (joinDeviceCopies && _copiedFromDevice(wal)), refusal);
+    final current = refusal != null && !deviceCaptureTimePlausible(wal.timerStart, nowSeconds) ? null : open[key];
     final next = current?.last;
     final joins = next != null &&
         wal.timerStart <= next.timerStart &&
@@ -131,7 +141,7 @@ List<RecordingBlock> groupRecordingBlocks(List<Wal> newestFirst, {bool joinDevic
 class RecordingBlocksMemo {
   /// Test-only: how many groupings ran.
   static int groupings = 0;
-  List<(Wal, String, WalStorage, WalStorage?, int, int)>? _input;
+  List<(Wal, String, WalStorage, WalStorage?, int, int, Object?)>? _input;
   List<RecordingBlock> _blocks = const [];
 
   List<RecordingBlock> of(List<Wal> newestFirst) {
@@ -145,12 +155,15 @@ class RecordingBlocksMemo {
             p.$3 == w.storage &&
             p.$4 == w.originalStorage &&
             p.$5 == w.timerStart &&
-            p.$6 == w.seconds;
+            p.$6 == w.seconds &&
+            p.$7 == _refusalKey(w);
       }
       if (same) return _blocks;
     }
     groupings++;
-    _input = [for (final w in newestFirst) (w, w.device, w.storage, w.originalStorage, w.timerStart, w.seconds)];
+    _input = [
+      for (final w in newestFirst) (w, w.device, w.storage, w.originalStorage, w.timerStart, w.seconds, _refusalKey(w))
+    ];
     return _blocks = groupRecordingBlocks(newestFirst);
   }
 }

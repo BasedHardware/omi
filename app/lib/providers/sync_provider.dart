@@ -22,6 +22,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/http/api/conversations.dart' show syncWalCoverageIsPaced;
 import 'package:omi/backend/http/api/sync_job_cancel.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -46,6 +47,7 @@ import 'package:omi/utils/conversation_sync_utils.dart';
 import 'package:omi/utils/sync/offline_processing_display.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
+import 'package:omi/services/wals/sync_upload_batch.dart' show recordingWaitGroupKey;
 import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/utils/waveform_utils.dart';
 
@@ -372,6 +374,16 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       views.legacyPending.any((wal) => !wal.holdForUser && wal.movingToCloud) ||
       views.uploaded.isNotEmpty ||
       views.listedFailed.any(isAutoUploadEligible);
+
+  /// Recordings refused with 409 that the upload gate would take again now. Automatic passes send them
+  /// only while Auto-Sync is on, so both Offline Sync screens offer Sync for them.
+  List<Wal> get dueRefusals => derivedWals.listedFailed.where((wal) {
+        if (!wal.refusedByServer || wal.isSyncing || !wal.canAttemptCloudUpload) return false;
+        final group = recordingWaitGroupKey(wal);
+        return !syncWalCoverageIsPaced(wal.filePath) &&
+            !_uploadGate.isRecordingWaiting(filePath: wal.filePath) &&
+            (group == null || !_uploadGate.isRecordingWaiting(recordingGroup: group));
+      }).toList();
 
   int get terminallyFailedWalsCount => derivedWals.displayCounts[WalSyncDisplayState.uploadRejected] ?? 0;
 
@@ -1267,6 +1279,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// never blocks the Sync.
   Future<void> syncWalsAfterConfirmation() async {
     DrainedAudioCustody.confirmCloudSync();
+    for (final wal in dueRefusals) {
+      wal.prepareManualRetry();
+    }
     // A failed release is logged, not shown: the Sync below still runs and reports its own errors.
     await _walService
         .getSyncs()

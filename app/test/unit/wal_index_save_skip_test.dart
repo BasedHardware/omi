@@ -205,6 +205,20 @@ void main() {
     expect(base.persistentFingerprint, basePrint);
   });
 
+  test('the refusal alone changes the index fingerprint', () {
+    final row = Wal(
+        timerStart: 1754300000,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.miss,
+        storage: WalStorage.disk);
+    final before = row.persistentFingerprint, saved = row.toJson();
+    expect(row.persistentFingerprint, before);
+    row.clearRecordWait(refused: true);
+    expect(row.toJson(), {...saved, 'refused_by_server': true});
+    expect(row.persistentFingerprint, isNot(before));
+  });
+
   test('an unchanged snapshot skips the periodic re-encode; a change or a failure writes', () async {
     var persists = 0;
     var failNext = false;
