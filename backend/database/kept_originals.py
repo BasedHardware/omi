@@ -76,7 +76,7 @@ def _record_source(uid, conversation_id, merged_into):
 def leave(bucket, uid, conversation_id, merged_into):
     """Erase no original of this source, and record it if there is one, so that a later delete by the owner finds it.
 
-    Never raises: the merge goes on, and an original without a record only stays longer. The counter tells."""
+    Never raises: the merge goes on. A record that could not be changed keeps its due time. The counter tells."""
     count, record = 1, 'unlisted'
     try:
         count = sum(

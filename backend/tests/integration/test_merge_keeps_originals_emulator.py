@@ -11,6 +11,7 @@ from google.api_core.exceptions import ServiceUnavailable
 from database import archive_links as links, conversation_tombstones as tombstones, kept_originals, legal_holds
 from database import session_audio_purge_jobs as jobs
 from tests.integration.test_audio_link_cleanup_emulator import original, records, register, setup, sweep  # noqa: F401
+from tests.integration.test_card_delete_atomic_firestore import _sealed_merge
 from tests.integration.test_session_audio_purge_emulator import (  # noqa: F401 -- fixtures
     _deliver,
     _pass,
@@ -21,7 +22,7 @@ from tests.integration.test_session_audio_purge_emulator import (  # noqa: F401 
     purge_tasks,
     sent,
 )
-from utils.conversations import deletion_batch_purge
+from utils.conversations import deletion_batch_purge, merge_conversations_job
 from utils.conversations.deletion_batch_purge import deferred_batch_purges
 
 pytestmark = pytest.mark.integration
@@ -148,7 +149,8 @@ def test_the_record_of_an_earlier_delete_waits_no_more(plane, bucket, merge, out
     ref.update({'last_outcome': outcome, 'dispatched_at': jobs._now()})
     before, decided = ref.get().to_dict(), decisions()
     merge.delete_merged_source(plane.uid, 'a', 'm')
-    kept = {field: value for field, value in before.items() if field not in kept_originals._CLOCKS}
+    clocks = {'original_due', 'original_overdue_at', 'original_open', 'dispatched_at'}
+    kept = {field: value for field, value in before.items() if field not in clocks}
     assert [row.id for row in records(plane)] == [ref.id] and blob.exists() and left(plane) == {'a': 'm'}
     assert ref.get().to_dict() == {**kept, 'last_outcome': 'shared', 'original_merged_into': 'm'}
     assert decisions() == [decided[0], decided[1] + (outcome != 'shared')]
@@ -181,6 +183,28 @@ def test_a_look_that_a_delete_still_owed_erases_nothing(plane, bucket, sent, mer
     merge.delete_merged_source(plane.uid, 'a', 'm')
     assert len(tasks) == taken and all('superseded' in _deliver(task)[1] for task in tasks)
     assert _pass(sent) == [] and blob.exists() and left(plane) == {'a': 'm'}
+
+
+@pytest.mark.parametrize('paused', [True, False])
+@pytest.mark.parametrize('claims', [False, True], ids=['no audio claim', 'audio claim'])
+def test_a_resumed_cleanup_settles_a_source_whose_row_is_gone(
+    plane, bucket, sent, monkeypatch, claims, paused
+):  # noqa: F811
+    """The worker is lost before it reaches ``a``, and the owner deletes ``a`` while its link is not finished."""
+    blob = original(plane, bucket, cid='a')
+    link = register(plane, blob)
+    resume = _sealed_merge(monkeypatch, plane, 'a')
+    monkeypatch.setattr(merge_conversations_job, 'enforces_audio', lambda job: claims)
+    monkeypatch.setenv(PAUSE, str(paused).lower())
+    owner_deletes(plane, 'a')
+    (ref,) = records(plane)
+    assert ref.get().to_dict()['last_outcome'] == 'open' and blob.exists()
+    assert resume() and resume()
+    link.delete()
+    if paused:
+        assert left(plane) == {'a': 'merged'} and _pass(sent) == [] and blob.exists()
+    else:
+        assert ref.get().to_dict()['original_due'] and 'original_merged_into' not in ref.get().to_dict()
 
 
 @pytest.mark.parametrize('error', [ServiceUnavailable('down'), RuntimeError('unknown')], ids=['down', 'unknown'])
