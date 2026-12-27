@@ -2,18 +2,23 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import datetime
 import logging
 import time
 from typing import Any
 import zlib
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from database import conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from models.conversation import Conversation
+from models.conversation_photo import ConversationPhoto
+from models.structured import ActionItem
+from utils.conversations.action_item_extraction import tasks_left_out
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.media_disclosure import READ_ERRORS, visible_cards
+from utils.conversations.pre_pairing_quarantine import utc_datetime
 from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
 logger = logging.getLogger(__name__)
@@ -43,6 +48,54 @@ _FORM = (
     'updated_at',
     'data_protection_level',
 )
+
+
+def _as_held(stored: Any, held: Any) -> Any:
+    """What is stored, written as its sender holds it where both say the same. The database turns times into UTC."""
+    if stored == held:
+        return held
+    if isinstance(stored, datetime) and isinstance(held, datetime):
+        return held if utc_datetime(stored) == utc_datetime(held) else stored
+    if isinstance(stored, BaseModel) and type(stored) is type(held):
+        now = {name: _as_held(getattr(stored, name), getattr(held, name)) for name in type(stored).model_fields}
+        return held.model_copy(update={name: new for name, new in now.items() if new is not getattr(held, name)})
+    if isinstance(stored, dict) and isinstance(held, dict):
+        return {key: _as_held(value, held.get(key)) for key, value in stored.items()}
+    if isinstance(stored, list) and isinstance(held, list) and len(stored) == len(held):
+        return [_as_held(one, other) for one, other in zip(stored, held)]
+    return stored
+
+
+def _whose(task: ActionItem) -> tuple[Any, ...]:
+    """What says which task it is, and whose."""
+    return task.description, task.owner_name, task.capture_owner, task.reminder_intent is not None
+
+
+def _whose_and_where(task: ActionItem) -> tuple[Any, ...]:
+    """What else tells two such tasks apart, until the owner corrects the line that one of them comes from."""
+    return *_whose(task), task.context, tuple(task.source_segment_ids)
+
+
+def _tasks_of_sender(stored: list[ActionItem], conversation: Conversation) -> list[ActionItem]:
+    """The stored tasks in the order of the sender, without those that it left out. Later ones come last."""
+    held, left_out = conversation.structured.action_items, tasks_left_out(conversation)
+    kept = stored
+    for same in (_whose_and_where, _whose) if left_out else ():
+        theirs = set(map(same, left_out)) - set(map(same, held))
+        kept = [task for task in kept if same(task) not in theirs]
+    places: dict[tuple[Any, ...], list[int]] = {}
+    for place in reversed(range(len(held))):
+        places.setdefault(_whose(held[place]), []).append(place)
+    placed = [(places[_whose(task)].pop() if places.get(_whose(task)) else len(held), task) for task in kept]
+    return [task for _, task in sorted(placed, key=lambda pair: pair[0])]
+
+
+def _photos_of_sender(stored: list[ConversationPhoto], held: list[ConversationPhoto]) -> list[ConversationPhoto]:
+    """The stored photos in the order of the sender. The database gives them by id, with how each is stored."""
+    place = {photo.id: number for number, photo in enumerate(held)}
+    form = {photo.id: {'data_protection_level': photo.data_protection_level} for photo in held}
+    photos = sorted(stored, key=lambda photo: place.get(photo.id, len(place)))
+    return [photo.model_copy(update=form.get(photo.id)) for photo in photos]
 
 
 def read_budget() -> ListReadBudget:
@@ -120,4 +173,7 @@ def as_sent(
     form = {field: getattr(conversation, field) for field in _FORM}
     # The old copy of the app results is made with the object, so its sender may hold it without the later ones.
     form['plugins_results'] = [result for result in sent.plugins_results if result in conversation.plugins_results]
-    return sent.model_copy(update=form)
+    form['photos'] = _photos_of_sender(sent.photos, conversation.photos)
+    tasks = _tasks_of_sender(sent.structured.action_items, conversation)
+    form['structured'] = sent.structured.model_copy(update={'action_items': tasks})
+    return _as_held(sent.model_copy(update=form), conversation)

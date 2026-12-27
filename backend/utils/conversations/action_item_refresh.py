@@ -15,7 +15,7 @@ from typing import Any, Callable
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from utils.conversations import task_dates
 from database import action_item_refresh as refresh_db, action_items as action_items_db
-from utils.conversations.action_item_extraction import filter_extracted_items
+from utils.conversations.action_item_extraction import filter_extracted_items, keep_only
 from utils.conversations.action_item_identity import follow_notes
 from utils.conversations.export_marker import may_send_tasks
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -173,4 +173,4 @@ def drop_known(uid: str, conversation: Any) -> None:
     except Exception as error:  # A repeated suggestion is better than a lost one.
         logger.warning('event=action_item_identity mode=merge outcome=error type=%s', type(error).__name__)
         return
-    conversation.structured.action_items = [item for item, is_new in zip(items, new) if is_new]
+    keep_only(conversation, [item for item, is_new in zip(items, new) if is_new])

@@ -14,9 +14,11 @@ import pytest
 
 from database import _client, conversations as conversations_db
 from models.conversation import AppResult, Conversation
-from models.structured import Structured
+from models.conversation_photo import ConversationPhoto
+from models.structured import ActionItem, Event, Structured
 from models.transcript_segment import TranscriptSegment
 from utils.app_integrations import _delivery_payload
+from utils.conversations.action_item_extraction import keep_only
 from utils.conversations.outgoing import as_sent
 from utils.other import recap_window
 
@@ -37,33 +39,54 @@ def user():
         client.recursive_delete(user)
 
 
-def _made(**fields):
+def _made(at=AT, **fields):
     """A conversation as its sender made it, before anything was stored."""
     return Conversation(
         id=uuid4().hex,
         created_at=AT,
-        started_at=AT,
-        finished_at=AT + timedelta(minutes=1),
+        started_at=at,
+        finished_at=at + timedelta(minutes=1),
         source='external_integration',
         # The database gives a title of its own to a conversation whose title says nothing.
-        structured=Structured(title='Planning the garden fence', overview='A plan for the fence.'),
+        structured=Structured(
+            title='Planning the garden fence',
+            overview='A plan for the fence.',
+            action_items=[
+                ActionItem(description=said, due_at=at, owner_name=owner, source_segment_ids=['line'])
+                for said, owner in (('Buy wood', 'Alex'), ('Buy wood', 'Sam'), ('Paint it', 'Alex'))
+            ],
+            events=[Event(title='Delivery', start=at)],
+        ),
         transcript_segments=[TranscriptSegment(text='We plan the garden fence.', is_user=True, start=0, end=3)],
         **fields,
     )
 
 
 @pytest.mark.parametrize('level', [None, 'standard', 'enhanced'])
-def test_a_stored_conversation_is_sent_in_the_form_its_sender_holds(user, level):
+@pytest.mark.parametrize('zone', [timezone.utc, timezone(timedelta(hours=5, minutes=30)), None])
+def test_a_stored_conversation_is_sent_in_the_form_its_sender_holds(user, level, zone):
     user.set({'data_protection_level': level}, merge=True)
-    conversation = _made(apps_results=[AppResult(app_id='first', content='synthetic')])
+    at = AT.astimezone(zone) if zone else AT.replace(tzinfo=None)
+    conversation = _made(at, apps_results=[AppResult(app_id='first', content='synthetic')])
     conversation.apps_results.append(AppResult(app_id='later', content='synthetic'))
-    held = copy.deepcopy(_delivery_payload(conversation))
     conversations_db.upsert_conversation_with_lifecycle(user.id, conversation.dict())
+    # The database gives photos by id. A merge puts them in the order in which they were taken.
+    conversation.photos = [ConversationPhoto(id=name, base64=name, created_at=at) for name in ('z', 'a')]
+    conversations_db.store_conversation_photos(user.id, conversation.id, conversation.photos)
+    # Its sender leaves out the task of somebody else after it was stored.
+    keep_only(conversation, [conversation.structured.action_items[n] for n in (2, 0)])
+    held = copy.deepcopy(_delivery_payload(conversation))
+    assert held['started_at'] == at.isoformat()
     stored = conversations_db.get_conversation(user.id, conversation.id)
     assert stored['updated_at'] and conversation.updated_at is None
     sent = _delivery_payload(as_sent(user.id, conversation))
     assert {name: sent[name] for name in sent if sent[name] != held[name]} == {}
     assert sent == held
+    # The owner corrects the line that both tasks of Alex, and the one that was left out, come from.
+    lines = conversations_db.summary_source_reference_invalidations(stored['structured'], 'line')
+    user.collection('conversations').document(conversation.id).update(lines)
+    tasks = _delivery_payload(as_sent(user.id, conversation))['structured']['action_items']
+    assert tasks == [{**task, 'source_segment_ids': []} for task in held['structured']['action_items']]
 
 
 def test_a_recap_of_as_many_tasks_as_it_can_list_is_made(user):
