@@ -218,12 +218,10 @@ async def test_the_tool_is_offered_for_a_stored_message_to_omi_itself(monkeypatc
 
     monkeypatch.setenv(AGENT_HANDOFF_TOOL_ENV, switch)
     monkeypatch.setattr(agentic, '_run_openai_agent_stream', model)
-    monkeypatch.setattr(agentic, 'load_app_tools', lambda _uid: [])
-    monkeypatch.setattr(agentic, 'get_mobile_city', AsyncMock(return_value=None))
     monkeypatch.setattr(agentic, 'load_legacy_prompt_for_surface', AsyncMock(return_value='You are Omi.'))
     asked = Message(id='m1', text='Text Anna', created_at=NOW, sender='human', type='text')
     async for _ in agentic.execute_agentic_chat_stream(
-        UID, [asked], callback_data={}, platform='ios', current_datetime_block='<now/>', tz='UTC', **turn
+        UID, [asked], callback_data={}, platform=None, current_datetime_block='<now/>', tz='UTC', **turn
     ):
         pass
     assert 'get_conversations_tool' in tools
@@ -344,20 +342,13 @@ def test_what_was_said_before_an_agent_was_connected_goes_out_after(db, agents, 
 @pytest.fixture
 def connected(monkeypatch):
     """Runs what starts when an agent is connected, to its end."""
-    started = []
-    start = agent_handoff.start_background_task
-
-    def remember(work, **options):
-        started.append(start(work, **options))
-        return started[-1]
-
     monkeypatch.setattr(agent_handoff, 'AGENT_SETTLES_SECONDS', 0)
-    monkeypatch.setattr(agent_handoff, 'start_background_task', remember)
 
     async def run():
+        before = asyncio.all_tasks()
         agent_handoff.agent_connected(UID)
-        while started:
-            await started.pop(0)
+        while started := asyncio.all_tasks() - before:
+            await asyncio.gather(*started)
 
     return run
 
@@ -411,7 +402,7 @@ def test_a_failed_request_goes_to_the_agent_that_is_chosen_now(db, agents, retry
     assert agents.got[-1]['data']['text'] == 'Text Anna that I am late'
 
 
-def test_two_taps_at_once_send_one_request(db, monkeypatch):
+def test_two_taps_at_once_send_one_request(db):
     _say(db, 'm1', 'Text Anna')
     write_option = db.write_option
 
@@ -419,9 +410,9 @@ def test_two_taps_at_once_send_one_request(db, monkeypatch):
         return voice_inbox_db.claim_unsent(UID, 'm1', CLAUDE, 'Claude')
 
     def after_the_other_tap(**version):
-        monkeypatch.setattr(db, 'write_option', write_option)
+        db.write_option = write_option
         assert claim()['text'] == 'Text Anna'
         return write_option(**version)
 
-    monkeypatch.setattr(db, 'write_option', after_the_other_tap)
+    db.write_option = after_the_other_tap
     assert claim() is None
