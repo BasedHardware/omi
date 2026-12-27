@@ -287,6 +287,29 @@ async def test_a_damaged_code_beside_good_parts_shows_nothing(owner, monkeypatch
         assert list(await cards_after(owner, monkeypatch, owner.rows[OTHER])) == [(62, 110)]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('others', [(), (words(100, 158),)], ids=['shows nothing', 'shows another conversation'])
+@pytest.mark.parametrize('damage', [*DAMAGED.values(), lambda codes: None], ids=[*DAMAGED, 'none'])
+async def test_the_end_of_the_term_takes_nothing_beside_a_damaged_code(
+    owner, monkeypatch, sweep, damage, others
+):  # noqa: F811
+    """New speech is hidden with the rest then, and nobody deleted it. It is shown once the code is repaired."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58), *others))
+    row, over = owner.rows[OTHER], until(owner)
+    code, row['v3_hidden_lines'] = row['v3_hidden_lines'], damage(row['v3_hidden_lines'])
+    row['transcript_segments'] = recording(words(2, 58), *others, words(300, 358))['transcript_segments']
+    assert len(await cards_after(owner, monkeypatch, row)) == len(others)
+    told = late('mark_gone')
+    for when in (over, over + DAY + timedelta(minutes=5)):
+        assert await sweep(when) == (['mark_gone'], 0)
+    row = owner.rows[OTHER]
+    assert late('mark_gone') > told and 'deleted_spans' not in row and not row.get('v3_audio_purge_pending')
+
+    row['v3_hidden_lines'] = code
+    shown = await cards_after(owner, monkeypatch, row)
+    assert max(end for _, end in shown) == 358 and min(start for start, _ in shown) >= 100
+
+
 @pytest.mark.parametrize('spans', [[{'conversation_id': 'x'}], ['x'], 'text'])
 def test_an_odd_cut_does_not_clear_what_is_hidden(owner, spans):  # noqa: F811
     held = {**recording(words(2, 58), deleted_spans=spans), 'id': 'other', 'v3_hides_speech': True}

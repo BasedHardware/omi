@@ -337,10 +337,11 @@ def hidden_by(row: Mapping[str, Any]) -> list[str]:
 
 
 def all_named(row: Mapping[str, Any]) -> bool:
-    """Whether it is known for each stored hidden span which deletions hid it."""
+    """Whether it is known which deletions hid each stored hidden span, and which lines it hides. When the builder cannot
+    tell that, it hides new speech too, and the end of the term must not take it."""
     spans = row.get(HIDDEN_SPANS) or []
     named = all(_named(span) and UNKNOWN not in _named(span) for span in spans)
-    return named and bool(spans or not row.get(HIDES_SPEECH))
+    return named and bool(_whole_codes(row) if spans else not row.get(HIDES_SPEECH))
 
 
 def term_cut_already(row: Mapping[str, Any]) -> list[Mapping[str, Any]]:
