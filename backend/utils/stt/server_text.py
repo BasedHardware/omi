@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 REFRESH_SECONDS = 60.0
 RETRY_SECONDS = 5.0
 READ_SECONDS = 10.0  # a cold client needs more than the second a request may spend
-WAIT_SECONDS = 3.0
+WAIT_SECONDS = 3.0  # what one check may wait in a process that did not wait at its start
 WARM_SECONDS = 10.0  # what a start may wait: one slow read, or a few that fail at once
 OFF_MESSAGE = 'Server transcription is off for this account'
 UNREAD_MESSAGE = 'Transcription is starting. Try again in a moment'
@@ -56,6 +56,7 @@ class OwnerList:
         self.owners: frozenset[str] | None = None
         self.due = float('-inf')
         self.reading = False
+        self.wait = WAIT_SECONDS
         self.changed = Condition()
 
     def _refresh(self) -> None:
@@ -89,16 +90,16 @@ class OwnerList:
         self.start()
         if self.owners is None and not _on_event_loop():
             with self.changed:
-                self.changed.wait_for(lambda: not self.reading, timeout=WAIT_SECONDS)
+                self.changed.wait_for(lambda: not self.reading, timeout=self.wait)
         return self.owners
 
-    def first(self, seconds: float) -> None:
-        """Waits for the first good read, through failed ones, for at most ``seconds``."""
+    async def first(self, seconds: float) -> None:
+        """Waits for the first good read, through failed ones, for at most ``seconds``. No check waits after that."""
         end = time.monotonic() + seconds
-        while self.owners is None and (left := end - time.monotonic()) > 0:
+        while self.owners is None and time.monotonic() < end:
             self.start()
-            with self.changed:
-                self.changed.wait_for(lambda: self.owners is not None, timeout=min(left, 0.5))
+            await asyncio.sleep(0.05)
+        self.wait = 0.0
 
 
 def _on_event_loop() -> bool:
@@ -124,9 +125,7 @@ async def warm() -> None:
     """A serving process waits here before its first request. Without a good read it serves all the same, and holds
     sound until there is one: an outage of the list must not keep everything else down."""
     if _list is not None and rollout_environment() == 'prod':
-        from utils.executors import db_executor, run_blocking
-
-        await run_blocking(db_executor, _list.first, WARM_SECONDS)
+        await _list.first(WARM_SECONDS)
 
 
 def bound() -> bool:

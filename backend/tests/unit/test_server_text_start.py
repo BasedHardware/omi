@@ -63,20 +63,46 @@ async def test_a_start_waits_through_failed_reads_without_blocking_the_loop(slow
 
     listed = slow_list(Reader(OUTAGE, OUTAGE, [LISTED]), 20)
     beside = asyncio.create_task(others())
+    begun = time.monotonic()
     await server_text.warm()
     beside.cancel()
     assert listed.owners == {LISTED} and listed.reader.calls == 3 and turns > 5
+    assert time.monotonic() - begun < 10  # It goes on at once after a good read.
     assert server_text.refusal(OTHER) is None
 
 
+async def test_an_empty_list_is_an_answer(slow_list):
+    listed = slow_list(Reader([]), 20)
+    begun = time.monotonic()
+    await server_text.warm()
+    assert listed.owners == frozenset() and time.monotonic() - begun < 10
+    assert not server_text.refused(LISTED)
+
+
 @pytest.mark.parametrize('stuck', [False, True])
-async def test_a_start_goes_on_when_the_list_stays_unreadable(slow_list, stuck):
-    never = threading.Event()
-    listed = slow_list((lambda: never.wait(5) and ()) if stuck else Reader(OUTAGE), 0.3)
+async def test_a_start_goes_on_when_the_list_stays_unreadable(slow_list, monkeypatch, stuck):
+    monkeypatch.setattr(server_text, 'RETRY_SECONDS', 0.05)
+    works = threading.Event()
+
+    def read():
+        if stuck:
+            works.wait(30)
+        elif not works.is_set():
+            raise OUTAGE
+        return (LISTED,)
+
+    listed = slow_list(read, 0.3)
     begun = time.monotonic()
     await server_text.warm()
     assert 0.3 <= time.monotonic() - begun < 3 and listed.owners is None
-    never.set()
+    begun = time.monotonic()  # A request with sound is held at once. The start has already waited for the list.
+    assert await asyncio.to_thread(server_text.refusal, OTHER) is DispatchReason.ALLOWANCE_UNAVAILABLE
+    assert time.monotonic() - begun < 1
+    works.set()
+    while time.monotonic() - begun < 10 and await asyncio.to_thread(server_text.refusal, OTHER):
+        await asyncio.sleep(0.02)
+    assert listed.owners == {LISTED} and server_text.refusal(OTHER) is None
+    assert server_text.refusal(LISTED) is DispatchReason.SERVER_TEXT_OFF
 
 
 async def test_a_start_does_not_wait_where_nobody_is_protected(slow_list, monkeypatch):
@@ -84,9 +110,16 @@ async def test_a_start_does_not_wait_where_nobody_is_protected(slow_list, monkey
     slow_list(reader, 20)
     monkeypatch.setenv('OMI_ENV_STAGE', 'local')
     await server_text.warm()
-    monkeypatch.setattr(server_text, '_list', None)
-    await server_text.warm()
     reader.assert_not_called()
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(server_text, '_list', None)  # A tool that never bound the list.
+    await server_text.warm()
+
+
+def test_an_unread_list_holds_nobody_outside_production(unread, monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')
+    before = _unread()
+    assert server_text.refusal(OTHER) is None and _unread() == before
 
 
 # --- what a request hears ---
