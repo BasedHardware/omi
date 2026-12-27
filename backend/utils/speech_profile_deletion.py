@@ -126,7 +126,7 @@ def delete_voice_samples_taught_from(
             recording = (
                 user.collection('conversations')
                 .document(source)
-                .get(field_paths=['claims', 'v3_backfill_run'])
+                .get(field_paths=['claims', 'v3_backfill_run', 'status', 'v3_pending'])
                 .to_dict()
                 or {}
             )
@@ -134,6 +134,8 @@ def delete_voice_samples_taught_from(
                 return False
             if any(c['conversation_id'] != target for c in recording.get('claims') or []):
                 return False
+            if source in recording_ids and (recording.get('v3_pending') or recording.get('status') == 'in_progress'):
+                raise conversation_tombstones.SourcesUndecided('the recording can still get a conversation')
             return not merged_sources.listed_by_a_living(client, uid, source, target)
         except Exception:
             UNDECIDED.inc()

@@ -11,6 +11,7 @@ from routers import conversations as api
 from tests.integration.test_merge_own_audio_firestore import world  # noqa: F401
 from tests.integration.test_voice_recording_firestore import erase, recording  # noqa: F401
 from tests.unit.test_merge_own_audio import AT
+from services.users import data_export
 from utils import speech_profile_deletion as voices
 from utils.conversations.merge_conversations import hide_held_voice_samples
 
@@ -112,3 +113,29 @@ def test_recording_custody(samples, shared, monkeypatch):
     assert removed == ['sample.wav'] and not person.get().to_dict().get('held_voice_samples')
     assert user.get().get('speaker_embedding') == [0.0, 1.0]
     assert not user.get().to_dict().get('held_owner_voice_confirmations')
+
+
+@pytest.mark.parametrize('state', [{'status': 'in_progress'}, {'v3_pending': True}])
+def test_open_recording_waits_for_its_claims(samples, state):
+    w, user, person, removed = samples
+    row = w.documents.document('rec')
+    row.update(state)
+    accept(w)
+    assert erase(w) == 'superseded'
+    assert user.get().get('owner_voice_confirmations') and not removed
+    claim = dict(conversation_id='other', start=AT, end=AT + timedelta(seconds=1))
+    row.update({'status': 'completed', 'v3_pending': False, 'claims': firestore.ArrayUnion([claim])})
+    assert erase(w) == 'erased'
+    assert user.get().get('owner_voice_confirmations') and person.get().get('speech_samples') and not removed
+
+
+def test_export_leaves_out_held_entries(samples, monkeypatch):
+    w, user, _, _ = samples
+    monkeypatch.setattr(
+        data_export,
+        'get_user_profile',
+        lambda uid: {'uid': uid, 'held_owner_voice_confirmations': [{'embedding': [1.0]}]},
+    )
+    export = data_export._iter_user_data_export_from_spool(w.uid, None)
+    first = next(export) + next(export)
+    assert w.uid in first and 'held_owner_voice_confirmations' not in first
