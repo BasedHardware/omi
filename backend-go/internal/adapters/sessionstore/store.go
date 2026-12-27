@@ -53,6 +53,8 @@ type Store struct {
 	// lets a new upload reopen such a chunk, or one whose allowance hold ran
 	// out. apid leaves it off: its login may not write what reopening changes.
 	SecondTranscriber bool
+	// FinishUnavailable couples withholding native GPU answers to the notice writer.
+	FinishUnavailable bool
 	// KeepStagedAudio leaves a settled chunk's source audio in staging. Off
 	// deletes it at settlement.
 	KeepStagedAudio bool
@@ -68,6 +70,9 @@ type Store struct {
 	observeReleaseFailed func()
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool
+	// DueReads isolates the file history scan from vendor deletion checks.
+	DueReads   *pgxpool.Pool
+	DueTenants *queue.TenantPool
 	// SecondError permits a final vendor send after two transient errors.
 	SecondError   bool
 	observeFinal  func(string, int)

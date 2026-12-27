@@ -31,6 +31,9 @@ func RetainedCapture(fields map[string]any) bool {
 // RecordLaneOwner is the record lane that owns a native recording's custody.
 const RecordLaneOwner = "batch_live_v1"
 
+// InitialFinishChecks is the number of copy inspections before hourly backoff.
+const InitialFinishChecks = 3
+
 // MaxFinishWindowIdle is the v3 window cap: an open window idle for longer is not in progress.
 const MaxFinishWindowIdle = 2 * time.Hour
 

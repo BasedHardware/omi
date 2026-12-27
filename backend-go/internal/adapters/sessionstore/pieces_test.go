@@ -77,7 +77,7 @@ func TestPiecesReadABoundedPartOfALargeOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 		var raw []byte
-		if err = s.pool.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+piecesSQL, "u1", w.Conversation, w.Source, w.Device, w.Start, w.End, 257, pieceSessions).Scan(&raw); err != nil {
+		if err = s.pool.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+piecesSQL, "u1", w.Conversation, w.Source, w.Device, w.Start, w.End, 257, pieceSessions, true).Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
 		var plans []struct {
@@ -94,7 +94,7 @@ func TestPiecesReadABoundedPartOfALargeOwner(t *testing.T) {
 			t.Errorf("%s: read %v sessions", name, sessions)
 		}
 	}
-	for mode, plan := range uploadPlans(t, s, piecesSQL, "u1", "c500", "omi", "phone", 500000.0, 500030.0, 257, pieceSessions) {
+	for mode, plan := range uploadPlans(t, s, piecesSQL, "u1", "c500", "omi", "phone", 500000.0, 500030.0, 257, pieceSessions, true) {
 		plan.walk(func(n uploadPlanNode) {
 			if n.Type == "Seq Scan" && (n.Relation == "session_chunks" || n.Relation == "sessions" || n.Relation == "queue_tenants") {
 				t.Errorf("%s: Seq Scan on %s", mode, n.Relation)

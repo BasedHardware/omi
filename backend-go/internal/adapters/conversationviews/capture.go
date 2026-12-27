@@ -353,6 +353,7 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 	if l.cfg.LeanSkip {
 		scout = pagefill.Scout(capture, hideHome)
 	}
+	cards := disclosure.New(tx, owner)
 	prepare := func(st readmodel.Stored) (readmodel.Row, bool, error) {
 		hide.marked.add(st)
 		var spent error
@@ -371,10 +372,7 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 			st.Fields["updated_at"] = st.UpdateTime
 		}
 		row, ok, err := rowprep.Prepare(st, t, owner, s.codec, reveal, facts, now)
-		if err != nil && !errors.Is(err, readmodel.ErrBudgetExhausted) && !errors.Is(err, readmodel.ErrUnprovable) {
-			err = raise(reasonRowprepRaises)
-		}
-		return row, ok, err
+		return listedCard(cards, b, row, ok, err)
 	}
 	mint := func(p readmodel.Position, branch string) string {
 		// cursor_enabled = indexed_home or strict_cursor or the lever (conversations.py:1575).
@@ -389,6 +387,18 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 	}
 	result, err := pagefill.Fill(src, req, mode, nil, cur, visible, scout, prepare, mint, b, l.clk)
 	return result, mode, err
+}
+
+// listedCard applies disclosure after preparation so the encrypted forms
+// and inline forms of a notice are checked against the same fixed text.
+func listedCard(cards *disclosure.Cards, b *readmodel.Budget, row readmodel.Row, ok bool, err error) (readmodel.Row, bool, error) {
+	if err != nil && !errors.Is(err, readmodel.ErrBudgetExhausted) && !errors.Is(err, readmodel.ErrUnprovable) {
+		err = raise(reasonRowprepRaises)
+	}
+	if err == nil && ok {
+		ok, err = cards.Listed(row, b)
+	}
+	return row, ok, err
 }
 
 // scope is the cursor scope of the arm that serves: the legacy list scope, or the indexed

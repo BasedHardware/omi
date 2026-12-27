@@ -271,6 +271,7 @@ def _match(window, existing, used, *, preferred=None):
         if r['id'] not in used and (r['id'] not in published or r.get('deleted'))
         # A live re-derive's protected rows keep their own lines; they never absorb a window.
         and not r.get('_v3_protected')
+        and not r.get('v3_transcript_unavailable')  # Its own claim, never a neighbor's time, assigns this ID.
         and r.get('started_at')
         and r.get('finished_at')
         and r['started_at'] <= end
@@ -901,6 +902,10 @@ async def _outlines_by_lines(
     await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
         await _renew_lease(uid, key, token, clock)
+        if group.get('_v3_recovering_text'):
+            outlines.append(silent_finish.recovery_outline(group, tz))
+            evidence.visited(False)
+            continue
         if group.get('_v3_historical') or pre_pairing_quarantine.group_quarantined(
             group, recordings, quarantine_anchor
         ):
@@ -1088,6 +1093,9 @@ async def _reconcile_outlines(
     await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
         await _renew_lease(uid, key, token, clock)
+        if group.get('_v3_recovering_text'):
+            outlines.append(silent_finish.recovery_outline(group, tz))
+            continue
         if group.get('_v3_historical') or pre_pairing_quarantine.group_quarantined(
             group, recordings, quarantine_anchor
         ):
@@ -1345,6 +1353,8 @@ async def _plan_projection(
         absorb = not derive and not budgets  # late speech joins a published card only on an uncut plan
         preserve = partial(
             planner.preserve_finished_windows,
+            silence_gap=silence_gap,
+            owner_cuts=owner_cuts,
             protect_provisional=custom_timing,
             ownership=ownership,
             held=hold,
@@ -1394,20 +1404,22 @@ async def _plan_projection(
             transcription_failed = any(
                 policy.transcription_failed(recordings[line['conversation_id']]) for line in window['lines']
             )
+            recovering_text = not derive and silent_finish.recovered_text(window['lines'], recordings)
+            if recovering_text:
+                window.update(finished=True, manual_end=True)
             if transcription_failed:
                 window['finished'] = True
             # A preview cannot take over a locked card by time matching alone.
             deferred_lock = (
                 custom_timing
                 and not transcription_failed
+                and not recovering_text
                 and (not window['finished'] or window.get('_defer_lock', False))
             )
             excluded = used | locked_ids if deferred_lock else used
-            prior = existing.get(window.get('existing_id')) or (
-                None
-                if window.get(locked_append.CONTINUATION_FIELD)
-                else _match(window, existing, excluded, preferred=preferred)
-            )
+            prior = existing.get(window.get('existing_id'))
+            if not prior and not window.get(locked_append.CONTINUATION_FIELD):
+                prior = _match(window, existing, excluded, preferred=preferred)
             if live and window.get('_outline_failed') and not (prior or {}).get('_v3_protected'):
                 # A repair never replaces windows with the fallback outline's failed tiles; retry later.
                 raise Conflict('rederive_live_outline_failed')
@@ -1719,6 +1731,7 @@ async def _plan_projection(
             quarantined_row = pre_pairing_quarantine.is_pre_pairing_quarantined(row)
             waiting = (
                 not transcription_failed
+                and not recovering_text
                 and not quarantined_row
                 and any(policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines'])
             )
@@ -1733,7 +1746,7 @@ async def _plan_projection(
             first_finish = not was_ended or (prior or {}).get('tile_state') == 'transcribing'
             if ended and not quarantined_row and (first_finish and not waiting or quiet_late.first_owed(row, prior)):
                 quiet_late.mark(row, prior, recordings, now)
-            if ended and not waiting and needs_processing and not quarantined_row:
+            if ended and not waiting and needs_processing and not quarantined_row and not recovering_text:
                 if outline_recovered:
                     row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
                 # Late speech still updates the transcript after rollback. Only the explicitly opened
@@ -1770,7 +1783,7 @@ async def _plan_projection(
                 # Recovered settlement and first visibility of already-written notes both
                 # owe created fanout without another model call.
                 row['v3_created_pending'] = True
-            if ended and needs_processing:
+            if ended and needs_processing and not recovering_text:
                 if not row.get('is_locked') and (transcription_failed or window.get('_outline_failed')):
                     row.update(
                         await run_blocking(
@@ -1779,6 +1792,8 @@ async def _plan_projection(
                             reason='transcription' if transcription_failed else 'outline',
                         )
                     )
+            if recovering_text and not quarantined_row and row.get('transcript_segments'):
+                silent_finish.finish_with_text(row, prior, window)
             if derive and row.get('v3_process_pending'):
                 # Same notes obligation, on the backfill's own marker: the live sweep and the live
                 # queue never pick up historical notes.
@@ -1896,6 +1911,13 @@ def _groups_for_open(groups, target, *, promote_outline, outline_retry):
         and group['lines'][0]['start'] <= target['finished_at']
         and group['end'] >= target['started_at']
     ]
+
+
+def _eligible_recordings(recordings, existing, *, derive):
+    eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
+    if not derive:
+        silent_finish.mark_recovered_sources(recordings, existing)
+    return eligible
 
 
 def _resolve_quarantine_anchor(uid, recordings):
@@ -2122,7 +2144,7 @@ async def reconcile(
         if on_open and existing.get(conversation_id, {}).get(policy.NATIVE_MANUAL_SETTLED):
             return 'stored'
         now = datetime.now(timezone.utc)
-        eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
+        eligible = _eligible_recordings(recordings, existing, derive=derive)
         if not derive and not on_open:
             # Trial telemetry (SCA-6161): age of the pending rows this live pass already loaded, from
             # v3_pending_since. Same rows, no extra read. Backfill/derive and single-conversation

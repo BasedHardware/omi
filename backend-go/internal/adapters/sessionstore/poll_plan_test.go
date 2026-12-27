@@ -83,7 +83,8 @@ func TestSessionPollPlans(t *testing.T) {
 	pgtest.CheckPlan(t, s.pool, "receipt", replayReceiptSQL, session.Soniox)
 	pgtest.CheckPlan(t, s.pool, "recovery", replayReceiptSQL, "")
 	// Session 63 has an authorized Soniox reservation for owner 64.
-	pgtest.CheckPlan(t, s.pool, "settle", settleSQL, "64", "63-0", "1", session.Complete, []byte("{}"), 1.0, true, false, "", false)
+	pgtest.CheckPlan(t, s.pool, "nativeAdmission", shareNativeAdmissionSQL, "64", "63-0")
+	pgtest.CheckPlan(t, s.pool, "settle", settleSQL, "64", "63-0", "1", session.Complete, []byte("{}"), 1.0, true, false, "", false, false, true)
 	for _, tc := range []struct {
 		name, sql string
 		args      []any
@@ -111,7 +112,7 @@ func TestSessionPollPlans(t *testing.T) {
 		}
 	}
 	pgtest.CheckPlan(t, s.pool, "expiry", expireAuthorizedSQL, DefaultMaxAttempts, true, true)
-	pgtest.CheckPlan(t, s.pool, "promotion", promotionTargetsSQL, 32)
+	pgtest.CheckPlan(t, s.pool, "promotion", promotionTargetsSQL(true), 32)
 	pgtest.CheckPlan(t, s.pool, "summary", summaryTargetsSQL, now.Add(-rules.SummaryIdle), now, 32)
 	pgtest.CheckPlan(t, s.pool, "publication", publicationTargetsSQL, now, 32)
 

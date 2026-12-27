@@ -563,6 +563,10 @@ def stretches(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
                     )
                 continue
+            # Native capture timestamps and relative offsets are rounded separately.
+            finish = utc(row.get('finished_at')) if row.get('_v3_recovering_text') else None
+            if finish and start <= finish < end <= finish + timedelta(milliseconds=1):
+                end = finish
             speaker = (
                 'ME'
                 if segment.get('is_user')
@@ -593,6 +597,8 @@ def stretches(
         )
     lines.sort(key=lambda line: (line['start'], line['conversation_id']))
     groups = []
+    # Keep a recovered recording out of the next conversation's outline and paid summary.
+    recovered = {row['id'] for row in members if row.get('_v3_recovering_text')}
     native_cuts = {
         row['id']: cut
         for row in members
@@ -716,6 +722,9 @@ def stretches(
                 )
             silence = gap >= silence_gap
         prior_line = previous['lines'][-1] if previous and previous['lines'] else None
+        if recovered and prior_line and prior_line['conversation_id'] != mark['conversation_id']:
+            if prior_line['conversation_id'] in recovered or mark['conversation_id'] in recovered:
+                silence = True
         next_start = recording_starts.get(mark['conversation_id'])
         native_cut = bool(
             previous is not None
@@ -790,6 +799,8 @@ def stretches(
             and native_cuts[native_source] <= now
             and group['end'] <= max(tail['end'], native_cuts[native_source])
         )
+        if native_source in recovered:
+            group['_v3_recovering_text'] = True
         group['native_manual_end'] = native_manual_end
         if native_manual_end:
             group['native_manual_source'] = native_source

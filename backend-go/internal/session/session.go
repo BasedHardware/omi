@@ -170,6 +170,7 @@ type Conversation struct {
 
 // Result carries settled recognition output and usage evidence.
 type Result struct {
+	GPUHeard             bool // Acoustic evidence only, never billable seconds.
 	SpeechDetectedNoText bool
 	Payload              json.RawMessage
 	SpeechSeconds        float64

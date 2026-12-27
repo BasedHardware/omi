@@ -346,7 +346,7 @@ func TestAFileWhoseRepeatCheckIsOpenWaitsWithItsSpeech(t *testing.T) {
 	publishTogether(t, f, 0)
 	waitingFor(t, f.Store, "owner", map[string]float64{})
 	// A transcribed file is not held any more, whatever is left of its hold.
-	f.exec(`UPDATE session_chunks SET ready_at='infinity',metadata=metadata||'{"speech_due":true,"free_period":"2026-01"}'::jsonb`)
+	f.exec(`UPDATE session_chunks SET ready_at='infinity',settled_at=now(),metadata=metadata||'{"speech_due":true,"free_period":"2026-01"}'::jsonb`)
 	waitingFor(t, f.Store, "owner", map[string]float64{"2026-01": 30})
 }
 

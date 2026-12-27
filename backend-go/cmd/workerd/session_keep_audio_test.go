@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -324,5 +325,38 @@ func TestKeepStagedAudioSwitchParsesClosedValues(t *testing.T) {
 	env["GO_BATCH_KEEP_STAGED_AUDIO"] = "false"
 	if err := new(sessionConfig).read(envLookup(env)); err == nil {
 		t.Fatal("accepted a value outside on and off")
+	}
+}
+
+// A second completion got past the initial replay check before the first committed.
+func TestLosingGPUSettlementRemovesOnlyItsTemporaryResult(t *testing.T) {
+	k := newKeptAudio(t, false)
+	token := strconv.FormatInt(k.claimGPU(nil).Lease.Token, 10)
+	key := handoverKey()
+	ctx := t.Context()
+	name := "results/" + strings.Repeat("1", 32)
+	k.seal(name, "result", "{}")
+	wire := &batch.ResultReceipt{Object: batch.ObjectRef{URI: "gs://fixture/" + k.prefix + name, Generation: 7}}
+	k.tenant(func(a queue.Admitting) error {
+		chunk, err := k.gpu.store.Lookup(ctx, a, key)
+		if err != nil {
+			return err
+		}
+		result := session.Result{Paid: true}
+		changed, err := k.gpu.store.Settle(ctx, a, key, token, result)
+		if err != nil || !changed {
+			t.Fatalf("first settlement: %v %v", changed, err)
+		}
+		receipt := batch.SettlementReceipt{Disposition: rules.ComputeReplay}
+		if err = k.gpu.commitGPU(ctx, a, chunk, token, wire, result, &receipt); err != nil {
+			return err
+		}
+		if receipt.Changed || receipt.Disposition != rules.ComputeReplay {
+			t.Fatalf("replay: %+v", receipt)
+		}
+		return nil
+	})
+	if got := k.bucket.names(); got != k.prefix+"audio" {
+		t.Fatalf("remaining objects: %q", got)
 	}
 }

@@ -63,7 +63,8 @@ from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, pyt
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus
 from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
-from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, project_card
+from database.conversation_disclosure import is_unavailable_notice
+from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, project_card, visible_cards
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
 from models.transcript_segment import legacy_conversation_segment_id
@@ -953,7 +954,12 @@ def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]
     It must not fail the other cards, nor look like a conversation without speech.
     """
     try:
-        return prepare_conversation_for_read(data, uid, **options)
+        row = prepare_conversation_for_read(data, uid, **options)
+        if row and is_unavailable_notice(row):
+            # The normal list gate checks the card marker only. A notice also needs its current source.
+            if not uid or not visible_cards(uid, [row], owner=True, budget=options.get('read_budget')):
+                return None
+        return row
     except transcript_pointer.MultipartTranscriptUnreadable:
         record_fallback(
             component='firestore_read',
@@ -3272,6 +3278,8 @@ def get_conversations_without_photos(
         fields.update(
             {
                 v3_policy.END_RECORD,
+                'v3_transcript_unavailable',
+                'v3_transcript_unavailable_revision',
                 list_transcript.FIELD,
                 list_transcript.SOURCE_VERSION,
                 'home_source_version',
@@ -3412,6 +3420,9 @@ def get_conversations_without_photos(
     checkpoints = {}
 
     def attach_evidence(row):
+        # The compact receipt cannot prove that the stored transcript is still empty.
+        if is_unavailable_notice(row):
+            return False
         value = None if is_completed_rule_discard(row) else list_transcript.evidence(uid, row)
         if value is None:
             return False

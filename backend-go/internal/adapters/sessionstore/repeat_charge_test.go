@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -31,7 +33,7 @@ func TestClosedRecordingIsNeverChargedAgain(t *testing.T) {
 
 const (
 	dueCount   = `SELECT count(*) FROM session_chunks WHERE metadata ? 'speech_due'`
-	nextMinute = `UPDATE session_audio_reservations SET seconds=seconds-61 WHERE request_key='claimat:recordings'`
+	nextMinute = `UPDATE session_audio_reservations SET seconds=seconds-61 WHERE request_key IN ('claimat:recordings','claimat:speech_due')`
 	twoHours   = `UPDATE session_chunks SET settled_at=statement_timestamp()-interval '2 hours' WHERE metadata ? 'speech_due'`
 	freshPhone = `{"client_device_id":"ios_0123abcd","fresh":true}`
 )
@@ -52,7 +54,7 @@ func TestFileBeforeSealKeepsItsReservationUntilProof(t *testing.T) {
 		}
 	}
 	// Another caller has this minute's lookup and may be about to prove the repeat.
-	f.exec(`UPDATE session_chunks SET settled_at=statement_timestamp()-interval '24 hours'`)
+	f.exec(beforeExpiry)
 	if got := speechOf(t, f.Store, "owner"); got != 0 || f.one(dueCount) != 1 {
 		t.Fatalf("a check without a lookup charged %v", got)
 	}
@@ -111,7 +113,7 @@ func TestUnprovenFilesCountOnceInAdmissionMonth(t *testing.T) {
 	}
 }
 
-func TestRecordingReadFailureOnlyCountsAfterADay(t *testing.T) {
+func TestUnprovenSpeechExpiresWithoutCharge(t *testing.T) {
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
 	f.exec(twoHours)
@@ -119,10 +121,82 @@ func TestRecordingReadFailureOnlyCountsAfterADay(t *testing.T) {
 	if got := speechOf(t, f.Store, "owner"); got != 0 || f.one(dueCount) != 1 {
 		t.Fatalf("failed proof charged %v", got)
 	}
+	reg := prometheus.NewRegistry()
+	if err := f.RegisterAudioEvents(reg); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(nextMinute)
+	f.exec(beforeExpiry)
+	f.wantDeferred()
 	f.exec(nextMinute)
 	f.exec(`UPDATE session_chunks SET settled_at=statement_timestamp()-interval '24 hours'`)
-	if got := speechOf(t, f.Store, "owner"); got != 30 || f.one(dueCount) != 0 {
-		t.Fatalf("expired proof charged %v", got)
+	publishTogether(t, f, 0)
+	if got := speechOf(t, f.Store, "owner"); got != 0 || f.one(dueCount) != 0 || f.one(monthlyReserved) != 0 {
+		t.Fatalf("expired speech %v, pending %v, reserved %v", got, f.one(dueCount), f.one(monthlyReserved))
+	}
+	f.exec(nextMinute)
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	wantAudio(t, reg, map[string]float64{"omi_go_batch_repeat_checks_total|outcome=expired": 1, "omi_go_batch_repeat_seconds_total": 0})
+	if f.one("SELECT count(*) FROM session_chunks WHERE metadata ? 'live_overlap_seconds'") != 0 {
+		t.Fatal("missing proof was recorded as a match")
+	}
+}
+
+func TestDueExpiryKeepsOtherReservations(t *testing.T) {
+	f := newCoverFixture(t)
+	settlePhone(t, f, freshPhone)
+	f.exec(age24)
+	dueAt(t, f, 2000)
+	for range 2 {
+		f.exec(nextMinute)
+		if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		all, fresh, metered, err := f.OwnerSpeech(t.Context(), "owner")
+		if err != nil || len(all)+len(fresh)+len(metered) != 0 || f.one(dueCount) != 1 || f.one(monthlyReserved) != 30 {
+			t.Fatalf("receipts %v %v %v error %v, due %v reserved %v", all, fresh, metered, err, f.one(dueCount), f.one(monthlyReserved))
+		}
+		waitingFor(t, f.Store, "owner", map[string]float64{thisMonth(): 30})
+	}
+	f.exec(twoHours)
+	f.exec(nextMinute)
+	if got := speechOf(t, f.Store, "owner"); got != 30 || f.one(dueCount) != 0 || f.one(monthlyReserved) != 30 {
+		t.Fatalf("the second file should count exactly once, got %v", got)
+	}
+}
+
+func TestDueExpiryFundsHeldAudioWithoutAnotherUpload(t *testing.T) {
+	f := newCoverFixture(t)
+	settlePhone(t, f, freshPhone)
+	admitWithMetadata(t, f.Store, "owner", 2000, 30, iPhoneClip, &session.AllowanceClaim{Period: thisMonth(), Seconds: 30})
+	if chunkSeconds(t, f.Store, "owner", true) != 30 {
+		t.Fatal("expected a hold")
+	}
+	f.exec(age24)
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.one(dueCount) != 0 || f.one(countedSpeech) != 0 || f.one(othersFreed) != 1 || f.one(monthlyReserved) != 30 {
+		t.Fatal("expired reservation did not fund the next eligible file")
+	}
+}
+
+func TestDueExpiryDoesNotNeedTheRecordingRead(t *testing.T) {
+	f := newCoverFixture(t)
+	settlePhone(t, f, freshPhone)
+	if _, err := f.takeRecordingRead(t.Context(), "owner", false); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(age24)
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// A late negative answer must not rebill an already released file.
+	f.exec(nextMinute)
+	if got := speechOf(t, f.Store, "owner"); got != 0 || f.one(dueCount) != 0 || f.one(monthlyReserved) != 0 {
+		t.Fatalf("speech %v, due %v, reserved %v", got, f.one(dueCount), f.one(monthlyReserved))
 	}
 }
 
@@ -156,6 +230,23 @@ func TestDroppedSpeechReleasesHeldAudioInSameRead(t *testing.T) {
 	}
 	if got := speechOf(t, f.Store, "owner"); got != 0 || f.one(othersFreed) != 1 || f.one(monthlyReserved) != 30 {
 		t.Fatalf("speech %v, held file not released", got)
+	}
+}
+
+func TestLastOverdueRepeatReleasesHeldAudioWithoutAnotherSettlement(t *testing.T) {
+	f := newCoverFixture(t)
+	f.conversation("live", recording(900, span{900, 1100}))
+	settlePhone(t, f, iPhoneClip)
+	f.exec(twoHours)
+	admitWithMetadata(t, f.Store, "owner", 2000, 30, iPhoneClip, &session.AllowanceClaim{Period: thisMonth(), Seconds: 30})
+	if chunkSeconds(t, f.Store, "owner", true) != 30 {
+		t.Fatal("expected hold")
+	}
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.one(dueCount) != 0 || f.one(othersFreed) != 1 || f.one(monthlyReserved) != 30 {
+		t.Fatal("last repeat did not fund the held file in the same pass")
 	}
 }
 

@@ -408,8 +408,20 @@ FIELD_SITES = {
     'utils/conversations/v3/unopened.py': [
         ('defer', 'status', "'completed'", ('status', 'tile_state', 'v3_process_pending', 'v3_unopened')),
     ],
-    # A validated empty manual Finish settles its own Home row without derived effects.
+    # An empty Finish and later recovered text both settle the card without requesting a summary.
     'utils/conversations/v3/silent_finish.py': [
+        (
+            'finish_with_text',
+            'status',
+            "'completed'",
+            ('status', 'summary_due_at', 'summary_retryable', 'tile_state', 'v3_process_pending', 'v3_unopened'),
+        ),
+        (
+            'finish_with_text',
+            'summary_due_at',
+            'None',
+            ('status', 'summary_due_at', 'summary_retryable', 'tile_state', 'v3_process_pending', 'v3_unopened'),
+        ),
         (
             'rows_for_sources',
             'status',

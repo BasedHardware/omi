@@ -329,8 +329,8 @@ func lockPublication(ctx context.Context, tx pgx.Tx, prior session.Session) erro
 
 // publishable reads the session's transcribed chunks and the upload handles they answer.
 // The session interval also includes admitted chunks without a transcript result.
-func publishable(ctx context.Context, tx pgx.Tx, row *session.Session) ([]rules.Captured[session.Chunk], []string, error) {
-	filter, err := publicationFilter(ctx, tx, row)
+func (s *Store) publishable(ctx context.Context, tx pgx.Tx, row *session.Session) ([]rules.Captured[session.Chunk], []string, error) {
+	filter, err := s.publicationFilter(ctx, tx, row)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -384,7 +384,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 		return err
 	}
 	stats.Lag = row.Revision - row.Flushed
-	chunks, handles, err := publishable(ctx, tx, &row)
+	chunks, handles, err := s.publishable(ctx, tx, &row)
 	if err != nil {
 		return err
 	}
@@ -436,50 +436,6 @@ func (s *Store) afterFlush(ctx context.Context, a queue.Admitting, row session.S
 	if offer {
 		s.Audio.OfferAudio(ctx, a, AudioTarget{UID: row.UID, ID: row.ID, Revision: row.Revision, Published: now})
 	}
-}
-
-type emptyDiscarder interface {
-	DiscardEmpty(context.Context, queue.Admitting, session.Session) error
-}
-
-// discardEmpty removes a processing placeholder after all chunks finish
-// without text. A real deletion remains a separate admission tombstone.
-func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, writer session.ConversationWriter) (err error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer rollbackSession(ctx, tx, &err)
-	// Lock before reading. A read that waited for a joining chunk would still see
-	// the chunks from before it, and close the session over that chunk.
-	if _, err = tx.Exec(ctx, "SELECT FROM sessions WHERE uid=$1 AND session_id=$2 FOR NO KEY UPDATE", a.Tenant(), id); err != nil {
-		return err
-	}
-	row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
-	if err != nil || !row.DrainedEmpty || !row.DeletedAt.IsZero() || row.Empty {
-		return err
-	}
-	if row.ConversationID != "" {
-		discard, ok := writer.(emptyDiscarder)
-		if !ok {
-			return session.ErrInvalid
-		}
-		err = discard.DiscardEmpty(ctx, a, row)
-		if errors.Is(err, session.ErrDeleted) {
-			if err = endLost(ctx, tx, row, err); err != nil {
-				return err
-			}
-			return tx.Commit(ctx)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	_, err = tx.Exec(ctx, "UPDATE sessions SET empty_at=clock_timestamp(),conversation_id=NULL WHERE uid=$1 AND session_id=$2", row.UID, id)
-	if err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
 }
 
 func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from config import historical_tier
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined, is_pre_pairing_quarantine_held
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
 from utils.conversations.v3 import OWNER_DELETED
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
@@ -326,6 +326,58 @@ def builder_eligible(row):
         # A size-held recording none of whose lines a claim owns (conversations_v3.freeze_size_held) has nothing
         # to plan; left in, its emptied transcript would read as one that has not landed yet.
         and not (row.get('_v3_size_held') and not row.get('transcript_segments'))
+    )
+
+
+def unavailable_finish(row):
+    """Only a worker's marker for this exact sealed copy can request a no-transcript card."""
+    revision = row.get('record_upload_revision')
+    marker = row.get('v3_transcript_unavailable_revision')
+    sealed = row.get('record_sealed_at')
+    return bool(
+        row.get('v3_transcript_unavailable') is True
+        and type(marker) is int
+        and type(revision) is int
+        and marker == revision > 0
+        and NATIVE_MANUAL_READY not in row
+        and type(sealed) in (int, float)
+        and math.isfinite(sealed)
+        and 0 < sealed < 1e11
+        and builder_eligible(row)
+        and row.get('recording') is True
+        and row.get('status') == 'completed'
+        and row.get('record_lane_owner') == 'batch_live_v1'
+        and row.get('record_audio_closed') is True
+        and row.get('private_cloud_sync_enabled') is True
+        and row.get('data_protection_level') in ('standard', 'enhanced')
+        and not is_pre_pairing_quarantined(row)
+        and not is_pre_pairing_quarantine_held(row)
+        and isinstance(row.get('started_at'), datetime)
+        and isinstance(row.get('finished_at'), datetime)
+        and row['started_at'].utcoffset() is not None
+        and row['finished_at'].utcoffset() is not None
+        and row['finished_at'] > row['started_at']
+        and not any(
+            row.get(key)
+            for key in (
+                'record_upload_sessions',
+                'record_upload_failed',
+                'record_audio_partial',
+                'deleted_spans',
+                'is_locked',
+                'retained_without_transcription_at',
+                'sync_merged_from',
+                'v3_manual_end',
+                'record_transcription_empty',
+                'summary_completed_at',
+                'v3_notes_written',
+                'legal_hold',
+                'sync_processing_hold',
+                'uses_custom_stt',
+                'summary_output_present',
+                'v3_manual_finish_empty',
+            )
+        )
     )
 
 

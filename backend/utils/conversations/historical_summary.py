@@ -25,6 +25,7 @@ from database import conversations as conversations_db
 from database import processing_attention as attention_db
 from database import redis_db
 from database import users as users_db
+from database.conversation_disclosure import is_unavailable_notice
 from database.firestore_read_metrics import FirestoreReadSite
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations import history_gate, transcribing_hold
@@ -261,7 +262,7 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
         raise _refuse(Outcome.DISCARDED, 409, 'conversation_discarded', 'Restore this conversation first')
     if (row.get('idle_backlog') or {}).get('mode') in ('title_emoji', 'deterministic'):
         raise _refuse(Outcome.NOT_HISTORICAL, 409, 'idle_backlog', 'Summary is deferred for this conversation')
-    if not historical_tier.is_historical(row):
+    if is_unavailable_notice(row) or not historical_tier.is_historical(row):
         raise _refuse(Outcome.NOT_HISTORICAL, 409, 'not_historical', 'Use reprocess for this conversation')
     if present(row.get('structured')):
         _count(Outcome.EXISTING)

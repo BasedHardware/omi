@@ -82,6 +82,19 @@ type AudioPlan struct {
 func (p AudioPlan) period() string { return p.Now.UTC().Format("2006-01") }
 func (p AudioPlan) paid() bool     { return p.PaidUntil > p.Now.Unix() }
 
+// The physical refund can trail the deadline while the owner waits for
+// a sweep. Read the monthly balance and its expired share in one snapshot.
+// A committed refund removes speech_due while reducing the balance, so
+// the same seconds cannot be made available twice.
+const reservedBalance = `CASE WHEN r.request_key='monthly:'||r.period THEN
+ GREATEST(0,r.seconds-COALESCE((
+   SELECT sum(CASE WHEN c.metadata ? 'free_settled'
+      THEN LEAST((c.metadata->>'free_reserved')::float8,c.speech_seconds)
+      ELSE (c.metadata->>'free_reserved')::float8 END)
+   FROM session_chunks c WHERE c.uid=r.uid AND c.state='complete' AND c.metadata ? 'speech_due'
+    AND c.metadata->>'free_period'=r.period AND c.settled_at<=statement_timestamp()-interval '24 hours'
+ ),0)) ELSE r.seconds END`
+
 // Reserve duration once under the same tenant lock as admission. A billing
 // period changes the budget for a new choice, never the eligibility of a row.
 func available(ctx context.Context, tx database, uid string, plan AudioPlan, automatic bool) (float64, error) {
@@ -92,7 +105,7 @@ func available(ctx context.Context, tx database, uid string, plan AudioPlan, aut
 		return 0, nil
 	}
 	var reserved float64
-	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
+	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(`+reservedBalance+`),0) FROM session_audio_reservations r
  WHERE uid=$1 AND ($2 OR period=$3) AND request_key !~ $4`, uid, automatic, plan.period(), receiptKeys).Scan(&reserved)
 	return max(0, userstail.FreeSeconds-reserved), err
 }
@@ -204,7 +217,7 @@ func claimLeft(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (floa
 	if _, err := tx.Exec(ctx, settleReservedSQL, uid, period, grantKey+period); err != nil {
 		return 0, err
 	}
-	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
+	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(`+reservedBalance+`),0) FROM session_audio_reservations r
  WHERE uid=$1 AND period=$2 AND request_key !~ $3`, uid, period, receiptKeys).Scan(&spent)
 	return max(0, float64(plan.Claim.Seconds)-spent), err
 }
@@ -237,8 +250,8 @@ func ownerLeft(ctx context.Context, tx database, uid, period string, now time.Ti
 	err = tx.QueryRow(ctx, `SELECT
  COALESCE(max(seconds) FILTER (WHERE request_key=$2),-1),
  COALESCE(max(seconds) FILTER (WHERE request_key=$3),0),
- COALESCE(sum(seconds) FILTER (WHERE request_key !~ $4),0)
- FROM session_audio_reservations WHERE uid=$1 AND period=$5`,
+ COALESCE(sum(`+reservedBalance+`) FILTER (WHERE request_key !~ $4),0)
+ FROM session_audio_reservations r WHERE uid=$1 AND period=$5`,
 		uid, claimKey+period, claimAtKey+period, receiptKeys, period).Scan(&allowed, &at, &spent)
 	if err != nil || allowed < 0 || at < float64(now.Add(-claimTTL).Unix()) {
 		return 0, false, err
@@ -268,7 +281,7 @@ const parkSQL = `WITH inputs AS (
  UPDATE session_chunks c SET ready_at=CASE WHEN d.held THEN 'infinity' ELSE c.ready_at END,
  allowance_deadline=CASE WHEN d.held THEN ` + parkDeadline + ` ELSE c.allowance_deadline END,
  metadata=CASE WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
- WHEN $6::text<>'' AND NOT d.held THEN COALESCE(c.metadata,'{}'::jsonb)||
+ WHEN $6::text<>'' AND NOT d.held THEN (COALESCE(c.metadata,'{}'::jsonb)-'free_settled')||
  jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s)
  ELSE c.metadata END
  FROM decisions d WHERE c.uid=$1 AND c.chunk_key=d.chunk_key
@@ -359,9 +372,8 @@ const releaseHeldSQL = `WITH held AS (
  ), chosen AS (
  UPDATE session_chunks c SET ready_at=statement_timestamp()+CASE WHEN $5::float8>0 THEN h.earlier/$5::float8 ELSE 0 END*interval '1 second',
  allowance_deadline=NULL,
- metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh')||
- CASE WHEN $2::boolean THEN jsonb_build_object('paid_until',$4::bigint)
- ELSE jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
+ metadata=CASE WHEN $2::boolean THEN (COALESCE(c.metadata,'{}'::jsonb)-'fresh')||jsonb_build_object('paid_until',$4::bigint)
+ ELSE (COALESCE(c.metadata,'{}'::jsonb)-'fresh'-'free_settled')||jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
  FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
  AND ($2 OR CASE WHEN $7 IS NOT NULL THEN h.earlier+c.capture_end_s-c.capture_start_s ELSE h.seconds END<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
  SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*) FROM chosen`

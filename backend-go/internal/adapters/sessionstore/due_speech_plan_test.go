@@ -21,15 +21,19 @@ func TestDueSpeechPlan(t *testing.T) {
  ANALYZE sessions; ANALYZE session_chunks`); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.pool.Query(ctx, "EXPLAIN "+dueSQL, "owner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(strings.Join(plan, " "), "session_speech_due") {
-		t.Fatalf("missing session_speech_due in %v", plan)
+	for _, query := range []string{dueSQL,
+		"SELECT sum(" + reservedBalance + ") FROM session_audio_reservations r WHERE uid=$1 AND period='2026-12'",
+	} {
+		rows, err := s.pool.Query(ctx, "EXPLAIN "+query, "owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(strings.Join(plan, " "), "session_speech_due") {
+			t.Fatalf("missing session_speech_due in %v", plan)
+		}
 	}
 }

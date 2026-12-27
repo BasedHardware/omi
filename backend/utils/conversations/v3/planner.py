@@ -26,7 +26,7 @@ from utils.conversations.v3 import (
 import utils.conversations.v3.quality_guards as quality_guards
 import utils.conversations.v3.section_clip as section_clip
 from utils.conversations.v3.late_absorb import ABSORB_REACH, absorb_unowned
-from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
+from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown, utc
 from utils.conversations.admission import user_curated, home_hide_reason
 from utils.conversations.pre_pairing_quarantine import OPENED_FIELD, settle_quarantine
 from utils.conversations.v3.word_floor import text_word_count
@@ -41,7 +41,7 @@ from uuid import NAMESPACE_URL, uuid5
 from difflib import SequenceMatcher
 from itertools import groupby
 from typing import Any
-from utils.conversations.final_pass_split import unsplit_lines
+from utils.conversations.final_pass_split import expand_split, split_segment_id, unsplit_lines
 from utils.conversations import speaker_grouping_storage as grouping_storage
 
 CAP = timedelta(hours=2)
@@ -239,6 +239,46 @@ def present_in(old_segments, *, recordings=None):
         )
 
     return already_present
+
+
+def _revise_recovered_lines(stored, incoming):
+    """Native IDs identify a turn by chunk and index, independent of its timing."""
+    by_id = {s['id']: s for s in stored if s.get('id')}
+    replaced = set()
+    for new in incoming:
+        sid = new.get('id')
+        if sid not in by_id or not new.get('text'):
+            continue
+        chain = expand_split(sid, by_id)
+        first, last = chain[0], chain[-1]
+        if len(chain) > 1:
+            # Replaying the whole line must leave the speaker boundaries alone.
+            if _place(new) == _place(dict(first, end=last['end'])):
+                continue
+            if any(p.get('original_text') is not None for p in chain):
+                # Preserve corrected pieces. Append only an identifiable continuation.
+                if new['end'] > last['end']:
+                    words = new['text'].split()
+                    heard = ' '.join(_as_heard(p)['text'] for p in chain).split()
+                    if len(words) > len(heard) and all(
+                        a.casefold().rstrip('.,!?') == b.casefold().rstrip('.,!?') for a, b in zip(heard, words)
+                    ):
+                        stored.append(
+                            dict(
+                                new,
+                                id=split_segment_id(sid, len(chain)),
+                                start=last['end'],
+                                text=' '.join(words[len(heard) :]),
+                            )
+                        )
+                continue
+            replaced.update(p['id'] for p in chain[1:])
+        first.update(start=new['start'], end=new['end'])
+        if first.get('original_text') is None:
+            first['text'] = new['text']
+    if replaced:
+        stored[:] = [s for s in stored if s.get('id') not in replaced]
+    return by_id.keys()
 
 
 def append_dedupe(old_segments, lines, recordings):
@@ -836,6 +876,33 @@ def _apply_capture_time_provenance(
     return all_untrusted, sources
 
 
+def recording_audio(rid, recording, left, right, spans, occupied):
+    """Only alias the portions of this recording already assigned to this card."""
+    pieces, files = [], []
+    for af in recording.get('audio_files') or []:
+        origin = playback_origin(af, recording)
+        duration = float(af.get('duration') or 0)
+        blocked = occupied.get('files', {}).get(af['id'], ())
+        file_pieces = []
+        for start_at, end_at in spans:
+            a = max(0.0, (max(left, start_at) - origin).total_seconds())
+            b = min(duration, (min(right, end_at) - origin).total_seconds())
+            file_pieces.extend(_unowned_spans(a, b, blocked))
+        if file_pieces:
+            pieces.extend(
+                {'recording_id': rid, 'audio_file_id': af['id'], 'start': a, 'end': b} for a, b in file_pieces
+            )
+            files.append(
+                {
+                    **af,
+                    'id': str(uuid5(NAMESPACE_URL, rid + ':' + af['id'])),
+                    'recording_id': rid,
+                    'recording_file_id': af['id'],
+                }
+            )
+    return pieces, files
+
+
 def build(
     uid,
     window,
@@ -898,28 +965,20 @@ def build(
             spans = list(_unowned_spans(left, right, blocked_claims))
             if left == right and not any(a <= left < b for a, b in blocked_claims):
                 spans = [(left, right)]
+        if held and cid in recording.get('_v3_recovery_owners', ()):
+            # Join touching extensions, keeping disjoint claims separate even on replay.
+            merged = []
+            for a, b in spans:
+                if merged and a <= merged[-1][1]:
+                    merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+                else:
+                    merged.append((a, b))
+            spans = merged
+            left, right = spans[0][0], spans[-1][1]
         claims[rid] = [{'start': a, 'end': b} for a, b in spans]
-        for af in recording.get('audio_files') or []:
-            origin = playback_origin(af, recording)
-            duration = float(af.get('duration') or 0)
-            blocked = occupied.get('files', {}).get(af['id'], ())
-            file_pieces = []
-            for start_at, end_at in spans:
-                a = max(0.0, (max(left, start_at) - origin).total_seconds())
-                b = min(duration, (min(right, end_at) - origin).total_seconds())
-                file_pieces.extend(_unowned_spans(a, b, blocked))
-            if file_pieces:
-                pieces.extend(
-                    {'recording_id': rid, 'audio_file_id': af['id'], 'start': a, 'end': b} for a, b in file_pieces
-                )
-                files.append(
-                    {
-                        **af,
-                        'id': str(uuid5(NAMESPACE_URL, rid + ':' + af['id'])),
-                        'recording_id': rid,
-                        'recording_file_id': af['id'],
-                    }
-                )
+        audio, aliases = recording_audio(rid, recording, left, right, spans, occupied)
+        pieces.extend(audio)
+        files.extend(aliases)
     if existing is not None and retained:
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.
@@ -931,14 +990,31 @@ def build(
                 old['start'] = float(old.get('start') or 0) + shift
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
+        recovering = cid in first.get('_v3_recovery_owners', ()) and all(
+            line['conversation_id'] == lines[0]['conversation_id'] for line in lines
+        )
+        revised = ()
+        if recovering and existing.get('v3_recovered_transcript'):
+            revised = _revise_recovered_lines(old_segments, segments)
         on_row = append_dedupe(old_segments, lines, recordings)
-        segments = old_segments + [segment for segment, line in zip(segments, shown) if not on_row(segment, line)]
+        segments = old_segments + [
+            segment
+            for segment, line in zip(segments, shown)
+            if segment.get('id') not in revised and not on_row(segment, line)
+        ]
         segments.sort(key=lambda s: s['start'])
         previous_pieces = [
             piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
         ]
-        if existing.get('v3_refined'):
-            pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
+        if (
+            existing.get('v3_refined')
+            or existing.get('v3_transcript_unavailable')
+            or existing.get('v3_recovered_transcript')
+        ):
+            if recovering:
+                pieces = nonoverlapping_pieces([*pieces, *previous_pieces])
+            else:
+                pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
         else:
             pieces.extend(piece for piece in previous_pieces if piece not in pieces)
         known_files = {af['id'] for af in files}
@@ -1471,12 +1547,52 @@ def _fragment(window, lines):
     return {**window, 'lines': lines, **{key: named.get(key) or value for key, value in blank.items()}}
 
 
+def crosses_deleted(source, start, end):
+    return any(start < utc(span['end']) and utc(span['start']) < end for span in source.get('deleted_spans') or ())
+
+
+def _recovery_owner(lines, owners, recordings, existing, silence_gap, cuts):
+    """Extend a single reciprocal owner only within this planned stretch."""
+    rid = lines[0]['conversation_id']
+    source = (recordings or {}).get(rid, {})
+    candidates = source.get('_v3_recovery_owners')
+    if not candidates or not all(
+        line['conversation_id'] == rid and source['started_at'] <= line['start'] <= line['end'] <= source['finished_at']
+        for line in lines
+    ):
+        return None
+    start, end = lines[0]['start'], max(line['end'] for line in lines)
+    # A distant sibling may have arrived first. Test each card against the same
+    # stretch boundaries, even when the new words start just past its claim.
+    matches = []
+    for cid in candidates:
+        row = existing.get(cid)
+        if not row or any(owner and owner['id'] != cid for owner in owners):
+            continue
+        left, right = row['started_at'], row['finished_at']
+        lo, hi = min(left, start), max(right, end)
+        if max(start - right, left - end) >= silence_gap or hi - lo > CAP:
+            continue
+        if ended_by_owner(row) and any(line['start'] >= row[CUT_FIELD] for line in lines):
+            continue
+        if any(lo < cut <= max(left, start) for cut in cuts or ()):
+            continue
+        if crosses_deleted(source, lo, hi):
+            continue
+        if any(c['conversation_id'] != cid and lo < c['end'] and c['start'] < hi for c in source['claims']):
+            continue
+        matches.append(cid)
+    return matches[0] if len(matches) == 1 else None
+
+
 def preserve_finished_windows(
     planned,
     existing,
     recordings=None,
     *,
     protect_provisional=False,
+    silence_gap=SILENCE,
+    owner_cuts=(),
     ownership=None,
     held=(),
     absorb_late=False,
@@ -1562,7 +1678,13 @@ def preserve_finished_windows(
             # line; one an open row owns stays in the planned window that row continues.
             owner = ownership.owner_of(line)
             owners.append(owner if owner is not None and owner['id'] in protected else None)
+        # Only the first planned window can extend a notice. Assigning the entire
+        # recording before planning would override pauses, manual Ends and the cap.
         absorbed = set()
+        cid = _recovery_owner(window['lines'], owners, recordings, existing, silence_gap, owner_cuts)
+        if cid in protected and cid not in retained:
+            owners = [existing[cid]] * len(owners)
+            absorbed.add(cid)
         if absorb and any(owners):
             filled = _absorb_unowned(owners, now, window['lines'], recordings)
             if recordings and not window.get('manual_end'):
@@ -1578,7 +1700,7 @@ def preserve_finished_windows(
                     reach=ABSORB_REACH,
                     cap=CAP,
                 )
-            absorbed = {owner['id'] for before, owner in zip(owners, filled) if before is None and owner is not None}
+            absorbed |= {owner['id'] for before, owner in zip(owners, filled) if before is None and owner is not None}
             owners = filled
         for line, owner in zip(window['lines'], owners):
             if partition is not None and partition not in published_partitions:

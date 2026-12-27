@@ -265,7 +265,14 @@ func (s SessionWriter) recordFields(owner string, stored, planned map[string]any
 	fields["data_protection_level"] = value[string](logical, "data_protection_level")
 	_, transcriptChanged := fields[transcriptField]
 	if transcriptChanged { // Before the words are encrypted below.
+		if len(value[[]any](fields, transcriptField)) > 0 && clearUnavailable(logical, fields) {
+			fields["v3_pending"] = true
+			fields["v3_pending_since"] = s.Clock.Now()
+		}
 		announceNewWords(fields, stored, value[[]any](logical, transcriptField), value[[]any](fields, transcriptField))
+	}
+	if fields["v3_manual_end"] == true {
+		clearUnavailable(logical, fields)
 	}
 	r := encoder{codec: s.Codec, owner: owner, now: s.Clock.Now(), summaryLane: "batch"}
 	remove, err := r.protect(fields, stored)

@@ -43,6 +43,8 @@ type claims struct {
 	elsewhere []map[string]any            // other live cards' claims without readable bounds
 	withheld  bool                        // a recording may no longer be shown
 	uncertain bool                        // a recording is gone, or does not name the card
+
+	unavailable bool // a fixed unavailable notice bound to its one current source
 }
 
 func (c *claims) observe(at time.Time) {
@@ -238,7 +240,7 @@ func (c *claims) whole(row readmodel.Row, card window, owned []window) bool {
 	if len(owned) > 1 && slices.ContainsFunc(c.elsewhere, func(claim map[string]any) bool { return touches(claim, card) }) {
 		return false
 	}
-	return noSpeech(row) || vouched(row["transcript_segments"], card, owned)
+	return c.unavailable || noSpeech(row) || vouched(row["transcript_segments"], card, owned)
 }
 
 // pause is _is_pause: each recording claims from its first line to its last, so the silence
