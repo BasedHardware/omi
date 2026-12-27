@@ -113,6 +113,7 @@ func sameAbsorbPartition(target, donor document) bool {
 	donorLevel := field[string](donor, "data_protection_level")
 	compatible := (level == "standard" || level == "enhanced") && (donorLevel == "standard" || donorLevel == "enhanced")
 	return compatible && decision["trigger"] != "client_finalize" &&
+		field[string](target, "sync_clock_run") == field[string](donor, "sync_clock_run") &&
 		field[string](target, "status") == string(rules.Completed) && field[string](donor, "status") == string(rules.Completed) &&
 		field[string](donor, "source") == field[string](target, "source") && device != "" && device == field[string](target, "client_device_id")
 }
