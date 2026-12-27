@@ -289,9 +289,22 @@ def test_runtime_config_privacy_smoke(tmp_path, runtime_env):
     items = asyncio.run(run_cases([FIXTURE], runtime_env=runtime_env))
     write_report(items, tmp_path)
     item = items[0]
-    details = item['stages'][0]['details']
-    assert details['attempted_transitions'] == details['completed_transitions'] == 120
-    assert not details['errors'] and not details['unverified_transitions']
+    result = item['stages'][0]
+    details = result['details']
+    diagnostic = json.dumps(
+        {
+            'status': result['status'],
+            'reason': result['reason'],
+            'errors': details['errors'],
+            'failed_transitions': [
+                row
+                for row in details['transition_results']
+                if not row['completed'] or row['probe_errors'] or row['verification'] == 'unverified'
+            ],
+        }
+    )
+    assert details['attempted_transitions'] == details['completed_transitions'] == 120, diagnostic
+    assert not details['errors'] and not details['unverified_transitions'], diagnostic
     assert details['ttl_override_s'] is None  # Real runtime config, no monkeypatch.
     if runtime_env:
         assert item['expectation_met'] and details['mismatches'] == 0
