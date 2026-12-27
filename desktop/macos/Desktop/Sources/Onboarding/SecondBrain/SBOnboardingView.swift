@@ -933,20 +933,18 @@ struct SBOnboardingView: View {
   // MARK: capture
 
   private var captureWidget: some View {
-    VStack(spacing: 8) {
-      Button {
-        model.capture(SBOnboardingModel.defaultCaptureSelection)
-      } label: {
-        Text("Only Meetings").frame(maxWidth: .infinity)
+    let choices = SBOnboardingModel.captureChoices(kept: model.keptRecordingMode)
+    return VStack(spacing: 8) {
+      ForEach(choices, id: \.self) { mode in
+        let isDefault = mode == choices.first
+        Button {
+          model.capture(mode)
+        } label: {
+          Text(CaptureListeningLogic.audioRecordingModeTitle(mode)).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(InkButtonStyle(kind: isDefault ? .primary : .secondary))
+        .keyboardShortcut(isDefault ? .defaultAction : nil)
       }
-      .buttonStyle(InkButtonStyle(kind: .primary))
-      .keyboardShortcut(.defaultAction)
-      Button {
-        model.capture(.always)
-      } label: {
-        Text("Always On").frame(maxWidth: .infinity)
-      }
-      .buttonStyle(InkButtonStyle(kind: .secondary))
     }
     .frame(maxWidth: 340, alignment: .leading)
   }
