@@ -9,8 +9,8 @@ next to Update. POST /v1/payments/payment-issue/monthly-switch applies it:
    stays past_due on yearly with the same open invoice.
    Before that charge, the unpaid yearly invoice's automatic collection is paused
    (``auto_advance=False``) so a Stripe retry cannot collect it while the switch runs or while a
-   failed void is retried. Any failure that did not switch restores it, so dunning and Update work
-   exactly as before.
+   failed void is retried. A failed switch resumes only a manual switch's own pause, including one
+   left by a previous tap.
 2. Only after that charge succeeds, void the unpaid yearly invoice. The invoice id rides the
    subscription's metadata; a void that fails here is retried by the ``invoice.paid`` webhook and
    by a repeated request. A yearly invoice found paid after the switch means the reader paid both:
@@ -44,6 +44,8 @@ SWITCH_PLAN_IDS = frozenset({'unlimited', 'unlimited_v2', 'plus'})
 SWITCH_CURRENCIES = frozenset({'usd'})
 # Subscription metadata: the unpaid yearly invoice the switch replaced (voided after the charge).
 SUPERSEDED_INVOICE_KEY = 'omi_monthly_switch_from_invoice'
+# Invoice metadata: a tap paused collection and must resume it if the switch fails, even on a later tap.
+MANUAL_PAUSE_KEY = 'omi_monthly_switch_paused'
 # Outlives Stripe's request timeout, so a slow charge still holds the lock.
 LOCK_TTL_SECONDS = 120
 # Invoice metadata: when the invoice's one automatic monthly charge (utils/auto_monthly.py) was started.
@@ -386,7 +388,10 @@ def void_superseded(sub: Any) -> bool:
 
 
 def _set_collection(invoice_id: str, paused: bool) -> stripe.Invoice:
-    return stripe.Invoice.modify(invoice_id, auto_advance=not paused)
+    # Stripe removes a single metadata key when its value is the empty string.
+    return stripe.Invoice.modify(
+        invoice_id, auto_advance=not paused, metadata={MANUAL_PAUSE_KEY: '1' if paused else ''}
+    )
 
 
 def _restore_collection(invoice_id: str, resume: Optional[Callable[[], Any]] = None) -> bool:
@@ -483,16 +488,23 @@ def switch(
     if preview_amount(sub, price_id) != expected_amount:
         raise Refused('preview_changed')
 
-    def restore_if_changed() -> None:
-        # A manual switch is allowed even when Stripe has already stopped retrying the yearly charge.
-        if _get(invoice, 'auto_advance') is not False:
+    owns_pause = (
+        _get(invoice, 'auto_advance') is not False or _get(_get(invoice, 'metadata') or {}, MANUAL_PAUSE_KEY) == '1'
+    )
+
+    def restore_if_owned() -> None:
+        if owns_pause:
             _restore_collection(invoice_id)
 
     # No Stripe retry may collect the yearly invoice while (or after) the monthly charge runs.
     try:
-        paused = _set_collection(invoice_id, paused=True)
+        if owns_pause:
+            paused = _set_collection(invoice_id, paused=True)
+        else:
+            # Still check the latest invoice status without claiming someone else's pause.
+            paused = stripe.Invoice.modify(invoice_id, auto_advance=False)
     except BaseException:
-        restore_if_changed()  # a timed-out pause may still have landed
+        restore_if_owned()  # a timed-out pause may still have landed
         raise
     # The yearly invoice can settle during the preview, before the pause takes effect.
     if _get(paused, 'status') != 'open':
@@ -500,7 +512,7 @@ def switch(
     try:
         held = hold_lock(uid, attempt)
     except BaseException:
-        restore_if_changed()
+        restore_if_owned()
         raise
     if not held:
         # Stripe was slow enough for the lock to pass to another switch: that one owns the charge. Its
@@ -510,7 +522,7 @@ def switch(
         except Exception:  # noqa: BLE001 - unreadable: put back this caller's own pause
             servers = False
         if not servers:
-            restore_if_changed()
+            restore_if_owned()
         raise Refused('lock_lost')
     try:
         updated = stripe.Subscription.modify(
@@ -525,12 +537,12 @@ def switch(
         if _get(updated, 'status') != 'active' or _get(updated, 'pending_update'):
             raise Incomplete(str(_get(updated, 'status')))
     except stripe.CardError:
-        restore_if_changed()  # declined: Stripe changed nothing
+        restore_if_owned()  # declined: Stripe changed nothing
         raise
     except BaseException:
         # Unknown outcome: keep collection paused only if the switch landed (the void follows on retry).
         if not _switch_landed(_get(sub, 'id'), invoice_id):
-            restore_if_changed()
+            restore_if_owned()
         raise
     try:
         void_superseded(updated)

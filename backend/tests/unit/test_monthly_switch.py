@@ -258,7 +258,14 @@ class _Stripe:
             error = self.collection_errors.pop(0)
             if error:
                 raise error
-        self.invoices[invoice_id] = dict(self.invoices[invoice_id], auto_advance=params['auto_advance'])
+        invoice = self.invoices[invoice_id]
+        metadata = dict(invoice.get('metadata', {}))
+        for key, value in params.get('metadata', {}).items():
+            if value == '':
+                metadata.pop(key, None)  # Stripe unsets individual keys sent as empty strings.
+            else:
+                metadata[key] = value
+        self.invoices[invoice_id] = dict(invoice, auto_advance=params['auto_advance'], metadata=metadata)
         return _Obj(self.invoices[invoice_id])
 
     def auto_advance(self):
@@ -346,14 +353,36 @@ def test_yearly_invoice_closed_during_preview_stops_monthly_charge(monkeypatch, 
         ({'modify_error': stripe.error.APIConnectionError('timeout')}, stripe.error.APIConnectionError),
     ],
 )
-def test_failed_switch_preserves_an_existing_yearly_collection_pause(monkeypatch, failure, error):
-    fake = _Stripe(monkeypatch, invoice=_invoice(auto_advance=False), **failure)
+@pytest.mark.parametrize('metadata', [{'support': 'hold'}, {ms.AUTO_ATTEMPT_KEY: str(int(time.time()) - 2 * 3600)}])
+def test_failed_switch_preserves_an_existing_yearly_collection_pause(monkeypatch, failure, error, metadata):
+    fake = _Stripe(monkeypatch, invoice=_invoice(auto_advance=False, metadata=metadata), **failure)
 
     with pytest.raises(error):
         ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
 
     assert ('collection', 'in_yearly', True) not in fake.calls
     assert fake.auto_advance() is False
+    assert fake.invoices['in_yearly']['metadata'] == metadata
+
+
+@pytest.mark.parametrize('interruption', ['crash_before_charge', 'failed_resume'])
+def test_declined_retry_resumes_a_previous_manual_pause(monkeypatch, lock, interruption):
+    fake = _Stripe(monkeypatch, invoice=_invoice(auto_advance=True, metadata={'other': 'keep'}), decline=True)
+    if interruption == 'crash_before_charge':
+        # Only the pause reached Stripe before the worker died.
+        ms._set_collection('in_yearly', paused=True)
+    else:
+        fake.collection_errors = [None, stripe.error.APIConnectionError('down')]
+        with pytest.raises(stripe.error.CardError):
+            ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+        lock.expire(ms.lock_key(UID), 0)  # the next tap comes after the first lock expired
+    assert fake.auto_advance() is False
+
+    with pytest.raises(stripe.error.CardError):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-2')
+
+    assert fake.auto_advance() is True
+    assert fake.invoices['in_yearly']['metadata'] == {'other': 'keep'}
 
 
 def test_declined_monthly_charge_changes_nothing_and_never_voids(monkeypatch):
@@ -448,6 +477,7 @@ def test_another_price_than_the_plans_monthly_is_refused(monkeypatch):
 
 def test_a_repeated_request_replays_without_a_second_charge(monkeypatch):
     fake = _Stripe(monkeypatch)
+    ms._set_collection('in_yearly', paused=True)  # an earlier tap died before the charge
     ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
 
     for attempt in ('attempt-2', 'attempt-3'):
