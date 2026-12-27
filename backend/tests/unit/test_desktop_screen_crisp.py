@@ -1,13 +1,15 @@
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import logging
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+import desktop_backend
+from app_roles import AppRole, mounts_for
 from database import vector_db
 from routers import desktop_screen_crisp
 from utils.other.endpoints import get_current_user_uid
@@ -170,6 +172,38 @@ def test_slow_sync_logs_phase_durations_without_uid(monkeypatch, caplog):
     assert "user-1" not in lines[0]
 
 
+def test_desktop_backend_sync_skips_frame_queue_without_frame_handlers(monkeypatch):
+    app = desktop_backend.create_app()
+    app.dependency_overrides[desktop_screen_crisp._authorized_desktop_user] = lambda: "user-1"
+    client = TestClient(app)
+    for action in ("state", "upload", "promote"):
+        assert client.post(f"/v1/frame-requests/frame-1/{action}").status_code == 404
+
+    monkeypatch.setenv("OMI_PINECONE_ENABLED", "true")
+    entitlement = AsyncMock(return_value=False)
+    authority = AsyncMock(return_value=FrameRequestAuthorityDecision(enabled=True, account_generation=7))
+    upsert = Mock(return_value=1)
+    vectors, reconcile, pending = Mock(), Mock(), Mock(return_value=[])
+    monkeypatch.setattr(desktop_screen_crisp, "grants_cloud_screen_vectors", entitlement)
+    monkeypatch.setattr(desktop_screen_crisp, "resolve_frame_request_authority", authority)
+    monkeypatch.setattr(desktop_screen_crisp, "upsert_screen_activity", upsert)
+    monkeypatch.setattr(desktop_screen_crisp, "upsert_screen_activity_vectors", vectors)
+    monkeypatch.setattr(desktop_screen_crisp, "reconcile_conversation_keyframe_jobs", reconcile)
+    monkeypatch.setattr(desktop_screen_crisp, "list_pending_frame_requests", pending)
+
+    row = {"id": 42, "timestamp": "2026-07-26T00:00:00Z", "clientDeviceId": "mac-a", "embedding": [0.1]}
+    response = client.post("/v1/screen-activity/sync", json={"account_generation": 7, "rows": [row]})
+
+    assert response.status_code == 200
+    assert response.json() == {"synced": 1, "last_id": 42}
+    upsert.assert_called_once()
+    entitlement.assert_awaited_once_with("user-1")
+    vectors.assert_not_called()
+    authority.assert_not_awaited()
+    reconcile.assert_not_called()
+    pending.assert_not_called()
+
+
 def test_enabled_screen_sync_returns_only_device_routed_frame_metadata(monkeypatch):
     _entitle(monkeypatch)
     _enable_frame_requests(monkeypatch)
@@ -192,6 +226,9 @@ def test_enabled_screen_sync_returns_only_device_routed_frame_metadata(monkeypat
         ],
     )
 
+    # Check the production role without building every unrelated FastAPI route.
+    api_routes = {mount.key for mount in mounts_for(AppRole.API)}
+    assert {"desktop_screen_crisp.router", "frame_requests.router"} <= api_routes
     response = make_client().post(
         "/v1/screen-activity/sync",
         json={

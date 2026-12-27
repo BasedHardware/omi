@@ -9,6 +9,9 @@ Partial refunds: the grace ends only when the amount returned is at least the un
 period at the cancel, less one day for rounding. A full refund and Stripe's own prorated refund both
 meet it. A smaller refund (goodwill, a price correction) leaves the rest of the period paid for, so the
 plan stays to the period end as before. A $0 invoice (trial, 100% coupon) has nothing to refund.
+
+A period that ran to its own end has no time left to give back; it counts as returned only when all of its
+payment came back. Only a free month still owed after such a period asks (``utils.cancel_grace``).
 """
 
 import stripe
@@ -42,18 +45,21 @@ def returned_covers_unused(stripe_sub, amount_paid: int, returned: int) -> bool:
 
 
 def period_refunded(stripe_sub, invoice) -> bool:
-    """Whether ``invoice``, the paid latest invoice of an early-canceled subscription, returned the unused time.
+    """Whether ``invoice``, a canceled subscription's paid latest invoice, returned the unused time (all of the
+    payment when the period ran to its end).
 
     Stripe IO: reads the invoice's charge when it carries only its id, so call it off the event loop. A
     read failure raises so the webhook is retried instead of deciding on a guess. A credit note that
     refunds also refunds the charge, so the larger of the two amounts is what came back.
     """
     amount_paid = invoice.get('amount_paid') or 0
-    if amount_paid <= 0 or not ended_early(stripe_sub):
+    if amount_paid <= 0 or stripe_sub.get('status') != 'canceled':
         return False
     charge = invoice.get('charge')
     if isinstance(charge, str):
         charge = stripe.Charge.retrieve(charge) if charge else None
     refunded = (charge.get('amount_refunded') or 0) if charge is not None else 0
     returned = max(refunded, invoice.get('post_payment_credit_notes_amount') or 0)
+    if not ended_early(stripe_sub):
+        return returned >= amount_paid
     return returned_covers_unused(stripe_sub, amount_paid, returned)

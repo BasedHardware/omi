@@ -6,7 +6,6 @@ package folderstore
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -35,15 +34,6 @@ type Store struct {
 // New returns a Store. newID generates folder IDs and Home version tokens; UUID4 is the production source.
 func New(docs *docstore.Store, newID func() (string, error)) *Store {
 	return &Store{docs: docs, newID: newID}
-}
-
-// UUID4 returns a random version-4 UUID, the id Python gives a created folder.
-func UUID4() (string, error) {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", err
-	}
-	return uuidText(raw), nil
 }
 
 // systemFolderID is the stable id of a user's built-in folder: the first 16 bytes of the
@@ -150,6 +140,20 @@ func valid(listed []rules.Listed) folders.Listing {
 		}
 	}
 	return listing
+}
+
+// NamesInSnapshot shares the folder listing and validation with read-only
+// projections that have already opened the owner's deletion-fenced snapshot.
+func NamesInSnapshot(tx docstore.TenantReadTx) (map[string]string, error) {
+	rows, err := scanFoldersPage(tx.ScanChildren, nil)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	for _, f := range valid(rows).Folders {
+		names[f.ID] = f.Name
+	}
+	return names, nil
 }
 
 // List returns the owner's folders in order, without the malformed ones.

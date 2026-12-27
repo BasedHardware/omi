@@ -8,14 +8,14 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/action_items/widgets/goal_form_sheet.dart';
 import 'package:omi/providers/goals_provider.dart';
 
-Goal _goal(String id, String title) => Goal(
+Goal _goal(String id, String title, {double current = 3, double target = 10}) => Goal(
       id: id,
       title: title,
       goalType: 'numeric',
-      targetValue: 10,
-      currentValue: 3,
+      targetValue: target,
+      currentValue: current,
       minValue: 0,
-      maxValue: 10,
+      maxValue: target,
       isActive: true,
       createdAt: DateTime.utc(2026, 9, 1),
       updatedAt: DateTime.utc(2026, 9, 1),
@@ -58,6 +58,48 @@ void main() {
     expect(provider.goals.map((g) => g.id), ['a', 'b', 'c']);
     expect(provider.isGoalDeleteStaged('b'), isFalse);
   });
+
+  for (final edit in [
+    (field: 'title', title: 'Walk farther', emoji: '🚶', current: 1.24, target: 10.26),
+    (field: 'emoji', title: 'Walk', emoji: '🥾', current: 1.24, target: 10.26),
+    (field: 'current', title: 'Walk', emoji: '🚶', current: 2.345, target: 10.26),
+    (field: 'target', title: 'Walk', emoji: '🚶', current: 1.24, target: 12.345),
+  ]) {
+    testWidgets('editing only the goal ${edit.field} preserves untouched values', (tester) async {
+      (String, double, double, String?)? saved;
+      await tester.pumpWidget(_app((context) => TextButton(
+            onPressed: () => showGoalFormSheet(
+              context,
+              goal: _goal('a', 'Walk', current: 1.24, target: 10.26),
+              emojiChoices: const ['🚶', '🥾'],
+              initialEmoji: '🚶',
+              onSave: (title, current, target, emoji) {
+                saved = (title, current, target, emoji);
+                return true;
+              },
+            ),
+            child: const Text('open'),
+          )));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      switch (edit.field) {
+        case 'title':
+          await tester.enterText(find.widgetWithText(TextField, 'Walk'), edit.title);
+        case 'emoji':
+          await tester.tap(find.text(edit.emoji));
+        case 'current':
+          await tester.enterText(find.byType(TextField).at(1), edit.current.toString());
+        case 'target':
+          await tester.enterText(find.byType(TextField).at(2), edit.target.toString());
+      }
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('goal_save_button')));
+      await tester.pumpAndSettle();
+
+      expect(saved, (edit.title, edit.current, edit.target, edit.emoji));
+    });
+  }
 
   testWidgets('the goal sheet asks before discarding an edited title', (tester) async {
     String? saved;

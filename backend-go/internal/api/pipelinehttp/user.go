@@ -18,27 +18,6 @@ var (
 
 func (p Ports) userCall(ctx context.Context, c apix.Call, path string, b Object, in apix.Input) (apix.Output, error) {
 	switch path {
-	case user + "task-presence":
-		a := list(b["conversation_ids"])
-		if len(a) == 0 || len(a) > 100 {
-			return apix.Output{}, invalid(b, "conversation_ids")
-		}
-		var ids []string
-		seen := map[string]bool{}
-		for _, v := range a {
-			if !id(v) {
-				return apix.Output{}, invalid(b, "conversation_ids")
-			}
-			if !seen[str(v)] {
-				ids = append(ids, str(v))
-				seen[str(v)] = true
-			}
-		}
-		presence, err := p.Store.Presence(ctx, c, ids)
-		if err != nil {
-			return apix.Output{}, &apix.Error{Status: 503, Reason: unavailable, Detail: "Task presence is temporarily unavailable. Please retry."}
-		}
-		return response(200, Object{"presence": presence}), nil
 	case user + "with-tasks/page":
 		req, err := page(b)
 		if err != nil {

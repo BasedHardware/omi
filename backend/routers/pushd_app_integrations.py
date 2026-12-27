@@ -1,7 +1,8 @@
-"""Private pushd entry point for realtime app integrations.
+"""Private pushd entry points for realtime app integrations and audio-bytes apps.
 
 Accepted work stays in Python: the legacy app catalogue, webhook processing,
-proactive processor and user-facing sinks remain behind this handler.
+proactive processor and user-facing sinks remain behind these handlers. Both
+routes share one gate and one dedicated pushd caller identity.
 """
 
 from __future__ import annotations
@@ -20,9 +21,10 @@ from config.backend_sync_callers import APP_INTEGRATIONS_CALLER_ENV, LEARNING_CA
 from database import pushd_app_integration_claims as claims
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.cloud_tasks import verify_configured_cloud_tasks_oidc
-from utils.app_integrations import trigger_realtime_integrations
+from utils.app_integrations import trigger_realtime_audio_bytes, trigger_realtime_integrations
 from utils.executors import db_executor, run_blocking, start_background_task
 from utils.journey_metrics_contract import bounded_client_kind
+from utils.pusher_protocol import MAX_SAMPLE_RATE, MIN_SAMPLE_RATE
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -30,6 +32,13 @@ router = APIRouter()
 MAX_BODY_BYTES = (4 * 1024 * 1024) + 4096
 MAX_ACTIVE_PER_PROCESS = 24
 _slots = threading.BoundedSemaphore(MAX_ACTIVE_PER_PROCESS)
+
+# An audio-bytes batch shares MAX_BODY_BYTES: a 4 s batch is at most 384 KiB at 48 kHz,
+# plus at most one 4 MiB pushd frame that crossed the flush threshold.
+MAX_ACTIVE_AUDIO_PER_PROCESS = 24
+AUDIO_UID_HEADER = 'x-pushd-uid'
+AUDIO_SAMPLE_RATE_HEADER = 'x-pushd-sample-rate'
+_audio_slots = threading.BoundedSemaphore(MAX_ACTIVE_AUDIO_PER_PROCESS)
 
 
 class RealtimeIntegrationsRequest(BaseModel):
@@ -264,3 +273,57 @@ async def run_realtime_integrations(
     if isinstance(outcome, HTTPException):
         raise outcome
     return outcome
+
+
+async def _run_audio_bytes(uid: str, sample_rate: int, data: bytearray) -> None:
+    try:
+        await trigger_realtime_audio_bytes(uid, sample_rate, data)
+    except Exception as exc:
+        logger.warning('pushd audio-bytes apps failed error_type=%s', type(exc).__name__)
+    finally:
+        _audio_slots.release()
+
+
+def _audio_sample_rate(request: Request) -> int:
+    try:
+        sample_rate = int(request.headers.get(AUDIO_SAMPLE_RATE_HEADER, '').strip())
+    except ValueError:
+        sample_rate = 0
+    if not MIN_SAMPLE_RATE <= sample_rate <= MAX_SAMPLE_RATE:
+        raise HTTPException(status_code=400, detail='invalid pushd audio-bytes request')
+    return sample_rate
+
+
+@router.post('/internal/pushd/realtime-audio-bytes', status_code=202)
+async def run_realtime_audio_bytes(
+    request: Request,
+    _caller: None = Depends(_authorize_pushd_app_integrations),
+):
+    """Accept one batched audio-bytes item from pushd and run trigger_realtime_audio_bytes.
+
+    The body is the raw PCM the Python pusher hands the same function; the owner and
+    sample rate travel in headers so they stay out of request logs. Delivery is best
+    effort, as in the Python pusher: pushd makes one attempt and never retries, and
+    trigger_realtime_audio_bytes keeps its own account-deletion check.
+    """
+    if request.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'application/octet-stream':
+        raise HTTPException(status_code=415, detail='application/octet-stream required')
+    uid = request.headers.get(AUDIO_UID_HEADER, '').strip()
+    if not uid or len(uid) > 128:
+        raise HTTPException(status_code=400, detail='invalid pushd audio-bytes request')
+    sample_rate = _audio_sample_rate(request)
+    raw = await _read_bounded_body(request)
+    if not raw:
+        raise HTTPException(status_code=400, detail='invalid pushd audio-bytes request')
+
+    if not _audio_slots.acquire(blocking=False):
+        raise HTTPException(status_code=503, detail='queue_timeout')
+    try:
+        start_background_task(
+            _run_audio_bytes(uid, sample_rate, bytearray(raw)),
+            name='pushd_realtime_audio_bytes',
+        )
+    except Exception as exc:
+        _audio_slots.release()
+        raise HTTPException(status_code=503, detail='audio-bytes admission unavailable') from exc
+    return {'outcome': 'accepted'}

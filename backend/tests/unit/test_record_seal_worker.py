@@ -220,7 +220,13 @@ def test_backlog_sampling_continues_while_child_walks(source, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'patch', [{'record_audio_closed': True}, {'record_audio_partial': True}, {'status': 'processing'}]
+    'patch',
+    [
+        {'record_audio_closed': True},
+        {'record_audio_partial': True},
+        {'status': 'processing'},
+        {'retained_without_transcription_at': None},
+    ],
 )
 def test_claim_rechecks_discovery_hint_before_walking(source, patch):
     source[1].rows[PATH].update(patch)

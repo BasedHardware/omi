@@ -44,6 +44,7 @@ def shared_intake() -> dict:
         'lane': 'backfill',
         'raw_capture_paths': ['raw/one', 'raw/two'],
         'repair_lineage': '{}',
+        'wal_overlap_repair': {'cuts': {'0': [16000, 32000]}, 'ceiling': 30, 'per_file': False},
         'repair_languages': {
             PURGED: {'stt_language': 'de'},
             SURVIVOR: {'stt_language': 'en'},
@@ -82,6 +83,7 @@ PER_UNIT_FIELDS = {
     'record_partial_parent',
 }
 UPLOAD_FIELDS = {
+    'archive_cut',
     'owner_id',
     'owner_key',
     'content_id',
@@ -90,12 +92,14 @@ UPLOAD_FIELDS = {
     'lane',
     'raw_capture_paths',
     'repair_lineage',
+    'wal_overlap_repair',  # Cut keys index the original decoded upload for exact re-upload.
     'usage_period',
     'release',
     'record_partial_generation',
     'record_partial_page',
     'record_partial_content',
     'server_batch_only',
+    'held_accepted_at',  # When the whole held upload was accepted, not a unit's own time.
 }
 WRITERS = ('utils/batch_pipeline/intake.py', 'utils/batch_pipeline/record_partial.py', 'utils/batch_pipeline/live.py')
 
@@ -155,7 +159,16 @@ def test_trimmed_intake_drops_every_trace_of_the_purged_unit_and_recomputes_the_
     for trace in (PURGED, PURGED_URI, 'root-purged', 'purged-receipt', "'de'", '"de"'):
         assert trace not in serialized
     # Upload-level fields describe the shared upload and stay as they were.
-    for field in ('owner_id', 'owner_key', 'content_id', 'total_files', 'lane', 'raw_capture_paths', 'usage_period'):
+    for field in (
+        'owner_id',
+        'owner_key',
+        'content_id',
+        'total_files',
+        'lane',
+        'raw_capture_paths',
+        'usage_period',
+        'wal_overlap_repair',
+    ):
         assert trimmed[field] == intake[field]
     assert intake == shared_intake()  # the input row is not mutated
 

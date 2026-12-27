@@ -3,6 +3,7 @@ package sessionstore
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -38,5 +39,86 @@ func TestSilentUploadStatusIsTerminalAndTenantScoped(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Finished agrees with Status on terminal uploads, for several owners in one read.
+func TestFinishedMatchesStatusAcrossOwners(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	intake := session.Intake{Queue: q, Store: s}
+	silent, err := intake.AdmitUpload(ctx, "owner", []session.Audio{{Bytes: []byte("one"), Duration: 2, CaptureStart: 100, Silent: true}},
+		session.UploadDetails{Files: 1, Lane: "fresh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pending session.Chunk
+	if err = q.Tenant(ctx, "second", func(sc *queue.Scope) error {
+		pending = addComputeChunk(t, s, sc.Admitting(), 200, session.Soniox)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waited := []Upload{{"owner", silent.Handle}, {"second", pending.Key.UploadID()}, {"other", silent.Handle}, {"owner", "bp_go_absent"}}
+	got, err := s.Finished(ctx, waited)
+	if err != nil || len(got) != 1 || got[0] != waited[0] {
+		t.Fatalf("finished = %v, %v", got, err)
+	}
+	if _, err = s.pool.Exec(ctx, "UPDATE session_chunks SET state='failed' WHERE chunk_key=$1", pending.Key); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.Finished(ctx, waited); err != nil || len(got) != 2 || got[1] != waited[1] {
+		t.Fatalf("finished after failure = %v, %v", got, err)
+	}
+}
+
+// An upload whose every chunk lapsed unfunded says so, so the sync edge can take a re-upload as new.
+func TestStatusReportsAllowanceExpiry(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	for i, name := range []string{"expired", "mixed", "deleted", "plain"} {
+		if err := q.Tenant(ctx, name, func(sc *queue.Scope) error {
+			addComputeChunk(t, s, sc.Admitting(), float64(100+i), session.GPU)
+			if name == "mixed" {
+				addComputeChunk(t, s, sc.Admitting(), 500, session.GPU)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET upload_ids=ARRAY[$2::text],kind='external_upload',
+			allowance_deadline=now()-interval '1 hour' WHERE uid=$1`, name, "bp_go_"+name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A funded chunk of the same upload ran: its deadline was cleared when it was claimed.
+	if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET allowance_deadline=NULL,state='complete'
+		WHERE uid='mixed' AND capture_start_s=500`); err != nil {
+		t.Fatal(err)
+	}
+	// Expire through the real claim path (the GPU route is claimed empty-handed).
+	if _, err := s.Claim(ctx, session.GPU, 1, 5, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	// A failure with no deadline and a deleted session are not expiry.
+	if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET allowance_deadline=NULL WHERE uid='plain'`); err != nil {
+		t.Fatal(err)
+	}
+	if tag, err := s.pool.Exec(ctx, `UPDATE sessions SET deleted_at=now() WHERE uid='deleted'`); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("delete session: %v %v", tag, err)
+	}
+	for name, want := range map[string][2]string{
+		"expired": {"failed", "allowance_expired"}, "mixed": {"partial_failure", ""},
+		"deleted": {"failed", ""}, "plain": {"failed", ""},
+	} {
+		if err := q.Tenant(ctx, name, func(sc *queue.Scope) error {
+			st, err := s.Status(ctx, sc.Admitting(), "bp_go_"+name)
+			if err != nil || st.Status != want[0] || st.Reason != want[1] {
+				t.Fatalf("%s: %+v %v", name, st, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -1,3 +1,5 @@
+-- Rows with no_link_evidence = true (0 h days with no pendant link) count as reporting days, so on
+-- builds that send them accounts_without_a_daily_report means rows lost, not days unworn.
 WITH exposure AS (
   SELECT
     person_id AS participant,
@@ -6,7 +8,7 @@ WITH exposure AS (
   FROM events
   WHERE event = '$experiment_exposure'
     AND timestamp >= toDateTime('2026-12-13 00:00:00')
-    AND toString(properties.$feature_flag) = 'mobile-home-quiet-owner-row'
+    AND toString(properties.$feature_flag) = 'mobile-home-quiet-owner-row-v2'
     AND toString(properties.$feature_flag_response) IN ('control', 'test')
   GROUP BY participant
   HAVING uniqExact(toString(properties.$feature_flag_response)) = 1

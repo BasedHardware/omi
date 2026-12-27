@@ -8,14 +8,18 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/wals/backlog_pacing.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/services/wals/wal_syncs.dart';
 
-/// SCA-7171: in the background SyncProvider keeps its state current but withholds widget rebuilds,
-/// stretches callback-driven inventory reads to 30 s, and paces the live-capture drain when hot.
+/// SCA-7171: in the background SyncProvider keeps its state current but withholds widget rebuilds and
+/// callback-driven inventory reads, and paces the live-capture drain while unplugged.
 class _FakeSyncs {
   _FakeSyncs(this.wals);
 
@@ -37,7 +41,7 @@ class _FakeSyncs {
   SyncLocalFilesResponse? get accumulatedResponse => null;
   FlashSyncStallReason get flashStallReason => FlashSyncStallReason.none;
   void cancelSync() {}
-  void clearUserData() {}
+  void clearUserData({String? ownerUid}) {}
 
   Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress, Duration? maxCaptureAge}) {
     liveCaptureAges.add(maxCaptureAge);
@@ -48,7 +52,7 @@ class _FakeSyncs {
 class _FakeWalService implements IWalService {
   _FakeWalService(this.syncs);
 
-  final _FakeSyncs syncs;
+  final Object syncs;
 
   @override
   void start() {}
@@ -64,6 +68,50 @@ class _FakeWalService implements IWalService {
 
   @override
   dynamic getSyncs() => syncs;
+}
+
+/// The typed ledger the pacing risk check reads; nothing else of it is used.
+class _RiskSyncs extends _FakeSyncs implements WalSyncs {
+  _RiskSyncs(super.wals, this.phone);
+
+  @override
+  final LocalWalSyncImpl phone;
+  @override
+  int get uploadCancellation => 0;
+  @override
+  bool get isLegacyStorageSyncing => false;
+  @override
+  bool get transfersHeldForClear => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _RiskPhone implements LocalWalSyncImpl {
+  _RiskPhone(String reason)
+      : retentionRisk =
+            WalRetentionRisk(engagedAt: DateTime.utc(2026), retainedCount: 900, blockedCount: 0, reason: reason);
+
+  @override
+  final WalRetentionRisk retentionRisk;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _CountingWedgeMonitor extends CaptureWedgeMonitor {
+  _CountingWedgeMonitor()
+      : super(
+            featureGate: () async => true,
+            track: (_, __) {},
+            bleRetry: (_) async {},
+            appBuild: () => 'test',
+            platform: () => 'test');
+  int backlogObservations = 0;
+  @override
+  void observeWalBacklog({required int pendingCount, required DateTime? oldestPendingAt, int pendingSeconds = 0}) {
+    backlogObservations++;
+  }
 }
 
 Wal _diskWal(int timerStart) => Wal(
@@ -83,17 +131,22 @@ void main() {
   late BacklogPacing pacing;
   Map<String, Object?>? battery;
   late int notifications;
+  late _CountingWedgeMonitor wedge;
+  late List<WakeTrigger> wakes;
 
-  Future<SyncProvider> start({List<Wal>? wals}) async {
+  Future<SyncProvider> start({List<Wal>? wals, String? risk}) async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     SyncRateLimiter.instance.clear();
-    syncs = _FakeSyncs(wals ?? []);
+    syncs = risk == null ? _FakeSyncs(wals ?? []) : _RiskSyncs(wals ?? [], _RiskPhone(risk));
+    wakes = [];
     final provider = SyncProvider(
       walService: _FakeWalService(syncs),
       startBackgroundSync: false,
+      wakeTransfer: (trigger) async => wakes.add(trigger),
       foregroundState: foreground,
       backlogPacing: pacing,
+      captureWedgeMonitor: wedge = _CountingWedgeMonitor(),
       uploadGate: SyncUploadGate(
         limiter: SyncRateLimiter.instance,
         uploader: (files,
@@ -119,6 +172,32 @@ void main() {
     foreground = ValueNotifier(true);
     battery = null;
     pacing = BacklogPacing(readBattery: () async => battery);
+  });
+
+  // SCA-9445 (M7 trace): coordinator passes refreshed the inventory every ~10 s through the whole locked
+  // window, parked too, and each refresh rebuilt the display and stall views nobody could see (4 % of CPU).
+  test('a locked refresh keeps the inventory current but builds no display views; resume rebuilds once', () async {
+    final provider = await start(wals: [_diskWal(1000)]);
+    addTearDown(provider.dispose);
+    foreground.value = false;
+    final observedBeforeLock = wedge.backlogObservations;
+    syncs.wals.add(_diskWal(2000));
+    for (var i = 0; i < 30; i++) {
+      await provider.refreshWals(); // 5 minutes of 10 s coordinator passes
+    }
+    expect(wedge.backlogObservations, observedBeforeLock, reason: 'no display or stall views while locked');
+    expect(provider.missingWals.map((w) => w.timerStart), containsAll([1000, 2000]),
+        reason: 'the drain still sees the current inventory');
+
+    final readsBeforeResume = syncs.getAllWalsCalls;
+    foreground.value = true;
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(wedge.backlogObservations, observedBeforeLock + 1, reason: 'one rebuild on resume');
+    expect(syncs.getAllWalsCalls, readsBeforeResume + 1);
+    foreground.value = false;
+    foreground.value = true;
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(syncs.getAllWalsCalls, readsBeforeResume + 1, reason: 'nothing deferred, nothing to rebuild');
   });
 
   group('background publication', () {
@@ -170,7 +249,7 @@ void main() {
       expect(provider.isLoadingWals, isFalse);
     });
 
-    testWidgets('callback-driven inventory reads coalesce over 30 s in the background', (tester) async {
+    testWidgets('callback-driven inventory reads wait for the foreground and then run once', (tester) async {
       final provider = await start();
       final before = syncs.getAllWalsCalls;
 
@@ -178,33 +257,16 @@ void main() {
       for (var i = 0; i < 20; i++) {
         provider.onWalUpdated();
       }
-      await tester.pump(const Duration(seconds: 1));
-      expect(syncs.getAllWalsCalls, before, reason: 'no 100 ms read in the background');
-      await tester.pump(SyncProvider.backgroundWalUpdateInterval);
-      expect(syncs.getAllWalsCalls, before + 1, reason: 'one read for the whole burst');
-      await tester.pump(SyncProvider.backgroundWalUpdateInterval);
-      expect(syncs.getAllWalsCalls, before + 1);
+      await tester.pump(const Duration(hours: 1));
+      expect(syncs.getAllWalsCalls, before, reason: 'no timer and no read while locked');
 
       foreground.value = true;
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(syncs.getAllWalsCalls, before + 1, reason: 'one read for the whole stretch');
+
       provider.onWalUpdated();
       await tester.pump(const Duration(milliseconds: 100));
       expect(syncs.getAllWalsCalls, before + 2, reason: 'the foreground keeps its 100 ms window');
-      provider.dispose();
-    });
-
-    testWidgets('returning to the foreground does not wait out a background debounce', (tester) async {
-      final provider = await start();
-      final before = syncs.getAllWalsCalls;
-      foreground.value = false;
-      provider.onWalUpdated();
-      await tester.pump(const Duration(seconds: 2));
-      expect(syncs.getAllWalsCalls, before);
-
-      foreground.value = true;
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(syncs.getAllWalsCalls, before + 1);
-      await tester.pump(SyncProvider.backgroundWalUpdateInterval);
-      expect(syncs.getAllWalsCalls, before + 1, reason: 'the background timer was replaced, not doubled');
       provider.dispose();
     });
 
@@ -219,16 +281,56 @@ void main() {
   });
 
   group('paced live-capture drain', () {
-    test('a hot unplugged phone in the background uploads only the last 10 minutes', () async {
+    test('an unplugged phone in the background uploads this stretch and the 10 minutes before it', () async {
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      battery = {'battery_charging': false, 'thermal_state': 'serious', 'os_battery_saver': false};
+      battery = {'battery_charging': false, 'thermal_state': 'nominal', 'os_battery_saver': false};
       final provider = await start(wals: [_diskWal(now - 120), _diskWal(now - 3600)]);
       addTearDown(provider.dispose);
       foreground.value = false;
 
       await provider.drainLiveCaptureForTesting();
-      expect(syncs.liveCaptureAges, [BacklogPacing.pacedCaptureAge]);
+      final age = syncs.liveCaptureAges.single!;
+      expect(age, greaterThanOrEqualTo(BacklogPacing.pacedCaptureAge));
+      expect(age, lessThan(BacklogPacing.pacedCaptureAge + const Duration(minutes: 1)));
       expect(pacing.active, isTrue);
+
+      // The window grows with the stretch, so its earliest audio still uploads hours later.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await provider.drainLiveCaptureForTesting();
+      expect(syncs.liveCaptureAges.last! - age, greaterThanOrEqualTo(const Duration(milliseconds: 50)));
+    });
+
+    test('a process that was never in front still uploads its fresh audio', () async {
+      foreground = ValueNotifier(false);
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      battery = {'battery_charging': false, 'thermal_state': 'nominal', 'os_battery_saver': false};
+      final provider = await start(wals: [_diskWal(now - 120)]);
+      addTearDown(provider.dispose);
+      await provider.drainLiveCaptureForTesting();
+      expect(syncs.liveCaptureAges.single, greaterThanOrEqualTo(BacklogPacing.pacedCaptureAge));
+    });
+
+    test('the count-cap warning does not end pacing; a risk that refuses audio does', () async {
+      battery = {'battery_charging': false, 'thermal_state': 'nominal', 'os_battery_saver': false};
+      for (final (risk, paced) in [(WalRetentionRisk.countCapReason, true), ('disk_reserve', false)]) {
+        foreground = ValueNotifier(true);
+        final provider = await start(risk: risk);
+        foreground.value = false;
+        await provider.drainLiveCaptureForTesting();
+        expect(pacing.active, paced, reason: risk);
+        provider.dispose();
+      }
+    });
+
+    test('plugging in wakes the backlog drain in the background only', () async {
+      final provider = await start();
+      pacing.onChargingStarted!();
+      expect(wakes, isEmpty, reason: 'the foreground holds nothing back');
+      foreground.value = false;
+      pacing.onChargingStarted!();
+      expect(wakes, [WakeTrigger.chargingStarted]);
+      provider.dispose();
+      expect(pacing.onChargingStarted, isNull);
     });
 
     test('an unpaced drain passes no age limit', () async {

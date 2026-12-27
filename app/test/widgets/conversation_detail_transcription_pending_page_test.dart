@@ -190,6 +190,10 @@ class _LiveCapture extends ChangeNotifier implements CaptureProvider {
   @override
   String? get liveCaptureSource => 'omi';
   @override
+  bool get isPaused => false;
+  @override
+  bool get pausePending => false;
+  @override
   String? get activeRecordingId => null;
   @override
   bool get pendantCaptureVerified => true;
@@ -336,7 +340,12 @@ void main() {
         capture.updateRecordingProof('raw-1');
         await _settle(tester);
         expect(text, findsOneWidget);
-        detail.setCachedConversation(row(withLines: true));
+        void publish(ServerConversation updated) {
+          detail.conversationProvider?.updateConversation(updated);
+          detail.setCachedConversation(updated);
+        }
+
+        publish(row(withLines: true));
         await _settle(tester);
         final list = find.descendant(of: find.byType(TranscriptWidget), matching: find.byType(Scrollable)).first;
         await tester.drag(list, const Offset(0, -500));
@@ -344,10 +353,10 @@ void main() {
         final position = tester.state<ScrollableState>(list).position;
         final before = position.pixels;
         expect(before, greaterThan(100));
-        detail.setCachedConversation(row(withLines: true));
+        publish(row(withLines: true));
         await _settle(tester);
         expect(tester.state<ScrollableState>(list).position.pixels, closeTo(before, 2));
-        detail.setCachedConversation(row());
+        publish(row());
         SharedPreferencesUtil().uid = 'another-account';
         capture.updateRecordingProof('raw-1');
         await _settle(tester);
@@ -390,6 +399,57 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
     await _drain(tester);
   });
+
+  ServerConversation gaveUp() => ServerConversation.fromJson(
+      {...heldDetailJson(), 'transcription_wait': TranscriptionPendingConversations.failedWait});
+
+  void expectGaveUp(AppLocalizations l10n) {
+    // Said once: the title shows the recording's date, not the server's stand-in.
+    expect(_shownTitle(l10n.summaryTranscriptionFailedTitle), findsOneWidget);
+    expect(find.text(l10n.summaryTranscriptionPendingTitle), findsNothing);
+    expect(find.text(l10n.summaryTranscriptionPendingBody), findsNothing);
+    expect(find.text(l10n.errorProcessingConversation), findsNothing);
+  }
+
+  for (final (look, palette) in [('dark', OmiPalette.dark), ('light', OmiPalette.light)]) {
+    testWidgets('legacy, a recording the server gave up on says so with no promise and no retry ($look)',
+        (tester) async {
+      SummaryGenerationV2Gate.debugOverride = false;
+      final previousPalette = OmiColors.active;
+      OmiColors.active = palette;
+      addTearDown(() => OmiColors.active = previousPalette);
+      if (_evidence.isNotEmpty) {
+        await tester.runAsync(_loadEvidenceFonts);
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        tester.view.physicalSize = const Size(393 * 3, 852 * 3);
+        tester.view.devicePixelRatio = 3;
+        addTearDown(tester.view.reset);
+      }
+      final (_, l10n) = await _pumpPage(tester, gaveUp());
+      await _captureEvidence(tester, 'gave-up-$look');
+      debugDefaultTargetPlatformOverride = null;
+      expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
+      expect(find.byKey(const Key('conversation_detail_transcription_pending')), findsOneWidget);
+      expectGaveUp(l10n);
+      expect(find.text(l10n.generateSummary), findsNothing);
+      expect(find.text(l10n.retry), findsNothing);
+      await _drain(tester);
+    });
+  }
+
+  for (final redesigned in [false, true]) {
+    testWidgets('a 409 for a recording the server gave up on promises no summary (redesign=$redesigned)',
+        (tester) async {
+      SummaryGenerationV2Gate.debugOverride = redesigned;
+      final (detail, l10n) =
+          await _pumpPage(tester, gaveUp(), tab: redesigned ? ConversationTab.summary : ConversationTab.transcript);
+      expect(await detail.reprocessConversation(), isFalse);
+      await _settle(tester);
+      expectGaveUp(l10n);
+      await _drain(tester);
+      TranscriptionPendingConversations.reset();
+    });
+  }
 
   testWidgets('legacy, older server\'s cached detail copy: Generate Summary gives way to the notice after the 409',
       (tester) async {

@@ -66,6 +66,9 @@ def _runtime_digest_image(pods: dict[str, Any], container_name: str) -> str:
     for pod in items:
         if not isinstance(pod, dict):
             continue
+        metadata = pod.get("metadata") if isinstance(pod.get("metadata"), dict) else {}
+        if metadata.get("deletionTimestamp"):
+            continue
         status = pod.get("status") if isinstance(pod.get("status"), dict) else {}
         container_status = _container(status.get("containerStatuses"), container_name)
         image_id = container_status.get("imageID")
@@ -248,7 +251,7 @@ def read_active_listen_release() -> str:
         ["gcloud", "compute", "url-maps", "describe", URL_MAP, "--project", PROJECT, "--global", "--format=json"]
     )
     try:
-        return LISTEN_RELEASES[active_backend(snapshot)]
+        return LISTEN_RELEASES[active_backend(snapshot, allow_listend=True)]
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise CanaryError(f"cannot resolve active Listen slot: {exc}") from exc
 

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+# test-fidelity: allow these read the deployment YAML that is copied to production as it stands
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts' / 'attach_cloud_run_gmp_sidecar.py'
 
 
@@ -1311,7 +1312,7 @@ def test_detach_cli_propagates_gcloud_failures(monkeypatch, phase):
     'service_name',
     ['backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend', 'desktop-backend', 'other-service'],
 )
-@pytest.mark.parametrize('backend_collector_cpu', ['0.25', '1'])
+@pytest.mark.parametrize('backend_collector_cpu', ['0.08', '1'])
 @pytest.mark.parametrize('desktop_collector_cpu', ['0.25', '1'])
 def test_collector_resource_profile_survives_render_without_changing_app(
     service_name, backend_collector_cpu, desktop_collector_cpu
@@ -1563,6 +1564,10 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         # (stt-cap-dispatch.md) — decisions and metered provider audio.
         'omi_stt_cap_dispatch_decisions_total',
         'omi_stt_cap_provider_audio_seconds_total',
+        # The no-server-text list: whether it is read, and sound stopped or sent with no named owner.
+        'omi_server_text_list_reads_total',
+        'omi_server_text_refused_total',
+        'omi_server_text_unnamed_total',
         # C5 exact-input reuse (2026-10-26): the dedupe hit/miss/checkpoint
         # counters are the soak readout on backend-sync/backfill/backend-integration.
         'conversation_llm_input_dedupe_skipped_total',
@@ -1597,7 +1602,8 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     assert config['metadata']['name'] == shared['metadata']['name']
     assert shared['spec']['endpoints'][0]['interval'] == '120s'
     assert shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'] == (
-        'omi_.*|omi_listen_server_batch_suppression_total|listen_quiet_check_.*|conversation_llm_input_dedupe_.*'
+        'omi_.*|list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
+        'omi_listen_server_batch_suppression_total|listen_quiet_check_.*|conversation_llm_input_dedupe_.*'
         '|privacy_(checks|check_calls|check_reads|decision_mismatch|decision_comparison|owner_comparison|owner_shadow_error|shadow_checks|memo_requests|memo_ineligible|ttl_cache|ttl_cache_switch_reads|negative_lookup)_total|privacy_ttl_cache_disabled'
         '|bpp_(check|full_walk_reads)_total|bpp_full_walk_docs_(bucket|count|sum)'
         '|bpp_cert_(decision|fallback|hit|mint|global_epoch_fetch|precall_observed|precall_dispatch)_total|bpp_cert_(global_epoch_state|mode|inflight)|bpp_global_epoch_seen'
@@ -1655,6 +1661,9 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
     config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
     endpoint = config['spec']['endpoints'][0]
     histograms = [
+        'omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds',
+        'omi_batch_pipeline_fresh_ambient_ready_to_commit_seconds',
+        'omi_batch_pipeline_fresh_ambient_end_to_summary_seconds',
         'omi_batch_pipeline_admitted_to_text_by_priority_seconds',
         'omi_batch_pipeline_sync_tail_admitted_to_text_seconds',
         'omi_batch_pipeline_sync_tail_pcm_end_to_text_seconds',
@@ -1702,3 +1711,20 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
             value = ';'.join(sample if label == '__name__' else '' for label in rule['sourceLabels'])
             matched = re.fullmatch(rule['regex'], value) is not None
             assert matched == (rule['action'] == 'keep'), (profile, sample, rule['action'])
+
+
+@pytest.mark.parametrize('profile', ['sync', 'backend_sync', 'backend_integration'])
+def test_recovery_outcomes_and_visibility_survive_relabeling(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    keep = [rule['regex'] for rule in rules if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']]
+    for name in (
+        'omi_recovery_attempted_total',
+        'omi_recovery_succeeded_total',
+        'omi_recovery_failed_total',
+        'omi_recovery_last_success_timestamp_seconds',
+        'omi_summary_auto_retry_total',
+        'omi_conversations_v3_quarantined_pending_total',
+        'omi_conversations_v3_first_speech_to_visible_seconds_bucket',
+    ):
+        assert any(re.fullmatch(pattern, name) for pattern in keep), name

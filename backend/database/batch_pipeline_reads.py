@@ -1,4 +1,4 @@
-"""Caller-budgeted, single-attempt read-only batch reference snapshots."""
+"""Caller-budgeted Firestore snapshots for batch reads and conditional writes."""
 
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
@@ -7,13 +7,23 @@ import time
 from google.api_core.exceptions import Cancelled, DeadlineExceeded, GoogleAPICallError
 from google.cloud import firestore
 
-from database import batch_pipeline_queue_flow
-from database.batch_pipeline_store import FirestoreTransaction
-from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
+from database import batch_pipeline_queue_flow, batch_pipeline_store
+from utils.batch_pipeline.artifact_reads import read_deadline_error
 
 
 class BudgetedSnapshot(firestore.Transaction):
     """Public lifecycle access for the SDK's budgeted, manually begun transaction."""
+
+    def run_status(self, body, budget):
+        """Run a poll that may redrive jobs, preserving the store's normal flush and fences."""
+        with budgeted_transaction(self._client, self, budget):
+            result = body(self)
+            # Flush can itself read privacy fences. Recheck after the last
+            # read, even if Firestore delivered a successful response late.
+            timeout = budget.timeout(10)
+            if self._write_pbs:
+                self.commit_snapshot(self._client, timeout)
+            return result
 
     def bind_snapshot(self, transaction_id: bytes) -> None:
         self._id = transaction_id
@@ -68,6 +78,25 @@ def observe_rpc(on_rpc, stage):
 def _snapshot(store, body, budget, *, write, on_rpc, before_commit=None):
     client = store.client
     transaction = BudgetedSnapshot(client, max_attempts=1, read_only=not write)
+    with budgeted_transaction(client, transaction, budget, write=write, on_rpc=on_rpc):
+        view = batch_pipeline_store.FirestoreTransaction(client, store.namespace, transaction, read_budget=budget)
+        result = body(view)
+        if write and (view.writes or view.patches or view.external):
+            view.flush()
+            timeout = budget.timeout(10)
+            if before_commit is not None:
+                before_commit()
+            with observe_rpc(on_rpc, 'commit'):
+                transaction.commit_snapshot(client, timeout)
+            batch_pipeline_queue_flow.observe_commit(view)
+            return result
+        budget.timeout(10)
+        return result
+
+
+@contextmanager
+def budgeted_transaction(client, transaction, budget, *, write=True, on_rpc=None):
+    """Begin with the remaining budget and release any uncommitted transaction."""
     try:
         # The SDK transactional decorator does not expose timeout/retry options
         # for begin/commit/rollback. Bound these RPCs explicitly; the SDK's read
@@ -81,21 +110,9 @@ def _snapshot(store, body, budget, *, write, on_rpc, before_commit=None):
                 retry=None,
             )
         transaction.bind_snapshot(response.transaction)
-        view = FirestoreTransaction(client, store.namespace, transaction, read_budget=budget)
-        result = body(view)
-        if write and (view.writes or view.patches or view.external):
-            view.flush()
-            timeout = budget.timeout(10)
-            if before_commit is not None:
-                before_commit()
-            with observe_rpc(on_rpc, 'commit'):
-                transaction.commit_snapshot(client, timeout)
-            batch_pipeline_queue_flow.observe_commit(view)
-            return result
-        budget.timeout(10)
-        return result
+        yield
     except DeadlineExceeded as error:
-        raise ArtifactReadLimit('artifact read deadline') from error
+        raise read_deadline_error() from error
     finally:
         try:
             # Release an uncommitted snapshot while time

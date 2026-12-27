@@ -9,10 +9,16 @@ import uuid
 
 from config import enrichment as enrichment_config
 from config.summary_guarantee import first_week_open
+from config import held_backlog
+from utils.enrichment import late_words
 
 logger = logging.getLogger(__name__)
 REASON = 'age_gate_72h'
+# Deferral reason for an open capture nothing can finish: park it recoverably.
+UNCLOSABLE = 'open_capture_unclosable'
 LIVE_CUSTODY_DEFERRALS = ('pending_live_bridge', 'open_live_target')
+# Waiting on a live capture for longer than this is backlog, not a recording.
+LIVE_CUSTODY_MAX_SECONDS = 48 * 3600
 
 
 def max_age_seconds() -> float:
@@ -53,17 +59,31 @@ def expired(row, created_at=None, *, now: float) -> bool:
     cutoff = now - seconds
     # The live owner may keep deferring even if a projection refreshed the
     # conversation's age. Bound the custody episode independently.
-    deferred_since = None
     if row.get('deferred_reason') in LIVE_CUSTODY_DEFERRALS:
-        deferred_since = timestamp(row.get('deferred_since'))
+        since = timestamp(row.get('deferred_since'))
+        if since is not None and since < now - min(seconds, LIVE_CUSTODY_MAX_SECONDS):
+            return True
+    reopened = timestamp(row.get('age_gate_reopened_at'))
+    if reopened is not None and reopened >= cutoff:
+        return False  # New content reopened it; the stamp ages out into normal expiry.
     return any(
         value is not None and value < cutoff
-        for value in (timestamp(row.get('first_pending_at')), timestamp(created_at), deferred_since)
+        for value in (timestamp(row.get('first_pending_at')), timestamp(created_at))
     )
 
 
 def parked(row) -> bool:
     return bool(row.get('age_gate_parked') or row.get('deferred_reason') == REASON)
+
+
+def reopened_fields(now: float) -> dict:
+    """Clear a park (or any deferral) by value and grant one fresh age window."""
+    return {'age_gate_parked': None, 'deferred_reason': None, 'deferred_since': None, 'age_gate_reopened_at': now}
+
+
+def text_expired(row, written_at: float, *, now: float) -> bool:
+    """Whether text written at ``written_at`` is itself too old to reopen this parked row."""
+    return expired({**row, **reopened_fields(written_at), 'first_pending_at': written_at}, now=now)
 
 
 def needs_park_repair(row) -> bool:
@@ -109,7 +129,9 @@ def conversation_created_at(row, client, *, transaction=None):
     return data.get('created_at')
 
 
-def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], object] | None = None):
+def expiration_patch(
+    row, client, *, now: float, load_created_at: Callable[[], object] | None = None, allow_pilot: bool = True
+):
     """Return a parking update for the caller's current, unleased row."""
     if parked(row):
         return park_row(row, now=now) if needs_park_repair(row) else None
@@ -117,7 +139,7 @@ def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], o
     if seconds == 0 or now <= seconds or first_week_open(row, now=now):
         return None
     if expired(row, now=now):
-        return park_row(row, now=now)
+        return None if allow_pilot and held_backlog.candidate(row) else park_row(row, now=now)
     if load_created_at is None:
         if client is None:
             from utils.enrichment import outbox
@@ -127,19 +149,24 @@ def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], o
     else:
         created_at = load_created_at()
     if expired(row, created_at, now=now):
-        return park_row(row, now=now)
+        return None if allow_pilot and held_backlog.candidate(row) else park_row(row, now=now)
     return None
 
 
-def record_parked() -> None:
+def record_parked(row=None) -> None:
+    """``row`` is the obligation as it was before this park, when this call made it."""
     logger.info('event=enrichment_age_gate outcome=parked reason=%s', REASON)
+    if row and not parked(row):
+        late_words.record_expired(row)
 
 
-def park_if_expired(row_id: str, token: str | None, *, now: float | None = None, client=None) -> bool:
+def park_if_expired(
+    row_id: str, token: str | None, *, now: float | None = None, client=None, allow_pilot: bool = True
+) -> bool:
     """CAS park only this unleased wake. True means it is durably parked.
 
-    Created time is immutable scheduling metadata. No transcript or account
-    profile is read. A missing timestamp cannot prove that work is historical.
+    HTTP preflight can nominate a marked row for a budgeted direct claim. Demand
+    admission must disable this exemption before it can schedule another wake.
     """
     seconds = max_age_seconds()
     current = time.time() if now is None else now
@@ -147,7 +174,11 @@ def park_if_expired(row_id: str, token: str | None, *, now: float | None = None,
         return False
     from utils.enrichment import outbox
 
+    before = None
+
     def update(old):
+        nonlocal before
+        before = old
         if old is None:
             return old, False
         owns_wake = token is None or old.get('task_token') == token
@@ -158,10 +189,10 @@ def park_if_expired(row_id: str, token: str | None, *, now: float | None = None,
             return old, True
         if old.get('dormant') or not owns_wake or not unleased:
             return old, False
-        updated = expiration_patch(old, client, now=current)
+        updated = expiration_patch(old, client, now=current, allow_pilot=allow_pilot)
         return (updated, True) if updated else (old, False)
 
     result = outbox.mutate_row(row_id, update, client=client)
     if result:
-        record_parked()
+        record_parked(before)
     return result

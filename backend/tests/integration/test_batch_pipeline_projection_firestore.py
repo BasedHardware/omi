@@ -2268,3 +2268,34 @@ def test_silence_read_skip_keeps_retention_and_recovers_lost_publication(lane, m
         assert artifact['cleanup_after'] == datetime.fromtimestamp(lane.clock(), timezone.utc) + ARTIFACT_RETENTION
         assert entry['projection_state'] == 'completed'
     assert not lane.loads and not lane.tasks and not active_rows(lane)
+
+
+def test_handback_expiry_and_delivery_rollback_together(lane, monkeypatch):
+    from utils.batch_pipeline import retention
+
+    batch = lane.seed()
+    lane.finish(batch)
+    sid = batch.ids[0]
+    job = lane.projector.store.ref('jobs', sid)
+    job.update({'record_go_handback': True})
+    result = lane.projector.store.ref('results', sid)
+    stage = retention.stage_completion_expiry
+
+    def fail_after_expiry(*args):
+        assert stage(*args)
+        raise RuntimeError('interrupted before ack')
+
+    with monkeypatch.context() as crash:
+        crash.setattr(retention, 'stage_completion_expiry', fail_after_expiry)
+        with pytest.raises(RuntimeError, match='interrupted before ack'):
+            lane.projector.project(sid)
+    assert 'expires_at' not in result.get().to_dict()
+    assert 'delivered_at' not in job.get().to_dict()
+    lane.projector.project(sid)
+    row = result.get().to_dict()
+    assert row['projection_state'] == 'completed'
+    assert row['expires_at'].timestamp() == lane.clock() + 45 * 86400
+    assert job.get().to_dict()['expires_at'] == row['expires_at']
+    assert 'delivered_at' in job.get().to_dict()
+    lane.projector.project(sid)
+    assert result.get().to_dict()['expires_at'] == row['expires_at']

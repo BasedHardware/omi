@@ -40,9 +40,6 @@ const (
 	EndedDropped
 )
 
-// Endings lists every Ending.
-func Endings() []Ending { return []Ending{EndedWithCode, EndedEmpty, EndedDropped} }
-
 // Peer is how the other side ended, for CauseUpstreamClosed and CauseClientClosed.
 type Peer struct {
 	Ending Ending
@@ -72,9 +69,6 @@ const (
 	// ActRefuse answers the client's handshake with HTTP Status instead of accepting it.
 	ActRefuse
 )
-
-// Acts lists every Act.
-func Acts() []Act { return []Act{ActNone, ActClose, ActCloseEmpty, ActDrop, ActRefuse} }
 
 // Side is the action for one side of the session.
 type Side struct {
@@ -107,7 +101,12 @@ const (
 func PlanClose(e Event) Plan {
 	switch e.Cause {
 	case CauseUpstreamClosed:
-		return Plan{Client: copyPeer(e.Peer), Upstream: copyPeer(e.Peer)}
+		// Python's deletion watcher stops access even when the check itself fails.
+		const policyViolation = 1008
+		const accountDeletion = 4005 // WS_AUTH_CODE_ACCOUNT_DELETION in backend/utils/other/endpoints.py
+		blocked := e.Peer.Code == policyViolation || e.Peer.Code == accountDeletion ||
+			(e.Peer.Code == CodeTryAgainLater && e.Peer.Reason == "Account deletion state unavailable; retry later")
+		return Plan{FlushFirst: !blocked, Client: copyPeer(e.Peer), Upstream: copyPeer(e.Peer)}
 	case CauseUpstreamRefused:
 		return Plan{Client: Side{Act: ActRefuse, Status: e.Status}}
 	case CauseUpstreamUnreachable:

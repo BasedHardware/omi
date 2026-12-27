@@ -71,7 +71,7 @@ func (a *Authenticator) touchDoc(ctx context.Context, uid string, key mcprest.Ke
 			return err
 		}
 		if key.Fill {
-			fill = cacheJSON(uid, key.ID, app, agentForName(doc["name"]), scopes)
+			fill = cacheJSON(uid, key.ID, app, agentForName(doc["name"]), effectiveScopes(doc))
 		}
 		return nil
 	})

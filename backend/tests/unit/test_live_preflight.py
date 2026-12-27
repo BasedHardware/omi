@@ -232,8 +232,8 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(
             self.queries,
             [
-                'up{job="cloud-run-application-metrics"}',
-                'timestamp(up{job="cloud-run-application-metrics"})',
+                'up{job="cloud-run-application-metrics",revision_name!=""}',
+                'timestamp(up{job="cloud-run-application-metrics",revision_name!=""})',
                 'omi_example_total',
             ],
         )
@@ -553,7 +553,7 @@ class LivePreflightTest(unittest.TestCase):
                     ok, token, detail = self.check('batch-pipeline')
                     self.assertTrue(ok, (token, detail))
                     self.assertEqual(detail['oldest_serving'], schema[:7])
-                    scrape_query = 'up{job="cloud-run-application-metrics"}'
+                    scrape_query = 'up{job="cloud-run-application-metrics",revision_name!=""}'
                     ramp_query = 'omi_runtime_percent{name="batch-pipeline"}'
                     self.assertEqual(
                         self.queries,
@@ -612,6 +612,36 @@ class LivePreflightTest(unittest.TestCase):
         self.serving = 'f' * 40
         self.assertEqual(self.check()[1], 'commit_unbound')
 
+    def test_cloud_run_checks_shared_service_revisions_without_completed_jobs(self):
+        self.update(
+            'backend/runtime_images.json',
+            {
+                'services': {
+                    'backend': {'platform': 'cloud-run', 'current_image': 'backend'},
+                    'backend-sync-backfill': {'platform': 'cloud-run', 'current_image': 'backend'},
+                }
+            },
+        )
+        # Backfill is scaled to zero and has no series. Jobs have no revision label.
+        samples = [
+            {'metric': {'service_name': 'notifications-job'}, 'value': 0, 'age': 10},
+            {'metric': {'service_name': 'backend', 'revision_name': 'backend-1'}, 'value': 1, 'age': 10},
+        ]
+
+        def latest(query):
+            self.assertEqual(query, 'up{job="cloud-run-application-metrics",revision_name!=""}')
+            return [sample for sample in samples if sample['metric'].get('revision_name')]
+
+        with patch.object(lp.Prover, 'metric_latest', side_effect=latest) as scrape:
+            self.assertTrue(self.check()[0])
+            scrape.assert_called_once()
+            samples.append({'metric': {'revision_name': 'backend-2'}, 'value': 0, 'age': 10})
+            ok, token, detail = self.check()
+            self.assertEqual((ok, token, detail['down']), (False, 'scrape_dead', 1))
+            del samples[1:]
+            ok, token, detail = self.check()
+            self.assertEqual((ok, token, detail['up']), (False, 'scrape_dead', 'absent'))
+
     def test_up_zero_absent_empty_or_nan(self):
         for result, expected in [
             ([], 'scrape_dead'),
@@ -641,7 +671,7 @@ class LivePreflightTest(unittest.TestCase):
         result = self.check()
         self.assertEqual(result[1], 'scrape_targets_missing')
         self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['stale']), (1, 1, 1))
-        self.assertIn('timestamp(up{job="cloud-run-application-metrics"})', self.queries)
+        self.assertIn('timestamp(up{job="cloud-run-application-metrics",revision_name!=""})', self.queries)
 
     def gke_with_up_series(self, up_series):
         """batch-pipeline-worker runtime with an explicit per-pod up window."""
@@ -1207,7 +1237,35 @@ class LivePreflightTest(unittest.TestCase):
             },
         )
         self.assertTrue(self.check()[0])
-        self.assertEqual(self.queries[0], 'up{job=~"omi-cloud-run-application-metrics"}')
+        self.assertEqual(self.queries[0], 'up{job=~"omi-cloud-run-application-metrics",revision_name!=""}')
+
+    def test_reviewed_scope_follows_installed_consumers(self):
+        inventory = json.loads((Path(lp.ROOT) / 'backend/runtime_images.json').read_text())
+
+        def names(*paths, **kwargs):
+            return {r['name'] for r in lp.runtime_roster(list(paths), inventory, **kwargs)}
+
+        self.assertEqual(names('backend/llm_gateway/main.py'), {'llm-gateway'})
+        self.assertEqual(names('backend/pusher/main.py'), {'pusher'})
+        self.assertEqual(names('backend/scripts/record_seal_worker.py'), {'record-seal-worker'})
+        self.assertEqual(names('backend/parakeet/main.py'), set())
+        self.assertEqual(names('backend/scripts/verify_pusher_cohost_env_diff.py'), set())
+        self.assertIn('backend', names('backend/scripts/no_contract.py'))
+        self.assertEqual(names('backend/edge/src/main.rs', image_paths=True), set())
+        self.assertNotIn('listen-edge', names('backend/utils/stt/assets/silero_vad.onnx', image_paths=True))
+        inventory['services']['listen-edge']['installed'] = True
+        self.assertEqual(names('backend/edge/src/main.rs', image_paths=True), {'listen-edge'})
+        self.assertEqual(names('backend/edge/src/main.rs'), set())
+        self.assertNotIn('llm-gateway', names('backend/routers/users.py'))
+        self.assertIn('llm-gateway', names('backend/routers/users.py', legacy=True))
+        shared = names('backend/omi_logging.py')
+        self.assertLessEqual({'backend', 'llm-gateway', 'pusher', 'record-seal-worker'}, shared)
+        self.assertNotIn('parakeet', shared)
+        for unknown in ('backend/pusher_extra/new.py', 'backend/new.py'):
+            self.assertLessEqual({'backend', 'llm-gateway', 'pusher', 'record-seal-worker'}, names(unknown))
+        inventory['derived_services']['record-seal-worker']['source_paths'] = []
+        with self.assertRaises(ValueError):
+            names('backend/pusher/main.py')
 
     def test_runtime_roster_fixture(self):
         inventory = json.loads((FIXTURES / 'roster.json').read_text())

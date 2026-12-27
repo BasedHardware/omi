@@ -33,8 +33,27 @@ final class LocalMcpStoreTests: XCTestCase {
     XCTAssertEqual(entry?["command"] as? String, "npx")
     XCTAssertEqual(entry?["args"] as? [String], ["@playwright/mcp@latest"])
 
-    LocalMcpStore.removeServer(name: "playwright")
+    try LocalMcpStore.removeServer(name: "playwright")
     XCTAssertTrue(LocalMcpStore.listServers().isEmpty)
+  }
+
+  func testAFileWithATypoIsNeverOverwritten() throws {
+    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    for broken in [
+      "{\n  // my servers\n  \"mcpServers\": {\"deepwiki\": {\"url\": \"https://mcp.deepwiki.com/mcp\"}}\n}",
+      "{\"mcpServers\": [\"deepwiki\"]}",
+    ] {
+      try Data(broken.utf8).write(to: LocalMcpStore.fileURL)
+
+      XCTAssertThrowsError(try LocalMcpStore.addCommandServer(name: "calc", commandLine: "node calc.js"))
+      XCTAssertThrowsError(try LocalMcpStore.upsertServer("calc", entry: ["command": "node"]))
+      XCTAssertThrowsError(try LocalMcpStore.removeServer(name: "deepwiki"))
+      XCTAssertEqual(try String(contentsOf: LocalMcpStore.fileURL, encoding: .utf8), broken)
+    }
+
+    try Data("\n".utf8).write(to: LocalMcpStore.fileURL)
+    try LocalMcpStore.addCommandServer(name: "calc", commandLine: "node calc.js")
+    XCTAssertEqual(LocalMcpStore.listServers().map(\.name), ["calc"], "an empty file holds nothing to lose")
   }
 
   func testHandEditedEntriesSurviveWritesAndListWithUrls() throws {

@@ -23,6 +23,7 @@ def legacy_admission_for_audio_lid_tests(monkeypatch):
     # Keep testing per-unit LID for rollback and already admitted work. New
     # custody exclusions are exercised in test_batch_admission_language.
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
 
 
 def wav(seconds=6):
@@ -53,6 +54,9 @@ def self_lid_context(*, language='en', confidence=0.99, probe_seconds=6.0, **ove
 
 @pytest.fixture(autouse=True)
 def defaults(monkeypatch):
+    # Keep the vendor-only fixture independent of other modules and the local host.
+    monkeypatch.delenv('HOSTED_LID_API_URL', raising=False)
+    monkeypatch.delenv('HOSTED_PARAKEET_API_URL', raising=False)
     monkeypatch.delenv('STT_PRERECORDED_LANGUAGE_GUARD_ENABLED', raising=False)
     monkeypatch.delenv('STT_PRERECORDED_SHORT_LID_GUARD_ENABLED', raising=False)
     monkeypatch.setenv('STT_PRERECORDED_MODEL', 'parakeet,modulate-velma-2')

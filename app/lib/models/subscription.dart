@@ -1,3 +1,5 @@
+import 'package:clock/clock.dart';
+
 import 'package:omi/backend/schema/gen/subscription_usage_wire.g.dart' as wire;
 import 'package:omi/models/transcription_allowance.dart';
 
@@ -206,6 +208,23 @@ class Subscription {
 
   bool get billedByPlay => provider == 'play';
 
+  /// Whether the server will remind this reader before the first charge: a Stripe trial that goes on
+  /// to a charge. Stripe asks for it three days before the end, so a shorter rest gets none.
+  bool trialReminderComes([DateTime? now]) =>
+      status == SubscriptionStatus.active &&
+      hasRecurringStripeSubscription &&
+      !cancelAtPeriodEnd &&
+      (trialEnd ?? 0) > (now ?? DateTime.now()).add(const Duration(days: 3)).millisecondsSinceEpoch ~/ 1000;
+
+  /// True when this entitlement is backed by a recurring Stripe subscription
+  /// (`sub_...`). Granted plans (missing id or one-time `pi_...` org grants) and
+  /// Google Play plans have no recurring Stripe subscription to modify or cancel.
+  bool get hasRecurringStripeSubscription =>
+      !billedByPlay &&
+      stripeSubscriptionId != null &&
+      stripeSubscriptionId!.isNotEmpty &&
+      !stripeSubscriptionId!.startsWith('pi_');
+
   factory Subscription.fromJson(Map<String, dynamic> json) {
     return Subscription.fromGenerated(wire.GeneratedSubscription.fromJson(json));
   }
@@ -408,10 +427,9 @@ class HeldAudioSummary {
   }
 }
 
-/// Allowance-held audio already in the cloud (SCA-6157 C, contract §3, v4). It is processed on
-/// idle server capacity (usually within a few days, billed to its capture month) and never deleted;
-/// "Process now" (§4) skips the wait with this month's minutes. Omitted by the server when nothing
-/// is held.
+/// Allowance-held audio already in the cloud (SCA-6157 C, contract §3). It waits until "Process
+/// now" (§4) uses this month's minutes or a plan upgrade processes it; a new month does not process
+/// it on its own. Omitted by the server when nothing is held.
 ///
 /// Parsed from the raw subscription JSON (not the generated wire) so the app reads the field the
 /// moment the server sends it.
@@ -472,12 +490,17 @@ class ProcessingBacklog {
     this.exceedsRemaining = false,
   });
 
+  int get waitingCount => heldAudioCount + deferredConversations;
   int get waitingSeconds => heldAudioSeconds + deferredSeconds;
 
   bool get isCapped => state == 'capped';
   bool get isWaitingChoice => state == 'waiting_choice';
   bool get isProcessing => state == 'processing';
   bool get isVisible => isCapped || isWaitingChoice || isProcessing;
+
+  /// Nothing more fits this month, so starting would process nothing.
+  bool get isLimitUsed =>
+      isCapped && budgetExhausted || isWaitingChoice && remainingUnits != null && remainingUnits! <= 0;
 
   factory ProcessingBacklog.fromJson(Map<String, dynamic> json) =>
       ProcessingBacklog.fromGenerated(wire.GeneratedProcessingBacklog.fromJson(json));
@@ -823,6 +846,19 @@ class UserSubscriptionResponse {
   /// Present only while the server lets Home warn this free owner about used minutes.
   final FreeMinutesWarningSnapshot? freeMinutesWarning;
 
+  /// When the cloud transcription that comes with a first Omi ends (7 days, no card). Null when the
+  /// server sent none: an older server, or an account without that window.
+  final DateTime? pairingCloudWindowEndsAt;
+
+  /// [pairingCloudWindowEndsAt] while it lies ahead and is what this account transcribes with: null on
+  /// a paid plan or trial.
+  DateTime? get openPairingCloudWindowEndsAt {
+    final plan = subscription.plan;
+    final endsAt = pairingCloudWindowEndsAt;
+    if (plan.isPaid || plan.isUnknown || endsAt == null) return null;
+    return endsAt.isAfter(clock.now()) ? endsAt : null;
+  }
+
   UserSubscriptionResponse({
     required this.subscription,
     required this.transcriptionSecondsUsed,
@@ -847,7 +883,17 @@ class UserSubscriptionResponse {
     this.prepaidCodeRedeem = false,
     this.cloudHeldAudio,
     this.freeMinutesWarning,
+    this.pairingCloudWindowEndsAt,
   });
+
+  /// False when the server says this free plan has no monthly cloud minutes.
+  bool get hasMonthlyCloudMinutes => transcriptionAllowance?.monthlyCloudMinutes ?? true;
+
+  /// False when the server refuses uploads from this phone, so kept audio cannot spend minutes.
+  bool get uploadsUseCloudMinutes => transcriptionAllowance?.uploadsUseCloudMinutes ?? true;
+
+  /// Monthly free cloud minutes to name on a paywall; 0 when there are none to name.
+  int get freeCloudMinutes => hasMonthlyCloudMinutes ? transcriptionSecondsLimit ~/ 60 : 0;
 
   /// The same response with [trialEligible] replaced (Play decides trial eligibility per Google account).
   UserSubscriptionResponse withTrialEligible(bool value) => _copy(subscription, cloudHeldAudio, trial: value);
@@ -885,14 +931,19 @@ class UserSubscriptionResponse {
         prepaidCodeRedeem: prepaidCodeRedeem,
         cloudHeldAudio: value,
         freeMinutesWarning: freeMinutesWarning,
+        pairingCloudWindowEndsAt: pairingCloudWindowEndsAt,
       );
 
-  factory UserSubscriptionResponse.fromJson(Map<String, dynamic> json) =>
-      UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse.fromJson(json))
-          .withCloudHeldAudio(CloudHeldAudio.tryParse(json['cloud_held_audio']));
+  factory UserSubscriptionResponse.fromJson(Map<String, dynamic> json) {
+    final response = UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse.fromJson(json));
+    return response._copy(response.subscription, CloudHeldAudio.tryParse(json['cloud_held_audio']));
+  }
 
   factory UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse generated) {
+    final windowEnd = generated.transcriptionAllowance?.pairingCloudWindowEndsAt;
     return UserSubscriptionResponse(
+      pairingCloudWindowEndsAt:
+          windowEnd == null ? null : DateTime.fromMillisecondsSinceEpoch(windowEnd * 1000, isUtc: true),
       subscription: Subscription.fromGenerated(generated.subscription),
       processingBacklog:
           generated.processingBacklog == null ? null : ProcessingBacklog.fromGenerated(generated.processingBacklog!),

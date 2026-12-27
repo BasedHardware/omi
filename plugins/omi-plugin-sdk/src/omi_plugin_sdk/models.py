@@ -378,8 +378,8 @@ class TranscriptSegment(BaseModel):
             self.speaker_id = 0
 
     def get_timestamp_string(self):
-        start_duration = timedelta(seconds=int(self.start))
-        end_duration = timedelta(seconds=int(self.end))
+        start_duration = timedelta(seconds=max(0, int(self.start)))
+        end_duration = timedelta(seconds=max(0, int(self.end)))
         return f'{str(start_duration).split(".")[0]} - {str(end_duration).split(".")[0]}'
 
     @staticmethod

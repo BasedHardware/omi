@@ -10,7 +10,7 @@ from config.go_batch import production_session_cohort, session_log_configured
 from config.rollout_cohorts import valid_uid
 from database.batch_engine_pin import EXTERNAL_PIN, EnginePin, begin_go_handoff, owner_reference, read_pin
 from database.batch_pipeline_store import FirestoreStore
-from utils.batch_pipeline.go_session import require_ready_transport, sealed_receipts
+from utils.batch_pipeline import go_session
 
 
 def handback(store, uid):
@@ -44,7 +44,11 @@ def handback(store, uid):
         return parked
     # Protected uploads use the Step 0 path without an external content journal.
     # Unexpected external receipts require investigation before restoring Python.
-    if sealed_receipts(uid, parked.epoch, ''):
+    try:
+        receipts = go_session.sealed_receipts(uid, parked.epoch, '')
+    except go_session.GoEpochDraining:
+        return parked
+    if receipts:
         raise ValueError('unexpected external custody receipts')
     return transition(client.transaction(), parked)
 
@@ -65,16 +69,24 @@ def run(direction):
     if direction == 'handoff':
         # This writer probes readiness itself before changing the pin.
         return begin_go_handoff(store, uid)
-    require_ready_transport(uid)
+    go_session.require_ready_transport(uid)
     return handback(store, uid)
 
 
-if __name__ == '__main__':
-    logging.disable(logging.CRITICAL)
+def main():
     try:
         pin = run(sys.argv[1])
     except Exception:
         # SDK errors can contain document paths, headers or response details.
         print('Step 0 operation refused or incomplete. Check readiness and custody before retrying.', file=sys.stderr)
-        sys.exit(1)
+        return 1
+    if pin.engine == 'to_python':
+        print(f'status=draining engine=to_python epoch={pin.epoch} Retry handback after Go work drains.')
+        return 2
     print(f'engine={pin.engine} epoch={pin.epoch}')
+    return 0
+
+
+if __name__ == '__main__':
+    logging.disable(logging.CRITICAL)
+    sys.exit(main())

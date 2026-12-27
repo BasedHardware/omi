@@ -2,34 +2,27 @@ package updates
 
 import (
 	"context"
-	"errors"
+	"strconv"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// live is the live desktop releases of one platform, and whether the legacy GitHub list was
-// needed and could not be read.
+// live is the live desktop releases of one platform and, when it was needed, the legacy GitHub
+// list.
 type live struct {
 	entries []rules.Entry
 	// raw is the desktop release list, loaded when it was needed.
 	raw       []rules.Release
 	rawLoaded bool
-	// unknown is true when some channel's answer rests on a list that could not be read. A
-	// "nothing" answer is then not known to be true.
-	unknown bool
 }
 
 // loadRaw loads the desktop release list once per request.
 func (u unit) loadRaw(ctx context.Context, call apix.Call, l *live) error {
-	if l.rawLoaded || l.unknown {
+	if l.rawLoaded {
 		return nil
 	}
 	list, err := u.ports.Releases.Load(ctx, call, FeedDesktop)
-	if errors.Is(err, ErrReleasesUnavailable) {
-		l.unknown = true
-		return nil
-	}
 	if err != nil {
 		return err
 	}
@@ -59,6 +52,9 @@ func (u unit) liveReleases(ctx context.Context, call apix.Call, platform rules.P
 		}
 		lookup := u.ports.Pointers.Resolve(ctx, call, channel)
 		if !lookup.Found {
+			if channel == rules.Beta && lookup.Miss != rules.MissAbsent {
+				continue
+			}
 			missing = append(missing, channel)
 			continue
 		}
@@ -84,12 +80,9 @@ func (u unit) betaAssets(ctx context.Context, call apix.Call, l *live, asset str
 	return u.loadRaw(ctx, call, l)
 }
 
-// nothing is the answer for "there is none": the Python 404, unless the answer rests on a
-// list that could not be read, in which case the client is told to ask again.
+// nothing is the answer for "there is none": the Python 404. A list a failed refresh could not
+// read in full is answered from what it read, as Python answers (U1).
 func (l *live) nothing(reason apix.Reason, detail string) *apix.Error {
-	if l.unknown {
-		return unavailable()
-	}
 	return notFound(reason, detail)
 }
 
@@ -98,13 +91,16 @@ type desktopRequest struct {
 	channel  rules.Channel
 	// identity is the app identity asked for; "" when the request named none.
 	identity rules.Channel
+	// userAgent is read for the appcast only, where Sparkle states the installed version.
+	userAgent string
 }
 
 func decodeAppcast(in apix.Input) (desktopRequest, *apix.Error) {
 	q := query{in: in}
 	req := desktopRequest{
-		platform: rules.Platform(q.oneOf("platform", "macos", "macos", "windows", "linux")),
-		identity: rules.Channel(q.oneOf("identity", "stable", "stable", "beta")),
+		platform:  rules.Platform(q.oneOf("platform", "macos", "macos", "windows", "linux")),
+		identity:  rules.Channel(q.oneOf("identity", "stable", "stable", "beta")),
+		userAgent: in.Header(userAgentHeader),
 	}
 	return req, q.refused()
 }
@@ -122,6 +118,7 @@ func encodePage(p page) apix.Output {
 		header["Cache-Control"] = p.cacheControl
 	}
 	body := []byte(p.body)
+	header["Content-Length"] = strconv.Itoa(len(body))
 	return apix.Output{Header: header, Stream: func(_ context.Context, w apix.StreamWriter) error {
 		_, err := w.Write(body)
 		return err
@@ -133,7 +130,12 @@ const (
 	contentHTML = "text/html; charset=utf-8"
 )
 
-// appcast serves the Sparkle feed of one app identity.
+// userAgentHeader is how Sparkle states the installed app's version.
+const userAgentHeader = "User-Agent"
+
+// appcast serves the Sparkle feed of one app identity. Once the channel's latest is past the
+// configured key-rotation bridge, an app older than the bridge is offered that release first;
+// when it cannot be, the latest is served.
 func (u unit) appcast(ctx context.Context, call apix.Call, req desktopRequest) (page, error) {
 	l, err := u.liveReleases(ctx, call, req.platform)
 	if err != nil {
@@ -147,19 +149,34 @@ func (u unit) appcast(ctx context.Context, call apix.Call, req desktopRequest) (
 			return page{}, err
 		}
 	}
-	items := rules.AppcastItems(l.entries, req.identity, l.raw)
-	if len(items) == 0 && l.unknown {
-		// An empty feed tells Sparkle "you are current". That is not known here.
-		return page{}, unavailable()
+	latest := rules.AppcastItems(l.entries, req.identity, l.raw)
+	if u.ports.Bridge.Offers(req.platform, req.userAgent, latest) {
+		if err := u.loadRaw(ctx, call, l); err != nil {
+			return page{}, err
+		}
+		items := rules.BridgeItems(u.ports.Bridge, req.identity, l.raw)
+		if len(items) == 0 {
+			if release, found := u.ports.Releases.ByTag(ctx, call, u.ports.Bridge.Tag()); found {
+				items = rules.BridgeItems(u.ports.Bridge, req.identity, []rules.Release{release})
+			}
+		}
+		if len(items) > 0 {
+			return appcastPage(items, req.platform), nil
+		}
+		u.ports.BridgeMissed(u.ports.Bridge.Tag())
 	}
-	return page{contentType: contentXML, cacheControl: "max-age=300", body: rules.AppcastXML(items, req.platform)}, nil
+	return appcastPage(latest, req.platform), nil
+}
+
+func appcastPage(items []rules.AppcastItem, platform rules.Platform) page {
+	return page{contentType: contentXML, cacheControl: "max-age=300", body: rules.AppcastXML(items, platform)}
 }
 
 func decodeDownloadLatest(in apix.Input) (desktopRequest, *apix.Error) {
 	q := query{in: in}
 	req := desktopRequest{
 		platform: rules.Platform(q.oneOf("platform", "macos", "macos", "windows", "linux")),
-		channel:  rules.Channel(q.oneOf("channel", "stable", "stable", "beta")),
+		channel:  rules.Channel(q.oneOf("channel", "stable", "beta", "stable")),
 	}
 	if _, named := q.last("identity"); named {
 		req.identity = rules.Channel(q.oneOf("identity", "stable", "stable", "beta"))
@@ -205,7 +222,7 @@ func (u unit) landing(l *live, found rules.Download, outcome rules.DownloadOutco
 
 func decodeWindows(in apix.Input) (desktopRequest, *apix.Error) {
 	q := query{in: in}
-	req := desktopRequest{platform: rules.Windows, channel: rules.Channel(q.oneOf("channel", "stable", "stable", "beta"))}
+	req := desktopRequest{platform: rules.Windows, channel: rules.Channel(q.oneOf("channel", "stable", "beta", "stable"))}
 	return req, q.refused()
 }
 

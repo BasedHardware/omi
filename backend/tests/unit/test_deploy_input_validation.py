@@ -151,3 +151,23 @@ def test_deploy_job_validates_before_any_image_writing_step():
         'Deploy worker image preserving live runtime',
     ):
         assert validate_index < names.index(name), name
+
+
+def test_t4_apply_cannot_publish_from_a_different_mode():
+    result = validate(T4_OPERATION='apply')
+    assert result.returncode == 1
+    assert 'T4 apply requires worker-t4-repin' in result.stderr
+    for job_name in ('batch-worker-provenance', 'deploy'):
+        runner = next(s for s in _job(job_name)['steps'] if 'validate_deploy_inputs.sh' in s.get('run', ''))
+        assert runner['env']['T4_OPERATION'] == "${{ inputs.t4_operation || 'plan' }}"
+    assert "inputs.mode != 'worker-t4-repin'" in _job('batch-worker-provenance')['if']
+
+
+def test_t4_repin_admits_only_its_exact_digest_before_rehearsal_and_apply():
+    steps = {s.get('name'): s for s in _job('deploy')['steps']}
+    proof = steps['Admit producer-proof contract']
+    assert proof['env']['MODE'] == '${{ inputs.mode }}'
+    assert '$MODE\" == worker-t4-repin' in proof['run']
+    assert 'target=(--image "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}")' in proof['run']
+    for name in ('Dry-run the dormant T4 image repin', 'Repin only the dormant T4 worker'):
+        assert "steps.proof.outcome == 'success'" in steps[name]['if']

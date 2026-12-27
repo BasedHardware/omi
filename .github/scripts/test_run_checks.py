@@ -351,6 +351,16 @@ class ManifestContractTests(unittest.TestCase):
             for error in validate_manifest(valid, REPO_ROOT)
         ))
 
+    def test_pr_contract_path_selection(self):
+        import runpy
+
+        selected = runpy.run_path(str(REPO_ROOT / ".github/actions/detect-changes/pr_contract_scope.py"))["selected"]
+        self.assertEqual(selected(["README.md"]), set())
+        self.assertEqual(selected(["plugins/example/main.py"]), {"runtime"})
+        self.assertEqual(selected(["backend/database/users.py"]), {"runtime", "openapi", "desktop"})
+        self.assertEqual(selected(["app/lib/backend/schema/gen/example.dart"]), {"openapi"})
+        self.assertEqual(selected(["desktop/macos/e2e/flow.yaml"]), {"desktop"})
+
     def test_workflow_checks_are_registered_or_exempt(self) -> None:
         manifest = load_manifest(MANIFEST_PATH)
         registered = registered_script_paths()
@@ -1889,6 +1899,48 @@ class DeferredMarkerTests(unittest.TestCase):
         self.assertEqual(len(content_reads), 2)
         for call in content_reads:
             self.assertEqual(call.kwargs.get("encoding"), "utf-8")
+
+    def test_batched_additions_match_one_file_at_a_time(self) -> None:
+        module = load_deferred_marker_module()
+        clean = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, clean, clear=True):
+            root = Path(tmp)
+
+            def git(*args: str) -> None:
+                subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, env=clean)
+
+            git("init", "-q")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "test")
+            (root / "lib").mkdir()
+            kept = "".join(f"line {n}\n" for n in range(20))
+            for name in ("edited.py", "same.py", "mode.py", "moved_from.py", "caf\u00e9.py", "a b.py", "[id].tsx"):
+                (root / "lib" / name).write_text(kept, encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            (root / "lib/edited.py").write_text("++ b/lib/same.py\n" + kept + "diff --git a/x b/x\n@@ -1 +1 @@\n")
+            (root / "lib/mode.py").chmod(0o755)
+            git("mv", "lib/moved_from.py", "lib/moved_to.py")
+            for name in ("caf\u00e9.py", "a b.py", "[id].tsx"):
+                (root / "lib" / name).write_text("first\n" + kept + "last\n", encoding="utf-8")
+            (root / "lib/staged.py").write_text("new\n")
+            git("add", "lib/staged.py")
+            (root / "lib/untracked.py").write_text("one\ntwo\n")
+            paths = sorted(path.relative_to(root).as_posix() for path in (root / "lib").iterdir())
+            previous = os.getcwd()
+            os.chdir(root)
+            try:
+                with patch.object(module.subprocess, "run", wraps=subprocess.run) as run:
+                    batched = module.added_lines_by_path("HEAD", paths)
+                alone = {path: module.added_lines("HEAD", path) for path in paths}
+            finally:
+                os.chdir(previous)
+        self.assertEqual(batched, alone)
+        self.assertEqual(batched["lib/moved_to.py"][0], (1, "line 0"))
+        self.assertEqual(batched["lib/untracked.py"], [(1, "one"), (2, "two")])
+        # ls-files and one diff for the plain paths; only names git may quote and the untracked file go alone.
+        self.assertEqual(sum(call.args[0][1] == "--literal-pathspecs" for call in run.call_args_list), 1)
+        self.assertLess(run.call_count, 2 + 3 * 4)
 
     def test_new_marker_requires_tracking_issue(self) -> None:
         module = load_deferred_marker_module()

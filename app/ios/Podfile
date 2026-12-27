@@ -69,6 +69,21 @@ else
 end
 
 post_install do |installer|
+  # IosAwnCore reads the icon badge synchronously during plugin registration, before Dart.
+  core = installer.pod_targets.find { |target| target.pod_name == 'IosAwnCore' }
+  patch = File.expand_path('../scripts/patch_ios_launch_badge.py', __dir__)
+  unless core && system('python3', patch, installer.sandbox.root.to_s, core.root_spec.version.to_s)
+    raise 'IosAwnCore launch badge patch failed'
+  end
+
+  # SuperwallKit 4.19.0 fixes custom store attribution. Revisit when the Flutter plugin upgrades.
+  superwall = installer.pod_targets.find { |target| target.pod_name == 'SuperwallKit' }
+  raise 'Missing SuperwallKit pod' unless superwall
+  patch = File.expand_path('../scripts/patch_superwall_ios_store.py', __dir__)
+  unless system('python3', patch, installer.sandbox.root.to_s, superwall.root_spec.version.to_s)
+    raise 'SuperwallKit iOS attribution patch failed'
+  end
+
   # Fail closed on native dependency drift; patch both copies compiled by the pod.
   plugin = File.realpath(File.join(__dir__, '.symlinks/plugins/whisper_flutter_new'))
   patch = File.expand_path('../scripts/patch_whisper_cleanup.py', __dir__)
@@ -97,6 +112,10 @@ post_install do |installer|
 
         # dart: PermissionGroup.microphone
         'PERMISSION_MICROPHONE=1',
+
+        ## dart: PermissionGroup.camera. Read only, to know a refusal before offering Omi Pro for a
+        ## chat photo.
+        'PERMISSION_CAMERA=1',
         
         ## The 'PERMISSION_LOCATION' macro enables the `locationWhenInUse` and `locationAlways` permission. If
         ## the application only requires `locationWhenInUse`, only specify the `PERMISSION_LOCATION_WHENINUSE`

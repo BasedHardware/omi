@@ -406,6 +406,8 @@ def recovery_lane(monkeypatch):
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', lambda uid: None)
     monkeypatch.setattr(payment, 'funded_processing_enabled', lambda uid: False)
     monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve_invoice)
+    state.graces = []
+    monkeypatch.setattr(payment.cloud_admission_grace, 'stamp', lambda *args: state.graces.append(args))
     monkeypatch.setattr(payment, 'claim_payment_recovery_notification', claim)
 
     def add_pending(*args):
@@ -434,6 +436,7 @@ def test_payment_recovery_push_defaults_on_and_is_scheduled_after_persistence(re
     async def run():
         tasks = BackgroundTasks()
         await payment._handle_stripe_event(_recovery_event(), tasks)
+        assert recovery_lane.graces == []
         assert recovery_lane.calls == [
             ('write', 'user-fixture'),
             ('invoice', 'in-recovery'),
@@ -452,6 +455,21 @@ def test_payment_recovery_push_defaults_on_and_is_scheduled_after_persistence(re
         ]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('schedule, pushes', [('sched-fixture', 1), (None, 0)])
+def test_declined_scheduled_switch_sends_the_renewal_push(recovery_lane, schedule, pushes):
+    recovery_lane.invoice['billing_reason'] = 'subscription_update'
+    event = _recovery_event()
+    event['data']['object']['schedule'] = schedule
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(event, tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert [push['title'] for push in recovery_lane.notifications] == ['Payment declined'] * pushes
 
 
 def test_payment_recovery_push_off_preserves_persistence_without_invoice_retrieval(recovery_lane, monkeypatch):
@@ -511,6 +529,7 @@ def test_failed_persistence_schedules_no_recovery_push(recovery_lane):
         tasks = BackgroundTasks()
         with pytest.raises(RuntimeError, match='fixture persistence failure'):
             await payment._handle_stripe_event(_recovery_event(), tasks)
+        assert recovery_lane.graces == []
         assert recovery_lane.calls == []
         await tasks()
         assert recovery_lane.notifications == []
@@ -525,6 +544,7 @@ def test_invoice_failure_after_persistence_remains_retryable(recovery_lane):
         tasks = BackgroundTasks()
         with pytest.raises(RuntimeError, match='fixture invoice failure'):
             await payment._handle_stripe_event(_recovery_event(), tasks)
+        assert recovery_lane.graces == []
         assert recovery_lane.calls == [('write', 'user-fixture'), ('invoice', 'in-recovery')]
         await tasks()
         assert recovery_lane.notifications == []
@@ -541,7 +561,8 @@ def test_payment_recovery_claim_uses_atomic_bounded_redis_marker(monkeypatch):
     assert payment.claim_payment_recovery_notification('user-fixture', 'in-recovery') is False
     assert len(client.set.call_args_list) == 2
     for invocation in client.set.call_args_list:
-        assert invocation.args == ('users:user-fixture:payment_recovery_notification:in-recovery', '1')
+        key, _token = invocation.args
+        assert key == 'users:user-fixture:payment_recovery_notification:in-recovery'
         assert invocation.kwargs == {
             'nx': True,
             'ex': redis_db.PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS,
@@ -763,14 +784,15 @@ def test_trial_decline_push_is_off_by_default_and_for_unreadable_values(trial_la
     asyncio.run(run())
 
 
-def test_trial_decline_push_off_reads_nothing_when_the_renewal_push_is_off(trial_lane, monkeypatch):
+def test_trial_decline_stamps_grace_even_with_both_pushes_off(trial_lane, monkeypatch):
     monkeypatch.setenv('PAYMENT_RECOVERY_NOTIFICATION_ENABLED', 'off')
 
     async def run():
         tasks = BackgroundTasks()
         await payment._handle_stripe_event(_trial_decline_event(), tasks)
         await tasks()
-        assert trial_lane.calls == [('write', 'user-fixture')]
+        assert trial_lane.calls == [('write', 'user-fixture'), ('invoice', 'in-recovery')]
+        assert trial_lane.graces == [('user-fixture', 'in-recovery', 1758700800)]
         assert trial_lane.notifications == []
 
     asyncio.run(run())

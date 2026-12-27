@@ -37,8 +37,11 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import httpx
+from google.cloud.firestore import transactional
 
-from database._client import db
+from database._client import db, run_transactional
+from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
+from database.account_deletion_policy import account_deletion_marker_blocks_access
 
 logger = logging.getLogger(__name__)
 
@@ -134,8 +137,8 @@ def is_lifecycle_opted_out(uid: str, *, firestore_client: Any | None = None) -> 
     """True when the user has opted out. Fails **closed**: on any read error we
     decline to send, because an unwanted send is unrecoverable and a skipped
     one is merely a missed nudge."""
-    client = firestore_client or db
     try:
+        client = account_deletion_firestore_client(firestore_client=firestore_client)
         snapshot = client.collection('users').document(uid).get()
     except Exception:
         logger.warning('lifecycle email: opt-out read failed uid=%s; suppressing', uid)
@@ -146,16 +149,33 @@ def is_lifecycle_opted_out(uid: str, *, firestore_client: Any | None = None) -> 
     return bool(preferences.get('lifecycle_opted_out'))
 
 
-def set_lifecycle_opted_out(uid: str, opted_out: bool, *, firestore_client: Any | None = None) -> None:
-    client = firestore_client or db
-    client.collection('users').document(uid).set(
+@transactional
+def _update_lifecycle_opt_out(transaction, user_ref, deletion_ref, opted_out: bool, now: datetime) -> None:
+    marker = deletion_ref.get(transaction=transaction)
+    if account_deletion_marker_blocks_access(
+        marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
+    ):
+        return
+    if not user_ref.get(transaction=transaction).exists:
+        return
+    transaction.update(
+        user_ref,
         {
-            'email_preferences': {
-                'lifecycle_opted_out': opted_out,
-                'lifecycle_opted_out_at': datetime.now(timezone.utc) if opted_out else None,
-            }
+            'email_preferences.lifecycle_opted_out': opted_out,
+            'email_preferences.lifecycle_opted_out_at': now if opted_out else None,
         },
-        merge=True,
+    )
+
+
+def set_lifecycle_opted_out(uid: str, opted_out: bool, *, firestore_client: Any | None = None) -> None:
+    client = account_deletion_firestore_client(firestore_client=firestore_client)
+    run_transactional(
+        client,
+        _update_lifecycle_opt_out,
+        client.collection('users').document(uid),
+        account_deletion_document(uid, firestore_client=client),
+        opted_out,
+        datetime.now(timezone.utc),
     )
 
 

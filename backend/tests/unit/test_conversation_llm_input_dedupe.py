@@ -8,6 +8,7 @@ import pytest
 
 from utils.conversations import llm_input_dedupe as dedupe
 from utils.llm import margin_attribution
+from models.transcript_segment import TranscriptSegment, Translation
 
 
 @pytest.fixture
@@ -242,6 +243,7 @@ def memory_stack(memory_module, monkeypatch):
         transcript_segments=[TranscriptSegment(text='We will ship Friday.', start=0, end=10, is_user=False)],
     )
     service = Mock()
+    service.replace_conversation_memories.return_value = {'skipped_memory_ids': []}
     monkeypatch.setattr(pc, 'MemoryService', lambda **_: service)
     monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda *_: 'en')
     monkeypatch.setattr(pc.notification_db, 'get_user_time_zone', lambda *_: 'UTC')
@@ -431,29 +433,19 @@ def test_empty_notes_checkpoint_is_not_first_summary_success(monkeypatch):
     assert output.overview == rich.overview
 
 
-def test_effective_packet_cohort_and_version_invalidate_notes_checkpoint(enabled, monkeypatch):
-    from utils.llm import notes_packet
-    from config.refactor_modes import uid_digest
+def test_notes_checkpoint_keeps_the_legacy_packet_identity(enabled, monkeypatch):
+    # The retired packet-v2 arm keyed reuse on this pair; every account carried
+    # the legacy value, so existing notes fingerprints must keep matching.
+    seen = []
+    real = dedupe.fingerprint
 
-    owner = 'synthetic-packet-account'
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'shadow')
-    monkeypatch.delenv('NOTES_PACKET_V2_MODE_SERVE_UID_SHA256S', raising=False)
-    monkeypatch.delenv('NOTES_PACKET_V2_MODE_SERVE_PERCENT', raising=False)
-    generate = Mock(return_value='synthetic output')
+    def capture(feature, inputs):
+        seen.append(inputs)
+        return real(feature, inputs)
 
-    def digest():
-        hashes = {}
-        dedupe.notes(owner, enabled, 'synthetic prefix', generate, hashes)
-        return hashes[dedupe.NOTES_HASH]
-
-    legacy = digest()
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE_SERVE_UID_SHA256S', uid_digest(owner))
-    serving = digest()
-    assert serving != legacy
-    monkeypatch.setattr(notes_packet, 'PACKET_VERSION', notes_packet.PACKET_VERSION + 1)
-    assert digest() != serving
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
-    assert digest() == legacy
+    monkeypatch.setattr(dedupe, 'fingerprint', capture)
+    dedupe.notes('synthetic-packet-account', enabled, 'synthetic prefix', Mock(return_value='out'), {})
+    assert seen and seen[0]['notes_packet'] == {'mode': 'legacy', 'version': 1}
 
 
 def test_implementation_digest_is_the_explicit_prompt_version():
@@ -816,3 +808,137 @@ def test_repair_reservation_error_reuses_filtered_output_without_spending(enable
     output = dedupe.notes('u', enabled, 'unchanged', generate, {})
     assert output.overview == 'Approval Friday.'
     generate.assert_not_called()
+
+
+def test_l1_translation_reuses_only_same_owner_source_and_feedback(memory_stack, monkeypatch):
+    from database import conversations
+
+    _, conversation, _ = memory_stack
+    monkeypatch.setenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', 'true')
+    segments = conversation.transcript_segments
+    inputs = {'prefix': 'voice', 'segments': segments, 'rejected_examples': ()}
+    row = {
+        'sync_content_revision': conversation.sync_content_revision,
+        dedupe.L1_HASH: dedupe.fingerprint('l1', inputs),
+    }
+    monkeypatch.setattr(
+        conversations,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kw: row if uid == 'u' and cid == 'memory-input' else {},
+    )
+    segments[0].translations = [Translation(lang='fr', text='Vendredi')]
+
+    def matches(uid='u', **changes):
+        return dedupe.l1_input(uid, conversation, {**inputs, **changes}, db_client=Mock())[1]
+
+    assert matches()
+    assert segments[0].translations[0].lang == 'fr'
+    assert not matches('other')
+    assert not matches(rejected_examples=('old fact',))
+    for field, value in [
+        ('text', 'Saturday'),
+        ('person_id', 'person'),
+        ('id', 'other'),
+        ('start', 1),
+        ('is_user', True),
+    ]:
+        assert not matches(segments=[segments[0].model_copy(update={field: value})])
+    row['deleted'] = True
+    assert not matches()
+    row.update(deleted=False, sync_content_revision=2)
+    assert not matches()
+
+
+@pytest.mark.parametrize('stable', [False, True])
+def test_translation_across_compatible_checkpoints(enabled, monkeypatch, stable):
+    segment = TranscriptSegment(id='s', text='Friday', is_user=True, start=0, end=1)
+    inputs = {'prefix': 'voice', 'segments': [segment], 'rejected_examples': ()}
+    row = {}
+    monkeypatch.setattr(dedupe, '_stored', lambda *args, **kwargs: row)
+    monkeypatch.setattr(dedupe, 'noise_skip_enabled', lambda: stable)
+    monkeypatch.setenv('MEMORY_MODEL_CALL_REUSE_ENABLED', 'true')
+    metrics = dedupe.memory_call_reuse
+    skips = metrics.SKIPPED.labels('memory-l1', 'translations_added')
+    before = skips._value.get()
+
+    def check(outcome, expected, **changes):
+        counter = metrics.DECISIONS.labels('memory-l1', outcome)
+        start = counter._value.get()
+        current = {**inputs, **changes}
+        digest, hit = dedupe.l1_input('u', enabled, current)
+        assert digest == dedupe.fingerprint('l1', current)
+        assert hit is expected
+        assert counter._value.get() == start + 1
+        return digest
+
+    row[dedupe.L1_HASH] = check('no_checkpoint', False)
+    monkeypatch.setattr(dedupe, 'noise_skip_enabled', lambda: not stable)
+    check('exact_checkpoint', True)
+    check('no_translation', False, prefix='different')
+    segment.translations = [Translation(lang='fr', text='Vendredi')]
+    check('compatible_reuse', True)
+    check('input_changed', False, rejected_examples=('new rejection',))
+    check('input_changed', False, segments=[segment.model_copy(update={'is_user': False})])
+    monkeypatch.setenv('MEMORY_MODEL_CALL_REUSE_ENABLED', 'false')
+    check('disabled', False)
+    assert skips._value.get() == before + 1
+
+
+@pytest.mark.parametrize(
+    ('preference', 'capture', 'text', 'expected'),
+    [
+        (
+            '',
+            'ko',
+            '다음 주 월요일에 새 공장을 방문하기로 했습니다.',
+            'MUST write all extracted memories/learnings in ko',
+        ),
+        ('en', 'ko', '다음 주 월요일에 새 공장을 방문하기로 했습니다.', 'memories/learnings in English'),
+        (
+            'ko',
+            'en',
+            'We agreed to visit the new factory next Monday.',
+            'MUST write all extracted memories/learnings in ko',
+        ),
+        ('', 'en', 'We agreed to visit the new factory next Monday.', 'memories/learnings in English'),
+        # A wrong capture tag the speech does not agree with stays English, as it does for the notes.
+        ('', 'ko', 'We agreed to visit the new factory next Monday.', 'memories/learnings in English'),
+    ],
+)
+def test_memories_use_the_language_the_notes_chose(
+    enabled, memory_stack, monkeypatch, preference, capture, text, expected
+):
+    from utils.llm import output_language, working_observations
+
+    pc, conversation, _service = memory_stack
+    monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda *_: preference)
+    monkeypatch.setattr(dedupe, '_stored', lambda *_, **__: {})
+    monkeypatch.setattr(dedupe, 'l1_succeeded', Mock())
+    conversation.language = capture
+    conversation.transcript_segments[0].text = text
+    prompts = []
+    monkeypatch.setattr(
+        working_observations,
+        'extract_l1_memory_archive_items_from_text',
+        lambda **kwargs: prompts.append(kwargs['language_instruction']) or [],
+    )
+    pc._extract_memories_canonical('u', conversation, db_client=Mock())
+    assert len(prompts) == 1 and expected in prompts[0]
+    notes = output_language.resolve_output_language('u', capture, conversation.transcript_segments)
+    assert (notes in prompts[0]) if notes != 'en' else ('English.' in prompts[0] and 'MUST' not in prompts[0])
+
+
+def test_the_notes_language_does_not_buy_an_earlier_extraction_again(enabled, memory_stack, monkeypatch):
+    """Extractions made while an unset preference meant English keep their key."""
+    pc, conversation, _service = memory_stack
+    conversation.language = 'ko'
+    conversation.transcript_segments[0].text = '다음 주 월요일에 새 공장을 방문하기로 했습니다.'
+    row = {}
+    monkeypatch.setattr(dedupe, '_stored', lambda *_, **__: row)
+    monkeypatch.setattr(dedupe, 'l1_succeeded', lambda _u, _c, digest, **_: row.update({dedupe.L1_HASH: digest}))
+    extract = Mock(return_value=[])
+    monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', extract)
+    pc._extract_memories_canonical('u', conversation, db_client=Mock())  # preference 'en': the key '' used to get
+    monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda *_: '')
+    pc._extract_memories_canonical('u', conversation, db_client=Mock())
+    extract.assert_called_once()

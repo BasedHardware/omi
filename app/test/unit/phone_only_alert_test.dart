@@ -51,6 +51,11 @@ PhoneOnlyAlertState? _alert(
     );
 
 void main() {
+  test('low storage while recording stays active never produces a paused Home alert', () {
+    final low = CaptureStorageAtRisk(engagedAt: DateTime.now(), blockedCount: 0, retainedCount: 0, reason: 'disk_low');
+    expect(_alert([], storage: low), isNull);
+  });
+
   test('waiting alone is normal, not an alert', () {
     expect(_alert([_rec('a'), _rec('b', daysOld: 44)]), isNull);
     expect(_alert([]), isNull);

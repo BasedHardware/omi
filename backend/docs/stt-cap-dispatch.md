@@ -83,7 +83,7 @@ are `sync_v1`, `sync_v2`, `sync_segment`, `sync_language_probe`, `sync_empty_ret
 `sync_multilingual`, `batch_gpu`, `batch_intake`, `batch_provider`,
 `batch_speech_redrive`, and `batch_quarantine`. Outcomes are `allowed|held`;
 reasons are `scope_disabled`, `consent_denied`, `allowance_exhausted`, `budget_exhausted`,
-`allowance_unavailable`, `access_denied`, `entitled`, and `byok`. These count
+`allowance_unavailable`, `access_denied`, `server_text_off`, `entitled`, and `byok`. These count
 boundary decisions, not unique uploads, saved dollars or additional usage.
 No owner, session, content or raw error labels are accepted.
 
@@ -94,6 +94,31 @@ Watch the held/decision ratio, existing `omi_stt_cap_provider_audio_seconds_tota
 sync/provider errors and queue age against the preceding comparable window.
 Unexpected entitlement denials, lost custody, a stuck funded backlog or elevated
 errors trigger rollback and investigation before the release is accepted.
+
+## Owners without server text
+
+The `no-server-text` cohort names owners whose sound no recogniser may get: neither our own models nor another
+company's, live, from an upload, on a retry or from the queue. It defaults to empty and is independent of the
+enforcement switches, the plan, minutes and own keys. `utils/stt/server_text.py` reads the whole list about once a
+minute per process and keeps the last good answer; the Go queue reads the owner's membership with each claim. The
+sound itself is kept:
+
+| Sound | What happens |
+|---|---|
+| Upload | `POST /v2/sync-local-files` answers the capacity pause (429, `backfill_capacity`, `Retry-After: 86400`, or 60 while the list is unread) before it stores anything. The phone keeps the file. It tries again after a day, and after each start of the app, because the pause lives in the app's memory: that try sends up to five minutes of sound, which the server throws away. The part of an iPhone that uploads while the phone is locked does not know the pause and tries each new file up to nine times. No try is counted against a file. Once the owner comes off the list, a file recorded more than `SYNC_BACKFILL_MAX_AGE_SECONDS` (60 days) ago is refused for good unless the owner is in the `no-upload-age-limit` cohort. |
+| Live session | Nothing is sent to a recogniser. The sound goes to the held store, as past a spent allowance, and no release sends it on while the owner is listed. An open session that is not checked at each packet (its sound goes to the queue, or no spending check applied when it started) is closed with 1013 within ten seconds and reconnects into the held store. |
+| Piece already in the Python queue | Waits with `server_text_off`; its attempt is given back. |
+| Piece already in the Go queue | Goes back to `pending` for an hour with its attempt. Its copy in `session-staging/` is still deleted 14 days after the upload, so decide before then. |
+| Voice message, dictation, live words, realtime voice | The request is refused (503, WebSocket close 1008, or 403 for live words that ask to connect), and an open socket is closed at the next sound. A realtime voice session that a computer has already opened with its token goes straight to the provider and ends by itself. |
+| Sound or video in a Gemini request of the desktop app | The request is refused (503), also with the owner's own key. So are a link to a file and a file that does not say it is a picture, a text, a PDF or JSON. Other requests pass. The type is what the app says; the bytes are not checked. |
+| Video attached to a chat | The upload succeeds without the words of the clip, now and later, and the app does not say so. The clip's sound is not kept here. |
+
+A process in production that has not read the list yet holds every owner's sound until its first good read.
+Right before each request with sound, the sender checks the owner once more; an open session on our own live model has
+the ten-second check instead. `omi_server_text_unnamed_total` counts
+requests that name no owner, and `omi_server_text_list_reads_total{outcome="unbound"}` checks made in a process that
+never bound the list, where nobody is stopped. Both must stay 0 before anyone is listed. Steps: [rollout cohorts](runbooks/rollout-cohorts.md#no-server-text).
+What changed where: [change note](listen_pusher_pipeline/changes/2026-12-26-no-server-text.md).
 
 ## Cohort and lane rollout (David 2026-10-18)
 
@@ -512,7 +537,7 @@ next sweep asks again:
 | Owner | 5h per UTC day, summaries included | `release_day_units` on the summary |
 | Batch route | Audio only: the owner is out of legacy sync (`legacy_dark.current_mode` is not `on`). While legacy serves the owner a hold would recover on the live Parakeet pool or a vendor, which the idle gate cannot see, so nothing is released (`legacy_route`) | `backlog_release.batch_serves` |
 | Normal priority | First 2.5h of a trial grant (RECENT) | `release_priority_units` |
-| Idle (other audio, DEEP) | Of the units that came due in the last 24h, fresh + recent ready under 64 and deep ready under 32, below the 128 units that would add a replica at the 4-replica floor. Older ready units sit behind a head the privacy fence refuses (#27923), so they do not count. No sample reads as not idle | `IdleGate` |
+| Idle (other audio, DEEP) | Claimable fresh + recent ready under 64 and deep ready under 32, below the 128 units that would add a replica at the 4-replica floor. Fast-paths on capped raw `ready_for_capacity` counts; when raw counts exceed the limit, probes the 64 active scheduler rings in a bounded read-only snapshot so queues parked behind privacy- or duration-refused heads (#27923) never hold the gate shut regardless of due age. No sample or probe failure reads as not idle | `IdleGate` |
 | Fleet | 20 audio-h/h and 400 audio-h per UTC day, Redis, fails closed | `database/backlog_release_budget.py` |
 
 DEEP-only flights time as `worker_flight_deep`, so the HPA's `worker_flight` chain
@@ -525,16 +550,63 @@ on its intake record and every batch job row, so hard-3 and the 2h alarm can cou
 released backfill apart from fresh audio. Metric:
 `omi_held_content_backlog_release_total{decision}`.
 
+A release, manual or automatic, waits while intake refuses all of the owner's held files
+(`python_intake_refused`). The worker asks `cap_hold_admission.intake_closed` before it reserves a hold, so a wait
+spends no pacing, owner or fleet budget, and asks again after 10 minutes, doubling to 6 hours
+(`intake_wait` on the summary). If admission still refuses, the worker gives back the hours it had
+reserved and keeps that hold as its next one. Deferred summaries still run. The first accepted hold or a
+tap clears the pause. An upgrade accepted during a wait takes effect at once and keeps the pause.
+
+A visit that fails because a Firestore transaction expired or lost to another writer leaves the release running for
+the next sweep. Any other failure ends a release that has no hold reserved.
+
+A waiting release reads `waiting_choice` in `processing_backlog.snapshot`, so apps list the recordings and offer
+Process. A tap starts a new manual choice and asks intake again at the next sweep. On a trial grant, or with
+a reservation open, it only clears the pause. A finite plan's release still ends with its month, waiting or not.
+
+`go_missing_target`, `go_unsupported_target` and `python_prior_content` concern one hold, so the release
+passes it over: waiting for it would block every other hold. A hold whose conversation the live lane owns
+(`go_record_target`, or `record_capture_pending` off Go) is passed over for the same reason. Its hours are
+given back and its audio stays held.
+
+Nobody transcribes such a hold later, so its words exist only if the live lane stored the same minutes.
+`utils/batch_pipeline/held_live_gap.py` compares the file with the lane's `chunk_spans` and counts the answer in
+`omi_held_content_live_gap_files_total{outcome}` and `omi_held_content_live_gap_seconds_total{outcome,part}`:
+
+| `outcome` | Meaning |
+|---|---|
+| `missing` | closed for an hour, and the lane has under 20% of the file |
+| `partly` | the lane has 20% to under 80% |
+| `covered` | the lane has 80% or more |
+| `not_closed` | still recording, uploading or just finished |
+| `gone` | deleted or merged into another conversation |
+| `on_hold` | locked, deferred, retained, or the account is on legal hold |
+| `unproven` | partial or discarded recording, no stored spans, or a failed read |
+
+The count changes nothing for the file: it is passed over either way. `part="lost"` is the seconds the lane lacks.
+
+Nothing erases a passed-over hold by age. It is judged again when the owner's next choice starts: a tap, an upgrade,
+or the month's roll of a release that is still running. A release that ended does not start again by itself.
+
 A paid owner's tap expires at the monthly rollover only when recovery spends a
 finite allowance (Plus keeps the monthly tap, so prior consent never spends a new
 month). When the owner's current capacity is unlimited, the worker rolls an
-earlier month's unleased manual choice (`processing_backlog.rolls`,
+earlier month's unleased manual choice or upgrade release (`processing_backlog.rolls`,
 `database.processing_backlog.roll`) into the current month with a new token,
 period and cutoff, carrying any reservation to finish under its source's claim and
 receipts. This resumes choices parked by an earlier rollover without a new tap. A
 trial grant also rolls, whatever the capacity, keeping its remaining hours, cutoff
-and cursors, since the daily limit can carry it past the month's end. A conversion
-never rolls. New recordings after reset process normally; older held audio
+and cursors, since the daily limit can carry it past the month's end. An upgrade
+release rolls only on an unlimited plan and stays automatic (throttled); the Mac app
+has no Process button to resume it. The roll transaction re-checks the row against
+the caller's plan read, a rolled choice stops (back to the Process button) if the
+owner later moves to a finite plan (a reservation carried by the roll finishes first, once,
+under its source's idempotent claim), `BACKLOG_RELEASE_ENABLED=false` stops a release
+before it rolls and shows the Process button, and
+`BACKLOG_UPGRADE_RELEASE_ROLLS_ENABLED=false` stops new rolls of upgrade releases (holds
+stay held; one already rolled into this month keeps going unless the release kill switch is off).
+Rows rolled before `rolled_into` existed carry no marker, so a manual tap rolled on Dec 1, 2026
+keeps the old behaviour on a finite plan until the next roll. New recordings after reset process normally; older held audio
 and deferred text stay waiting. For every explicitly chosen provider request, current
 funded allowance and the existing hard abuse restrictions must pass again before
 every new recovered provider request. Already persisted receipts can settle at
@@ -749,7 +821,7 @@ and capacity replies are reconciled before consuming slots or refunding capacity
 privacy/deletion and immutable published-source authority remain unchanged.
 
 The existing 8 GiB monthly quota reserves 64 source slots plus one overlap slot
-per writer block. New collection-group indexes and Scheduler reconciliation are
+per writer block and settles each block at the bytes really stored. New collection-group indexes and Scheduler reconciliation are
 deployment prerequisites. The [durability runbook](runbooks/cap-hold-durability.md)
 owns exact retry/shutdown behavior, kill switches, unavoidable vendor-spend window,
 measured operation counts and costs. Current 64-minute emulator custody counts are

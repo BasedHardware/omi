@@ -11,6 +11,8 @@ from weakref import WeakValueDictionary
 
 import httpx
 
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from database.conversation_sources import visible_records
 from database.redis_db import (
     get_user_webhook_db,
     user_webhook_status_db,
@@ -53,8 +55,21 @@ _DEV_WEBHOOK_RETRY_DELAYS = (1.0, 5.0, 30.0)
 _DEV_WEBHOOK_NO_RETRY_STATUSES = frozenset(range(400, 500)) - {408, 429}
 
 
+class _SourceRemoved(RuntimeError):
+    pass
+
+
+def _check_webhook_source(uid, conversation_id, summary):
+    if conversation_id is not None and deleted_ids(uid, [conversation_id]):
+        raise _SourceRemoved()
+    if summary and not visible_records(uid, [summary], client=None, summaries=True):
+        raise _SourceRemoved()
+
+
 def _is_privacy_blocked(exc: BaseException) -> bool:
     """True when an outbound webhook call was refused by the batch privacy authority."""
+    if isinstance(exc, (_SourceRemoved, ConversationMarkersUnavailable)):
+        return True
     mod = sys.modules.get('database.batch_pipeline_privacy')
     blocked_cls = getattr(mod, 'BatchPrivacyBlocked', None)
     return isinstance(blocked_cls, type) and isinstance(exc, blocked_cls)
@@ -178,6 +193,7 @@ async def _post_dev_webhook(
     retry_delays: Optional[tuple[float, ...]] = None,
     idempotency_key: Optional[str] = None,
     dlq_uid: Optional[str] = None,
+    conversation_id: Optional[str] = None,
     **request_kwargs,
 ):
     if retry_delays is None:
@@ -186,6 +202,12 @@ async def _post_dev_webhook(
     headers = dict(request_kwargs.pop('headers', {}) or {})
     headers.setdefault('Idempotency-Key', idempotency_key or str(uuid.uuid4()))
     request_kwargs['headers'] = headers
+
+    summary = (request_kwargs.get('json') or {}).get('summary_json') if webhook_name == 'day_summary_webhook' else None
+
+    async def check_source():
+        if conversation_id is not None or summary:
+            await run_blocking(db_executor, _check_webhook_source, dlq_uid, conversation_id, summary)
 
     client = get_pinned_delivery_client()
     attempts = len(retry_delays) + 1
@@ -217,6 +239,7 @@ async def _post_dev_webhook(
                         **pin_kwargs['extensions'],
                     }
                     attempt_kwargs['follow_redirects'] = False
+                    await check_source()
                     try:
                         response = await client.post(pinned_url, **attempt_kwargs)
                     except Exception as exc:
@@ -267,6 +290,8 @@ async def _post_dev_webhook(
             )
             await asyncio.sleep(delay)
 
+    # A marker may have appeared during the last attempt. Do not retain its payload for replay.
+    await check_source()
     if last_response is not None:
         logger.error(
             f'{webhook_name}: delivery failed status={last_response.status_code} attempts={attempts} url={log_url}'
@@ -325,8 +350,53 @@ def _build_conversation_webhook_payload_sync(uid: str, memory: Conversation) -> 
     return payload
 
 
+async def _authorize_unsent_dispatch() -> None:
+    """Run the batch-privacy dispatch check a post would have run, for a payload stored instead of sent.
+
+    The check normally runs inside httpx's send hook; a DLQ write never reaches it.
+    Raises BatchPrivacyBlocked when the active permit refuses dispatch.
+    """
+    mod = sys.modules.get('database.batch_privacy_cert')
+    dispatch = getattr(mod, '_DISPATCH', None)
+    permit = dispatch.get() if dispatch is not None else None
+    if permit is None:
+        return
+    hold = await permit.at_dispatch_async()
+    if hold is not None:
+        hold.close()
+
+
+async def _enqueue_conversation_created_dlq_on_open_circuit(uid: str, memory: Conversation, webhook_url: str):
+    """Keep a conversation skipped by an open circuit breaker replayable.
+
+    Failed deliveries reach the DLQ inside ``_post_dev_webhook``; a skip by the
+    open breaker never gets there, so without this the conversation is lost.
+    """
+    try:
+        await _authorize_unsent_dispatch()
+        payload = await run_blocking(db_executor, _build_conversation_webhook_payload_sync, uid, memory)
+        await run_blocking(db_executor, _check_webhook_source, uid, memory.id, None)
+    except Exception as e:
+        if _is_privacy_blocked(e):
+            logger.info(f'memory_created_webhook: skipped by privacy authority ({type(e).__name__})')
+        else:
+            logger.warning(f'memory_created_webhook: DLQ payload build failed ({type(e).__name__})')
+        return
+    await run_blocking(
+        db_executor,
+        enqueue_dev_webhook_dlq,
+        webhook_name='memory_created_webhook',
+        webhook_url=webhook_url,
+        status_code=0,
+        error='circuit_open',
+        idempotency_key=str(uuid.uuid4()),
+        uid=uid,
+        payload=payload,
+    )
+
+
 async def conversation_created_webhook(uid, memory: Conversation):
-    if memory.is_locked:
+    if memory.is_locked or getattr(memory, 'v3_quiet_repair', False) is True:
         return
 
     toggled = await run_blocking(db_executor, user_webhook_status_db, uid, WebhookType.memory_created)
@@ -344,6 +414,7 @@ async def conversation_created_webhook(uid, memory: Conversation):
         if not cb.allow_request():
             journey_attempt.fail('dependency_unavailable')
             logger.info(f'memory_created_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}')
+            await _enqueue_conversation_created_dlq_on_open_circuit(uid, memory, webhook_url)
             return
         try:
             payload = await run_blocking(db_executor, _build_conversation_webhook_payload_sync, uid, memory)
@@ -353,6 +424,7 @@ async def conversation_created_webhook(uid, memory: Conversation):
                 json=payload,
                 headers={'Content-Type': 'application/json'},
                 dlq_uid=uid,
+                conversation_id=memory.id,
             )
             if response.status_code >= 200 and response.status_code < 300:
                 journey_attempt.succeed()
@@ -372,6 +444,7 @@ async def conversation_created_webhook(uid, memory: Conversation):
                 await _handle_dev_webhook_disable(uid, WebhookType.memory_created, should_disable)
         except Exception as e:
             if _is_privacy_blocked(e):
+                cb.release_unused_probe()
                 journey_attempt.fail('privacy_blocked')
                 logger.info(f'memory_created_webhook: skipped by privacy authority ({type(e).__name__})')
                 return
@@ -432,6 +505,9 @@ async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = 
                 )
                 await _handle_dev_webhook_disable(uid, WebhookType.day_summary, should_disable)
         except Exception as e:
+            if _is_privacy_blocked(e):
+                cb.release_unused_probe()
+                return
             cb.record_failure()
             should_disable = await run_blocking(
                 db_executor, record_dev_webhook_failure, uid, WebhookType.day_summary, 0, type(e).__name__

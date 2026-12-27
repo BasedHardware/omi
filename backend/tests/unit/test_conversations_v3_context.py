@@ -72,7 +72,7 @@ def test_summary_reuses_composer_gather_and_bounds_rendered_tokens(monkeypatch):
 
 def test_short_and_covered_rows_do_not_retrieve_context(context_notes_seam, monkeypatch):
     monkeypatch.setattr(context, 'summary', lambda *a: pytest.fail('no summary, no context'))
-    monkeypatch.setattr(service.models, 'short_tasks', lambda *a: Structured())
+    monkeypatch.setattr(service.models, 'short_tasks', lambda *a, **kw: Structured())
     short = conversation().model_copy(update={'transcript_segments': conversation().transcript_segments[:1]})
     short.transcript_segments[0].text = 'useful speech ' * 40
     process._get_structured('u', 'en', short)
@@ -131,6 +131,34 @@ def test_outline_kill_switch_and_fail_empty(monkeypatch):
     monkeypatch.setattr(context, 'submit_with_context', lambda pool, fn: fn())
     monkeypatch.setattr(sources, 'profile', lambda *a: (_ for _ in ()).throw(ValueError('synthetic')))
     assert context.outline_sources('u', [{}]) == ({}, [], [])
+
+
+def test_outline_context_keeps_sources_read_before_budget_runs_out(monkeypatch):
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    groups = [{'lines': [{'start': AT, 'segment': {'person_id': 'alice'}}]}]
+    fallbacks = []
+    monkeypatch.setattr(context, 'record_fallback', lambda **kw: fallbacks.append(kw['to_mode']))
+    monkeypatch.setattr(context, 'submit_with_context', lambda pool, fn: fn())
+    monkeypatch.setattr(sources, 'profile', lambda *a: {'profile_text': 'Owner', '_timezone': 'UTC'})
+    monkeypatch.setattr(sources, 'bound_people', lambda *a: [{'id': 'alice', 'name': 'Alice'}])
+
+    def exhausted(*a):
+        raise ListReadBudgetExhausted('deadline')
+
+    monkeypatch.setattr(sources, 'earlier_titles', exhausted)
+    assert context.outline_sources('u', groups) == (
+        {'profile_text': 'Owner', '_timezone': 'UTC'},
+        [{'id': 'alice', 'name': 'Alice'}],
+        [],
+    )
+    monkeypatch.setattr(sources, 'bound_people', exhausted)
+    assert context.outline_sources('u', groups) == ({'profile_text': 'Owner', '_timezone': 'UTC'}, [], [])
+    assert fallbacks == ['partial_context', 'partial_context']
+    monkeypatch.setattr(sources, 'earlier_titles', lambda *a: [{'started_at': AT, 'title': 'Earlier'}])
+    monkeypatch.setattr(sources, 'bound_people', lambda *a: [])
+    assert context.outline_sources('u', groups)[2] == [{'started_at': AT, 'title': 'Earlier'}]
+    assert fallbacks == ['partial_context', 'partial_context']
 
 
 def test_earlier_titles_are_same_local_day():
@@ -365,3 +393,34 @@ def test_short_tasks_action_items_reject_retries(reply):
 
     with pytest.raises(ValueError):
         v3_models._action_items(reply)
+
+
+@pytest.mark.asyncio
+async def test_legacy_end_first_landing_reopens_notes_on_same_row(builder, monkeypatch):
+    from utils.conversations.v3 import end_record, policy, summary
+
+    committed, _ = builder
+    recording = source()
+    end = recording['finished_at']
+    start = AT.timestamp()
+    cut = {
+        'at': end,
+        'lines': [[['live words for this synthetic recording', start, start + 9]]],
+        'recording': recording,
+    }
+    (prior,) = end_record.rows('u', [cut], [], {})
+    prior.update(
+        status='completed',
+        tile_state='done',
+        v3_notes_written=True,
+        summary_covers_through=end,
+        structured={'title': 'Old', 'overview': 'Live only'},
+    )
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {prior['id']: prior}, []))
+    await service.reconcile('u')
+    (rebuilt,) = committed[-1][4]
+    assert rebuilt['id'] == prior['id']
+    assert rebuilt['transcript_segments'] and not rebuilt[policy.END_RECORD]
+    assert rebuilt['v3_process_pending'] and not rebuilt['v3_notes_written']
+    assert not rebuilt['structured']['overview']
+    assert summary.summary_eligible(rebuilt) and not summary.fresh(rebuilt)

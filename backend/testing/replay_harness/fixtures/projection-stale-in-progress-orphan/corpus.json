@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "source": "synthetic-structure",
+  "owner_token": "owner-token",
+  "conversation_id": "case-conversation",
+  "conversation": {
+    "id": "case-conversation",
+    "source": "omi",
+    "language": "en",
+    "status": "in_progress",
+    "record_lane_owner": "batch_sync_v1",
+    "record_audio_closed": true,
+    "record_upload_sessions": {},
+    "record_upload_failed": false,
+    "private_cloud_sync_enabled": true,
+    "data_protection_level": "standard",
+    "created_at": "2026-11-01T00:00:00Z",
+    "started_at": "2026-11-01T00:00:00Z",
+    "finished_at": "2026-11-01T00:03:00Z",
+    "structured": {},
+    "transcript_segments": [
+      {
+        "id": "synthetic-segment",
+        "text": "Synthetic live words.",
+        "speaker": "SPEAKER_00",
+        "speaker_id": 0,
+        "is_user": false,
+        "start": 0.0,
+        "end": 2.0
+      }
+    ]
+  },
+  "projection": {
+    "observe": true
+  }
+}

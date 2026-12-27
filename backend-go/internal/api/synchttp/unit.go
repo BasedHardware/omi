@@ -68,9 +68,17 @@ func Unit(p Ports) (apix.Unit, error) {
 		policy := routePolicy(r.method, r.path)
 		handle := apix.Typed(func(in apix.Input) (apix.Input, *apix.Error) { return in, nil },
 			func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-				return p.serve(ctx, c, in, r.method, r.path), nil
+				o := p.serve(ctx, c, in, r.method, r.path)
+				if r.method == probeMethod {
+					o = p.settleProbe(in, o)
+				}
+				return o, nil
 			}, func(o output) output { return o })
-		u.Routes = append(u.Routes, apix.Route{Method: r.method, Pattern: r.path, Policy: policy, Handle: handle})
+		route := apix.Route{Method: r.method, Pattern: r.path, Policy: policy, Handle: handle}
+		if r.method == "POST" && (r.path == local || r.path == sparse) {
+			route.Refused = p.settle
+		}
+		u.Routes = append(u.Routes, route)
 	}
 	return u, nil
 }
@@ -106,6 +114,13 @@ func routePolicy(method, path string) apix.Policy {
 		p.Headers = []string{"X-Omi-Custody-Repair-Protocol", "X-App-Version"}
 		if path == wait {
 			p.MaxBodyBytes = 1 << 20
+			// Only the per-account poll counter changes: a derived cache. The unit charges it
+			// after the receipt_long_poll check (Cache.Poll), so the shell does not.
+			p.Effect = apix.EffectReadWithCache
+		}
+		if path != release {
+			// Python charges admit_sync_job_poll in the handler; so does this package.
+			p.RateLimit = pollLimit()
 		}
 	case "/v1/sync-local-files":
 		p.Deprecated = true

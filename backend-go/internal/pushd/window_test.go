@@ -7,6 +7,9 @@ import (
 	"math"
 	"os"
 	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 func TestWindowBufferPythonBoundaries(t *testing.T) {
@@ -37,18 +40,24 @@ func TestWindowBufferPythonBoundaries(t *testing.T) {
 		PCMSHA256     string       `json:"pcm_sha256"`
 		Frames        []checkpoint `json:"frames"`
 	}
-	var fixtures map[string]struct {
-		SampleRate int        `json:"sample_rate"`
-		TimelineV2 bool       `json:"timeline_v2"`
-		Events     []event    `json:"events"`
-		Windows    []expected `json:"windows"`
+	var golden struct {
+		Buffer map[string]struct {
+			SampleRate int        `json:"sample_rate"`
+			TimelineV2 bool       `json:"timeline_v2"`
+			Events     []event    `json:"events"`
+			Windows    []expected `json:"windows"`
+		} `json:"buffer"`
 	}
 	data, err := os.ReadFile("testdata/window/golden.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(data, &fixtures); err != nil {
+	if err := json.Unmarshal(data, &golden); err != nil {
 		t.Fatal(err)
+	}
+	fixtures := golden.Buffer
+	if len(fixtures) == 0 {
+		t.Fatal("no buffer fixtures")
 	}
 
 	for name, fixture := range fixtures {
@@ -58,7 +67,7 @@ func TestWindowBufferPythonBoundaries(t *testing.T) {
 			buffer := NewWindowBuffer(fixture.SampleRate, root, fixture.TimelineV2)
 			windowIndex := 0
 			for i, event := range fixture.Events {
-				var closed []Window
+				var closed []SealedWindow
 				if event.Kind == "101" {
 					run := CustodyRun{
 						ConversationID: event.CID, Start: event.Start,
@@ -70,10 +79,16 @@ func TestWindowBufferPythonBoundaries(t *testing.T) {
 						t.Fatal(appendErr)
 					}
 					closed = windows
-				} else if window, ok := buffer.Cut(); ok {
-					closed = []Window{window}
+				} else if window, ok, cutErr := buffer.Cut(); cutErr != nil {
+					t.Fatal(cutErr)
+				} else if ok {
+					closed = []SealedWindow{window}
 				}
-				for _, window := range closed {
+				for _, sealed := range closed {
+					if err := sealed.Verify(); err != nil {
+						t.Fatal(err)
+					}
+					window := sealed.Window()
 					if windowIndex >= len(fixture.Windows) {
 						t.Fatalf("extra window at event %d", i)
 					}
@@ -128,15 +143,16 @@ func TestWindowBufferTransferAndValidation(t *testing.T) {
 	if err != nil || len(windows) != 1 {
 		t.Fatalf("conversation change closed %d windows, err=%v", len(windows), err)
 	}
-	last, ok := buffer.Cut()
-	if !ok || last.ConversationID != "linked" || last.FirstSequence != 1 || buffer.Bytes() != 0 {
+	sealed, ok, err := buffer.Cut()
+	last := sealed.Window()
+	if err != nil || !ok || last.ConversationID != "linked" || last.FirstSequence != 1 || buffer.Bytes() != 0 {
 		t.Fatalf("tail = %+v, present=%t, %d bytes held", last, ok, buffer.Bytes())
 	}
-	if first := windows[0]; first.ObjectName() != "unlinked/0/0/root/0" || !bytes.Equal(first.PCM, []byte{1, 2}) {
+	if first := windows[0].Window(); first.ObjectName() != "unlinked/0/0/root/0" || !bytes.Equal(first.PCM, []byte{1, 2}) {
 		t.Fatalf("unlinked window changed after subsequent appends: %+v", first)
 	}
-	if _, ok := buffer.Cut(); ok {
-		t.Fatal("empty cut returned a window")
+	if _, ok, err := buffer.Cut(); ok || err != nil {
+		t.Fatalf("empty cut returned a window: %v", err)
 	}
 }
 
@@ -150,11 +166,36 @@ func TestWindowBufferBoundsTinyRuns(t *testing.T) {
 		}
 	}
 	windows, err := buffer.Append(CustodyRun{Start: float64(maxCustodyFrames) / 48000, PCM: []byte{0, 1}})
-	if err != nil || len(windows) != 1 || len(windows[0].Frames) != maxCustodyFrames || buffer.Bytes() != 2 {
+	if err != nil || len(windows) != 1 || len(windows[0].Window().Frames) != maxCustodyFrames || buffer.Bytes() != 2 {
 		t.Fatalf("checkpoint cap closed %d windows, held %d bytes, err=%v", len(windows), buffer.Bytes(), err)
 	}
-	tail, ok := buffer.Cut()
-	if !ok || tail.FirstSequence != maxCustodyFrames || tail.Frames[0].ByteOffset != 0 {
+	sealed, ok, err := buffer.Cut()
+	tail := sealed.Window()
+	if err != nil || !ok || tail.FirstSequence != maxCustodyFrames || tail.Frames[0].ByteOffset != 0 {
 		t.Fatalf("tail after checkpoint cap = %+v, present=%t", tail, ok)
+	}
+}
+
+func TestFramedWindowAgeLimit(t *testing.T) {
+	t.Parallel()
+	clk := &clock.Fixed{T: time.Unix(1, 0)}
+	buffer := NewFramedWindowBuffer("root", clk)
+	start := clk.Now()
+	for i, age := range []time.Duration{0, 60*time.Second - time.Nanosecond, 60 * time.Second} {
+		clk.T = start.Add(age)
+		closed, err := buffer.Append(CustodyRun{Start: float64(i), PCM: []byte{1, 2}, Discontinuity: i > 0, GapBefore: i > 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i < 2 && len(closed) != 0 {
+			t.Fatal("early cut")
+		}
+		if i == 2 && (len(closed) != 1 || !closed[0].Window().Framed || len(closed[0].Window().Frames) != 2) {
+			t.Fatal("missed 60 second boundary")
+		}
+	}
+	next, ok, err := buffer.Cut()
+	if err != nil || !ok || !next.Window().Framed || !next.Window().Frames[0].GapBefore {
+		t.Fatal("lost first gap of next framed window")
 	}
 }

@@ -18,6 +18,8 @@
 //     take a context take the shell's apix.Call, which nothing outside the shell may keep in
 //     a struct, hand to a goroutine or mint. Everything else a family obeys, it obeys.
 //   - testing.go: keep testing out of command builds and open skippable fixtures before cleanup.
+//   - responses.go, session_sql.go, drain.go: preserve completed calls, quarantine,
+//     indexed tenant joins and shutdown ordering.
 //   - docs.go: tests exist beside code, READMEs name tests that exist, files and AGENTS.md
 //     stay small, migrations are numbered, and no comment silences a check. An API unit has
 //     its DESIGN note, docs/ports/<unit>/DESIGN.md, with an implicit-state section and a
@@ -95,6 +97,7 @@ func check(root string) ([]string, error) {
 	problems = append(problems, checkPorts(t)...)
 	problems = append(problems, checkDocs(t)...)
 	problems = append(problems, checkFixtureOrder(t)...)
+	problems = append(problems, checkRuntime(t)...)
 	if len(problems) == 0 {
 		problems, err = checkTypes(context.Background(), root, t.module)
 	}
@@ -210,4 +213,18 @@ func modulePath(gomod string) (string, error) {
 func (s source) at(pos token.Pos, format string, args ...any) string {
 	p := s.fset.Position(pos)
 	return fmt.Sprintf("%s:%d: %s", s.path, p.Line, fmt.Sprintf(format, args...))
+}
+
+func checkRuntime(t *tree) []string {
+	var problems []string
+	for _, s := range t.sources {
+		if s.test {
+			continue
+		}
+		problems = append(problems, checkResponses(s)...)
+		problems = append(problems, checkSessionSQL(s)...)
+		problems = append(problems, checkVisibility(s)...)
+		problems = append(problems, checkDrain(s)...)
+	}
+	return problems
 }

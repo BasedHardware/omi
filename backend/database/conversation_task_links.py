@@ -19,6 +19,7 @@ from database.action_items_cache import (
 from database.conversations import document_data_with_revision, is_visible_conversation, prepare_conversation_for_read
 from models.conversation import Conversation
 from models.conversation_tasks import TaskConversationPageRequest
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor
 from utils.conversations import transcribing_hold
 from utils.conversations.fragment_visibility import SETTLING_FIELDS
@@ -85,11 +86,14 @@ def visible_task_presence(
     budget.check()
     eligible = []
     for snapshot in client.get_all(
-        refs, field_paths=['is_locked', 'deleted'], timeout=budget.rpc_timeout(), retry=None
+        refs,
+        field_paths=['is_locked', 'deleted', 'pre_pairing_quarantined', 'home_hidden_reason'],
+        timeout=budget.rpc_timeout(),
+        retry=None,
     ):
         budget.charge()
         data = snapshot.to_dict() or {}
-        if snapshot.exists and not data.get('deleted') and not data.get('is_locked'):
+        if snapshot.exists and not (data.get('deleted') or data.get('is_locked') or is_pre_pairing_quarantined(data)):
             eligible.append(snapshot.id)
     result.update(linked_task_presence(uid, eligible, budget=budget, firestore_client=client))
     return result

@@ -154,6 +154,15 @@ func TestPersonaAndSocial(t *testing.T) {
 	send(t, b.h, "DELETE", "personas/p", "admin", "", 404)
 	send(t, b.h, "GET", "personas/maker", "admin", "", 404)
 	b.seed(t, "users/fixture-anon", data{"display_name": "A"})
+	// Another account's persona holds this username and no Redis latch exists: the claim is
+	// refused before any persona is written.
+	b.seed(t, "plugins_data/held", data{"uid": "fixture-holder", "id": "held", "username": "maker", "category": "other", "capabilities": []string{"persona"}})
+	send(t, b.h, "GET", verify, "fixture-anon", "", 409)
+	if doc, err := b.docs.Raw.Doc("plugins_data/created").Get(t.Context()); err == nil && doc.Exists() {
+		t.Fatal("a refused claim wrote a persona")
+	}
+	// An ordinary app's username field never holds a persona name.
+	b.seed(t, "plugins_data/held", data{"uid": "fixture-holder", "id": "held", "username": "maker", "category": "other", "capabilities": []string{"chat"}})
 	send(t, b.h, "GET", verify, "fixture-anon", "", 200, "created")
 	if b.read(t, "plugins_data/created")["persona_prompt"] != "prompt" {
 		t.Fatal("missing prompt")
@@ -184,6 +193,9 @@ func TestPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.seed(t, "users/"+actor+"/conversations/c", data{"is_locked": true})
+	send(t, b.h, "GET", audio, "plugin", "", 404)
+	b.seed(t, "users/"+actor+"/conversations/c", data{"pre_pairing_quarantined": true})
+	send(t, b.h, "HEAD", audio, "plugin", "", 404)
 	send(t, b.h, "GET", audio, "plugin", "", 404)
 	b.seed(t, "users/"+actor+"/conversations/c", data{"is_locked": false})
 	send(t, b.h, "HEAD", audio, "plugin", "", 200)

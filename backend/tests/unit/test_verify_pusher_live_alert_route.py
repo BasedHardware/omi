@@ -539,6 +539,11 @@ def _live_rule(expected: dict[str, Any], **overrides: object) -> dict[str, Any]:
     return rule
 
 
+def test_pusher_control_export_contains_only_guard_rules(verifier: SimpleNamespace) -> None:
+    rules = json.loads(verifier.RULES.read_text(encoding="utf-8"))
+    assert sorted(rule["uid"] for rule in rules) == sorted(verifier.RULE_UIDS)
+
+
 def test_gate_file_contains_every_pusher_finalization_uid(verifier: SimpleNamespace) -> None:
     committed = verifier.load_all_committed_rules()
     gated = verifier.load_gated_uids(committed)

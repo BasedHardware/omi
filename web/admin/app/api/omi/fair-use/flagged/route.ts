@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
 import { getDb } from "@/lib/firebase/admin";
+import { usageType } from "@/lib/deleted-content";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +34,7 @@ export async function GET(request: NextRequest) {
         ...data,
         uid: pathParts.length >= 2 ? pathParts[1] : "",
         id: doc.id,
+        last_classifier_type: usageType(data.last_classifier_type),
         updated_at:
           data.updated_at?.toDate?.()?.toISOString() || data.updated_at,
         created_at:

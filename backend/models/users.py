@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, List, Literal
 
-from pydantic import BaseModel, Field, model_serializer
+from pydantic import BaseModel, Field, field_validator, model_serializer
 
 from config.plan_catalog import PlanType
 
@@ -186,18 +186,6 @@ class SubscriptionPlan(BaseModel):
     legacy: bool = False
 
 
-class TrialMetadata(BaseModel):
-    """Structured trial state for desktop clients to render countdown UI."""
-
-    trial_started_at: Optional[int] = None  # unix seconds
-    trial_ends_at: Optional[int] = None  # unix seconds
-    trial_remaining_seconds: int = 0
-    trial_expired: bool = False
-    trial_duration_seconds: int = 0  # configured trial length
-    trial_features: List[str] = []
-    plan_after_trial: str = 'Free'  # display name of fallback plan
-
-
 class PhoneCallQuota(BaseModel):
     """Phone call feature access + remaining-quota snapshot for the client."""
 
@@ -222,6 +210,22 @@ class TranscriptionAllowanceSnapshot(BaseModel):
     mode: str
     remaining_seconds: Optional[int] = None
     reason: str = ''
+    # False: this free plan has no monthly cloud minutes (phone transcription, trial or paid plan only).
+    # Older clients ignore it; absent or true is the monthly allowance.
+    monthly_cloud_minutes: bool = True
+    # False: uploaded or kept recordings are refused and stay on the phone, whatever minutes remain for live audio.
+    uploads_use_cloud_minutes: bool = True
+    # Unix seconds, like the other subscription clocks. When the one-time 7-day cloud window after a Free
+    # account's first pendant pairing ends, or ended (the value stays after it passes). Omitted for paid
+    # accounts, accounts with no recorded pairing, and accounts the cloud admission policy does not cover.
+    pairing_cloud_window_ends_at: Optional[int] = None
+
+    @model_serializer(mode='wrap')
+    def omit_absent_pairing_window(self, handler):
+        data = handler(self)
+        if data.get('pairing_cloud_window_ends_at') is None:
+            data.pop('pairing_cloud_window_ends_at', None)
+        return data
 
 
 class HeldAudioRecording(BaseModel):
@@ -442,10 +446,15 @@ class UserSubscriptionResponse(BaseModel):
         return data
 
 
-class AvailableLanguage(BaseModel):
-    code: str
-    name: str
+class AIUserProfileResponse(BaseModel):
+    profile_text: str | None = None
+    generated_at: Optional[str] = None
+    data_sources_used: int | None = None
+    source: Optional[str] = None
+    refreshed_at: Optional[str] = None
 
-
-class AvailableLanguagesResponse(BaseModel):
-    languages: List[AvailableLanguage]
+    @field_validator('generated_at', mode='before')
+    @classmethod
+    def legacy_generated_at(cls, value: object) -> object:
+        # Older desktop profiles stored a Firestore Timestamp instead of an ISO string.
+        return value.isoformat() if isinstance(value, datetime) else value

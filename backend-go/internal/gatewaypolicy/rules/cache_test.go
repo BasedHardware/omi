@@ -142,6 +142,24 @@ func TestOutlineSwitchTurnsExplicitIntoImplicit(t *testing.T) {
 	if _, hasOptions := plan.Request["prompt_cache_options"]; plan.Decision.Mode != CacheImplicit || hasOptions {
 		t.Errorf("switch off: mode %q options %v, want implicit and no options", plan.Decision.Mode, hasOptions)
 	}
+
+	marked := map[string]any{
+		"prompt_cache_key":     "caller",
+		"prompt_cache_options": explicitCacheOptions(),
+		"messages": []any{
+			message("system", []any{textPart("instructions", true)}),
+			message("user", []any{textPart("transcript", true), textPart("tail", false)}),
+		},
+	}
+	before := encoded(marked)
+	plan = PlanCache(c, switches, lane, luna(), marked, fakeDigest)
+	want := map[string]any{"messages": []any{
+		message("system", []any{textPart("instructions", false)}),
+		message("user", []any{textPart("transcript", false), textPart("tail", false)}),
+	}}
+	if plan.Decision.Mode != CacheImplicit || encoded(plan.Request) != encoded(want) || encoded(marked) != before {
+		t.Errorf("switch off: want implicit, unmarked copy, got %+v", plan)
+	}
 }
 
 func TestScopeCacheKey(t *testing.T) {

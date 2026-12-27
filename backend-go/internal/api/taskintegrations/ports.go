@@ -8,10 +8,15 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// PureRead exposes only fenced reads. No route in this unit populates a cache.
-type PureRead interface {
+// StatusReads backs the two integration status GETs.
+type StatusReads interface {
 	Status(context.Context, apix.Call) (Status, error)
 	Default(context.Context, apix.Call) (Default, error)
+}
+
+// PureRead exposes only reads. No route in this unit populates a cache.
+type PureRead interface {
+	StatusReads
 	Debug(context.Context, apix.Call, DebugRequest) (Document, error)
 }
 
@@ -56,9 +61,16 @@ type Mutation struct {
 }
 
 // Connection contains the entire permitted provider projection for the status API.
+// The ids say where tasks go; null means nothing is chosen.
 type Connection struct {
-	AppKey    AppKey `json:"app_key"`
-	Connected bool   `json:"connected"`
+	AppKey        AppKey  `json:"app_key"`
+	Connected     bool    `json:"connected"`
+	WorkspaceGID  *string `json:"workspace_gid"`
+	ProjectGID    *string `json:"project_gid"`
+	TeamID        *string `json:"team_id"`
+	SpaceID       *string `json:"space_id"`
+	ListID        *string `json:"list_id"`
+	DefaultListID *string `json:"default_list_id"`
 }
 
 // Default is the selected app, even when it has no provider document.

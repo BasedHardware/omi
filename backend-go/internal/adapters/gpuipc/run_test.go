@@ -250,6 +250,29 @@ func TestFlightCancellationFailureAndOrdering(t *testing.T) {
 	}
 }
 
+func TestFlightFatalPreservesFinishedSibling(t *testing.T) {
+	c, remote := pipe(t)
+	first := newRequest(t.Context(), 1, []byte{1, 2}, nil)
+	second := newRequest(t.Context(), 2, []byte{1, 2}, nil)
+	done := make(chan bool, 1)
+	go func() { done <- c.exchange([]*request{first, second}) }()
+	if frame(t, remote, flightStart) != 2 || frame(t, remote, work) != 1 || frame(t, remote, work) != 2 {
+		t.Fatal("expected a flight of units 1 and 2")
+	}
+	if _, err := remote.Write(append(response(1, result), response(2, fatal)...)); err != nil {
+		t.Fatal(err)
+	}
+	if !<-done {
+		t.Fatal("fatal reply did not retire the socket")
+	}
+	if first.err != nil || string(first.reply.Result) != "{}" {
+		t.Fatalf("unit 1: result=%s err=%v", first.reply.Result, first.err)
+	}
+	if !errors.Is(second.err, ErrInference) || second.reply.Result != nil {
+		t.Fatalf("unit 2: result=%s err=%v", second.reply.Result, second.err)
+	}
+}
+
 func TestFlightRechecksAreBoundToMember(t *testing.T) {
 	c, remote := pipe(t)
 	a := newRequest(t.Context(), 11, []byte{1, 2}, nil)

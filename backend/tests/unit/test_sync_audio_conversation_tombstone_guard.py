@@ -17,6 +17,7 @@ from fastapi import HTTPException
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
+from database import conversation_tombstones
 from database import conversations as conversations_db
 from routers import sync as sync_routes
 
@@ -44,6 +45,11 @@ def _make_conversation(
         'created_at': 1704067200,
         'discarded': False,
     }
+
+
+@pytest.fixture(autouse=True)
+def no_deletion_marker(monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
 
 
 class TestPrecacheConversationAudio:

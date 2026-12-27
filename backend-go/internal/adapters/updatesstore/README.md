@@ -1,9 +1,8 @@
 # updatesstore: Redis caches and the Firestore registry
 
-Implements the release-list cache and the channel pointer cache that
-`backend/utils/github_releases.py` and `backend/utils/desktop_update_resolver.py` keep through
-`database/redis_db.py`'s generic cache. Both runtimes read and write the same keys
-(`cache:` + base64 of the path), so the values stay in Python's shape: a release list is the
+Implements the release-list cache and the channel pointer cache. Python writers in
+`backend/database/desktop_update_cache.py` share the pointer keys and format through
+`database/redis_db.py`. Keys use `cache:` + base64 of the path. A release list is the
 JSON list of releases exactly as GitHub sent them, and a pointer is
 `{"pointer": …, "manifest": …, "cached_at": …}`.
 
@@ -33,11 +32,11 @@ Tests run on the Firestore emulator and a real Redis server. Redis tests use dis
 | A cached list, as Python writes it, is served without asking GitHub. | `TestACachedListIsServedWithoutAskingGitHub` |
 | A miss refreshes with the feed's own tag filter; a complete list is recorded, exactly as GitHub sent it, as live (300 s) and last good (24 h) with its time. | `TestAMissRefreshesFromGitHubAndRecordsTheListAsLiveAndLastGood`, `TestTheFirmwareFeedKeepsFirmwareTags` |
 | A refresh that fails or finds nothing serves the last good list with its age, caches it for 60 s, and never rewrites or extends the last good copy. | `TestAFailedRefreshServesTheLastGoodListWithItsAgeAndNeverOverwritesIt`, `TestALastGoodListWithoutARecordedTimeIsServedWithUnknownAge` |
-| A failed refresh with no last good list (absent, empty or not a list) is `ErrUnavailable`, never an empty list, and nothing is cached. | `TestAFailedRefreshWithNoLastGoodListIsUnavailableNotEmpty` |
+| A failed refresh with no last good list (absent, empty or not a list) serves what it read, possibly nothing, caches it for 60 s under the live key and never records it as last good, as Python does (U1); a refresh cut short because the request ended writes nothing. The recorded Python case replays equal in `cmd/apidreplay` (`TestUpdatesAFailedRefreshWithNoLastGoodListReplaysPythonsRecordedAnswer`). | `TestAFailedRefreshWithNoLastGoodListServesWhatItReadForAMinuteAsPython`, `TestARefreshCutShortBecauseTheRequestEndedServesAndWritesNothing` |
 | A complete refresh with nothing matching, and no last good list, is an empty answer cached for 60 s and is not recorded as good. | `TestAnEmptyRefreshWithNoLastGoodListIsAnAnswerCachedForAMinute` |
 | A refresh that stopped at the page cap is served, recorded and counted. | `TestACappedRefreshIsServedRecordedAndCounted` |
 | A cached value that is not a list is a miss and is counted; a list item that is not a release is left out and counted. | `TestACachedValueThatIsNotAListIsAMissAndIsCounted`, `TestACachedItemThatIsNotAReleaseIsLeftOutAndCounted` |
-| With Redis down a list still comes from GitHub, and a failed refresh is `ErrUnavailable`. | `TestWithRedisDownTheListStillComesFromGitHubAndAFailedRefreshIsUnavailable` |
+| With Redis down a list still comes from GitHub, and a failed refresh serves what it read. | `TestWithRedisDownTheListStillComesFromGitHubAndAFailedRefreshServesWhatItRead` |
 | A load for a request that ended touches nothing. | `TestALoadForARequestThatEndedTouchesNothing` |
 | A pointer cached by Python (`json.dumps(default=str)`, so `updated_at` is `str(datetime)`) is served, and its last good age is read from `cached_at`. | `TestAPointerCachedByPythonIsServed` |
 | Remembering a pointer writes the live (300 s) and last good (30 d) copies in the shape Python validates, with times `datetime.fromisoformat` reads. | `TestRememberWritesBothCopiesInTheShapePythonReads` |
@@ -47,4 +46,4 @@ Tests run on the Firestore emulator and a real Redis server. Redis tests use dis
 | A pointer is resolved from the live cache, then the store (and remembered), then the last good copy; an unreadable store with no last good copy is "invalid", not "absent". | `TestAPointerIsResolvedFromTheCacheThenTheStoreThenTheLastGoodCopy` |
 | A cached pointer older than one this process already read from the store is read again, not served. | `TestACachedPointerOlderThanOneThisProcessReadIsReadAgainNotServed` |
 | A late Go publisher cannot replace a newer live or last-known-good pointer. | `TestLateGoCacheWriterCannotReplaceEitherNewerCopy` |
-| The unit, on the real cache, serves a list cached by Python without asking GitHub and answers 503 when GitHub is down and nothing is cached. | `TestTheUnitServesFirmwareThroughTheRealCacheAndSaysAskAgainWhenItCannot` |
+| The unit, on the real cache, serves a list cached by Python without asking GitHub and answers Python's 404 when GitHub is down and nothing is cached (U1). | `TestTheUnitServesFirmwareThroughTheRealCacheAndAnswersAsPythonWhenGitHubIsDown` |

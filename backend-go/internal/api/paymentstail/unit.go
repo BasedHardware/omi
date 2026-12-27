@@ -62,7 +62,7 @@ func Unit(p Ports) apix.Unit {
 	reconcile.Timeout = apix.TimeoutSyncJob
 	plans := limited("storefront:plans", 12, time.Minute)
 	plans.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
-	return apix.Unit{Name: "paymentstail", Reasons: Reasons(), Routes: []apix.Route{
+	return apix.Unit{Name: "paymentstail", Reasons: Reasons(), Routes: append([]apix.Route{
 		{Method: "POST", Pattern: "/v1/payments/checkout-session", Policy: user, Handle: p.checkout},
 		{Method: "POST", Pattern: "/v1/payments/upgrade-subscription", Policy: user, Handle: p.upgrade},
 		{Method: "DELETE", Pattern: "/v1/payments/subscription", Policy: user, Handle: p.cancel},
@@ -72,13 +72,9 @@ func Unit(p Ports) apix.Unit {
 		{Method: "GET", Pattern: "/v1/stripe/supported-countries", Policy: public, Handle: p.countries},
 		{Method: "GET", Pattern: "/v1/stripe/onboarded", Policy: user, Handle: p.onboarded},
 		{Method: "POST", Pattern: "/v1/stripe/refresh/{account_id}", Policy: user, Handle: p.refresh},
-		{Method: "GET", Pattern: "/v1/stripe/return/{account_id}", Policy: public, Handle: p.returned},
 		{Method: "POST", Pattern: "/v1/paypal/payment-details", Policy: user, Handle: p.paypalSave},
 		{Method: "GET", Pattern: "/v1/paypal/payment-details", Policy: user, Handle: p.paypalGet},
-		{Method: "GET", Pattern: "/v1/payments/success", Policy: public, Handle: p.success},
-		{Method: "GET", Pattern: "/v1/payments/cancel", Policy: public, Handle: p.cancelled},
 		{Method: "POST", Pattern: "/v1/payments/customer-portal", Policy: user, Handle: p.portal},
-		{Method: "GET", Pattern: "/v1/payments/portal-return", Policy: public, Handle: p.portalReturn},
 		{Method: "GET", Pattern: "/v1/payment-methods/status", Policy: user, Handle: p.methods},
 		{Method: "POST", Pattern: "/v1/payment-methods/default", Policy: user, Handle: p.setMethod},
 		{Method: "GET", Pattern: "/v1/apps/{app_id}/subscription", Policy: user, Handle: p.appRead},
@@ -102,7 +98,7 @@ func Unit(p Ports) apix.Unit {
 		{Method: "POST", Pattern: "/v2/internal/play-billing/rtdn", Policy: notification, Handle: p.rtdn},
 		{Method: "POST", Pattern: "/v2/internal/play-billing/reconcile", Policy: reconcile, Handle: p.reconcile},
 		{Method: "POST", Pattern: "/v1/payments/onboarding-paywall-tests", Policy: user, Handle: p.onboarding},
-	}}
+	}, ReturnPages().Routes...)}
 }
 
 type object = map[string]any

@@ -23,6 +23,7 @@ import 'package:omi/utils/share_links.dart';
 import 'package:omi/pages/apps/app_detail/reviews_list_page.dart';
 import 'package:omi/pages/apps/app_detail/reviews_section.dart';
 import 'package:omi/pages/apps/app_detail/app_summary.dart';
+import 'package:omi/pages/apps/app_detail/mcp_reconnect_section.dart';
 import 'package:omi/pages/apps/app_home_web_page.dart';
 import 'package:omi/pages/apps/markdown_viewer.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
@@ -58,6 +59,7 @@ class AppDetailPage extends StatefulWidget {
   final Future<ApiResult<AppSetupStatus>> Function(String?) setupChecker;
   final void Function(BuildContext context, App app) openAppHome;
   final Future<bool> Function(Uri)? launchSetupUrl;
+  final Future<String?> Function(String appId) authorizeMcp;
 
   const AppDetailPage({
     super.key,
@@ -70,6 +72,7 @@ class AppDetailPage extends StatefulWidget {
     this.setupChecker = getAppSetupStatus,
     this.openAppHome = _routeToAppHome,
     this.launchSetupUrl,
+    this.authorizeMcp = authorizeMcpServer,
     this.detailReader,
     this.setupProbeTimeout = const Duration(seconds: 20),
     this.setupWaitTimeout = const Duration(minutes: 5),
@@ -96,6 +99,7 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
   Map<String, dynamic>? _confirmedCancellation;
   bool _cancellationUnconfirmed = false;
   int _subscriptionRead = 0;
+  bool _subscriptionFailed = false;
   bool _isCancelingSubscription = false;
   Timer? _paymentCheckTimer;
   Timer? _openHomeTimer;
@@ -155,7 +159,9 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
     if (widget.app.isPaid) {
       final read = ++_subscriptionRead;
       final subscriptionResponse = await widget.subscriptionLoader(widget.app.id);
-      if (mounted && read == _subscriptionRead && subscriptionResponse != null) {
+      if (!mounted || read != _subscriptionRead) return;
+      setState(() => _subscriptionFailed = subscriptionResponse == null);
+      if (subscriptionResponse != null) {
         setState(() {
           _subscriptionData = subscriptionResponse;
           if (subscriptionResponse['has_cancellable_subscription'] == true) {
@@ -251,9 +257,10 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       _retryFailedBillingRead();
-      // Load details first: a transport-backed app's home URL carries a one-use
-      // launch grant that only a fresh details response contains.
+      // Load details first: a transport-backed app's home and setup-status URLs carry
+      // grants that only a fresh details response contains.
       final loaded = await _refreshAppDetails();
+      if (mounted) unawaited(checkSetupCompleted());
       if (loaded &&
           mounted &&
           ModalRoute.of(context)?.isCurrent == true &&
@@ -263,10 +270,7 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
         widget.openAppHome(context, app);
       }
     });
-    if (app.worksExternally()) {
-      checkSetupCompleted();
-      _loadSetupInstructionsMarkdown();
-    }
+    if (app.worksExternally()) _loadSetupInstructionsMarkdown();
   }
 
   /// Opens the app's home page with a launch grant fetched for this open. A grant
@@ -547,15 +551,26 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
                   if (app.isRejected())
                     AppDetailNotice(icon: FontAwesomeIcons.circleExclamation, text: l10n.appRejectedMessage),
                   if (app.isDisabled()) _buildDisabledNotice(),
+                  if (!isLoading && app.needsMcpSignIn && app.isOwner(SharedPreferencesUtil().uid))
+                    McpReconnectSection(
+                      app: app,
+                      readApp: () => widget.detailReader?.call(app.id) ?? appProvider.getAppDetails(app.id),
+                      authorizeServer: widget.authorizeMcp,
+                      onReconnected: (fresh) => setState(() => app = fresh),
+                    ),
                   const SizedBox(height: OmiSpacing.xl),
-                  if (_detailFailed) ...[
+                  // Without its subscription a paid app shows no way to cancel: say so instead.
+                  if (_detailFailed || (_subscriptionFailed && app.isUserPaid)) ...[
                     AppDetailNotice(icon: FontAwesomeIcons.circleInfo, text: l10n.connectionErrorDesc),
-                    OmiButton.secondary(
-                        key: const Key('app-detail-retry'),
-                        label: l10n.tryAgain,
-                        onPressed: () async {
-                          await _refreshAppDetails();
-                        }),
+                    const SizedBox(height: OmiSpacing.sm),
+                    Center(
+                      child: OmiButton.secondary(
+                          key: const Key('app-detail-retry'),
+                          label: l10n.tryAgain,
+                          onPressed: () async {
+                            await _refreshAppDetails();
+                          }),
+                    ),
                   ],
                   if (hasAuthSteps)
                     AppSetupSteps(
@@ -1041,9 +1056,7 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
       appProvider.setSelectedChatAppId(app.id);
       await messageProvider.refreshMessages();
       final selectedApp = await appProvider.getAppFromId(app.id);
-      if (messageProvider.messages.isEmpty) {
-        messageProvider.sendInitialAppMessage(selectedApp);
-      }
+      messageProvider.greetIfEmpty(selectedApp);
       PlatformManager.instance.analytics.appDetailChatClicked(appId: app.id, appName: app.name);
       if (mounted) await openChatSheet(context, const ChatPage(isPivotBottom: false));
     } finally {

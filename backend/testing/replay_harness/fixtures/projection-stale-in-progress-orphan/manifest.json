@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "projection-stale-in-progress-orphan",
+  "tier": "S",
+  "scrub": "synthetic-structure-only",
+  "seed_blob_sha256": [
+    "3f22ef323ef289f9a2b8b412b043e3f43d892f06d34c59d9d35a8a5f91bd4de5"
+  ],
+  "created": "2026-12-22T00:00:00Z",
+  "prod_evidence": {},
+  "notes": "Live transcription saved text, then the session died. The row is still in progress past the cutoff and no finalization job owns it.",
+  "stages": {
+    "projection": {
+      "expect_stop_stage": "projection",
+      "expect_reason": "^projection:stale_in_progress_orphan$"
+    }
+  }
+}

@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 func TestNamedTaskAndBackfill(t *testing.T) {
@@ -81,6 +83,52 @@ func TestQueueAndPrivacy(t *testing.T) {
 	}
 }
 
+func TestRequeueRecord(t *testing.T) {
+	db := docstoretest.Open(t)
+	s := Store{DB: db.Store, Clock: clock.Fixed{T: time.Unix(1700000000, 0)}}
+	for _, tc := range []struct {
+		reason            string
+		blocked, accepted bool
+	}{
+		{"record_barrier_aged", false, true},
+		{"record_admission_refused", false, true},
+		{"held_expired", false, false},
+		{"record_barrier_aged", true, false},
+		{"record_admission_refused", true, false},
+	} {
+		f := fixture{db: db}
+		f.put(t, "batch_pipeline_privacy/"+digest("u"), row{"blocked": tc.blocked})
+		const path = "batch_pipeline_dev_jobs/record"
+		written := f.put(t, path, row{
+			"owner_id": "u", "state": "dead", "dead_letter_reason": tc.reason, "audio_uri": "gs://retained",
+			"record_dead_letter_at": 100, "record_dead_letter_deadline_at": 90, "merge_pending": false,
+		})
+		req := pipelinehttp.Batch{Action: "requeue-record", Stage: "dev", Leases: []pipelinehttp.Lease{{SegmentID: "record"}}}
+		out, err := s.Batch(t.Context(), service(t), req)
+		if err != nil || (len(out.Accepted) == 1) != tc.accepted || (out.Held["record"] == "privacy_blocked") != tc.blocked {
+			t.Fatalf("%+v: %+v %v", tc, out, err)
+		}
+		doc, err := db.Raw.Doc(path).Get(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !tc.accepted {
+			if !doc.UpdateTime.Equal(written) {
+				t.Fatalf("refused requeue mutated %+v", tc)
+			}
+			continue
+		}
+		m := doc.Data()
+		if m["state"] != "record_pending" || m["available_at"] != seconds(s.Clock.Now()) || m["merge_pending"] != false ||
+			m["dead_letter_reason"] != nil || m["record_dead_letter_at"] != nil || m["record_dead_letter_deadline_at"] != nil || m["audio_uri"] != "gs://retained" {
+			t.Fatalf("unexpected requeue for %s: %+v", tc.reason, m)
+		}
+		if again, err := s.Batch(t.Context(), service(t), req); err != nil || len(again.Accepted) != 0 {
+			t.Fatalf("repeated requeue: %+v %v", again, err)
+		}
+	}
+}
+
 func TestAgeAndWake(t *testing.T) {
 	f := open(t)
 	key, wake := strings.Repeat("c", 64), strings.Repeat("a", 32)
@@ -143,7 +191,7 @@ func TestComputePolicy(t *testing.T) {
 
 func TestParkedRetention(t *testing.T) {
 	const now = 59*86400 + 100
-	m := row{"state": "quarantine_parked", "recovery_state": "parked", "merge_pending": false, "quarantine_reason": "worker_failed", "audio_uri": "gs://based-hardware-batch-pipeline-staging/a"}
+	m := row{"state": "quarantine_parked", "recovery_state": "parked", "merge_pending": false, "quarantine_reason": "worker_failed", "audio_uri": "gs://based-hardware-batch-pipeline-staging/batch-pipeline/ns/session-staging/a"}
 	check := func(want bool) {
 		t.Helper()
 		patch, ok := redrive(m, "requeue-quarantined", now)
@@ -158,6 +206,13 @@ func TestParkedRetention(t *testing.T) {
 	check(false)
 	m["audio_staged_at"] = 100.1
 	check(true)
+	// Kept inputs have no age limit, but still need a usable clock.
+	m["audio_uri"], m["audio_staged_at"] = "gs://based-hardware-batch-pipeline-staging/batch-pipeline/ns/owners/a", 1.0
+	check(true)
+	delete(m, "audio_staged_at")
+	delete(m, "enqueued_at")
+	check(false)
+	m["enqueued_at"] = int64(101)
 	delete(m, "audio_uri")
 	check(false)
 }

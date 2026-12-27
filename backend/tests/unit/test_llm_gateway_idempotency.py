@@ -5,12 +5,14 @@ import sqlite3
 import subprocess
 from threading import Event
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 from uuid import uuid4
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import AlreadyExists
 import pytest
 import yaml
 
@@ -296,3 +298,66 @@ def test_cancellation_does_not_release_a_running_settlement_permit(monkeypatch):
                 permits.release()
 
     asyncio.run(exercise())
+
+
+def test_fresh_claim_create_transaction_does_not_read_the_missing_claim(monkeypatch):
+    monkeypatch.setenv(idempotency_store.ACTIVE_SECRET_ENV, 'x' * 32)
+    monkeypatch.delenv(idempotency_store.SECONDARY_SECRET_ENV, raising=False)
+    monkeypatch.setattr(idempotency_store.firestore, 'transactional', lambda target: target)
+    docs = {}
+    transactions = []
+
+    class FakeReference:
+        def __init__(self, path):
+            self.path = path
+
+        def collection(self, name):
+            return FakeCollection(f'{self.path}/{name}')
+
+        def get(self, *, transaction: Any = None, timeout: Any = None):
+            transaction.reads.append(self.path)
+            data = docs.get(self.path)
+            return SimpleNamespace(exists=data is not None, to_dict=lambda: data)
+
+    class FakeCollection:
+        def __init__(self, path):
+            self.path = path
+
+        def document(self, document_id):
+            return FakeReference(f'{self.path}/{document_id}')
+
+    class FakeTransaction:
+        def __init__(self, *, read_only=False):
+            self.reads = []
+            self.read_only = read_only
+            transactions.append(self)
+
+        def create(self, reference, data):
+            if reference.path in docs:
+                raise AlreadyExists(reference.path)
+            docs[reference.path] = data
+
+    class FakeClient:
+        def collection(self, name):
+            return FakeCollection(name)
+
+        def transaction(self, *, read_only=False):
+            return FakeTransaction(read_only=read_only)
+
+    operation = idempotency_store.Operation('unit-owner', 'unit-doc', 'local')
+    store = idempotency_store.Store(operation, client=FakeClient())
+    claim_path = f'users/unit-owner/{idempotency_store.CLAIMS}/unit-doc'
+
+    assert store.claim_or_replay(b'canonical') is None
+    create_transaction = transactions[-1]
+    assert not create_transaction.read_only
+    assert claim_path not in create_transaction.reads
+    assert 'account_deletions/unit-owner' in create_transaction.reads
+    assert docs[claim_path]['state'] == 'pending'
+
+    replay = idempotency_store.Store(operation, client=FakeClient())
+    with pytest.raises(idempotency_store.IdempotencyError) as raised:
+        replay.claim_or_replay(b'canonical')
+    assert (raised.value.status, raised.value.code) == (409, 'idempotency_pending')
+    assert transactions[-1].read_only
+    assert claim_path in transactions[-1].reads

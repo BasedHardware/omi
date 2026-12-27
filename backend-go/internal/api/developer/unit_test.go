@@ -15,14 +15,16 @@ import (
 )
 
 type scenario struct {
-	names   []string
-	page    *developer.Page
-	window  developer.PageQuery
-	events  []string
-	scopes  []string
-	deleted bool
-	outage  string
-	refuse  string
+	names       []string
+	page        *developer.Page
+	summaryDoc  developer.Document
+	grantReason string
+	window      developer.PageQuery
+	events      []string
+	scopes      []string
+	deleted     bool
+	outage      string
+	refuse      string
 }
 
 func (s *scenario) Authenticate(_ context.Context, class apix.AuthClass, _ apix.Input) (apix.Principal, *apix.Error) {
@@ -266,10 +268,18 @@ func (r reads) ListKeys(_ context.Context, _ apix.Call, mcp bool) ([]developer.D
 	return []developer.Document{r.record("keys")}, nil
 }
 func (r reads) Summaries(context.Context, apix.Call, developer.SummaryQuery) ([]developer.Document, error) {
-	return []developer.Document{r.record("summaries")}, nil
+	row := r.record("summaries")
+	if r.s.summaryDoc != nil {
+		return []developer.Document{r.s.summaryDoc}, nil
+	}
+	return []developer.Document{row}, nil
 }
 func (r reads) Summary(context.Context, apix.Call, string) (developer.Document, error) {
-	return r.record("summary"), nil
+	row := r.record("summary")
+	if r.s.summaryDoc != nil {
+		return r.s.summaryDoc, nil
+	}
+	return row, nil
 }
 func (r reads) People(context.Context, apix.Call) ([]developer.Document, error) {
 	return []developer.Document{r.record("people")}, nil
@@ -282,7 +292,7 @@ func (r reads) Screen(context.Context, apix.Call, developer.ScreenQuery) ([]deve
 }
 func (r reads) MemoryGrant(context.Context, apix.Call) (string, error) {
 	r.record("grant")
-	return "", nil
+	return r.s.grantReason, nil
 }
 func (r reads) ConversationPage(context.Context, apix.Call, developer.PageQuery) (developer.Page, error) {
 	row := r.record("conversations")
@@ -410,5 +420,63 @@ func TestActionItemBudget(t *testing.T) {
 	resp := request(t, s.handler(t), http.MethodGet, "/v1/dev/user/action-items")
 	if resp.Code != 200 || resp.Header().Get("X-Omi-List-Truncated") != "true" {
 		t.Fatalf("truncated read: %d %v", resp.Code, resp.Header())
+	}
+}
+
+func TestDailySummaryMemoryRedaction(t *testing.T) {
+	t.Parallel()
+	secretText := "Planted memory fact beta-7712"
+	doc := func() developer.Document {
+		return developer.Document{
+			"id":                        "sum-1",
+			"date":                      "2026-12-13",
+			"headline":                  "Roadmap sync",
+			"memories_learned":          []any{map[string]any{"memory_id": "m-7712", "content": secretText, "category": "interesting"}},
+			"memories_learned_count":    1,
+			"memories_learned_coverage": "bounded_review_selection_max_3_from_600_newest_updated",
+			"stats": map[string]any{
+				"total_conversations":    3,
+				"memories_created":       5,
+				"memories_learned_count": 1,
+			},
+		}
+	}
+
+	for _, path := range []string{"/v1/dev/user/daily-summaries", "/v1/dev/user/daily-summaries/sum-1"} {
+		t.Run("conversations-only:"+path, func(t *testing.T) {
+			t.Parallel()
+			s := scenario{scopes: []string{"conversations:read"}, summaryDoc: doc()}
+			resp := request(t, s.handler(t), http.MethodGet, path)
+			body := resp.Body.String()
+			if resp.Code != 200 || strings.Contains(body, secretText) || strings.Contains(body, "memories_learned_count") || strings.Contains(body, "memories_learned_coverage") || strings.Contains(body, "memories_created") || !strings.Contains(body, `"memories_learned":[]`) {
+				t.Fatalf("expected redacted summary, got %d body=%s", resp.Code, body)
+			}
+			if slices.Contains(s.events, "grant") {
+				t.Fatalf("conversations:read-only key should not check memory grant: %v", s.events)
+			}
+		})
+
+		t.Run("memories-scope-grant-denied:"+path, func(t *testing.T) {
+			t.Parallel()
+			s := scenario{scopes: []string{"conversations:read", "memories:read"}, grantReason: "missing_grant", summaryDoc: doc()}
+			resp := request(t, s.handler(t), http.MethodGet, path)
+			body := resp.Body.String()
+			if resp.Code != 200 || strings.Contains(body, secretText) || !strings.Contains(body, `"memories_learned":[]`) {
+				t.Fatalf("expected redacted summary on denied grant, got %d body=%s", resp.Code, body)
+			}
+			if !slices.Contains(s.events, "grant") {
+				t.Fatalf("expected memory grant check: %v", s.events)
+			}
+		})
+
+		t.Run("memories-scope-grant-allowed:"+path, func(t *testing.T) {
+			t.Parallel()
+			s := scenario{scopes: []string{"conversations:read", "memories:read"}, summaryDoc: doc()}
+			resp := request(t, s.handler(t), http.MethodGet, path)
+			body := resp.Body.String()
+			if resp.Code != 200 || !strings.Contains(body, secretText) {
+				t.Fatalf("expected memories preserved on allowed grant, got %d body=%s", resp.Code, body)
+			}
+		})
 	}
 }

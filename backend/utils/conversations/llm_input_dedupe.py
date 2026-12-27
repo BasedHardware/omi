@@ -6,7 +6,12 @@ objects fail closed instead of silently stringifying two distinct inputs alike.
 
 from __future__ import annotations
 
-from config.llm_input_versions import NOTES_UNSCALED_PREVIOUS_VERSION, NOTES_REUSABLE_PREVIOUS_VERSIONS, prompt_version
+from config.llm_input_versions import (
+    L1_REUSABLE_PREVIOUS_VERSIONS,
+    NOTES_REUSABLE_PREVIOUS_VERSIONS,
+    NOTES_UNSCALED_PREVIOUS_VERSION,
+    prompt_version,
+)
 from config.memory_l1_admission import noise_skip_enabled
 from config.llm_input_legacy import (
     LEGACY_DEPENDENCY_VERSIONS,
@@ -29,10 +34,10 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Any
 
+import openai
 from prometheus_client import Counter
 from pydantic import BaseModel, ValidationError
 from models.structured import Structured
-from utils.other.request_deadline import call_from_segments_enrichment
 from utils.conversations.processing_steps import blocking_step, run_inline
 from utils.summary_quality import clean_structured, capture_availability
 
@@ -44,6 +49,8 @@ from utils.sync.repeat_work_metrics import record_feature
 from utils.task_intelligence import reminder_policy
 from database import notes_quality_repair
 from utils.observability.fallback import record_fallback
+from config.llm_spend import memory_model_call_reuse_enabled
+from utils.observability import memory_call_reuse
 from utils.observability.reasons import NotesQualityRepairReason, ReasonFamily, reason_label
 
 SKIPPED = Counter(
@@ -186,7 +193,9 @@ def _matches(saved: str | None, feature: str, inputs: Any, digest: str) -> bool:
     # still apply. A dependency bump deliberately recomputes once per input.
     implementations = {stable_implementation(feature), _legacy_implementation_digest(feature)}
     unscaled_notes = feature == 'notes' and isinstance(inputs, dict) and 'scaled_detail' not in inputs
-    compatibility_version = NOTES_UNSCALED_PREVIOUS_VERSION if unscaled_notes else prompt_version(feature)
+    compatible_versions = {NOTES_UNSCALED_PREVIOUS_VERSION if unscaled_notes else prompt_version(feature)}
+    if feature == 'l1':
+        compatible_versions.update(L1_REUSABLE_PREVIOUS_VERSIONS)
     if unscaled_notes:
         # Exact unchanged short/flag-off packets reuse notes-3 output, then are
         # restamped with the current digest. This never schedules any work.
@@ -195,7 +204,7 @@ def _matches(saved: str | None, feature: str, inputs: Any, digest: str) -> bool:
     if (
         INSTALLED_DEPENDENCY_VERSIONS == LEGACY_DEPENDENCY_VERSIONS
         and routing_digest() == LEGACY_ROUTING
-        and compatibility_version in LEGACY_PROMPT_VERSIONS[feature]
+        and compatible_versions.intersection(LEGACY_PROMPT_VERSIONS[feature])
     ):
         implementations.update(LEGACY_IMPLEMENTATIONS[feature])
         implementations.update(f'{version}:{routing_digest()}' for version in LEGACY_PROMPT_VERSIONS[feature])
@@ -203,6 +212,9 @@ def _matches(saved: str | None, feature: str, inputs: Any, digest: str) -> bool:
         implementations.update(
             f'{version}:{routing_digest()}:{dependencies}' for version in LEGACY_PROMPT_VERSIONS[feature]
         )
+    if feature == 'l1':
+        suffix = stable_implementation(feature).split(':', 1)[1]
+        implementations.update(f'{version}:{suffix}' for version in L1_REUSABLE_PREVIOUS_VERSIONS)
     if saved and feature == 'notes':
         for version in NOTES_REUSABLE_PREVIOUS_VERSIONS:
             old_inputs = deepcopy(inputs)
@@ -231,12 +243,9 @@ def _stored(uid: str, conversation: Any, *, db_client: Any = None) -> dict[str, 
     return row
 
 
-def _notes_packet_identity(uid: str) -> dict[str, Any]:
-    from config.refactor_modes import serving_for
-    from utils.llm.notes_packet import PACKET_VERSION
-
-    serving = serving_for('NOTES_PACKET_V2_MODE', uid)
-    return {'mode': 'serve' if serving else 'legacy', 'version': PACKET_VERSION if serving else 1}
+# The retired notes-packet-v2 serve arm keyed reuse on this pair. Every account
+# now takes the legacy packet; the literal keeps existing fingerprints valid.
+_NOTES_PACKET_IDENTITY: dict[str, Any] = {'mode': 'legacy', 'version': 1}
 
 
 def _scaled_notes_identity(prefix: Any) -> dict[str, Any] | None:
@@ -260,7 +269,7 @@ def _notes_inputs(uid: str, prefix: Any, arguments: dict[str, Any]) -> dict[str,
     inputs = {
         'prefix': prefix,
         'arguments': arguments,
-        'notes_packet': _notes_packet_identity(uid),
+        'notes_packet': dict(_NOTES_PACKET_IDENTITY),
         # The retired action-items-v2 serve arm keyed reuse on this flag; no account ever served it.
         # The literal keeps existing fingerprints valid.
         'action_items_v2': False,
@@ -300,6 +309,16 @@ def observe_foreground_completion(row: dict[str, Any] | None):
 
 
 def notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dict[str, str] | None, **kwargs):
+    with margin_attribution.conversation_scope(getattr(conversation, 'id', None)):
+        try:
+            return (yield from _notes_steps(uid, conversation, prefix, generate, hashes, **kwargs))
+        except openai.BadRequestError as error:
+            if error.param != 'conversation_cap':
+                raise
+            raise margin_attribution.SummaryCapReached from error
+
+
+def _notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dict[str, str] | None, **kwargs):
     open_loop_out = kwargs.pop('open_loop_out', None)
     if kwargs.get('task_intelligence_capture') and reminder_policy.enabled():
         kwargs['reminder_source'] = reminder_policy.source_input(conversation)
@@ -311,7 +330,7 @@ def notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dict
             return (yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs))
     inputs = _notes_inputs(uid, prefix, kwargs)
     digest = fingerprint('notes', inputs)
-    row = call_from_segments_enrichment(_stored, uid, conversation) if getattr(conversation, 'id', None) else {}
+    row = _stored(uid, conversation) if getattr(conversation, 'id', None) else {}
     saved = None
     repair_inputs = deepcopy(inputs)
     scaled_repair = repair_inputs.get('scaled_detail')
@@ -451,11 +470,32 @@ def invalidate_l1(uid: str, conversation: Any, *, db_client: Any = None) -> bool
 def l1_input(uid: str, conversation: Any, inputs: Any, *, db_client: Any = None) -> tuple[str | None, bool]:
     if not dedupe_enabled():
         return None, False
-    digest = fingerprint(
-        'l1',
-        (inputs),
-    )
-    matched = _matches(_stored(uid, conversation, db_client=db_client).get(L1_HASH), 'l1', inputs, digest)
+    digest = fingerprint('l1', inputs)
+    saved = _stored(uid, conversation, db_client=db_client).get(L1_HASH)
+    matched = _matches(saved, 'l1', inputs, digest)
+    # A display translation can land after extraction. Neither the L1 prompt
+    # nor quote/subject binding consumes it. Prove the previous, untranslated
+    # input exactly without changing any stored keys or the source segments.
+    if 'prefix' in inputs and 'segments' in inputs:
+        segments = inputs['segments']
+        if not saved:
+            outcome = 'no_checkpoint'
+        elif matched:
+            outcome = 'exact_checkpoint'
+        elif not memory_model_call_reuse_enabled():
+            outcome = 'disabled'
+        elif not any(getattr(segment, 'translations', None) for segment in segments):
+            outcome = 'no_translation'
+        else:
+            original = {**inputs, 'segments': [s.model_copy(update={'translations': []}) for s in segments]}
+            # A compatible key-mode change must not defeat a translation-only
+            # match. Apply exactly the same compatibility rules as above.
+            original_digest = fingerprint('l1', original)
+            matched = _matches(saved, 'l1', original, original_digest)
+            outcome = 'input_changed'
+            if matched:
+                outcome = 'reused' if saved == original_digest else 'compatible_reuse'
+        memory_call_reuse.record('memory-l1', outcome)
     if matched:
         SKIPPED.labels(feature='l1').inc()
     else:

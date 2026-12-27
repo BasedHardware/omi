@@ -66,7 +66,7 @@ func (c Client) exchange(batch []*request) bool {
 	for _, r := range active {
 		if lost := r.lost(); lost != nil {
 			r.err = lost
-		} else if err != nil && r.err == nil {
+		} else if err != nil && r.err == nil && r.reply.Result == nil {
 			r.err = err
 		}
 	}
@@ -155,7 +155,7 @@ func readFlight(in io.Reader, batch []*request, grant func(*request) error) erro
 			return errors.New("invalid reply order")
 		}
 		// A batch-wide CUDA failure cannot identify the offending member.
-		// Treat it as an ambiguous transport loss for every lease.
+		// Treat it as an ambiguous transport loss for the pending leases.
 		if kind == fatal && len(pending) > 1 {
 			return errors.New("fatal inference flight")
 		}

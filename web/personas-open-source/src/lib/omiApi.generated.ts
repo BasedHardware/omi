@@ -695,6 +695,7 @@ export interface AttentionRetryAllOperation {
 
 export interface AttentionRetryAllResponse {
   operations: Array<AttentionRetryAllOperation>;
+  remaining?: number;
 }
 
 export interface AttentionRetryResponse {
@@ -748,6 +749,7 @@ export interface AudioTimelineProvenance {
 export interface AudioUrlsResponse {
   audio_files: Array<AudioFileUrlInfo>;
   conversation_audio?: ConversationAudioUrlInfo | null;
+  original_file_ids?: Array<string>;
   poll_after_ms?: number | null;
 }
 
@@ -845,6 +847,7 @@ export interface Body_create_app_v1_apps_post {
 export interface Body_create_voice_message_stream_v2_voice_messages_post {
   files: Array<string>;
   language?: string | null;
+  source?: string | null;
 }
 
 export interface Body_import_limitless_data_v1_import_limitless_post {
@@ -953,6 +956,11 @@ export interface BulkMoveConversationsRequest {
 export interface BulkMoveConversationsResponse {
   moved_count?: number;
   status: string;
+}
+
+export interface ButtonAgentSetup {
+  message: string;
+  url: string;
 }
 
 export interface ButtonEventRequest {
@@ -1214,6 +1222,17 @@ export interface CaptureGroupMember {
   started_at?: string | null;
 }
 
+export interface CaptureInterval {
+  ble_frames?: number | null;
+  end_ms: number;
+  pending_ranges?: number | null;
+  pending_wals?: number | null;
+  persisted_frames: number;
+  receipts: number;
+  start_ms: number;
+  upload_attempts: number;
+}
+
 export interface CaptureKey {
   capture_root: string;
   channel?: string;
@@ -1434,6 +1453,7 @@ export interface ChunkDiagnosticsReceipt {
 
 export interface ChunkReport {
   build?: number | null;
+  capture_intervals?: Array<CaptureInterval> | null;
   chunks: Array<Chunk>;
   firmware?: string | null;
   health: Health;
@@ -1453,6 +1473,10 @@ export interface ChunkReport {
 export interface ChunkSpan {
   end: number;
   start: number;
+}
+
+export interface ClaudeRoutine {
+  pasted: string;
 }
 
 export interface CleanerMemory {
@@ -1979,6 +2003,7 @@ export interface CreateCheckoutRequest {
   currency?: string | null;
   price_id: string;
   promotion_code?: string | null;
+  superwall_paywall?: boolean | null;
   trial_days?: number | null;
 }
 
@@ -2201,6 +2226,7 @@ export interface DailySummaryResponse {
   overview?: string | null;
   stats?: DailySummaryDayStats | null;
   unresolved_questions?: Array<DailySummaryUnresolvedQuestion> | null;
+  visibility?: string | null;
   window_end?: string | null;
   window_start?: string | null;
   [key: string]: unknown;
@@ -2515,6 +2541,21 @@ export interface DeveloperTranscriptSegment {
   text: string;
 }
 
+export interface DevicePairingStateRequest {
+  device_key: string;
+  firmware_version?: string | null;
+  mark_paired?: boolean;
+}
+
+export interface DevicePairingStateResponse {
+  account_created_at?: string | null;
+  first_device_paired_at?: string | null;
+  first_paired_at?: string | null;
+  first_pairing_seen_at?: string | null;
+  is_first_time_buyer?: boolean | null;
+  previously_paired: boolean;
+}
+
 export interface DeviceToolResultRequest {
   result: Record<string, unknown>;
 }
@@ -2822,6 +2863,20 @@ export interface ExecuteToolResponse {
   result?: string | null;
 }
 
+export interface ExperimentAssignment {
+  arm: string;
+  key: string;
+  payload_json?: string | null;
+}
+
+export interface ExperimentAssignmentsRequest {
+  keys: Array<string>;
+}
+
+export interface ExperimentAssignmentsResponse {
+  assignments: Array<ExperimentAssignment>;
+}
+
 export interface ExternalIntegration {
   actions?: Array<Action> | null;
   app_home_url?: string | null;
@@ -2832,6 +2887,7 @@ export interface ExternalIntegration {
   chat_tools_manifest_url?: string | null;
   is_instructions_url?: boolean;
   mcp_server_url?: string | null;
+  mcp_sign_in_required?: boolean;
   setup_completed_url?: string | null;
   setup_instructions_file_path?: string | null;
   triggers_on?: string | null;
@@ -3303,10 +3359,12 @@ export interface GoogleCalendarEvent {
   attendees?: Array<string>;
   description?: string;
   end_time: string;
+  end_time_local?: string | null;
   event_id: string;
   html_link?: string | null;
   location?: string;
   start_time: string;
+  start_time_local?: string | null;
   title: string;
 }
 
@@ -3453,6 +3511,15 @@ export interface HomeFeedResponse {
   truncated?: boolean;
 }
 
+export interface HostedAgent {
+  agent: string;
+  id: string;
+  last_delivered_at?: string | null;
+  last_delivery_error?: string | null;
+  name: string;
+  ready: boolean;
+}
+
 export interface IgnoredVoice {
   conversation_id: string;
   conversation_started_at?: string | null;
@@ -3466,6 +3533,7 @@ export interface IgnoredVoicesResponse {
 }
 
 export interface ImportJobResponse {
+  cancellation_pending?: boolean;
   conversations_created?: number | null;
   conversations_skipped?: number | null;
   created_at?: string | null;
@@ -3539,6 +3607,25 @@ export interface KnowledgeGraphResponse {
   node_limit?: number | null;
   nodes: Array<Record<string, unknown>>;
   truncated?: boolean;
+}
+
+export interface LeadAgentResponse {
+  hosted_agents?: Array<HostedAgent>;
+  lead_agent_key_id?: string | null;
+}
+
+export interface LeadAgentTestResponse {
+  agent_name: string;
+  error?: string | null;
+  latency_ms?: number | null;
+  mode?: "webhook" | "long_poll" | null;
+  ok: boolean;
+  status_code?: number | null;
+  test_id?: string | null;
+}
+
+export interface LeadAgentUpdate {
+  key_id?: string | null;
 }
 
 export interface LearnedMemoryRef {
@@ -3683,6 +3770,7 @@ export interface McpApiKey {
   last_used_at?: string | null;
   name: string;
   scopes?: Array<string> | null;
+  voice_inbox?: VoiceInboxStatus | null;
 }
 
 export interface McpApiKeyCreate {
@@ -3700,6 +3788,7 @@ export interface McpApiKeyCreated {
   last_used_at?: string | null;
   name: string;
   scopes?: Array<string> | null;
+  voice_inbox?: VoiceInboxStatus | null;
 }
 
 export interface McpAuthorizeResponse {
@@ -4018,6 +4107,8 @@ export interface Message {
   content_blocks?: Array<Record<string, unknown>>;
   created_at: string;
   data_protection_level?: string | null;
+  delivered_at?: string | null;
+  delivery_status?: string | null;
   evidence?: ChatEvidenceEnvelope | null;
   files?: Array<FileChat>;
   files_id?: Array<string>;
@@ -4035,6 +4126,8 @@ export interface Message {
   rating?: number | null;
   report_reason?: string | null;
   reported?: boolean;
+  routed_to_agent_key_id?: string | null;
+  routed_to_agent_name?: string | null;
   sender: MessageSender;
   session_id?: string | null;
   text: string;
@@ -4184,6 +4277,9 @@ export interface OAuthUrlResponse {
 export type OfflineQueueInstruction = "none" | "drain" | "quarantine";
 
 export interface OnboardingPaywallTestsResponse {
+  hard_position?: string | null;
+  paywall_dismissible?: boolean | null;
+  paywall_position?: string | null;
   placement?: string | null;
   trial_terms?: string | null;
 }
@@ -4457,6 +4553,21 @@ export interface PersonRef {
   name: string;
   organization?: string | null;
   person_id: string;
+}
+
+export interface PersonaSources {
+  answered: boolean;
+  id: string;
+  name: string;
+  private: boolean;
+  private_sources?: "allowed" | "public_only" | null;
+  prompt_locked?: boolean;
+  prompt_locked_if_public?: boolean;
+  rebuilding: boolean;
+}
+
+export interface PersonaSourcesUpdate {
+  private_sources: "allowed" | "public_only";
 }
 
 export interface PhoneCallQuota {
@@ -4966,6 +5077,7 @@ export interface RecordingSpeakerRequest {
   is_user?: boolean;
   person_id?: string | null;
   selections?: Array<RecordingSelection>;
+  tapped_line?: RecordingTappedLine | null;
   use_for_speech_training?: boolean;
   voice?: RecordingVoice | null;
   whole_recording?: boolean;
@@ -4981,6 +5093,11 @@ export interface RecordingSpeakerResponse {
 export interface RecordingStaleDetail {
   code: "stale_speaker";
   message: string;
+}
+
+export interface RecordingTappedLine {
+  conversation_id: string;
+  segment_id: string;
 }
 
 export interface RecordingTranscriptMember {
@@ -5063,6 +5180,10 @@ export interface ReminderOrigin {
   speaker_evidence_revision: string;
 }
 
+export interface RemoveFcmTokenRequest {
+  fcm_token: string;
+}
+
 export interface ReorderFoldersRequest {
   folder_ids: Array<string>;
 }
@@ -5081,6 +5202,8 @@ export interface ResponseMessage {
   content_blocks?: Array<Record<string, unknown>>;
   created_at: string;
   data_protection_level?: string | null;
+  delivered_at?: string | null;
+  delivery_status?: string | null;
   evidence?: ChatEvidenceEnvelope | null;
   files?: Array<FileChat>;
   files_id?: Array<string>;
@@ -5098,6 +5221,8 @@ export interface ResponseMessage {
   rating?: number | null;
   report_reason?: string | null;
   reported?: boolean;
+  routed_to_agent_key_id?: string | null;
+  routed_to_agent_name?: string | null;
   sender: MessageSender;
   session_id?: string | null;
   text: string;
@@ -5110,6 +5235,12 @@ export interface RestoreLegacyConversationItemsResponse {
   restored?: number;
   skipped_existing?: number;
   status?: string;
+}
+
+export interface ResumeCheck {
+  conversation_id: string;
+  no_stored_reason?: boolean;
+  recording_session_id: string;
 }
 
 export interface RetentionOfferResponse {
@@ -5300,6 +5431,14 @@ export interface ScreenActivityRow {
   ocrText?: string;
   timestamp: string;
   windowTitle?: string;
+}
+
+export interface ScreenActivityRow_Output {
+  appName?: string | null;
+  id: string;
+  timestamp?: string | null;
+  windowTitle?: string | null;
+  [key: string]: unknown;
 }
 
 export interface ScreenActivitySummaryResponse {
@@ -5652,6 +5791,17 @@ export interface SharedTranscriptSegment {
   text: string;
 }
 
+export interface ShopifyGrantClaimRequest {
+  token: string;
+}
+
+export interface ShopifyGrantClaimResponse {
+  ends_at: number;
+  months: number;
+  plan: string;
+  status: string;
+}
+
 export interface ShortlistEligibility {
   inside_due_window: boolean;
   open: boolean;
@@ -5669,6 +5819,7 @@ export interface SimpleActionItem {
   description: string;
   due_at?: string | null;
   id: string;
+  owner?: string | null;
   source?: string | null;
   updated_at?: string | null;
 }
@@ -6075,6 +6226,15 @@ export interface SummaryTaskReference {
   expected_description: string;
 }
 
+export interface SuperwallTransactionRequest {
+  custom_transaction_id: string;
+  session_id?: string | null;
+}
+
+export interface SuperwallTransactionResponse {
+  status: "attached" | "already_attached" | "conflict" | "too_late" | "no_subscription" | "off";
+}
+
 export interface SurfaceStateRequest {
   foreground: boolean;
   session_id: string;
@@ -6383,6 +6543,12 @@ export interface TaskIntegrationMutationResponse {
 export interface TaskIntegrationStatus {
   app_key: string;
   connected: boolean;
+  default_list_id?: string | null;
+  list_id?: string | null;
+  project_gid?: string | null;
+  space_id?: string | null;
+  team_id?: string | null;
+  workspace_gid?: string | null;
 }
 
 export interface TaskIntegrationsResponse {
@@ -6530,8 +6696,11 @@ export interface TranscriptSegment {
 
 export interface TranscriptionAllowanceSnapshot {
   mode: string;
+  monthly_cloud_minutes?: boolean;
+  pairing_cloud_window_ends_at?: number | null;
   reason?: string;
   remaining_seconds?: number | null;
+  uploads_use_cloud_minutes?: boolean;
 }
 
 export interface TranscriptionErrorDetail {
@@ -6851,6 +7020,8 @@ export interface UserWebhooksStatusResponse {
 }
 
 export interface ValidationError {
+  ctx?: Record<string, unknown>;
+  input?: unknown;
   loc: Array<string | number>;
   msg: string;
   type: string;
@@ -6870,6 +7041,73 @@ export interface VerifyPhoneNumberResponse {
 export interface VoiceChatWake {
   cursor: string;
   message_ids: Array<string>;
+}
+
+export interface VoiceInboxAck {
+  delivery_status?: "delivered";
+  id: string;
+}
+
+export interface VoiceInboxConfigResponse {
+  active_lead_agent_name?: string | null;
+  is_lead_agent: boolean;
+  mode: "webhook" | "long_poll";
+  ready: boolean;
+  webhook_secret?: string | null;
+  webhook_url?: string | null;
+}
+
+export interface VoiceInboxConfigUpdate {
+  mode: "webhook" | "long_poll";
+  webhook_url?: string | null;
+}
+
+export interface VoiceInboxItem {
+  created_at: string;
+  delivered_at?: string | null;
+  delivery_status: string;
+  id: string;
+  source?: "pendant";
+  text: string;
+}
+
+export interface VoiceInboxResponse {
+  active_lead_agent_name?: string | null;
+  is_lead_agent: boolean;
+  items: Array<VoiceInboxItem>;
+}
+
+export interface VoiceInboxStatus {
+  last_seen_at?: string | null;
+  listening?: boolean;
+  mode?: "webhook" | "long_poll" | null;
+  ready?: boolean;
+}
+
+export interface VoiceInboxStatusResponse {
+  active_lead_agent_name?: string | null;
+  is_lead_agent: boolean;
+  last_delivery_error?: string | null;
+  last_seen_at?: string | null;
+  listening: boolean;
+  mode?: "webhook" | "long_poll" | null;
+  pending_count: number;
+  ready: boolean;
+  webhook_url?: string | null;
+}
+
+export interface VoiceInboxTestResponse {
+  error?: string | null;
+  mode: "webhook" | "long_poll";
+  ok: boolean;
+  status_code?: number | null;
+  test_id?: string | null;
+}
+
+export interface VoiceInboxWake {
+  cursor: string;
+  message_ids: Array<string>;
+  pending_count?: number | null;
 }
 
 export interface VoiceMatch {
@@ -7045,14 +7283,6 @@ export interface routers__desktop_tts_updates__TtsSynthesizeRequest {
   voice_id?: string | null;
 }
 
-export interface routers__focus_sessions__ScreenActivityRow {
-  appName?: string | null;
-  id: string;
-  timestamp?: string | null;
-  windowTitle?: string | null;
-  [key: string]: unknown;
-}
-
 export interface routers__mcp__TranscriptMatchSnippet {
   end?: number | null;
   end_ms?: number | null;
@@ -7217,6 +7447,7 @@ export interface OmiApiSchemas {
   "BulkAssignSegmentsRequest": BulkAssignSegmentsRequest;
   "BulkMoveConversationsRequest": BulkMoveConversationsRequest;
   "BulkMoveConversationsResponse": BulkMoveConversationsResponse;
+  "ButtonAgentSetup": ButtonAgentSetup;
   "ButtonEventRequest": ButtonEventRequest;
   "CalendarCaptureGap": CalendarCaptureGap;
   "CalendarEventLink": CalendarEventLink;
@@ -7248,6 +7479,7 @@ export interface OmiApiSchemas {
   "CaptureEvidenceMetadata": CaptureEvidenceMetadata;
   "CaptureGroup": CaptureGroup;
   "CaptureGroupMember": CaptureGroupMember;
+  "CaptureInterval": CaptureInterval;
   "CaptureKey": CaptureKey;
   "CaptureLinkSpec": CaptureLinkSpec;
   "CategoryEnum": CategoryEnum;
@@ -7279,6 +7511,7 @@ export interface OmiApiSchemas {
   "ChunkDiagnosticsReceipt": ChunkDiagnosticsReceipt;
   "ChunkReport": ChunkReport;
   "ChunkSpan": ChunkSpan;
+  "ClaudeRoutine": ClaudeRoutine;
   "CleanerMemory": CleanerMemory;
   "ClickUpListsResponse": ClickUpListsResponse;
   "ClickUpSpacesResponse": ClickUpSpacesResponse;
@@ -7400,6 +7633,8 @@ export interface OmiApiSchemas {
   "DeveloperMemoryVectorSearchResponse": DeveloperMemoryVectorSearchResponse;
   "DeveloperSuccessResponse": DeveloperSuccessResponse;
   "DeveloperTranscriptSegment": DeveloperTranscriptSegment;
+  "DevicePairingStateRequest": DevicePairingStateRequest;
+  "DevicePairingStateResponse": DevicePairingStateResponse;
   "DeviceToolResultRequest": DeviceToolResultRequest;
   "DeviceToolResultResponse": DeviceToolResultResponse;
   "DiagnosticsReceipt": DiagnosticsReceipt;
@@ -7440,6 +7675,9 @@ export interface OmiApiSchemas {
   "EvidenceScope": EvidenceScope;
   "ExecuteToolRequest": ExecuteToolRequest;
   "ExecuteToolResponse": ExecuteToolResponse;
+  "ExperimentAssignment": ExperimentAssignment;
+  "ExperimentAssignmentsRequest": ExperimentAssignmentsRequest;
+  "ExperimentAssignmentsResponse": ExperimentAssignmentsResponse;
   "ExternalIntegration": ExternalIntegration;
   "ExternalIntegrationConversationSource": ExternalIntegrationConversationSource;
   "ExtractKnowledgeGraphRequest": ExtractKnowledgeGraphRequest;
@@ -7518,6 +7756,7 @@ export interface OmiApiSchemas {
   "HomeFeedCard": HomeFeedCard;
   "HomeFeedPreparationResponse": HomeFeedPreparationResponse;
   "HomeFeedResponse": HomeFeedResponse;
+  "HostedAgent": HostedAgent;
   "IgnoredVoice": IgnoredVoice;
   "IgnoredVoicesResponse": IgnoredVoicesResponse;
   "ImportJobResponse": ImportJobResponse;
@@ -7532,6 +7771,9 @@ export interface OmiApiSchemas {
   "InterventionRecord": InterventionRecord;
   "InterventionSurface": InterventionSurface;
   "KnowledgeGraphResponse": KnowledgeGraphResponse;
+  "LeadAgentResponse": LeadAgentResponse;
+  "LeadAgentTestResponse": LeadAgentTestResponse;
+  "LeadAgentUpdate": LeadAgentUpdate;
   "LearnedMemoryRef": LearnedMemoryRef;
   "LedgerWriteReason": LedgerWriteReason;
   "LegacyMaterializePromptsResponse": LegacyMaterializePromptsResponse;
@@ -7658,6 +7900,8 @@ export interface OmiApiSchemas {
   "PersonConfidence": PersonConfidence;
   "PersonConfidenceReason": PersonConfidenceReason;
   "PersonRef": PersonRef;
+  "PersonaSources": PersonaSources;
+  "PersonaSourcesUpdate": PersonaSourcesUpdate;
   "PhoneCallQuota": PhoneCallQuota;
   "PhoneInterval": PhoneInterval;
   "PhoneMutationResponse": PhoneMutationResponse;
@@ -7725,6 +7969,7 @@ export interface OmiApiSchemas {
   "RecordingSpeakerRequest": RecordingSpeakerRequest;
   "RecordingSpeakerResponse": RecordingSpeakerResponse;
   "RecordingStaleDetail": RecordingStaleDetail;
+  "RecordingTappedLine": RecordingTappedLine;
   "RecordingTranscriptMember": RecordingTranscriptMember;
   "RecordingTranscriptResponse": RecordingTranscriptResponse;
   "RecordingTranscriptSegment": RecordingTranscriptSegment;
@@ -7736,10 +7981,12 @@ export interface OmiApiSchemas {
   "ReleaseChannel": ReleaseChannel;
   "ReminderIntent": ReminderIntent;
   "ReminderOrigin": ReminderOrigin;
+  "RemoveFcmTokenRequest": RemoveFcmTokenRequest;
   "ReorderFoldersRequest": ReorderFoldersRequest;
   "ReplyToReviewRequest": ReplyToReviewRequest;
   "ResponseMessage": ResponseMessage;
   "RestoreLegacyConversationItemsResponse": RestoreLegacyConversationItemsResponse;
+  "ResumeCheck": ResumeCheck;
   "RetentionOfferResponse": RetentionOfferResponse;
   "RetryAllRequest": RetryAllRequest;
   "ReviewAnswer": ReviewAnswer;
@@ -7764,6 +8011,7 @@ export interface OmiApiSchemas {
   "ScreenActivityCoverage": ScreenActivityCoverage;
   "ScreenActivityResponse": ScreenActivityResponse;
   "ScreenActivityRow": ScreenActivityRow;
+  "ScreenActivityRow-Output": ScreenActivityRow_Output;
   "ScreenActivitySummaryResponse": ScreenActivitySummaryResponse;
   "ScreenActivitySyncRequest": ScreenActivitySyncRequest;
   "ScreenActivitySyncResponse": ScreenActivitySyncResponse;
@@ -7818,6 +8066,8 @@ export interface OmiApiSchemas {
   "SharedSection": SharedSection;
   "SharedStructured": SharedStructured;
   "SharedTranscriptSegment": SharedTranscriptSegment;
+  "ShopifyGrantClaimRequest": ShopifyGrantClaimRequest;
+  "ShopifyGrantClaimResponse": ShopifyGrantClaimResponse;
   "ShortlistEligibility": ShortlistEligibility;
   "SimpleActionItem": SimpleActionItem;
   "SimpleChatMessage": SimpleChatMessage;
@@ -7870,6 +8120,8 @@ export interface OmiApiSchemas {
   "SubscriptionPlan": SubscriptionPlan;
   "SubscriptionStatus": SubscriptionStatus;
   "SummaryTaskReference": SummaryTaskReference;
+  "SuperwallTransactionRequest": SuperwallTransactionRequest;
+  "SuperwallTransactionResponse": SuperwallTransactionResponse;
   "SurfaceStateRequest": SurfaceStateRequest;
   "SyncBatchItem": SyncBatchItem;
   "SyncBatchRequest": SyncBatchRequest;
@@ -7977,6 +8229,15 @@ export interface OmiApiSchemas {
   "VerifyPhoneNumberRequest": VerifyPhoneNumberRequest;
   "VerifyPhoneNumberResponse": VerifyPhoneNumberResponse;
   "VoiceChatWake": VoiceChatWake;
+  "VoiceInboxAck": VoiceInboxAck;
+  "VoiceInboxConfigResponse": VoiceInboxConfigResponse;
+  "VoiceInboxConfigUpdate": VoiceInboxConfigUpdate;
+  "VoiceInboxItem": VoiceInboxItem;
+  "VoiceInboxResponse": VoiceInboxResponse;
+  "VoiceInboxStatus": VoiceInboxStatus;
+  "VoiceInboxStatusResponse": VoiceInboxStatusResponse;
+  "VoiceInboxTestResponse": VoiceInboxTestResponse;
+  "VoiceInboxWake": VoiceInboxWake;
   "VoiceMatch": VoiceMatch;
   "VoiceMatchesResponse": VoiceMatchesResponse;
   "VoiceMessageTranscriptionResponse": VoiceMessageTranscriptionResponse;
@@ -8001,7 +8262,6 @@ export interface OmiApiSchemas {
   "WrappedStatusResponse": WrappedStatusResponse;
   "YearlySwitchResponse": YearlySwitchResponse;
   "routers__desktop_tts_updates__TtsSynthesizeRequest": routers__desktop_tts_updates__TtsSynthesizeRequest;
-  "routers__focus_sessions__ScreenActivityRow": routers__focus_sessions__ScreenActivityRow;
   "routers__mcp__TranscriptMatchSnippet": routers__mcp__TranscriptMatchSnippet;
   "routers__memories__BatchMemoriesRequest": routers__memories__BatchMemoriesRequest;
   "routers__memories__BatchMemoriesResponse": routers__memories__BatchMemoriesResponse;
@@ -8497,6 +8757,16 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v1/apps/persona-sources": {
+    get: {
+      operationId: "get_persona_sources_v1_apps_persona_sources_get";
+      responses: {
+        "200": Array<PersonaSources>;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v1/apps/popular": {
     get: {
       operationId: "get_popular_apps_endpoint_v1_apps_popular_get";
@@ -8660,6 +8930,16 @@ export interface OmiApiPaths {
       operationId: "refresh_mcp_tools_v1_apps__app_id__mcp_refresh_post";
       responses: {
         "200": McpRefreshToolsResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/apps/{app_id}/persona-sources": {
+    put: {
+      operationId: "set_persona_sources_v1_apps__app_id__persona_sources_put";
+      responses: {
+        "200": PersonaSources;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -9450,6 +9730,16 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v1/conversations/{conversation_id}/reprocess/stream": {
+    post: {
+      operationId: "reprocess_conversation_stream_v1_conversations__conversation_id__reprocess_stream_post";
+      responses: {
+        "200": Conversation;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v1/conversations/{conversation_id}/screenshot-sharing": {
     patch: {
       operationId: "update_conversation_screenshot_sharing_v1_conversations__conversation_id__screenshot_sharing_patch";
@@ -10081,6 +10371,7 @@ export interface OmiApiPaths {
         "204": void;
         "401": void;
         "422": HTTPValidationError;
+        "503": void;
       };
     };
   };
@@ -10165,6 +10456,16 @@ export interface OmiApiPaths {
       operationId: "wrap_up_episode_v1_episodes__episode_id__wrap_up_post";
       responses: {
         "200": Episode;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/experiments/assignments": {
+    post: {
+      operationId: "experiment_assignments_v1_experiments_assignments_post";
+      responses: {
+        "200": ExperimentAssignmentsResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -11162,6 +11463,71 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v1/mcp/voice-inbox": {
+    get: {
+      operationId: "list_voice_inbox_v1_mcp_voice_inbox_get";
+      responses: {
+        "200": VoiceInboxResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/mcp/voice-inbox/config": {
+    get: {
+      operationId: "get_voice_inbox_config_v1_mcp_voice_inbox_config_get";
+      responses: {
+        "200": VoiceInboxStatusResponse;
+        "401": void;
+      };
+    };
+    put: {
+      operationId: "configure_voice_inbox_v1_mcp_voice_inbox_config_put";
+      responses: {
+        "200": VoiceInboxConfigResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/mcp/voice-inbox/guide": {
+    get: {
+      operationId: "get_voice_inbox_guide_v1_mcp_voice_inbox_guide_get";
+      responses: {
+        "200": void;
+        "401": void;
+      };
+    };
+  };
+  "/v1/mcp/voice-inbox/test": {
+    post: {
+      operationId: "test_voice_inbox_v1_mcp_voice_inbox_test_post";
+      responses: {
+        "200": VoiceInboxTestResponse;
+        "401": void;
+      };
+    };
+  };
+  "/v1/mcp/voice-inbox/wait": {
+    get: {
+      operationId: "wait_for_voice_prompts_v1_mcp_voice_inbox_wait_get";
+      responses: {
+        "200": VoiceInboxWake;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/mcp/voice-inbox/{message_id}/ack": {
+    post: {
+      operationId: "ack_voice_prompt_v1_mcp_voice_inbox__message_id__ack_post";
+      responses: {
+        "200": VoiceInboxAck;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v1/memories/extract": {
     post: {
       operationId: "extract_memory_log_v1_memories_extract_post";
@@ -11439,6 +11805,16 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v1/payments/shopify-grant/claim": {
+    post: {
+      operationId: "claim_shopify_grant_endpoint_v1_payments_shopify_grant_claim_post";
+      responses: {
+        "200": ShopifyGrantClaimResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v1/payments/subscription": {
     delete: {
       operationId: "cancel_subscription_endpoint_v1_payments_subscription_delete";
@@ -11454,6 +11830,16 @@ export interface OmiApiPaths {
       operationId: "stripe_success_v1_payments_success_get";
       responses: {
         "200": unknown;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/payments/superwall-transaction": {
+    post: {
+      operationId: "attach_superwall_transaction_v1_payments_superwall_transaction_post";
+      responses: {
+        "200": SuperwallTransactionResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -11661,7 +12047,7 @@ export interface OmiApiPaths {
     get: {
       operationId: "list_screen_activity_v1_screen_activity_get";
       responses: {
-        "200": Array<routers__focus_sessions__ScreenActivityRow>;
+        "200": Array<ScreenActivityRow_Output>;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -12242,6 +12628,38 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v1/users/button-agents/claude": {
+    put: {
+      operationId: "connect_claude_routine_v1_users_button_agents_claude_put";
+      responses: {
+        "200": LeadAgentResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/users/button-agents/{agent}": {
+    delete: {
+      operationId: "disconnect_button_agent_v1_users_button_agents__agent__delete";
+      responses: {
+        "200": LeadAgentResponse;
+        "401": void;
+        "404": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/users/button-agents/{agent}/setup": {
+    get: {
+      operationId: "get_button_agent_setup_v1_users_button_agents__agent__setup_get";
+      responses: {
+        "200": ButtonAgentSetup;
+        "401": void;
+        "404": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v1/users/client-state": {
     post: {
       operationId: "report_surface_state_v1_users_client_state_post";
@@ -12446,6 +12864,16 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v1/users/devices/pairing-state": {
+    post: {
+      operationId: "device_pairing_state_v1_users_devices_pairing_state_post";
+      responses: {
+        "200": DevicePairingStateResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v1/users/export": {
     get: {
       operationId: "export_all_user_data_v1_users_export_get";
@@ -12459,6 +12887,14 @@ export interface OmiApiPaths {
   "/v1/users/fcm-token": {
     post: {
       operationId: "save_token_v1_users_fcm_token_post";
+      responses: {
+        "200": FcmTokenResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+    delete: {
+      operationId: "remove_token_v1_users_fcm_token_delete";
       responses: {
         "200": FcmTokenResponse;
         "401": void;
@@ -12489,6 +12925,34 @@ export interface OmiApiPaths {
       operationId: "set_user_language_v1_users_language_patch";
       responses: {
         "200": UserLanguageUpdateResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/users/lead-agent": {
+    get: {
+      operationId: "get_lead_agent_v1_users_lead_agent_get";
+      responses: {
+        "200": LeadAgentResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+    put: {
+      operationId: "set_lead_agent_v1_users_lead_agent_put";
+      responses: {
+        "200": LeadAgentResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/users/lead-agent/test": {
+    post: {
+      operationId: "test_lead_agent_v1_users_lead_agent_test_post";
+      responses: {
+        "200": LeadAgentTestResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -13510,6 +13974,16 @@ export interface OmiApiPaths {
         "200": unknown;
         "401": void;
         "404": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v2/sync-local-files/privacy-check": {
+    post: {
+      operationId: "check_sync_resume_v2_sync_local_files_privacy_check_post";
+      responses: {
+        "200": Record<string, boolean>;
+        "401": void;
         "422": HTTPValidationError;
       };
     };
@@ -14808,6 +15282,25 @@ export async function migrate_app_owner_v1_apps_migrate_owner_post(query: { old_
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function get_persona_sources_v1_apps_persona_sources_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<PersonaSources>> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/apps/persona-sources`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function get_popular_apps_endpoint_v1_apps_popular_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<AppBaseModel>> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/apps/popular`;
@@ -15017,7 +15510,7 @@ export async function approve_app_v1_apps__app_id__approve_post(path: { app_id: 
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function change_app_visibility_v1_apps__app_id__change_visibility_patch(path: { app_id: string }, query: { private: boolean }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<AppMutationResponse> {
+export async function change_app_visibility_v1_apps__app_id__change_visibility_patch(path: { app_id: string }, query: { private: boolean, private_sources?: "allowed" | "public_only" | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<AppMutationResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/apps/${path.app_id}/change-visibility`;
   const _params = query ? Object.entries(query)
@@ -15129,6 +15622,27 @@ export async function refresh_mcp_tools_v1_apps__app_id__mcp_refresh_post(path: 
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function set_persona_sources_v1_apps__app_id__persona_sources_put(path: { app_id: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: PersonaSourcesUpdate, init?: OmiApiClientInit): Promise<PersonaSources> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/apps/${path.app_id}/persona-sources`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "PUT",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();
@@ -16671,6 +17185,28 @@ export async function reprocess_conversation_v1_conversations__conversation_id__
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function reprocess_conversation_stream_v1_conversations__conversation_id__reprocess_stream_post(path: { conversation_id: string }, query: { language_code?: string | null, app_id?: string | null, source?: "omi" | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Conversation> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/conversations/${path.conversation_id}/reprocess/stream`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function update_conversation_screenshot_sharing_v1_conversations__conversation_id__screenshot_sharing_patch(path: { conversation_id: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ScreenFrameSharingUpdateRequest, init?: OmiApiClientInit): Promise<ConversationScreenFrameSet> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/conversations/${path.conversation_id}/screenshot-sharing`;
@@ -17348,10 +17884,13 @@ export async function updateConversation(path: { conversation_id: string }, body
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function deleteConversation(path: { conversation_id: string }, init?: OmiApiClientInit): Promise<DeveloperSuccessResponse> {
+export async function deleteConversation(path: { conversation_id: string }, query: { cascade?: boolean }, init?: OmiApiClientInit): Promise<DeveloperSuccessResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/dev/user/conversations/${path.conversation_id}`;
-  const _search = "";
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "DELETE",
     headers: {
@@ -17938,6 +18477,27 @@ export async function wrap_up_episode_v1_episodes__episode_id__wrap_up_post(path
       ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
       ...init?.headers,
       ...(header.X_Omi_App_Channel !== undefined ? { "X-Omi-App-Channel": String(header.X_Omi_App_Channel) } : {}),
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function experiment_assignments_v1_experiments_assignments_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ExperimentAssignmentsRequest, init?: OmiApiClientInit): Promise<ExperimentAssignmentsResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/experiments/assignments`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
       ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
       ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
@@ -19888,6 +20448,119 @@ export async function mcp_sse_info_v1_mcp_sse_info_get(init?: OmiApiClientInit):
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function list_voice_inbox_v1_mcp_voice_inbox_get(query: { status?: "pending" | "delivered" | "all", limit?: number }, init?: OmiApiClientInit): Promise<VoiceInboxResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/mcp/voice-inbox`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function get_voice_inbox_config_v1_mcp_voice_inbox_config_get(init?: OmiApiClientInit): Promise<VoiceInboxStatusResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/mcp/voice-inbox/config`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function configure_voice_inbox_v1_mcp_voice_inbox_config_put(body: VoiceInboxConfigUpdate, init?: OmiApiClientInit): Promise<VoiceInboxConfigResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/mcp/voice-inbox/config`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "PUT",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function get_voice_inbox_guide_v1_mcp_voice_inbox_guide_get(init?: OmiApiClientInit): Promise<void> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/mcp/voice-inbox/guide`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return;
+}
+
+export async function test_voice_inbox_v1_mcp_voice_inbox_test_post(init?: OmiApiClientInit): Promise<VoiceInboxTestResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/mcp/voice-inbox/test`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function wait_for_voice_prompts_v1_mcp_voice_inbox_wait_get(query: { after?: string, wait_seconds?: number }, init?: OmiApiClientInit): Promise<VoiceInboxWake> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/mcp/voice-inbox/wait`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function ack_voice_prompt_v1_mcp_voice_inbox__message_id__ack_post(path: { message_id: string }, init?: OmiApiClientInit): Promise<VoiceInboxAck> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/mcp/voice-inbox/${path.message_id}/ack`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function extract_memory_log_v1_memories_extract_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ExtractMemoryLogRequest, init?: OmiApiClientInit): Promise<ExtractMemoryLogResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/memories/extract`;
@@ -20238,7 +20911,7 @@ export async function start_new_owner_offer_endpoint_v1_payments_new_owner_offer
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post(query: { assign?: boolean }, header: { X_App_Platform?: string, X_App_Build?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<OnboardingPaywallTestsResponse> {
+export async function onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post(query: { assign?: boolean, paywall_plan?: boolean }, header: { X_App_Platform?: string, X_App_Build?: string | null, X_App_Version?: string, authorization?: string, X_Device_Id_Hash?: string }, init?: OmiApiClientInit): Promise<OnboardingPaywallTestsResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/onboarding-paywall-tests`;
   const _params = query ? Object.entries(query)
@@ -20252,9 +20925,9 @@ export async function onboarding_paywall_tests_endpoint_v1_payments_onboarding_p
       ...init?.headers,
       ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
       ...(header.X_App_Build !== undefined ? { "X-App-Build": String(header.X_App_Build) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
       ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
-      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
@@ -20424,12 +21097,54 @@ export async function accept_retention_offer_endpoint_v1_payments_retention_offe
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function claim_shopify_grant_endpoint_v1_payments_shopify_grant_claim_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ShopifyGrantClaimRequest, init?: OmiApiClientInit): Promise<ShopifyGrantClaimResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/shopify-grant/claim`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function cancel_subscription_endpoint_v1_payments_subscription_delete(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: CancelSubscriptionRequest, init?: OmiApiClientInit): Promise<PaymentStatusMessageResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/subscription`;
   const _search = "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "DELETE",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function attach_superwall_transaction_v1_payments_superwall_transaction_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: SuperwallTransactionRequest, init?: OmiApiClientInit): Promise<SuperwallTransactionResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/superwall-transaction`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
     headers: {
       ...(body ? { 'Content-Type': 'application/json' } : {}),
       ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
@@ -20849,7 +21564,7 @@ export async function answer_review_open_loop_v1_review_open_loops__date___card_
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function list_screen_activity_v1_screen_activity_get(query: { date?: string | null, app_filter?: string | null, limit?: number }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<routers__focus_sessions__ScreenActivityRow>> {
+export async function list_screen_activity_v1_screen_activity_get(query: { date?: string | null, app_filter?: string | null, limit?: number }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<ScreenActivityRow_Output>> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/screen-activity`;
   const _params = query ? Object.entries(query)
@@ -21980,6 +22695,65 @@ export async function put_budget_choice_v1_users_budget_choice_put(header: { X_A
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function connect_claude_routine_v1_users_button_agents_claude_put(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ClaudeRoutine, init?: OmiApiClientInit): Promise<LeadAgentResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/button-agents/claude`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "PUT",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function disconnect_button_agent_v1_users_button_agents__agent__delete(path: { agent: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<LeadAgentResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/button-agents/${path.agent}`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "DELETE",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function get_button_agent_setup_v1_users_button_agents__agent__setup_get(path: { agent: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<ButtonAgentSetup> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/button-agents/${path.agent}/setup`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function report_surface_state_v1_users_client_state_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: SurfaceStateRequest, init?: OmiApiClientInit): Promise<UserStatusResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/users/client-state`;
@@ -22409,6 +23183,27 @@ export async function get_user_webhooks_status_v1_users_developer_webhooks_statu
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function device_pairing_state_v1_users_devices_pairing_state_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: DevicePairingStateRequest, init?: OmiApiClientInit): Promise<DevicePairingStateResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/devices/pairing-state`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function export_all_user_data_v1_users_export_get(query: { stream?: boolean }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<UserDataExportResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/users/export`;
@@ -22444,6 +23239,27 @@ export async function save_token_v1_users_fcm_token_post(header: { X_App_Platfor
       ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function remove_token_v1_users_fcm_token_delete(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: RemoveFcmTokenRequest, init?: OmiApiClientInit): Promise<FcmTokenResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/fcm-token`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "DELETE",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -22508,6 +23324,65 @@ export async function set_user_language_v1_users_language_patch(header: { author
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function get_lead_agent_v1_users_lead_agent_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<LeadAgentResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/lead-agent`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function set_lead_agent_v1_users_lead_agent_put(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: LeadAgentUpdate, init?: OmiApiClientInit): Promise<LeadAgentResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/lead-agent`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "PUT",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function test_lead_agent_v1_users_lead_agent_test_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<LeadAgentTestResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/lead-agent/test`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();
@@ -23134,10 +24009,13 @@ export async function set_person_pinned_v1_users_people__person_id__pinned_patch
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function delete_person_speech_sample_endpoint_v1_users_people__person_id__speech_samples__sample_index__delete(path: { person_id: string, sample_index: number }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<UserStatusResponse> {
+export async function delete_person_speech_sample_endpoint_v1_users_people__person_id__speech_samples__sample_index__delete(path: { person_id: string, sample_index: number }, query: { sample_id?: string | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<UserStatusResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/users/people/${path.person_id}/speech-samples/${path.sample_index}`;
-  const _search = "";
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "DELETE",
     headers: {
@@ -24677,6 +25555,27 @@ export async function commit_held_audio_endpoint_v2_sync_local_files_held_audio_
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function check_sync_resume_v2_sync_local_files_privacy_check_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ResumeCheck, init?: OmiApiClientInit): Promise<Record<string, boolean>> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v2/sync-local-files/privacy-check`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function get_sync_job_status_v2_sync_local_files__job_id__get(path: { job_id: string }, query: { surface_open?: boolean }, header: { X_Omi_Custody_Repair_Protocol?: string | null, authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<SyncJobStatusResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v2/sync-local-files/${path.job_id}`;
@@ -24757,7 +25656,7 @@ export async function transcribe_voice_message_v2_voice_message_transcribe_post(
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function get_memories_v3_memories_get(query: { limit?: number, offset?: number, cursor?: string | null, include_archive?: boolean, device_scope?: string, client_device_id?: string | null, view?: string, as_of?: string | null }, header: { X_App_Platform?: string, X_Device_Id_Hash?: string, authorization?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<MemoryDB>> {
+export async function get_memories_v3_memories_get(query: { limit?: number, offset?: number, cursor?: string | null, include_archive?: boolean, device_scope?: string, client_device_id?: string | null, view?: string, as_of?: string | null, include_own_sensitive?: boolean }, header: { X_App_Platform?: string, X_Device_Id_Hash?: string, authorization?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<MemoryDB>> {
   const _base = init?.baseURL ?? "";
   const _path = `/v3/memories`;
   const _params = query ? Object.entries(query)

@@ -298,7 +298,7 @@ def test_extraction_write_does_not_default_third_party_to_primary_user(monkeypat
 def test_extraction_write_stores_named_date_valid_to_from_invalid_at(monkeypatch_trusted_account, monkeypatch):
     uid = "uid-valid-to"
     now = datetime(2026, 6, 1, tzinfo=timezone.utc)
-    valid_to = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    valid_to = datetime(2099, 12, 15, tzinfo=timezone.utc)  # far future: the writer stamps valid_from at the real now
     db = _FakeDb(_control_seed(uid))
     payload = {
         "id": "mem_named_date",

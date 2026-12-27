@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
@@ -163,7 +162,7 @@ func findByIdempotencyKey(tx *docstore.Tx, owner, key string, generation int64) 
 		if generation == 0 && stamped && stored != 0 {
 			continue
 		}
-		if !row.Fields.Deleted() {
+		if !row.Fields.Deleted() && !row.Fields.Hidden() {
 			return row, true, nil
 		}
 	}
@@ -284,8 +283,8 @@ func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen) (boo
 		if err != nil {
 			return false, err
 		}
-		if found {
-			rows[i] = fields
+		if found && !fields.Hidden() {
+			rows[i] = fields // A hidden task stays, and is screened like one that does not exist.
 		}
 	}
 	if screen != nil {
@@ -308,11 +307,4 @@ func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen) (boo
 		changed = true
 	}
 	return changed, nil
-}
-
-// IsRefusal reports whether err is one of the store's refusals a handler maps to a
-// response of its own, as opposed to a failure.
-func IsRefusal(err error) bool {
-	return errors.Is(err, ErrSourceUnavailable) || errors.Is(err, ErrContention) ||
-		errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, apix.ErrAccountErased)
 }

@@ -328,6 +328,26 @@ def _conversation_ref(uid: str, conversation_id: str) -> Any:
     return db.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
 
 
+def _merge_state_if_live(conversation_ref: Any, payload: Dict[str, Any]) -> bool:
+    """Merge screen-frame state onto a live conversation only.
+
+    A merge-set on a deleted conversation would recreate it as a stub holding
+    nothing but this marker, so the parent is read in the same transaction,
+    exactly like store_conversation_screen_frames.
+    """
+
+    @firestore.transactional
+    def _merge(transaction) -> bool:
+        snapshot = conversation_ref.get(transaction=transaction)
+        raw = snapshot.to_dict() if getattr(snapshot, 'exists', False) else None
+        if not raw or is_soft_deleted(raw):
+            return False
+        transaction.set(conversation_ref, payload, merge=True)
+        return True
+
+    return _merge(db.transaction())
+
+
 def get_conversation_screen_frame_doc(uid: str, conversation_id: str, frame_id: str) -> Dict[str, Any] | None:
     """One frame doc's raw fields (no decryption) — enough to check its bucket."""
     snapshot = _conversation_ref(uid, conversation_id).collection(screen_frames_subcollection).document(frame_id).get()
@@ -339,9 +359,11 @@ def get_conversation_screen_frame_doc(uid: str, conversation_id: str, frame_id: 
 def bump_conversation_screen_frames_revision(uid: str, conversation_id: str, *, bucket: str) -> int:
     """Atomically increment and return this bucket's ConversationScreenFrameSet
     revision counter. Called once per enforcement pass (contract §7) — never per read.
+    A deleted or missing conversation is left alone and reads 0.
     """
     conversation_ref = _conversation_ref(uid, conversation_id)
-    conversation_ref.set(_state_payload(bucket, 'revision', firestore.Increment(1)), merge=True)
+    if not _merge_state_if_live(conversation_ref, _state_payload(bucket, 'revision', firestore.Increment(1))):
+        return 0
     return int(_read_state(conversation_ref, bucket, 'revision') or 0)
 
 
@@ -351,7 +373,7 @@ def get_conversation_screen_frames_revision(uid: str, conversation_id: str, *, b
 
 def mark_conversation_screen_frames_adjudicated(
     uid: str, conversation_id: str, *, selection_fingerprint: str, bucket: str
-) -> datetime:
+) -> Optional[datetime]:
     """Record that an adjudication pass ran for this conversation, whatever it decided.
 
     Distinct from the revision counter on purpose. `screen_frames_revision` only moves when a
@@ -364,6 +386,7 @@ def mark_conversation_screen_frames_adjudicated(
     which turns the privacy gate into a repeating egress of the material it exists to refuse.
 
     Scoped to `bucket`: a dev pass must not make a prod client skip adjudication.
+    Returns None, writing nothing, when the conversation is deleted or missing.
     """
     stamp = datetime.now(timezone.utc)
     payload = _state_payload(bucket, 'adjudicated_at', stamp)
@@ -372,7 +395,8 @@ def mark_conversation_screen_frames_adjudicated(
         payload[_ENV_STATE_FIELD][_state_key(bucket)].update(fingerprint_payload[_ENV_STATE_FIELD][_state_key(bucket)])
     else:
         payload.update(fingerprint_payload)
-    _conversation_ref(uid, conversation_id).set(payload, merge=True)
+    if not _merge_state_if_live(_conversation_ref(uid, conversation_id), payload):
+        return None
     return stamp
 
 

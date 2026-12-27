@@ -5,9 +5,9 @@ import (
 	"time"
 )
 
-// TestRefusalFenceMetersOnlyPlatformGrants keeps a revoked BYOK grant's paid
-// mark on the chunk without charging it to owner_usage.
-func TestRefusalFenceMetersOnlyPlatformGrants(t *testing.T) {
+// TestRefusalFenceMetersNothing keeps a revoked grant's paid mark on the chunk
+// without charging it to owner_usage: only a completed chunk counts.
+func TestRefusalFenceMetersNothing(t *testing.T) {
 	s := openTestStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `
@@ -27,10 +27,10 @@ func TestRefusalFenceMetersOnlyPlatformGrants(t *testing.T) {
 	}
 	var paidChunks, paidCalls int
 	if err := s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM session_chunks WHERE uid='owner' AND paid AND state='failed'),
-		(SELECT paid_calls FROM owner_usage WHERE uid='owner')`).Scan(&paidChunks, &paidCalls); err != nil {
+		(SELECT COALESCE(sum(paid_calls),0) FROM owner_usage WHERE uid='owner')`).Scan(&paidChunks, &paidCalls); err != nil {
 		t.Fatal(err)
 	}
-	if paidChunks != 2 || paidCalls != 1 {
-		t.Fatalf("fenced paid chunks = %d, metered calls = %d; want 2 and 1", paidChunks, paidCalls)
+	if paidChunks != 2 || paidCalls != 0 {
+		t.Fatalf("fenced paid chunks = %d, metered calls = %d; want 2 and 0", paidChunks, paidCalls)
 	}
 }

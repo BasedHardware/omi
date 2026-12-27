@@ -13,19 +13,35 @@ A held upload's follow-up attempt cannot close anything until a sibling changes.
 """
 
 import math
+from threading import Lock
 from typing import Any, Callable
+
+from cachetools import TTLCache
 
 from config.policy import ProjectionPolicy
 from config.policy.kill_switches import kill_switch
 from database.batch_pipeline_projection_finish import projection_finish_state_fields
 from database.batch_pipeline_projection_followup_clock import DUE_FIELD
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, binding_from_hint, normalized_binding
+from database.sync_ledger import BATCH_PARTIAL_STATUS, sync_content_ledger_ref
 from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.batch_pipeline.held_terminal import assignment_held_without_recovery, held_without_recovery
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync import capture_end
 
 HOLD_UNCHANGED_SKIP_ENV = 'BATCH_PIPELINE_PROJECTION_HOLD_UNCHANGED_SKIP_ENABLED'
 SETTLED_STATES = frozenset({'persisted', 'ready'})
+
+
+# A deleted output blocks partial publication. Remember only that refusal, locally,
+# until a sibling recovers or the hint expires. Targeted wakes always check live.
+_deleted_outputs = TTLCache(maxsize=4096, ttl=3600)
+_deleted_lock = Lock()
+
+
+def note_deleted_output(client, binding, held):
+    with _deleted_lock:
+        _deleted_outputs[client, binding] = held
 
 
 def hold_unchanged_skip_enabled() -> bool:
@@ -71,6 +87,19 @@ def _bound(job: dict, binding: ProjectionBinding) -> bool:
         return False
 
 
+def is_parked_hold(job: dict) -> bool:
+    return job.get('state') == 'quarantine_parked' and held_without_recovery(job)
+
+
+def terminal_hold(job: dict, result: dict) -> bool:
+    # Match both phases of partial accounting. A recoverable sibling can still add speech.
+    return assignment_held_without_recovery(job, result) if result else held_without_recovery(job)
+
+
+def partial_matches(ledger: dict, held: int) -> bool:
+    return ledger.get('status') == BATCH_PARTIAL_STATUS and (ledger.get('result') or {}).get('held_segments') == held
+
+
 def completion_cannot_progress(
     client: Any,
     binding: ProjectionBinding,
@@ -86,20 +115,25 @@ def completion_cannot_progress(
     quarantined and a ready row would change or the sealed record's first notes are owed. Anything
     the hold would refuse (a binding mismatch) returns False, so the full path keeps its outcome.
     """
-    held = unsettled = blocked = changes = False
+    parked = unsettled = blocked = changes = False
+    recoverable = False
+    held = 0
     for sid in binding.segment_ids:
         job, result = rows[sid] if sid in rows else read(sid)
         receipt = (result.get('projection') or {}).get('state')
         erased = result.get('projection_state') == 'erased'
-        quarantined = receipt == 'quarantined' or job.get('state') == 'quarantined'
+        parked_job = is_parked_hold(job)
+        parked = parked or parked_job
+        quarantined = parked_job or receipt == 'quarantined' or job.get('state') == 'quarantined'
         if (quarantined or not erased) and not _bound(job, binding):
             # A missing or foreign sibling is not evidence of anything, and the hold refuses a quarantined
             # one even when its result is erased: take the full path.
             return False
         if quarantined:
-            if job.get('state') == 'quarantined' and job.get('merge_pending') is not False:
+            if (parked_job or job.get('state') == 'quarantined') and job.get('merge_pending') is not False:
                 return False
-            held = True
+            held += 1
+            recoverable = recoverable or not terminal_hold(job, result)
         if not blocked and not erased and receipt == 'ready' and not _finite_speech(result):
             return False  # Accounting would refuse this ready receipt before it reaches an unready sibling.
         blocked = blocked or (not erased and receipt != 'ready')
@@ -118,8 +152,18 @@ def completion_cannot_progress(
         return False  # Accounting can proceed: completion may commit.
     if not held:
         return True
+    unsettled = unsettled or (parked and recoverable)
+    if parked and not unsettled:
+        with _deleted_lock:
+            if _deleted_outputs.get((client, binding)) == held:
+                return True
     if changes:
         return False
+    if parked and not unsettled:
+        # Even an unchanged ready hint may predate parking or a sibling's recovery.
+        ledger = sync_content_ledger_ref(client, binding.owner_id, binding.content_id).get().to_dict() or {}
+        if not partial_matches(ledger, held):
+            return False
     if unsettled or not (
         capture_end.enabled()
         and binding.record_origin

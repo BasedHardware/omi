@@ -128,3 +128,29 @@ func testMergeRecovery(t *testing.T, sealed bool) {
 		t.Fatal("rollback did not preserve new source ownership")
 	}
 }
+
+// SCA-9435: Python archives phone audio under the conversation. A merge would strand it.
+func TestMergeRefusesConversationWithSeparateOriginal(t *testing.T) {
+	t.Parallel()
+	for name, held := range map[string]document{
+		"recording": {"record_wal_original_v1": int64(1)},
+		"device":    {"record_wal_device_original_v1": int64(1)},
+		"card":      {"record_wal_projected_original_ids_v1": []any{"bp_wh_held"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store, bench, req := setup(t)
+			base := "users/" + req.Ref.Owner + "/conversations/"
+			held["status"] = "completed"
+			put(t, bench, base+"a", document{"status": "completed"})
+			put(t, bench, base+"b", held)
+			merge := finalization.MergeRequest{Owner: req.Ref.Owner, Sources: []string{"a", "b"}}
+			if _, err := store.AdmitMerge(t.Context(), queuetest.Admitting(t, req.Ref.Owner), merge); !errors.Is(err, finalization.ErrStale) {
+				t.Fatalf("merged a conversation with its own archived audio: %v", err)
+			}
+			if read(t, bench, base+"a")["status"] != "completed" {
+				t.Fatal("refused merge changed a source")
+			}
+		})
+	}
+}

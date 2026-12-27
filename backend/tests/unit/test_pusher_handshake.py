@@ -13,6 +13,8 @@ from utils import pusher as client
 
 @pytest.fixture
 def app(monkeypatch):
+    monkeypatch.delenv('PUSHER_SHARED_SECRET_REQUIRED', raising=False)
+
     async def accept(websocket, *args):
         await websocket.accept()
         await websocket.close()
@@ -46,14 +48,81 @@ def test_configured_server_accepts_matching_header(app, monkeypatch, caplog):
     assert 'PUSHER_SHARED_SECRET' not in caplog.text
 
 
-@pytest.mark.parametrize('headers', [{}, {'X-Pusher-Secret': 'wrong'}])
-def test_configured_server_refuses_before_accept(app, monkeypatch, headers):
+def _outcome_count(outcome):
+    return pusher.PUSHER_TRIGGER_AUTH_TOTAL.labels(outcome=outcome)._value.get()
+
+
+def _refused(session, headers):
+    with pytest.raises(WebSocketDisconnect) as refused:
+        with session.websocket_connect('/v1/trigger/listen?uid=test', headers=headers):
+            pytest.fail('socket was accepted')
+    return refused.value.code
+
+
+@pytest.mark.parametrize('headers', [{'X-Pusher-Secret': 'wrong'}, {'X-Pusher-Secret': ''}])
+def test_configured_server_refuses_a_wrong_header_before_accept(app, monkeypatch, headers):
     monkeypatch.setenv('PUSHER_SHARED_SECRET', 'test-value')
+    before = _outcome_count('rejected_mismatch')
     with TestClient(app) as session:
-        with pytest.raises(WebSocketDisconnect) as refused:
-            with session.websocket_connect('/v1/trigger/listen?uid=test', headers=headers):
-                pytest.fail('socket was accepted')
-    assert refused.value.code == 1008
+        assert _refused(session, headers) == 1008
+    assert _outcome_count('rejected_mismatch') == before + 1
+
+
+def test_flag_off_admits_a_sender_that_predates_the_mount(app, monkeypatch):
+    # Rolling deploy: pusher already has the secret, an older listen pod does not send it.
+    monkeypatch.setenv('PUSHER_SHARED_SECRET', 'test-value')
+    before = _outcome_count('unverified_no_header')
+    with TestClient(app) as session:
+        with session.websocket_connect('/v1/trigger/listen?uid=test'):
+            pass
+    assert _outcome_count('unverified_no_header') == before + 1
+
+
+@pytest.mark.parametrize('value', ['false', '0', 'off', 'unexpected'])
+def test_flag_values_other_than_true_keep_the_permissive_default(app, monkeypatch, value):
+    monkeypatch.setenv('PUSHER_SHARED_SECRET_REQUIRED', value)
+    monkeypatch.delenv('PUSHER_SHARED_SECRET', raising=False)
+    with TestClient(app) as session:
+        with session.websocket_connect('/v1/trigger/listen?uid=test'):
+            pass
+
+
+def test_required_flag_accepts_matching_header(app, monkeypatch):
+    monkeypatch.setenv('PUSHER_SHARED_SECRET_REQUIRED', 'true')
+    monkeypatch.setenv('PUSHER_SHARED_SECRET', 'test-value')
+    before = _outcome_count('verified')
+    with TestClient(app) as session:
+        with session.websocket_connect('/v1/trigger/listen?uid=test', headers={'X-Pusher-Secret': 'test-value'}):
+            pass
+    assert _outcome_count('verified') == before + 1
+
+
+@pytest.mark.parametrize(
+    ('headers', 'outcome'),
+    [({}, 'rejected_no_header'), ({'X-Pusher-Secret': 'wrong'}, 'rejected_mismatch')],
+)
+def test_required_flag_refuses_missing_or_wrong_header(app, monkeypatch, headers, outcome):
+    monkeypatch.setenv('PUSHER_SHARED_SECRET_REQUIRED', 'true')
+    monkeypatch.setenv('PUSHER_SHARED_SECRET', 'test-value')
+    before = _outcome_count(outcome)
+    with TestClient(app) as session:
+        assert _refused(session, headers) == 1008
+    assert _outcome_count(outcome) == before + 1
+
+
+@pytest.mark.parametrize('secret', [None, ''])
+def test_required_flag_without_a_secret_fails_closed(app, monkeypatch, caplog, secret):
+    monkeypatch.setenv('PUSHER_SHARED_SECRET_REQUIRED', 'true')
+    if secret is None:
+        monkeypatch.delenv('PUSHER_SHARED_SECRET', raising=False)
+    else:
+        monkeypatch.setenv('PUSHER_SHARED_SECRET', secret)
+    before = _outcome_count('rejected_no_secret')
+    with TestClient(app) as session:
+        assert 'every trigger stream will be refused' in caplog.text
+        for headers in ({}, {'X-Pusher-Secret': 'anything'}):
+            assert _refused(session, headers) == 1008
+    assert _outcome_count('rejected_no_secret') == before + 2
 
 
 @pytest.mark.asyncio

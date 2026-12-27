@@ -665,3 +665,175 @@ ul.highlights { padding-left: 18px; margin: 6px 0 0; }
 .quality dd { margin: 0; }
 .quality summary .chip { margin-inline-start: .55rem; }
 .side .ov { white-space: pre-wrap; }
+
+/* ---- experiments: hill-climb scorecards (table on desktop, one card per metric on a phone) */
+.exp-list { list-style: none; margin: 0; padding: 0; }
+.exp-list li + li { border-top: 1px solid var(--line); }
+.exp-list a { display: grid; gap: 4px; padding: 10px 14px; }
+.exp-list a:hover { background: var(--surface-2); color: inherit; }
+.exp-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; overflow-wrap: anywhere; }
+.exp-sub { font-size: 12.5px; color: var(--muted); }
+.exp-arms { display: flex; flex-wrap: wrap; gap: 4px; }
+.exp-head { margin: 2px 0 10px; }
+.exp-head .back { color: var(--muted); font-size: 13px; }
+.exp-head h1 { margin: 4px 0; font-size: 20px; font-weight: 650; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.exp-head .meta { margin: 0; }
+.exp-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }
+.exp-pick { display: inline-flex; align-items: center; gap: 6px; }
+.exp-pick select { height: 28px; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.exp-arms-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.exp-gaps summary { cursor: pointer; }
+.exp-gaps ul { margin: 6px 0 0; padding-left: 18px; }
+.scorecard { padding: 10px 14px; margin-bottom: 12px; overflow-x: auto; }
+.sc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; font-size: 12px; }
+.sc-head .seg-toggle { margin-left: auto; }
+.sc-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sc-table th, .sc-table td { padding: 5px 10px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
+.sc-table thead th { border-top: 0; font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .04em; }
+.sc-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sc-table th[scope="row"] { font-weight: 450; }
+.sc-table th[scope="row"] code { font: 12px var(--mono); }
+.sc-table tr.beyond th[scope="row"] code { font-weight: 650; }
+.sc-table .dbits { display: block; font-size: 11.5px; color: var(--muted); }
+.dl.zero { color: var(--faint); }
+.nz { margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 11px; white-space: nowrap; }
+.nz.beyond { color: var(--changed); background: var(--changed-bg); font-weight: 600; }
+.nz.within { color: var(--faint); }
+.sc-cards { display: none; list-style: none; margin: 0; padding: 0; }
+.exp-runs { padding: 8px 14px; }
+.exp-runs > summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.exp-runs ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.exp-runs li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.exp-arm { min-width: 60px; font-weight: 600; }
+.exp-days { display: flex; flex-wrap: wrap; gap: 4px; }
+.phone-only { display: none; }
+
+/* ---- phone (390 / 360 px): one column, no sideways scroll, text >= 13 px, touch targets >= 44 px.
+   Desktop rules above stay as they are; everything here is inside this query. */
+@media (max-width: 640px) {
+  body { font-size: 15px; }
+  .phone-only { display: inline-flex; }
+  /* top bar: not sticky, so the page keeps the screen; run picker and theme on one row, nav below */
+  .topbar { position: static; height: auto; flex-wrap: wrap; gap: 4px 6px; padding: 4px 10px; backdrop-filter: none; }
+  .run-switch { flex: 1 1 0; min-width: 0; }
+  .run-switch select { width: 100%; max-width: none; height: 44px; font-size: 15px; }
+  .topnav { order: 3; flex: 1 1 100%; gap: 4px; }
+  .topnav a { flex: 1 1 0; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 0 6px; font-size: 15px; }
+  .topbar .spacer { display: none; }
+  .icon-btn { width: 44px; height: 44px; font-size: 16px; }
+  #help-toggle { display: none; } /* keyboard shortcuts only */
+
+  /* text no smaller than ~13 px */
+  .label, .dg-label, .chip, .vsprod, .day-head .tz, .cell.empty, .meta, .meta code, .c-top, .c-top .ts, .c-counts, .hidden-note, .change,
+  .tick-label, .tick-quiet, .tick-gap, .statline, .seg-toggle button, .filter, .dchip, .dg-head, .pane-note, .item .sub,
+  .item .prodline, .seg .ts, .seg .spk, .audiobar, .kv, .calls-sum, .call > summary .model, .call > summary .num, pre,
+  .pop, .pop td:first-child, .notice, .ab-none, .tr-head .vgroup, table.fields, table.fields th[scope="row"],
+  table.fields td.fc, table.fields thead th, .goal .num, .goal .note, .pushlog .when, .pushlog .meta, .delta,
+  .exp-sub, .exp-head .back, .conv-head .back, .conv-nav, .nz, .sc-head, .vtable, .vtable th, .note-target, .dialog-actions .hint,
+  .item .note-line, .side.failed .sub, .sum-more > summary, .exp-runs > summary { font-size: 13px; }
+  .home-pill { font-size: 12px; height: 20px; }
+  kbd { font-size: 13px; }
+
+  /* touch targets */
+  .btn, .dchip, .filter, .seg-toggle button, .tabs button, .linkish, .search, .exp-pick select, .vpage-head select,
+  details.inline > summary, .call > summary, .snap-pick button { min-height: 44px; }
+  .sum-more > summary, .exp-runs > summary, .exp-gaps > summary { padding-block: 12px; }
+  .btn, .seg-toggle button { display: inline-flex; align-items: center; justify-content: center; }
+  .seg-toggle button { min-width: 44px; padding: 0 12px; }
+  .dchip { padding: 0 12px; border-radius: 22px; }
+  .filter { border-radius: 22px; padding: 0 14px; min-width: 64px; }
+  .linkish { padding: 0 4px; }
+  details.inline > summary { display: inline-flex; align-items: center; gap: 6px; }
+  .meta .item { padding: 0; margin: 0; }
+  .vd button { width: 44px; height: 44px; }
+  .vd svg { width: 18px; height: 18px; }
+  .conv-nav .btn { height: 44px; min-width: 52px; padding: 0 12px; font-size: 14px; }
+  .conv-head .back, .exp-head .back { display: inline-flex; align-items: center; min-height: 44px; }
+  .seg .ts { min-height: 32px; }
+
+  /* overlay and warnings: open in the flow, full width, instead of a popover that runs off the screen */
+  details.inline { position: static; }
+  details.inline[open] { flex-basis: 100%; }
+  details.inline[open] > .pop { position: static; display: block; min-width: 0; max-width: none; margin-top: 6px; box-shadow: none; }
+
+  /* digest */
+  .dg-chips { gap: 6px; }
+  .toolbar { gap: 8px; }
+  .toolbar .search { flex-basis: 100%; height: 44px; font-size: 15px; }
+
+  /* paired list: production and replay stacked (or one of them), time inline in each cell, no gutter */
+  .pl-head { display: none; }
+  .pl-head, .grp { grid-template-columns: minmax(0, 1fr); }
+  .gut { display: none; }
+  .grp .side { padding: 0; }
+  .grp .side::before {
+    display: block; padding: 8px 12px 0 16px; font-size: 13px; font-weight: 600; letter-spacing: .05em;
+    text-transform: uppercase; color: var(--faint);
+  }
+  .grp .side.prod::before { content: "Production"; }
+  .grp .side.rep::before { content: "Replay"; }
+  .grp .side.prod { border-bottom: 1px dashed var(--line); }
+  .pl.pl-prod .side::before, .pl.pl-rep .side::before { display: none; }
+  .pl.pl-prod .side.rep > .cell { display: none; }
+  .pl.pl-prod .side.prod { border-bottom: 0; }
+  .pl.pl-prod .side.rep .change { padding-top: 0; }
+  .pl.pl-rep .side.prod { display: none; }
+  .cell { padding: 6px 12px 6px 16px; min-height: 44px; }
+  .cell.home::before { left: 5px; width: 4px; }
+  .cell.empty { padding: 8px 16px; }
+  .c-title { font-size: 15px; }
+  .change { padding: 0 12px 8px 16px; }
+  .tick { height: 28px; }
+  .pl-side-switch { flex: 1 1 100%; }
+  .pl-side-switch button { flex: 1 1 0; }
+
+  /* conversation page: the tab bar scrolls sideways and stays on screen; audio below the tabs */
+  .vsprod { white-space: normal; }
+  .conv-tabs .tabbar { position: sticky; top: 0; flex-wrap: wrap; gap: 0; padding: 0; }
+  .conv-tabs .tabbar .tabs {
+    flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  }
+  .tabs button { padding: 0 12px; font-size: 15px; }
+  .audiobar { flex-wrap: wrap; gap: 4px 6px; padding: 4px 8px; border-top: 1px solid var(--line); }
+  .audiobar audio { flex: 1 1 100%; min-width: 0; width: auto; height: 40px; }
+  .audiobar > .faint { display: none; }
+  .audiobar label { min-height: 44px; }
+  .audiobar input[type="checkbox"] { width: 18px; height: 18px; }
+  .conv-tabs { scroll-margin-top: 0; }
+  .tabpane { padding: 10px 12px 14px; }
+  table.fields thead th.fl { width: 86px; }
+  table.fields thead th.fc { width: 72px; }
+  table.fields th[scope="row"] { overflow-wrap: normal; word-break: normal; hyphens: auto; }
+  .seg { grid-template-columns: 50px minmax(0, 1fr); }
+
+  /* experiments */
+  .exp-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .exp-pick { display: grid; gap: 2px; min-width: 0; }
+  .exp-pick select { width: 100%; height: 44px; font-size: 15px; }
+  .exp-arms-pick { grid-column: 1 / -1; }
+  .sc-head .seg-toggle { margin-left: 0; }
+  .scorecard { padding: 10px 12px; overflow-x: visible; }
+  .sc-table { display: none; }
+  .sc-cards { display: grid; gap: 8px; }
+  .mcard { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--surface); }
+  .mcard.beyond { border-color: var(--changed); }
+  .mc-key { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; margin-bottom: 4px; }
+  .mc-key code { font: 600 14px var(--mono); overflow-wrap: anywhere; min-width: 0; }
+  .mc-noise { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .mcard dl { margin: 0; display: grid; gap: 2px; }
+  .mc-arm { display: grid; grid-template-columns: minmax(64px, auto) minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 3px 0; border-top: 1px solid var(--line); }
+  .mc-arm dt { font-weight: 600; overflow-wrap: anywhere; }
+  .mc-arm dt .faint { font-weight: 450; font-size: 13px; }
+  .mc-arm dd { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 2px 8px; text-align: right; font-variant-numeric: tabular-nums; }
+  .mc-arm dd .v { font-weight: 600; }
+  .mc-arm dd .dl { font-size: 13px; color: var(--muted); }
+  .mc-arm dd .nz { margin-left: 0; }
+  .exp-runs .chip { min-height: 44px; display: inline-flex; align-items: center; }
+  .exp-list a { padding: 12px; }
+}
+/* Touch screens: a tapped hint (title) shows in the toast; mark the elements that carry one. */
+@media (hover: none) {
+  .chip[title], .meta .item[title], .hb-mid[title], .tabs .dot[title] { text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
+}

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -70,7 +71,7 @@ func TestRemoveDeletesOnlyTheOwnersListedTokens(t *testing.T) {
 		}
 	}
 	store := FirestoreTokens{Docs: b.Store}
-	if err := store.Remove(ctx, "u1", []string{"gone", "unknown"}); err != nil {
+	if err := store.Remove(ctx, "u1", map[string]string{"gone": "NOT_FOUND", "unknown": "NOT_FOUND"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]bool{
@@ -83,7 +84,29 @@ func TestRemoveDeletesOnlyTheOwnersListedTokens(t *testing.T) {
 		}
 	}
 	b.Mark(t, "u2", map[string]any{"wipe_status": "pending"})
-	if err := store.Remove(ctx, "u2", []string{"gone"}); !errors.Is(err, docstore.ErrOwnerDeleting) {
+	if err := store.Remove(ctx, "u2", map[string]string{"gone": "NOT_FOUND"}, time.Now()); !errors.Is(err, docstore.ErrOwnerDeleting) {
 		t.Fatalf("deleting owner: %v", err)
+	}
+}
+
+func TestRemoveKeepsAFreshTokenOnlyWhenNotRegistered(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	ctx := t.Context()
+	since := time.Now().Add(-freshTokenGrace)
+	for id, created := range map[string]time.Time{
+		"fresh": since.Add(time.Second), "old": since.Add(-time.Second), "malformed": since.Add(time.Second),
+	} {
+		if _, err := b.Raw.Doc("users/u/fcm_tokens/"+id).Set(ctx, map[string]any{"token": id, "created_at": created}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := FirestoreTokens{Docs: b.Store}
+	refused := map[string]string{"fresh": "NOT_FOUND", "old": "NOT_FOUND", "malformed": "INVALID_REGISTRATION_TOKEN"}
+	if err := store.Remove(ctx, "u", refused, since); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.Tokens(ctx, "u"); err != nil || !slices.Equal(got, []string{"fresh"}) {
+		t.Fatalf("tokens left = %v, %v; want the fresh one", got, err)
 	}
 }

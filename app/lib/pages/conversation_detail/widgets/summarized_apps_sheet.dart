@@ -1,3 +1,4 @@
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
@@ -652,7 +653,8 @@ class _CreateTemplateListItem extends StatelessWidget {
 
 /// Closes the sheet and opens the catalog of summary templates. Everything read from the sheet's
 /// context is read before it closes.
-void openSummaryTemplateCatalog(BuildContext context) {
+Future<void> openSummaryTemplateCatalog(BuildContext context) async {
+  if (!await ValueMomentPaywall.proMoment(context, ProMoment.summaryTemplate) || !context.mounted) return;
   final conversationId = context.read<ConversationDetailProvider>().conversation.id;
   final memoriesApps = context.read<AppProvider>().apps.where((app) => app.worksWithMemories()).toList();
   final capability = AppCapability(title: context.l10n.summary, id: 'memories');
@@ -665,7 +667,8 @@ void openSummaryTemplateCatalog(BuildContext context) {
 }
 
 /// Closes the sheet and opens the quick template creator for the open conversation.
-void openCreateSummaryTemplate(BuildContext context) {
+Future<void> openCreateSummaryTemplate(BuildContext context) async {
+  if (!await ValueMomentPaywall.proMoment(context, ProMoment.summaryTemplate) || !context.mounted) return;
   final conversationId = context.read<ConversationDetailProvider>().conversation.id;
   PlatformManager.instance.analytics.summarizedAppCreateTemplateClicked(conversationId: conversationId);
   final navigator = Navigator.of(context);

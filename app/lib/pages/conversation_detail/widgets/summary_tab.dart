@@ -180,8 +180,11 @@ class _SummaryTabState extends State<SummaryTab> with AutomaticKeepAliveClientMi
                             claimOpen: widget.claimLiveSummaryOpen,
                             detailHydrated: provider.hasHydratedDetail(conversation.id),
                             detailReadFailed: provider.detailLoad == ConversationDetailLoad.failed,
+                            processing: summaryProcessingSurface(provider, liveSection: true),
+                            retryRead: () => provider.refreshConversation(trackLoad: true),
                             isSummaryVisible: widget.isLiveSummaryVisible,
                             ending: widget.liveSummaryEnding,
+                            onTitle: provider.reportLiveSummaryTitle,
                             refresh: provider.refreshConversation,
                             onActiveChanged: (active) {
                               if (mounted && active != _liveSummaryActive) {

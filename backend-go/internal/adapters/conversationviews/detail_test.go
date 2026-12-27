@@ -4,12 +4,14 @@ package conversationviews
 import (
 	_ "embed"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"maps"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -139,4 +141,23 @@ func TestReadDetailProjectsLegacyPendingRows(t *testing.T) {
 			t.Errorf("%s: detail = %+v, error = %v", status, got, err)
 		}
 	}
+}
+
+// ownerView is the slice-1 typed owner view, which folders and shares still read, as Render
+// serves it. includeDiscarded nil is the omitted query parameter.
+func ownerView(t *testing.T, s *Store, id string, now time.Time, includeDiscarded *bool) ([]byte, error) {
+	t.Helper()
+	q := conversations.DetailQuery{Now: now, ID: id, IncludeDiscarded: true, DefaultDiscarded: true}
+	if includeDiscarded != nil {
+		q.IncludeDiscarded, q.DefaultDiscarded = *includeDiscarded, false
+	}
+	d, err := s.readDetail(t.Context(), apitest.CallForTest(t, ownerID), q)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(conversations.Render(d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw, nil
 }

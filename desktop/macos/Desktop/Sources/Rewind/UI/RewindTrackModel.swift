@@ -31,6 +31,24 @@ enum RewindTimelineNavigation {
     return found
   }
 
+  /// Identity of the frame a player load targets. It names the frame itself and never the array's
+  /// length: live capture appends rows every few seconds, and a scrubbed-back frame that kept its
+  /// identity across an append must still be allowed to show its decoded image.
+  static func frameSourceToken(
+    mode: String, query: String, groupIndex: Int, screenshots: [Screenshot], index: Int
+  ) -> String {
+    let screenshotID: String
+    if index >= 0, index < screenshots.count {
+      let screenshot = screenshots[index]
+      screenshotID =
+        screenshot.id.map(String.init)
+        ?? "\(screenshot.timestamp.timeIntervalSince1970):\(screenshot.videoChunkPath ?? screenshot.imagePath ?? "")"
+    } else {
+      screenshotID = "none"
+    }
+    return [mode, query, String(groupIndex), screenshotID].joined(separator: "|")
+  }
+
   /// The capture nearest an absolute moment in an ascending viewport sample.
   static func nearestIndex(to instant: Double, screenshots: [Screenshot]) -> Int? {
     guard !screenshots.isEmpty else { return nil }

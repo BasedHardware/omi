@@ -46,6 +46,7 @@ type Claim struct {
 // Conversation is the guarded document snapshot used by ordinary finalization.
 // The opaque comparison token maps to lane 2's document-bound revision at wiring.
 type Conversation struct {
+	PrivacyGeneration  *int64
 	Comparison         any
 	Status             rules.Status
 	JobID              string
@@ -55,6 +56,7 @@ type Conversation struct {
 	Batch              rules.BatchFacts
 	AppPlatform        string
 	Discarded          bool
+	Historical         bool
 	RecordingLayer     bool
 	UntrustedCapture   bool
 	NoDerivedEffects   bool
@@ -88,7 +90,7 @@ type Notes struct {
 // notes with their hashes. It preserves owner edits and rejects stale input.
 type Documents interface {
 	CheckNotesRecovery(ctx context.Context, g queue.Guarded, intent Intent) error
-	CheckLive(ctx context.Context, g queue.Guarded, intent Intent, syncRevision int64) error
+	CheckLive(ctx context.Context, g queue.Guarded, claim Claim, syncRevision int64, privacyGeneration *int64) error
 	Load(ctx context.Context, g queue.Guarded, ref Ref) (Conversation, error)
 	ApplyFinalization(ctx context.Context, g queue.Guarded, claim Claim, before Conversation, notes *Notes, inputHash string, outputHash string) error
 }
@@ -183,6 +185,8 @@ type NotesPrompt interface {
 
 // NotesPlan is either one paid turn or an already decided minimum.
 type NotesPlan struct {
+	// ReminderEvidence binds the source clock and citations to recovery without changing provider messages.
+	ReminderEvidence string                `json:"reminder_evidence,omitempty"`
 	Messages         []Message             `json:"messages"`
 	Minimum          *NotesMinimum         `json:"minimum"`
 	Relevance        *RelevanceDecision    `json:"relevance"`
@@ -310,10 +314,10 @@ type Target struct {
 
 // IntegrationEvent identifies the claimed conversation revision, in lane 5's shape.
 type IntegrationEvent struct {
-	ConversationID    string
-	Revision          int64
-	FanoutKey         string
-	Locked, Discarded bool
+	ConversationID                string
+	Revision                      int64
+	FanoutKey                     string
+	Locked, Discarded, Historical bool
 }
 
 // IntegrationTargets resolves the current owner settings and delivery projections.

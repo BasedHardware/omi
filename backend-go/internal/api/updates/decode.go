@@ -49,9 +49,9 @@ func (q *query) optional(name string) string {
 	return value
 }
 
-// oneOf reads a parameter that must be one of a closed set. The set is exact: Python's
-// pattern ^(a|b)$ also lets "a\n" through, because "$" matches before a final newline, and
-// then treats it as a value outside the set; here it is refused (departure U11).
+// oneOf reads a parameter that must be one of a closed set. The set is exact, as Python's
+// Query(pattern="^(a|b)$") is: pydantic-core's regex "$" does not match before a final newline,
+// so "a\n" is a 422 on both (U11; pydantic 2.11.10, FastAPI 0.135.4).
 func (q *query) oneOf(name, fallback string, allowed ...string) string {
 	value, ok := q.last(name)
 	if !ok {

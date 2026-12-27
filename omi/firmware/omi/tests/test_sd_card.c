@@ -35,7 +35,9 @@ static int z_pm_fail;
 static int z_init_fail_remaining; /* CTRL_INIT failures before the card answers; <0 forever */
 static int z_init_calls;
 static bool z_rtc_valid;
+static bool z_clock_confirmed; /* a phone set the clock since this boot */
 static uint32_t z_utc;
+static bool z_ever_synced_time;
 
 struct op_ent {
     char kind;
@@ -220,6 +222,14 @@ uint32_t get_utc_time(void)
 {
     return z_utc;
 }
+uint32_t rtc_confirmed_utc_at(int64_t uptime_ms)
+{
+    return z_clock_confirmed ? (uint32_t) ((int64_t) z_utc + (uptime_ms - z_stub_now_ms) / 1000) : 0;
+}
+bool app_settings_get_ever_synced_time(void)
+{
+    return z_ever_synced_time;
+}
 
 /* sd_card.c counts storage errors for diagnostics; this suite does not assert them. */
 void omi_diagnostics_inc_storage_error(void) {}
@@ -248,7 +258,9 @@ static void disk_reset(void)
     z_rand_fail = 0;
     z_pm_fail = 0;
     z_rtc_valid = false;
+    z_clock_confirmed = false;
     z_utc = 0;
+    z_ever_synced_time = true;
     z_ops_count = 0;
     z_marks_count = 0;
     z_sector_count = FAKE_SECTORS;
@@ -260,6 +272,7 @@ static void ram_reset(void)
     pending_commit_valid = false;
     current_batch_loaded = false;
     current_batch_packets = 0;
+    first_undated_seq = UINT64_MAX;
     current_batch_dirty = false;
     batch_sole_copy_pending = false;
     cached_read_batch_valid = false;
@@ -295,10 +308,21 @@ write_v2_meta(uint32_t slot, uint64_t gen, uint64_t read_seq, uint64_t write_seq
     memcpy(fake_disk[slot], &rec, sizeof(rec));
 }
 
-static void
-write_batch(uint64_t base_seq, uint16_t version, uint64_t gen, uint16_t packets, uint64_t data_id, uint8_t tag)
+static uint32_t batch_sector_of(uint64_t base_seq)
 {
-    uint32_t sector = RAW_META_SECTORS + (uint32_t) ((base_seq / RAW_PACKETS_PER_BATCH) % 8) * RAW_BATCH_SECTORS;
+    return RAW_META_SECTORS + (uint32_t) ((base_seq / RAW_PACKETS_PER_BATCH) % 8) * RAW_BATCH_SECTORS;
+}
+
+/* stamp=false writes a batch the way firmware did before the payload CRC. */
+static void write_batch_raw(uint64_t base_seq,
+                            uint16_t version,
+                            uint64_t gen,
+                            uint16_t packets,
+                            uint64_t data_id,
+                            uint8_t tag,
+                            bool stamp)
+{
+    uint32_t sector = batch_sector_of(base_seq);
     memset(fake_disk + sector, tag, RAW_BATCH_SECTORS * 512);
     struct raw_batch_header h = {0};
     h.magic = RAW_BATCH_MAGIC;
@@ -309,6 +333,16 @@ write_batch(uint64_t base_seq, uint16_t version, uint64_t gen, uint16_t packets,
     h.data_id_lo = (uint32_t) (data_id & UINT32_MAX);
     h.data_id_hi = (uint32_t) (data_id >> 32);
     memcpy(fake_disk[sector], &h, sizeof(h));
+    if (stamp) {
+        uint8_t *batch = fake_disk[sector];
+        sys_put_le32(batch_payload_crc(batch, packets), batch + RAW_BATCH_CRC_OFFSET);
+    }
+}
+
+static void
+write_batch(uint64_t base_seq, uint16_t version, uint64_t gen, uint16_t packets, uint64_t data_id, uint8_t tag)
+{
+    write_batch_raw(base_seq, version, gen, packets, data_id, tag, true);
 }
 
 static void push_records(uint16_t packets, uint8_t tag, uint32_t session, uint16_t index)
@@ -378,6 +412,10 @@ static void test_clear_rotates_ids(void)
     CHECK(clear_ring_internal(false) == 0);
     CHECK(ring_state.ring_id != old_id);
     CHECK(ring_data_id != old_data_id);
+    sd_write_blocked = true;
+    writing_error_counter = 6;
+    CHECK(clear_ring_internal(false) == 0);
+    CHECK(!sd_write_blocked && writing_error_counter == 0);
     CHECK(advance_read_seq_internal(0, old_id, true) == -ESTALE);
     CHECK(advance_read_seq_internal(5, old_id, true) == -ESTALE);
     printf("clear_rotates ok\n");
@@ -631,6 +669,142 @@ static void test_tail_count_rollback(void)
     printf("tail_rollback ok\n");
 }
 
+/* Audio committed by firmware that predates the payload CRC stays readable. */
+static void test_legacy_committed_no_crc(void)
+{
+    disk_reset();
+    ram_reset();
+    CHECK(sizeof(struct raw_batch_header) == RAW_BATCH_HEADER_BYTES);
+    write_v2_meta(0, 10, 0, 36, 0xAULL, 0xBULL);
+    write_batch_raw(0, RAW_BATCH_VERSION, 9, 36, 0xBULL, 0x66, false);
+    write_batch_raw(36, RAW_BATCH_VERSION, 10, 2, 0xBULL, 0x55, false);
+    CHECK(sd_mount() == 0);
+    CHECK(ring_state.write_seq == 36);
+    CHECK(ring_state.ring_id == 0xAULL);
+    CHECK(ring_data_id == 0xBULL);
+    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(0, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && buf[4] == 0x66);
+
+    /* Legacy tail batch whose count matches metadata: adopted without a CRC. */
+    disk_reset();
+    ram_reset();
+    write_v2_meta(0, 10, 0, 38, 0xAULL, 0xBULL);
+    write_batch_raw(0, RAW_BATCH_VERSION, 9, 36, 0xBULL, 0x66, false);
+    write_batch_raw(36, RAW_BATCH_VERSION, 10, 2, 0xBULL, 0x55, false);
+    CHECK(sd_mount() == 0);
+    CHECK(ring_state.write_seq == 38);
+    CHECK(ring_state.ring_id == 0xAULL);
+    bytes = packets = 0;
+    CHECK(read_packets_internal(37, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && buf[4] == 0x55);
+    printf("legacy_committed_no_crc ok\n");
+}
+
+/* The read path never consults the payload CRC for committed records. */
+static void test_committed_crc_byte_ignored(void)
+{
+    disk_reset();
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    push_records(1, 0x44, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    uint32_t crc_sector = RAW_META_SECTORS + (RAW_BATCH_CRC_OFFSET / DISK_SECTOR_SIZE);
+    uint32_t crc_byte = RAW_BATCH_CRC_OFFSET % DISK_SECTOR_SIZE;
+    CHECK(sys_get_le32(&fake_disk[crc_sector][crc_byte]) == batch_payload_crc(fake_disk[RAW_META_SECTORS], 1));
+    CHECK(sys_get_le32(&fake_disk[crc_sector][crc_byte]) != 0U);
+    fake_disk[crc_sector][crc_byte] ^= 0xFF;
+    uint64_t ring_id = ring_state.ring_id;
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    CHECK(ring_state.write_seq == 1);
+    CHECK(ring_state.ring_id == ring_id);
+    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(0, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && buf[4] == 0x44);
+    printf("committed_crc_byte_ignored ok\n");
+}
+
+/* A newer header whose payload never landed is not salvaged as audio. */
+static void test_torn_sector0_not_adopted(void)
+{
+    disk_reset();
+    ram_reset();
+    write_v2_meta(0, 10, 0, 36, 0xABCDEF02ULL, 0x12345679ULL);
+    write_batch(0, RAW_BATCH_VERSION, 9, 36, 0x12345679ULL, 0x66);
+    write_batch_raw(36, RAW_BATCH_VERSION, 11, 36, 0x12345679ULL, 0xAB, false);
+    CHECK(sd_mount() == 0);
+    CHECK(ring_state.write_seq == 36);
+    CHECK(ring_state.ring_id == 0xABCDEF02ULL);
+    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(37, buf, sizeof(buf), &bytes, &packets) == -ERANGE);
+    bytes = packets = 0;
+    CHECK(read_packets_internal(36, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 0);
+
+    /* Torn rewrite of a committed partial tail: keep the committed 2 records. */
+    disk_reset();
+    ram_reset();
+    write_v2_meta(0, 10, 0, 38, 0xABCDEF06ULL, 0x12345683ULL);
+    write_batch(0, RAW_BATCH_VERSION, 9, 36, 0x12345683ULL, 0x66);
+    write_batch_raw(36, RAW_BATCH_VERSION, 11, 5, 0x12345683ULL, 0x99, false);
+    CHECK(sd_mount() == 0);
+    CHECK(ring_state.write_seq == 38);
+    CHECK(ring_state.ring_id == 0xABCDEF06ULL);
+    CHECK(current_batch_packets == 2);
+    bytes = packets = 0;
+    CHECK(read_packets_internal(37, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && buf[4] == 0x99);
+    bytes = packets = 0;
+    CHECK(read_packets_internal(38, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 0);
+    push_records(1, 0x88, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(ring_state.write_seq == 39);
+    bytes = packets = 0;
+    CHECK(read_packets_internal(38, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && buf[4] == 0x88);
+    printf("torn_sector0_not_adopted ok\n");
+}
+
+/* Six program failures latch writes off; the next committed batch reopens them. */
+static void test_write_block_clears_after_commit(void)
+{
+    disk_reset();
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    atomic_set(&sd_boot_ready, 1);
+    push_records(1, 0x31, 0, 0);
+    z_data_write_fail_remaining = 6;
+    for (int i = 0; i < 6; i++) {
+        CHECK(flush_current_batch(false) == -EIO);
+    }
+    CHECK(sd_write_blocked);
+    CHECK(writing_error_counter == 6);
+    uint8_t rec[MAX_WRITE_SIZE];
+    memset(rec, 0x32, sizeof(rec));
+    z_data_write_fail_remaining = 1;
+    CHECK(flush_current_batch(false) == -EIO);
+    CHECK(sd_write_blocked);
+    CHECK(writing_error_counter == 7);
+    CHECK(sd_ring_write_record(rec, MAX_WRITE_SIZE, 0, 0) == 0);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(!sd_write_blocked);
+    CHECK(writing_error_counter == 0);
+    CHECK(ring_state.write_seq == 1);
+    CHECK(sd_ring_write_record(rec, MAX_WRITE_SIZE, 0, 0) == MAX_WRITE_SIZE);
+    sd_req_t req;
+    CHECK(k_msgq_get(&sd_msgq, &req, K_NO_WAIT) == 0 && req.type == REQ_WRITE_DATA);
+    process_write_data_req(&req);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(ring_state.write_seq == 2);
+    atomic_set(&sd_boot_ready, 0);
+    printf("write_block_clears_after_commit ok\n");
+}
+
 static void test_pending_clear_undo(void)
 {
     disk_reset();
@@ -734,21 +908,140 @@ static void test_ring_full_overwrite(void)
     printf("ring_full ok\n");
 }
 
-static void test_rtc_flag(void)
+static uint32_t read_timestamp(uint64_t seq)
+{
+    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(seq, buf, sizeof(buf), &bytes, &packets) == 0 && packets == 1);
+    return sys_get_be32(buf);
+}
+
+/* The bytes on the card, which the previous firmware sends to the phone as they are. */
+static uint32_t stored_timestamp(uint64_t seq)
+{
+    struct raw_batch_header header;
+    CHECK(load_batch_for_seq(seq, batch_read_buffer, &header) == 0);
+    return sys_get_be32(batch_read_buffer + RAW_BATCH_HEADER_BYTES +
+                        (size_t) (seq - header.start_seq) * RAW_AUDIO_PACKET_BYTES);
+}
+
+static uint32_t unconfirmed_at(uint32_t uptime_s)
+{
+    return OMI_TS_FLAG_UPTIME | OMI_TS_FLAG_UNCONFIRMED | uptime_s;
+}
+
+/* A new boot: RAM is gone and the restored clock is unconfirmed. */
+static void reboot_without_sync(int64_t uptime_ms)
+{
+    reboot();
+    z_clock_confirmed = false;
+    z_stub_now_ms = uptime_ms;
+}
+
+static void sync_clock(uint32_t utc_s, int64_t uptime_ms)
+{
+    z_clock_confirmed = true;
+    z_utc = utc_s;
+    z_stub_now_ms = uptime_ms;
+}
+
+/* After a reboot the clock is restored from the last phone sync, so it is early by
+ * however long the pendant was off. Nothing may carry it as the capture time. */
+static void test_restored_clock_is_not_recorded_as_time(void)
 {
     disk_reset();
     ram_reset();
     CHECK(sd_mount() == 0);
+    z_rtc_valid = true;
+    z_utc = 1750000000U;
     z_stub_now_ms = 65000;
     push_records(1, 0x55, 0, 0);
     CHECK(flush_current_batch(false) == 0);
-    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    CHECK(read_timestamp(0) == 0U); /* unknown until a phone sets the clock */
+
+    sync_clock(1750100000U, 165000);
+    CHECK(read_timestamp(0) == 1750099900U); /* dated from the sync, 100 s earlier */
+    push_records(1, 0x56, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    /* A UTC value has bit 30 set as part of the date; it goes out unchanged. */
+    CHECK((1750100000U & OMI_TS_FLAG_UNCONFIRMED) != 0U);
+    CHECK(read_timestamp(1) == 1750100000U);
+    CHECK(stored_timestamp(0) == unconfirmed_at(65)); /* reading rewrote nothing */
+    printf("restored_clock ok\n");
+}
+
+static void test_two_reboots_before_first_connection(void)
+{
+    disk_reset();
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    z_stub_now_ms = 10000;
+    push_records(1, 0x11, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    reboot_without_sync(20000);
+    push_records(1, 0x22, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    reboot_without_sync(30000);
+
+    /* Nothing written by this boot yet, so a sync dates nothing older. */
+    sync_clock(1750200000U, 40000);
+    CHECK(read_timestamp(0) == 0U);
+    CHECK(read_timestamp(1) == 0U);
+
+    push_records(1, 0x33, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(read_timestamp(0) == 0U);
+    CHECK(read_timestamp(1) == 0U);
+    CHECK(read_timestamp(2) == 1750200000U);
+    printf("two_reboots ok\n");
+}
+
+/* Records an earlier firmware stored keep their uptime flag exactly; records this
+ * one stored as unconfirmed never go out with it, dated or not. */
+static void test_mixed_factory_unconfirmed_and_confirmed(void)
+{
+    disk_reset();
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    z_stub_now_ms = 7000;
+    push_records(1, 0x01, 0, 0); /* becomes a record an earlier firmware stored */
+    sys_put_be32(OMI_TS_FLAG_UPTIME | 7U, current_batch + RAW_BATCH_HEADER_BYTES);
+    CHECK(flush_current_batch(false) == 0);
+    reboot_without_sync(8000);
+    push_records(1, 0x02, 0, 0); /* unconfirmed, boot ends unsynced */
+    CHECK(flush_current_batch(false) == 0);
+    reboot_without_sync(9000);
+    push_records(1, 0x03, 0, 0); /* unconfirmed, this boot */
+    sync_clock(1750300000U, 19000);
+    push_records(1, 0x04, 0, 0); /* confirmed */
+    CHECK(flush_current_batch(false) == 0);
+
+    uint8_t buf[4 * RAW_AUDIO_PACKET_BYTES];
     uint32_t bytes = 0, packets = 0;
-    CHECK(read_packets_internal(0, buf, sizeof(buf), &bytes, &packets) == 0);
-    uint32_t ts = sys_get_be32(buf);
-    CHECK((ts & OMI_TS_FLAG_UPTIME) != 0);
-    CHECK((ts & OMI_TS_VALUE_MASK) == 65);
-    printf("rtc_flag ok\n");
+    CHECK(read_packets_internal(0, buf, sizeof(buf), &bytes, &packets) == 0 && packets == 4);
+    const uint32_t expected[] = {OMI_TS_FLAG_UPTIME | 7U, 0U, 1750299990U, 1750300000U};
+    for (uint32_t i = 0; i < 4; i++) {
+        const uint8_t *record = buf + i * RAW_AUDIO_PACKET_BYTES;
+        CHECK(sys_get_be32(record) == expected[i]);
+        CHECK(record[4] == i + 1U && record[RAW_AUDIO_PACKET_BYTES - 1] == i + 1U); /* audio intact */
+    }
+
+    /* Downgrade: the previous firmware sends the card's bytes. The unconfirmed
+     * ones reach the phone with the uptime flag, as all undated records do today. */
+    CHECK(stored_timestamp(1) == unconfirmed_at(8));
+    CHECK(stored_timestamp(2) == unconfirmed_at(9));
+    CHECK((stored_timestamp(1) & OMI_TS_FLAG_UPTIME) != 0U);
+    CHECK(stored_timestamp(3) == 1750300000U);
+
+    /* An uptime too long for 30 bits is never dated. */
+    z_stub_now_ms = ((int64_t) OMI_TS_UNCONFIRMED_UPTIME_MASK + 100) * 1000;
+    z_clock_confirmed = false;
+    push_records(1, 0x05, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    z_clock_confirmed = true;
+    CHECK(stored_timestamp(4) == unconfirmed_at(OMI_TS_UNCONFIRMED_UPTIME_MASK));
+    CHECK(read_timestamp(4) == 0U);
+    printf("mixed_records ok\n");
 }
 
 static void test_advance_rules(void)
@@ -1057,9 +1350,64 @@ static void test_ble_change_requests_flush(void)
     printf("ble_change_flush ok\n");
 }
 
+static void test_factory_fresh_gate_before_time_sync(void)
+{
+    disk_reset();
+    ram_reset();
+    z_ever_synced_time = false;
+    z_rtc_valid = false;
+    z_utc = 0;
+    CHECK(sd_mount() == 0);
+
+    z_stub_now_ms = 5000;
+    push_records(5, 0x11, 0, 0);
+    CHECK(current_batch_packets == 0);
+    CHECK(!current_batch_dirty);
+    CHECK(ring_state.write_seq == 0);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(ring_state.write_seq == 0);
+
+    /* Implausible UTC with ever_synced_time=false still drops frames. */
+    z_rtc_valid = true;
+    z_utc = OMI_TS_MIN_UTC - 1U;
+    push_records(3, 0x22, 0, 0);
+    CHECK(current_batch_packets == 0);
+    CHECK(ring_state.write_seq == 0);
+
+    /* First valid Time Sync allows UTC ring writes. */
+    z_ever_synced_time = true;
+    z_clock_confirmed = true;
+    z_utc = 1750000000U;
+    push_records(1, 0x33, 0, 0);
+    CHECK(current_batch_packets == 1);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(ring_state.write_seq == 1);
+
+    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(0, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && sys_get_be32(buf) == 1750000000U && buf[4] == 0x33);
+
+    /* Post-pairing dead-battery cold reboot (!rtc_valid, ever_synced_time=true)
+     * preserves offline uptime-stamped recording. */
+    z_rtc_valid = false;
+    z_clock_confirmed = false;
+    z_utc = 0;
+    z_stub_now_ms = 65000;
+    push_records(1, 0x44, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(ring_state.write_seq == 2);
+    bytes = packets = 0;
+    CHECK(read_packets_internal(1, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1);
+    CHECK(sys_get_be32(buf) == 0U); /* recorded this boot, clock not set yet: unknown */
+    printf("factory_fresh_gate ok\n");
+}
+
 int main(void)
 {
     test_fresh_mount();
+    test_factory_fresh_gate_before_time_sync();
     test_boot_mount_retries_with_backoff();
     test_v1_migration();
     test_clear_rotates_ids();
@@ -1072,11 +1420,17 @@ int main(void)
     test_torn_newer_data_ahead();
     test_transient_tail_read();
     test_tail_count_rollback();
+    test_legacy_committed_no_crc();
+    test_committed_crc_byte_ignored();
+    test_torn_sector0_not_adopted();
+    test_write_block_clears_after_commit();
     test_pending_clear_undo();
     test_full_dirty_batch_retained();
     test_poweroff_drain_retention();
     test_ring_full_overwrite();
-    test_rtc_flag();
+    test_restored_clock_is_not_recorded_as_time();
+    test_two_reboots_before_first_connection();
+    test_mixed_factory_unconfirmed_and_confirmed();
     test_advance_rules();
     test_timed_flush_policy();
     test_live_record_after_link_loss_keeps_one_second_bound();

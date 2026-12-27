@@ -72,6 +72,20 @@ enum DesktopChatTimestampFormat {
     }
   }
 
+  /// Time on screen per app between two SQL instants. Capture frequency varies (about
+  /// 3 s on power, 9 s on battery, 30 s when nothing changes), so each screenshot counts
+  /// until the next one, up to a minute; a longer gap means the screen was not recorded.
+  static func appUsageSQL(from start: String, to end: String) -> String {
+    """
+    SELECT appName, COUNT(*) AS screenshots, ROUND(TOTAL(MIN(gap, 1.0)), 1) AS minutes,
+    MIN(timestamp) AS firstSeenAt, MAX(timestamp) AS lastSeenAt
+    FROM (SELECT appName, timestamp,
+    (julianday(LEAD(timestamp) OVER (ORDER BY timestamp)) - julianday(timestamp)) * 1440 AS gap
+    FROM screenshots WHERE timestamp >= \(start) AND timestamp < \(end))
+    WHERE appName IS NOT NULL AND appName != '' GROUP BY appName ORDER BY minutes DESC
+    """
+  }
+
   private static func parseUTCNaiveDate(_ raw: String) -> Date? {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }

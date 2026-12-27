@@ -26,6 +26,7 @@ CANDIDATE_DIGEST="${CANDIDATE_DIGEST:-}"
 BREAK_GLASS_LOCK="${BREAK_GLASS_LOCK:-false}"
 DRY_RUN="${DRY_RUN:-false}"
 DEPTH_OPERATION="${DEPTH_OPERATION:-plan}"
+T4_OPERATION="${T4_OPERATION:-plan}"
 TARGET_DEPTH="${TARGET_DEPTH:-}"
 EXPECTED_CURRENT_DEPTH="${EXPECTED_CURRENT_DEPTH:-}"
 EXPECTED_WORKER_DIGEST="${EXPECTED_WORKER_DIGEST:-}"
@@ -37,6 +38,10 @@ RELEASE_VERSION="${RELEASE_VERSION:-}"
 [[ -z "$ENV_BASELINE" ]] || { echo "worker_env_baseline requires worker-env-only mode" >&2; exit 1; }
 if [[ "$ENVIRONMENT" != "development" && "$ENVIRONMENT" != "prod" ]]; then
   echo "Invalid environment: $ENVIRONMENT. Must be 'development' or 'prod'." >&2
+  exit 1
+fi
+if [[ "$MODE" != worker-t4-repin && "$T4_OPERATION" != plan ]]; then
+  echo "T4 apply requires worker-t4-repin mode" >&2
   exit 1
 fi
 if [[ "${MODE:-standard}" == worker-depth-only ]]; then
@@ -76,11 +81,33 @@ if [[ "${MODE:-standard}" == worker-env-primary ]]; then
   }
   exit 0
 fi
-[[ "${MODE:-standard}" =~ ^(standard|publish-only)$ && "${DEPTH_OPERATION:-plan}" == plan \
+[[ "${MODE:-standard}" =~ ^(standard|publish-only|worker-t4-repin)$ && "${DEPTH_OPERATION:-plan}" == plan \
    && -z "$TARGET_DEPTH$EXPECTED_CURRENT_DEPTH$EXPECTED_WORKER_DIGEST$EXPECTED_WORKER_UID$EXPECTED_WORKER_RESOURCE_VERSION$ENV_CHANGE" ]] || {
   echo "Worker depth or env inputs require worker-depth-only or worker-env-primary mode" >&2
   exit 1
 }
+if [[ "$MODE" == worker-t4-repin ]]; then
+  [[ "$ENVIRONMENT" == prod && "$SERVICE" == batch-pipeline-worker \
+     && "$GITHUB_REF" == refs/heads/main && "$BREAK_GLASS_LOCK" != true \
+     && "$SOURCE_REF" =~ ^[0-9a-f]{40}$ && "$CANDIDATE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ \
+     && -n "$LIVE_BASELINE" ]] || {
+    echo "T4 repin requires the main workflow, prod batch worker, the shared lock, a full source SHA, an explicit digest and an admitted inventory" >&2
+    exit 1
+  }
+  [[ "$PRESERVE_LIVE" != true && -z "$ROLLBACK_RECEIPT$RELEASE_VERSION" ]] || {
+    echo "T4 repin cannot be combined with primary preserve-live or rollback inputs" >&2
+    exit 1
+  }
+  [[ "${T4_OPERATION:-plan}" =~ ^(plan|apply)$ ]] || {
+    echo "T4 operation must be plan or apply" >&2
+    exit 1
+  }
+  if [[ "${T4_OPERATION:-plan}" == apply && "$DRY_RUN" == true ]]; then
+    echo "T4 apply cannot be combined with worker_dry_run=true" >&2
+    exit 1
+  fi
+  exit 0
+fi
 if [[ "$MODE" == publish-only ]]; then
   [[ "$ENVIRONMENT" == prod && "$SERVICE" =~ ^(diarizer|batch-pipeline-worker)$ \
      && "$GITHUB_REF" == refs/heads/main && "$BREAK_GLASS_LOCK" != true ]] || {

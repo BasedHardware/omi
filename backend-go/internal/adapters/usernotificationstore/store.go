@@ -8,6 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/usernotifications"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 const (
@@ -37,12 +38,12 @@ func (s *Store) read(ctx context.Context, call apix.Call) (map[string]any, error
 	return fields, err
 }
 
-func (s *Store) write(ctx context.Context, call apix.Call, fn func(*docstore.Tx, docstore.Ref) error) error {
-	ref, err := docstore.Doc("users", call.Tenant())
+func (s *Store) write(ctx context.Context, live docstore.Live, fn func(*docstore.Tx, docstore.Ref) error) error {
+	ref, err := docstore.Doc("users", live.Tenant())
 	if err != nil {
 		return err
 	}
-	return s.docs.Fenced(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
+	return s.docs.Fenced(ctx, live, live.Tenant(), func(tx *docstore.Tx) error {
 		return fn(tx, ref)
 	})
 }
@@ -134,26 +135,7 @@ func (s *Store) ReadSchedule(ctx context.Context, call apix.Call) (usernotificat
 	}, err
 }
 
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case []any:
-		return len(v) != 0
-	case map[string]any:
-		return len(v) != 0
-	default:
-		return true
-	}
-}
+func truthy(value any) bool { return pyvalue.Truthy(value) }
 
 func scheduleDefaults(fields map[string]any) map[string]any {
 	patch := make(map[string]any, 3)

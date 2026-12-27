@@ -1146,3 +1146,56 @@ def test_replacement_historical_override_refuses_lost_source(monkeypatch, race):
             replace()
         assert override_path not in client.rows
         assert not client.transactions[-1].has_written
+
+
+def test_a_skipped_memory_is_not_reported_as_saved(monkeypatch, pc):
+    from datetime import timedelta
+
+    from models.conversation import Conversation
+    from models.conversation_enums import CategoryEnum
+    from models.structured import Structured
+    from models.transcript_segment import TranscriptSegment
+
+    monkeypatch.setenv('CONVERSATIONS_V3_MEMORY_HYGIENE', 'off')
+    mock_service = MagicMock()
+    mock_service.replace_conversation_memories.side_effect = lambda _uid, _cid, items, **_: {
+        'skipped_memory_ids': [items[0]['id']]
+    }
+    monkeypatch.setattr(pc, "MemoryService", lambda db_client: mock_service)
+    monkeypatch.setattr(pc.users_db, "get_user_language_preference", lambda uid: "en")
+    monkeypatch.setattr(
+        pc,
+        "extract_canonical_l1_memory_candidates",
+        MagicMock(
+            return_value=[
+                SimpleNamespace(
+                    content=text,
+                    evidence_quotes=[text],
+                    speaker_label="SPEAKER_00",
+                    speaker_scope="session-local",
+                    about="the user",
+                    risk_flags=[],
+                    archive_class="general",
+                )
+                for text in ("I live in Oslo", "I enjoy running")
+            ]
+        ),
+    )
+    started = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    conversation = Conversation(
+        id="conv-skipped",
+        created_at=started,
+        started_at=started,
+        finished_at=started + timedelta(hours=1),
+        structured=Structured(title="Test", overview="Overview", category=CategoryEnum.personal),
+        transcript_segments=[
+            TranscriptSegment(
+                text="I live in Oslo. I enjoy running.", speaker="SPEAKER_00", is_user=True, start=0.0, end=4.0
+            )
+        ],
+    )
+
+    result = pc._extract_memories_canonical("uid-skipped", conversation, db_client=MagicMock())
+
+    assert len(mock_service.replace_conversation_memories.call_args.args[2]) == 2
+    assert result.count == 1

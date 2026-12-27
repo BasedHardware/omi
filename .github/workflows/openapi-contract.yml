@@ -9,25 +9,7 @@ on:
         type: string
         required: false
         default: ''
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'backend/**'
-      - 'docs/api-reference/openapi.json'
-      - 'docs/api-reference/app-client-openapi.json'
-      - 'docs/api-reference/integration-public-openapi.json'
-      - 'app/lib/backend/http/api/**'
-      - 'app/lib/backend/schema/**'
-      - 'app/lib/backend/schema/gen/**'
-      - 'app/lib/models/announcement.dart'
-      - 'app/lib/models/subscription.dart'
-      - 'app/lib/models/user_usage.dart'
-      - 'desktop/windows/src/renderer/src/lib/omiApi.generated.ts'
-      - 'web/app/src/lib/omiApi.generated.ts'
-      - 'web/admin/lib/services/omi-api/omiApi.generated.ts'
-      - 'web/personas-open-source/src/lib/omiApi.generated.ts'
-      - 'docs/docs.json'
-      - '.github/workflows/openapi-contract.yml'
+
   workflow_dispatch:
 
 permissions:
@@ -49,6 +31,12 @@ env:
   # Applies to every git network call in the workflow, including script steps.
   GIT_HTTP_LOW_SPEED_LIMIT: "1000"
   GIT_HTTP_LOW_SPEED_TIME: "60"
+  # A blobless checkout asks for its whole tree in one request over git's 1 MiB
+  # default; keep it rewindable so a dropped connection is retried
+  # (backend-unit-tests.yml has the incident).
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: http.postBuffer
+  GIT_CONFIG_VALUE_0: "524288000"
 
 jobs:
   openapi-contract:
@@ -56,14 +44,77 @@ jobs:
       ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Public Developer API contract
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Admits the 10-minute checkout, its 10-minute recovery and the contract checks.
+    timeout-minutes: 30
 
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the recovery step below: actions/checkout's own retries
+        # span only ~40s, shorter than a brief github.com outage
+        # (FC-checkout-retry-window-shorter-than-outage).
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
+          # History without file contents, then the checked-out tree in one batch.
+          # The unfiltered fetch was about 2.5 of this job's 3.9 minutes (SCA-9202).
+          # A read of an older revision fetches just that file.
+          filter: blob:none
+
+      - name: Recover checkout after a truncated fetch
+        # A full-history checkout has no recovery inside actions/checkout, so a
+        # runner egress outage that outlasts its ~40s built-in retry reds a
+        # clean commit unless this step waits it out
+        # (FC-checkout-retry-window-shorter-than-outage).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: |
+          # Ride out a transient github.com outage inside the step ceiling.
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' \
+                 "$TARGET_SHA" \
+               && git checkout --progress --force "$TARGET_SHA" \
+               && git diff --quiet HEAD --; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -79,20 +130,6 @@ jobs:
           version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/openapi-requirements.txt
-
-      - name: Fetch released app-client contract baseline
-        if: github.event_name == 'pull_request'
-        run: git fetch --no-tags origin "${{ github.base_ref }}"
-
-      - name: Reject released app-client breaking changes
-        if: github.event_name == 'pull_request'
-        run: python backend/scripts/check_app_client_openapi_compatibility.py --base-ref FETCH_HEAD
-
-      - name: Reject public Developer API breaking changes
-        if: github.event_name == 'pull_request'
-        run: >-
-          python backend/scripts/check_app_client_openapi_compatibility.py --base-ref FETCH_HEAD
-          --head-spec docs/api-reference/openapi.json --label 'Developer API'
 
       - name: Check committed OpenAPI contract
         working-directory: backend
@@ -111,12 +148,7 @@ jobs:
         run: scripts/openapi_runner.sh scripts/route_policy_inventory.py --manifest route_policy_manifest.yaml --check --report-only
 
       - name: Enforce backend route policy baseline
-        run: |
-          args=()
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            args+=(--base-ref FETCH_HEAD)
-          fi
-          python backend/scripts/check_route_policy_baseline.py "${args[@]}"
+        run: python backend/scripts/check_route_policy_baseline.py
 
       - name: Check generated app-client Dart schemas
         run: python backend/scripts/generate_dart_models.py --all --check

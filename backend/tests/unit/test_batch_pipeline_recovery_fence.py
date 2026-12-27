@@ -11,6 +11,7 @@ from unittest.mock import Mock
 import pytest
 
 from database import batch_pipeline_recovery as recovery
+from database.batch_pipeline_policy import unit_privacy_ids
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
 
@@ -59,6 +60,48 @@ def test_every_fenced_state_leaves_the_owner_merge(monkeypatch, state):
         'privacy_blocked_at': 5.0,
         'merge_pending': False,
     }
+
+
+def test_the_revoke_checks_the_same_identities_as_the_lease(monkeypatch):
+    """A deleted chunk identity refuses the lease. Rechecking fewer identities would ack a unit still in the merge."""
+    from database.jobstore.postgres_store import PostgresStore
+
+    job = {
+        'state': 'provider_pending',
+        'owner_id': 'u',
+        'conversation_id': 'card',
+        'capture_at': 10,
+        'projection_binding': {'source': 'omi'},
+    }
+    identities = unit_privacy_ids(job)
+    assert len(identities) == 2
+
+    firestore = Mock(side_effect=BatchPrivacyBlocked('fenced'))
+    monkeypatch.setattr(recovery, 'assert_batch_write_allowed', firestore)
+    assert recovery.quarantine_fenced(_Client(job), 'batch_pipeline_dev', 'j', 5.0) is True
+    assert firestore.call_args.kwargs['conversation_ids'] == identities
+
+    tx = Mock(get=Mock(return_value=job), check_privacy=Mock(side_effect=BatchPrivacyBlocked('fenced')))
+    assert PostgresStore.quarantine_fenced(SimpleNamespace(run=lambda revoke: revoke(tx)), 'j', 5.0) is True
+    assert tx.check_privacy.call_args.args[1] == identities
+
+
+@pytest.mark.parametrize('reason', ['redirect_cycle', 'redirect_missing', 'fence_budget', 'deleted'])
+@pytest.mark.parametrize('state,vendor', [('provider_pending', True), ('provider_running', True), ('leased', False)])
+def test_a_broken_link_never_ends_a_vendor_unit(monkeypatch, state, vendor, reason):
+    """The refusal may change to a broken link between the caller's read and this recheck."""
+    from database.jobstore.postgres_store import PostgresStore
+
+    refusal = Mock(side_effect=BatchPrivacyBlocked(f'conversation_{reason}'))
+    monkeypatch.setattr(recovery, 'assert_batch_write_allowed', refusal)
+    job = {'state': state, 'owner_id': 'u', 'conversation_id': 'card', 'merge_pending': True}
+    ended = reason == 'deleted' or not vendor
+    client = _Client(job)
+    assert recovery.quarantine_fenced(client, 'batch_pipeline_dev', 'j', 5.0) is ended
+    assert client.tx.update.called is ended
+    tx = Mock(get=Mock(return_value=job), check_privacy=refusal)
+    assert PostgresStore.quarantine_fenced(SimpleNamespace(run=lambda revoke: revoke(tx)), 'j', 5.0) is ended
+    assert tx.store.write_doc.called is ended
 
 
 def test_an_unfenced_unit_is_not_written(monkeypatch):

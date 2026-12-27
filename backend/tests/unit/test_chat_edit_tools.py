@@ -52,6 +52,25 @@ def test_conversation_correction_keeps_transcript_and_durable_note(monkeypatch, 
     assert 'The Substance' in context
 
 
+def test_a_new_overview_drops_the_generated_sections(monkeypatch, receipts):
+    sections = [{'heading': 'Generated', 'body_markdown': 'Generated text.'}]
+    row = {'structured': {'title': 'Old', 'overview': 'Old overview', 'sections': sections}}
+    writes = []
+    monkeypatch.setattr(edit_tools.conversations, 'get_conversation', lambda *args: row)
+    monkeypatch.setattr(edit_tools.chat_edits, 'snapshot', lambda *args: dict(structured=row['structured']))
+    monkeypatch.setattr(
+        edit_tools.conversations,
+        'update_conversation_chat',
+        lambda uid, target, before, patch: writes.append(patch) or {'structured': patch['structured']},
+    )
+    for edit in ({'overview': 'My words'}, {'title': 'My title'}):
+        edit_tools.update_conversation.invoke(
+            {'conversation_id': 'conversation', 'correction': 'User asked', **edit}, config=CONFIG
+        )
+    assert [write['structured']['sections'] for write in writes] == [[], sections]
+    assert writes[0]['structured']['overview'] == writes[0]['user_overview'] == 'My words'
+
+
 def test_rename_reuses_mcp_with_exact_alias_snapshot(monkeypatch, receipts):
     calls = []
     monkeypatch.setattr(edit_tools.users, 'get_person', lambda uid, target: {'name': 'Old'})

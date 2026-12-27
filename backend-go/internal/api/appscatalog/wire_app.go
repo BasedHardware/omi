@@ -100,6 +100,7 @@ type integrationWire struct {
 	ChatMessagesTarget        string         `json:"chat_messages_target"`
 	ChatMessagesNotify        bool           `json:"chat_messages_notify"`
 	MCPServerURL              *string        `json:"mcp_server_url"`
+	MCPSignInRequired         bool           `json:"mcp_sign_in_required"`
 }
 
 type authStepWire struct {
@@ -157,6 +158,7 @@ func integration(i *Integration) *integrationWire {
 		AppHomeURL: i.AppHomeURL, ChatToolsManifestURL: i.ChatToolsManifestURL,
 		ChatMessagesEnabled: i.ChatMessagesEnabled, ChatMessagesTarget: i.ChatMessagesTarget,
 		ChatMessagesNotify: i.ChatMessagesNotify, MCPServerURL: i.MCPServerURL,
+		MCPSignInRequired: i.MCPSignInRequired,
 	}
 	if !i.AuthStepsNull {
 		wire.AuthSteps = make([]authStepWire, 0, len(i.AuthSteps))

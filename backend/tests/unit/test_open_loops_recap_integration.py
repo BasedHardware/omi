@@ -24,10 +24,13 @@ from utils.other import notifications as notif
 
 
 @pytest.fixture(autouse=True)
-def _calendar_day_recap_window(monkeypatch):
-    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
-    # test_recap_window and test_recap_window_cron cover the since-last default.
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+def _stubbed_recap_inputs(monkeypatch):
+    # Input selection is covered by test_recap_window; these cases stub the conversation read.
+    def inputs(uid, date_str, start, now):
+        read = notif.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
+
+    monkeypatch.setattr(notif.recap_window, 'uncovered_inputs', inputs)
 
 
 UID = 'u1'
@@ -143,7 +146,6 @@ def test_no_pass_request_when_the_recap_was_budget_declined(recap_env, monkeypat
         '_generate_and_store_daily_summary',
         lambda *a, **k: (None, False, notif._DECLINE_USAGE_BUDGET),
     )
-    monkeypatch.setattr(notif, '_backfill_recent_daily_summaries', Mock())
     assert notif._send_summary_notification(_user_data()) is None
 
 
@@ -225,27 +227,29 @@ def test_bulk_run_dispatches_passes_without_touching_recap_counters(recap_env):
     assert len(recap_env.pass_calls) == 1  # dispatched after the recap completed
 
 
-def test_bulk_run_drops_passes_once_the_job_budget_is_spent(recap_env, monkeypatch, caplog):
-    """Passes never push the job past its deadline: they are dropped loudly
-    (not retried), and recap accounting is unaffected."""
+def test_bulk_run_queues_passes_when_the_batch_finishes_past_the_job_budget(recap_env, monkeypatch, caplog):
+    """The drain still runs the completed batch's passes without degrading the recap."""
     import logging
 
     clock = {'now': 1000.0}
     monkeypatch.setattr(notif, 'monotonic', lambda: clock['now'])
 
-    def spend_the_budget(uid, display_date, tz_name):
+    def spend_the_budget(*_args):
         clock['now'] = 1002.0  # the deadline passes while the recap work runs
 
-    monkeypatch.setattr(notif, '_backfill_recent_daily_summaries', spend_the_budget)
-    monkeypatch.setattr(notif, '_run_open_loops_daily_pass', Mock())
+    monkeypatch.setattr(notif, '_deliver_day_summary_webhook', spend_the_budget)
+    monkeypatch.setattr(notif.daily_summaries_db, 'set_daily_summary_generation_status', Mock())
+    fallback = Mock()
+    monkeypatch.setattr(notif, '_record_daily_summary_fallback', fallback)
 
     stats = notif.DailySummaryJobStats()
     with caplog.at_level(logging.INFO, logger='utils.other.notifications'):
         served = asyncio.run(_bulk_then_drain([_user_data()], deadline=1001.0, stats=stats, target_hour=12))
     assert served is True
     assert stats.timed_out == 0 and stats.succeeded == 1  # the recap itself was fine
-    assert recap_env.pass_calls == []  # the pass was dropped, not run
-    assert any('open_loops_daily_passes_dropped' in record.message for record in caplog.records)
+    assert [uid for uid, _ in recap_env.pass_calls] == [UID]
+    fallback.assert_not_called()
+    assert 'open_loops_daily_passes_late_enqueued count=1 hour=12' in caplog.messages
 
 
 def test_pass_skipped_logs_the_reason(recap_env, monkeypatch, caplog):

@@ -29,12 +29,13 @@ from utils.llm.realtime_usage import (
     realtime_turn_metadata,
 )
 from utils.observability.fallback import record_fallback
-from utils.other.endpoints import get_current_user_uid_ws_listen
+from utils.other.endpoints import enforce_account_deletion_ws_access, get_current_user_uid_ws_listen
 import database.llm_usage as llm_usage_db
 import database.user_usage as user_usage_db
 import database.users as users_db
 from config.plan_catalog import plan_uses_overage
 from database._client import get_customer_firestore_client
+from utils.stt import server_text
 from utils.subscription import get_chat_quota_snapshot
 
 router = APIRouter()
@@ -61,6 +62,8 @@ GEMINI_URL = (
     "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={key}"
 )
 OPENAI_URL = "wss://api.openai.com/v1/realtime?model={model}"
+# Same idle bound as the pusher socket: no client frame for this long ends the session.
+WS_RECEIVE_TIMEOUT = 300.0  # seconds
 MANAGED_REALTIME_MODELS = {
     "openai": frozenset({DEFAULT_REALTIME_MODELS["openai"]}),
     "gemini": frozenset({DEFAULT_REALTIME_MODELS["gemini"], "gemini-2.5-flash-native-audio-preview-12-2025"}),
@@ -254,6 +257,9 @@ async def omni_relay(websocket: WebSocket):
 
 async def _relay_entitled(websocket: WebSocket, uid: str, provider: str, validated_byok: dict[str, str]) -> None:
     """The relay past auth: quota admission, then the pumps."""
+    if await server_text.refused_async(uid):
+        await websocket.close(code=1008, reason=server_text.OFF_MESSAGE)
+        return
 
     # Monthly free-tier chat quota: realtime turns count as questions, so they
     # must also be blocked past the cap. Exempt only when THIS session will
@@ -431,7 +437,8 @@ async def _relay_session(
             except Exception:
                 logger.warning("omni relay accounting flush failed provider=%s", provider)
 
-        quota_stop_reason: str | None = None
+        close_code: int = 1000
+        close_reason: str | None = None
         await websocket.accept()
         try:
             async with websockets.connect(
@@ -443,7 +450,13 @@ async def _relay_session(
                     # Gemini selects its model in the mandatory first setup frame, not the URL.
                     needs_setup = provider == "gemini" and payer == "omi"
                     while True:
-                        msg = await websocket.receive()
+                        try:
+                            msg = await asyncio.wait_for(websocket.receive(), timeout=WS_RECEIVE_TIMEOUT)
+                        except asyncio.TimeoutError:
+                            # A silent client must not pin the relay slot and the
+                            # upstream provider socket forever; it reconnects.
+                            logger.info(f"omni relay client idle timeout uid={uid}")
+                            return
                         if msg.get("type") == "websocket.disconnect":
                             return
                         frame = msg.get("text")
@@ -451,6 +464,8 @@ async def _relay_session(
                             frame = msg.get("bytes")
                         if frame is None:
                             continue
+                        if server_text.refused(uid):
+                            raise QuotaStop(server_text.OFF_MESSAGE)
                         if needs_setup:
                             try:
                                 payload = json.loads(frame)
@@ -481,6 +496,7 @@ async def _relay_session(
                         starts_before = observer.starts
                         account_upstream_frame(message)
                         if observer.starts > starts_before:
+                            await run_blocking(db_executor, enforce_account_deletion_ws_access, uid)
                             # Admission first: the provider has started this
                             # response whatever happens next, so it is counted.
                             await enforce_quota_at_response_start()
@@ -513,7 +529,9 @@ async def _relay_session(
                 for t in done:
                     exc = t.exception()
                     if isinstance(exc, QuotaStop):
-                        quota_stop_reason = str(exc)
+                        close_code, close_reason = 1008, str(exc)
+                    elif isinstance(exc, WebSocketException):
+                        close_code, close_reason = exc.code, exc.reason
                     elif exc:
                         logger.warning(f"omni relay task ended: {exc}")
         except WebSocketDisconnect:
@@ -525,10 +543,7 @@ async def _relay_session(
             # attempt too; it is recorded as cancelled with whatever usage arrived.
             account_session_end()
             try:
-                if quota_stop_reason is not None:
-                    await websocket.close(code=1008, reason=quota_stop_reason)
-                else:
-                    await websocket.close()
+                await websocket.close(code=close_code, reason=close_reason)
             except Exception:
                 pass
     finally:

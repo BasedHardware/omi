@@ -46,6 +46,8 @@ type Membership interface {
 // Views renders conversations for the wire. The contract belongs to the conversations
 // unit; this unit only asks.
 type Views interface {
+	// CheckMove checks owner visibility without loading the response transcript.
+	CheckMove(ctx context.Context, call apix.Call, conversationID string) error
 	// One returns the conversation as the product serves it, or *ConversationNotFoundError
 	// when it is absent, still a recording, or cannot be rendered.
 	One(ctx context.Context, call apix.Call, conversationID string) (View, error)

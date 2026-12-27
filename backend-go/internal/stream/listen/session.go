@@ -80,13 +80,46 @@ func Relay(drain context.Context, wall clock.Clock, client, upstream Socket, aud
 	event := p.run(drain, wall, fromClient, fromUpstream)
 	plan := rules.PlanClose(event)
 	if plan.FlushFirst && p.audio != nil {
+		upstreamClosed := event.Cause == rules.CauseUpstreamClosed
+		if upstreamClosed && drain.Err() == nil {
+			// Take only the reader's ready handoff. Never wait for another frame.
+			select {
+			case msg := <-fromClient:
+				p.fromClient(msg)
+			default:
+			}
+		}
 		err := p.audio.flush(p.session, p.upstream, p.audio.policy.Close(wall.Now()))
-		if err != nil {
+		// A failed tail write must not replace Python's close with an edge fault.
+		if err != nil && !upstreamClosed {
 			plan = rules.PlanClose(rules.Event{Cause: rules.CauseEdgeFault})
 		}
 	}
 	client.End(session, plan.Client)
 	upstream.End(session, plan.Upstream)
+	// Python's echo is independent of the client RTT. Let the existing reader
+	// receive the client's echo before Abort tears down the TCP connection.
+	if event.Cause == rules.CauseUpstreamClosed && plan.Client.Code == rules.CodeServiceRestart {
+		waitRestartAck(drain, wall, fromClient)
+	}
+}
+
+func waitRestartAck(drain context.Context, wall clock.Clock, fromClient <-chan incoming) {
+	timeout := wall.After(2 * time.Second)
+	for {
+		select {
+		case <-drain.Done():
+			return
+		case <-timeout:
+			return
+		case msg := <-fromClient:
+			// An in-flight data frame can precede the echo. Python has already
+			// closed, so don't write to it again or restart the timeout.
+			if msg.peer != nil {
+				return
+			}
+		}
+	}
 }
 
 func read(session Session, wall clock.Clock, src Socket, out chan<- incoming, stop <-chan struct{}) {

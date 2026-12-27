@@ -45,7 +45,7 @@ class _Usage extends UsageProvider {
     debugSetSubscription(_subscription());
   }
 
-  final sessions = <(String, int?)>[];
+  final sessions = <(String, int?, bool)>[];
 
   @override
   Future<Map<String, dynamic>?> createUserCheckoutSession({
@@ -53,8 +53,9 @@ class _Usage extends UsageProvider {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    bool superwallPaywall = false,
   }) async {
-    sessions.add((priceId, trialDays));
+    sessions.add((priceId, trialDays, superwallPaywall));
     return null;
   }
 
@@ -284,12 +285,12 @@ void main() {
   });
 
   test('the legacy missing route and a successful empty response keep the original terms', () {
-    expect(onboardingPaywallTestsFromResponse(404, '{"detail":"Not Found"}'),
+    expect(onboardingPaywallTestsFromResponse(404, '{"detail":"Not Found"}')?.arms,
         isA<wire.GeneratedOnboardingPaywallTestsResponse>());
-    final empty = onboardingPaywallTestsFromResponse(200, '{}')!;
+    final empty = onboardingPaywallTestsFromResponse(200, '{}')!.arms;
     expect(empty.trialTerms, isNull);
     expect(empty.placement, isNull);
-    final assigned = onboardingPaywallTestsFromResponse(200, '{"trial_terms":"yearly_only","placement":"both"}')!;
+    final assigned = onboardingPaywallTestsFromResponse(200, '{"trial_terms":"yearly_only","placement":"both"}')!.arms;
     expect(assigned.trialTerms, TrialTerms.yearlyOnly);
     expect(assigned.placement, 'both');
     expect(onboardingPaywallTestsFromResponse(404, '{"detail":"missing reader"}'), isNull);
@@ -323,7 +324,7 @@ void main() {
       expect(usage.sessions, isEmpty);
       expect(terms(tester), arm == null ? '7 days free, then US\$29.99/month' : 'US\$29.99/month, charged today');
       await tapCta(tester);
-      expect(usage.sessions, [('price_month', arm == null ? 7 : null)]);
+      expect(usage.sessions, [('price_month', arm == null ? 7 : null, false)]);
     });
   }
 

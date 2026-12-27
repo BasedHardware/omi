@@ -1,0 +1,154 @@
+name: Android re-sign and upload
+# Codemagic builds the store bundle as a Shorebird release. This takes one finished
+# bundle, replaces its signature with the upload key in the release environment and,
+# only when asked, sends it to the Play internal track. Nothing is kept as an artifact.
+run-name: Android re-sign ${{ inputs.codemagic_build_id }}${{ inputs.upload && ' and upload' || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      codemagic_build_id:
+        description: Finished android-internal-auto build of main (24 hex characters)
+        required: true
+        type: string
+      bundle_sha256:
+        description: Expected sha256 of its .aab
+        required: true
+        type: string
+      upload:
+        description: Upload the re-signed bundle to the Google Play internal track
+        default: false
+        type: boolean
+
+concurrency:
+  group: android-resign-upload
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
+
+jobs:
+  approve:
+    name: Approve like a production deploy
+    if: github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'
+    # The same required reviewers as a production deploy. This job uses no secret.
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Approved for $GITHUB_SHA"
+
+  resign:
+    name: Re-sign the Codemagic bundle
+    needs: approve
+    # The release environment gives its secrets to main only. Forks have no such environment.
+    if: github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Refuse an upload while Android internal builds are paused
+        if: ${{ inputs.upload && vars.ANDROID_INTERNAL_BUILD_PAUSED == 'true' }}
+        run: |
+          echo "::error::ANDROID_INTERNAL_BUILD_PAUSED allows only a run without upload."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Download the Codemagic bundle
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          BUILD_ID: ${{ inputs.codemagic_build_id }}
+          BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
+        run: |
+          python3 .github/scripts/resign_codemagic_bundle.py download \
+            --build-id "$BUILD_ID" --sha256 "$BUNDLE_SHA256" --bundle "$RUNNER_TEMP/bundle/app-prod-release.aab"
+
+      - name: Replace the signature and verify the bundle
+        env:
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          CM_KEYSTORE_PASSWORD: ${{ secrets.CM_KEYSTORE_PASSWORD }}
+          CM_KEY_ALIAS: ${{ secrets.CM_KEY_ALIAS }}
+          CM_KEY_PASSWORD: ${{ secrets.CM_KEY_PASSWORD }}
+          # Play Console > App integrity > Upload key certificate. Public, not a secret.
+          PLAY_UPLOAD_CERT_SHA1: 'B7:A8:0E:1E:3F:15:7A:05:28:92:26:A2:44:5B:2D:AE:6D:E6:E9:5A'
+        run: |
+          python3 .github/scripts/resign_codemagic_bundle.py sign \
+            --expected-sha1 "$PLAY_UPLOAD_CERT_SHA1" --bundle "$RUNNER_TEMP/bundle/app-prod-release.aab"
+
+      # The script erases the key itself. This covers a cancelled or killed step.
+      - name: Erase the key file
+        if: always()
+        run: rm -rf "$RUNNER_TEMP"/upload-key.*
+
+      # Temporary evidence for #30859. Never run the probe on an upload.
+      - name: Measure ARM64 compatibility on a copy
+        if: ${{ success() && !inputs.upload }}
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          umask 077
+          bundle="$RUNNER_TEMP/bundle/app-prod-release.aab"
+          work=$(mktemp -d)
+          pin=4708e2d7c5855d55eb4b347ceccad77e42179b76
+          before=$(sha256sum < "$bundle")
+          result=inconclusive
+          finish() {
+            after=$(sha256sum < "$bundle") || after=unreadable
+            if [[ "$before" != "$after" ]]; then result=original_changed; fi
+            echo "ARM64 probe $result checker=$pin before=${before%% *} after=${after%% *}" | tee -a "$GITHUB_STEP_SUMMARY"
+            rm -rf "$work"
+            if [[ "$result" != passed ]]; then
+              echo "::warning::ARM64 probe $result. Android release team must review before enabling the gate."
+              exit 1
+            fi
+          }
+          trap finish EXIT
+          cp "$bundle" "$work/copy.aab"
+          chmod 400 "$work/copy.aab"
+          [[ "$(sha256sum < "$work/copy.aab")" == "$before" ]]
+          for file in check_arm64_bundle.py arm64_dispatch.json; do
+            curl -qfs --max-time 20 "https://raw.githubusercontent.com/BasedHardware/omi/$pin/app/scripts/$file" -o "$work/$file"
+          done
+          echo "2960bb39734bf2bb424f3d958035cce5e60b1545fb6628cdbfefef6098bad254  $work/check_arm64_bundle.py" | sha256sum -c - > /dev/null
+          echo "35c264ce49cf2d1fc4b88219eee9caeb54fd85f957549fc87a45471d51f8dfd7  $work/arm64_dispatch.json" | sha256sum -c - > /dev/null
+          timeout 180 python3 .github/scripts/install_android_ndk.py --ndk-version 28.2.13676358 > "$work/ndk.log" 2>&1
+          rc=0
+          timeout 480 env -i PATH="$PATH" HOME="$work" ANDROID_HOME="$ANDROID_HOME" TMPDIR="$work" \
+            python3 -I "$work/check_arm64_bundle.py" "$work/copy.aab" > "$work/report" 2>&1 || rc=$?
+          [[ "$(sha256sum < "$work/copy.aab")" == "$before" ]]
+          grep -E '^ARM64 [a-zA-Z0-9_./+-]+ sha256=[0-9a-f]{64} reviewed_sites=[0-9]+$' "$work/report" || true
+          if [[ "$rc" == 0 ]]; then
+            result=passed
+          elif [[ "$rc" == 1 ]]; then
+            result=check_failed
+            grep -Eo '[a-zA-Z0-9_./+-]+[.]so: (unguarded LSE atomic|CPU dispatch requires review)' "$work/report" || true
+          fi
+
+      - name: Publish to Google Play internal
+        if: ${{ inputs.upload }}
+        env:
+          GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GCLOUD_SERVICE_ACCOUNT_CREDENTIALS }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/store-cli"
+          "$RUNNER_TEMP/store-cli/bin/pip" install --require-hashes --only-binary=:all: --no-deps \
+            -r .github/scripts/codemagic_cli_requirements.txt
+          PATH="$RUNNER_TEMP/store-cli/bin:$PATH" python3 app/scripts/play_internal_publish.py \
+            --bundle-dir "$RUNNER_TEMP/bundle" --out-dir "$RUNNER_TEMP/play-internal-publish" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

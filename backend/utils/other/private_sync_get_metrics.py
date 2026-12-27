@@ -78,6 +78,11 @@ def _first_party_caller(frame) -> str:
     while frame is not None:
         module = frame.f_globals.get('__name__', '')
         filename = frame.f_code.co_filename
+        # The retained walker is a shared generator. Its consumer identifies
+        # admission, partial continuation, lease append, gap fill or repair.
+        if module == 'utils.batch_pipeline.live' and frame.f_code.co_name == 'retained_record_units':
+            frame = frame.f_back
+            continue
         if filename.startswith(_BACKEND_ROOT) and 'site-packages' not in filename and module not in _PLUMBING_MODULES:
             caller = f'{module}:{frame.f_code.co_name}'
             with _callers_lock:

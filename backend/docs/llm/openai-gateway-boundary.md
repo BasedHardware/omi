@@ -1,12 +1,16 @@
-# Backend OpenAI gateway boundary
+# Backend vendor gateway boundary
 
-New production OpenAI traffic goes through `llm_gateway`. The
-`openai-gateway-boundary` check runs in local preflight and PR CI for backend
-Python and Go changes. It scans SDK access and explicit provider URLs, including
-REST and WebSocket endpoints. Existing exceptions are pinned by file, function
-or class, signal, and count. Remove the corresponding allowance when a site
-moves to the gateway. The check inspects source. Runtime egress based on a
-dynamic endpoint still requires credential and deployment verification.
+Route new paid OpenAI, Anthropic, Gemini pay-as-you-go, Soniox, Modulate,
+Deepgram and Pinecone requests through `llm_gateway`. The
+`openai-gateway-boundary` manifest check compares Python and Go SDK calls,
+literal vendor endpoints and credential references with the merge base.
+It also checks backend deploy manifests for new vendor key bindings. Existing
+callers cannot transfer their allowance to another file or function. OpenAI
+retains its explicit exceptions below. Remove those entries as callers migrate.
+
+The check runs before merge. Gateway spend alerts never drop requests.
+Dynamic imports, computed endpoints and credentials injected outside the repo
+still require separate runtime verification.
 
 ## Existing serving paths
 
@@ -17,6 +21,7 @@ dynamic endpoint still requires credential and deployment verification.
 | Omni realtime relay | `routers/omni_relay.py` uses the provider WebSocket when gateway feature mode is off or the direct exception override is enabled. It can use BYOK or the shared platform credential. |
 | File chat | `utils/other/chat_file.py` directly manages OpenAI file objects for existing chat sessions. Its completions use the gateway when enabled, with a direct fallback for missing gateway lanes and for disabled or invalid feature mode. Any credential move must account for stored OpenAI file IDs and their owning project. |
 | Shared LLM transports | `utils/llm/clients.py`, `providers.py`, and `summary_embeddings.py` retain local/legacy provider constructors, BYOK and OpenAI-compatible providers. Company-paid `get_llm` uses the gateway. Embeddings and direct agentic chat still depend on their production routing settings. |
+| Pendant button to Claude | `utils/button_agents.py` starts a routine in the person's own Claude account with the token that person gave Omi. Claude counts it against their plan, and the gateway has no surface for it. The check accepts only the routine trigger address; any other Anthropic URL still fails. |
 | Compatibility and fixtures | `gateway_client.py` SDK clients target the internal gateway. The processing-retry module reads SDK exception classes and shaped notes checks the transport type. Replay harnesses instantiate gateway providers with local fakes. |
 | Synthetic conversation Flex replay | `scripts/replay-conversation-flex.py` instantiates the gateway adapter with an in-memory HTTP transport, a reserved `.invalid` endpoint, and a synthetic key. The replay blocks outbound connections. |
 

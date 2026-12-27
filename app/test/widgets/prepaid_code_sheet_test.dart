@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -131,6 +133,45 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'OMI-12345');
       await tester.pump();
       expect(find.text(message), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  test('Shopify OMS- codes claim the order grant; every other code is a prepaid code', () async {
+    final redeemed = <String>[];
+    final claimed = <String>[];
+    Future<ApiResult<PrepaidCodeRedemption>> redeem(String code) async {
+      redeemed.add(code);
+      return _refused(400, 'invalid_code');
+    }
+
+    Future<ApiResult<PrepaidCodeRedemption>> claim(String code) async {
+      claimed.add(code);
+      return _refused(400, 'invalid_token');
+    }
+
+    for (final code in ['OMS-AB12-CD34-EF56', '  oms-ab12-cd34-ef56 ']) {
+      await redeemOrClaimCode(code, redeem: redeem, claim: claim);
+    }
+    for (final code in ['OMI-1234', 'omi-trybe-abcd1234', 'MOMS-1234']) {
+      await redeemOrClaimCode(code, redeem: redeem, claim: claim);
+    }
+    expect(claimed, ['OMS-AB12-CD34-EF56', 'oms-ab12-cd34-ef56']);
+    expect(redeemed, ['OMI-1234', 'omi-trybe-abcd1234', 'MOMS-1234']);
+    expect(prepaidCodeRedeemer, same(redeemOrClaimCode));
+  });
+
+  for (final (status, detail, message) in [
+    (400, 'invalid_token', "This code isn't valid. Check it and try again."),
+    (409, 'already_claimed', 'This code has already been used.'),
+    (409, 'grant_revoked', "This code isn't valid. Check it and try again."),
+  ]) {
+    testWidgets('Shopify claim refusal $detail reuses the prepaid code message', (tester) async {
+      await _pumpSheet(tester, (_) => _refused(status, detail));
+      await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'OMS-AB12-CD34-EF56');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsOneWidget);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
 
@@ -304,5 +345,57 @@ void main() {
       expect(find.text('This code has already been used.'), findsOneWidget);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('a Stripe paywall still points a discount code to checkout', (tester) async {
+      prepaidCodeRedeemer = (code) async => _refused(400, 'not_prepaid');
+      addTearDown(() => prepaidCodeRedeemer = redeemPrepaidCode);
+      await pumpPaywall(tester, switchOn: true);
+      expect(find.text('Have a code?'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_entry')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'SAVE50');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pumpAndSettle();
+      expect(find.text("This code can't be redeemed here. Use it when you choose a plan."), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
+
+  testWidgets('a held trial page takes no code and no Account touch while a checkout runs', (tester) async {
+    final checkout = Completer<PaywallCheckoutOutcome>();
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+      value: _Usage(_response(switchOn: true)),
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: TrialPaywallPage(
+          source: 'onboarding',
+          offer: const PaywallOffer(
+            tierId: 'unlimited_v2',
+            monthly: PaywallPrice(priceId: 'price_month', interval: 'month', amountMinor: 2999, currency: 'usd'),
+            yearly: PaywallPrice(priceId: 'price_year', interval: 'year', amountMinor: 26991, currency: 'usd'),
+          ),
+          hold: ValueNotifier<bool>(true),
+          onSignOut: () async {},
+          checkout: (_, __, ___) => checkout.future,
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(seconds: 1));
+    bool codeBlocked() => tester
+        .widgetList<IgnorePointer>(
+            find.ancestor(of: find.byType(PrepaidCodeEntry), matching: find.byType(IgnorePointer)))
+        .any((widget) => widget.ignoring);
+    expect(find.byKey(const Key('held_account')), findsOneWidget);
+    expect(codeBlocked(), isFalse);
+    await tester.tap(find.byKey(const Key('trial_paywall_cta')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('held_account')), findsNothing);
+    expect(codeBlocked(), isTrue);
+    checkout.complete(PaywallCheckoutOutcome.failed);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byKey(const Key('held_account')), findsOneWidget);
+    expect(codeBlocked(), isFalse);
+    await tester.pump(const Duration(seconds: 10));
   });
 }

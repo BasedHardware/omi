@@ -14,6 +14,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/app_globals.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
@@ -37,6 +39,9 @@ class VoiceRecorderProvider extends ChangeNotifier {
   String _transcript = '';
   bool _isProcessing = false;
   int _recordingGeneration = 0;
+
+  /// The session that recorded the note.
+  AuthSessionSnapshot? _session;
 
   // Disk-based recording: PCM chunks stream to a temp file instead of RAM
   IOSink? _pcmSink;
@@ -76,11 +81,17 @@ class VoiceRecorderProvider extends ChangeNotifier {
   // Injected only by tests — ServiceManager is a singleton initialised from
   // native plumbing, so the mic is resolved lazily at call time otherwise.
   final IMicRecorderService? _micOverride;
+  final bool _configuresIosAudioSession;
 
-  VoiceRecorderProvider({VoiceMessageTranscriber? transcriber, VoiceWavSplitter? splitter, IMicRecorderService? mic})
-      : _transcribeVoiceMessage = transcriber ?? transcribeVoiceMessage,
+  VoiceRecorderProvider({
+    VoiceMessageTranscriber? transcriber,
+    VoiceWavSplitter? splitter,
+    IMicRecorderService? mic,
+    @visibleForTesting bool? configuresIosAudioSession,
+  })  : _transcribeVoiceMessage = transcriber ?? transcribeVoiceMessage,
         _splitWavFile = splitter ?? splitWavFileIfNeeded,
-        _micOverride = mic;
+        _micOverride = mic,
+        _configuresIosAudioSession = configuresIosAudioSession ?? Platform.isIOS;
 
   IMicRecorderService get _mic => _micOverride ?? ServiceManager.instance().mic;
 
@@ -101,6 +112,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
     final file = File(path);
     if (file.existsSync()) {
       _wavFile = file;
+      _session = AuthService.instance.cachedAccountSession;
       _state = VoiceRecorderState.pendingRecovery;
       notifyListeners();
     } else {
@@ -119,11 +131,72 @@ class VoiceRecorderProvider extends ChangeNotifier {
     _onClose = null;
   }
 
+  /// Drops the callbacks only while they are still [onTranscriptReady]'s, so a widget that
+  /// replaced the owner keeps its own.
+  void clearCallbacksOwnedBy(Function(String transcript, bool autoSend) onTranscriptReady) {
+    if (identical(_onTranscriptReady, onTranscriptReady)) clearCallbacks();
+  }
+
+  /// Sign-out: discards a pending, recording or in-flight voice note so the next account can
+  /// neither retry nor receive the previous account's audio or transcript.
+  Future<void> clearUserData() async {
+    clearCallbacks();
+    await discardRecording();
+  }
+
   static const _audioSessionChannel = MethodChannel('com.omi.ios/audioSession');
 
+  // True while the Bluetooth session set up for this voice note is still active.
+  // Left active, `.playAndRecord` + HFP keeps the iOS app unsuspended.
+  bool _audioSessionActive = false;
+  Timer? _audioSessionRetry;
+  int _audioSessionRetries = 0;
+  static const _maxAudioSessionRetries = 5;
+
+  /// Deactivate the session [startRecording] configured. Skipped while any
+  /// recorder holds the mic (ours is still stopping, or a conversation owns it):
+  /// the recorder's onStop, a later stop path or the bounded retry timer tries
+  /// again, since the provider sits idle and app-scoped after a voice note.
+  /// Never throws.
+  Future<void> _releaseAudioSession() async {
+    if (!_audioSessionActive) return;
+    if (!MicrophoneAccess.available) {
+      _scheduleAudioSessionRetry();
+      return;
+    }
+    _audioSessionActive = false;
+    try {
+      await _audioSessionChannel.invokeMethod('deactivate');
+      _audioSessionRetries = 0;
+    } catch (e) {
+      // No channel off iOS (MissingPluginException): nothing to retry. Otherwise
+      // iOS refused (e.g. I/O still running): retry shortly.
+      if (e is! MissingPluginException) {
+        _audioSessionActive = true;
+        _scheduleAudioSessionRetry();
+      }
+      Logger.debug('VoiceRecorderProvider: Failed to deactivate audio session: $e');
+    }
+  }
+
+  void _scheduleAudioSessionRetry() {
+    if (_audioSessionRetry?.isActive == true || _audioSessionRetries >= _maxAudioSessionRetries) return;
+    _audioSessionRetries++;
+    _audioSessionRetry = Timer(Duration(seconds: 2 * _audioSessionRetries), () {
+      unawaited(_releaseAudioSession());
+    });
+  }
+
+  /// Starts a new voice note. Does nothing while one is recording, transcribing or waiting to be
+  /// retried: a new note deletes the audio of the last one, so that takes an explicit discard.
   Future<void> startRecording() async {
-    if (_state == VoiceRecorderState.recording) return;
+    if (isActive) return;
+    await _startNewRecording();
+  }
+
+  Future<void> _startNewRecording() async {
     final generation = ++_recordingGeneration;
+    _session = AuthService.instance.cachedAccountSession;
 
     _state = VoiceRecorderState.recording;
     _transcript = '';
@@ -158,14 +231,20 @@ class VoiceRecorderProvider extends ChangeNotifier {
     if (generation != _recordingGeneration) return;
 
     // Configure audio session for Bluetooth before starting recorder.
-    if (Platform.isIOS && MicrophoneAccess.available) {
+    if (_configuresIosAudioSession && MicrophoneAccess.available) {
+      _audioSessionRetry?.cancel();
+      _audioSessionRetries = 0;
       try {
         await _audioSessionChannel.invokeMethod('configureForBluetooth');
+        _audioSessionActive = true;
       } catch (e) {
         Logger.debug('VoiceRecorderProvider: Failed to configure audio session for Bluetooth: $e');
       }
     }
-    if (generation != _recordingGeneration) return;
+    if (generation != _recordingGeneration) {
+      await _releaseAudioSession();
+      return;
+    }
 
     // Repaint at ~60Hz so the wave flows smoothly. Levels are shifted in
     // onByteReceived (audio callback rate, much faster than the UI), but the
@@ -228,6 +307,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
         },
         onStop: () {
           Logger.debug('VoiceRecorderProvider: Recording stopped');
+          unawaited(_releaseAudioSession());
         },
         onInitializing: () {
           Logger.debug('VoiceRecorderProvider: Initializing');
@@ -256,6 +336,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
     }
     _pcmSink = null;
     await _cleanupPcmFile();
+    await _releaseAudioSession();
     _pcmBytesWritten = 0;
     _autoSendRequested = false;
     _state = VoiceRecorderState.idle;
@@ -268,6 +349,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
   void stopRecording() {
     _waveformTimer?.cancel();
     _mic.stop();
+    unawaited(_releaseAudioSession());
   }
 
   Future<void> processRecording() async {
@@ -331,9 +413,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
           _state = VoiceRecorderState.transcribeSuccess;
           _isProcessing = false;
           notifyListeners();
-          final autoSend = _autoSendRequested;
-          _autoSendRequested = false;
-          _onTranscriptReady?.call(transcript, autoSend);
+          _deliverTranscript(transcript);
           close();
         } else {
           _markTranscriptionFailed(
@@ -368,13 +448,15 @@ class VoiceRecorderProvider extends ChangeNotifier {
       // WAV conversion failed but PCM survived — retry from PCM
       await processRecording();
     } else {
-      await startRecording();
+      // No audio survived, so there is nothing to protect.
+      await _startNewRecording();
     }
   }
 
   Future<void> _retryTranscription() async {
     if (_isProcessing) return;
     final generation = _recordingGeneration;
+    _session ??= AuthService.instance.cachedAccountSession; // Launch can find the note before the account is known.
 
     _state = VoiceRecorderState.transcribing;
     _isProcessing = true;
@@ -391,9 +473,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
           _state = VoiceRecorderState.transcribeSuccess;
           _isProcessing = false;
           notifyListeners();
-          final autoSend = _autoSendRequested;
-          _autoSendRequested = false;
-          _onTranscriptReady?.call(transcript, autoSend);
+          _deliverTranscript(transcript);
           close();
         } else {
           _markTranscriptionFailed(
@@ -413,6 +493,26 @@ class VoiceRecorderProvider extends ChangeNotifier {
       _showTranscriptionFailedSnackbar(e);
     }
   }
+
+  /// Chat takes the transcript while it is open. If it closed meanwhile, the words join the saved
+  /// draft chat restores, since [close] is about to delete the audio. A draft belongs to one session.
+  void _deliverTranscript(String transcript) {
+    final autoSend = _autoSendRequested;
+    _autoSendRequested = false;
+    final onTranscriptReady = _onTranscriptReady;
+    if (onTranscriptReady != null) {
+      onTranscriptReady(transcript, autoSend);
+      return;
+    }
+    final session = _session;
+    if (session != null && !AuthService.instance.isSessionSnapshotCurrent(session)) return;
+    final prefs = SharedPreferencesUtil();
+    prefs.chatMessageDraft = appendDictation(prefs.chatMessageDraft, transcript);
+  }
+
+  /// [transcript] after whatever is already [typed].
+  static String appendDictation(String typed, String transcript) =>
+      typed.trim().isEmpty ? transcript : '${typed.trimRight()} $transcript';
 
   static Future<Directory> _recordingsDirectory() async {
     final supportDir = await getApplicationSupportDirectory();
@@ -610,6 +710,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
     // Clean up temp files
     _cleanupPcmFile();
     _cleanupWavFile();
+    unawaited(_releaseAudioSession());
 
     // Reset audio levels
     for (int i = 0; i < _audioLevels.length; i++) {
@@ -648,6 +749,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
     }
     await _cleanupPcmFile();
     await _cleanupWavFile();
+    await _releaseAudioSession();
     for (int i = 0; i < _audioLevels.length; i++) {
       _audioLevels[i] = 0.1;
     }
@@ -663,6 +765,9 @@ class VoiceRecorderProvider extends ChangeNotifier {
     if (_state == VoiceRecorderState.recording) {
       _mic.stop();
     }
+    _audioSessionRetry?.cancel();
+    _audioSessionRetries = _maxAudioSessionRetries;
+    unawaited(_releaseAudioSession());
     super.dispose();
   }
 }

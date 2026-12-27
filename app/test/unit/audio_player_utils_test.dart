@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/utils/audio_player_utils.dart';
-import 'package:omi/utils/audio/wal_wav_worker.dart' show readLengthPrefixedFrames;
+import 'package:omi/utils/audio/wal_wav_worker.dart' show datedWavName, readLengthPrefixedFrames;
 
 Int16List _decodeTestOpusFrame(Uint8List frame, int sampleRate, int channels) {
   // A synthetic test packet; reject the corrupt marker
@@ -225,20 +225,27 @@ void main() {
   group('writeRecordingWav', () {
     late Directory dir;
     late List<String> shares;
+    late List<String?> shareTexts;
+    // What each shared file held while its share sheet was open.
+    late Map<String, List<int>> shared;
 
     setUp(() async {
       TestWidgetsFlutterBinding.ensureInitialized();
       dir = await Directory.systemTemp.createTemp('recording_wav_');
       shares = [];
+      shareTexts = [];
+      shared = {};
       final mainName = Isolate.current.debugName;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('dev.fluttercommunity.plus/share'),
         (call) async {
           expect(Isolate.current.debugName, mainName);
           final paths = (call.arguments as Map)['paths'] as List;
+          shareTexts.add((call.arguments as Map)['text'] as String?);
           for (final path in paths.cast<String>()) {
             expect(await File(path).length(), greaterThan(44));
             shares.add(path);
+            shared[path] = await File(path).readAsBytes();
           }
           return ''; // Native sheet dismissed; output must remain readable by receiving apps.
         },
@@ -297,21 +304,59 @@ void main() {
     });
 
     test('shares several WALs as one WAV each, in one share sheet, built off the UI isolate', () async {
-      final first = await pcmFile(2100, [1, 1, 2, 2]);
-      final second = await pcmFile(2200, [3, 3, 4, 4]);
+      const start = 1765634732;
+      final first = await pcmFile(start, [1, 1, 2, 2]);
+      final second = await pcmFile(start + 100, [3, 3, 4, 4]);
 
       await player.shareWalsAsAudio([first, second]);
 
       expect(shares, hasLength(2));
       expect(player.lastWorkerIsolateName, equals('decodeWalAudio'));
       expect(player.lastWorkerIsolateName, isNot(equals(Isolate.current.debugName)));
-      expect(await File('${dir.path}/audio_2100.bin').exists(), isTrue, reason: 'sharing only reads the file');
-      final firstShare = List.of(shares);
-      await player.shareWalsAsAudio([first]);
-      for (final path in firstShare) {
-        expect(await File(path).exists(), isFalse, reason: 'the next share clears the last one\'s WAVs');
+      expect(await File('${dir.path}/audio_$start.bin').exists(), isTrue, reason: 'sharing only reads the file');
+      String stamp(int seconds) {
+        final t = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+        String two(int v) => v.toString().padLeft(2, '0');
+        return 'omi-${t.year}-${two(t.month)}-${two(t.day)}_${two(t.hour)}-${two(t.minute)}-${two(t.second)}.wav';
       }
-      expect(await File(shares.last).exists(), isTrue);
+
+      expect(shares.map((path) => path.split('/').last), [stamp(start), stamp(start + 100)],
+          reason: 'each file is named for when its recording started');
+      for (final path in shares) {
+        expect(await File(path).exists(), isFalse, reason: 'the WAVs go once the share sheet has closed');
+      }
+    });
+
+    test('names files that start in the same second apart, and keeps names filesystem-safe', () {
+      final taken = <String>{};
+      final first = datedWavName(1765634732, taken);
+      expect(datedWavName(1765634732, taken), first.replaceFirst('.wav', '-2.wav'));
+      expect(datedWavName(1765634732, taken), first.replaceFirst('.wav', '-3.wav'));
+      expect(first, matches(RegExp(r'^omi-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.wav$')));
+    });
+
+    test('a recording without a trustworthy start time is shared without a date', () async {
+      final undated = await pcmFile(0, [1, 1, 2, 2]);
+      final impossible = await pcmFile(2100, [3, 3, 4, 4]);
+
+      await player.shareWalsAsAudio([undated]);
+      await player.shareRecordingAsAudio([undated]);
+      expect(shareTexts, ['Omi Audio Recording', 'Omi Audio Recording']);
+      expect(shares.first.split('/').last, 'omi-recording.wav');
+
+      shares.clear();
+      await player.shareWalsAsAudio([undated, impossible]);
+      expect(shares.map((path) => path.split('/').last), ['omi-recording.wav', 'omi-recording-2.wav']);
+    });
+
+    test('a recording with a plausible start time keeps its date', () async {
+      const start = 1765634732;
+      final dated = await pcmFile(start, [1, 1, 2, 2]);
+      final label = DateTime.fromMillisecondsSinceEpoch(start * 1000).toString().split('.')[0];
+
+      await player.shareWalsAsAudio([dated]);
+      await player.shareRecordingAsAudio([dated]);
+      expect(shareTexts, ['Omi Audio Recording - $label', 'Omi Audio Recording - $label']);
     });
 
     test('refuses to share when a WAL has no audio on this phone', () async {
@@ -455,7 +500,7 @@ void main() {
       await player.shareRecordingAsAudio([wal]);
       expect(shares, hasLength(2));
       for (final path in shares) {
-        expect((await File(path).readAsBytes()).sublist(44), [1, 2, 3, 4]);
+        expect(shared[path]!.sublist(44), [1, 2, 3, 4]);
       }
     });
 

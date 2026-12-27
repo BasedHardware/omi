@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-web-phone-recording-open.png",
+      "platform": "web",
+      "description": "Open the separate phone original on demand. Isolated real web component with synthetic API fixtures.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-web-phone-recording-retry.png",
+      "platform": "web",
+      "description": "A refused request offers a retry. Isolated real web component with synthetic API fixtures.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-web-phone-recording-ready.png",
+      "platform": "web",
+      "description": "Retry loads a 0.2 second WAV without autoplay. Isolated real web component with synthetic API fixtures.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

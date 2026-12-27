@@ -135,15 +135,36 @@ def test_idle_is_the_ready_count_below_the_replica_floor(fresh, recent, deep, ex
     assert release.IdleGate(counts(fresh, recent, deep), clock=lambda: NOW).idle() is expected
 
 
-@pytest.mark.parametrize('waited_hours,idle', [(25, True), (23, False)])
-def test_units_parked_behind_a_refused_head_do_not_hold_the_gate_shut(waited_hours, idle):
-    # #27923: 11,170 units due for days kept every automatic release at not_idle.
-    due_at = NOW - waited_hours * 3600
+def test_idle_fast_path_skips_claimable_probe_when_raw_counts_below_limits():
+    probe = Mock(return_value=False)
+    gate = release.IdleGate(counts(fresh=10, recent=10, deep=5), clock=lambda: NOW, claimable_idle=probe)
+    assert gate.idle() is True
+    probe.assert_not_called()
 
-    def count(priority, now, cap=None, since=None):
-        return cap if priority == int(Priority.RECENT) and since < due_at <= now else 0
 
-    assert release.IdleGate(count, clock=lambda: NOW).idle() is idle
+@pytest.mark.parametrize('probe_answer', [True, False])
+def test_idle_uses_claimable_probe_when_raw_counts_exceed_limit(probe_answer):
+    # #27923: queues parked behind privacy-refused heads inflate raw RECENT ready counts even when
+    # their units came due within the last 24h; the bounded claimable probe decides instead.
+    probe = Mock(return_value=probe_answer)
+    gate = release.IdleGate(
+        counts(recent=IDLE_MAX_FRESH_RECENT_READY + 1),
+        clock=lambda: NOW,
+        claimable_idle=probe,
+    )
+    assert gate.idle() is probe_answer
+    probe.assert_called_once_with(NOW)
+
+
+def test_idle_claimable_probe_failure_fails_closed():
+    probe = Mock(side_effect=RuntimeError('point budget'))
+    gate = release.IdleGate(
+        counts(recent=IDLE_MAX_FRESH_RECENT_READY + 1),
+        clock=lambda: NOW,
+        claimable_idle=probe,
+    )
+    assert gate.idle() is False
+    probe.assert_called_once_with(NOW)
 
 
 def test_idle_bound_cannot_scale_the_four_replica_floor():

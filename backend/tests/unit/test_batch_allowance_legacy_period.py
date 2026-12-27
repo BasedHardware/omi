@@ -12,7 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 from database import llm_usage
-from database.batch_pipeline_allowance_hold import OWNERS, STATE
+from database.batch_pipeline_allowance_hold import STATE
 from database.batch_pipeline_intake import admit
 from database.batch_pipeline_legacy_period import (
     FIELD,
@@ -27,8 +27,6 @@ from database.batch_pipeline_projection import ProjectionStore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline import admission
-from utils.batch_pipeline import allowance_legacy_release as release
-from utils.batch_pipeline.allowance_legacy_release import Releaser
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.scheduler import Priority, Scheduler, owner_key
 from utils.observability.stt_cap_dispatch import DispatchPath
@@ -255,7 +253,8 @@ FRESH = {'enqueued_at': DEC_ENQUEUE, 'capture_at': DEC_ENQUEUE}
         ({'a': LEGACY}, None, None, '2026-10-31-23'),
         # The recorded decision survives a later switch flip.
         ({'a': {**LEGACY, FIELD: '2026-10'}}, None, 'off', '2026-10-31-23'),
-        ({'a': LEGACY}, None, 'off', '2026-12-01-06'),
+        # The switch governs admission; a unit this late bills its own month either way.
+        ({'a': LEGACY}, None, 'off', '2026-10-31-23'),
         ({'a': FRESH}, None, None, '2026-12-01-06'),
         # The job's capture month wins over a cap-hold intake period.
         ({'a': {**LEGACY, FIELD: '2026-10'}}, '2026-11', None, '2026-10-31-23'),
@@ -273,6 +272,190 @@ def test_projection_bills_legacy_stock_to_its_capture_month(monkeypatch, jobs, u
     updates = accounting['updates']
     assert updates['id'] == hour and (updates['year'], updates['month']) == tuple(map(int, hour.split('-')[:2]))
     assert updates['transcription_seconds'].value == 30 * len(jobs)
+
+
+LATE_NOW = datetime(2027, 1, 5, 12, tzinfo=UTC).timestamp()
+LATE = {
+    'enqueued_at': datetime(2026, 12, 15, 9, tzinfo=UTC).timestamp(),
+    'capture_at': datetime(2026, 12, 15, 8, tzinfo=UTC).timestamp(),
+}
+ON_TIME = {
+    'enqueued_at': datetime(2027, 1, 4, 9, tzinfo=UTC).timestamp(),
+    'capture_at': datetime(2026, 12, 30, 9, tzinfo=UTC).timestamp(),
+}
+
+
+@pytest.mark.parametrize('switch', [None, 'off'])
+@pytest.mark.parametrize(
+    'job,usage_period,now,hour,fair_use',
+    [
+        # Closes three weeks late, after the month rolled over: spends nothing from January.
+        (LATE, None, LATE_NOW, '2026-12-31-23', 0),
+        # Closes late in the same month: that month already owns the minutes.
+        (LATE, None, LATE['enqueued_at'] + 7 * 86400, '2026-12-22-09', 0),
+        # An on-time upload costs what it always did, whatever its capture month.
+        (ON_TIME, None, LATE_NOW, '2027-01-05-12', 30),
+        (LATE, None, LATE['enqueued_at'] + 3600, '2026-12-15-10', 30),
+        # The month the owner chose to spend still pays.
+        ({**LATE, 'capture_at': NOV_ENQUEUE}, '2026-12', LATE_NOW, '2026-12-31-23', 0),
+    ],
+)
+def test_late_close_spends_nothing_from_this_month(monkeypatch, switch, job, usage_period, now, hour, fair_use):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    if switch:
+        monkeypatch.setenv(SWITCH, switch)
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
+    store, binding = projection({'a': {**job, 'priority': 0}}, usage_period)
+    accounting = store.prepare_accounting(binding, now)
+    assert set(accounting['billing_hours']) == {hour}
+    assert accounting['billing_delta'] == 30 and accounting['fair_use_seconds'] == fair_use
+
+
+def test_late_completion_keeps_what_a_partial_already_billed(monkeypatch):
+    from database.sync_ledger import BATCH_PARTIAL_STATUS
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
+    store, binding = projection({'a': LATE, 'b': LATE})
+    ledger_ref = store.client.collection('users').document(UID).collection('sync_content_ledger').document('content')
+    ledger = store.client.rows[ledger_ref.path]
+    ledger.update(job_id=binding.job_id)
+    on_time = LATE['enqueued_at'] + 3600
+    first = store.prepare_accounting(replace(binding, segment_ids=('a',)), on_time, held=True)
+    assert first['nonidle_periods'] == {'intake': 30}
+    tx = Mock()
+    store._commit_usage(tx, ledger_ref, ledger, binding, first, 30, on_time)
+    ledger.update(tx.update.call_args.args[1], status=BATCH_PARTIAL_STATUS)
+    rest = store.prepare_accounting(binding, LATE_NOW)
+    assert {hour: doc['transcription_seconds'].value for hour, doc in rest['billing_hours'].items()} == {
+        '2026-12-31-23': 30
+    }
+
+
+NOV_UNIT = {
+    'enqueued_at': datetime(2026, 12, 1, 0, 30, tzinfo=UTC).timestamp(),
+    'capture_at': datetime(2026, 11, 30, 23, 50, tzinfo=UTC).timestamp(),
+}
+DEC_UNIT = {**NOV_UNIT, 'capture_at': datetime(2026, 12, 1, 0, 10, tzinfo=UTC).timestamp()}
+# Captured in December too, but received only just before the final close.
+DEC_ON_TIME = {'enqueued_at': LATE_NOW - 3600, 'capture_at': DEC_UNIT['capture_at']}
+
+
+@pytest.mark.parametrize(
+    'jobs,paid_first,rest,fair_use',
+    [
+        ({'nov': NOV_UNIT, 'dec': DEC_UNIT}, 'nov', {'2026-12-31-23': 30}, 30),
+        ({'nov': NOV_UNIT, 'dec': DEC_UNIT}, 'dec', {'2026-11-30-23': 30}, 30),
+        # A paid and an unpaid unit of the same month stay apart.
+        ({'dec': DEC_UNIT, 'new': DEC_ON_TIME}, 'dec', {'2027-01-05-12': 30}, 60),
+        # Paid speech that was erased since moves its charge, and nobody pays twice.
+        ({'nov': NOV_UNIT, 'dec': DEC_UNIT, 'gone': DEC_UNIT}, 'gone', {'2026-12-31-23': 30}, 0),
+    ],
+)
+def test_late_completion_bills_only_the_units_a_partial_did_not(monkeypatch, jobs, paid_first, rest, fair_use):
+    from database.sync_ledger import BATCH_PARTIAL_STATUS
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
+    store, binding = projection(jobs)
+    ledger_ref = store.client.collection('users').document(UID).collection('sync_content_ledger').document('content')
+    ledger = store.client.rows[ledger_ref.path]
+    ledger.update(job_id=binding.job_id)
+
+    def commit(accounting, at, status):
+        tx = Mock()
+        store._commit_usage(tx, ledger_ref, ledger, binding, accounting, accounting['seconds'], at)
+        if tx.update.called:
+            ledger.update(tx.update.call_args.args[1], status=status)
+        return sum(
+            call.args[1]['transcription_seconds'].value
+            for call in tx.set.call_args_list
+            if 'hourly_usage' in call.args[0].path
+        )
+
+    on_time = NOV_UNIT['enqueued_at'] + 3600
+    first = store.prepare_accounting(replace(binding, segment_ids=(paid_first,)), on_time, held=True)
+    paid = commit(first, on_time, BATCH_PARTIAL_STATUS)
+    assert paid == 30
+    if paid_first == 'gone':
+        store.client.rows['batch_pipeline_dev_results', 'gone']['projection_state'] = 'erased'
+
+    final = store.prepare_accounting(binding, LATE_NOW)
+    billed = {hour: doc['transcription_seconds'].value for hour, doc in final['billing_hours'].items()}
+    assert (billed, final['fair_use_seconds']) == (rest, fair_use)
+    # An attempt that never committed prepares the same charge again.
+    assert store.prepare_accounting(binding, LATE_NOW)['billing_hours'].keys() == billed.keys()
+    paid += commit(final, LATE_NOW, 'completed')
+    assert paid == 60
+    # A retry of the close that did commit charges nothing.
+    again = store.prepare_accounting(binding, LATE_NOW + 60)
+    assert again['billing_hours'] == {}
+    assert store.client.rows[ledger_ref.path]['usage_committed_seconds'] == 60
+
+
+BILLED_AT = NOV_UNIT['enqueued_at'] + 3600
+EARLY, AFTER = BILLED_AT - 60, BILLED_AT + 86400
+
+
+@pytest.mark.parametrize(
+    'paid,written,rest',
+    [
+        # The piece written before the bill paid; the one held then and written later did not.
+        ('nov', {'nov': EARLY, 'dec': AFTER}, {'2026-12-31-23': 30}),
+        ('dec', {'dec': EARLY, 'nov': AFTER}, {'2026-11-30-23': 30}),
+        # A multipart piece is as late as its last written part: its summary keeps the older stamp.
+        ('dec', {'dec': EARLY, 'nov': (EARLY, AFTER)}, {'2026-11-30-23': 30}),
+        # Stamps that cannot name exactly the seconds billed keep the estimate (earliest month paid first).
+        ('dec', {'dec': BILLED_AT, 'nov': AFTER}, {'2026-12-31-23': 30}),
+        ('dec', {'dec': None, 'nov': AFTER}, {'2026-12-31-23': 30}),
+        ('dec', {'dec': AFTER, 'nov': AFTER}, {'2026-12-31-23': 30}),
+        ('dec', {'dec': EARLY, 'nov': EARLY}, {'2026-12-31-23': 30}),
+    ],
+)
+def test_partial_without_a_segment_record_uses_when_each_piece_was_written(monkeypatch, paid, written, rest):
+    from database.sync_ledger import BATCH_PARTIAL_STATUS
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
+    store, binding = projection({'nov': NOV_UNIT, 'dec': DEC_UNIT})
+    ledger_ref = store.client.collection('users').document(UID).collection('sync_content_ledger').document('content')
+    ledger = store.client.rows[ledger_ref.path]
+    ledger.update(job_id=binding.job_id)
+
+    # The upload's other piece is held without recovery, so it is outside the first bill.
+    held = 'nov' if paid == 'dec' else 'dec'
+    results = {sid: store.client.rows['batch_pipeline_dev_results', sid] for sid in ('nov', 'dec')}
+    ready = results[held].pop('projection')
+    results[held]['projection'] = {'state': 'quarantined', 'speech_seconds': 0.0}
+    store.client.rows['batch_pipeline_dev_jobs', held]['recovery_state'] = 'held'
+    first = store.prepare_accounting(binding, BILLED_AT, held=True)
+    tx = Mock()
+    store._commit_usage(tx, ledger_ref, ledger, binding, first, 30, BILLED_AT)
+    # As written before partials recorded their segments.
+    saved = {key: value for key, value in tx.update.call_args.args[1].items() if 'on_time' not in key}
+    ledger.update(saved, status=BATCH_PARTIAL_STATUS)
+    assert ledger['usage_committed_nonidle_periods'] == {'intake': 30}
+
+    results[held]['projection'] = ready
+    for sid, stamp in written.items():
+        if isinstance(stamp, tuple):
+            stamp, late_part = stamp
+            results[sid]['projection_parts'] = {
+                '0': {'state': 'ready', 'persisted_at': late_part},
+                '1': {'state': 'ready', 'persisted_at': stamp},
+            }
+        if stamp is not None:
+            results[sid]['projection']['persisted_at'] = stamp
+
+    for attempt in range(2):  # An attempt that never committed prepares the same charge again.
+        final = store.prepare_accounting(binding, LATE_NOW)
+        billed = {hour: doc['transcription_seconds'].value for hour, doc in final['billing_hours'].items()}
+        assert billed == rest
+    assert final['billing_delta'] + first['billing_delta'] == 60
+    tx = Mock()
+    store._commit_usage(tx, ledger_ref, ledger, binding, final, 60, LATE_NOW)
+    ledger.update(tx.update.call_args.args[1], status='completed')
+    assert store.prepare_accounting(binding, LATE_NOW + 60)['billing_hours'] == {}
 
 
 def test_projection_splits_a_mixed_month_binding_by_capture_month(monkeypatch):
@@ -423,23 +606,10 @@ def test_provider_start_keeps_a_recorded_stamp_after_the_switch_goes_off(monkeyp
     assert provider.job(store, 'p1')[FIELD] == '2026-10'
 
 
-# --- one-time release of re-parked legacy rows ----------------------------------------------------
-
-
-def held_rows(store, key, after, limit):
-    found = sorted(
-        (job['capture_at'], job['segment_id'])
-        for (table, _), job in store.rows.items()
-        if table == 'jobs' and job.get('owner_key') == key and job.get('state') == STATE
-    )
-    if after is not None:
-        found = [entry for entry in found if list(entry) > list(after)]
-    return [(segment, [capture, segment], dict(store.rows['jobs', segment])) for capture, segment in found[:limit]]
-
-
-def parked(store, queue, *segments, owner='owner', enqueued_at=NOV_ENQUEUE, priority=Priority.DEEP):
-    for capture, segment in enumerate(segments, start=1):
-        queue.enqueue(item(segment, owner=owner, capture=OCT_CAPTURE + capture, priority=priority), enqueued_at)
+def parked(store, queue, *segments, owner='owner', enqueued_at=NOV_ENQUEUE, priority=Priority.DEEP, lag=0):
+    for segment in segments:
+        unit = item(segment, owner=owner, priority=priority)
+        queue.enqueue(replace(unit, capture_at=enqueued_at - lag - unit.duration_seconds), enqueued_at)
     for _ in segments:
         lease = queue.pull(enqueued_at + 1)[0]
         assert queue.defer(lease.item.segment_id, lease.token, enqueued_at + 2, held_reason='allowance_exhausted')
@@ -454,42 +624,24 @@ def world(monkeypatch):
     return store, Scheduler(store)
 
 
-def test_release_returns_legacy_rows_and_leaves_this_month_refusals(world):
-    store, queue = world
-    parked(store, queue, 'nov-1', 'nov-2')
-    parked(store, queue, 'dec-1', enqueued_at=DEC_ENQUEUE)
-    key = owner_key('owner')
-    held = store.rows[OWNERS, key]['held_count']
-
-    report = Releaser(store, lambda *a: held_rows(store, *a), apply=True).owner(key, True, DEC_NOW)
-
-    assert (report.rows_scanned, report.candidates, report.released, report.skipped) == (3, 2, 2, 0)
-    for segment in ('nov-1', 'nov-2'):
-        job = store.rows['jobs', segment]
-        assert job['state'] == 'ready'
-        assert job['compute_decision'] == {'outcome': 'unattempted'}
-    assert store.rows['jobs', 'dec-1']['state'] == STATE
-    assert store.rows[OWNERS, key]['held_count'] == held - 2
-    # Released rows rejoin the owner's FIFO for the normal admission decision.
-    assert {lease.item.segment_id for lease in queue.pull(DEC_NOW, 5)} == {'nov-1', 'nov-2'}
-
-
 @pytest.mark.parametrize(
-    'enqueued_at,switch,priority',
+    'enqueued_at,switch,lag,priority',
     [
-        (NOV_ENQUEUE, None, Priority.DEEP),  # legacy stock rejoins below new work
-        (DEC_ENQUEUE, None, Priority.FRESH),  # a December refusal keeps its class
-        (NOV_ENQUEUE, 'off', Priority.FRESH),  # switch off: today's release
+        (NOV_ENQUEUE, None, 0, Priority.DEEP),  # legacy stock rejoins below new work
+        (DEC_ENQUEUE, None, 0, Priority.FRESH),  # a December refusal keeps its class
+        (NOV_ENQUEUE, 'off', 0, Priority.FRESH),  # switch off: today's release
+        (DEC_ENQUEUE, None, 3600, Priority.DEEP),  # independently late at admission
+        (NOV_ENQUEUE, 'off', 3600, Priority.DEEP),
     ],
 )
-def test_release_rejoins_legacy_stock_at_deep_at_most(world, monkeypatch, enqueued_at, switch, priority):
+def test_release_rejoins_legacy_stock_at_deep_at_most(world, monkeypatch, enqueued_at, switch, lag, priority):
     """Panel F3: a released pre-rollover row never outranks incident-window or new work."""
     store, queue = world
-    parked(store, queue, 'fresh-1', enqueued_at=enqueued_at, priority=Priority.FRESH)
+    parked(store, queue, 'fresh-1', enqueued_at=enqueued_at, priority=Priority.FRESH, lag=lag)
     if switch:
         monkeypatch.setenv(SWITCH, switch)
     key = owner_key('owner')
-    assert store.run(lambda tx: release.release_in_transaction(tx, 'fresh-1', key, DEC_NOW, enqueued_before=DEC_NOW))
+    store.run(lambda tx: Scheduler.release_allowance_in_transaction(tx, tx.get('jobs', 'fresh-1'), DEC_NOW))
     job = store.rows['jobs', 'fresh-1']
     assert job['state'] == 'ready' and job['priority'] == priority
     # The row's admitted identity is kept; only its service class drops.
@@ -500,152 +652,3 @@ def test_release_rejoins_legacy_stock_at_deep_at_most(world, monkeypatch, enqueu
     assert heads == {int(level): 'fresh-1' if level == priority else '' for level in Priority}
     [lease] = queue.pull(DEC_NOW, 5)
     assert lease.item.segment_id == 'fresh-1'
-
-
-def test_release_dry_run_counts_and_writes_nothing(world):
-    store, queue = world
-    parked(store, queue, 'nov-1')
-    snapshot = {address: dict(row) for address, row in store.rows.items()}
-    report = Releaser(store, lambda *a: held_rows(store, *a), apply=False).owner(owner_key('owner'), True, DEC_NOW)
-    assert (report.rows_scanned, report.candidates, report.released) == (1, 1, 0)
-    assert {address: dict(row) for address, row in store.rows.items()} == snapshot
-
-
-def test_release_replay_is_a_noop_and_the_transaction_rechecks(world):
-    store, queue = world
-    parked(store, queue, 'nov-1')
-    key = owner_key('owner')
-    first = Releaser(store, lambda *a: held_rows(store, *a), apply=True).owner(key, True, DEC_NOW)
-    count = store.rows[OWNERS, key]['held_count']
-    second = Releaser(store, lambda *a: held_rows(store, *a), apply=True).owner(key, True, DEC_NOW + 1)
-    assert first.released == 1 and second.rows_scanned == 0
-    assert store.rows[OWNERS, key]['held_count'] == count
-    # A row that already left the hold is not touched.
-    assert not store.run(lambda tx: release.release_in_transaction(tx, 'nov-1', key, DEC_NOW))
-
-
-def test_release_transaction_refuses_another_owners_row(world):
-    store, queue = world
-    parked(store, queue, 'nov-1')
-    assert not store.run(lambda tx: release.release_in_transaction(tx, 'nov-1', owner_key('other'), DEC_NOW))
-    assert store.rows['jobs', 'nov-1']['state'] == STATE
-
-
-def test_release_skips_inactive_owners(world):
-    store, queue = world
-    parked(store, queue, 'nov-1')
-    report = Releaser(store, lambda *a: held_rows(store, *a), apply=True).owner(owner_key('owner'), False, DEC_NOW)
-    assert (report.owners_skipped, report.rows_scanned) == (1, 0)
-    assert store.rows['jobs', 'nov-1']['state'] == STATE
-
-
-def test_release_cutoff_is_strict(world):
-    store, queue = world
-    parked(store, queue, 'nov-1')
-    report = Releaser(store, lambda *a: held_rows(store, *a), apply=True, enqueued_before=NOV_ENQUEUE).owner(
-        owner_key('owner'), True, DEC_NOW
-    )
-    assert (report.rows_scanned, report.candidates) == (1, 0)
-
-
-def test_release_page_report_sums_owners(world):
-    from scripts import batch_pipeline_allowance_legacy_release as cli
-
-    store, queue = world
-    parked(store, queue, 'a-1', owner='a')
-    parked(store, queue, 'b-1', 'b-2', owner='b')
-    releaser = Releaser(store, lambda *a: held_rows(store, *a), apply=True)
-    owners = [(owner_key('a'), True), (owner_key('b'), False)]
-    for concurrency in (1, 2):
-        report = cli.run_page(releaser, owners, DEC_NOW, concurrency).as_dict()
-        assert report['owners'] == 2 and report['owners_skipped'] == 1
-    assert store.rows['jobs', 'a-1']['state'] == 'ready'
-    assert store.rows['jobs', 'b-1']['state'] == STATE
-
-
-def test_cli_refuses_unconfirmed_apply_and_wrong_identity(monkeypatch, capsys):
-    from scripts import batch_pipeline_allowance_legacy_release as cli
-
-    monkeypatch.setattr('sys.argv', ['x', '--stage', 'prod', '--apply'])
-    with pytest.raises(SystemExit):
-        cli.main()
-    monkeypatch.setattr(
-        'sys.argv', ['x', '--stage', 'prod', '--apply', '--confirm-approved-release', '--max-rows-per-second', '50']
-    )
-    monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod')
-    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
-    with pytest.raises(SystemExit):
-        cli.main()
-    assert 'wrong identity' in capsys.readouterr().err
-
-
-@pytest.mark.parametrize('rate', [None, '0', '101'])
-def test_cli_apply_requires_a_bounded_rate(monkeypatch, capsys, rate):
-    from scripts import batch_pipeline_allowance_legacy_release as cli
-
-    argv = ['x', '--stage', 'dev', '--apply', '--confirm-approved-release']
-    if rate is not None:
-        argv += ['--max-rows-per-second', rate]
-    monkeypatch.setattr('sys.argv', argv)
-    with pytest.raises(SystemExit):
-        cli.main()
-    assert 'max-rows-per-second' in capsys.readouterr().err
-
-
-def test_drive_checkpoints_each_page_and_resumes_after_a_failed_page(monkeypatch, capsys):
-    from database.batch_pipeline_store import FirestoreStore
-    from scripts import batch_pipeline_allowance_legacy_release as cli
-
-    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
-    monkeypatch.setattr(cli, 'OWNER_PAGE', 2)
-    store = FirestoreStore('batch_pipeline_dev', firestore_client=StrictFirestore())
-    owners = [(f'k{i}', True) for i in range(5)]
-    marker = ('batch_pipeline_dev_migrations', release.KEY)
-
-    def owner_page(_store, after):
-        return [owner for owner in owners if after is None or owner[0] > after][:2]
-
-    class Walker:
-        def __init__(self, fail_on=None):
-            self.fail_on, self.seen = fail_on, []
-            self.stopped = SimpleNamespace(set=lambda: None)
-
-        def owner(self, key, active, now):
-            if key == self.fail_on:
-                raise RuntimeError('synthetic page failure')
-            self.seen.append(key)
-            return release.Report(owners=1)
-
-    first = Walker(fail_on='k3')
-    with pytest.raises(RuntimeError):
-        cli.drive(store, first, owner_page, apply=True, max_owner_pages=10, concurrency=1, clock=lambda: 7.0)
-    # Page 1 (k0, k1) checkpointed; page 2 failed on k3 and did not advance.
-    assert store.client.rows[marker]['after'] == 'k1' and not store.client.rows[marker]['complete']
-    second = Walker()
-    total = cli.drive(store, second, owner_page, apply=True, max_owner_pages=10, concurrency=1, clock=lambda: 8.0)
-    assert second.seen == ['k2', 'k3', 'k4'] and total.owners == 3
-    assert store.client.rows[marker] == {'after': None, 'complete': True, 'updated_at': 8.0}
-    capsys.readouterr()
-
-
-def test_dry_run_drive_never_touches_the_checkpoint(monkeypatch, capsys):
-    from database.batch_pipeline_store import FirestoreStore
-    from scripts import batch_pipeline_allowance_legacy_release as cli
-
-    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
-    store = FirestoreStore('batch_pipeline_dev', firestore_client=StrictFirestore())
-
-    class Walker:
-        def owner(self, key, active, now):
-            return release.Report(owners=1)
-
-    cli.drive(
-        store,
-        Walker(),
-        lambda _s, after: [] if after else [('k0', True)],
-        apply=False,
-        max_owner_pages=5,
-        concurrency=1,
-    )
-    assert ('batch_pipeline_dev_migrations', release.KEY) not in store.client.rows
-    capsys.readouterr()

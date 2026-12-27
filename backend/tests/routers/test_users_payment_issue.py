@@ -1,9 +1,11 @@
 """GET /v1/users/me/subscription reports a payable declined renewal additively.
 
 Real route, response model and billing_recovery decision; storage and Stripe are fakes.
-The entitlement stays Basic (past_due→Basic is unchanged): only payment_issue is added.
+Reporting the issue leaves the entitlement unchanged, including during grace.
 """
 
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
@@ -11,9 +13,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database.firestore_read_scope import request_read_budget
 from routers import users as users_router
 from tests.support.billing_stripe import stub_billing_stripe
-from utils import billing_recovery, subscription as subscription_module
+from utils import billing_recovery, hidden_paywall_signups, subscription as subscription_module
 
 NOW = int(datetime.now(timezone.utc).timestamp())
 OMI_PRO_MONTHLY = 'price_1TuIa81F8wnoWYvw0iX0j5M8'
@@ -27,7 +30,8 @@ class _Obj:
         return dict(self._data)
 
 
-def _client(
+@contextmanager
+def _subscription_response(
     monkeypatch,
     stripe_status='past_due',
     hide_subscription_ui=False,
@@ -38,6 +42,8 @@ def _client(
     plan=users_router.PlanType.basic,
     trial_end=None,
     next_payment_attempt=None,
+    schedule=None,
+    read_billed=None,
 ):
     stub_billing_stripe(monkeypatch)
     monkeypatch.setattr(users_router.screen_vector_entitlements, '_stripe_api_key', lambda: None)
@@ -61,6 +67,7 @@ def _client(
                 'trial_start': NOW - 8 * 86400,
                 'start_date': NOW - 8 * 86400,
                 'latest_invoice': 'in_1',
+                'schedule': schedule,
                 'currency': 'usd',
                 'collection_method': 'charge_automatically',
                 'items': {'data': [{'id': 'si_1', 'quantity': 1, 'price': {'id': price_id, 'currency': 'usd'}}]},
@@ -82,6 +89,12 @@ def _client(
         )
 
     monkeypatch.setattr(billing_recovery.stripe.Subscription, 'retrieve', retrieve_sub)
+    if plan != users_router.PlanType.basic:
+        monkeypatch.setattr(
+            users_router.screen_vector_entitlements,
+            'read_stripe_subscription',
+            read_billed or (lambda sub_id: retrieve_sub(sub_id).to_dict()),
+        )
     monkeypatch.setattr(billing_recovery.stripe.Invoice, 'retrieve', retrieve_invoice)
     monkeypatch.setattr(users_router.users_db, 'is_byok_active', lambda uid: False)
     monkeypatch.setattr(users_router.users_db, 'get_stripe_customer_id', lambda uid: 'cus_1')
@@ -123,8 +136,13 @@ def _client(
         headers['X-App-Platform'] = platform
     with TestClient(app) as client:
         response = client.get('/v1/users/me/subscription', headers=headers)
-    assert response.status_code == 200
-    return response.json(), stripe_calls
+        assert response.status_code == 200
+        yield response.json(), stripe_calls
+
+
+def _client(*args, **kwargs):
+    with _subscription_response(*args, **kwargs) as result:
+        return result
 
 
 def test_past_due_payer_gets_payment_issue_and_stays_basic(monkeypatch):
@@ -133,6 +151,23 @@ def test_past_due_payer_gets_payment_issue_and_stays_basic(monkeypatch):
     assert body['payment_issue'] == {'status': 'past_due', 'plan': 'unlimited_v2'}
     assert body['subscription']['plan'] == 'basic'
     assert stripe_calls == ['sub_1', 'in_1']
+
+
+@pytest.mark.parametrize('platform', ['ios', 'android'])
+def test_past_due_during_grace_reuses_billed_identity_and_keeps_access(monkeypatch, platform):
+    body, stripe_calls = _client(monkeypatch, plan=users_router.PlanType.unlimited_v2, platform=platform)
+
+    assert body['payment_issue'] == {'status': 'past_due', 'plan': 'unlimited_v2'}
+    assert body['subscription']['plan'] == 'unlimited_v2'
+    assert stripe_calls == ['sub_1', 'in_1']
+
+
+@pytest.mark.parametrize('stripe_status', ['active', 'trialing', 'unpaid', 'canceled'])
+def test_paid_plan_only_reads_a_recovery_invoice_while_past_due(monkeypatch, stripe_status):
+    body, stripe_calls = _client(monkeypatch, plan=users_router.PlanType.unlimited_v2, stripe_status=stripe_status)
+
+    assert 'payment_issue' not in body
+    assert stripe_calls == ['sub_1']
 
 
 def test_declined_first_trial_charge_is_reported_as_its_own_kind_and_stays_basic(monkeypatch):
@@ -173,7 +208,39 @@ def test_no_payment_issue_unless_stripe_says_past_due_or_unpaid(monkeypatch, str
     assert 'payment_issue' not in body
 
 
+@pytest.mark.parametrize('hidden', [True, False])
+def test_only_a_hidden_answer_is_checked_for_a_new_signup(monkeypatch, hidden):
+    recorded = []
+    monkeypatch.setattr(users_router, 'start_hidden_signup_check', lambda *args: recorded.append(args))
+
+    body, _ = _client(monkeypatch, hide_subscription_ui=hidden)
+
+    assert body['show_subscription_ui'] is not hidden
+    assert recorded == ([('fixture-user', 'ios', '1.0.600')] if hidden else [])
+
+
+def test_a_stalled_signup_check_neither_delays_nor_shares_the_response_budget(monkeypatch):
+    release, finished, budgets = threading.Event(), threading.Event(), []
+
+    def stalled(*args):
+        budgets.append(request_read_budget.get())
+        if release.wait(10):
+            finished.set()
+
+    monkeypatch.setattr(hidden_paywall_signups, 'record_hidden_signup', stalled)
+    # Closing TestClient cancels pending tasks. Keep its loop alive until the detached check runs.
+    with _subscription_response(monkeypatch, hide_subscription_ui=True) as (body, _):
+        try:
+            assert body['show_subscription_ui'] is False
+            assert not finished.is_set()
+        finally:
+            release.set()
+        assert finished.wait(10)
+        assert budgets == [None]
+
+
 def test_hidden_subscription_ui_never_reports_or_reads_an_invoice(monkeypatch):
+    monkeypatch.setattr(users_router, 'start_hidden_signup_check', lambda *args: None)
     body, stripe_calls = _client(monkeypatch, hide_subscription_ui=True)
 
     assert 'payment_issue' not in body
@@ -200,8 +267,19 @@ def test_only_mobile_reads_a_recovery_invoice_without_a_second_subscription_look
         assert stripe_calls == ['sub_1']
 
 
-def test_failed_upgrade_does_not_show_a_renewal_recovery_row(monkeypatch):
-    body, _ = _client(monkeypatch, billing_reason='subscription_update')
+@pytest.mark.parametrize('plan', [users_router.PlanType.basic, users_router.PlanType.unlimited_v2])
+def test_declined_scheduled_switch_answers_exactly_like_a_declined_renewal(monkeypatch, plan):
+    renewal, _ = _client(monkeypatch, plan=plan)
+    switch, calls = _client(monkeypatch, plan=plan, billing_reason='subscription_update', schedule='sub_sched_1')
+
+    assert switch['payment_issue'] == renewal['payment_issue']
+    assert switch['subscription']['plan'] == plan.value
+    assert calls == ['sub_1', 'in_1']
+
+
+@pytest.mark.parametrize('plan', [users_router.PlanType.basic, users_router.PlanType.unlimited_v2])
+def test_failed_upgrade_does_not_show_a_renewal_recovery_row(monkeypatch, plan):
+    body, _ = _client(monkeypatch, plan=plan, billing_reason='subscription_update')
 
     assert 'payment_issue' not in body
 
@@ -283,8 +361,7 @@ def test_subscription_trial_dates_require_verified_mobile_billing_evidence(
             'trial_end': end,
         }
 
-    monkeypatch.setattr(users_router.screen_vector_entitlements, 'read_stripe_subscription', read)
-    body, _ = _client(monkeypatch, plan=users_router.PlanType.unlimited_v2, platform=platform)
+    body, _ = _client(monkeypatch, plan=users_router.PlanType.unlimited_v2, platform=platform, read_billed=read)
     row = body['subscription']
     assert row['plan'] == ('unlimited_v2' if platform else 'unlimited')
     assert row['status'] == 'active'

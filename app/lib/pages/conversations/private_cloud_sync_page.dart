@@ -9,6 +9,15 @@ import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 
+/// Only a confirmed setting should be presented as On or Off in Offline Sync.
+String? cloudStorageStatus(BuildContext context) {
+  final (saving, enabled) = context.select((UserProvider user) =>
+      (user.privateCloudSyncSaving, user.privateCloudSyncKnown ? user.privateCloudSyncEnabled : null));
+  if (saving) return context.l10n.saving;
+  if (enabled == null) return null;
+  return enabled ? context.l10n.on : context.l10n.off;
+}
+
 /// Settings page: keep a private copy of recordings in the cloud.
 class PrivateCloudSyncPage extends StatefulWidget {
   const PrivateCloudSyncPage({super.key});
@@ -80,6 +89,7 @@ class _PrivateCloudSyncPageState extends State<PrivateCloudSyncPage> {
                             OmiSettingsRow.toggle(
                               leading: const FaIcon(FontAwesomeIcons.cloud),
                               title: l10n.enableCloudStorage,
+                              subtitle: userProvider.privateCloudSyncSaving ? l10n.saving : null,
                               value: userProvider.privateCloudSyncEnabled,
                               onChanged: userProvider.privateCloudSyncSaving ? null : _togglePrivateCloudSync,
                             ),

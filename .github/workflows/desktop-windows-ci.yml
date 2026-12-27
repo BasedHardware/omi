@@ -5,7 +5,7 @@ name: Desktop Windows CI
 #
 # - `checks` runs on ubuntu (fast; the vitest electron stub lets the suite run
 #   without the electron binary) and BLOCKS merge on typecheck/test failures.
-# - `build-windows` proves the app still packages on a real Windows runner,
+# - `build-windows` checks packaging and the sign-in screen on a real Windows runner,
 #   exercising the native paths (better-sqlite3 rebuild, OCR/automation helpers)
 #   that ubuntu cannot.
 #
@@ -103,6 +103,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          # The PR merge commit's first parent is the target revision.
+          fetch-depth: 2
       - uses: pnpm/action-setup@v6
         with:
           version: 10
@@ -133,8 +135,32 @@ jobs:
       # electron-rebuild better-sqlite3, ensure-ocr-helper).
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Build unpacked app
-        run: pnpm run build:win:unpack
+      - name: Build Windows app and NSIS installer without publishing
+        run: pnpm run build:win
+      - name: Launch packaged app and verify sign-in controls
+        shell: powershell
+        timeout-minutes: 2
+        run: ./scripts/check-packaged-login.ps1
+      - name: Install for the current user and verify installed sign-in controls
+        shell: powershell
+        timeout-minutes: 5
+        env:
+          OMI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/check-packaged-login.ps1 -Installed
+      - name: Upgrade the public Windows install and check the migrated profile
+        if: github.event_name == 'pull_request' || inputs.nightly_main_sha != ''
+        timeout-minutes: 10
+        shell: powershell
+        env:
+          OMI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          # Only fetch the historical installer on relevant PRs and in the nightly suite.
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            git diff --quiet HEAD^1 HEAD -- scripts/check-packaged-login.ps1 scripts/check-upgrade-profile.py electron-builder.config.mjs package.json pnpm-lock.yaml src/main/ipc/db.ts src/main/ipc/dbMigrations.ts ../../.github/workflows/desktop-windows-ci.yml
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($LASTEXITCODE -ne 1) { throw 'Could not determine Windows upgrade scope.' }
+          }
+          ./scripts/check-packaged-login.ps1 -Upgrade
       - name: Upload unpacked build
         uses: actions/upload-artifact@v7
         with:

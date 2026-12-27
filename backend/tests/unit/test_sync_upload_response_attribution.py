@@ -184,10 +184,12 @@ def test_multipart_refusal_before_the_handler_is_counted():
     async def endpoint():
         return Response(status_code=202)
 
-    before = _count(status='400', branch='body_code')
+    labels = {'status': '400', 'reason': 'too_large', 'branch': 'body_code'}
+    before, total = _count(**labels), _count()
     response = _client(endpoint).post(SYNC, files={'files': ('a.bin', b'x' * 64)})
     assert response.status_code == 400 and response.json()['code'] == 'too_large'
-    assert _count(status='400', reason='too_large', branch='body_code') == before + 1
+    assert _count(**labels) == before + 1
+    assert _count() == total + 1
 
 
 def test_receipt_route_is_counted_and_keeps_its_503_record(capsys):
@@ -290,3 +292,19 @@ def test_privacy_refusal_is_counted_once_under_its_reason(reason):
 def test_privacy_refusal_with_unsafe_exception_text_folds_to_unknown(args):
     answer = privacy_blocked_response(BatchPrivacyBlocked(*args))
     assert attribution.attribute(answer) == ('409', PRIVACY, 'unknown', '-')
+
+
+@pytest.mark.parametrize('route', [SYNC, telemetry.ROUTE])
+@pytest.mark.parametrize('raised', [False, True])
+def test_unpaced_upload_refusal_gets_header_even_without_attribution(monkeypatch, route, raised):
+    monkeypatch.setenv(attribution.SWITCH, 'false')
+
+    async def endpoint():
+        if raised:
+            raise HTTPException(503, 'retry', headers={'X-Origin': 'lease'})
+        return JSONResponse(status_code=503, content={}, headers={'X-Origin': 'lease'})
+
+    response = _client(endpoint, path=route).post(route)
+    assert response.status_code == 503
+    assert response.headers['retry-after'] == '30'
+    assert response.headers['x-origin'] == 'lease'

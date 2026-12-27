@@ -239,7 +239,7 @@ export function LegacyHome(): React.JSX.Element {
     if (!text.trim() || chat.sending) return
     setInput('')
     resumeFollowing(true)
-    void chat.send(text)
+    void chat.send(text, { onRefused: () => setInput((now) => now || text) })
   }
 
   useEffect(() => onAuthStateChanged(auth, (u) => setUser(u)), [])

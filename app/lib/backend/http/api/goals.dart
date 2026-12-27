@@ -262,6 +262,8 @@ Future<Goal?> createGoal({
     url: '${Env.apiBaseUrl}v1/goals',
     headers: {},
     method: 'POST',
+    // This route has no idempotency key: resending after a lost answer adds a second goal.
+    retries: 0,
     body: json.encode({
       'title': title,
       'goal_type': goalType,

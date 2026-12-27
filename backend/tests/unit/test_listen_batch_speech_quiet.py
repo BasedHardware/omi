@@ -458,7 +458,7 @@ def _sealing_controller(process, token=True):
     )
     controller = LiveConversationController(host, clock=lambda: clock['now'])
     controller.process_conversation = process
-    controller._unsealed_rotations['old'] = (0, NOW)
+    controller._unsealed_rotations['old'] = conversation_module._PendingSeal(NOW)
     if token:
         controller._batch_producer_tokens['old'] = 'token'
     return controller, clock
@@ -471,7 +471,7 @@ async def test_a_refused_seal_retries_with_backoff_then_hands_off(monkeypatch):
     for _ in range(conversation_module.ROTATION_SEAL_ATTEMPTS):
         await controller._seal_rotated()
         if 'old' in controller._unsealed_rotations:
-            attempts, due = controller._unsealed_rotations['old']
+            due = controller._unsealed_rotations['old'].due
             waits.append((due - clock['now']).total_seconds())
             await controller._seal_rotated()  # not yet due: no attempt
             clock['now'] = due
@@ -486,7 +486,7 @@ async def test_a_raising_seal_is_retried_and_an_admitted_one_is_dropped(monkeypa
     controller, clock = _sealing_controller(AsyncMock(side_effect=[RuntimeError('firestore'), True]))
     controller._batch_producer_tokens['old'] = 'token'
     await controller._seal_rotated()
-    assert controller._unsealed_rotations['old'][0] == 1
+    assert controller._unsealed_rotations['old'].attempts == 1
     clock['now'] += timedelta(seconds=15)
     await controller._seal_rotated()
     assert controller._unsealed_rotations == {} and 'old' not in controller._batch_producer_tokens
@@ -495,7 +495,7 @@ async def test_a_raising_seal_is_retried_and_an_admitted_one_is_dropped(monkeypa
 @pytest.mark.asyncio
 async def test_teardown_drains_pending_seals_once(monkeypatch):
     controller, clock = _sealing_controller(AsyncMock(return_value=False))
-    controller._unsealed_rotations['old'] = (2, NOW + timedelta(minutes=5))  # not due, still attempted
+    controller._unsealed_rotations['old'] = conversation_module._PendingSeal(NOW + timedelta(minutes=5), attempts=2)
     await controller.drain_rotations()
     controller.process_conversation.assert_awaited_once_with('old')
     assert controller._unsealed_rotations == {}
@@ -546,7 +546,7 @@ async def test_a_failing_redis_restore_never_masks_ownership_loss(monkeypatch, r
 
     controller.create_new_in_progress_conversation = create
     with pytest.raises(WebSocketException):
-        await controller._rotate_v3_recording('current')
+        await controller._rotate_recording('current')
     assert host.recording_session_ids_by_conversation == {'current': 'session-1'}
 
 
@@ -587,3 +587,23 @@ async def test_ownership_loss_skips_the_redis_restore(monkeypatch):
     assert calls == []
     await controller._clear_failed_successor('current', {}, RuntimeError('firestore'))
     assert calls == ['set_in_progress_conversation_id']
+
+
+@pytest.mark.asyncio
+async def test_timeout_seal_waits_for_drain_and_retains_ownership_through_retries():
+    process = AsyncMock(return_value=True)
+    controller, clock = _sealing_controller(process)
+    controller._unsealed_rotations['old'].timeout_rollover = True
+    finish = AsyncMock(side_effect=TimeoutError('pending'))
+    controller.host.receiver.raw_archive = SimpleNamespace(finish_recording=finish)
+    for _ in range(conversation_module.ROTATION_SEAL_ATTEMPTS):
+        await controller._seal_rotated()
+        process.assert_not_awaited()
+        assert controller.batch_producer_token('old') == 'token'
+        clock['now'] = controller._unsealed_rotations['old'].due
+    finish.side_effect = None
+    await controller.drain_rotations()
+    finish.assert_awaited_with('old')
+    process.assert_awaited_once_with('old')
+    controller.host.persistence.call.assert_not_awaited()  # no duration cap on a quiet timeout
+    assert not controller._unsealed_rotations and controller.batch_producer_token('old') is None

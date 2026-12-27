@@ -56,7 +56,7 @@ def test_settlement_keeps_the_original_revision_and_handles_out_of_order_writes(
             '1',
         )
 
-    write('end', 'old', end, 'oldrevision', 'ended', 'capture1')
+    write('end', 'lep1-old', end, 'oldrevision', 'ended', 'capture1')
     write('start', 'new', end + 1, 'newrevision', '', 'capture1')
     write('start', 'new2', end + 120_000, 'newrevision', '', 'capture2')
     write('end', 'old2', end, 'oldrevision', 'planned_drain', 'capture2')
@@ -68,7 +68,13 @@ def test_settlement_keeps_the_original_revision_and_handles_out_of_order_writes(
         _, *rows = redis.eval(accounting._SETTLE, 2, 'pending', 'revisions', 'a:newrevision', 'ends:', 500)
         assert {identity: dict(zip(values[::2], values[1::2])) for identity, values in rows} == {
             'a:newrevision': {},
-            'a:oldrevision': {'reconnected': '1', 'planned_reconnected': '1', 'ended': '1', 'unclassified': '1'},
+            'a:oldrevision': {
+                'reconnected': '1',
+                'lep1_reconnected': '1',
+                'planned_reconnected': '1',
+                'ended': '1',
+                'unclassified': '1',
+            },
         }
 
 
@@ -134,6 +140,26 @@ def test_planned_end_without_identity_stays_unclassified(monkeypatch, capture_id
     assert outcomes == [expected]
 
 
+def test_jittered_drain_close_counts_as_planned_without_the_sigterm_marker(monkeypatch):
+    monkeypatch.setattr(accounting, 'is_draining', lambda: False)
+    monkeypatch.setattr(accounting.LISTEN_DRAIN, '_task', object())  # preStop drain under way
+    socket = accounting.Socket()
+    socket.bind_capture('synthetic-owner', 'capture')
+    outcomes = []
+
+    async def write(event, at, outcome):
+        outcomes.append(outcome)
+
+    monkeypatch.setattr(socket, '_write', write)
+
+    async def close():
+        socket.end(1012)
+        await asyncio.gather(*socket.writes)
+
+    asyncio.run(close())
+    assert outcomes == ['planned_drain']
+
+
 def test_receipt_refuses_missing_series_counter_resets_and_missing_legacy_scrapes():
     steps = {15: 1.0, 30: 2.0, 45: 3.0}
     assert receipt.counter_deltas({('pod', 'ok'): steps}, {'pod'}, 15, 45, (('ok',),)) == {('ok',): 2}
@@ -162,3 +188,30 @@ def test_planned_ends_without_identity_reduce_arm_coverage():
     counts = dict.fromkeys(accounting.END_OUTCOMES, 0)
     counts.update(ended=94, planned_unclassified=6)
     assert receipt.population(counts) == {'bad': 0, 'total': 94, 'coverage': 0.94}
+
+
+def test_receipt_accepts_daytime_dispatch_and_requires_aligned_evidence():
+    manifest = {
+        'control_sha': 'a' * 40,
+        'image_source_sha': 'b' * 40,
+        'image_digest': 'sha256:' + 'c' * 64,
+        'run_url': 'https://github.com/BasedHardware/omi/actions/runs/123',
+        'helm_revision': 1,
+        'dispatch': '2026-12-18T16:00:00Z',
+        'drain_end': '2026-12-18T16:15:00Z',
+        'start': '2026-12-18T16:05:00Z',
+        'end': '2026-12-18T16:10:00Z',
+        'arms': {'a': 'abc'},
+        'pods': [
+            {
+                'pod': 'prod-omi-backend-listen-abc-123',
+                'backend': 'a',
+                'revision': 'abc',
+                'ready': '2026-12-18T16:00:00Z',
+            }
+        ],
+    }
+    _, bounds, _, _ = receipt.load_manifest(manifest)
+    assert bounds[0] == receipt.instant(manifest['dispatch'])
+    with pytest.raises(ValueError, match='aligned'):
+        receipt.load_manifest({**manifest, 'end': '2026-12-18T16:11:00Z'})

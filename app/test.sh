@@ -11,6 +11,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"
 
+PATH="$(bash "$ROOT_DIR/scripts/use_flutter.sh" "$ROOT_DIR")"
+export PATH
+
 # INV-PERF-1 / #23400: never test a stale copy of production app wrappers.
 python3 tool/perf_shell.py --check
 python3 tool/test_perf_gate.py

@@ -1201,12 +1201,11 @@ def test_on_saved_sync_source_in_ambiguous_manifest_still_refuses(env, monkeypat
     assert diarizer.calls == len(plan)
 
 
-def test_grouping_shadow_reuses_cache_no_new_model_calls_and_manual_overlay(monkeypatch, env, caplog):
+def test_reprocessing_reuses_cache_and_keeps_provider_priors_under_a_manual_overlay(monkeypatch, env):
     store, diarizer = env
     plan = [0, 1, 0, 1]
     audio = _install_audio(monkeypatch, plan, seconds=8)
     monkeypatch.setattr(stage, 'load_voiceprints_for_resolution', lambda *a, **kw: {'user': VOICES[0]})
-    monkeypatch.setenv('SPEAKER_GROUPING_SHADOW', 'off')
 
     c = _conversation(plan, seconds=8)
     stage.resolve_speakers_for_processing('owner', c)
@@ -1215,8 +1214,6 @@ def test_grouping_shadow_reuses_cache_no_new_model_calls_and_manual_overlay(monk
     # Deserialize the persisted transcript before reprocessing: all public ids
     # and scopes now describe acoustic groups, but provider priors remain intact.
     c = Conversation(**c.model_dump())
-    monkeypatch.setenv('SPEAKER_GROUPING_SHADOW', 'owner')
-    monkeypatch.setenv('SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST', 'owner')
     monkeypatch.setattr(
         stage.conversations_db,
         'get_manual_speaker_receipt',
@@ -1224,32 +1221,11 @@ def test_grouping_shadow_reuses_cache_no_new_model_calls_and_manual_overlay(monk
             'segments': {'s0': {'is_user': False, 'person_id': 'manual-person', 'use_for_speech_training': False}}
         },
     )
-    with caplog.at_level('INFO'):
-        stage.resolve_speakers_for_processing('owner', c)
+    stage.resolve_speakers_for_processing('owner', c)
     assert diarizer.calls == calls
     assert audio.downloads == downloads
     assert [s.provider_speaker for s in c.transcript_segments] == original_keys
     assert c.transcript_segments[0].person_id == 'manual-person'
-    assert all(token == 'person:manual-person' for token in c.transcript_segments[0].speaker_grouping_shadow.values())
-    assert caplog.text.count('event=speaker_grouping_shadow uid=') == 3
-    assert caplog.text.count('surface=sync') == 3
-
-
-def test_shadow_failure_does_not_withdraw_incumbent_resolution(monkeypatch, env):
-    from utils.conversations import speaker_grouping_shadow as shadow
-
-    plan = [0, 0]
-    _install_audio(monkeypatch, plan, seconds=8)
-    monkeypatch.setattr(stage, 'load_voiceprints_for_resolution', lambda *a, **kw: {'user': VOICES[0]})
-
-    monkeypatch.setenv('SPEAKER_GROUPING_SHADOW', 'cohort')
-    monkeypatch.setenv('SPEAKER_GROUPING_SHADOW_PERCENT', '100')
-    monkeypatch.setattr(shadow, 'count', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('metric down')))
-    c = _conversation(plan, seconds=8)
-    stage.resolve_speakers_for_processing('owner', c)
-    assert c.speaker_resolution.status == 'resolved'
-    assert all(s.is_user for s in c.transcript_segments)
-    assert all(s.speaker_grouping_shadow is None for s in c.transcript_segments)
 
 
 @pytest.mark.parametrize('mixed', [False, True])
@@ -1791,7 +1767,7 @@ def test_long_card_reaches_resolved_inside_the_same_budget_when_longest_speech_g
         f"calls={len(before.calls)}; longest-first coverage={after.coverage:.3f} "
         f"outcome={after.outcome} calls={len(after.calls)}"
     )
-    assert stage._budget_seconds() == BUDGET_SECONDS  # pyright: ignore[reportPrivateUsage]
+    assert stage.speaker_budget.configured_seconds() == BUDGET_SECONDS
     assert stage.MIN_RESOLVED_COVERAGE == 0.9
     assert before.stop == 'budget' and before.outcome == 'partial_budget' and before.coverage < 0.6
     assert after.outcome == 'resolved' and after.coverage >= 0.9
@@ -1872,3 +1848,35 @@ def test_pacer_and_order_are_pure_scheduling():
     assert not pacer.exhausts(1, 0.0) and not pacer.exhausts(5, 10.0) and pacer.exhausts(6, 10.0)
     ordered = longest_first([('a', 1.0), ('b', 5.0), ('c', 1.0), ('d', 5.0)], lambda item: item[1])
     assert [name for name, _ in ordered] == ['b', 'd', 'a', 'c']
+
+
+def test_manual_me_saved_during_resolution_reaches_the_notes_transcript(env, monkeypatch):
+    plan = [0, 1] * 3
+    _install_audio(monkeypatch, plan)
+    me = {'speakers': {'0': {'generation': 2, 'person_id': None, 'is_user': True}}}
+    reads = iter([{}, me])
+    monkeypatch.setattr(stage.conversations_db, 'get_manual_speaker_receipt', lambda uid, cid: next(reads))
+    conversation = _conversation(plan, pcs=False)
+
+    assert stage.resolve_speakers_for_processing('u1', conversation) is True
+
+    labeled = [s for s in conversation.transcript_segments if s.speaker_id == 0]
+    assert labeled and all(s.is_user for s in labeled)
+
+
+def test_failed_receipt_reread_keeps_the_receipt_already_read(env, monkeypatch):
+    receipt = {'speakers': {'0': {'generation': 1, 'person_id': 'nick', 'is_user': False}}}
+    calls = []
+
+    def read(uid, cid):
+        calls.append(cid)
+        if len(calls) > 1:
+            raise RuntimeError('receipt store unavailable')
+        return receipt
+
+    monkeypatch.setattr(stage.conversations_db, 'get_manual_speaker_receipt', read)
+    conversation = _conversation([0], pcs=False)
+
+    assert stage.resolve_speakers_for_processing('u1', conversation) is True
+    assert len(calls) == 2
+    assert conversation.transcript_segments[0].person_id == 'nick'

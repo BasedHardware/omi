@@ -61,6 +61,7 @@ def test_postgres_batch_selector_contract():
         store.allowance_owners: [((now, 20), {})],
         store.allowance_page: [((owner, (0, segment), 100), {}), ((None, None, 100), {})],
         store.due: [((state, now), {}) for state in ('leased', 'retry', 'result_ready', 'record_pending')],
+        store.due_records: [((now,), {'above': above}) for above in (None, 0)],
         store.due_page: [
             ((state, now), {'after': after}) for state in ('leased', 'retry') for after in (None, (0, segment))
         ],
@@ -86,7 +87,9 @@ def test_postgres_batch_selector_contract():
         ],
         store.first_pending_in: [((connection, owner), {'result_ready': ready}) for ready in (True, False)],
         store.pending_page_in: [((connection, owner, 160), {'after': after}) for after in (None, (0, segment))],
-        tx._fresh_first: [((owner,), {'ready': ready}) for ready in (True, False)],
+        tx._fresh_first: [
+            ((owner,), {'ready': ready, 'after': after}) for ready in (True, False) for after in (None, (0, segment))
+        ],
         tx.ready_predecessor: [((owner, 0, segment), {})],
         outbox._enqueue: [((connection, segment, owner, {}, now, None, 'max', now), {})],
         outbox.claim: [((10, 60), {'now': now})],
@@ -367,7 +370,13 @@ def test_reason_vocabularies_match_code_enums():
 
 
 def test_dead_and_quarantine_reasons_are_bounded():
-    assert set(batch_census.DEAD_REASONS) == {'held_expired', 'input_expiring', 'record_barrier_aged', 'legacy'}
+    assert set(batch_census.DEAD_REASONS) == {
+        'held_expired',
+        'input_expiring',
+        'record_barrier_aged',
+        'record_admission_refused',
+        'legacy',
+    }
     assert set(batch_census.QUARANTINE_REASONS) == {'worker_failed', 'legacy'}
 
 

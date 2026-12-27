@@ -228,7 +228,11 @@ def _upgrade(
 ) -> None:
     argv = ["helm", "upgrade", "--install", release, chart, "--namespace", namespace]
     if reuse_values:
+        # Transitional drain steps must keep the live fallback pod template unchanged.
         argv.append("--reuse-values")
+    else:
+        source = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], text=True).strip()
+        argv.extend(("--set-string", f"chartSourceCommit={source}"))
     for value_file in values:
         argv.extend(("--values", value_file))
     for key, value in sets:
@@ -700,13 +704,24 @@ def _wait_for_steady_release(
     monotonic: Callable[[], float],
     sleep: Callable[[float], None],
 ) -> None:
-    _wait_for_hpa_active(
-        runner,
-        namespace,
-        release,
-        monotonic=monotonic,
-        sleep=sleep,
-    )
+    primary = _deployment(runner, namespace, release)
+    if primary is not None and primary.get("spec", {}).get("replicas") == 0:
+        # Scaled to zero (SCA-8387): no HPA may remain, or it would rescale the zero.
+        hpa = _run(
+            runner,
+            ["kubectl", "get", "hpa", release, "-n", namespace, "--ignore-not-found", "-o", "name"],
+            capture=True,
+        )
+        if hpa.stdout.strip():
+            raise RuntimeError(f"{release} is scaled to zero but still has an HPA")
+    else:
+        _wait_for_hpa_active(
+            runner,
+            namespace,
+            release,
+            monotonic=monotonic,
+            sleep=sleep,
+        )
     if _deployment(runner, namespace, f"{release}-fallback") is not None:
         raise RuntimeError(
             f"production steady release still contains {release}-fallback after the completed drain"

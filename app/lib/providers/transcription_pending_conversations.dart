@@ -4,6 +4,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/l10n/app_localizations.dart';
 
 /// Whether a conversation's audio is still waiting for transcription past its deadline, so a
 /// summary "Retry" cannot help and surfaces show a plain status instead ([shows]).
@@ -31,15 +32,29 @@ class TranscriptionPendingConversations {
     return at != null && clock.now().difference(at) < ttl;
   }
 
-  /// Whether [conversation] shows "Not transcribed yet" instead of a summary retry: the server
-  /// copy says its transcription wait ran out, or a retry was just answered 409.
+  /// Whether [conversation] shows its transcription status ([title]) instead of a summary retry: the
+  /// server copy says its wait expired or has a failure receipt, or a retry was just answered 409.
   static bool shows(ServerConversation conversation) =>
-      conversation.transcriptionWait == overdueWait || contains(conversation.id);
+      conversation.transcriptionWait == overdueWait ||
+      conversation.transcriptionWait == failedWait ||
+      contains(conversation.id);
 
   /// `transcription_wait` on a server copy whose audio is kept and still awaiting transcription.
   static const overdueWait = 'overdue';
+  static const failedWait = 'failed';
 
-  /// The English title the server synthesizes on reads for an overdue hold:
+  /// Whether the server gave up on [conversation]'s audio, so no transcript or summary is coming.
+  static bool gaveUp(ServerConversation conversation) => conversation.transcriptionWait == failedWait;
+
+  /// What a surface says when it [shows] the status: late, or given up on.
+  static String title(AppLocalizations l10n, ServerConversation conversation) =>
+      gaveUp(conversation) ? l10n.summaryTranscriptionFailedTitle : l10n.summaryTranscriptionPendingTitle;
+
+  /// The promise under [title]. Null when the server gave up: there is nothing to wait for.
+  static String? body(AppLocalizations l10n, ServerConversation conversation) =>
+      gaveUp(conversation) ? null : l10n.summaryTranscriptionPendingBody;
+
+  /// The English title the server synthesizes on reads for an expired or failed hold:
   /// backend/utils/conversations/transcribing_hold.py `transcription_presentation` (~49), pinned by
   /// backend/tests/unit/test_transcription_pending_retry.py. The hold projection applies only to
   /// rows with no stored or user title, so on such a row this text is never a title someone gave it.

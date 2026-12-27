@@ -11,7 +11,7 @@ class SyncTransferKeepAlivePolicyTest {
 
     @Test
     fun `bulk progress renews a bounded lock and a retired ticket cannot reacquire it`() {
-        val acquires = mutableListOf<Long?>()
+        val acquires = mutableListOf<Long>()
         var held = false
         val lease = SyncTransferWakeLock(true, {
             acquires.add(it)
@@ -43,11 +43,11 @@ class SyncTransferKeepAlivePolicyTest {
     }
 
     @Test
-    fun `wake lock rollback uses an unbounded acquire without periodic renewals`() {
-        val acquires = mutableListOf<Long?>()
+    fun `wake lock rollback uses a three hour cap without periodic renewals`() {
+        val acquires = mutableListOf<Long>()
         val lease = SyncTransferWakeLock(false, { acquires.add(it) }, {})
         lease.start(0)
-        assertEquals(listOf<Long?>(null), acquires)
+        assertEquals(listOf(10_800_000L), acquires)
         assertNull(lease.claimProgress(1_000_000))
     }
 

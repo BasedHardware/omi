@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from posthog.feature_flags import _hash as posthog_hash
 
 from config.proactivity_v2 import ProactivityDenied
+from config.refused_flag_rules import REFUSED_FLAG_RULES, RefusedFlagRuleError
 from routers import omi_flags as flags_router
 from database import omi_flags as omi_flags_store
 from scripts import omi_flags as cli
@@ -204,6 +205,44 @@ def test_superwall_layer_follows_the_rollout_bucket(store):
     reserved = [uid for uid in uids if omi_flags.in_superwall_paywall_layer(uid)]
     assert 900 < len(reserved) < 1100
     assert all(omi_flags.rollout_hash(key, uid) < 0.5 for uid in reserved)
+
+
+def test_superwall_paywall_enrollment_honours_the_platform_limit(store):
+    key = omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    assert not omi_flags.shows_superwall_paywall('u', 'ios'), 'no rule enrolls nobody'
+
+    store.docs[key] = {
+        'active': True,
+        'rollout_percentage': 100,
+        'platforms': ['ios'],
+        'deny_uids': ['denied'],
+        'surfaces': ['mobile', 'backend'],
+    }
+    store.version += 1
+    omi_flags._cache.reset()
+    assert omi_flags.shows_superwall_paywall('u', 'ios')
+    assert not omi_flags.shows_superwall_paywall('denied', 'ios')
+    for platform in ('android', None, '', 'web', 'macos', 'iOS'):
+        assert not omi_flags.shows_superwall_paywall('u', platform), platform
+        assert omi_flags.in_superwall_paywall_layer('u'), 'the reservation still ignores the platform'
+
+    # Without a platform limit both phones are enrolled, and a request that names no phone still is not.
+    store.docs[key] = {'active': True, 'rollout_percentage': 100, 'surfaces': ['mobile', 'backend']}
+    store.version += 1
+    omi_flags._cache.reset()
+    assert omi_flags.shows_superwall_paywall('u', 'ios') and omi_flags.shows_superwall_paywall('u', 'android')
+    assert not omi_flags.shows_superwall_paywall('u', None) and not omi_flags.shows_superwall_paywall('u', 'web')
+
+
+def test_superwall_paywall_enrollment_is_a_subset_of_the_reservation(store):
+    key = omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    store.docs[key] = {'active': True, 'rollout_percentage': 50, 'platforms': ['ios'], 'surfaces': ['mobile']}
+    store.version += 1
+    omi_flags._cache.reset()
+    uids = [f'user-{i}' for i in range(2000)]
+    enrolled = {uid for uid in uids if omi_flags.shows_superwall_paywall(uid, 'ios')}
+    assert enrolled == {uid for uid in uids if omi_flags.in_superwall_paywall_layer(uid)}
+    assert 900 < len(enrolled) < 1100
 
 
 def test_refresh_polls_version_and_reloads_only_on_change(store):
@@ -987,14 +1026,14 @@ class _Doc(SimpleNamespace):
         return self.data
 
 
-def _fake_flag_client(stored):
+def _fake_flag_client(stored, key='k'):
     """A client whose transaction reads ``stored`` for the flag doc and records writes."""
     writes = []
     refs = {}
 
     def document(name=None):
         ref = refs.setdefault(name, Mock(name=f'ref:{name}'))
-        if name == 'k':
+        if name == key:
             ref.get = lambda transaction=None: _Doc(exists=stored is not None, data=stored)
         elif name is not None:
             ref.get = lambda transaction=None: _Doc(exists=True, data={'version': 7})
@@ -1039,6 +1078,89 @@ def test_write_rule_without_expected_keeps_last_writer_wins(monkeypatch):
     client, writes = _fake_flag_client({'active': False, 'version': 6})
     assert omi_flags_store.write_rule(client, 'k', {'active': True}, actor='t', reason='r') == 8
     assert writes[0][0] == 'set'
+
+
+REFUSED_KEYS = sorted(REFUSED_FLAG_RULES)
+REFUSAL = 'a rule for this key would let phones remove recordings'
+
+
+def test_refused_keys_are_the_two_that_let_phones_remove_recordings():
+    assert REFUSED_KEYS == ['orphan_audio_reclaim_off', 'synced_audio_retention_existing_off']
+
+
+@pytest.mark.parametrize('key', REFUSED_KEYS)
+@pytest.mark.parametrize('rule', [{}, {'active': False}, {'active': True, 'rollout_percentage': 100}])
+def test_write_rule_refuses_a_rule_for_a_refused_key_before_any_store_call(key, rule):
+    client = Mock()
+    with pytest.raises(RefusedFlagRuleError, match=REFUSAL):
+        omi_flags_store.write_rule(client, key, rule, actor='t', reason='r')
+    assert client.mock_calls == []
+
+
+@pytest.mark.parametrize('key', REFUSED_KEYS)
+def test_write_rule_still_deletes_a_rule_for_a_refused_key(monkeypatch, key):
+    monkeypatch.setattr(omi_flags_store.firestore, 'transactional', lambda function: function)
+    client, writes = _fake_flag_client({'active': False, 'version': 6}, key)
+    assert omi_flags_store.write_rule(client, key, None, actor='t', reason='r') == 8
+    assert writes[0][0] == 'delete'
+
+
+@pytest.mark.parametrize('key', REFUSED_KEYS)
+@pytest.mark.parametrize(
+    'command',
+    [
+        ['set', '--rollout', '0'],
+        ['set', '--inactive', '--yes'],
+        ['set', '--active', '--rollout', '100', '--yes', '--mirror-posthog'],
+        ['set', '--rollout', '0', '--dry-run'],
+        ['experiment-start', '--yes'],
+    ],
+)
+def test_cli_refuses_to_write_a_refused_key(monkeypatch, capsys, key, command):
+    untouched = Mock(side_effect=AssertionError('refusal must come first'))
+    for target, name in ((cli, '_client'), (cli, '_posthog_request'), (cli.store, 'write_rule')):
+        monkeypatch.setattr(target, name, untouched)
+    assert cli.main([command[0], key, *command[1:], '--reason', 'r']) == 2
+    error = capsys.readouterr().err
+    assert f'error: {key}: refused' in error and REFUSAL in error
+
+
+@pytest.mark.parametrize('key', REFUSED_KEYS)
+def test_cli_deletes_and_previews_a_refused_key(monkeypatch, key):
+    rule = {'active': True, 'rollout_percentage': 0, 'version': 5}
+    write = Mock(return_value=6)
+    monkeypatch.setattr(cli, '_client', lambda args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (5, {key: rule}))
+    monkeypatch.setattr(cli.store, 'publish_redis_version', lambda version: True)
+    monkeypatch.setattr(cli.live_preflight, 'require', Mock(side_effect=SystemExit(3)))
+    monkeypatch.setattr(cli.store, 'write_rule', write)
+    assert cli.main(['preview', key]) == 0
+    write.assert_not_called()
+    assert cli.main(['delete', key, '--reason', 'r', '--yes']) == 0
+    assert write.call_args.args[1:] == (key, None)
+
+
+def test_import_leaves_out_refused_keys_by_name_and_imports_the_rest(monkeypatch, capsys):
+    zero = {'active': True, 'filters': {'groups': [{'properties': [], 'rollout_percentage': 0}]}}
+    monkeypatch.setattr(cli, 'load_registry', lambda: {key: {**ENTRY, 'key': key} for key in ('k', *REFUSED_KEYS)})
+    monkeypatch.setattr(cli, 'posthog_rows', lambda: {key: {**zero, 'key': key} for key in ('k', *REFUSED_KEYS)})
+    monkeypatch.setattr(cli, '_client', lambda args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (1, {}))
+    monkeypatch.setattr(cli.live_preflight, 'widens_exposure', lambda before, after: False)
+    write = Mock()
+    monkeypatch.setattr(cli, '_write', write)
+    for selection in ([], ['--keys', ','.join((*REFUSED_KEYS, 'k'))]):
+        write.reset_mock()
+        assert cli.main(['import-posthog', '--apply', *selection]) == 0
+        assert [call.args[1] for call in write.call_args_list] == ['k']
+        captured = capsys.readouterr()
+        for key in REFUSED_KEYS:
+            assert f'left out {key}: refused' in captured.err and f'import {key}' not in captured.out
+    write.reset_mock()
+    assert cli.main(['import-posthog', '--apply', '--keys', REFUSED_KEYS[0]]) == 2
+    captured = capsys.readouterr()
+    assert REFUSAL in captured.err and 'nothing imported' in captured.err
+    write.assert_not_called()
 
 
 @pytest.mark.parametrize('command', [['delete', 'k'], ['set', 'k', '--rollout', '5']])
@@ -1218,3 +1340,202 @@ def test_set_dry_run_widening_and_mirror_keep_stdout_json(dry_run_store, monkeyp
     preflight.assert_called_once_with(fake.key, 10.0, None)
     rows.assert_called_once_with()
     fake.client.transaction.assert_not_called()
+
+
+# ------------------------------------------------------------------ a wear sequence's payload
+
+
+def _sequence_cli(monkeypatch, key, rule):
+    monkeypatch.setattr(cli, 'load_registry', lambda: {key: {**ENTRY, 'key': key, 'surfaces': ['backend']}})
+    monkeypatch.setattr(cli, '_client', lambda args: SimpleNamespace())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (5, {key: rule}))
+    write = Mock(return_value=6)
+    monkeypatch.setattr(cli.store, 'write_rule', write)
+    return write
+
+
+@pytest.mark.parametrize(
+    'key, payload, field',
+    [
+        (
+            'wear-reactivation-v1',
+            '{"steps": [{"id": "a", "title": "T", "body": "B", "route": "/billing"}]}',
+            'steps[0].route',
+        ),
+        ('wear-reactivation-v1', '{"send_hours_local": [6, 9]}', 'send_hours_local[0]'),
+        ('wear-trial-morning-v1', '{"send_hour": 9}', 'payload'),
+        ('wear-trial-morning-v1', '{"lessons": []}', 'lessons'),
+        ('silent-device-push', '{"send_hour_local": 23}', 'send_hour_local'),
+        ('summary-ready-push', '{"route": "/pay"}', 'route'),
+        ('first-week-daily-silence-push', '{"title": ""}', 'title'),
+        ('skip-day-silence-push', '{"send_hour_local": 9}', 'payload'),
+    ],
+)
+@pytest.mark.parametrize('dry_run', [[], ['--dry-run']])
+def test_set_writes_no_payload_a_wear_sequence_would_refuse(monkeypatch, capsys, key, payload, field, dry_run):
+    rule = {'active': True, 'rollout_percentage': 0, 'variant': 'on', 'payload': '{"daily_cap": 10000}', 'version': 5}
+    write = _sequence_cli(monkeypatch, key, rule)
+    assert cli.main(['set', key, '--payload', payload, '--reason', 'r', '--yes', *dry_run]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == '' and f'nothing written ({field}:' in captured.err
+    write.assert_not_called()
+
+
+def test_set_keeps_a_payload_another_rule_reads_its_own_way(monkeypatch, capsys):
+    write = _sequence_cli(monkeypatch, 'k', {'active': True, 'rollout_percentage': 0, 'version': 5})
+    assert cli.main(['set', 'k', '--payload', '{"steps": "anything"}', '--reason', 'r', '--yes']) == 0
+    write.assert_called_once()
+
+
+@pytest.mark.parametrize('key', ['silent-device-push', 'summary-ready-push'])
+def test_set_makes_no_push_switch_rule_without_saying_on_or_off(monkeypatch, capsys, key):
+    """A new rule is inactive unless told otherwise, and an inactive rule turns the push off."""
+    write = _sequence_cli(monkeypatch, key, None)
+    assert cli.main(['set', key, '--payload', '{"daily_cap": 100}', '--reason', 'r', '--yes']) == 2
+    assert 'say --active or --inactive' in capsys.readouterr().err
+    write.assert_not_called()
+    # Turning a rule on is a raise: the live preflight has its own tests.
+    monkeypatch.setattr(cli.live_preflight, 'require', lambda *args, **kwargs: None)
+    assert cli.main(['set', key, '--active', '--payload', '{"daily_cap": 100}', '--reason', 'r', '--yes']) == 0
+    written = write.call_args.args[2]
+    assert written['active'] is True and written['payload'] == '{"daily_cap": 100}'
+
+
+def test_set_dry_run_says_what_a_push_would_do_differently(monkeypatch, capsys):
+    key = 'silent-device-push'
+    _sequence_cli(monkeypatch, key, {'active': True, 'rollout_percentage': 0, 'payload': None, 'version': 5})
+    monkeypatch.setattr(cli.store, 'store_target', lambda: ('p', 'd'))
+    monkeypatch.delenv('REDIS_DB_HOST', raising=False)
+    planned = SimpleNamespace(
+        before=None, previous_version=5, version=6, writes=((SimpleNamespace(path=f'omi_flags/{key}'), {'key': key}),)
+    )
+    monkeypatch.setattr(cli.store, 'plan_rule_write', lambda *args, **kwargs: planned)
+    payload = json.dumps({'send_hour_local': 9, 'body': 'Tap to check the connection.'})
+    assert cli.main(['set', key, '--payload', payload, '--variant', 'dry_run', '--reason', 'r', '--dry-run']) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    reading = receipt['payload_reading']
+    assert reading['source'] == 'payload' and len(reading['fingerprint']) == 12
+    assert reading['values']['title_one_day'] == "Omi hasn't heard anything for a day"
+    assert (reading['values']['send_hour_local'], reading['values']['daily_cap']) == (9, 300)
+    assert receipt['push_switch'] == 'dry_run'
+    assert receipt['next_pass'] == {
+        'changes': {
+            'body': {'now': 'Tap to check it.', 'proposed': 'Tap to check the connection.'},
+            'send_hour_local': {'now': 10, 'proposed': 9},
+        },
+        'same_push_as_now': False,
+    }
+
+
+def test_set_dry_run_says_how_a_wear_sequence_reads_the_payload(monkeypatch, capsys):
+    key = 'wear-trial-morning-v1'
+    _sequence_cli(monkeypatch, key, {'active': True, 'rollout_percentage': 100, 'payload': None, 'version': 5})
+    roster = Mock()
+    started = int(datetime.now(timezone.utc).timestamp()) - 40 * 86400
+    roster.collection.return_value.document.return_value.get.return_value.to_dict.return_value = {
+        'members': {'a': [started, 2**40], 'b': [started, 2**40]}
+    }
+    monkeypatch.setattr(cli, '_client', lambda args: roster)
+    monkeypatch.setattr(cli.store, 'store_target', lambda: ('p', 'd'))
+    planned = SimpleNamespace(
+        before=None, previous_version=5, version=6, writes=((SimpleNamespace(path=f'omi_flags/{key}'), {'key': key}),)
+    )
+    monkeypatch.setattr(cli.store, 'plan_rule_write', lambda *args, **kwargs: planned)
+    payload = json.dumps({'send_hour_local': 9, 'window_days': 60})
+    assert cli.main(['set', key, '--payload', payload, '--reason', 'r', '--dry-run']) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    reading = receipt['payload_reading']
+    assert reading['source'] == 'payload' and len(reading['fingerprint']) == 12
+    assert (reading['values']['send_hour_local'], reading['values']['window_days']) == (9, 60)
+    assert len(reading['values']['lessons']) == 8 and len(reading['values']['tips']) == 7
+    counts = receipt['next_pass']
+    assert counts['trials_on_roster'] == 2 and counts['send_hour_local'] == {'now': 10, 'proposed': 9}
+    # A trial this old is past the 31 days of lessons today and inside the 60 proposed.
+    assert [(g['trial_day'], g['lesson_now'], g['lesson_proposed'], g['trials']) for g in counts['groups']] == [
+        (41, 'nothing', 'tip_5', 2)
+    ]
+    assert counts['trials_whose_next_lesson_changes'] == 2
+
+
+def test_snapshot_age_counts_only_successful_store_reads(store):
+    def age_after(seconds):
+        store.now[0] += seconds
+        omi_flags.snapshot()
+        return omi_flags.snapshot_age_seconds()
+
+    assert omi_flags.snapshot_age_seconds() == float('inf')  # never read
+    assert age_after(0) == 0
+    store.now[0] += 10
+    assert omi_flags.snapshot_age_seconds() == 10
+    store.fail = True
+    assert age_after(omi_flags.STORE_POLL_SECONDS) == float('inf')  # unreadable: at once, not after a bound
+    # Redis still names the cached version, as it also does when an "off" reached only Firestore.
+    store.redis = store.version
+    assert age_after(omi_flags.REDIS_CHECK_SECONDS) == float('inf')
+    # Recovery needs no Redis answer and no new version: one successful version read is enough.
+    store.redis, store.fail, reads = None, False, store.reads
+    assert age_after(omi_flags.STORE_POLL_SECONDS) == 0
+    assert store.reads == reads  # unchanged version, so no documents were reloaded
+
+
+def test_cloud_admission_goes_off_with_an_unreadable_store_and_stays_off_on_redis_alone(monkeypatch, store):
+    from config.policy.kill_switches import cloud_admission_enabled, cloud_admission_upload_scope
+
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    store.docs['cloud_admission_gate'] = {'active': True, 'rollout_percentage': 100, 'allow_uids': ['named']}
+
+    def scopes():
+        return cloud_admission_enabled('named'), cloud_admission_upload_scope('u', True)
+
+    assert scopes() == (True, 'percent')
+    store.fail = True
+    store.now[0] += omi_flags.STORE_POLL_SECONDS
+    assert scopes() == (False, None)
+    store.redis = store.version
+    store.now[0] += omi_flags.REDIS_CHECK_SECONDS
+    assert scopes() == (False, None)
+    assert omi_flags.resolve('proactivity_v2', 'u').enabled  # other flags keep the last good snapshot
+    store.fail = False
+    store.now[0] += omi_flags.STORE_POLL_SECONDS
+    assert scopes() == (True, 'percent')
+
+
+@pytest.mark.parametrize(
+    'payload',
+    [
+        None,
+        '{"full_rollout_percentage": 10}',
+        '{"full_rollout_percentage": 0.5}',
+        '{"full_rollout_percent":10}',
+        '{"full_rollout_percentage":1,"extra":0}',
+        '[]',
+        '{',
+        '{"full_rollout_percentage":true}',
+        '{"full_rollout_percentage":-1}',
+        '{"full_rollout_percentage":101}',
+        '{"full_rollout_percentage":NaN}',
+    ],
+)
+def test_cloud_admission_set_validates_before_write(monkeypatch, payload):
+    key = 'cloud_admission_gate'
+    current = {'rollout_percentage': 50, 'payload': '{"full_rollout_percentage":1}'}
+    monkeypatch.setattr(cli, '_client', lambda args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (1, {key: current}))
+    write, check = Mock(), Mock()
+    monkeypatch.setattr(cli, '_write', write)
+    monkeypatch.setattr(cli.live_preflight, 'require', check)
+    args = ['--no-payload'] if payload is None else ['--payload', payload]
+    result = cli.main(['set', key, '--reason', 'ramp', '--yes', *args])
+    if payload in (None, '{"full_rollout_percentage": 10}', '{"full_rollout_percentage": 0.5}'):
+        assert result == 0
+        rule = write.call_args.args[2]
+        assert rule['payload'] == payload and rule['rollout_percentage'] == 50
+        assert 'percents' not in rule
+        if payload and json.loads(payload)['full_rollout_percentage'] > 1:
+            check.assert_called_once_with(key, 10, None)
+        else:
+            check.assert_not_called()
+    else:
+        assert result == 2
+        check.assert_not_called()
+        write.assert_not_called()

@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from typing import Optional
 
+from config.llm_spend import pinecone_enabled
 import database.workstreams as workstreams_db
 from database.vector_db import (
     delete_workstream_association_vector,
@@ -23,6 +24,9 @@ def refresh_workstream_association_index(
     upsert_index: Callable[..., bool] = upsert_workstream_association_vector,
     delete_index: Callable[..., bool] = delete_workstream_association_vector,
 ) -> bool:
+    if not pinecone_enabled():
+        # Pinecone Exit: association reads open workstreams from Firestore; no index to maintain.
+        return True
     try:
         control = workstreams_db.get_task_workflow_control(uid, firestore_client=firestore_client)
         workstream = hydrate(

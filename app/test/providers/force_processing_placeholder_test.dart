@@ -156,10 +156,12 @@ CaptureProvider _provider({
   InProgressConversationRequestSender? processRequestSender,
   List<Completer<void>> laterFinalizeGates = const [],
   _GatedPhoneSync? phone,
+  Future<bool> Function(String, int)? speakerHaptic,
 }) {
   final resolvedPhone = phone ?? _GatedPhoneSync(finalizeGate, laterFinalizeGates: laterFinalizeGates);
   return CaptureProvider(
     externalActions: actions,
+    speakerHaptic: speakerHaptic,
     walService: _GatedWal(resolvedPhone),
     processInProgressConversation: process,
     processRequestSender: processRequestSender,
@@ -172,6 +174,26 @@ CaptureProvider _provider({
     inProgressConversationLoader: () async {},
     localSegmentStore: LocalSegmentStore.disabled(),
   );
+}
+
+class _LiveActivityCapture extends CaptureProvider {
+  _LiveActivityCapture(_RecordingActions actions)
+      : super(
+          externalActions: actions,
+          walService: _GatedWal(_GatedPhoneSync(Completer<void>()..complete())),
+          processRequestSender: (_) async => null,
+          connectivity: CaptureConnectivityBoundary(
+            initiallyConnected: true,
+            changes: const Stream.empty(),
+            isConnected: () => true,
+          ),
+          bleListeners: _NoopBle(),
+          inProgressConversationLoader: () async {},
+          localSegmentStore: LocalSegmentStore.disabled(),
+        );
+
+  @override
+  String? get activeRecordingId => 'recording-1';
 }
 
 ServerConversation _conversation({
@@ -239,6 +261,24 @@ void main() {
       '{"live_conversation_id":"window-2"}',
     ]);
     expect(result.absence, ProcessAbsence.notFound);
+  });
+
+  test('End on the Live Activity shows Finishing on Home, as Finish in the app does', () async {
+    Env.overrideApiBaseUrl('https://finish.test/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    final actions = _RecordingActions();
+    final provider = _LiveActivityCapture(actions);
+    addTearDown(provider.dispose);
+
+    await provider.performSystemSurfaceAction(
+      'finish',
+      recordingId: 'recording-1',
+      conversationRevision: provider.systemSurfaceConversationRevision,
+    );
+    await _flushEventQueue();
+
+    expect(actions.manualFinishRow, isNotNull);
+    expect(actions.manualFinishFailed, isTrue, reason: 'a Finish that got no answer is not left as Finishing');
   });
 
   test('end_open_conversation: every End carries the moment it was asked for; off, no header is sent', () async {
@@ -597,12 +637,22 @@ void main() {
   test('pendant double tap publishes manual finish before the drain and reports an unanswered request', () async {
     final finalize = Completer<void>();
     final actions = _RecordingActions();
-    final provider = _provider(actions: actions, finalizeGate: finalize, process: () async => null);
+    final pulses = <int>[];
+    final provider = _provider(
+      actions: actions,
+      finalizeGate: finalize,
+      process: () async => null,
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        return true;
+      },
+    );
     addTearDown(provider.dispose);
     SharedPreferencesUtil().omiButtonActionsEnabled = true;
     SharedPreferencesUtil().doubleTapAction = 0;
 
     provider.handleButtonEventForTesting('synthetic-pendant', 2);
+    expect(pulses, [1]);
     expect(actions.manualFinishRow, same(actions.processing.single));
     expect(actions.manualFinishFailed, isNull);
 

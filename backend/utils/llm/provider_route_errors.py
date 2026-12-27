@@ -1,4 +1,4 @@
-"""Provider routing dead ends: the account's data policy leaves no endpoint.
+"""Provider routing dead ends: account policy or capacity leaves no endpoint.
 
 OpenRouter answers a request whose every eligible endpoint was excluded by the
 account's privacy/data setting with a 404 *before* any model runs. The response
@@ -12,6 +12,7 @@ reroute the notes lane may make. It never reads or logs request content.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 from dataclasses import dataclass
 from typing import Any, Mapping
@@ -19,12 +20,24 @@ from typing import Any, Mapping
 from utils.llm.model_config import BYOK_OPENROUTER_ZDR_NOTES_MODEL
 
 logger = logging.getLogger(__name__)
+_OPENROUTER_REROUTE_PENDING: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    'omi_openrouter_route_reroute_pending', default=False
+)
 
-# OpenRouter's machine-readable reason for an endpoint removed by the account's
-# zero-data-retention setting. The legacy guardrail wording below is the same
-# dead end and arrives with the same 404, so both are one route-excluded class.
+
+def openrouter_route_reroute_pending() -> bool:
+    """True during the first attempt of a ZDR-reroutable OpenRouter notes call."""
+    return _OPENROUTER_REROUTE_PENDING.get()
+
+
+# OpenRouter reports policy exclusions in endpoint metadata. Capacity and
+# some guardrail errors arrive with only a message.
 ZDR_ACCOUNT_REASON = 'zdr-violation-by-account'
 GUARDRAIL_ROUTE_REASON = 'endpoint-policy-excluded'
+MODEL_GUARDRAIL_REASON = 'model-ignored-by-guardrail'
+BYOK_CAPACITY_REASON = 'byok-capacity'
+_NOTES_REROUTE_REASONS = (ZDR_ACCOUNT_REASON, GUARDRAIL_ROUTE_REASON)
+_BYOK_CAPACITY_MARKER = 'no endpoints found that can be served by your own provider keys'
 _ROUTE_EXCLUDED_MESSAGE_MARKERS = (
     'endpoints out of',
     'matching your guardrail restrictions and data policy',
@@ -81,21 +94,33 @@ def provider_route_exclusion(error: BaseException) -> RouteExclusion | None:
             for entry in reasons:
                 if not isinstance(entry, Mapping):
                     continue
-                if entry.get('reason') != ZDR_ACCOUNT_REASON:
+                entry_reason = entry.get('reason')
+                if entry_reason == MODEL_GUARDRAIL_REASON:
+                    reason = MODEL_GUARDRAIL_REASON
+                if entry_reason not in _NOTES_REROUTE_REASONS:
                     continue
-                reason = ZDR_ACCOUNT_REASON
+                reason = entry_reason
                 count = entry.get('endpoint_count')
                 if isinstance(count, int) and not isinstance(count, bool):
                     excluded_endpoints = count
                 break
-    if not reason:
+    if reason not in _NOTES_REROUTE_REASONS:
         message = detail.get('message')
         text = message.casefold() if isinstance(message, str) else ''
         if all(marker in text for marker in _ROUTE_EXCLUDED_MESSAGE_MARKERS):
             reason = GUARDRAIL_ROUTE_REASON
+        elif _BYOK_CAPACITY_MARKER in text:
+            reason = BYOK_CAPACITY_REASON
+        elif 'model blocked by guardrail: model-ignored-by-guardrail' in text:
+            reason = MODEL_GUARDRAIL_REASON
     if not reason:
         return None
     return RouteExclusion(reason=reason, excluded_endpoints=excluded_endpoints)
+
+
+def is_notes_route_exclusion(error: BaseException) -> bool:
+    exclusion = provider_route_exclusion(error)
+    return exclusion is not None and exclusion.reason in _NOTES_REROUTE_REASONS
 
 
 def _model_name(model: object) -> str | None:
@@ -114,6 +139,15 @@ def _openrouter_base_url(model: object) -> str | None:
     return None
 
 
+def _has_zdr_notes_fallback(model: Any) -> bool:
+    if _openrouter_base_url(model) != OPENROUTER_BASE_URL:
+        return False
+    name = _model_name(model)
+    if name is None or name == BYOK_OPENROUTER_ZDR_NOTES_MODEL:
+        return False
+    return callable(getattr(model, 'model_copy', None))
+
+
 def zdr_eligible_notes_model(model: Any) -> Any | None:
     """Copy an OpenRouter notes client onto a model whose endpoints may be ZDR.
 
@@ -122,15 +156,9 @@ def zdr_eligible_notes_model(model: Any) -> Any | None:
     stays on the same user key and transport; it only asks a non-Google model
     that keeps a ZDR-eligible endpoint under every model-group ZDR scope.
     """
-    if _openrouter_base_url(model) != OPENROUTER_BASE_URL:
+    if not _has_zdr_notes_fallback(model):
         return None
-    name = _model_name(model)
-    if name is None or name == BYOK_OPENROUTER_ZDR_NOTES_MODEL:
-        return None
-    model_copy = getattr(model, 'model_copy', None)
-    if not callable(model_copy):
-        return None
-    return model_copy(update={'model_name': BYOK_OPENROUTER_ZDR_NOTES_MODEL})
+    return model.model_copy(update={'model_name': BYOK_OPENROUTER_ZDR_NOTES_MODEL})
 
 
 def _record_reroute(outcome: str) -> None:
@@ -151,20 +179,25 @@ async def invoke_notes_model_with_route_fallback(model: Any, messages: list[Any]
     """Ask the notes model; reroute once when the provider refuses the route.
 
     The retry reuses the same prompt and the same user account, so no content
-    moves to a different payer. A failed reroute raises the original provider
-    error, exactly like the un-rerouted call.
+    moves to a different payer. A failed reroute propagates the fallback
+    attempt's provider error to the composition boundary.
     """
+    reroutable = _has_zdr_notes_fallback(model)
+    token = _OPENROUTER_REROUTE_PENDING.set(True) if reroutable else None
     try:
         return await model.ainvoke(messages)
     except Exception as error:
+        if token is not None:
+            _OPENROUTER_REROUTE_PENDING.reset(token)
+            token = None
         exclusion = provider_route_exclusion(error)
-        if exclusion is None:
+        if exclusion is None or exclusion.reason not in _NOTES_REROUTE_REASONS:
             raise
         fallback = zdr_eligible_notes_model(model)
         if fallback is None:
             raise
         logger.warning(
-            'notes route excluded by the provider account data policy; retrying on a ZDR-eligible model: '
+            'notes route unavailable on the provider account; retrying on a ZDR-eligible model: '
             'provider=openrouter excluded_reason=%s excluded_endpoints=%d model=%s fallback_model=%s',
             exclusion.reason,
             exclusion.excluded_endpoints,
@@ -178,3 +211,6 @@ async def invoke_notes_model_with_route_fallback(model: Any, messages: list[Any]
             raise
         _record_reroute('recovered')
         return reply
+    finally:
+        if token is not None:
+            _OPENROUTER_REROUTE_PENDING.reset(token)

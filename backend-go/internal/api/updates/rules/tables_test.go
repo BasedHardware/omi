@@ -25,8 +25,8 @@ func TestReleaseListPlanNeverRecordsOrServesAnIncompleteList(t *testing.T) {
 			rules.ListPlan{Serve: rules.ListEmpty, LiveTTL: rules.ReleaseListNegativeTTL}},
 		{"a failed refresh serves the last good list briefly and records nothing", rules.FetchFailed, true,
 			rules.ListPlan{Serve: rules.ListLastGood, LiveTTL: rules.ReleaseListNegativeTTL}},
-		{"a failed refresh with no last good list is unavailable and caches nothing", rules.FetchFailed, false,
-			rules.ListPlan{Serve: rules.ListUnavailable}},
+		{"a failed refresh with no last good list serves what it read for a minute, as Python (U1)", rules.FetchFailed, false,
+			rules.ListPlan{Serve: rules.ListPartial, LiveTTL: rules.ReleaseListNegativeTTL}},
 	}
 	for _, c := range cases {
 		if got := rules.PlanReleaseList(c.fetch, c.hasLastGood); got != c.want {
@@ -39,7 +39,7 @@ func TestReleaseListPlanNeverRecordsOrServesAnIncompleteList(t *testing.T) {
 			if plan.StoreLastGood && fetch != rules.FetchComplete && fetch != rules.FetchCapped {
 				t.Errorf("fetch %d records a last good list", fetch)
 			}
-			if fetch == rules.FetchFailed && plan.Serve != rules.ListLastGood && plan.Serve != rules.ListUnavailable {
+			if fetch == rules.FetchFailed && plan.Serve != rules.ListLastGood && plan.Serve != rules.ListPartial {
 				t.Errorf("a failed fetch serves %d", plan.Serve)
 			}
 		}

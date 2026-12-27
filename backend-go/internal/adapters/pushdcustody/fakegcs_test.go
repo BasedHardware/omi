@@ -22,16 +22,19 @@ import (
 // ifGenerationMatch, get, and delete with ifGenerationMatch. Each create gets a new
 // generation, as GCS does.
 type fakeGCS struct {
-	t          *testing.T
-	mu         sync.Mutex
-	objects    map[string]stored
-	generation int64
-	inserts    int
-	deletes    []string
-	failInsert int
+	t            *testing.T
+	mu           sync.Mutex
+	objects      map[string]stored
+	generation   int64
+	inserts      int
+	deletes      []string
+	failInsert   int
+	failManifest bool
+	pinnedReads  int
 }
 
 type stored struct {
+	bucket     string
 	data       []byte
 	metadata   map[string]string
 	generation int64
@@ -97,12 +100,16 @@ func (f *fakeGCS) insert(w http.ResponseWriter, r *http.Request) {
 		f.fail(w, http.StatusBadRequest)
 		return
 	}
+	if f.failManifest && strings.HasPrefix(meta.Name, "audio-outbox/") {
+		f.fail(w, http.StatusForbidden)
+		return
+	}
 	if _, exists := f.objects[meta.Name]; exists && r.URL.Query().Get("ifGenerationMatch") == "0" {
 		f.fail(w, http.StatusPreconditionFailed)
 		return
 	}
 	f.generation++
-	f.objects[meta.Name] = stored{data: data, metadata: meta.Metadata, generation: f.generation}
+	f.objects[meta.Name] = stored{bucket: r.URL.Path, data: data, metadata: meta.Metadata, generation: f.generation}
 	f.reply(w, meta.Name)
 }
 
@@ -113,6 +120,13 @@ func (f *fakeGCS) object(w http.ResponseWriter, r *http.Request, name string) {
 		return
 	}
 	if r.Method == http.MethodGet {
+		if gen := r.URL.Query().Get("generation"); gen != "" {
+			if gen != r.URL.Query().Get("ifGenerationMatch") || gen != strconv.FormatInt(obj.generation, 10) {
+				f.fail(w, http.StatusPreconditionFailed)
+				return
+			}
+			f.pinnedReads++
+		}
 		f.reply(w, name)
 		return
 	}

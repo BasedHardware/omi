@@ -75,7 +75,18 @@ func readRoute[T any](p Ports, path string, policy routePolicy, decode func(apix
 			if refused != nil {
 				return apix.Output{}, withHeaders(refused, headers)
 			}
-			ignored, refused := checkQueryNames(path, p.QueryNames(in))
+			var names []string
+			if p.QueryNames != nil {
+				names = p.QueryNames(in)
+			} else {
+				var err error
+				names, err = in.QueryNames()
+				if err != nil {
+					// net/url drops malformed fields, which could hide a full-reader query.
+					return apix.Output{}, withHeaders(badRequest("Invalid query parameters"), headers)
+				}
+			}
+			ignored, refused := checkQueryNames(path, names)
 			if refused != nil {
 				return apix.Output{}, withHeaders(refused, headers)
 			}

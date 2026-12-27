@@ -1,6 +1,7 @@
 """Exercise enrichment -> batch artifacts -> capture clock -> shared final pass -> labels."""
 
 import io
+import math
 import wave
 from dataclasses import asdict, replace
 import hashlib
@@ -255,7 +256,7 @@ def test_incomplete_coverage_keeps_all_resolver_labels(lane, monkeypatch, refusa
     def fetch(item, *, read_budget):
         assert read_budget.max_bytes == 320 * 1024 * 1024
         assert read_budget.max_objects == 3 * batch.MAX_UNITS
-        assert 170 < read_budget.deadline - time.monotonic() <= 180
+        assert 590 < read_budget.deadline - time.monotonic() <= 600
         if item.segment_id == 'unit-b':
             if refusal == 'read_bytes':
                 read_budget.reserve(read_budget.max_bytes)
@@ -480,7 +481,11 @@ def test_receipt_sources_are_the_rows_own_v3_recordings():
 
 
 def _recordings(monkeypatch, rows):
-    monkeypatch.setattr(batch, 'source_recording_fence', lambda uid, rid: deepcopy(rows.get(rid)))
+    monkeypatch.setattr(
+        batch,
+        'source_recording_fences',
+        lambda uid, rids, *, timeout: {rid: deepcopy(rows[rid]) for rid in rids if rid in rows},
+    )
 
 
 def _at(seconds):
@@ -520,7 +525,13 @@ def test_only_own_speech_reaches_the_diarizer():
     assert batch.clip_turns(turns, spans) == [{'start': 1.75, 'end': 6.25, 'speaker': 'A'}]
 
 
-@pytest.mark.parametrize('row', [None, {'deleted': True, 'claims': []}, {'is_locked': True}, {'claims': []}])
+OWN_CLAIM = {'conversation_id': 'mine', 'start': _at(1010), 'end': _at(1020)}
+
+
+@pytest.mark.parametrize(
+    'row',
+    [None, {'deleted': True, 'claims': [OWN_CLAIM]}, {'is_locked': True, 'claims': [OWN_CLAIM]}, {'claims': []}],
+)
 def test_v3_source_recording_gone_locked_or_unclaimed_refuses(monkeypatch, row):
     _recordings(monkeypatch, {'R': row} if row is not None else {})
     with pytest.raises(references.ReferenceUnavailable, match='skipped_merged'):
@@ -791,6 +802,29 @@ def test_failed_pass_never_publishes_recurring_profile(lane, monkeypatch, failur
         return
     resolve(lane)
     assert not writes
+
+
+@pytest.mark.parametrize('engine', ['python', 'go'])
+def test_audio_deleted_while_it_was_read_never_reaches_the_diarizer(lane, monkeypatch, engine):
+    deleted, asked = [], []
+    if engine == 'python':
+        original = batch.load_reference
+        monkeypatch.setattr(batch, 'load_reference', lambda *a, **kw: None if deleted else original(*a, **kw))
+    assemble = batch._assemble
+
+    def read_then_delete(stream):
+        pcm, words, checks = assemble(stream)
+        deleted.append(True)
+        if engine == 'go':
+            run = lambda references: asked.append(set(references)) or not deleted
+            checks = [batch.go_units.Check({f'go-{i}': i}, run, {'at': time.monotonic()}) for i, _ in enumerate(checks)]
+        return pcm, words, checks
+
+    monkeypatch.setattr(batch, '_assemble', read_then_delete)
+    resolve(lane)
+    assert deleted and not lane.gpu
+    if engine == 'go':
+        assert asked and len(asked) == 1, 'every Go piece is asked about in one call'
 
 
 def test_successful_pass_projects_recurring_identity_only_after_learning(lane, monkeypatch):
@@ -1446,15 +1480,21 @@ def test_owner_lab_reproduce_does_not_change_default_registry(prod_shaped, monke
     if outcome != 'success':
         monkeypatch.setattr(batch, 'load_reference', lambda *a, **kw: None)
 
+    # Scraping the three demand queue tiers evaluates flags. Suppress only
+    # writes during collection, keeping all pre-existing counter values visible.
+    @lab.isolated_metrics()
     def snapshot():
         return {
-            (metric.name, sample.name, tuple(sorted(sample.labels.items()))): sample.value
+            (metric.name, sample.name, tuple(sorted(sample.labels.items()))): (
+                'NaN' if math.isnan(sample.value) else sample.value
+            )
             for metric in REGISTRY.collect()
             if not metric.name.startswith(('process_', 'python_gc_'))
             for sample in metric.samples
         }
 
     before = snapshot()
+    assert snapshot() == before
     result = lab.reproduce(UID, prod_shaped.conversation, {}, load_prints=lambda *a, **kw: {})
     assert result['outcome'] == outcome
     assert snapshot() == before
@@ -1961,7 +2001,6 @@ def test_the_late_identity_repair_skips_a_conversation_with_split_pieces():
 
 
 def test_final_pass_owner_name_decisive_abstains_on_near_miss_and_incompatible_owner_dimension():
-    import math
     from utils.stt.speaker_match import SpeakerMatchDecision
 
     owner_vec = [1.0, 0.0]

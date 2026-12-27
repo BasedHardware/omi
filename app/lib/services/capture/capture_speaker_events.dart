@@ -45,9 +45,13 @@ extension CaptureSpeakerEvents on CaptureController {
     if (event.personId.isNotEmpty) {
       for (var seg in segments) {
         if (seg.speakerId == event.speakerId &&
+            !seg.isUnplacedSpeech &&
             !seg.isUser &&
             seg.personId == null &&
             !taggingSegmentIds.contains(seg.id)) {
+          for (final read in _transcriptReads.values) {
+            read.assigned.add(seg.id);
+          }
           seg.isUser = isUser;
           seg.personId = isUser ? null : event.personId;
         }

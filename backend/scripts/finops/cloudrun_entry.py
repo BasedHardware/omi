@@ -6,6 +6,9 @@ Contract (matches the laptop cron shim, minus laptop-only paths):
   * date    = today (UTC) - 2, the GCP billing-export settlement frontier (D-2).
              A daily run also reloads up to GAP_FILL_CAP missing settled days in the
              trailing LOOKBACK_DAYS window, so one failed day does not stay a hole.
+  * book    = a daily run first writes the frontier's Stripe plan book alone
+             (run_unit_cost.py --book-only), so a later failure still leaves that
+             day's plan_revenue_daily snapshot; its failure only warns.
   * FINOPS_DATE = YYYY-MM-DD loads that settled date only (one-off backfill).
   * FINOPS_BACKFILL_FROM = YYYY-MM-DD loads through the frontier, oldest first,
               at most 45 dates, with the same per-date leases. Mutually exclusive
@@ -274,6 +277,9 @@ def main() -> int:
     os.environ["FINOPS_AUTH"] = "cloudrun"
     ensure_config()
 
+    if not explicit and not backfill_from:
+        snapshot_book(settlement_frontier(today).isoformat())
+
     failed = []
     for date in dates:
         if run_one(date) != 0:
@@ -303,6 +309,13 @@ def run_spend_backfill(start: str, end: str) -> int:
         release_lease(SPEND_BACKFILL_LEASE)  # one-off, also on timeout: never blocks a later run
 
 
+def snapshot_book(frontier: str) -> None:
+    """Today's Stripe book first: Stripe is not replayable, so a day whose later steps fail
+    would otherwise have no snapshot (Omi TV MRR gaps, 2026-12-16/17). Non-fatal."""
+    if subprocess_run(frontier, book_only=True) != 0:
+        sys.stderr.write("WARNING: plan book snapshot failed for %s; the full run still loads it\n" % frontier)
+
+
 def run_one(date: str) -> int:
     if not acquire_lease(date):
         if not takeover_if_stale(date):
@@ -320,7 +333,7 @@ def run_one(date: str) -> int:
     return rc
 
 
-def subprocess_run(date: str, backfill_from: str = "", spend_only: bool = False) -> int:
+def subprocess_run(date: str, backfill_from: str = "", spend_only: bool = False, book_only: bool = False) -> int:
     import subprocess
 
     entry = HERE / "run_unit_cost.py"
@@ -331,6 +344,8 @@ def subprocess_run(date: str, backfill_from: str = "", spend_only: bool = False)
         argv += ["--backfill-from", backfill_from]
     if spend_only:
         argv.append("--spend-only")
+    if book_only:
+        argv.append("--book-only")
     p = subprocess.run(
         argv,
         capture_output=True,

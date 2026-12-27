@@ -208,19 +208,64 @@ describe("App payouts", () => {
     expect(second.nextCursor).toBeNull();
   });
 
-  it("retries the same failed page without skipping the newest source", async () => {
-    seed({ a: [row("a", 200), row("b", 100)], b: [row("c", 90)] });
+  it("paginates healthy accounts across ties as the skipped sources change", async () => {
+    seed({
+      acct_a: [row("a1", 100), row("a2", 100)],
+      acct_b: [row("b", 200)],
+      acct_c: [row("c1", 100), row("c2", 90)],
+      acct_d: [row("d", 80)],
+    });
+    broken.add("acct_b");
     const first = await page("limit=1");
-    const resume = "cursor=" + first.nextCursor;
+    expect(ids(first)).toEqual(["po_a1"]);
+    expect(first).toMatchObject({
+      partial: true,
+      failedAccounts: 1,
+      skippedAccounts: [
+        { account: "acct_b", apps: [{ id: "app2", name: "App acct_b" }] },
+      ],
+    });
+    expect(first.skippedAccounts[0].apps[0]).not.toHaveProperty("uid");
+    expect(first).not.toHaveProperty("error");
+
+    broken.add("acct_d");
+    const second = await page("limit=2&cursor=" + first.nextCursor);
+    expect(ids(second)).toEqual(["po_a2", "po_c1"]);
+    expect(second.failedAccounts).toBe(2);
+    expect(
+      second.skippedAccounts.map(({ account }: { account: string }) => account)
+    ).toEqual(["acct_b", "acct_d"]);
+
+    broken.delete("acct_d");
+    const third = await page("limit=2&cursor=" + second.nextCursor);
+    expect(ids(third)).toEqual(["po_c2", "po_d"]);
+    expect(third.nextCursor).toBeNull();
+  });
+
+  it("returns a usable empty page when the only readable account has no payouts", async () => {
+    seed({ a: [row("a", 200)], b: [] });
     broken.add("a");
-    expect(await page(resume)).toMatchObject({
+    expect(await page()).toMatchObject({
       partial: true,
       payouts: [],
       nextCursor: null,
       failedAccounts: 1,
     });
+  });
+
+  it("allows retrying the same cursor after a total source failure", async () => {
+    seed({ a: [row("a", 200), row("b", 100)], b: [row("c", 90)] });
+    const first = await page("limit=1");
+    const resume = "cursor=" + first.nextCursor;
+    broken.add("a");
     broken.add("b");
-    expect((await call(resume)).status).toBe(502);
+    const failed = await call(resume);
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toMatchObject({
+      partial: false,
+      failedAccounts: 2,
+      nextCursor: null,
+    });
     broken.clear();
     expect(ids(await page(resume))).toEqual(["po_b", "po_c"]);
   });

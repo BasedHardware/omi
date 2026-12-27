@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -21,9 +22,9 @@ type Claim struct {
 
 // Probe supplies the verified request context for retry hints.
 type Probe struct {
-	Conversation                              string  `json:"conversation_id"`
-	Files                                     []Claim `json:"files"`
-	Device, Session, Handle, Ticket, Recovery string  `json:"-"`
+	Conversation                                         string  `json:"conversation_id"`
+	Files                                                []Claim `json:"files"`
+	Device, Session, Handle, Ticket, Recovery, ContentID string  `json:"-"`
 }
 
 type envelope struct {
@@ -43,6 +44,15 @@ func device(in apix.Input) string {
 		return platform + "_" + hash
 	}
 	return ""
+}
+
+// platform is resolve_client_device's platform. Python sends workerd none that is over 64 characters.
+func platform(in apix.Input) string {
+	name := strings.ToLower(strings.TrimSpace(in.Header("X-App-Platform")))
+	if utf8.RuneCountInString(name) > 64 {
+		return ""
+	}
+	return name
 }
 
 func (p Ports) trusted(ctx context.Context, c apix.Call, dev, id string, files []Claim) bool {

@@ -10,6 +10,7 @@ from models.diarization import DiarizationResult, OMI_EMBEDDING_SPACE
 from utils.stt.diarization_turns import exclusive_from_activity, overlap_regions
 from utils.stt.speaker_match import mean_embedding
 from utils.stt.http_errors import retryable_http_error
+from utils.selfheal_pilot_accounting import configured_rate, cost_row_active, record_paid_call_cost
 
 
 class DiarizerBackend(Protocol):
@@ -50,6 +51,11 @@ class HttpDiarizer:
                 raise TimeoutError
             if self.reserve_attempt is not None and not self.reserve_attempt(len(pcm) / 32000):
                 raise RuntimeError('diarizer_attempt_budget')
+            rate = configured_rate('SELFHEAL_PILOT_DIARIZATION_USD_PER_AUDIO_MINUTE')
+            if cost_row_active() and rate is None:
+                raise RuntimeError('selfheal_pilot_diarization_unpriced')
+            if rate is not None:
+                record_paid_call_cost('diarization', rate * len(pcm) / 32000 / 60)
             try:
                 response = httpx.post(
                     url + '/v2/diarization',

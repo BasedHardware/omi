@@ -129,7 +129,7 @@ void main() {
       socket.send(Uint8List.fromList([1]));
       socket.flushNow();
       socket.stop();
-      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 10));
       provider.pending.complete(SttTranscriptionResult(segments: [SttSegment(text: 'late', start: 0, end: 1)]));
       async.flushMicrotasks();
       expect(listener.messages, isEmpty);
@@ -376,6 +376,82 @@ void main() {
     socket.send(second(5));
     await socket.flushNow();
     expect(socket.audioOffset, 5.0);
+  });
+
+  test('the cap holds while a slow provider is still succeeding, and the timeline keeps the dropped time', () {
+    fakeAsync((async) {
+      final provider = _HangingSttProvider();
+      final socket = PurePollingSocket(
+        config: AudioPollingConfig(
+          bufferDuration: const Duration(minutes: 10),
+          minBufferSizeBytes: 1,
+          maxBufferBytes: 600,
+          transcoder: RawPcmTranscoder(sampleRate: 100),
+        ),
+        sttProvider: provider,
+      );
+      socket.setListener(_FakeListener());
+      socket.connect();
+      async.flushMicrotasks();
+      socket.send(second(1));
+      socket.flushNow();
+      expect(provider.calls, 1);
+
+      // No failure: only the request is slow. The buffer must still stay under the cap.
+      for (var i = 2; i <= 6; i++) {
+        socket.send(second(i));
+      }
+      expect(socket.bufferedBytes, 600);
+      expect(socket.audioOffset, 2.0, reason: 'seconds 2 and 3 were dropped');
+
+      provider.pending.complete(SttTranscriptionResult(segments: [SttSegment(text: 'hi', start: 0, end: 1)]));
+      async.flushMicrotasks();
+      expect(socket.audioOffset, 3.0, reason: 'one second sent plus two dropped');
+
+      provider.hang = false;
+      socket.flushNow();
+      async.flushMicrotasks();
+      expect(provider.lastAudio!.first, 4, reason: 'the oldest audio kept is second 4');
+      expect(socket.audioOffset, 6.0);
+      socket.stop();
+      async.flushMicrotasks();
+    });
+  });
+
+  test('a request that fails after the cap dropped newer audio is dropped too, not resent out of time', () {
+    fakeAsync((async) {
+      final provider = _HangingSttProvider();
+      final socket = PurePollingSocket(
+        config: AudioPollingConfig(
+          bufferDuration: const Duration(minutes: 10),
+          minBufferSizeBytes: 1,
+          maxBufferBytes: 600,
+          transcoder: RawPcmTranscoder(sampleRate: 100),
+        ),
+        sttProvider: provider,
+      );
+      socket.setListener(_FakeListener());
+      socket.connect();
+      async.flushMicrotasks();
+      socket.send(second(1));
+      socket.flushNow();
+      for (var i = 2; i <= 6; i++) {
+        socket.send(second(i));
+      }
+
+      provider.pending.completeError(TimeoutException('native work cancelled'));
+      async.flushMicrotasks();
+      expect(socket.bufferedBytes, 600, reason: 'the failed older request is not kept for a retry');
+      expect(socket.audioOffset, 3.0);
+
+      provider.hang = false;
+      socket.flushNow();
+      async.flushMicrotasks();
+      expect(provider.calls, 2);
+      expect(provider.lastAudio!.first, 4);
+      socket.stop();
+      async.flushMicrotasks();
+    });
   });
 
   test('a retry sends the bytes of the failed request, not a second transcode of its frames', () async {

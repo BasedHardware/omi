@@ -1,11 +1,11 @@
 """Tell the client that a declined charge can still be paid (read-only Stripe).
 
-The webhook deliberately projects a past_due subscription to Basic
-(utils/subscription_state_machine.py), so the stored plan alone cannot say why a
-payer is on Free. This module reads Stripe for that one case and reports a
-PaymentIssue only when the stored subscription is past_due or unpaid, the user
-did not choose to cancel, and its latest cycle invoice is open with money due.
-Two kinds: ``renewal_declined`` (a paid period's renewal failed) and
+The webhook projects past_due to Basic unless dunning grace keeps the plan.
+Use the subscription request's Stripe snapshot to report a PaymentIssue
+only for past_due (or unpaid on Basic), when the user did not choose to
+cancel and the latest renewal invoice is open with money due.
+Two kinds: ``renewal_declined`` (a paid period's renewal or a plan switch
+scheduled for that date failed) and
 ``trial_charge_declined`` (the first charge after a free trial failed). It never
 writes, never charges and never returns a payment URL: the client opens a
 Stripe-hosted page through POST /v1/payments/customer-portal. A declined yearly
@@ -52,7 +52,7 @@ def payment_recovery_transition(
     )
 
 
-def payment_recovery_notification_issue(
+def payment_recovery_issue(
     uid: str,
     subscription: Mapping[str, Any],
     previous_attributes: Optional[Mapping[str, Any]],
@@ -63,12 +63,12 @@ def payment_recovery_notification_issue(
         return None
     if (subscription.get('metadata') or {}).get('app_id'):
         return None
-    issue = payment_issue_from_stripe(uid, subscription, invoice)
-    # The Home row stays payable after retries end. Trial pushes require an upcoming retry.
-    if issue and issue.kind == TRIAL_CHARGE_DECLINED:
-        if issue.status != 'past_due' or not _trial_retry_coming(invoice):
-            return None
-    return issue
+    return payment_issue_from_stripe(uid, subscription, invoice)
+
+
+def can_notify(issue: PaymentIssue, invoice: Optional[Mapping[str, Any]]) -> bool:
+    # A trial decline grants grace even after Stripe stops retrying. Only the push needs a retry.
+    return issue.kind != TRIAL_CHARGE_DECLINED or (issue.status == 'past_due' and _trial_retry_coming(invoice))
 
 
 def _trial_retry_coming(invoice: Optional[Mapping[str, Any]]) -> bool:
@@ -99,6 +99,16 @@ def notification_copy(issue: PaymentIssue) -> tuple[str, str]:
     return PAYMENT_RECOVERY_NOTIFICATION_TITLE, PAYMENT_RECOVERY_NOTIFICATION_BODY
 
 
+def _renewal_invoice(subscription: Mapping[str, Any], invoice: Mapping[str, Any]) -> bool:
+    """A normal renewal, or the first charge of a plan switch scheduled for the renewal date.
+
+    Stripe labels the switch charge ``subscription_update``, like an immediate plan change;
+    only a scheduled switch has a schedule attached.
+    """
+    reason = invoice.get('billing_reason')
+    return reason == 'subscription_cycle' or (reason == 'subscription_update' and bool(subscription.get('schedule')))
+
+
 def payment_issue_from_stripe(
     uid: str, subscription: Mapping[str, Any], invoice: Optional[Mapping[str, Any]]
 ) -> Optional[PaymentIssue]:
@@ -126,7 +136,7 @@ def payment_issue_from_stripe(
         return None
     if not invoice or invoice.get('status') != 'open' or not invoice.get('attempted'):
         return None
-    if invoice.get('billing_reason') != 'subscription_cycle':
+    if not _renewal_invoice(subscription, invoice):
         return None
     if (invoice.get('amount_remaining') or 0) <= 0:
         return None
@@ -146,16 +156,15 @@ def payment_issue_from_stripe(
 def needs_payment_issue_lookup(
     stored: Optional[Subscription], stripe_subscription: Optional[Mapping[str, Any]]
 ) -> bool:
-    if not stored or stored.plan != PlanType.basic:
+    if not stored or not stripe_subscription:
+        return False
+    status = stripe_subscription.get('status')
+    if status not in RECOVERABLE_STATUSES or (stored.plan != PlanType.basic and status != 'past_due'):
         return False
     subscription_id = stored.stripe_subscription_id
     # Organization grants store a one-time PaymentIntent here, not a subscription.
     return bool(
-        subscription_id
-        and not subscription_id.startswith('pi_')
-        and stripe_subscription
-        and stripe_subscription.get('id') == subscription_id
-        and stripe_subscription.get('status') in RECOVERABLE_STATUSES
+        subscription_id and not subscription_id.startswith('pi_') and stripe_subscription.get('id') == subscription_id
     )
 
 
@@ -164,8 +173,7 @@ def payment_issue_for(
 ) -> Optional[PaymentIssue]:
     """The user's payable failed renewal or declined first trial charge, or None.
 
-    Reuses reconciliation's subscription snapshot and only reads its invoice for
-    a stored Basic plan. A failed reconciliation lookup never triggers a retry here.
+    Reuse reconciliation or billed identity. Never retry a failed subscription read here.
     """
     if stripe_subscription is None or not needs_payment_issue_lookup(stored, stripe_subscription):
         return None

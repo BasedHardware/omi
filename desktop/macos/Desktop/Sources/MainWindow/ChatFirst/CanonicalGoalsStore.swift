@@ -45,6 +45,19 @@ final class CanonicalGoalsStore: ObservableObject {
     case unavailable(String)
   }
 
+  enum DetailLoad {
+    case loaded(OmiAPI.GoalDetailProjection)
+    /// The goal no longer exists.
+    case gone
+    /// The request failed and can be tried again.
+    case failed
+  }
+
+  /// Why a goal's detail is missing. The page has the words.
+  enum DetailError: Equatable {
+    case gone, failed
+  }
+
   private struct Scope: Equatable {
     let ownerID: String
     let authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot?
@@ -57,6 +70,8 @@ final class CanonicalGoalsStore: ObservableObject {
   @Published private(set) var availability: Availability = .inactive
   @Published private(set) var error: String?
   @Published private(set) var focusMutationGoalID: String?
+  /// Why the last load of each goal failed. Keyed by goal: several surfaces load different goals at once.
+  @Published private(set) var detailErrors: [String: DetailError] = [:]
 
   private let client: any CanonicalGoalsClient
   private let ownerIDProvider: () -> String?
@@ -129,6 +144,7 @@ final class CanonicalGoalsStore: ObservableObject {
     ownerRevision &+= 1
     goals = []
     selectedGoalDetail = nil
+    detailErrors = [:]
     error = nil
     availability = .inactive
   }
@@ -142,6 +158,7 @@ final class CanonicalGoalsStore: ObservableObject {
     goals = []
     selectedGoalDetail = nil
     focusMutationGoalID = nil
+    detailErrors = [:]
     error = nil
     availability = .inactive
   }
@@ -190,15 +207,17 @@ final class CanonicalGoalsStore: ObservableObject {
   /// journaled goal link. The result is display data only; task mutations stay
   /// in `TasksStore`.
   @discardableResult
-  func loadDetail(goalID: String) async -> OmiAPI.GoalDetailProjection? {
-    guard let scope = captureScope(), let normalizedGoalID = normalized(goalID) else { return nil }
+  func loadDetail(goalID: String) async -> DetailLoad {
+    guard let scope = captureScope(), let normalizedGoalID = normalized(goalID) else { return .failed }
+    detailErrors[normalizedGoalID] = nil
     do {
       let detail = try await client.getCanonicalGoalDetail(
         goalID: normalizedGoalID,
         expectedOwnerId: scope.ownerID,
         authorizationSnapshot: scope.authorizationSnapshot
       )
-      guard scopeIsCurrent(scope), detail.goal.goalId == normalizedGoalID else { return nil }
+      guard scopeIsCurrent(scope) else { return .failed }
+      guard detail.goal.goalId == normalizedGoalID else { throw URLError(.cannotParseResponse) }
       selectedGoalDetail = detail
       if case .unavailable = availability {
         // A confirmed canonical detail is enough to let a deep link render its
@@ -206,14 +225,16 @@ final class CanonicalGoalsStore: ObservableObject {
         availability = .ready
       }
       error = nil
-      return detail
+      detailErrors[normalizedGoalID] = nil
+      return .loaded(detail)
     } catch {
-      guard scopeIsCurrent(scope) else { return nil }
+      guard scopeIsCurrent(scope) else { return .failed }
       // A missing/revoked target must remain an inert link or an honest page
       // state; do not substitute a legacy-goal record.
-      selectedGoalDetail = nil
-      self.error = "This goal is no longer available."
-      return nil
+      if selectedGoalDetail?.goal.goalId == normalizedGoalID { selectedGoalDetail = nil }
+      let isGone = ChatFirstConversationLinkPolicy.recordIsGone(error)
+      detailErrors[normalizedGoalID] = isGone ? .gone : .failed
+      return isGone ? .gone : .failed
     }
   }
 
@@ -313,6 +334,7 @@ final class CanonicalGoalsStore: ObservableObject {
     goals = []
     selectedGoalDetail = nil
     focusMutationGoalID = nil
+    detailErrors = [:]
     let message = "Goals are unavailable right now. Try again."
     error = message
     availability = .unavailable(message)

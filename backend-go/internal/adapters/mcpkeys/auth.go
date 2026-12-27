@@ -89,8 +89,7 @@ func (a *Authenticator) authoritative(ctx context.Context, hash string, fill, un
 	if uid == "" || id == "" || app == "" {
 		return Identity{}, mcprest.UnknownKey()
 	}
-	raw := doc["scopes"]
-	return identity(uid, app, id, hash, normalizeScopes(raw, doc["explicit_scopes"] == true), true, fill), nil
+	return identity(uid, app, id, hash, effectiveScopes(doc), true, fill), nil
 }
 
 func unauthenticated(detail string) *apix.Error {

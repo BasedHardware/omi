@@ -341,6 +341,21 @@ void main() {
     expect(indexed.holdForUser, isFalse);
   });
 
+  test('spool reservation shares the disk reserve without being released by a same-size WAL', () async {
+    final sync = LocalWalSyncImpl(_MockListener(), freeDiskBytes: () async => minFreeDiskReserveBytes + 1000);
+    final generation = sync.sessionGeneration;
+    final releaseSpool = await sync.reserveStorageSpool(400, admittedGeneration: generation);
+    expect(releaseSpool, isNotNull);
+
+    expect(await sync.ensureStorageAdmission(bytes: 400, admittedGeneration: generation), isTrue);
+    sync.releaseStorageAdmission(400);
+    expect(await sync.ensureStorageAdmission(bytes: 601, admittedGeneration: generation), isFalse);
+
+    releaseSpool!();
+    expect(await sync.ensureStorageAdmission(bytes: 601, admittedGeneration: generation), isTrue);
+    sync.releaseStorageAdmission(601);
+  });
+
   test('stopped ledger retries a refused write automatically after free space returns', () async {
     final telemetry = <WalStopDrain>[];
     final scheduler = ManualScheduler(clock: VirtualClock(DateTime.utc(2026, 11, 22)));

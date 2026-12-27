@@ -4,10 +4,12 @@ import re
 import unicodedata
 from typing import Any, Iterable
 
-from utils.conversations.owner_attribution import speaker_role_map, speaker_role_projection
+from utils.conversations.owner_attribution import UNSPACED_CHARACTER, speaker_role_map, speaker_role_projection
 
 OWNER_PRESENT = 'owner_present'
 OWNER_UNIDENTIFIED = 'owner_unidentified'
+# A short single-voice capture the owner ended themselves (``quality_levers.notes_inputs``).
+OWNER_SELF_NOTE = 'owner_self_note'
 MEMORY_MIN_TOKENS = 3
 _WORD = re.compile(r'[^\W_]+')
 _GENERIC_TITLES = frozenset(
@@ -49,6 +51,13 @@ def tokens(text: Any) -> list[str]:
 def normalized_text(text: Any) -> str:
     """Casefolded, punctuation-stripped token string for exact-wording duplicate detection."""
     return ' '.join(tokens(text))
+
+
+def long_enough_to_compare(normalized: str) -> bool:
+    """Whether a normalized text has MEMORY_MIN_TOKENS words, by its spaces or with two unspaced characters as one."""
+    unspaced = len(UNSPACED_CHARACTER.findall(normalized))
+    words = len(UNSPACED_CHARACTER.sub(' ', normalized).split()) + unspaced // 2
+    return max(words, len(normalized.split())) >= MEMORY_MIN_TOKENS
 
 
 def authorized_owner_segments(segments: Iterable[Any]) -> list[Any]:
@@ -98,6 +107,13 @@ def outline_owner_rule(state: str) -> str:
 
 
 def notes_owner_rule(state: str) -> str:
+    if state == OWNER_SELF_NOTE:
+        return (
+            'SPEAKER GROUNDING: the account owner ended this short single-voice capture themselves, so treat it as '
+            'the owner\'s own note: use "you" or "your" naturally, never the literal phrases "the owner", "the '
+            'account owner" or "The User", and treat a first-person request such as "remind me to ..." as the '
+            'owner\'s task.'
+        )
     if state == OWNER_PRESENT:
         return (
             'SPEAKER GROUNDING: use "you", "your" or the bound name naturally for speech marked as the account owner, '

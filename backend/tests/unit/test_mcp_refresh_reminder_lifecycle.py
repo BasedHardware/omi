@@ -15,7 +15,17 @@ from testing.import_isolation import AutoMockModule, load_module_fresh, package_
 
 BACKEND = Path(__file__).resolve().parents[2]
 DUE = datetime(2030, 1, 1, 12, tzinfo=timezone.utc)
-PUBLIC_KEYS = {'id', 'description', 'completed', 'created_at', 'due_at', 'completed_at', 'conversation_id', 'source'}
+PUBLIC_KEYS = {
+    'id',
+    'description',
+    'completed',
+    'created_at',
+    'due_at',
+    'completed_at',
+    'conversation_id',
+    'source',
+    'owner',
+}
 
 
 @pytest.fixture
@@ -27,6 +37,7 @@ def world(monkeypatch):
     firebase.__path__ = []
     llm = AutoMockModule('utils.llm')
     llm.__path__ = []
+    fakes['database.conversation_markers'].deleted_ids = lambda _uid, _ids: set()
     fakes.update(
         {
             'firebase_admin': firebase,
@@ -34,7 +45,9 @@ def world(monkeypatch):
             'firebase_admin.auth': AutoMockModule('firebase_admin.auth'),
             'utils.executors': AutoMockModule('utils.executors'),
             'utils.llm': llm,
+            'utils.llm.clients': AutoMockModule('utils.llm.clients'),
             'utils.llm.notifications': AutoMockModule('utils.llm.notifications'),
+            'utils.llm.usage_tracker': AutoMockModule('utils.llm.usage_tracker'),
             'utils.metrics': AutoMockModule('utils.metrics'),
             'utils.task_sync': AutoMockModule('utils.task_sync'),
         }
@@ -189,7 +202,7 @@ def test_refresh_reloads_current_lifecycle_and_preserves_undated_active_auto_syn
     world.refresh_db.pending_rows.return_value = rows
     enumerated = [task(row['id'], status='active') for row in rows]
 
-    world.refresh._deliver('synthetic-owner', 'conversation-1', enumerated)
+    world.refresh._deliver('synthetic-owner', 'conversation-1', enumerated, None, SimpleNamespace(id='conversation-1'))
 
     world.refresh_db.pending_rows.assert_called_once_with(
         'synthetic-owner', 'conversation-1', [row['id'] for row in rows]
@@ -205,7 +218,7 @@ def test_refresh_passes_saved_lifecycle_to_dispatcher(world, monkeypatch):
     calls = []
     monkeypatch.setattr(world.refresh, 'dispatch_action_item_reminder', lambda **kwargs: calls.append(kwargs))
 
-    world.refresh._deliver('synthetic-owner', 'conversation-1', [saved])
+    world.refresh._deliver('synthetic-owner', 'conversation-1', [saved], None, SimpleNamespace(id='conversation-1'))
 
     assert calls == [
         {

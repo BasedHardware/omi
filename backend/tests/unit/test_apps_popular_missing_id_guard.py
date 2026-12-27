@@ -59,6 +59,7 @@ def _unreachable_db():
 
 def _popular(monkeypatch, records, *, from_cache=False):
     """The `/v1/apps/popular` listing: serve `records` from Redis or Firestore, never both."""
+    monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [dict(r) for r in records if r.get('id') in ids])
     monkeypatch.setattr(apps_utils, 'get_memory_cache', _PassThroughCache)
     monkeypatch.setattr(apps_utils, 'set_generic_cache', lambda *a, **kw: None)
     if from_cache:
@@ -84,3 +85,11 @@ def test_popular_apps_still_returns_every_well_formed_record(monkeypatch, from_c
     apps = _popular(monkeypatch, [_valid_app('a1'), _valid_app('a2')], from_cache=from_cache)
 
     assert sorted(app.id for app in apps) == ['a1', 'a2']
+
+
+@pytest.mark.parametrize('from_cache', [False, True], ids=['from_db', 'from_redis_cache'])
+def test_popular_listing_keeps_only_public_apps(monkeypatch, from_cache):
+    records = [_valid_app('a1'), {**_valid_app('a2'), 'private': True}, {**_valid_app('a3'), 'approved': False}]
+    apps = _popular(monkeypatch, records, from_cache=from_cache)
+
+    assert [app.id for app in apps] == ['a1']

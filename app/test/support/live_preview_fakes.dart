@@ -1,7 +1,17 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
+import 'package:omi/services/live_preview/live_preview_telemetry.dart';
+
+LivePreviewController fakeLocalPreview() => LivePreviewController(
+      engine: FakeLivePreviewEngine(),
+      telemetry: LivePreviewTelemetry(emit: (_) {}),
+      platform: LivePreviewPlatform.ios,
+      osMajor: 26,
+      decodeOpus: (opus) => Int16List(opus.length * 4),
+    );
 
 /// Scripted on-device preview engine: no platform channel, no audio leaves.
 class FakeLivePreviewEngine implements LivePreviewEngine {
@@ -16,6 +26,9 @@ class FakeLivePreviewEngine implements LivePreviewEngine {
   final List<Uint8List> fed = [];
   final List<DateTime?> fedStartedAt = [];
   int stops = 0;
+
+  /// Runs open now, and the most that were ever open at once.
+  int running = 0, mostRunning = 0;
   final StreamController<LivePreviewResult> _results = StreamController.broadcast(sync: true);
 
   @override
@@ -34,9 +47,10 @@ class FakeLivePreviewEngine implements LivePreviewEngine {
     startedLanguages.add(language);
     startExclusions.add(exclude);
     final gate = startGate;
-    if (gate != null) return gate.future;
-    if (startedLanguages.length > 1 && laterStarts.isNotEmpty) return laterStarts.removeAt(0);
-    return nextStart;
+    final start = await (gate?.future ??
+        Future.value(startedLanguages.length > 1 && laterStarts.isNotEmpty ? laterStarts.removeAt(0) : nextStart));
+    if (start.running && ++running > mostRunning) mostRunning = running;
+    return start;
   }
 
   @override
@@ -47,5 +61,8 @@ class FakeLivePreviewEngine implements LivePreviewEngine {
   }
 
   @override
-  Future<void> stop() async => stops++;
+  Future<void> stop() async {
+    stops++;
+    if (running > 0) running--;
+  }
 }

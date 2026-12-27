@@ -11,7 +11,6 @@ from config.cloud_live_stt import local_preview_batch_enabled
 from models.message_event import MessageServiceStatusEvent
 from routers.listen import local_preview as local_preview_module
 from routers.listen import receiver as receiver_module
-from routers.listen import runtime as runtime_module
 from routers.listen.local_preview import (
     OMI_LISTEN_DEFERRED_STREAM_OPEN_SECONDS,
     OMI_LISTEN_LOCAL_PREVIEW_ENGINE_UNAVAILABLE_TOTAL,
@@ -163,21 +162,10 @@ async def test_first_run_old_build_audio_opens_live_instead_of_batch_custody(mon
     assert admitted._cloud_live_deferred_by == 'local_preview'
 
 
-@pytest.mark.asyncio
-async def test_first_run_old_build_is_not_moved_to_the_phone_file_lane(monkeypatch):
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'true')
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_PERCENT', '100')
-    runtime = object.__new__(ListenSessionRuntime)
-    runtime.request = ListenRequest(websocket=None, uid='batch-owner', local_preview=True)
-    runtime.receiver = make_receiver(runtime)
-    runtime.local_preview_batch = False
-    runtime.first_run_live_words = True
-    runtime.private_cloud_sync_enabled = True
-    runtime.use_custom_stt = False
-    runtime.persistence = SimpleNamespace(call=AsyncMock(side_effect=AssertionError('inventory read')))
-    monkeypatch.setattr(runtime_module, 'warm_rollout_cohorts', AsyncMock(side_effect=AssertionError('cohort')))
-    await runtime.refresh_mobile_batch_admission()
-    assert runtime.mobile_standard_batch is False
+def test_first_run_old_build_is_not_moved_to_the_phone_file_lane():
+    host = make_host(first_run_live_words=True)
+    assert admit_local_preview(host) is False
+    assert ListenSessionRuntime.refresh_mobile_batch_admission(host) is False
 
 
 def make_receiver(host):
@@ -187,15 +175,18 @@ def make_receiver(host):
     return fake
 
 
+@pytest.mark.parametrize('fallback', [True, False])
 @pytest.mark.parametrize('language', ['multi', 'en'])
 @pytest.mark.parametrize(
     ('declared', 'enabled', 'reason'),
     [(True, True, 'admitted'), (True, False, 'kill_switch'), (False, True, 'not_requested')],
 )
 @pytest.mark.asyncio
-async def test_server_batch_only_publishes_local_preview_admission(monkeypatch, language, declared, enabled, reason):
+async def test_server_batch_only_publishes_local_preview_admission(
+    monkeypatch, language, declared, enabled, reason, fallback
+):
+    monkeypatch.setenv('DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED', str(fallback))
     monkeypatch.setenv(KILL, str(enabled).lower())
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'false')
     monkeypatch.setattr(receiver_module, 'server_batch_suppresses_live', lambda host: True)
     monkeypatch.setattr(receiver_module, 'capture_batch_preview', Mock(side_effect=AssertionError('provider selected')))
     monkeypatch.setattr(receiver_module, 'attach_live_demand', Mock(side_effect=AssertionError('demand attached')))
@@ -215,22 +206,26 @@ async def test_server_batch_only_publishes_local_preview_admission(monkeypatch, 
     assert fake.cloud_live_suppressed is True
     assert host.local_preview_batch is (reason == 'admitted')
     assert counter(OMI_LISTEN_LOCAL_PREVIEW_SESSIONS_TOTAL, outcome=reason, client_platform='ios') == before + 1
-    await host.refresh_mobile_batch_admission()
     ready = ListenSessionRuntime._ready_event(host).to_json()
+    assert ready['mobile_standard_batch'] is (reason == 'admitted')
     assert ready.get('local_preview') is (True if reason == 'admitted' else None)
     assert 'provider' not in ready
+    assert ready.get('live_words_fallback') is (True if fallback and reason == 'admitted' else None)
+    monkeypatch.setenv('DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED', str(not fallback))
 
     # Exercise the actual lease-renewal event, including mid-session revocation.
     renewal = '{"type":"client_state","mobile_batch_capability_v1":true}'
     await ListenReceiver._handle_text(fake, renewal)
     payload = host.asend_event.call_args.args[0].to_json()
     assert payload['status'] == 'mobile_batch_admission'
+    assert payload.get('live_words_fallback') is ready.get('live_words_fallback')
     assert payload.get('local_preview') is ready.get('local_preview')
+    assert payload['mobile_standard_batch'] is (reason == 'admitted')
     if reason == 'admitted':
-        assert payload['mobile_standard_batch'] is True
         monkeypatch.setenv(KILL, 'false')
         await ListenReceiver._handle_text(fake, renewal)
         revoked = host.asend_event.call_args.args[0].to_json()
+        assert revoked['mobile_standard_batch'] is False
         assert 'local_preview' not in revoked
         assert host.local_preview_batch is False
     assert host.server_batch_only is True
@@ -456,31 +451,25 @@ async def test_not_batch_lane_keeps_todays_stream(monkeypatch):
     selected.assert_called_with(fake.host)
 
 
-@pytest.mark.asyncio
-async def test_local_preview_grants_mobile_batch_without_inventory_reads(monkeypatch):
+def test_local_preview_lease_does_not_read_inventory(monkeypatch):
     runtime = object.__new__(ListenSessionRuntime)
     runtime.request = ListenRequest(websocket=None, uid='batch-owner', local_preview=True)
     runtime.receiver = make_receiver(runtime)
     runtime.local_preview_batch = True
     runtime.persistence = SimpleNamespace(call=AsyncMock(side_effect=AssertionError('inventory read')))
-    monkeypatch.setattr(runtime_module, 'warm_rollout_cohorts', AsyncMock(side_effect=AssertionError('cohort')))
-    await runtime.refresh_mobile_batch_admission()
-    assert runtime.mobile_standard_batch is True
+    assert runtime.refresh_mobile_batch_admission() is True
 
-    # Kill switch: the next renewal revokes and falls back to the ordinary admission (off here).
+    # Kill switch: the next renewal revokes the preview grant.
     monkeypatch.setenv(KILL, 'false')
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'false')
     runtime.private_cloud_sync_enabled = True
     runtime.use_custom_stt = False
-    await runtime.refresh_mobile_batch_admission()
+    assert runtime.refresh_mobile_batch_admission() is False
     assert runtime.local_preview_batch is False
-    assert runtime.mobile_standard_batch is False
 
 
 def test_ready_event_for_deferred_session_names_no_provider():
     runtime = object.__new__(ListenSessionRuntime)
     runtime.use_custom_stt = False
-    runtime.mobile_standard_batch = True
     runtime.local_preview_batch = True
     runtime.receiver = SimpleNamespace(cloud_live_suppressed=True)
     payload = runtime._ready_event().to_json()
@@ -581,3 +570,28 @@ def test_ready_event_identifies_server_batch_without_confusing_deferred_stream()
     runtime.use_custom_stt = True
     assert 'server_batch_only' not in runtime._ready_event().to_json()
     assert 'server_batch_only' not in MessageServiceStatusEvent(status='initiating').to_json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('enabled', [True, False])
+async def test_display_only_report_preserves_only_a_negotiated_lease(monkeypatch, enabled):
+    monkeypatch.setenv('DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED', str(enabled))
+    host = make_host()
+    assert admit_local_preview(host)
+    fake = make_receiver(host)
+    restore = Mock()
+    monkeypatch.setattr(receiver_module, 'restore_non_preview_path', restore)
+    monkeypatch.setattr(receiver_module, 'attach_watched_stream', Mock())
+    labels = dict(client_platform='ios', reason='locale_asset_missing')
+    metric = OMI_LISTEN_LOCAL_PREVIEW_ENGINE_UNAVAILABLE_TOTAL
+    before = counter(metric, **labels)
+    for _ in range(2):
+        await ListenReceiver._handle_text(
+            fake,
+            json.dumps(
+                dict(type='local_preview_engine_unavailable', reason='locale_asset_missing', fallback='live_words')
+            ),
+        )
+    assert counter(metric, **labels) == before + 1
+    assert renew_local_preview(host) is enabled
+    assert restore.call_count == int(not enabled)

@@ -29,14 +29,7 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
-
-static inline void sys_put_le32(uint32_t val, uint8_t dst[4])
-{
-    dst[0] = (uint8_t) (val & 0xFFU);
-    dst[1] = (uint8_t) ((val >> 8) & 0xFFU);
-    dst[2] = (uint8_t) ((val >> 16) & 0xFFU);
-    dst[3] = (uint8_t) ((val >> 24) & 0xFFU);
-}
+#include <zephyr/sys/byteorder.h>
 
 struct k_work {
     void (*handler)(struct k_work *work);

@@ -22,7 +22,7 @@ A short Stripe page that still has more results sets a safe stopping point.
 
 The opaque `nextCursor` carries the last emitted payout's second, account
 position and payout ID, plus a fingerprint of the reader and sorted app roster.
-Account IDs stay on the server. When the next request passes this as `cursor`:
+The cursor contains no account IDs. When the next request passes it as `cursor`:
 
 - Accounts before that position request payouts strictly older than the second.
 - Only the account at that position uses its own payout ID as `starting_after`.
@@ -35,10 +35,17 @@ returns 400. Neither error allows an incompatible page to be appended.
 ## Failure and recovery
 
 A failed account may contain the newest unseen row. If only some sources
-fail, the route returns a partial marker, no rows and no new cursor. When all
-sources fail it returns 502. **Retry** repeats the failed page while preserving
-prior rows. Access denial clears those rows. The page uses a separate in-memory
-cache per user and refresh, so late requests cannot restore stale results.
+fail, the route returns the healthy rows and their next cursor, along with
+the skipped Stripe account IDs and linked app names and IDs. Account
+positions in the cursor stay fixed when reads fail. The warning stays
+visible across pages because payouts from a recovered account may fall
+before the current cursor. **Refresh** starts from the first page and
+rechecks all accounts.
+
+When all sources fail the route returns 502. **Retry** repeats the failed
+page while preserving prior rows. Access denial clears those rows. The page
+uses a separate in-memory cache per user and refresh, so late requests
+cannot restore stale results.
 A renewed token reads the same page and keeps previous rows hidden until
 the server reauthorizes the read.
 

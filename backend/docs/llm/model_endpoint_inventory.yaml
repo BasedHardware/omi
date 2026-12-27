@@ -139,8 +139,8 @@ surfaces:
   - utils/sync/minimal_redrive.py::feature:sync_redrive_title
   - utils/llm/conversation_processing.py::feature:conv_structure
   - utils/llm/conversation_processing.py::feature:conv_app_result
-  - utils/llm/conversation_processing.py::feature:conv_app_select
   - utils/llm/conversation_processing.py::feature:daily_summary
+  - utils/conversations/task_dates.py::feature:conv_action_items
   - utils/llm/followup.py::feature:followup
   - utils/llm/goals.py::feature:goals
   - utils/llm/goals.py::feature:goals_advice
@@ -148,11 +148,9 @@ surfaces:
   - utils/llm/openglass.py::feature:openglass
   - utils/llm/persona.py::feature:<dynamic>
   - utils/llm/persona.py::feature:persona_clone
-  - utils/llm/proactive_notification.py::feature:proactive_notification
   - utils/llm/wake_word_adjudication.py::feature:wake_word_adjudication
   - utils/llm/working_observations.py::feature:memory_l1
   - utils/memory/canonical_consolidation.py::feature:memory_l2
-  - utils/retrieval/graph.py::feature:chat_graph
   - utils/screen_frames/judge.py::feature:<dynamic>
   - utils/translation_core/providers.py::feature:translation
   - utils/llm/clients.py::host:openrouter.ai
@@ -361,21 +359,6 @@ surfaces:
   gateway_lane_capability_needed: generated omi:auto:fair-use lane
   migration_status: get_llm_routed
   test_guardrail_coverage: backend/tests/unit/test_llm_gateway_coverage_guardrails.py
-- surface: production_like_memory_ingestion
-  funded_budget_gate: system_experiment_requires_explicit_uid_under_enforcement
-  code_path: backend/utils/memory_ingestion/adapters/production_like_model.py:_memory_llm
-  entrypoint: memory-ingestion production-like adapter
-  feature: memories
-  plan_gating: basic_not_entitled
-  funding_owner: system
-  fallback_on_deny: none_unwired
-  call_sites:
-  - utils/memory_ingestion/adapters/production_like_model.py::feature:memories
-  current_provider_model: openai/memories feature
-  request_shape: parser chain
-  gateway_lane_capability_needed: generated omi:auto:memories lane
-  migration_status: get_llm_routed
-  test_guardrail_coverage: backend/tests/unit/test_llm_gateway_coverage_guardrails.py
 - surface: knowledge_graph_extract
   funded_budget_gate: routers/knowledge_graph.py:extract_knowledge_graph
   code_path: backend/routers/knowledge_graph.py:extract_knowledge_graph
@@ -401,7 +384,6 @@ surfaces:
   fallback_on_deny: none_unwired
   call_sites:
   - utils/llm/memories.py::feature:memories
-  - utils/llm/memories.py::feature:learnings
   - utils/llm/memories.py::feature:memory_category
   current_provider_model: openai/gpt-x-luna memories feature
   request_shape: return-only memory-log JSON (memories + profile)
@@ -633,7 +615,6 @@ surfaces:
   fallback_on_deny: none_unwired
   call_sites:
   - utils/llm/external_integrations.py::feature:external_structure
-  - utils/llm/external_integrations.py::feature:daily_summary_simple
   - utils/llm/external_integrations.py::feature:daily_summary
   - utils/conversations/v3/daily_synthesis.py::feature:daily_summary
   current_provider_model: get_llm('external_structure') / daily_summary*
@@ -683,3 +664,18 @@ surfaces:
   gateway_lane_capability_needed: generated conv_* lanes
   migration_status: S6 matrix covers this entry; flag-on identified-basic reprocess is the minimum even with force_process
   test_guardrail_coverage: backend/tests/unit/test_free_tier_entrypoint_matrix.py
+- surface: pendant_button_claude_routine
+  funded_budget_gate: person_pays_no_omi_compute
+  code_path: backend/utils/voice_inbox.py:deliver_voice_prompt
+  entrypoint: a pendant button press while Claude has the button, and PUT /v1/users/button-agents/claude
+  feature: pendant_button
+  plan_gating: byok
+  funding_owner: byok
+  fallback_on_deny: n/a_allowed
+  call_sites:
+  - utils/button_agents.py::host:api.anthropic.com
+  current_provider_model: whatever model the person chose in their own Claude routine
+  request_shape: routine trigger with the token the person pasted; the answer stays in their Claude account
+  gateway_lane_capability_needed: none; no Omi key and no company spend, Claude counts the run against the person's plan
+  migration_status: allowed_for_all_plans
+  test_guardrail_coverage: backend/tests/unit/test_button_agents.py and backend/tests/unit/test_llm_gateway_coverage_guardrails.py

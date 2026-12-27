@@ -30,12 +30,12 @@ func stampStorageMetadata(codec crypt.Codec, owner string, fields, current map[s
 			fields["content_word_units"] = contentUnits(segments)
 		}
 	}
-	for _, key := range []string{"created_at", "first_week_summary", "first_week_outcome", "first_week_outcome_at"} {
-		if v, ok := current[key]; ok && (key != "created_at" || fields[key] == nil) && v != nil {
+	for _, key := range []string{"created_at", "arrival_at", "first_week_summary", "first_week_outcome", "first_week_outcome_at"} {
+		if v, ok := current[key]; ok && (key != "created_at" && key != "arrival_at" || fields[key] == nil) && v != nil {
 			fields[key] = v
 		}
 	}
-	if fields["arrival_at"] == nil && (fields["created_at"] != nil || fields["started_at"] != nil && hasSegments) {
+	if fields["arrival_at"] == nil && current["arrival_at"] == nil && (fields["created_at"] != nil || fields["started_at"] != nil && hasSegments) {
 		fields["arrival_at"] = now
 	}
 	if _, has := fields["structured"]; has {
@@ -192,7 +192,8 @@ func stampSummary(fields, structured map[string]any, now time.Time, lane string)
 func summaryWaived(fields map[string]any) bool {
 	blocked := value[string](fields, "summary_blocked_reason")
 	return fields["processing_tier"] == "historical" || blocked == "empty_output_exhausted" ||
-		blocked == "empty_output_lifetime_exhausted" || truthy(fields["discarded"])
+		blocked == "empty_output_lifetime_exhausted" || truthy(fields["discarded"]) ||
+		isPrePairingQuarantined(fields) || truthy(fields["terminal_no_derived_effects"])
 }
 
 func setDefault(fields map[string]any, key string, value any) {

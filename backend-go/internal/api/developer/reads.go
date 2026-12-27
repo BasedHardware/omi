@@ -2,7 +2,6 @@ package developer
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -12,6 +11,29 @@ import (
 )
 
 const userPath = "/v1/dev/user/"
+
+// CardsPath is the only Developer path mounted in the card wave.
+const CardsPath = userPath + "conversations"
+
+// CardPage reads only transcript-free keyset pages.
+type CardPage func(context.Context, apix.Call, PageQuery) (Page, error)
+
+// Cards exposes one route without constructing the other Developer ports.
+// The auth stamp remains a mutation, so the exact GET must be explicitly listed.
+func Cards(read CardPage, limits RateBucket, fences Fences) apix.Unit {
+	p := Ports{Limits: limits, Fences: fences}
+	route := readRoute(p, CardsPath, conversationPolicy(false), decodeCards, conversationPage(p, read))
+	return apix.Unit{Name: "developer-cards", Reasons: Reasons(), Routes: []apix.Route{route}}
+}
+
+func decodeCards(in apix.Input) (PageQuery, *apix.Error) {
+	for _, key := range []string{"include_transcript", "folder_id", "starred", "offset"} {
+		if len(in.Query(key)) != 0 {
+			return PageQuery{}, &apix.Error{Status: 503, Reason: ReasonUnavailable, Detail: "Conversation request requires the full reader"}
+		}
+	}
+	return decodeConversations(in)
+}
 
 func contentRoutes(p Ports) []apix.Route {
 	return slices.Concat([]apix.Route{
@@ -24,7 +46,7 @@ func contentRoutes(p Ports) []apix.Route {
 				rows, err := p.Folders.Folders(ctx, call)
 				return fromRead(projected(rows, folder), err)
 			}),
-		readRoute(p, userPath+"conversations", conversationPolicy(false), decodeConversations, conversationPage(p)),
+		readRoute(p, userPath+"conversations", conversationPolicy(false), decodeConversations, conversationPage(p, p.Conversations.ConversationPage)),
 		readRoute(p, userPath+"conversations/{conversation_id}", conversationPolicy(true), decodeConversation, conversationDetail(p)),
 	}, summaryRoutes(p), goalRoutes(p), profileRoutes(p))
 }
@@ -33,11 +55,60 @@ func summaryRoutes(p Ports) []apix.Route {
 	return []apix.Route{
 		readRoute(p, userPath+"daily-summaries", conversationPolicy(false), decodeSummaries,
 			func(ctx context.Context, call apix.Call, q SummaryQuery) (apix.Output, error) {
+				includeMemories := canReadSummaryMemories(ctx, p, call)
 				rows, err := p.Content.Summaries(ctx, call, q)
+				if err == nil && !includeMemories {
+					rows = projected(rows, redactSummaryMemories)
+				}
 				return fromRead(Document{"summaries": rows}, err)
 			}),
-		readRoute(p, userPath+"daily-summaries/{summary_id}", conversationPolicy(true), pathID("summary_id"), noPage(p.Content.Summary)),
+		readRoute(p, userPath+"daily-summaries/{summary_id}", conversationPolicy(true), pathID("summary_id"),
+			func(ctx context.Context, call apix.Call, id string) (apix.Output, error) {
+				includeMemories := canReadSummaryMemories(ctx, p, call)
+				row, err := p.Content.Summary(ctx, call, id)
+				if err == nil && !includeMemories {
+					row = redactSummaryMemories(row)
+				}
+				return fromRead(row, err)
+			}),
 	}
+}
+
+func canReadSummaryMemories(ctx context.Context, p Ports, call apix.Call) bool {
+	if !rules.HasScope(call.Principal().Scopes, rules.MemoriesRead) {
+		return false
+	}
+	reason, err := p.Content.MemoryGrant(ctx, call)
+	return err == nil && reason == ""
+}
+
+func redactSummaryMemories(row Document) Document {
+	if row == nil {
+		return nil
+	}
+	out := maps.Clone(row)
+	out["memories_learned"] = []any{}
+	delete(out, "memories_learned_count")
+	delete(out, "memories_learned_coverage")
+	if stats, ok := out["stats"].(map[string]any); ok {
+		out["stats"] = redactSummaryStatsMemories(stats)
+	}
+	return out
+}
+
+func redactSummaryStatsMemories(stats map[string]any) map[string]any {
+	clean := maps.Clone(stats)
+	for _, key := range []string{
+		"memories_learned_count",
+		"memories_created",
+		"stored_memories_created",
+		"fetchable_memories_created",
+		"fetchable_memory_count_status",
+		"memory_count_basis",
+	} {
+		delete(clean, key)
+	}
+	return clean
 }
 
 func profileRoutes(p Ports) []apix.Route {
@@ -98,12 +169,6 @@ func goalRoutes(p Ports) []apix.Route {
 
 func pathID(name string) func(apix.Input) (string, *apix.Error) {
 	return func(in apix.Input) (string, *apix.Error) { return in.Path(name), nil }
-}
-
-func noPage(read func(context.Context, apix.Call, string) (Document, error)) func(context.Context, apix.Call, string) (apix.Output, error) {
-	return func(ctx context.Context, call apix.Call, id string) (apix.Output, error) {
-		return fromRead(read(ctx, call, id))
-	}
 }
 
 func pageReader(read func(context.Context, apix.Call, PageQuery) (Page, error), project projection) func(context.Context, apix.Call, PageQuery) (apix.Output, error) {
@@ -167,7 +232,7 @@ func validCategories(categories, allowed []string) bool {
 	return true
 }
 
-func conversationPage(p Ports) func(context.Context, apix.Call, PageQuery) (apix.Output, error) {
+func conversationPage(p Ports, read CardPage) func(context.Context, apix.Call, PageQuery) (apix.Output, error) {
 	return func(ctx context.Context, call apix.Call, q PageQuery) (apix.Output, error) {
 		if q.Start != nil && q.End != nil && q.Start.After(*q.End) {
 			return apix.Output{}, badRequest("start_date must be on or before end_date")
@@ -183,7 +248,7 @@ func conversationPage(p Ports) func(context.Context, apix.Call, PageQuery) (apix
 		if q.Cursor != nil && *q.Cursor != "" && (q.IncludeText || q.FolderID != "" || q.Starred != nil) {
 			return apix.Output{}, badRequest("cursor requires include_transcript=false and no folder/starred filter")
 		}
-		page, err := p.Conversations.ConversationPage(ctx, call, q)
+		page, err := read(ctx, call, q)
 		if err != nil {
 			return apix.Output{}, err
 		}
@@ -238,27 +303,6 @@ func conversationDetail(p Ports) func(context.Context, apix.Call, conversationQu
 		}
 		return fromRead(out, err)
 	}
-}
-
-// MapStagedConversationMissing maps the sibling adapter's missing-row error to
-// the Developer detail contract at the mount boundary.
-func MapStagedConversationMissing(unit apix.Unit, missing error) apix.Unit {
-	for i := range unit.Routes {
-		route := &unit.Routes[i]
-		if route.Pattern != userPath+"conversations/{conversation_id}" {
-			continue
-		}
-		read := route.Handle
-		route.Handle = func(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
-			out, err := read(ctx, call, in)
-			if errors.Is(err, missing) {
-				return apix.Output{}, conversationMissing()
-			}
-			return out, err
-		}
-		break
-	}
-	return unit
 }
 
 func conversationMissing() *apix.Error {

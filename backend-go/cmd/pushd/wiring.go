@@ -45,16 +45,13 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 	if err != nil {
 		return sinks{}, closeAll, errors.Join(err, closeAll())
 	}
-	s.settings = timedSettings{inner: live, m: m}
+	s.settings = timedSettings{read: live.Settings, m: m}
 	if cfg.adapters.appIntegrations == adapterLive {
-		apps, appsErr := pushdapps.New(ctx, pushdapps.Config{
-			URL: cfg.adapters.appIntegrationsURL, Audience: cfg.adapters.appIntegrationsAudience,
-		})
+		release, appsErr := openAppIntegrations(ctx, cfg.adapters, &s, m)
 		if appsErr != nil {
 			return sinks{}, closeAll, errors.Join(appsErr, closeAll())
 		}
-		closers = append(closers, func() error { apps.Close(); return nil })
-		s.transcripts[sinkIntegrations] = timedTranscript{name: sinkIntegrations, inner: apps, m: m}
+		closers = append(closers, release)
 	}
 	if cfg.adapters.devWebhooks == adapterLive {
 		notify, closeNotify, notifyErr := openNotifier(ctx, cfg, m, fcmClient, "")
@@ -71,13 +68,14 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		s.audio[pushd.AudioWebhook] = timedAudio{name: sinkAudioWebhook, inner: hooks, m: m}
 	}
 	if cfg.adapters.custody == adapterLive {
-		custody, owner, release, custodyErr := openCustody(ctx, cfg.adapters)
+		custody, owner, release, custodyErr := openCustody(ctx, cfg.adapters, m)
 		if custodyErr != nil {
 			return sinks{}, closeAll, errors.Join(custodyErr, closeAll())
 		}
 		closers = append(closers, release)
 		s.custody = custody
-		s.settings = fencedSettings{owner: owner, inner: s.settings}
+		s.jobs = owner
+		s.settings = fencedSettings{owner: owner, inner: timedSettings{read: live.DeliverySettings, m: m}}
 	}
 	if cfg.adapters.speakerLearning == adapterLive {
 		learning, err := openSpeakerLearning(ctx, cfg.adapters.speakerTasks, m)
@@ -87,6 +85,32 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		s.speaker = learning
 	}
 	return s, closeAll, nil
+}
+
+// openAppIntegrations opens backend-sync's transcript and audio-bytes clients and binds
+// them; release closes both.
+func openAppIntegrations(ctx context.Context, a adapterConfig, s *sinks, m *metrics) (func() error, error) {
+	apps, err := pushdapps.New(ctx, pushdapps.Config{URL: a.appIntegrationsURL, Audience: a.appIntegrationsAudience})
+	if err != nil {
+		return nil, err
+	}
+	audio, err := pushdapps.NewAudio(ctx, pushdapps.Config{
+		URL: pushdapps.AudioURL(a.appIntegrationsURL), Audience: a.appIntegrationsAudience,
+	})
+	if err != nil {
+		apps.Close()
+		return nil, err
+	}
+	bindAppIntegrations(s, apps, audio, m)
+	return func() error { audio.Close(); apps.Close(); return nil }, nil
+}
+
+// bindAppIntegrations puts backend-sync's realtime integrations behind the transcript port
+// and its audio-bytes apps (trigger_realtime_audio_bytes) behind the audio_app port. Both
+// are selected together by PUSHD_APP_INTEGRATIONS=live.
+func bindAppIntegrations(s *sinks, transcripts transcriptSink, audio audioSink, m *metrics) {
+	s.transcripts[sinkIntegrations] = timedTranscript{name: sinkIntegrations, inner: transcripts, m: m}
+	s.audio[pushd.AudioApp] = timedAudio{name: sinkAudioApp, inner: audio, m: m}
 }
 
 // closeSinks releases connections in reverse acquisition order.
@@ -100,13 +124,13 @@ func closeSinks(closers []func() error) error {
 
 // timedSettings records the outcome and latency of each settings read.
 type timedSettings struct {
-	inner settingsSource
-	m     *metrics
+	read func(context.Context, string) (pushd.Settings, error)
+	m    *metrics
 }
 
 func (t timedSettings) Settings(ctx context.Context, uid string) (pushd.Settings, error) {
 	start := time.Now()
-	settings, err := t.inner.Settings(ctx, uid)
+	settings, err := t.read(ctx, uid)
 	result := "ok"
 	if readErr, ok := errors.AsType[*pushdsettings.ReadError](err); ok {
 		result = string(readErr.Source) + "_error"

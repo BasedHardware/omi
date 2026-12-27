@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Hermetic fixtures for mobile release admission and aggregate semantics."""
+"""Hermetic fixtures for mobile release admission.
+
+prepare_mobile_patch.py copies this file into phone patch candidates, whose
+mobile-app-checks.yml comes from an older store build. Tests of that workflow
+belong in test_mobile_ci_infra_guards.py, which is not copied.
+"""
 
 from __future__ import annotations
 
@@ -23,6 +28,7 @@ SPEC.loader.exec_module(GUARD)
 
 SHA = "a" * 40
 CURRENT_MAIN = "b" * 40
+BASE = "e" * 40
 REPOSITORY = "BasedHardware/omi"
 
 
@@ -321,62 +327,126 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
             ):
                 self.assertEqual(GUARD.main(), 0)
 
-    def test_workflow_publishes_the_documented_aggregate_contract(self) -> None:
+    def hotfix_proof(self, platform: str = "ios") -> dict[str, object]:
+        dispatch = {"event": "workflow_dispatch", "head_branch": "release/ota-3.44.9", "head_repository": REPOSITORY}
+        value = proof(
+            current_main={"branch": "main", "sha": CURRENT_MAIN, "source_sha_is_ancestor_of_current_main": False},
+            patch_base={"sha": BASE, "is_ancestor_of_current_main": True, "is_ancestor_of_source": True},
+        )
+        del value["release_eligibility"]
+        value = with_nested(value, "mobile_aggregate", **dispatch)
+        if platform == "android":
+            value["android_acceptance"] = {
+                **value["mobile_aggregate"],
+                "check_name": "Android Emulator Acceptance",
+            }
+        return value
+
+    def test_patch_base_admits_a_release_ota_hotfix(self) -> None:
+        for platform in ("ios", "android"):
+            with self.subTest(platform=platform):
+                GUARD.validate_admission(
+                    self.hotfix_proof(platform), sha=SHA, repository=REPOSITORY, platform=platform, patch_base=BASE
+                )
+
+    def test_a_hotfix_aggregate_may_skip_the_far_timezone_suites(self) -> None:
+        results = dict.fromkeys(
+            ("changes", "analyze-and-test", "journeys-hermetic", "android-compile-smoke", "android-unit-tests",
+             "android-emulator-checks"),
+            "success",
+        ) | dict.fromkeys(
+            ("generated-files", "ios-compile-check", "dart-tests-kiritimati", "dart-tests-pago-pago"), "skipped"
+        )
+        for suite, admitted in (("success", True), ("failure", False), ("cancelled", False)):
+            with self.subTest(suite=suite):
+                value = with_nested(
+                    self.hotfix_proof(), "mobile_aggregate", job_results={**results, "analyze-and-test": suite}
+                )
+                if admitted:
+                    GUARD.validate_admission(value, sha=SHA, repository=REPOSITORY, patch_base=BASE)
+                else:
+                    with self.assertRaises(GUARD.MobileReleaseAdmissionError):
+                        GUARD.validate_admission(value, sha=SHA, repository=REPOSITORY, patch_base=BASE)
+
+    def test_patch_base_keeps_the_main_proof_for_main_sources(self) -> None:
+        # A main source is admitted exactly as before, release proof included.
+        GUARD.validate_admission(proof(), sha=SHA, repository=REPOSITORY, patch_base=BASE)
+        without_release = proof()
+        del without_release["release_eligibility"]
+        with self.assertRaises(GUARD.MobileReleaseAdmissionError):
+            GUARD.validate_admission(without_release, sha=SHA, repository=REPOSITORY, patch_base=BASE)
+
+    def test_hotfix_proof_is_refused_without_patch_base(self) -> None:
+        # Store releases never pass --patch-base, so they stay main-only.
+        for platform in ("ios", "android"):
+            with self.subTest(platform=platform), self.assertRaises(GUARD.MobileReleaseAdmissionError):
+                GUARD.validate_admission(self.hotfix_proof(platform), sha=SHA, repository=REPOSITORY, platform=platform)
+
+    def test_hotfix_fails_closed(self) -> None:
+        patch_base = {"sha": BASE, "is_ancestor_of_current_main": True, "is_ancestor_of_source": True}
+        cases = (
+            ("other base", {"patch_base": {**patch_base, "sha": "d" * 40}}, None),
+            ("base off main", {"patch_base": {**patch_base, "is_ancestor_of_current_main": False}}, None),
+            ("base not under source", {"patch_base": {**patch_base, "is_ancestor_of_source": None}}, None),
+            ("no base proof", {"patch_base": None}, None),
+            ("push event", {}, {"event": "push"}),
+            ("merge group", {}, {"event": "merge_group"}),
+            ("main branch", {}, {"head_branch": "main"}),
+            ("other branch", {}, {"head_branch": "feature/ota-3.44.9"}),
+            ("empty suffix", {}, {"head_branch": "release/ota-"}),
+            ("fork", {}, {"head_repository": "fork/omi"}),
+            ("unknown head repository", {}, {"head_repository": None}),
+            ("rerun", {}, {"run_attempt": 2}),
+            ("failed", {}, {"conclusion": "failure"}),
+            ("other source", {}, {"head_sha": "c" * 40}),
+        )
+        for platform in ("ios", "android"):
+            sections = ["mobile_aggregate"] + (["android_acceptance"] if platform == "android" else [])
+            for name, top, run in cases:
+                for section in sections if run is not None else sections[:1]:
+                    with self.subTest(platform=platform, name=name, section=section):
+                        value = {**self.hotfix_proof(platform), **top}
+                        if run is not None:
+                            value = with_nested(value, section, **run)
+                        with self.assertRaises(GUARD.MobileReleaseAdmissionError):
+                            GUARD.validate_admission(
+                                value, sha=SHA, repository=REPOSITORY, platform=platform, patch_base=BASE
+                            )
+        queue = with_nested(
+            self.hotfix_proof("android"), "android_acceptance", check_name="Android Emulator Acceptance (merge group)"
+        )
+        with self.assertRaises(GUARD.MobileReleaseAdmissionError):
+            GUARD.validate_admission(queue, sha=SHA, repository=REPOSITORY, platform="android", patch_base=BASE)
+        with self.assertRaises(GUARD.MobileReleaseAdmissionError):
+            GUARD.validate_admission(
+                self.hotfix_proof(), sha=SHA, repository=REPOSITORY, patch_base="not-a-sha"
+            )
+
+    def test_patch_workflows_pass_the_tag_base_to_admission(self):
         import yaml
 
-        workflow = (ROOT / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
-        self.assertIn("name: Mobile Release Eligibility", workflow)
-        self.assertIn("if: ${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}", workflow)
-        self.assertIn("success|skipped", workflow)
-        for job_id in (
-            "changes",
-            "generated-files",
-            "analyze-and-test",
-            "journeys-hermetic",
-            "android-compile-smoke",
-            "android-unit-tests",
-            "android-emulator-checks",
-            "ios-compile-check",
-            "dart-tests-kiritimati",
-            "dart-tests-pago-pago",
-        ):
-            self.assertIn(f"      - {job_id}", workflow)
-
-        parsed = yaml.safe_load(workflow)
-        triggers = parsed.get("on", parsed.get(True, {}))
-        self.assertNotIn("push", triggers)
-        self.assertTrue({"merge_group", "schedule", "workflow_call", "workflow_dispatch"}.issubset(triggers))
-        for job_id in (
-            "journeys-hermetic",
-            "android-compile-smoke",
-            "android-unit-tests",
-            "dart-tests-kiritimati",
-            "dart-tests-pago-pago",
-        ):
-            with self.subTest(job_id=job_id):
-                condition = parsed["jobs"][job_id]["if"]
-                self.assertIn("merge_group", condition)
-                self.assertIn("workflow_dispatch", condition)
-        aggregate_env = parsed["jobs"]["mobile-release-eligibility"]["steps"][0]["env"]
-        for key in (
-            "JOURNEYS_EXPECTED",
-            "ANDROID_COMPILE_EXPECTED",
-            "ANDROID_UNIT_EXPECTED",
-            "DART_TIMEZONE_EXPECTED",
-        ):
-            with self.subTest(expected=key):
-                self.assertIn("merge_group", aggregate_env[key])
-                self.assertIn("workflow_dispatch", aggregate_env[key])
-        self.assertIn("workflow_dispatch", parsed["jobs"]["android-emulator-checks"]["if"])
-        self.assertIn("always()", parsed["jobs"]["mobile-release-eligibility"]["if"])
-        self.assertIn("github.event_name == 'schedule'", parsed["jobs"]["post-merge-failure-issues"]["if"])
-        self.assertNotIn("github.event_name == 'push'", parsed["jobs"]["post-merge-failure-issues"]["if"])
-
-        detect_changes = (ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
-        self.assertIn("MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}", detect_changes)
-        self.assertIn('DIFF_BASE="$MERGE_GROUP_BASE_SHA"', detect_changes)
-        self.assertIn('DIFF_SPEC="$DIFF_BASE..HEAD"', detect_changes)
-        self.assertIn('FILES=$(scripts/changed-files "$DIFF_SPEC")', detect_changes)
+        workflows = yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]
+        for platform in ("ios", "android"):
+            with self.subTest(platform=platform):
+                workflow = workflows[f"{platform}-prod-patch"]
+                script = next(step["script"] for step in workflow["scripts"] if "shorebird patch" in step["script"])
+                base = f'BASE_SHA="$(bash scripts/shorebird_patch_args.sh {platform} --print-base-sha)"'
+                self.assertIn(base, script)
+                if platform == "ios":
+                    for tool in ("collect_mobile_release_admission.py", "verify_mobile_release_admission.py"):
+                        call = script[script.index(tool) : script.index(tool) + 400]
+                        self.assertIn('--patch-base "$BASE_SHA"', call.split("python3")[0])
+                else:
+                    self.assertIn('admit_android_source.sh "$CHECKED_OUT_SHA" "$BASE_SHA"', script)
+                first_admission = "collect_mobile_release_admission.py" if platform == "ios" else "admit_android_source"
+                self.assertLess(script.index(base), script.index(first_admission))
+                self.assertTrue(workflow["publishing"]["email"]["notify"]["failure"])
+        # Store releases never opt into the hotfix path.
+        for name in ("ios-prod-testflight", "android-prod-internal"):
+            with self.subTest(name=name):
+                text = yaml.safe_dump(workflows[name])
+                self.assertNotIn("--patch-base", text)
+                self.assertNotIn("print-base-sha", text)
 
     def test_android_full_release_and_patch_use_the_shared_admission_boundary(self):
         import yaml
@@ -392,6 +462,35 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
                 script = next(step["script"] for step in workflow["scripts"] if publish in step["script"])
                 self.assertLess(script.index("bash scripts/admit_android_source.sh"), script.index(publish))
 
+    def test_ios_shorebird_releases_use_the_store_base_wrapper(self):
+        import yaml
+
+        workflows = yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]
+        for name in ("ios-internal-auto", "ios-prod-testflight"):
+            with self.subTest(name=name):
+                steps = workflows[name]["scripts"]
+                build = next(step["script"] for step in steps if step["name"] == "Flutter build ipa")
+                self.assertIn(
+                    'bash scripts/shorebird_release.sh ios "$BUILD_NAME" "$BUILD_NUMBER" $PROVENANCE_ARGS', build
+                )
+
+    def test_shorebird_patch_identity_and_staging(self):
+        import yaml
+
+        subprocess.run(["bash", "scripts/shorebird_patch_args_test.sh"], cwd=ROOT / "app", check=True)
+        workflows = yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]
+        for platform in ("ios", "android"):
+            with self.subTest(platform=platform):
+                workflow = workflows[f"{platform}-prod-patch"]
+                publish = f"shorebird patch {platform}"
+                script = next(step["script"] for step in workflow["scripts"] if publish in step["script"])
+                self.assertIn("mobile_release_admission", workflow["environment"]["groups"])
+                self.assertLess(script.index(f"shorebird_patch_args.sh {platform}"), script.index(publish))
+                self.assertIn(f"{publish} --flavor prod --track staging $PATCH_ARGS", script)
+                self.assertNotIn("--allow-", script)
+                if platform == "ios":
+                    self.assertLess(script.index("verify_mobile_release_admission.py"), script.index(publish))
+
     def test_failed_android_admission_cannot_publish_a_production_patch(self):
         import yaml
 
@@ -399,9 +498,22 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
         script = next(step["script"] for step in workflow["scripts"] if "shorebird patch android" in step["script"])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            # All git reads return one exact fixture source, including the tag.
+            # All git reads return one exact fixture source, including the tag,
+            # whose annotation names that same source as the store build.
+            base_line = (
+                f"Omi OTA base android 1.0.554+1555 --dart-define=OMI_GIT_SHA={SHA} "
+                "--dart-define=OMI_GIT_DIRTY=false --dart-define=OMI_BUILD_NUMBER=1555"
+            )
             git = root / "git"
-            git.write_text('#!/bin/sh\nprintf "%s\\n" "' + SHA + '"\n')
+            git.write_text(
+                "#!/bin/sh\n"
+                'case "$1 $2" in\n'
+                '  "cat-file -t") echo tag ;;\n'
+                '  "cat-file -e"|"merge-base --is-ancestor"|"diff --quiet") exit 0 ;;\n'
+                f'  "for-each-ref "*) echo "{base_line}" ;;\n'
+                f'  *) echo "{SHA}" ;;\n'
+                "esac\n"
+            )
             python = root / "python3"
             python.write_text('#!/bin/sh\nexit 5\n')
             shorebird = root / "shorebird"
@@ -412,7 +524,7 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
             env = dict(
                 os.environ,
                 PATH=str(root) + os.pathsep + os.environ["PATH"],
-                CM_TAG="v1.0.554-android-patch-cm",
+                CM_TAG="v1.0.554+1555-r1-android-patch-cm",
                 GITHUB_TOKEN="",
                 PATCH_PUBLISHED=str(published),
             )
@@ -420,125 +532,6 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 5, result.stderr)
             self.assertFalse(published.exists())
 
-    def test_emulator_action_script_cannot_mask_native_failure_with_passing_smoke(self):
-        import yaml
-
-        workflow = yaml.safe_load((ROOT / ".github/workflows/mobile-app-checks.yml").read_text())
-        step = next(
-            step
-            for step in workflow["jobs"]["android-emulator-checks"]["steps"]
-            if "android-emulator-runner@" in step.get("uses", "")
-        )
-        script = step["with"]["script"]
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            python = root / "python3"
-            python.write_text(
-                '#!/bin/sh\nprintf "%s\\n" "$1" >> "$ACCEPTANCE_CALLS"\ncase "$1" in *android_fgs_probe.py) exit "$NATIVE_EXIT";; *) exit "$SMOKE_EXIT";; esac\n'
-            )
-            python.chmod(0o755)
-            for native, smoke in ((5, 0), (0, 5), (0, 0)):
-                calls = root / "calls"
-                calls.unlink(missing_ok=True)
-                env = dict(
-                    os.environ,
-                    PATH=str(root) + os.pathsep + os.environ["PATH"],
-                    ANDROID_HOME="/fixture/sdk",
-                    ACCEPTANCE_CALLS=str(calls),
-                    NATIVE_EXIT=str(native),
-                    SMOKE_EXIT=str(smoke),
-                )
-                result = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True)
-                self.assertEqual(result.returncode == 0, native == smoke == 0, result.stderr)
-                self.assertEqual(len(calls.read_text().splitlines()), 1 if native else 2)
-
-    def test_selected_emulator_failure_or_skip_blocks_actual_aggregate_script(self) -> None:
-        import yaml
-
-        workflow = yaml.safe_load((ROOT / ".github/workflows/mobile-app-checks.yml").read_text())
-        script = workflow["jobs"]["mobile-release-eligibility"]["steps"][0]["run"]
-        environment = dict(
-            os.environ,
-            EVENT_NAME="pull_request",
-            CHANGES_RESULT="success",
-            FULL_CI="true",
-            EMULATOR_EXPECTED="true",
-        )
-        environment.update(
-            GENERATED_EXPECTED="false",
-            JOURNEYS_EXPECTED="false",
-            ANDROID_COMPILE_EXPECTED="false",
-            ANDROID_UNIT_EXPECTED="false",
-            IOS_EXPECTED="false",
-            DART_TIMEZONE_EXPECTED="false",
-        )
-        for name in (
-            "GENERATED_FILES_RESULT",
-            "ANALYZE_AND_TEST_RESULT",
-            "JOURNEYS_RESULT",
-            "ANDROID_COMPILE_RESULT",
-            "ANDROID_UNIT_RESULT",
-            "IOS_COMPILE_RESULT",
-            "DART_TIMEZONE_KIRITIMATI_RESULT",
-            "DART_TIMEZONE_PAGO_PAGO_RESULT",
-        ):
-            environment[name] = "success"
-        environment["DART_TIMEZONE_EXPECTED"] = "false"
-        for result in ("failure", "cancelled", "skipped", "", "success"):
-            with self.subTest(result=result):
-                environment["ANDROID_EMULATOR_RESULT"] = result
-                command = subprocess.run(["bash", "-c", script], env=environment, capture_output=True, text=True)
-                self.assertEqual(command.returncode == 0, result == "success", command.stderr)
-        environment.update(EMULATOR_EXPECTED="false", ANDROID_EMULATOR_RESULT="skipped")
-        self.assertEqual(subprocess.run(["bash", "-c", script], env=environment, capture_output=True).returncode, 0)
-
-    def test_selected_mobile_jobs_cannot_be_skipped_or_fail_in_merge_group_aggregate(self):
-        import yaml
-
-        workflow = yaml.safe_load((ROOT / ".github/workflows/mobile-app-checks.yml").read_text())
-        script = workflow["jobs"]["mobile-release-eligibility"]["steps"][0]["run"]
-        base = dict(
-            os.environ,
-            CHANGES_RESULT="success",
-            FULL_CI="true",
-            DART_EXPECTED="false",
-            GENERATED_EXPECTED="false",
-            JOURNEYS_EXPECTED="false",
-            ANDROID_COMPILE_EXPECTED="false",
-            ANDROID_UNIT_EXPECTED="false",
-            EMULATOR_EXPECTED="false",
-            IOS_EXPECTED="false",
-            DART_TIMEZONE_EXPECTED="false",
-        )
-        result_names = (
-            "GENERATED_FILES_RESULT",
-            "ANALYZE_AND_TEST_RESULT",
-            "JOURNEYS_RESULT",
-            "ANDROID_COMPILE_RESULT",
-            "ANDROID_UNIT_RESULT",
-            "ANDROID_EMULATOR_RESULT",
-            "IOS_COMPILE_RESULT",
-            "DART_TIMEZONE_KIRITIMATI_RESULT",
-            "DART_TIMEZONE_PAGO_PAGO_RESULT",
-        )
-        base.update({name: "success" for name in result_names})
-        selections = (
-            ("GENERATED_EXPECTED", "GENERATED_FILES_RESULT"),
-            ("DART_EXPECTED", "ANALYZE_AND_TEST_RESULT"),
-            ("JOURNEYS_EXPECTED", "JOURNEYS_RESULT"),
-            ("ANDROID_COMPILE_EXPECTED", "ANDROID_COMPILE_RESULT"),
-            ("ANDROID_UNIT_EXPECTED", "ANDROID_UNIT_RESULT"),
-            ("EMULATOR_EXPECTED", "ANDROID_EMULATOR_RESULT"),
-            ("IOS_EXPECTED", "IOS_COMPILE_RESULT"),
-            ("DART_TIMEZONE_EXPECTED", "DART_TIMEZONE_KIRITIMATI_RESULT"),
-            ("DART_TIMEZONE_EXPECTED", "DART_TIMEZONE_PAGO_PAGO_RESULT"),
-        )
-        for expected, result_name in selections:
-            for result in ("failure", "skipped"):
-                with self.subTest(expected=expected, result_name=result_name, result=result):
-                    environment = dict(base, **{expected: "true", result_name: result})
-                    command = subprocess.run(["bash", "-c", script], env=environment, capture_output=True, text=True)
-                    self.assertNotEqual(command.returncode, 0, command.stdout)
 
 
 if __name__ == "__main__":

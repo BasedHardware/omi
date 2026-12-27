@@ -41,6 +41,7 @@ cat > "$WORK/stub-python" <<'STUB'
 printf 'python %s\n' "$*" >> "$STUB_LOG"
 case "${1:-}" in
   scripts/pre_push_ci_verified.py) exit 1 ;;
+  backend/scripts/people_generation_inventory.py) exit "${STUB_AUDIT_STATUS:-0}" ;;
   -c)
     printf 'budget %s files=%s\n' "$3 ${*:4}" "$(wc -l < "$BACKEND_UNIT_TEST_FILE_LIST" | tr -d ' ')" >> "$STUB_LOG"
     exit "${STUB_BUDGET_STATUS:-0}"
@@ -85,7 +86,8 @@ while [ "$i" -lt 12 ]; do
   printf 'def test_%s():\n    pass\n' "$i" > "$REPO/backend/tests/unit/test_fast_$i.py"
   i=$((i + 1))
 done
-printf 'VALUE = 1\n' > "$REPO/backend/module.py"
+mkdir -p "$REPO/backend/utils/nested"
+printf 'VALUE = 1\n' > "$REPO/backend/utils/nested/module.py"
 fixture_git -C "$REPO" add -A
 fixture_git -C "$REPO" commit -qm change
 HEAD_SHA="$(git -C "$REPO" rev-parse HEAD)"
@@ -132,12 +134,19 @@ run_hook PRE_PUSH_FAST_MAX_BACKEND_TEST_FILES=3 PRE_PUSH_FAST_BACKEND_TEST_SECON
   fail "override run failed"
 expect_log "budget 5 bash test.sh files=3"
 
+# A stale People inventory must stop even a push over the changed-test cap.
+if run_hook STUB_AUDIT_STATUS=1; then
+  fail "the fast gate accepted a stale People inventory"
+fi
+expect_log "backend/scripts/people_generation_inventory.py"
+
 # OMI_PREPUSH_FULL=1: the legacy gate, full manifest tier, selector-driven backend tests.
 run_hook OMI_PREPUSH_FULL=1 || { cat "$WORK/out.log" >&2; fail "the full gate failed on a clean fixture"; }
 reject_log "--tier fast"
 expect_log "scripts/pr-preflight --lane local --tier all"
 expect_log "worktree_env_doctor.py"
 expect_log "select_backend_unit_tests.py"
+expect_log "backend/scripts/people_generation_inventory.py"
 expect_log "check-desktop-prod-promotion-policy.py"
 grep -Fq "Fast pre-push" "$WORK/out.log" && fail "OMI_PREPUSH_FULL=1 must not run the fast gate"
 expect_out "Pre-push total: "

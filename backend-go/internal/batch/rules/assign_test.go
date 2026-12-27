@@ -322,3 +322,67 @@ func TestAssignmentFrameCoverageRequiresFullValidatedLifetime(t *testing.T) {
 		t.Fatal("a partial range authorized suppression")
 	}
 }
+
+// Mirrors Python config.record_wal_duplicate.has_retained_custody.
+func TestAssignmentRetainedWALFields(t *testing.T) {
+	t.Parallel()
+	for field, value := range map[string]any{
+		"wal_duplicate_settled_v1": true, "wal_duplicate_retained_donors_v1": []any{"donor"}, "wal_duplicate_merge_target_v1": "target",
+		"record_wal_original_v1": int64(1), "record_wal_projected_original_ids_v1": []any{"bp_wh_held"},
+	} {
+		if !assignRetainedWAL(AssignmentRow{field: value}) {
+			t.Errorf("%s does not hold the conversation in place", field)
+		}
+	}
+	if assignRetainedWAL(AssignmentRow{"record_wal_original_v1": int64(0)}) {
+		t.Error("an empty marker held the conversation")
+	}
+}
+
+// SCA-9435: a conversation with saved phone audio keeps its own id, and new audio
+// beside it is never refused. Mirrors test_sync_cross_job_assignment.py.
+func TestAssignmentLeavesSavedPhoneAudioInPlace(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(1700000400, 0).UTC()
+	line := func(id string, offset time.Duration) AssignmentRow {
+		return AssignmentRow{"id": id, "started_at": at.Add(offset), "finished_at": at.Add(offset + 10*time.Second), "source": "omi",
+			"client_device_id": "pendant", "data_protection_level": "standard", "status": "completed",
+			"transcript_segments": []any{map[string]any{"id": id + "-line", "text": "Words spoken in " + id + ".", "start": 0.0, "end": 9.5, "speaker_id": int64(0)}}}
+	}
+	for _, tc := range []struct {
+		name, incoming, want string
+		offset               time.Duration
+		saved                any
+		absorbed             bool
+		target               string
+	}{
+		{"unmarked is absorbed", "late", "plain", 30 * time.Second, nil, true, ""},
+		{"marked stays", "late", "plain", 30 * time.Second, int64(1), false, ""},
+		{"its own retry returns to it", "held", "held", time.Minute, int64(1), false, ""},
+		{"a neighbour may join it", "late", "held", 30 * time.Second, int64(1), true, "held"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rows := map[string]AssignmentRow{}
+			for id, offset := range map[string]time.Duration{"plain": 0, "held": time.Minute} {
+				row := line(id, offset)
+				row["sync_content_revision"] = int64(1)
+				rows["conversations/"+id] = row
+			}
+			rows["conversations/held"]["record_wal_device_original_v1"] = tc.saved
+			rows[assignRecent] = AssignmentRow{"entries": []any{map[string]any(rows["conversations/plain"]), map[string]any(rows["conversations/held"])}}
+			plan, err := PlanAssignment(AssignmentInput{Incoming: line(tc.incoming, tc.offset), Rows: rows, TargetID: tc.target, CandidateID: "plain", Now: at,
+				UUIDv5URL: assignmentTestUUID, Policy: AssignmentPolicy{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.ConversationID != tc.want {
+				t.Fatalf("audio landed in %s, want %s", plan.ConversationID, tc.want)
+			}
+			other := map[string]string{"plain": "held", "held": "plain"}[tc.want]
+			if _, moved := plan.Changes["conversations/"+other]; moved != tc.absorbed {
+				t.Fatalf("%s absorbed = %v, want %v", other, moved, tc.absorbed)
+			}
+		})
+	}
+}

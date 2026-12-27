@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 from threading import Event, RLock, Thread, current_thread
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 
@@ -72,13 +73,13 @@ class MemoryTransaction:
         ]
         return min(jobs, key=lambda v: (v['capture_at'], v['segment_id'])) if jobs else None
 
-    def fresh_first_pending(self, owner_key):
-        return self._fresh_first(owner_key, ready=False)
+    def fresh_first_pending(self, owner_key, *, after=None):
+        return self._fresh_first(owner_key, ready=False, after=after)
 
     def fresh_first_ready_pending(self, owner_key):
         return self._fresh_first(owner_key, ready=True)
 
-    def _fresh_first(self, owner_key, *, ready):
+    def _fresh_first(self, owner_key, *, ready, after=None):
         rows = [
             row
             for (table, _), row in self.rows.items()
@@ -86,6 +87,7 @@ class MemoryTransaction:
             and row.get('owner_key') == owner_key
             and row.get('merge_pending')
             and row.get('fresh_capture') is True
+            and (after is None or (row['capture_at'], row['segment_id']) > after)
             and (not ready or row.get('state') == 'result_ready')
         ]
         return deepcopy(min(rows, key=lambda row: (row['capture_at'], row['segment_id']))) if rows else None
@@ -103,6 +105,13 @@ class MemoryTransaction:
         return deepcopy(jobs[0]) if len(jobs) == 1 else None
 
 
+def with_read_only(store):
+    """The production store's read-only read, for tests that count transactions. Some callers choose by its presence."""
+    store.namespace = f'memory-{uuid4()}'  # Its own: some reads are cached per namespace for the process.
+    store.run_read_only = lambda body, *, deadline=None: body(MemoryTransaction(deepcopy(store.rows)))
+    return store
+
+
 class MemoryStore:
     def __init__(self):
         self.rows = {}
@@ -115,11 +124,29 @@ class MemoryStore:
             self.rows = snapshot
             return result
 
+    def ready_for_capacity(self, priority, now, *, cap=None):
+        from database.batch_pipeline_store import is_admissible_ready
+
+        count = sum(
+            1
+            for (table, _), job in self.rows.items()
+            if table == 'jobs' and job.get('priority') == priority and is_admissible_ready(job, now)
+        )
+        return min(count, cap) if cap is not None else count
+
     def due(self, state, now, limit):
         field = 'lease_until' if state == 'leased' else 'available_at'
         return [
             key for (table, key), v in self.rows.items() if table == 'jobs' and v['state'] == state and v[field] <= now
         ][:limit]
+
+    def due_records(self, now, limit=100, *, above=None):
+        rows = sorted(
+            (v.get('available_at', 0), key)
+            for (table, key), v in self.rows.items()
+            if table == 'jobs' and v['state'] == 'record_pending'
+        )
+        return [(key, at) for at, key in rows if at <= now and (above is None or at > above)][:limit]
 
     def protected_retries(self, now, limit, *, after=None):
         return protected_page(self.rows, 'retry', now, min(100, limit), after=after)
@@ -337,7 +364,8 @@ def test_strict_priority_and_parallel_owner_compute():
     queue.enqueue(item('deep'), 0)
     queue.enqueue(item('recent', priority=Priority.RECENT), 0)
     queue.enqueue(item('fresh', priority=Priority.FRESH), 0)
-    assert [v.item.segment_id for v in queue.pull(1, 3)] == ['fresh', 'recent', 'deep']
+    assert [v.item.segment_id for v in queue.pull(1, 3)] == ['fresh', 'recent']
+    assert [v.item.segment_id for v in queue.pull(1, 3)] == ['deep']
     queue.enqueue(item('f2', priority=Priority.FRESH), 2)
     assert queue.pull(2)[0].item.segment_id == 'f2'
 
@@ -1368,29 +1396,6 @@ def test_each_committed_row_measures_its_own_stage_admission(monkeypatch):
 
 
 # The flush authority refuses a revoked journal generation (#27974): the pull probes must park it first,
-# or one revoked head fails every pull on its shard.
-def test_scheduler_parks_a_revoked_journal_head_instead_of_staging_it(monkeypatch):
-    from dataclasses import replace
-
-    from database.batch_pipeline_privacy import BatchPrivacyBlocked
-
-    probed = []
-
-    def journal(tx, uid, generation):
-        probed.append(generation)
-        if generation == 5:
-            raise BatchPrivacyBlocked('recording_privacy_changed')
-
-    monkeypatch.setattr(MemoryTransaction, '_check_journal_generation', journal, raising=False)
-    queue = Scheduler(MemoryStore())
-    queue.enqueue(replace(item('revoked'), journal_generation=5), 0)
-    queue.enqueue(replace(item('open', owner=colliding_owner('heavy')), journal_generation=6), 0)
-    queue.enqueue(item('plain', owner=colliding_owner('light')), 0)
-    leased = {lease.item.segment_id for lease in queue.pull(10, 10)}
-    assert 'revoked' not in leased and {'open', 'plain'} <= leased
-    assert 5 in probed and None not in probed  # non-journal jobs read no journal state
-
-
 @pytest.mark.parametrize('reason', ['privacy', 'pool_duration'])
 def test_shadow_counts_distinct_blocked_fifo_units_without_mutating_pull_state(reason):
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -1480,3 +1485,17 @@ def test_shadow_parked_stock_counts_whole_fifo_after_one_failed_head_probe():
     unlinked = next(classify(tx, jobs, queue, control, 10, 30, False))
     assert unlinked == {'unlinked': count}
     tx.probe_write_privacy.assert_called_once()
+
+
+def test_retained_native_retry_without_compute_rpc_cannot_lease():
+    store = MemoryStore()
+    queue = Scheduler(store)
+    queue.enqueue(replace(item('a'), conversation_id='record'), 0)
+    store.rows['jobs', 'a']['projection_binding'] = {'native_record': True, 'target_conversation_id': 'record'}
+    assert queue.pull(0)[0].attempt == 1
+    assert queue.recover(121) == 1
+    store.rows['conversations', 'heavy/record'] = {'retained_without_transcription_at': False}
+    assert queue.recover(126) == 1
+    assert not queue.pull(126)
+    assert store.rows['jobs', 'a']['state'] == 'ready'
+    assert store.rows['jobs', 'a']['audio_uri'] == 'gs://synthetic/a'

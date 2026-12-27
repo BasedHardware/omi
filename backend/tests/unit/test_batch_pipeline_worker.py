@@ -66,7 +66,7 @@ class Words:
 
 
 def item(key='a', duration=2):
-    return WorkItem(key, 'owner-' + key, 100, 'encrypted://' + key, duration, Priority.FRESH)
+    return WorkItem(key, 'owner-' + key, time.time() - duration, 'encrypted://' + key, duration, Priority.FRESH)
 
 
 def setup_worker(**kwargs):
@@ -881,7 +881,7 @@ def test_capture_vad_groups_keep_words_and_diarization_on_original_span_clocks()
 
     parts = split_result(capture, payload)
     assert len(parts) == 2  # 147 seconds of silence must not join the groups.
-    assert [part.capture_at for part, _ in parts] == [101.0, 250.0]
+    assert [part.capture_at for part, _ in parts] == [capture.capture_at + 1, capture.capture_at + 150]
     assert [part.duration_seconds for part, _ in parts] == [2.0, 2.0]
     for index, (_, part_payload) in enumerate(parts):
         assert part_payload['words'] == [{'word': ['first', 'second'][index], 'timestamp': [0.25, 0.75]}]

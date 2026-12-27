@@ -2,9 +2,13 @@
 package users
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
+	"strconv"
+	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/users/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -94,16 +98,111 @@ func decodePreferences(in apix.Input) (Patch, *apix.Error) {
 	return Patch{Single: body.Single, Vocabulary: body.Vocabulary}, nil
 }
 
+// decodeOnboarding is OnboardingStateUpdate: pydantic's lax bool and strict str, every
+// field's error in field order.
 func decodeOnboarding(in apix.Input) (Patch, *apix.Error) {
 	var body struct {
-		Completed       *bool   `json:"completed"`
-		DeviceCompleted *bool   `json:"device_onboarding_completed"`
-		Source          *string `json:"acquisition_source"`
+		Completed       json.RawMessage `json:"completed"`
+		Source          json.RawMessage `json:"acquisition_source"`
+		DeviceCompleted json.RawMessage `json:"device_onboarding_completed"`
 	}
 	if err := decodeBody(in, &body); err != nil {
 		return Patch{}, err
 	}
-	return Patch{Onboarding: &Onboarding{Completed: body.Completed, DeviceCompleted: body.DeviceCompleted, Source: body.Source}}, nil
+	var issues []apix.Issue
+	completed := laxBool("completed", body.Completed, &issues)
+	source := optString("acquisition_source", body.Source, &issues)
+	device := laxBool("device_onboarding_completed", body.DeviceCompleted, &issues)
+	if len(issues) > 0 {
+		return Patch{}, apix.Invalid(issues...)
+	}
+	return Patch{Onboarding: &Onboarding{Completed: completed, DeviceCompleted: device, Source: source}}, nil
+}
+
+// laxBool is pydantic's lax bool: true and false, the strings it names, and the numbers 0
+// and 1. A whole number or an unknown string is bool_parsing; anything else is bool_type.
+func laxBool(name string, raw json.RawMessage, issues *[]apix.Issue) *bool {
+	value, ok := rawValue(raw)
+	if !ok {
+		return nil
+	}
+	yes, no := true, false
+	kind := "bool_type"
+	switch v := value.(type) {
+	case bool:
+		return &v
+	case string:
+		switch strings.ToLower(v) {
+		case "1", "on", "t", "true", "y", "yes":
+			return &yes
+		case "0", "off", "f", "false", "n", "no":
+			return &no
+		}
+		kind = "bool_parsing"
+	case json.Number:
+		var whole bool
+		switch f, err := v.Float64(); {
+		case err == nil && f == 0:
+			return &no
+		case err == nil && f == 1:
+			return &yes
+		case strings.ContainsAny(v.String(), ".eE"):
+			whole = err == nil && f == math.Trunc(f)
+		default:
+			_, err = strconv.ParseInt(v.String(), 10, 64)
+			whole = err == nil
+		}
+		if whole {
+			kind = "bool_parsing"
+		}
+	}
+	msg := "Input should be a valid boolean"
+	if kind == "bool_parsing" {
+		msg += ", unable to interpret input"
+	}
+	*issues = append(*issues, apix.Issue{Type: kind, Loc: []any{"body", name}, Msg: msg, Input: echo(raw, value)})
+	return nil
+}
+
+// optString is Optional[str]: a JSON string or null.
+func optString(name string, raw json.RawMessage, issues *[]apix.Issue) *string {
+	value, ok := rawValue(raw)
+	if !ok {
+		return nil
+	}
+	if v, isString := value.(string); isString {
+		return &v
+	}
+	*issues = append(*issues, apix.Issue{Type: "string_type", Loc: []any{"body", name}, Msg: "Input should be a valid string", Input: echo(raw, value)})
+	return nil
+}
+
+// rawValue decodes one field; absent and null are both None.
+func rawValue(raw json.RawMessage) (any, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return nil, false
+	}
+	return value, true
+}
+
+// echo is the input as FastAPI sends it back: floats keep their ".0", containers their order.
+func echo(raw json.RawMessage, value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		if f, err := v.Float64(); err == nil && strings.ContainsAny(v.String(), ".eE") {
+			return apix.Float(f)
+		}
+		return v
+	case string, bool:
+		return v
+	}
+	return raw
 }
 
 func decodeRecording(in apix.Input) (Patch, *apix.Error) {

@@ -53,7 +53,7 @@ func TestShadowSinksNeverWriteCustody(t *testing.T) {
 	if closeErr := closeSinks(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	if s.custody != nil {
+	if s.custody.writer != nil || s.custody.windows != nil || s.custody.tokens != nil {
 		t.Fatal("a shadow pod must have no custody writer")
 	}
 }
@@ -115,15 +115,18 @@ func TestLiveCustodyFenceStopsADeletingOwnerBeforeStorage(t *testing.T) {
 	objects, requests := storageProbe(t)
 	writer := newCustodian(objects, adapterConfig{
 		privateBucket: "private", encryptionSecret: "0123456789abcdef0123456789abcdef",
-	}, owner)
+	}, owner, newMetrics())
 	pcm := make([]byte, 3200)
 	frame, err := pushd.NewCustodyFrame(0, 0, pcm, 1733800000, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	win := pushd.Window{
+	win, err := pushd.Seal(pushd.Window{
 		ConversationID: "conv", Start: 1733800000, SampleRate: 16000, SourceRoot: "root",
 		Frames: []pushd.CustodyFrame{frame}, PCM: pcm,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	bench.Mark(t, "gone", map[string]any{"wipe_status": "pending_deletion"})
 	var wg sync.WaitGroup

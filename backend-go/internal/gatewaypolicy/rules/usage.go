@@ -68,14 +68,6 @@ func (u Usage) BillableOutputTokens() int64 {
 	return u.OutputTokens + u.ReasoningTokens
 }
 
-// ImageUsage is the usage of an image generation request.
-func ImageUsage(count int64, size, quality string) Usage {
-	return Usage{
-		CacheStatus: CacheNotApplicable, Unit: UnitImages, ImageCount: max(count, 0),
-		ImageSize: pyTrim(size), ImageQuality: pyTrim(quality),
-	}
-}
-
 // Completeness is a three-way answer: a check that was not made is not a failed check.
 type Completeness uint8
 

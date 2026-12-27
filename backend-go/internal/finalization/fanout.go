@@ -57,7 +57,8 @@ func (s *Service) deliver(ctx context.Context, run *queue.Run, claim Claim, fano
 		return false, nil
 	}
 	event := IntegrationEvent{
-		ConversationID: claim.Intent.Ref.ID, Revision: claim.Intent.Revision, FanoutKey: fanout.Key, Discarded: snapshot.Discarded,
+		ConversationID: claim.Intent.Ref.ID, Revision: claim.Intent.Revision, FanoutKey: fanout.Key,
+		Discarded: snapshot.Discarded, Historical: snapshot.Historical,
 	}
 	var dropped bool
 	err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {

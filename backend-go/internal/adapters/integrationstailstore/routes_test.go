@@ -137,6 +137,11 @@ func TestCalendar(t *testing.T) {
 	const root = "users/" + uid
 	f.seed(t, root, map[string]any{"name": "test"})
 	f.seed(t, root+"/conversations/kept", map[string]any{"started_at": epoch(), "finished_at": epoch().Add(10 * time.Second)})
+	// Rows the owner cannot open do not count as recorded time.
+	for id, hidden := range map[string]map[string]any{"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "deleted": {"deleted": true}} {
+		hidden["started_at"], hidden["finished_at"] = epoch().Add(time.Hour), epoch().Add(2*time.Hour)
+		f.seed(t, root+"/conversations/"+id, hidden)
+	}
 	first := f.send(t, "POST", "calendar/meetings", meeting, 200, "Meeting stored")
 	var stored map[string]string
 	if err := json.Unmarshal([]byte(first), &stored); err != nil {
@@ -226,7 +231,7 @@ func TestValidation(t *testing.T) {
 }
 func (f fixture) nonce(t *testing.T) string {
 	t.Helper()
-	raw := f.send(t, "GET", "x/oauth-url?success_redirect_url=omi://return", "", 200, "S256")
+	raw := f.send(t, "GET", "x/oauth-url?success_redirect_url=omi://x/callback", "", 200, "S256")
 	var response struct {
 		URL string `json:"auth_url"`
 	}
@@ -247,7 +252,7 @@ func TestX(t *testing.T) {
 	f := open(t, true)
 	f.send(t, "GET", "x/oauth-url?success_redirect_url=javascript:bad", "", 200, "invalid_redirect_url")
 	cb := "x/oauth/callback?code=abc&state=" + f.nonce(t)
-	f.send(t, "GET", cb, "", 200, "omi://return?status=success")
+	f.send(t, "GET", cb, "", 200, "omi://x/callback?status=success")
 	f.send(t, "GET", cb, "", 200, "invalid_state")
 	if f.p.exchange.Load() != 1 || f.p.initial.Load() != 1 || !f.bench.Exists(t, "x_connector_users/"+uid) {
 		t.Fatal("expected one exchange and admission")

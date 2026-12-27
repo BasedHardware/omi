@@ -657,7 +657,11 @@ def test_encrypted_cursor_passes_1024_refused_rows_then_eligible_and_wraps():
         [
             SimpleNamespace(
                 reference=SimpleNamespace(path=path),
-                to_dict=lambda: {'finished_at': finished, 'record_audio_closed': False},
+                to_dict=lambda: {
+                    'finished_at': finished,
+                    'record_audio_closed': False,
+                    'private_cloud_sync_enabled': True,
+                },
             )
             for path in paths
         ]
@@ -707,7 +711,7 @@ def test_closed_row_scan_cap_also_advances_without_skipping_the_tail():
     documents.append(
         SimpleNamespace(
             reference=SimpleNamespace(path='users/synthetic/conversations/zz-eligible'),
-            to_dict=lambda: {'finished_at': finished},
+            to_dict=lambda: {'finished_at': finished, 'private_cloud_sync_enabled': True},
         )
     )
     client = CursorClient(documents)
@@ -750,7 +754,10 @@ def test_run_budget_deferral_cannot_reset_the_unattempted_tail(source, proof, mo
     paths = [f'users/synthetic/conversations/{i:04d}' for i in range(10)]
     client = CursorClient(
         [
-            SimpleNamespace(reference=SimpleNamespace(path=path), to_dict=lambda: {'finished_at': finished})
+            SimpleNamespace(
+                reference=SimpleNamespace(path=path),
+                to_dict=lambda: {'finished_at': finished, 'private_cloud_sync_enabled': True},
+            )
             for path in paths
         ]
     )
@@ -829,7 +836,10 @@ def test_last_attempt_checkpoint_skips_refused_prefix_and_wrap_revisits_oldest(s
     paths = [f'users/synthetic/conversations/{i:04d}' for i in range(12)]
     client = CursorClient(
         [
-            SimpleNamespace(reference=SimpleNamespace(path=path), to_dict=lambda: {'finished_at': finished})
+            SimpleNamespace(
+                reference=SimpleNamespace(path=path),
+                to_dict=lambda: {'finished_at': finished, 'private_cloud_sync_enabled': True},
+            )
             for path in paths
         ]
     )
@@ -894,7 +904,7 @@ def test_frozen_pass_boundary_wraps_despite_continuous_newer_inflow():
     def doc(i, stamp):
         return SimpleNamespace(
             reference=SimpleNamespace(path=f'users/synthetic/conversations/{i:04d}'),
-            to_dict=lambda: {'finished_at': stamp},
+            to_dict=lambda: {'finished_at': stamp, 'private_cloud_sync_enabled': True},
         )
 
     client = CursorClient([doc(i, finished) for i in range(8)])
@@ -1137,6 +1147,7 @@ def _partial_mark(revision, finish):
         ({'deleted': True}, False),
         ({'discarded': True}, False),
         ({'private_cloud_sync_enabled': False}, False),
+        ({'private_cloud_sync_enabled': ...}, False),  # key absent: repair refuses it the same way
         ({'record_audio_closed': True, 'record_audio_partial': 'MARK', 'record_upload_revision': 3}, False),
         # A new upload revision invalidates the barrier and must be revisited.
         ({'record_audio_closed': False, 'record_audio_partial': 'MARK', 'record_upload_revision': 4}, True),
@@ -1145,6 +1156,8 @@ def _partial_mark(revision, finish):
 def test_discovery_skips_rows_repair_can_only_refuse(extra, selected):
     finish = datetime.fromtimestamp(100, timezone.utc)
     data = {'finished_at': finish, 'private_cloud_sync_enabled': True, **extra}
+    if data['private_cloud_sync_enabled'] is ...:
+        del data['private_cloud_sync_enabled']
     if data.get('record_audio_partial') == 'MARK':
         data['record_audio_partial'] = _partial_mark(3, finish)
 
@@ -1894,7 +1907,10 @@ def test_invalid_conversation_finish_clock_preserves_selection(monkeypatch, bad_
     query.stream.return_value = [
         SimpleNamespace(
             reference=SimpleNamespace(path=path),
-            to_dict=lambda stamp=stamp: {'finished_at': datetime.fromtimestamp(stamp, timezone.utc)},
+            to_dict=lambda stamp=stamp: {
+                'finished_at': datetime.fromtimestamp(stamp, timezone.utc),
+                'private_cloud_sync_enabled': True,
+            },
         )
         for path, stamp in [('invalid', bad_stamp), ('normal', now - 1000)]
     ]

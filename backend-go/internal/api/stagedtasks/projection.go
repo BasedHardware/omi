@@ -53,7 +53,8 @@ func candidateRow(candidate Document) Document {
 	}, text(candidate["candidate_id"]), created, updated)
 }
 
-func legacyIDs(candidate Document) []string {
+// LegacyIDs lists the historical rows a Candidate stands for.
+func LegacyIDs(candidate Document) []string {
 	refs, ok := candidate["evidence_refs"].([]any)
 	if !ok {
 		return nil
@@ -94,16 +95,20 @@ func legacyCompleted(value any) bool {
 	}
 }
 
+// Compatible reports whether the staged-task list shows a pending Candidate in place of historical rows.
+func Compatible(candidate Document) bool {
+	return candidate["subject_kind"] == "task" && candidate["proposed_action"] == "create" &&
+		(candidate["source_surface"] == "legacy_staged" || len(LegacyIDs(candidate)) > 0)
+}
+
 func projection(legacy, candidates []Document) []Document {
 	represented := make(map[string]bool)
 	rows := make(map[string]Document)
 	for _, candidate := range candidates {
-		ids := legacyIDs(candidate)
-		if candidate["subject_kind"] != "task" || candidate["proposed_action"] != "create" ||
-			(candidate["source_surface"] != "legacy_staged" && len(ids) == 0) {
+		if !Compatible(candidate) {
 			continue
 		}
-		for _, id := range ids {
+		for _, id := range LegacyIDs(candidate) {
 			represented[id] = true
 		}
 		if candidate["status"] == "pending" {

@@ -60,7 +60,9 @@ def test_record_silence_assignment_mirrors_even_when_the_transaction_fails(monke
         policy=SimpleNamespace(projection_contention=False, projection_timing=None),
     )
     item = SimpleNamespace(capture_at=1.0, duration_seconds=2.0, live_receipt_overlap_samples=())
-    bound = SimpleNamespace(target_conversation_id='c', data_protection_level='standard', owner_id='o')
+    bound = SimpleNamespace(
+        target_conversation_id='c', data_protection_level='standard', owner_id='o', partial_record=False
+    )
     with pytest.raises(RuntimeError):
         projector.assign_record_silence(item, bound, session)
     assert mirrored == [session]
@@ -174,6 +176,7 @@ def test_artifact_cleanup_refreshes_what_it_touched(monkeypatch):
     artifacts[0]._doc.update(capture_at=datetime(2026, 10, 21, tzinfo=timezone.utc).timestamp(), duration_seconds=1)
     monkeypatch.setattr(retention.queries, 'due_artifacts', lambda *a: artifacts)
     monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda *a: [])
+    monkeypatch.setattr(retention, '_read_legal_holds', lambda _limit: [])
     store = SimpleNamespace(client=None, namespace='batch_pipeline_dev')
     now = datetime(2026, 10, 21, tzinfo=timezone.utc)
     retention.CLEANUP.reset()

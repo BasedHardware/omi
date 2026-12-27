@@ -1,13 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useParams } from '@tschk/moonshine-next/navigation';
-import {
-  findAppById,
-  getAppsV2,
-  transformToPlugin,
-  type V2AppData,
-} from '@/lib/api/public';
+import { transformToPlugin } from '@/lib/api/public';
+import { useMarketplaceApps, MarketplaceRetry } from '../useMarketplaceApps';
 import { CompactPluginCard } from '@/components/marketplace/plugin-card/CompactPluginCard';
 import { CategoryBreadcrumb } from '@/components/marketplace/CategoryBreadcrumb';
 import { BreadcrumbJsonLd, SoftwareAppJsonLd } from '@/components/seo/JsonLd';
@@ -133,47 +129,19 @@ function formatDate(dateString: string | null | undefined): string | null {
 
 export default function PluginDetailPage() {
   const { id = '' } = useParams();
-  const [plugin, setPlugin] = useState<Awaited<ReturnType<typeof findAppById>>>(null);
-  const [relatedApps, setRelatedApps] = useState<ReturnType<typeof transformToPlugin>[]>(
-    [],
-  );
-  const [loaded, setLoaded] = useState(false);
+  const { apps, loading, failed, retry } = useMarketplaceApps(id);
+  const plugin = apps?.find((app) => app.id === id);
 
   useEffect(() => {
-    let active = true;
-    let restoreMetadata: (() => void) | undefined;
-    // Get v2 apps to find related ones
-    Promise.all([findAppById(id), getAppsV2(true)]).then(([app, response]) => {
-      if (!active) return;
-      setPlugin(app);
-      if (app) {
-        restoreMetadata = applyAppDetailMetadata(app);
-        // Flatten all apps from groups
-        const rawPlugins: V2AppData[] = response.groups.flatMap((group) => group.data);
-        // Get related apps based on category
-        setRelatedApps(
-          rawPlugins
-            .map(transformToPlugin)
-            .filter(
-              (candidate) =>
-                candidate.category === app.category && candidate.id !== app.id,
-            )
-            .slice(0, 6),
-        );
-      }
-      setLoaded(true);
-    });
-    return () => {
-      active = false;
-      restoreMetadata?.();
-    };
-  }, [id]);
+    if (plugin) return applyAppDetailMetadata(plugin);
+  }, [plugin]);
 
-  if (!loaded) return <div className="min-h-screen bg-[#0B0F17]" />;
+  if (failed && !plugin) return <MarketplaceRetry retry={retry} />;
+  if (loading) return <div className="min-h-screen bg-[#0B0F17]" />;
   // An unknown id used to be a 404. moonshine's `notFound()` throws, and a
   // client route has no boundary to catch it, so the reachable equivalent is a
   // rendered not-found state with a way back to the marketplace.
-  if (!plugin) {
+  if (!apps || !plugin) {
     return (
       <div
         data-testid="app-not-found"
@@ -191,6 +159,10 @@ export default function PluginDetailPage() {
     );
   }
 
+  const relatedApps = apps
+    .filter((app) => app.category === plugin.category && app.id !== plugin.id)
+    .slice(0, 6)
+    .map(transformToPlugin);
   const categoryName = formatCategoryName(plugin.category);
   const capabilities = plugin.capabilities || [];
 
@@ -357,8 +329,8 @@ export default function PluginDetailPage() {
                       {plugin.payment_plan === 'monthly_recurring'
                         ? '(Monthly subscription)'
                         : plugin.payment_plan === 'one_time'
-                          ? '(One-time purchase)'
-                          : '(Paid)'}
+                        ? '(One-time purchase)'
+                        : '(Paid)'}
                     </span>
                   </div>
                 </div>

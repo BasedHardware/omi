@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
 import json
+import time
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Request
@@ -12,7 +13,7 @@ import os
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from utils.llm.idempotency_request import NOTES_V2_ROUTE
-from llm_gateway.gateway import idempotency
+from llm_gateway.gateway import conversation_cap, idempotency
 from utils.llm import background_flex, margin_attribution
 from llm_gateway.gateway.accounting import (
     AccountingContext,
@@ -26,6 +27,7 @@ from llm_gateway.gateway.accounting import (
 )
 from llm_gateway.gateway.proactivity_budget import attempt_scope, context_from_request
 from llm_gateway.gateway.accounting_sink import schedule_attempt_trace
+from llm_gateway.gateway.pilot_budget import authorize_pilot, pilot_fields
 from llm_gateway.gateway.dream_usage import with_dream_usage
 from llm_gateway.gateway.dream_lanes import DREAM_LANES
 from llm_gateway.gateway.auth import ServiceAuthDependency
@@ -46,7 +48,7 @@ from llm_gateway.gateway.schemas import ProviderRejection
 from llm_gateway.gateway.executor import (
     ProviderRegistry,
     execute_chat_completion,
-    BACKGROUND_FLEX_MAX_BUDGET_MS,
+    background_flex_limit_ms,
     V3_SUMMARY_LANE,
     _map_provider_failure,  # type: ignore[reportPrivateUsage]  # shared gateway failure mapper
     output_budget_for,
@@ -96,7 +98,7 @@ def _background_flex_budget(request: Request, service: str, lane: str) -> int | 
     if not (raw.isascii() and raw.isdigit() and 1 <= len(raw) <= 6):
         return None
     budget = int(raw)
-    return budget if 0 < budget <= BACKGROUND_FLEX_MAX_BUDGET_MS else None
+    return budget if 0 < budget <= background_flex_limit_ms(lane) else None
 
 
 @router.post('/v1/chat/completions', response_model=None)
@@ -181,9 +183,20 @@ async def _create_chat_completion(
             payer='byok' if credentials.mode.value == 'byok' else 'omi',
             fallback_feature=resolved_route.lane.lane_id,
         )
+        attribution = pilot_fields(request, caller)
+        if attribution:
+            accounting_context = replace(accounting_context, **attribution)
+            attempt_trace.pilot_context = accounting_context
         if caller.name == 'backend' and resolved_route.lane.lane_id in margin_attribution.LANES and not keyed_request:
             revision, input_size = margin_attribution.parse_header(request.headers.get(margin_attribution.HEADER))
             accounting_context = replace(accounting_context, margin_revision=revision, margin_input_size=input_size)
+            if accounting_context.payer == 'omi':
+                attempt_trace.conversation_budget = conversation_cap.budget_for(
+                    caller.user_uid,
+                    resolved_route.lane.lane_id,
+                    request.headers.get(margin_attribution.CONVERSATION_HEADER),
+                    request_body['messages'],
+                )
         if keyed_request:
             accounting_context = replace(
                 accounting_context,
@@ -191,6 +204,8 @@ async def _create_chat_completion(
                 idempotency_environment=keyed_request.environment,
             )
         proactivity = context_from_request(request, caller, accounting_context)
+        if proactivity is not None and attempt_trace.pilot_context is not None:
+            raise GatewayInvalidRequestError('pilot and proactivity budgets cannot be combined')
         if keyed_request and (
             proactivity is not None
             or selected_serving_route(resolved_route).primary.provider not in idempotency.PROVIDERS
@@ -295,6 +310,14 @@ async def _create_chat_completion(
                 request_id=request_id,
                 api_surface='openai_chat_completions',
             )
+        if (
+            exc.param == 'conversation_cap'
+            and resolved_route is not None
+            and resolved_route.lane.lane_id == 'omi:auto:conversation-v3-outline'
+        ):
+            # Existing builders fall back on empty content. An HTTP error instead
+            # aborts the entire lease, including unrelated conversations in the pass.
+            return _capped_outline(request_id, resolved_route.lane.lane_id, is_streaming)
         response = _error_response(exc)
         if resolved_route is not None:
             content = with_dream_usage(json.loads(bytes(response.body)), resolved_route.lane.lane_id, attempt_trace)
@@ -365,6 +388,26 @@ def _resolve_credentials(request: Request, caller: ServiceAuthDependency) -> Cre
     if forwarded:
         return build_byok_credential_context(caller, forwarded)
     return build_omi_managed_credential_context(caller)
+
+
+def _capped_outline(request_id: str, lane: str, streaming: bool) -> JSONResponse | StreamingResponse:
+    choice = {
+        'index': 0,
+        'finish_reason': 'conversation_cap',
+        'delta' if streaming else 'message': {'role': 'assistant', 'content': ''},
+    }
+    body = {
+        'id': request_id,
+        'created': int(time.time()),
+        'model': lane,
+        'choices': [choice],
+        'object': 'chat.completion.chunk' if streaming else 'chat.completion',
+    }
+    if streaming:
+        return StreamingResponse(
+            iter([f'data: {json.dumps(body)}\n\ndata: [DONE]\n\n']), media_type='text/event-stream'
+        )
+    return JSONResponse(content=body)
 
 
 def _error_response(exc: GatewayError) -> JSONResponse:
@@ -618,6 +661,8 @@ async def _prepared_streaming_iterator(
             continue
         provider_request = provider_request_for(resolved_route, provider_ref)
         _request_stream_usage(provider_request, provider_ref.provider)
+        await conversation_cap.admit(attempt_trace.conversation_budget)
+        await authorize_pilot(attempt_trace, provider_ref.provider, provider_ref.model, provider_request)
         stream = stream_chat_completion(
             provider_request,
             provider_ref=provider_ref,

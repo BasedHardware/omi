@@ -11,6 +11,8 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_locked_row.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
+import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -57,8 +59,10 @@ void main() {
   Future<void> pumpRow(
     WidgetTester tester, {
     bool locked = true,
+    String? lockReason,
     Brightness brightness = Brightness.light,
     double textScale = 1,
+    Locale locale = const Locale('en'),
     NavigatorObserver? observer,
     Widget? body,
   }) async {
@@ -74,6 +78,7 @@ void main() {
       finishedAt: DateTime.utc(2020, 1, 1, 12, 3),
       structured: Structured(_title, 'Overview', emoji: '📝'),
       isLocked: locked,
+      lockReason: lockReason,
     );
     conversations.conversations = [conversation];
     await tester.pumpWidget(
@@ -83,10 +88,11 @@ void main() {
           ChangeNotifierProvider<UsageProvider>.value(value: usage),
         ],
         child: MaterialApp(
+          locale: locale,
           theme: buildOmiTheme(brightness: brightness),
           navigatorObservers: [if (observer != null) observer],
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: const [Locale('en')],
+          supportedLocales: AppLocalizations.supportedLocales,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
@@ -175,6 +181,67 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // A note hidden only for its age (lock_reason: history) is not a recording over the limit.
+  testWidgets('a day of older notes says so, offers nothing by itself, and explains itself on tap', (tester) async {
+    usage.dispose();
+    usage = _Usage(true);
+    final routes = _Routes();
+    final row = HomeOlderNotesRow(day: DateTime(2020, 1, 1), count: 3);
+    await pumpRow(tester, observer: routes, body: HomeOlderNotesRowView(row: row));
+    await tester.pumpAndSettle();
+    expect(routes.pushed, hasLength(1), reason: 'only the page itself: no offer opened');
+    expect(find.text('3 older notes'), findsOneWidget);
+    expect(find.text('Over 30 days old · not deleted'), findsOneWidget);
+    expect(find.textContaining('waiting'), findsNothing);
+    expect(find.text('Unlock'), findsNothing);
+
+    await tester.tap(find.text('3 older notes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Older than 30 days'), findsOneWidget);
+    expect(find.textContaining('Pro shows the older ones again.'), findsOneWidget);
+    expect(find.textContaining('Nothing is deleted. You can export everything in Settings, under Data & Privacy.'),
+        findsOneWidget);
+    expect(find.text('See plans'), findsOneWidget);
+  });
+
+  testWidgets('without plans to sell the explanation names no plan', (tester) async {
+    usage.dispose();
+    usage = _Usage(false);
+    await pumpRow(tester, body: HomeOlderNotesRowView(row: HomeOlderNotesRow(day: DateTime(2020, 1, 1), count: 1)));
+    await tester.tap(find.text('1 older note'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Nothing is deleted.'), findsOneWidget);
+    expect(find.textContaining('Pro'), findsNothing);
+    expect(find.text('See plans'), findsNothing);
+  });
+
+  testWidgets('a single older note in a list explains itself instead of opening the plans', (tester) async {
+    usage.dispose();
+    usage = _Usage(true);
+    final routes = _Routes();
+    await pumpRow(tester, observer: routes, lockReason: 'history');
+    await tester.pumpAndSettle();
+    expect(routes.pushed, hasLength(1), reason: 'no offer opened by itself');
+    expect(find.text('Upgrade'), findsNothing);
+    await tester.tap(find.byKey(const Key('locked_preview_action')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Nothing is deleted.'), findsOneWidget);
+  });
+
+  test('the reason survives the wire and the cache; other locks have none', () {
+    final wire = ServerConversation(
+      id: 'c',
+      createdAt: DateTime.utc(2020),
+      structured: Structured('', ''),
+      isLocked: true,
+      lockReason: 'history',
+    ).toJson();
+    expect(wire['lock_reason'], 'history');
+    expect(ServerConversation.fromJson(wire).isOlderThanPlan, isTrue);
+    expect(ServerConversation.fromJson({...wire}..remove('lock_reason')).isOlderThanPlan, isFalse);
+    expect(ServerConversation.fromJson({...wire, 'is_locked': false}).isOlderThanPlan, isFalse);
+  });
+
   HomeLockedRow lockedDay(int conversations, {int held = 0}) => HomeLockedRow(
         day: DateTime(2020, 1, 1),
         conversations: [
@@ -207,17 +274,51 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('the locked row gives its title and subtitle two lines next to Unlock', (tester) async {
+  testWidgets('at default text size Unlock sits trailing, and at large text stacks below subtitle without clipping',
+      (tester) async {
     usage.dispose();
     usage = _Usage(true);
-    await pumpRow(tester, textScale: 2, body: HomeLockedRowView(row: lockedDay(1)));
-    for (final text in ['1 recording waiting', 'Kept safe · unlock to read']) {
-      expect(tester.widget<Text>(find.text(text)).maxLines, 2, reason: text);
-      expect(tester.renderObject<RenderParagraph>(find.text(text)).size.height,
+    await pumpRow(tester, textScale: 1, body: HomeLockedRowView(row: lockedDay(1)));
+    expect(tester.getRect(find.text('Unlock')).left,
+        greaterThanOrEqualTo(tester.getRect(find.text('Kept safe · unlock to read')).right));
+    expect(tester.widget<Text>(find.text('1 recording waiting')).maxLines, 2);
+    expect(tester.widget<Text>(find.text('Kept safe · unlock to read')).maxLines, 2);
+
+    for (final scale in [2.0, 53 / 17]) {
+      await pumpRow(tester, textScale: scale, body: HomeLockedRowView(row: lockedDay(1)));
+      final titleRect = tester.getRect(find.text('1 recording waiting'));
+      final subRect = tester.getRect(find.text('Kept safe · unlock to read'));
+      final unlockRect = tester.getRect(find.text('Unlock'));
+      expect(subRect.top, greaterThanOrEqualTo(titleRect.bottom), reason: 'subtitle sits below title at $scale');
+      expect(unlockRect.top, greaterThanOrEqualTo(subRect.bottom), reason: 'Unlock stacks below subtitle at $scale');
+      for (final text in ['1 recording waiting', 'Kept safe · unlock to read', 'Unlock']) {
+        expect(tester.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines, isFalse,
+            reason: '$text must not truncate at textScale $scale');
+      }
+      final unlockButton = find.ancestor(of: find.text('Unlock'), matching: find.byType(HomeRowAction));
+      expect(tester.getRect(unlockButton).height, greaterThanOrEqualTo(44));
+      expect(tester.getRect(unlockButton).height,
           greaterThan(tester.renderObject<RenderParagraph>(find.text('Unlock')).size.height),
-          reason: '$text wraps to a second line instead of ending after one');
+          reason: 'Unlock pill must expand taller than its AX5 label instead of clipping at 44pt');
+      expect(tester.takeException(), isNull);
     }
-    expect(tester.takeException(), isNull);
+    for (final entry in {
+      const Locale('de'): ('1 Aufnahme wartet', 'Sicher aufbewahrt · zum Lesen freischalten', 'Freischalten'),
+      const Locale('ru'): (
+        '1 ожидающая запись',
+        'Надёжно сохранено · разблокируйте, чтобы прочитать',
+        'Разблокировать',
+      ),
+    }.entries) {
+      await pumpRow(tester, locale: entry.key, textScale: 53 / 17, body: HomeLockedRowView(row: lockedDay(1)));
+      final (titleText, subText, btnText) = entry.value;
+      expect(tester.getRect(find.text(btnText)).top, greaterThanOrEqualTo(tester.getRect(find.text(subText)).bottom));
+      for (final text in [titleText, subText, btnText]) {
+        expect(tester.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines, isFalse,
+            reason: '$text in ${entry.key.languageCode} must not truncate at AX5');
+      }
+      expect(tester.takeException(), isNull);
+    }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -227,7 +328,11 @@ void main() {
     final routes = _Routes();
     await pumpRow(tester, observer: routes, body: HomeLockedRowView(row: lockedDay(1)));
     expect(find.text('1 recording waiting'), findsOneWidget);
-    expect(find.text('Kept safe · upgrade to process'), findsOneWidget);
+    expect(find.text('Kept safe · processing paused'), findsOneWidget);
+    expect(find.textContaining(RegExp('upgrade', caseSensitive: false)), findsNothing);
+    final shell = tester.widget<HomeRowShell>(find.byType(HomeRowShell));
+    expect(shell.onTap, isNull);
+    expect(shell.trailing, isNull);
     expect(find.text('Unlock'), findsNothing);
     final before = routes.pushed.length;
     await tester.tap(find.text('1 recording waiting'));

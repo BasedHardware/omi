@@ -1,6 +1,7 @@
 package githubreleases_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -174,7 +175,7 @@ func TestAnEmptyPageEndsTheListAndNothingMatchingIsEmpty(t *testing.T) {
 	}
 }
 
-func TestAPageThatFailsAfterEarlierPagesFailsTheWholeRefreshAndReturnsNothing(t *testing.T) {
+func TestAPageThatFailsAfterEarlierPagesFailsTheRefreshAndCarriesWhatWasRead(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name   string
@@ -185,9 +186,15 @@ func TestAPageThatFailsAfterEarlierPagesFailsTheWholeRefreshAndReturnsNothing(t 
 		{"a server error", 502, `{"message":"bad gateway"}`, rules.CauseStatus},
 		{"a secondary rate limit", 403, `{"message":"rate limit"}`, rules.CauseRateLimited},
 		{"too many requests", 429, `{}`, rules.CauseRateLimited},
-		{"a 200 that is an object, not a list", 200, `{"message":"moved"}`, rules.CauseNotAList},
 		{"a 200 cut short", 200, `[{"tag_name":"Omi_CV1_v9.9"`, rules.CauseTransport},
+		{"a 200 that is not JSON", 200, `<html>`, rules.CauseNotJSON},
+		{"junk after a valid release", 200, `[{"tag_name":"Omi_CV1_v3.0.24"},"junk"]`, rules.CauseNotJSON},
+		{"null tag", 200, `[{"tag_name":null}]`, rules.CauseNotJSON},
+		{"missing tag", 200, `[{}]`, rules.CauseNotJSON},
+		{"numeric tag", 200, `[{"tag_name":42}]`, rules.CauseNotJSON},
+		{"null release", 200, `[null]`, rules.CauseNotJSON},
 	}
+	const first = 20 // page 1's firmware tags
 	for _, c := range cases {
 		g := newGitHub(t, func(page int) (int, string) {
 			if page == 1 {
@@ -196,9 +203,24 @@ func TestAPageThatFailsAfterEarlierPagesFailsTheWholeRefreshAndReturnsNothing(t 
 			return c.status, c.body
 		})
 		listing := g.client(t, "", newClock()).List(t.Context(), live{}, rules.FirmwareTag)
-		if listing.Outcome != rules.FetchFailed || listing.Raw != nil || listing.Cause != c.want {
-			t.Errorf("%s: outcome=%d kept=%d cause=%q, want failed with nothing and %q", c.name, listing.Outcome, len(listing.Raw), listing.Cause, c.want)
+		// Python keeps what the earlier pages collected (U1); the store decides whether to serve it.
+		if listing.Outcome != rules.FetchFailed || len(listing.Raw) != first || listing.Cause != c.want {
+			t.Errorf("%s: outcome=%d kept=%d cause=%q, want failed with page 1's %d and %q", c.name, listing.Outcome, len(listing.Raw), listing.Cause, first, c.want)
 		}
+	}
+}
+
+func TestNonListPageFailsRefresh(t *testing.T) {
+	t.Parallel()
+	g := newGitHub(t, func(page int) (int, string) {
+		if page == 1 {
+			return 200, pageOf(t, 1, 100)
+		}
+		return 200, `{"message":"moved"}`
+	})
+	listing := g.client(t, "", newClock()).List(t.Context(), live{}, rules.FirmwareTag)
+	if listing.Outcome != rules.FetchFailed || listing.Cause != rules.CauseNotJSON || len(listing.Raw) == 0 || g.requests.Load() != 2 {
+		t.Errorf("outcome=%d kept=%d requests=%d, want failure with partial results from page 1", listing.Outcome, len(listing.Raw), g.requests.Load())
 	}
 }
 
@@ -255,5 +277,70 @@ func TestARefreshForARequestThatEndedAsksNothingAndDoesNotCountAgainstGitHub(t *
 	}
 	if listing := client.List(t.Context(), live{}, func(string) bool { return true }); listing.Cause == rules.CauseBreakerOpen {
 		t.Error("cancelled refreshes must not open the breaker")
+	}
+}
+
+func TestARequestThatEndsWhileAPageIsInFlightIsCancelledNotAGitHubFailure(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	g := newGitHub(t, func(page int) (int, string) {
+		if page == 1 {
+			return 200, pageOf(t, 1, 100)
+		}
+		cancel() // the caller goes away while page 2 is being answered
+		time.Sleep(50 * time.Millisecond)
+		return 200, pageOf(t, 2, 10)
+	})
+	client := g.client(t, "", newClock())
+	listing := client.List(ctx, live{}, rules.FirmwareTag)
+	if listing.Outcome != rules.FetchFailed || listing.Cause != rules.CauseCancelled || listing.Raw != nil {
+		t.Fatalf("outcome=%d cause=%q kept=%d, want cancelled with nothing", listing.Outcome, listing.Cause, len(listing.Raw))
+	}
+}
+
+func TestNullPageFailsButEmptyListEndsPagination(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		body   string
+		failed bool
+	}{{"null", true}, {"[]", false}} {
+		g := newGitHub(t, func(int) (int, string) { return 200, tc.body })
+		listing := g.client(t, "", newClock()).List(t.Context(), live{}, rules.FirmwareTag)
+		if (listing.Outcome == rules.FetchFailed) != tc.failed {
+			t.Errorf("body=%s outcome=%d", tc.body, listing.Outcome)
+		}
+	}
+}
+
+func TestOneReleaseIsReadByItsExactTagAndAMissingOneDoesNotOpenTheBreaker(t *testing.T) {
+	const tag = "v0.12.600+12600-macos"
+	c := newClock()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/repos/BasedHardware/omi/releases/tags/"+tag {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if _, err := w.Write([]byte(`{"tag_name":"` + tag + `"}`)); err != nil {
+			t.Errorf("write: %v", err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := githubreleases.New(githubreleases.Config{Base: server.URL}, safehttp.NewBreakers(c), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	for range 20 {
+		if raw, found := client.ByTag(t.Context(), "v0.0.0+0-macos"); found {
+			t.Fatalf("found %s", raw)
+		}
+	}
+	if raw, found := client.ByTag(t.Context(), tag); !found || string(raw) != `{"tag_name":"`+tag+`"}` {
+		t.Errorf("ByTag = %s, %t", raw, found)
+	}
+	server.Close()
+	if _, found := client.ByTag(t.Context(), tag); found {
+		t.Error("an unreachable GitHub answered")
 	}
 }

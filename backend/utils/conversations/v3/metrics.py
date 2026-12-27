@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from threading import Lock
 
+from utils.observability import ambient as ambient_metrics
 from prometheus_client import Counter, Histogram, Gauge
 
 from config import reliability_experiments
@@ -46,15 +47,60 @@ def safe_metric(fn: Callable[[], None]) -> None:
 
 
 RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and processing outcomes', ['outcome'])
-BLOCKED = Counter(
-    'omi_conversations_v3_blocked_total', 'Deterministic reconcile conflicts parked behind owner backoff', ['reason']
+FINAL_REFUSALS = Counter(
+    'omi_conversations_v3_reconcile_final_refusals_total',
+    'Reconcile refusals observed on the configured last delivery, not confirmed Cloud Tasks deletions',
+    ['task_type', 'reason'],
 )
+PARK_DECISIONS = Counter(
+    'omi_conversations_v3_park_decisions_total',
+    'Background park events by set-aside decision and rejected document kind',
+    ['decision', 'rejected_kind'],
+)
+BACKOFF_OWNERS = Counter(
+    'omi_conversations_v3_backoff_owners_total',
+    'Owners parked over two hours with loaded pending speech, sampled at most once per owner per 75 minutes',
+    ['reason'],
+)
+RECENT_SPEECH_BLOCKED = Counter(
+    'omi_conversations_v3_recent_speech_blocked_total',
+    'Confirmed background park events with recent unplaced speech in the loaded recordings',
+    ['reason'],
+)
+BLOCKED = Counter(
+    'omi_conversations_v3_blocked_total',
+    'Deterministic reconcile conflicts parked behind owner backoff. An owner whose builder has committed nothing for '
+    'a day parks about once an hour, so one hour of over_a_day parks is about how many owners stand still',
+    ['reason', 'stopped'],
+)
+RECENT_SPEECH_BLOCKED.labels('account_deletion')
+for _reason in (
+    'document_too_large',
+    'multiple_open_conversations',
+    'recording_decode_unavailable',
+    'request_too_large',
+    'target_deleted',
+    'target_exists',
+    'v3_derived_budget',
+    'v3_multipart_budget',
+    'v3_multipart_writer_disabled',
+    'v3_source_closure_budget',
+):
+    BACKOFF_OWNERS.labels(_reason)
+    RECENT_SPEECH_BLOCKED.labels(_reason)
+    BLOCKED.labels(_reason, 'over_a_day')  # From zero: increase() misses the first count of a new series.
 SET_ASIDE = Counter(
     'omi_conversations_v3_set_aside_total',
     'Pending recordings a park set aside from seeding so the rest of the backlog is placed, by blocked reason; '
-    'outcome full is a park whose list had no room',
+    'outcome full is a park whose list had no room. source_deleted counts recordings their owner deleted, and is no park',
     ['reason', 'outcome'],
 )
+# Export a baseline before the first deletion or unreadable backfill source.
+for _outcome in ('set_aside', 'left'):
+    SET_ASIDE.labels('source_deleted', _outcome)
+for _stopped in ('under_a_day', 'over_a_day'):
+    BLOCKED.labels('backfill_source_unreadable', _stopped)
+
 END_LOCK_WAIT_SECONDS = Histogram(
     'omi_conversations_v3_end_lock_wait_seconds',
     'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '
@@ -102,6 +148,16 @@ WINDOW_CAP_CUTS = Counter(
     'omi_conversations_v3_window_cap_cuts_total', 'Cap boundaries that created a successor in a live projection'
 )
 ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows adopted as a replanned prior')
+QUARANTINED_PENDING = Counter(
+    'omi_conversations_v3_quarantined_pending_total',
+    'Stale pending recordings set aside at each sweep, including owners with other runnable work',
+)
+SWEEP_STEPS = Counter(
+    'omi_conversations_v3_sweep_steps_total',
+    'Recovery sweep phases: finished when a phase returned, failed per owner, row or phase that raised, '
+    'stopped when consecutive failed wakes ended a phase early, paused when a switch kept the phase from running',
+    ['phase', 'outcome'],
+)
 PENDING_AGE = Histogram(
     'omi_conversations_v3_pending_age_seconds', 'Pending recording age', buckets=(60, 300, 600, 1800, 3600, 86400)
 )
@@ -148,7 +204,7 @@ def observe_projection_rows(rows, existing, now):
             and (prior.get('home_hidden') or prior.get('home_hidden_reason') != 'wearer_recognition_uncertain')
         ):
             safe_metric(lambda: UNCERTAIN_SHOWN.inc())
-        if row['id'] not in existing:
+        if not row.get('home_hidden') and (row['id'] not in existing or prior.get('home_hidden')):
             safe_metric(lambda: VISIBLE_LATENCY.observe(max(0, (now - row['started_at']).total_seconds())))
 
 
@@ -437,6 +493,9 @@ def _end_clock(row):
 def observe_server_to_summary(row, now):
     end, ended_at = _end_clock(row)
     landed_at = row.get(SPEECH_LANDED_FIELD)
+    seconds = ambient_metrics.summary_seconds(row, now.timestamp())
+    if seconds is not None:
+        ambient_metrics.END_TO_SUMMARY.observe(seconds)
     # A source transcript transaction stamps this clock, and the builder carries the latest stamp from
     # the sources used by this window. Pending/admission stamps on the summary row can be written after
     # grouping and would hide that time. Older projections without a landing stamp do not enter this series.
@@ -686,6 +745,30 @@ def outline_called(labels):
     safe_metric(lambda: OUTLINE_CALLS.labels(path, miss).inc())
 
 
+# Which tier each builder outline dispatch took, and why Standard when it was not Flex
+# (service._outline_route). Bounded enum, never an account or content label.
+OUTLINE_ROUTES = (
+    'flex',
+    'claim_refused',
+    'not_background',
+    'unfinished',
+    'manual_end',
+    'publication_deadline',
+    'pass_window',
+)
+OUTLINE_ROUTE = Counter(
+    'omi_conversations_v3_outline_route_total',
+    'Builder outline dispatches by route: flex, or the reason the call went to streaming Standard',
+    ['route'],
+)
+for _route in OUTLINE_ROUTES:
+    OUTLINE_ROUTE.labels(_route)
+
+
+def outline_routed(route):
+    safe_metric(lambda: OUTLINE_ROUTE.labels(route).inc())
+
+
 NON_V3 = Gauge(
     'omi_conversations_v3_active_pendant_users_legacy',
     'Daily active pendant users whose latest capture is not a recording',
@@ -724,10 +807,10 @@ def observe_word_floor(legacy_below: bool, script_aware_below: bool) -> None:
 
 AUDIO_PURGES = Counter(
     'omi_conversations_v3_audio_purges_total',
-    'Released-recording audio purge steps: custody invalidated, held, intake purge pending or failed, audio erased',
+    'Released-recording audio purge steps: custody invalidated, held, intakes or Go speech unfinished, audio erased',
     ['outcome'],
 )
-for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'erased'):
+for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'go_waiting', 'erased'):
     AUDIO_PURGES.labels(outcome)
 
 
@@ -788,3 +871,12 @@ def measure_reconcile_writes(caller):
             yield
         finally:
             safe_metric(lambda: RECONCILE_BILLED_WRITES.labels(caller).observe(writes.total))
+
+
+OUTLINE_REPLAY = Counter(
+    'omi_conversations_v3_outline_replay_total', 'Exact lookups after ordinary outline misses', ['result']
+)
+OUTLINE_REPLAY_INPUT = Counter(
+    'omi_conversations_v3_outline_replay_estimated_input_tokens_total',
+    'Estimated prompt text tokens avoided on exact replay (four characters per token)',
+)

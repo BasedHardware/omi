@@ -1,5 +1,7 @@
 'use client';
 
+import { startConversationLink } from '@/lib/conversationOpen';
+
 import { useMemo } from 'react';
 import { Streamdown, defaultRehypePlugins } from 'streamdown';
 import { useRouter } from '@tschk/moonshine-next/navigation';
@@ -39,12 +41,7 @@ export function ChatMarkdown({
               aria-label={`Open source ${index}: ${memories[index - 1].structured.title}`}
               className="mx-0.5 inline-flex min-w-5 items-center justify-center rounded-full bg-bg-quaternary px-1.5 text-xs font-medium no-underline"
               onClick={(event) => {
-                if (
-                  !event.metaKey &&
-                  !event.ctrlKey &&
-                  !event.shiftKey &&
-                  !event.altKey
-                ) {
+                if (startConversationLink(memories[index - 1].id, event)) {
                   event.preventDefault();
                   router.push(destination);
                 }

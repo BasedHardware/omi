@@ -242,6 +242,7 @@ abstract class DeviceConnection {
       final deviceState = _mapTransportStateToDeviceState(transportState);
       if (_connectionState != deviceState) {
         _connectionState = deviceState;
+        _features = null;
         if (deviceState == DeviceConnectionState.connected) {
           _connectionEpoch++;
           onPhysicalConnectionEstablished();
@@ -589,6 +590,15 @@ abstract class DeviceConnection {
 
   RingInfo? get lastRingInfo => null;
 
+  /// Whether the pendant's RTC was valid when this physical connection was
+  /// established, captured before time sync updates the device clock.
+  /// `null` when unknown, unsupported, or not yet probed.
+  bool? get rtcValidAtConnect => null;
+
+  /// Whether this device was already locally paired on this phone before this
+  /// connection ran `_markDevicePaired`. `null` when unknown.
+  bool? get wasLocallyPairedBeforeConnect => null;
+
   int get ringEffectiveCaps => lastRingInfo?.effectiveCaps ?? 0;
 
   bool get ringLivePersistEnabled => false;
@@ -722,12 +732,13 @@ abstract class DeviceConnection {
   Future<StreamSubscription<List<int>>?> performGetAccelListener({void Function(int)? onAccelChange});
 
   Future<int> getFeatures() async {
-    if (_features != null) return _features!;
-    if (await isConnected()) {
-      _features = await performGetFeatures();
-      return _features!;
-    }
-    return 0;
+    if (_features case final features?) return features;
+    if (!await isConnected()) return 0;
+    final epoch = _connectionEpoch;
+    final features = await performGetFeatures();
+    // 0 is also what a failed or empty read returns, so it is never kept.
+    if (features != 0 && epoch == _connectionEpoch) _features = features;
+    return features;
   }
 
   Future<int> performGetFeatures();

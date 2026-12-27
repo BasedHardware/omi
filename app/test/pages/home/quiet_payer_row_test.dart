@@ -16,6 +16,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
@@ -23,6 +24,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -46,6 +48,9 @@ UserSubscriptionResponse _response({
   String? stripeId = 'sub_monthly',
   PaymentIssue? issue,
   bool cancelAtPeriodEnd = false,
+  HeldAudioSummary? heldAudio,
+  ProcessingBacklog? backlog,
+  CloudHeldAudio? cloudHeld,
 }) =>
     UserSubscriptionResponse(
       subscription: Subscription(
@@ -60,6 +65,9 @@ UserSubscriptionResponse _response({
       insightsGainedUsed: 0,
       showSubscriptionUi: true,
       paymentIssue: issue,
+      heldAudio: heldAudio,
+      processingBacklog: backlog,
+      cloudHeldAudio: cloudHeld,
     );
 
 ServerConversation _conversation(String id, Duration age) => ServerConversation(
@@ -77,8 +85,6 @@ class _FakeDevice extends ChangeNotifier implements DeviceProvider {
 
   @override
   BtDevice? connectedDevice;
-  @override
-  BtDevice? pairedDevice;
   @override
   bool isConnecting = false;
 
@@ -129,6 +135,53 @@ class _FakeWal extends Fake implements Wal {}
 
 final _free = _response(plan: PlanType.basic, stripeId: null);
 
+/// Each way a subscription read says the server holds or deferred this account's audio.
+final _serverHolds = <String, ({HeldAudioSummary? held, ProcessingBacklog? backlog, CloudHeldAudio? cloud})>{
+  'the server holds audio': (
+    held: const HeldAudioSummary(seconds: 1800, resetAt: 0, retainLive: false, count: 3),
+    backlog: null,
+    cloud: null,
+  ),
+  'an older held summary counts only seconds': (
+    held: const HeldAudioSummary(seconds: 1800, resetAt: 0, retainLive: false),
+    backlog: null,
+    cloud: null,
+  ),
+  'the processing backlog holds audio': (
+    held: null,
+    backlog: const ProcessingBacklog(state: 'capped', heldAudioCount: 2, heldAudioSeconds: 900),
+    cloud: null,
+  ),
+  'the processing backlog deferred conversations': (
+    held: null,
+    backlog: const ProcessingBacklog(state: 'waiting_choice', deferredConversations: 4),
+    cloud: null,
+  ),
+  'audio is held in the cloud': (held: null, backlog: null, cloud: const CloudHeldAudio(count: 1, seconds: 600)),
+};
+
+UserSubscriptionResponse _holding(
+  ({HeldAudioSummary? held, ProcessingBacklog? backlog, CloudHeldAudio? cloud}) hold, {
+  bool free = false,
+}) =>
+    _response(
+      plan: free ? PlanType.basic : PlanType.unlimitedV2,
+      stripeId: free ? null : 'sub_monthly',
+      heldAudio: hold.held,
+      backlog: hold.backlog,
+      cloudHeld: hold.cloud,
+    );
+
+/// A read that carries the fields with nothing in them: live retention on, no backlog.
+UserSubscriptionResponse _nothingHeld({bool free = false}) => _holding(
+      (
+        held: const HeldAudioSummary(seconds: 0, resetAt: 0, retainLive: true),
+        backlog: const ProcessingBacklog(state: 'none', budgetExhausted: false),
+        cloud: null,
+      ),
+      free: free,
+    );
+
 class _World {
   _World(UserSubscriptionResponse response) : usage = UsageProvider(subscriptionRequest: () async => response);
 
@@ -141,7 +194,6 @@ class _World {
   final v3 = _FakeV3();
   int monthlyReads = 0;
   int ownerFlagReads = 0;
-  final exposures = <String>[];
 }
 
 Future<_World> _pump(
@@ -150,20 +202,19 @@ Future<_World> _pump(
   bool? monthly = true,
   List<ServerConversation>? conversations,
   BtDevice? paired,
-  BtDevice? remembered,
   BtDevice? connected,
+  DateTime? Function()? lastConnection,
   double textScale = 1,
   void Function(_World)? before,
   bool planRead = true,
   bool? ownerFlag = false,
-  String ownerArm = 'test',
   HomeProvider? home,
 }) async {
   final world = _World(response ?? _response());
   addTearDown(world.usage.dispose);
   if (planRead) await world.usage.fetchSubscription();
   world.conversations.conversations = conversations ?? [_conversation('old', const Duration(days: 6))];
-  world.device.pairedDevice = paired ?? _omi;
+  await SharedPreferencesUtil().btDeviceSet(paired ?? _omi);
   world.device.connectedDevice = connected;
   before?.call(world);
   final row = QuietPayerRow(
@@ -171,14 +222,12 @@ Future<_World> _pump(
       world.monthlyReads++;
       return monthly;
     },
-    rememberedDevice: () => remembered ?? _none,
+    lastPendantConnection: lastConnection,
     devicePage: () => const Scaffold(body: Text('device page')),
     readOwnerFlag: () async {
       world.ownerFlagReads++;
       return ownerFlag;
     },
-    assignOwnerArm: (_) => ownerArm,
-    recordOwnerExposure: world.exposures.add,
   );
   await tester.pumpWidget(
     MultiProvider(
@@ -221,7 +270,7 @@ void main() {
   setUp(() async {
     QuietPayerRow.resetSession();
     AnalyticsManager.resetForTesting();
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'reader'});
     PackageInfo.setMockInitialValues(
       appName: 'Omi Test',
       packageName: 'com.omi.test',
@@ -312,10 +361,17 @@ void main() {
     expect(_row, findsNothing);
   });
 
-  testWidgets('a pairing remembered before the device is read still counts as a paired Omi', (tester) async {
-    await _pump(tester, paired: _none, remembered: _omi);
-    expect(_row, findsOneWidget);
-  });
+  for (final (uid, shows) in [('next', false), ('reader', true)]) {
+    testWidgets('after Sign Out the Omi $uid sees is ${shows ? 'their own' : 'not theirs, so no row'}', (tester) async {
+      await SharedPreferencesUtil().saveStringList('pairedDeviceIds:reader', [_omi.id]);
+      await SharedPreferencesUtil().btDeviceSet(_omi);
+      await clearPreferencesForSignOut();
+      SharedPreferencesUtil().uid = uid;
+      await _pump(tester);
+      expect(SharedPreferencesUtil().btDevice.id, _omi.id);
+      expect(_row, shows ? findsOneWidget : findsNothing);
+    });
+  }
 
   testWidgets('largest text keeps the row on screen', (tester) async {
     tester.view.physicalSize = const Size(402, 874);
@@ -388,7 +444,7 @@ void main() {
       'with a conversation in the last 5 days': (t) =>
           _pump(t, conversations: [_conversation('recent', const Duration(days: 4, hours: 23))]),
       'before the conversation list has anything': (t) => _pump(t, conversations: []),
-      'for a phone-mic-only user with no Omi paired': (t) => _pump(t, paired: _none, remembered: _none),
+      'for a phone-mic-only user with no Omi paired': (t) => _pump(t, paired: _none),
       'for another brand of device': (t) =>
           _pump(t, paired: BtDevice(name: 'Plaud', id: 'CC:DD', type: DeviceType.plaud, rssi: 0)),
       'while the Omi is connected': (t) => _pump(t, connected: _omi),
@@ -411,15 +467,45 @@ void main() {
     });
   });
 
-  group('every other owner, in the mobile-home-quiet-owner-row test', () {
+  group('shows nothing when the Omi recorded but nothing reached the list', () {
+    for (final hold in _serverHolds.entries) {
+      testWidgets('when ${hold.key}, and the plan is not read', (tester) async {
+        final world = await _pump(tester, response: _holding(hold.value));
+        expect(_row, findsNothing);
+        expect(world.monthlyReads, 0);
+        expect(await events(tester), isNot(contains('Subscription Quiet Row Shown')));
+      });
+    }
+
+    testWidgets('when the pendant connected in the last 5 days', (tester) async {
+      final world = await _pump(tester, lastConnection: () => _now.subtract(const Duration(days: 4, hours: 23)));
+      expect(_row, findsNothing);
+      expect(world.monthlyReads, 0);
+    });
+
+    testWidgets('when the app stored a pendant connection in the last 5 days', (tester) async {
+      SharedPreferencesUtil().uid = 'reader-uid';
+      PendantAbsence(now: () => _now.subtract(const Duration(days: 2))).recordConnection('reader-uid');
+      await _pump(tester);
+      expect(_row, findsNothing);
+    });
+
+    testWidgets('still shows with empty held fields and a pendant last connected 6 days ago', (tester) async {
+      SharedPreferencesUtil().uid = 'reader-uid';
+      PendantAbsence(now: () => _now.subtract(const Duration(days: 6))).recordConnection('reader-uid');
+      await _pump(tester, response: _nothingHeld());
+      expect(_row, findsOneWidget);
+    });
+  });
+
+  group('every other owner, while the mobile-home-quiet-owner-row-v2 rule is on', () {
     setUp(() => SharedPreferencesUtil().uid = 'owner-uid');
 
-    testWidgets('a paying monthly reader keeps today\'s row, outside the test', (tester) async {
+    testWidgets('a paying monthly reader keeps their row without the rule', (tester) async {
       final world = await _pump(tester, ownerFlag: true);
 
       expect(_row, findsOneWidget);
       expect(world.ownerFlagReads, 0);
-      expect(world.exposures, isEmpty);
       final shown = await sent(tester, 'Subscription Quiet Row Shown');
       expect(shown, hasLength(1));
       expect(shown.single, isNot(contains('owner_audience')));
@@ -428,7 +514,7 @@ void main() {
       expect((await sent(tester, 'Subscription Quiet Row Tapped')).single, isNot(contains('owner_audience')));
     });
 
-    testWidgets('a free owner in the test arm sees the same row and is exposed once', (tester) async {
+    testWidgets('every enrolled free owner sees the same row', (tester) async {
       tester.view.physicalSize = const Size(402, 300);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -438,7 +524,6 @@ void main() {
       expect(find.text('No recordings in 5 days'), findsOneWidget);
       expect(find.text('Check your Omi.'), findsOneWidget);
       expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
-      expect(world.exposures, ['test']);
       expect(world.monthlyReads, 0);
       await writeSurfaceRender(tester, 'home-row-quiet-owner');
 
@@ -446,7 +531,6 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       final again = await _pump(tester, response: _free, ownerFlag: true);
       expect(_row, findsOneWidget);
-      expect(again.exposures, isEmpty, reason: 'once per app session');
       expect(again.ownerFlagReads, 0, reason: 'an on answer holds for the session');
 
       final shown = await sent(tester, 'Subscription Quiet Row Shown');
@@ -458,41 +542,35 @@ void main() {
       expect((await sent(tester, 'Subscription Quiet Row Tapped')).single, containsPair('owner_audience', 1));
     });
 
-    testWidgets('a Stripe owner on a yearly, trial or discounted price is in the test', (tester) async {
-      final world = await _pump(tester, monthly: false, ownerFlag: true);
+    testWidgets('a Stripe owner on a yearly, trial or discounted price sees it too', (tester) async {
+      await _pump(tester, monthly: false, ownerFlag: true);
       expect(_row, findsOneWidget);
-      expect(world.exposures, ['test']);
     });
 
-    testWidgets('control records the exposure and shows nothing', (tester) async {
-      final world = await _pump(tester, response: _free, ownerFlag: true, ownerArm: 'control');
-      expect(_row, findsNothing);
-      expect(world.exposures, ['control']);
-      expect(await events(tester), isNot(contains('Subscription Quiet Row Shown')));
+    testWidgets('still shows with empty held fields and a pendant last connected 6 days ago', (tester) async {
+      PendantAbsence(now: () => _now.subtract(const Duration(days: 6))).recordConnection('owner-uid');
+      await _pump(tester, response: _nothingHeld(free: true), ownerFlag: true);
+      expect(_row, findsOneWidget);
     });
 
     for (final flag in [false, null]) {
-      testWidgets('a rule that is ${flag == null ? 'unreadable' : 'off'} shows nothing and exposes nobody',
-          (tester) async {
+      testWidgets('a rule that is ${flag == null ? 'unreadable' : 'off'} shows nothing', (tester) async {
         final world = await _pump(tester, response: _free, ownerFlag: flag);
         expect(world.ownerFlagReads, 1);
         expect(_row, findsNothing);
-        expect(world.exposures, isEmpty);
         expect(await events(tester), isNot(contains('Subscription Quiet Row Shown')));
       });
     }
 
-    testWidgets('the exposure waits for the Home tab', (tester) async {
+    testWidgets('the rule is read on the Home tab', (tester) async {
       final home = HomeProvider()..setIndex(HomeProvider.tasksTab);
       addTearDown(home.dispose);
       final world = await _pump(tester, response: _free, ownerFlag: true, home: home);
       expect(world.ownerFlagReads, 0);
-      expect(world.exposures, isEmpty);
 
       home.setIndex(HomeProvider.homeTab);
       await tester.pump();
       await tester.pump();
-      expect(world.exposures, ['test']);
       expect(_row, findsOneWidget);
     });
 
@@ -514,7 +592,7 @@ void main() {
           response: _free,
           ownerFlag: true,
           conversations: [_conversation('recent', const Duration(days: 4, hours: 23))]),
-      'with no Omi paired': (t) => _pump(t, response: _free, ownerFlag: true, paired: _none, remembered: _none),
+      'with no Omi paired': (t) => _pump(t, response: _free, ownerFlag: true, paired: _none),
       'while a conversation is processing': (t) => _pump(t,
           response: _free,
           ownerFlag: true,
@@ -545,12 +623,19 @@ void main() {
         SharedPreferencesUtil().uid = '';
         return _pump(t, response: _free, ownerFlag: true);
       },
+      for (final hold in _serverHolds.entries)
+        'when ${hold.key}': (t) => _pump(t, response: _holding(hold.value, free: true), ownerFlag: true),
+      'when the pendant connected in the last 5 days': (t) => _pump(t,
+          response: _free, ownerFlag: true, lastConnection: () => _now.subtract(const Duration(days: 4, hours: 23))),
+      'when the app stored a pendant connection in the last 5 days': (t) {
+        PendantAbsence(now: () => _now.subtract(const Duration(days: 2))).recordConnection('owner-uid');
+        return _pump(t, response: _free, ownerFlag: true);
+      },
     };
     for (final entry in ineligible.entries) {
-      testWidgets('shows nothing and exposes nobody ${entry.key}', (tester) async {
+      testWidgets('shows nothing ${entry.key}', (tester) async {
         final world = await entry.value(tester);
         expect(_row, findsNothing);
-        expect(world.exposures, isEmpty);
         expect(world.ownerFlagReads, 0);
         expect(await events(tester), isNot(contains('Subscription Quiet Row Shown')));
       });
@@ -558,32 +643,37 @@ void main() {
   });
 
   // Full Home with the real slot and gate: flutter test --dart-define=OMI_HOME_QUIET_OWNER_ROW=1
-  // --dart-define=OMI_RENDER_OUTPUT=<dir> --plain-name 'render quiet owner row' <this file>
+  // --dart-define=OMI_RENDER_OUTPUT=<dir> --plain-name 'render quiet owner' <this file>
   if (const String.fromEnvironment('OMI_HOME_QUIET_OWNER_ROW') == '1' && surfaceRenderOutput.isNotEmpty) {
-    testWidgets('render quiet owner row in Home', (tester) async {
-      SharedPreferencesUtil().uid = 'owner-uid';
-      final usage = UsageProvider(subscriptionRequest: () async => _free);
-      addTearDown(usage.dispose);
-      await usage.fetchSubscription();
-      final v3 = ConversationsV3Provider(fetchLive: () async => const ApiSuccess(ConversationsLiveRead(v3: false)));
-      addTearDown(v3.dispose);
-      await pumpHomeShell(
-        tester,
-        brightness: Brightness.light,
-        conversations: sampleHomeConversations(_now.subtract(const Duration(days: 7))),
-        device: AuditDeviceProvider(device: sampleRenderPendant),
-        providers: [
-          ChangeNotifierProvider<UsageProvider>.value(value: usage),
-          ChangeNotifierProvider<ConversationsV3Provider>.value(value: v3),
-          ChangeNotifierProvider<SyncProvider>(create: (_) => _FakeSync()),
-        ],
-      );
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pump();
-      expect(_row, findsOneWidget);
-      await captureRenderFrame(tester, '001-mobile-ios-home-quiet-owner-row', outputDir: surfaceRenderOutput);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
+    for (final (name, response, shown) in [
+      ('001-mobile-ios-home-quiet-owner-row', _free, true),
+      ('002-mobile-ios-home-held-audio-no-quiet-row', _holding(_serverHolds.values.first, free: true), false),
+    ]) {
+      testWidgets('render quiet owner $name', (tester) async {
+        SharedPreferencesUtil().uid = 'owner-uid';
+        final usage = UsageProvider(subscriptionRequest: () async => response);
+        addTearDown(usage.dispose);
+        await usage.fetchSubscription();
+        final v3 = ConversationsV3Provider(fetchLive: () async => const ApiSuccess(ConversationsLiveRead(v3: false)));
+        addTearDown(v3.dispose);
+        await pumpHomeShell(
+          tester,
+          brightness: Brightness.light,
+          conversations: sampleHomeConversations(_now.subtract(const Duration(days: 7))),
+          device: AuditDeviceProvider(device: sampleRenderPendant),
+          providers: [
+            ChangeNotifierProvider<UsageProvider>.value(value: usage),
+            ChangeNotifierProvider<ConversationsV3Provider>.value(value: v3),
+            ChangeNotifierProvider<SyncProvider>(create: (_) => _FakeSync()),
+          ],
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+        expect(_row, shown ? findsOneWidget : findsNothing);
+        await captureRenderFrame(tester, name, outputDir: surfaceRenderOutput);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
   }
 
   test('only yearly-switch answers past the interval check count as a paid monthly price', () {

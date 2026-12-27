@@ -50,7 +50,12 @@ def no_past(month):
 def test_usage_before_the_grant_never_consumes_it():
     grants = parse_grants({'a': entry('2026-11-27T12:00', baseline=BASIC + 500)})
     left = remaining_by_grant(
-        grants, now=at('2026-11-27T13:00'), current_used=BASIC + 500, current_allowance=BASIC, month_used=no_past
+        grants,
+        uid='u',
+        now=at('2026-11-27T13:00'),
+        current_used=BASIC + 500,
+        current_allowance=BASIC,
+        month_used=no_past,
     )
     assert left == {'a': 108_000}
 
@@ -58,7 +63,12 @@ def test_usage_before_the_grant_never_consumes_it():
 def test_usage_after_the_grant_in_the_same_month_consumes_it():
     grants = parse_grants({'a': entry('2026-11-27T12:00')})
     left = remaining_by_grant(
-        grants, now=at('2026-11-28T00:00'), current_used=BASIC + 3_600, current_allowance=BASIC, month_used=no_past
+        grants,
+        uid='u',
+        now=at('2026-11-28T00:00'),
+        current_used=BASIC + 3_600,
+        current_allowance=BASIC,
+        month_used=no_past,
     )
     assert left == {'a': 104_400}
 
@@ -72,7 +82,12 @@ def test_the_month_reset_does_not_regrant_spent_seconds():
         return BASIC + 50_000
 
     left = remaining_by_grant(
-        grants, now=at('2026-12-05T00:00'), current_used=BASIC + 10_000, current_allowance=BASIC, month_used=november
+        grants,
+        uid='u',
+        now=at('2026-12-05T00:00'),
+        current_used=BASIC + 10_000,
+        current_allowance=BASIC,
+        month_used=november,
     )
     # 50,000 spent in November plus 10,000 over December's own allowance.
     assert left == {'a': 48_000}
@@ -82,7 +97,12 @@ def test_the_month_reset_does_not_regrant_spent_seconds():
 def test_december_usage_within_the_renewed_allowance_spends_no_credit():
     grants = parse_grants({'a': entry('2026-11-27T12:00')})
     left = remaining_by_grant(
-        grants, now=at('2026-12-02T00:00'), current_used=9_000, current_allowance=BASIC, month_used=lambda m: BASIC
+        grants,
+        uid='u',
+        now=at('2026-12-02T00:00'),
+        current_used=9_000,
+        current_allowance=BASIC,
+        month_used=lambda m: BASIC,
     )
     assert left == {'a': 108_000}
 
@@ -92,7 +112,12 @@ def test_overage_is_allocated_once_in_grant_order():
         {'later': entry('2026-11-27T14:00', seconds=7_200), 'first': entry('2026-11-27T12:00', seconds=3_600)}
     )
     left = remaining_by_grant(
-        grants, now=at('2026-11-28T00:00'), current_used=BASIC + 5_000, current_allowance=BASIC, month_used=no_past
+        grants,
+        uid='u',
+        now=at('2026-11-28T00:00'),
+        current_used=BASIC + 5_000,
+        current_allowance=BASIC,
+        month_used=no_past,
     )
     assert left == {'first': 0, 'later': 5_800}
 
@@ -104,7 +129,9 @@ def test_a_later_grant_never_regains_seconds_from_one_that_expired_before_it():
     new = entry('2026-11-20T00:00', seconds=1_000, baseline=BASIC + 50)
     grants = parse_grants({'old': old, 'new': new})
     now = at('2026-11-28T00:00')
-    left = remaining_by_grant(grants, now=now, current_used=BASIC + 150, current_allowance=BASIC, month_used=no_past)
+    left = remaining_by_grant(
+        grants, uid='u', now=now, current_used=BASIC + 150, current_allowance=BASIC, month_used=no_past
+    )
     assert left == {'old': 50, 'new': 900}
     assert support_credit.usable_seconds(grants, left, now) == 900
 
@@ -116,7 +143,7 @@ def test_where_expiry_falls_inside_a_segment_the_usable_grant_pays_first():
     grants = parse_grants({'old': old, 'new': new})
     now = at('2026-11-20T00:00')
     left = remaining_by_grant(
-        grants, now=now, current_used=BASIC + 150, current_allowance=BASIC, month_used=lambda m: 0
+        grants, uid='u', now=now, current_used=BASIC + 150, current_allowance=BASIC, month_used=lambda m: 0
     )
     assert left['new'] == 850
     assert support_credit.usable_seconds(grants, left, now) == 850
@@ -131,7 +158,12 @@ def test_a_past_month_uses_the_smallest_recorded_plan_allowance():
         }
     )
     left = remaining_by_grant(
-        grants, now=at('2026-12-02T00:00'), current_used=0, current_allowance=BASIC, month_used=lambda m: BASIC + 1_000
+        grants,
+        uid='u',
+        now=at('2026-12-02T00:00'),
+        current_used=0,
+        current_allowance=BASIC,
+        month_used=lambda m: BASIC + 1_000,
     )
     # November is charged against 18,000 (the smaller), not 90,000.
     assert left == {'a': 99_000, 'b': 100_000}
@@ -140,7 +172,9 @@ def test_a_past_month_uses_the_smallest_recorded_plan_allowance():
 def test_expired_grants_are_not_usable_and_pruned_when_nothing_live_needs_them():
     grants = parse_grants({'old': entry('2026-10-01T00:00', days=10)})
     now = at('2026-11-28T00:00')
-    left = remaining_by_grant(grants, now=now, current_used=BASIC, current_allowance=BASIC, month_used=lambda m: 0)
+    left = remaining_by_grant(
+        grants, uid='u', now=now, current_used=BASIC, current_allowance=BASIC, month_used=lambda m: 0
+    )
     assert support_credit.usable_seconds(grants, left, now) == 0
     assert retained(grants, now) == []
 
@@ -180,6 +214,7 @@ def sub():
     announcements_stub.compare_versions = lambda a, b: 0
     client_stub = ModuleType('database._client')
     client_stub.get_customer_firestore_client = MagicMock()
+    client_stub.run_transactional = MagicMock()
     # scripts.support.ops imports dsar_export, which reads these at import time while this stub is live.
     client_stub.get_data_plane_firestore_client = MagicMock()
     client_stub.get_firestore_client = MagicMock()
@@ -194,6 +229,10 @@ def sub():
 
 
 def situate(monkeypatch, sub, *, used: int, credit=None, plan=PlanType.basic, read_error=None):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'someone-else')
     monkeypatch.delenv('SUPPORT_TRANSCRIPTION_CREDIT_ENABLED', raising=False)
     monkeypatch.setattr(sub.users_db, 'is_byok_active', lambda uid: False, raising=False)
@@ -204,14 +243,16 @@ def situate(monkeypatch, sub, *, used: int, credit=None, plan=PlanType.basic, re
     monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': used})
     reads = []
 
-    def read(uid):
+    def read(uid, *, include_credit, **kwargs):
+        if not include_credit:
+            return None, None, None
         reads.append(uid)
         if read_error:
             raise read_error
-        return credit
+        return None, credit, None
 
-    monkeypatch.setattr(support_credit, 'read_credit', read)
-    monkeypatch.setattr(support_credit.time, 'time', lambda: at('2026-11-28T00:00'))
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
+    monkeypatch.setattr(sub.time, 'time', lambda: at('2026-11-28T00:00'))
     return reads
 
 
@@ -228,20 +269,19 @@ def test_a_spent_credit_keeps_todays_exhausted_answer(monkeypatch, sub):
     assert (allowance.mode, allowance.reason) == ('on_device', 'plan_allowance_exhausted')
 
 
-def test_a_failed_credit_read_keeps_todays_exhausted_answer(monkeypatch, sub):
+def test_a_failed_credit_read_is_retryable(monkeypatch, sub):
     situate(monkeypatch, sub, used=BASIC, read_error=RuntimeError('blip'))
-    assert sub.resolve_transcription_allowance('uid').reason == 'plan_allowance_exhausted'
+    assert sub.resolve_transcription_allowance('uid').reason == 'allowance_unavailable'
 
 
-def test_a_malformed_credit_is_no_credit_so_the_exhausted_answer_stands(monkeypatch, sub):
+def test_malformed_credit_is_retryable(monkeypatch, sub):
     situate(monkeypatch, sub, used=BASIC, credit={'a': 'oops'})
-    allowance = sub.resolve_transcription_allowance('uid')
-    assert (allowance.mode, allowance.reason) == ('on_device', 'plan_allowance_exhausted')
+    assert sub.resolve_transcription_allowance('uid').reason == 'allowance_unavailable'
 
 
 def test_unreadable_past_usage_for_a_valid_credit_is_transient(monkeypatch, sub):
     situate(monkeypatch, sub, used=BASIC, credit={'a': entry('2026-11-20T00:00')})
-    monkeypatch.setattr(support_credit.time, 'time', lambda: at('2026-12-02T00:00'))
+    monkeypatch.setattr(sub.time, 'time', lambda: at('2026-12-02T00:00'))
     monkeypatch.setattr(
         support_credit, 'past_month_used', lambda uid, month: (_ for _ in ()).throw(CreditUnreadable('x'))
     )
@@ -264,7 +304,7 @@ def test_the_kill_switch_ignores_stored_credit(monkeypatch, sub):
 
 
 def test_users_within_their_allowance_never_read_the_credit(monkeypatch, sub):
-    reads = situate(monkeypatch, sub, used=100, credit={'a': entry('2026-11-27T12:00')})
+    reads = situate(monkeypatch, sub, plan=PlanType.plus, used=100, credit={'a': entry('2026-11-27T12:00')})
     assert sub.resolve_transcription_allowance('uid').reason == 'plan_within_allowance'
     assert reads == []
 
@@ -282,9 +322,13 @@ def test_a_caller_may_pass_the_credit_it_already_read(monkeypatch, sub):
 class FakeTx:
     def __init__(self):
         self.updates = []
+        self.sets = []
 
     def update(self, ref, data):
         self.updates.append((ref, data))
+
+    def set(self, ref, data):
+        self.sets.append((ref, data))
 
 
 @pytest.fixture
@@ -458,3 +502,56 @@ def test_status_reports_a_malformed_map_instead_of_failing(cli):
     result = cli.command.status(args, SimpleNamespace(apply=False), record)
     assert result['grants'][0]['stored_keys'] == ['bad'] and 'plan' not in result
     assert result['held_units'] == 6
+
+
+def test_free_support_credit_spent_below_display_limit_does_not_renew(monkeypatch, sub):
+    credit = {'a': entry('2026-11-27T12:00', seconds=60, baseline=0)}
+    situate(monkeypatch, sub, used=60, credit=credit)
+    assert sub.resolve_transcription_allowance('uid').reason == 'plan_allowance_exhausted'
+    monkeypatch.setattr(sub.time, 'time', lambda: at('2026-12-01T00:00'))
+    monkeypatch.setattr(support_credit, 'past_month_used', lambda uid, month: 60)
+    assert sub.resolve_transcription_allowance('uid', usage={}).reason == 'plan_allowance_exhausted'
+
+
+@pytest.mark.parametrize('raw', [None, {'bad': 'entry'}])
+def test_default_exhausted_credit_error_keeps_main_parking_answer(monkeypatch, sub, raw):
+    situate(monkeypatch, sub, used=BASIC)
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
+    read = MagicMock(return_value=raw, side_effect=RuntimeError('synthetic') if raw is None else None)
+    monkeypatch.setattr(support_credit, 'read_credit', read)
+    assert sub.resolve_transcription_allowance('uid').reason == 'plan_allowance_exhausted'
+    read.assert_called_once_with('uid')
+
+
+def test_default_monthly_plan_spends_before_support_credit(monkeypatch, sub):
+    situate(monkeypatch, sub, used=BASIC - 1)
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
+    credit = {'a': entry('2026-11-27T12:00', seconds=60, baseline=0)}
+    assert sub.resolve_transcription_allowance('uid', support_credit=credit).remaining_seconds == 1
+    assert (
+        sub.resolve_transcription_allowance(
+            'uid', usage={'transcription_seconds': BASIC + 5}, support_credit=credit
+        ).remaining_seconds
+        == 55
+    )
+    monkeypatch.setattr(sub.time, 'time', lambda: at('2026-12-01T00:00'))
+    monkeypatch.setattr(support_credit, 'past_month_used', lambda uid, month: BASIC + 5)
+    assert (
+        sub.resolve_transcription_allowance(
+            'uid', usage={'transcription_seconds': BASIC}, support_credit=credit
+        ).remaining_seconds
+        == 55
+    )
+
+
+@pytest.mark.parametrize('gate,left', [('false', 60), ('true', 0)])
+def test_past_grant_charges_against_the_selected_policy(monkeypatch, gate, left):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
+    grants = parse_grants({'a': entry('2026-11-20T00:00', seconds=60, baseline=0)})
+    remaining = remaining_by_grant(
+        grants, uid='u', now=at('2026-12-02T00:00'), current_used=0, current_allowance=0, month_used=lambda m: 60
+    )
+    assert remaining == {'a': left}

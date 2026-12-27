@@ -11,10 +11,11 @@ import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
-/// Routing owner for pendant Standard capture. No server capability, model,
-/// disk admission, or demand evidence means the existing streaming path.
+/// Journals pendant or phone mic audio on a local-preview socket. A missing
+/// grant or disk admission leaves audio on the ordinary capture path.
 class MobileStandardBatch {
   MobileStandardBatch({
     required this.buffer,
@@ -24,6 +25,7 @@ class MobileStandardBatch {
     required this.ownerUid,
     required this.now,
     this.onSpeech,
+    this.onSilenceChanged,
     this.hasCommittedIndexedEndPrefix,
     PendantRingCustody? custody,
     bool Function()? sealOnOpen,
@@ -44,6 +46,10 @@ class MobileStandardBatch {
   /// recording. Feeds the end-of-recording clock, which the chunk seal below
   /// never clears.
   void Function(String? recordingSessionId, DateTime at, int? windowRevision)? onSpeech;
+
+  /// Only on VAD edges. Null cancels the quiet deadline on resumed speech.
+  final void Function(String recordingSessionId, DateTime? lastSpeech)? onSilenceChanged;
+  String? _speechRecording;
   MobileBatchVad? _vad;
   bool _serverAllowed = false;
   String? _authorizedUid;
@@ -62,15 +68,9 @@ class MobileStandardBatch {
   final Stopwatch inferenceTime = Stopwatch();
   int vadAudioSamples = 0;
 
-  bool _localPreview = false;
   bool _bufferReady = false;
 
-  /// The current authorization is a local-preview grant: the phone renders an
-  /// on-device preview, so every pendant frame is journaled whether or not the
-  /// transcript is on screen. Same expiry as the authorization it rides on.
-  bool get localPreview => _localPreview;
-
-  /// Authorized, but the journal is still loading its model/disk check. Frames
+  /// Authorized, but the journal is still completing the disk check. Frames
   /// arriving now are refused (today's WAL path) only until it is ready.
   bool get warmingUp => !_closed && _serverAllowed && !_ready && _initializing;
 
@@ -132,16 +132,9 @@ class MobileStandardBatch {
     return tagged && !buffer.failed;
   }
 
-  /// The client stopped honouring a local-preview grant (a per-session gate
-  /// flipped). Ordinary Standard batch rules, including visibility, apply
-  /// again; the authorization and its expiry are unchanged.
-  void dropLocalPreview() => _localPreview = false;
-
-  /// Authorization is connection-scoped and expires. Reconnect obtains a
-  /// fresh integration inventory and cohort decision from the server.
-  void authorize(bool allowed, {bool localPreview = false}) {
+  /// The local-preview authorization is connection-scoped and expires.
+  void authorize(bool allowed) {
     _serverAllowed = allowed;
-    _localPreview = allowed && localPreview;
     _authorizedUid = ownerUid();
     _authorizedAt = now();
     if (!allowed) buffer.seal();
@@ -155,22 +148,44 @@ class MobileStandardBatch {
       _bufferReady = true;
       final bytes = await freeDiskBytes();
       if (bytes == null || bytes < 512 * 1024 * 1024 || _closed) return;
-      await _inference;
-      await _vad?.close();
-      _vad = null;
-      final model = await loadVad();
-      if (_closed) {
-        await model.close();
-        return;
-      }
-      _vad = model;
+      if (_vad != null) _disableVad();
       _ready = true;
       _lastSpaceCheck = now();
+      unawaited(_loadVadAsync());
     } catch (_) {
       // Initialization failure retains today's live/WAL path.
       _ready = false;
     } finally {
       _initializing = false;
+    }
+  }
+
+  Future<void> _loadVadAsync() async {
+    final generation = ++_generation;
+    try {
+      final model = await loadVad();
+      if (_closed || generation != _generation || !_ready) {
+        await model.close();
+        return;
+      }
+      _vad = model;
+    } catch (_) {
+      if (!_closed && generation == _generation) _disableVad();
+    }
+  }
+
+  int _generation = 0;
+
+  void _disableVad() {
+    final vad = _vad;
+    _vad = null;
+    _lastSpeech = null;
+    final recording = _speechRecording;
+    if (recording != null) onSilenceChanged?.call(recording, null);
+    _speechRecording = null;
+    buffer.seal();
+    if (vad != null) {
+      _inference = _inference.then((_) => vad.close()).catchError((Object _) {});
     }
   }
 
@@ -182,13 +197,11 @@ class MobileStandardBatch {
       ownerUid().isNotEmpty &&
       ownerUid() == _authorizedUid &&
       _authorizedAt != null &&
-      now().difference(_authorizedAt!) < const Duration(minutes: 2) &&
-      // Ordinary Standard batch hands visible audio back to live STT. A
-      // local-preview session never does: the preview is on-device.
-      (_localPreview || !visibility.value.transcriptVisible);
+      now().difference(_authorizedAt!) < const Duration(minutes: 2);
 
   /// Called at the actual packet routing boundary, before ordinary safety WAL
   /// and WS delivery. A true return suppresses BOTH for exactly this packet.
+  @hotPath
   bool route(
     List<int> payload, {
     required BleAudioCodec codec,
@@ -234,37 +247,48 @@ class MobileStandardBatch {
     // Bound the inference queue. Overload is treated as speech/unknown; its
     // original frames are already safe, and max chunk latency stays at the
     // buffer's file cap (60s by default).
+    final vad = _vad;
+    if (vad == null) return true;
     if (_queued < 32) {
       _queued++;
-      final vad = _vad!;
       final samples = codec.getFrameSize();
       _inference = _inference.then((_) async {
         inferenceTime.start();
         try {
+          if (_vad != vad) return;
           final probability = await vad.probability(payload);
+          if (_vad != vad) return;
           vadAudioSamples += samples;
           if (probability >= 0.35) {
+            if (recordingSessionId != null && (_lastSpeech == null || _speechRecording != recordingSessionId)) {
+              onSilenceChanged?.call(recordingSessionId, null);
+            }
+            _speechRecording = recordingSessionId;
             _lastSpeech = clock;
             onSpeech?.call(recordingSessionId, clock, windowRevision);
           }
-          if (_lastSpeech != null && clock.difference(_lastSpeech!) >= const Duration(seconds: 2)) {
-            buffer.seal();
-            _lastSpeech = null;
-          }
+          _closeSilenceEdge(clock, recordingSessionId);
         } catch (_) {
-          _ready = false;
-          buffer.seal();
+          if (_vad == vad) _disableVad();
         } finally {
           inferenceTime.stop();
           _queued--;
         }
       });
     } else {
-      // A VAD unable to keep pace returns subsequent packets to live capture.
-      _ready = false;
-      buffer.seal();
+      _disableVad();
     }
     return true;
+  }
+
+  void _closeSilenceEdge(DateTime clock, String? recordingSessionId) {
+    if (_lastSpeech != null && clock.difference(_lastSpeech!) >= const Duration(seconds: 2)) {
+      buffer.seal();
+      if (recordingSessionId != null && _speechRecording == recordingSessionId) {
+        onSilenceChanged?.call(recordingSessionId, _lastSpeech);
+      }
+      _lastSpeech = null;
+    }
   }
 
   Future<void> _checkSpace() async {
@@ -282,10 +306,8 @@ class MobileStandardBatch {
 
   void visibilityChanged() {
     // Reliability experiment vendor_recognizer_on_opened_app: opening a transcript page seals the phone
-    // file being written in a local-preview session too, so the stored text behind the live words
-    // arrives sooner. Off: a local-preview session leaves the open file to its own rules.
-    final sealPreviewToo = _sealOnOpen();
-    if (visibility.value.transcriptVisible && (!_localPreview || sealPreviewToo)) buffer.seal();
+    // file so the stored text behind the live words arrives sooner.
+    if (visibility.value.transcriptVisible && _sealOnOpen()) buffer.seal();
   }
 
   Future<void> close() => _closing ??= _close();

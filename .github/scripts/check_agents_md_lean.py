@@ -35,7 +35,8 @@ BUDGETS: dict[str, tuple[int, int]] = {
     # backend/docs/; budget lowered to the trimmed size + ~10% headroom.
     "backend/AGENTS.md": (175, 17_000),
     # Set to its size at creation. backend-go/tools/archcheck also caps it at 60 lines.
-    "backend-go/AGENTS.md": (54, 3_689),
+    # 2026-12-15: +3 lines for the rollout-gates rule (ruling: R-20261215-01).
+    "backend-go/AGENTS.md": (57, 3_985),
     # main grew this with Codemagic release-pipeline detail after the budget was
     # first set from a stale base; recalibrated to current main + headroom.
     # 2026-11: INV-6/gauntlet, release-train, and analytics detail moved to

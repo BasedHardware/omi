@@ -6,7 +6,7 @@ import re
 
 from google.cloud import firestore
 
-from database import conversations
+from database import conversations, recording_cuts
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.transcript_pointer import TranscriptBlobAbsent, TranscriptShredded
@@ -137,7 +137,7 @@ def repair(client, uid, donor_id, *, mode='preview', receipt=None):
             if mode == 'apply':
                 raise sync_custody.CustodyBlocked('preview_changed')
             return {'outcome': 'no_claims', 'chain': [*path, cid]}
-        if any(raw.get('deleted_spans') for raw in path.values()):
+        if any(recording_cuts.shows_deletion(raw) for raw in path.values()):
             raise sync_custody.CustodyBlocked('deletion_custody')
         patches = sync_custody.transfer(decode(cid, row), donors, lambda card: decode(card, read(card)))
         prior = {}

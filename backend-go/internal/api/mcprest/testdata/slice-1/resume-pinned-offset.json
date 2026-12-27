@@ -15,6 +15,7 @@
       "completed_at": null,
       "conversation_id": null,
       "source": "legacy",
+      "owner": null,
       "updated_at": null,
       "deleted": null
     }

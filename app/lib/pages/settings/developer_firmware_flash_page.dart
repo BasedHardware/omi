@@ -52,6 +52,7 @@ class _DeveloperFirmwareFlashPageState extends State<DeveloperFirmwareFlashPage>
         firmwareNotInstalledMessage(l10n, widget.device, observedFirmwareVersion ?? ''),
       FirmwareUpdateFailure.noReconnect => l10n.firmwareUpdateUnconfirmedMessage,
       FirmwareUpdateFailure.download => l10n.firmwareDownloadFailedMessage,
+      FirmwareUpdateFailure.bluetoothOff => l10n.pairingBluetoothOff,
       FirmwareUpdateFailure.install => l10n.firmwareUpdateFailedMessage,
       null => _error,
     };

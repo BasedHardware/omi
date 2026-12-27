@@ -277,6 +277,16 @@ settles, one-time rules are applied, or a fresher users snapshot is used; no all
 * **The ledger's `app_platform` header is written only by `desktop_proactivity`**, so request-level
   platform is unavailable; platform comes from the users cohort join.
 * **Stripe is a snapshot**, not history. `plan_revenue_daily.snapshot_date` says so on every row.
+  A date's book is written once, by the first run that reaches it (first snapshot wins, 2026-12-20):
+  a later gap-fill or explicit rerun keeps the earlier rows, and only a same-day rerun replaces
+  them. The scheduled run writes the frontier's book first (`run_unit_cost.py --book-only`), so a
+  run that fails later still leaves that day's `snapshot_date`. Before this, a failed run
+  (2026-12-05, 12-07, 12-16, 12-17) left its snapshot day empty and the next run's gap-fill moved
+  the date under its own `snapshot_date`; Omi TV's MRR by plan drew those days as holes. The board
+  also bridges up to 3 missing days between two books that differ by at most 3%, marked
+  "Carried from".
+  A failed execution (after its retry) alerts through
+  `backend/deploy/monitoring/finops-unit-cost-job-failed.alert.json`; bind the team channel when applying.
 
 ## Measured STT invoices (optional, company totals)
 
@@ -824,7 +834,9 @@ table and load the frontier only; use the explicit backfill below for history.
 
 The private margin decisions define basis **2026-11-28.1**. The flags mean:
 
-- `in_margin_basis` = **variable cost** (the variable-margin numerator); it implies `in_all_in`.
+- `in_margin_basis` = **variable cost** (the variable-margin diagnostic's numerator); it implies `in_all_in`.
+  Margin 50 is not this: it is the trial-adjusted gross margin on Real Prod COGS (`in_all_in` +
+  `saas_product_runtime` + `saas_posthog`), profit basis `2026-12-18.1` (below).
 - `in_all_in` = all-in cost.
 - neither = **memo**: kept for transparency, never in a margin total (`basis_class = memo`).
 
@@ -850,23 +862,27 @@ projection version; readers must not mix versions within a day.
 | `stt_modulate_run_rate` | mercury / estimate (30-day cash ÷ 30) | yes | yes | variable (f) |
 | `stripe_fees_subscription` | stripe_api / measured | yes | yes | variable (g) |
 | `pinecone` | mercury / estimate (invoice ÷ days) | yes | yes | variable (i) |
-| `saas_product_runtime` | mercury / run rate × class share (David 2026-12-06 Option A: monthly P&L memo) | no | no | memo |
-| `saas_posthog` | mercury / PostHog bank rate (David 2026-12-06 Option A: monthly P&L memo) | no | no | memo |
-| `saas_engineering_tooling`, `saas_unknown` | mercury / run rate × class share (David 2026-12-06 Split A cleanup / Option A) | no | no | memo |
+| `saas_product_runtime` | Mercury named runtime vendors; included once in Real Prod COGS | no | no | memo |
+| `saas_posthog` | Mercury PostHog bank rate; included once in Real Prod COGS | no | no | memo |
+| `saas_engineering_tooling` | Mercury named engineering vendors | no | no | memo |
 | `infra_non_gcp` | mercury / measured run rate | yes | no | fixed |
-| `saas_coding_plans` | Mercury named recurring coding plans at their vendor cadence, transferred from engineering tooling | no | no | memo |
-| `saas_company_overhead`, `saas_one_time` | mercury / run rate × class share; listed one-time charges | no | no | memo (ruling 18) |
+| `saas_coding_plans` | Mercury named recurring coding plans at their vendor cadence, separate from engineering tooling | no | no | memo |
+| `saas_company_overhead`, `saas_one_time` | Mercury remainder and listed one-time charges | no | no | memo (ruling 18) |
 | `stripe_fees_other` | stripe_api / measured | no | no | memo (g) |
 | `saas_anthropic_seats`, `xai`, `replicate` | mercury / measured cash | no | no | memo (b, c) |
 | `stt_modulate_modelled` | prometheus / estimate | no | no | crosscheck (f): never a cost |
 
-**SaaS classes (ruling 18, R4).** The Mercury SaaS run rate (`saas_tooling`, no longer a
-ledger line; PostHog filtered out before cadence detection) is split as the margin
-producer's `method.saas_split`: PostHog added once at its bank run rate (trailing 30
-posted days / 30.4375), the listed one-time charges (memo; a list above the run rate
-makes that day's split unavailable), and the recurring remainder by
-the dated class shares projected from the KB `all_in.saas_class_shares` (product
-runtime, engineering tooling and unknown in all-in; company overhead memo).
+**SaaS classes.** Before deploying the producer, add `product_runtime_vendors`
+and `engineering_tooling_vendors` to the private `adjustments.saas_classes` in both
+basis files. Keep the old shares through the rollback window for older producers.
+Both lists use vendor map keys and exclude separate lines such as coding plans and
+PostHog. The producer uses the same retained history and annual cadence for each
+group, moves listed one-time charges to their memo, and assigns the remaining
+non-product spend to overhead. It no longer emits `saas_unknown`. PostHog keeps
+its separate bank rate (30 posted days / 30.4375). For each unmatched SaaS
+merchant above $200 in the latest 30 posted days, the pull logs a
+`mercury_unmatched_saas` warning with the rank, total, and window end.
+Merchant names stay in memory.
 
 Retired in 2026-11-28.1: `saas_tooling` (now its class lines), `agent_tooling_claude_code` (the $80 cap), `stripe_fees`
 (all fees), the rate × MRR `stripe_fees_subscription` estimate, payment-day
@@ -954,16 +970,46 @@ Stripe subscription line present), `current_basis`, MRR from `plan_revenue_daily
 revenue = MRR ÷ 30.44 (reported cash MRR, ruling h), daily margins, 7-day means and margins
 (NULL unless all 7 days are complete and current), and Option A trial-adjusted fields
 (`trial_credit_usd_day`, `trial_adjusted_variable_margin_pct`,
-`trial_adjusted_variable_margin_pct_7d` from `2026-11-08` onward). The TV wall, the KB
-daily series and the hourly meter read this view or the rows under it.
+`trial_adjusted_variable_margin_pct_7d` from `2026-11-08` onward; variable and all-in margins are
+labelled diagnostics). The TV wall, the KB daily series and the hourly meter read this view or the rows
+under it; the TV Software profit tile headlines `prepaid_basis_monthly_software_profit_usd_7d` and
+`prepaid_basis_gross_margin_pct_7d` when `profit_headline_basis_version` is `2026-12-18.1`.
 
 **Stripe trial conversion (`pull_stripe.py --trial-start`).** Reuses the subscription
 scan plus paid invoices to write `trial_conversion_daily.json` (daily `<=31d` standard
 trials, rolling 60-day cohort conversion rates with 7-day follow-up, and expected daily
 MRR credit from `2026-11-08` onward; pre-Nov-8 stays NULL). Stored as 4 nullable
 book-wide columns on `plan_revenue_daily` (`standard_trialing_subs`,
-`long_trialing_subs`, `trial_conversion_rate`, `trial_credit_usd_day`); skipped pulls
-preserve prior values.
+`long_trialing_subs`, `trial_conversion_rate`, `trial_credit_usd_day`; `trial_conversion_rate` is the
+blended rate with prepaid and 100%-off subscriptions counted, kept for basis 2026-11-28.1, and
+`trial_conversion_rate_organic` below is the headline basis's rate); skipped pulls
+preserve prior values. On a full daily run (which writes `mrr_usd` from the same pull),
+a subscription the book already counts as paying is excluded from active trials so a
+trial converting between usage day D and the snapshot (about D+2) is counted once in
+`mrr_usd`, never also in `trial_credit_usd_day`. On a `--spend-only` backfill (which
+does not rewrite `mrr_usd`), `run_unit_cost.py` passes `--no-exclude-paying-book` and
+`update_plan_revenue_trials` only fills rows where `trial_credit_usd_day IS NULL`, so
+already-settled days keep their original trial credit and NULL-fill days are not
+undercounted.
+
+**Profit basis 2026-12-18.1 (David Zhang 2026-12-18).** The same reconstruction also writes
+three nullable columns on `plan_revenue_daily`: `prepaid_revenue_usd_day` (Shopify prepaid
+bundles and Support prepaid-term restorations, marked `shopify_order`, `prepaid_days` or
+`prepaid_code_redemption=1`, or the Shopify year code `omi_shopify_pro_year_20261102`: list price ÷
+30.44 per day over the prepaid term, only on days the book carries the subscription at $0, one
+customer once; stops at `ended_at` or an earlier `cancel_at`, never `canceled_at`; USD only),
+`trial_credit_organic_delta_usd_day` (the credit with prepaid, Shopify-coupon and 100%-off
+subscriptions out of the cohort and the credited trials, minus this run's `trial_credit_usd_day`)
+and `trial_conversion_rate_organic`. `margin_daily` adds them plus
+`prepaid_basis_revenue_day_usd`, `prepaid_basis_monthly_software_profit_usd(_7d)`,
+`prepaid_basis_gross_margin_pct_7d` and `profit_headline_basis_version` (`2026-12-18.1` from
+2026-12-19 on a row whose 7-day new-basis figures exist, else NULL; David Zhang 2026-12-19:
+Margin 50 is this basis's trial-adjusted gross margin, target ≥ 50% on the trailing 7 settled days); the
+2026-11-28.1 profit columns stay as data only and are never a headline (David Zhang 2026-12-20). The view picks up a new
+`PROFIT_BASIS_SWITCH` only when `load_bigquery.py` next replaces it (the daily finops job). `update_plan_revenue_trials`
+fills the three on their own NULL test, so a `--spend-only` backfill adds them to settled days without
+touching their credit or MRR. The reference and the Dec 10–16 before/after are omi-workspace
+`infra/finops/margin/prepaid_basis.py` and KB `evidence/2026-12-18-profit-basis-prepaid.md`.
 
 ### Spend-only backfill (SCA-5490)
 

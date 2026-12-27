@@ -5,6 +5,7 @@ import logging
 from database.batch_pipeline_projection_protocol import DeletedTargetRefused, ProjectionReplay
 from utils.observability.fallback import record_fallback
 from utils.batch_pipeline.projection_hold_observability import HoldReason, log_projection_hold
+from utils.sync.assignment_errors import bounded_sync_assignment_subtype
 
 logger = logging.getLogger(__name__)
 
@@ -21,10 +22,21 @@ def mirror_assignment(store, session):
 
 
 def persist_disposition(
-    session, *, quarantined=False, privacy_deleted=False, hold_reason: HoldReason = 'ambiguous_generation'
+    session,
+    *,
+    quarantined=False,
+    privacy_deleted=False,
+    hold_reason: HoldReason = 'ambiguous_generation',
+    conflict_subtype: str | None = None,
 ):
     # Recheck binding, ledger ownership, predecessor and privacy after planning.
     # A competing assignment receipt wins; never replace it with a no-op.
+    if quarantined:
+        # Stored on the held receipt (closed tokens only) so holds can be told apart.
+        session.hold_reason = hold_reason
+        session.hold_conflict_subtype = (
+            bounded_sync_assignment_subtype(conflict_subtype) if conflict_subtype is not None else None
+        )
     try:
         if privacy_deleted:
             receipt = session.persist_empty(superseded=True, privacy_deleted=True)

@@ -11,7 +11,7 @@ import type { App } from "./omiApi.generated";
  * REST authority for `/v1/apps`. The hand-written mirror is retired in favor
  * of the generated DTO.
  */
-export type OmiApp = App;
+export type OmiApp = App & { review_version?: string };
 
 /**
  * App capability. The backend `App.capabilities` is typed as `Array<string>`;
@@ -108,8 +108,14 @@ export interface PayoutWithAppInfo {
   apps: PayoutApp[];
 }
 
+export interface SkippedPayoutAccount {
+  account: string;
+  apps: Pick<PayoutApp, "id" | "name">[];
+}
+
 export interface AppPayoutPage {
   payouts: PayoutWithAppInfo[];
   partial: boolean;
   nextCursor: string | null;
+  skippedAccounts?: SkippedPayoutAccount[];
 }

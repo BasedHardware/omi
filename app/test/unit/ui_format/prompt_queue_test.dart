@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omi/app_globals.dart';
 import 'package:omi/ui/prompts/prompt_queue.dart';
 
 /// Startup prompts: one at a time, highest priority first, no duplicates, nothing while busy.
@@ -120,5 +121,30 @@ void main() {
     queue.pump();
     await tester.pumpAndSettle();
     expect(shown, isEmpty);
+  });
+
+  // Signing out swaps the root navigator, so a sheet still open there never reports that it closed.
+  testWidgets('a prompt open when the account leaves does not hold up the next account', (tester) async {
+    final accountQueue = PromptQueue.instance..reset();
+    addTearDown(accountQueue.reset);
+    shown = [];
+    Widget app() => MaterialApp(navigatorKey: globalNavigatorKey, home: const Scaffold(body: SizedBox()));
+    await tester.pumpWidget(app());
+    accountQueue.enqueue('first', PromptPriority.normal, show: dialog('first'));
+    accountQueue.enqueue('waiting', PromptPriority.normal, show: dialog('waiting'));
+    accountQueue.enqueue('bluetooth', PromptPriority.low, show: dialog('bluetooth'), phoneWide: true);
+    await tester.pumpAndSettle();
+    expect(accountQueue.showingId, 'first');
+
+    resetAccountNavigator();
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+
+    // The next Home queues its own.
+    accountQueue.enqueue('second', PromptPriority.normal, show: dialog('second'));
+    await tester.pumpAndSettle();
+    await closeCurrent(tester);
+    expect(shown, ['first', 'second', 'bluetooth'], reason: 'only the phone\'s own prompt waited on');
   });
 }

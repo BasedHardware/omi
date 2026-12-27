@@ -1133,6 +1133,7 @@ final class ImportConnectorStatusStore: ObservableObject {
     availabilityText: String? = nil,
     syncedAt: Date = Date()
   ) {
+    guard RecordingOwnerScope.isAuthorized else { return }
     var metrics = metricsByID[connectorID] ?? ConnectorMetrics()
     if let sourceCount {
       metrics.sourceCount = max(sourceCount, 0)
@@ -2308,73 +2309,6 @@ struct ShimmerAppCard: View {
   }
 }
 
-// MARK: - Horizontal App Section
-
-struct HorizontalAppSection: View {
-  let title: String
-  let apps: [OmiApp]
-  let appProvider: AppProvider
-  let onSelectApp: (OmiApp) -> Void
-  var showSeeMore: Bool = false
-  var onSeeMore: (() -> Void)? = nil
-  var onViewAll: (() -> Void)? = nil
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: OmiSpacing.md) {
-      Text(title)
-        .scaledFont(size: OmiType.heading, weight: .semibold)
-        .foregroundColor(Ink.primary)
-
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: OmiSpacing.lg) {
-          ForEach(apps) { app in
-            CompactAppCard(app: app, appProvider: appProvider, onSelect: { onSelectApp(app) })
-          }
-
-          // "See more" button inline with cards
-          if showSeeMore, let onSeeMore = onSeeMore {
-            Button(action: onSeeMore) {
-              VStack(spacing: OmiSpacing.xs) {
-                ZStack {
-                  RoundedRectangle(cornerRadius: OmiChrome.chipRadius)
-                    .fill(Ink.wash)
-                    .frame(width: 56, height: 56)
-                  Image(systemName: "chevron.right")
-                    .scaledFont(size: 18, weight: .medium)
-                    .foregroundColor(Ink.secondary)
-                }
-                Text("See more")
-                  .scaledFont(size: OmiType.caption)
-                  .foregroundColor(Ink.secondary)
-              }
-              .frame(width: 70)
-            }
-            .buttonStyle(.plain)
-          } else if let onViewAll = onViewAll {
-            Button(action: onViewAll) {
-              VStack(spacing: OmiSpacing.xs) {
-                ZStack {
-                  RoundedRectangle(cornerRadius: OmiChrome.chipRadius)
-                    .fill(Ink.wash)
-                    .frame(width: 56, height: 56)
-                  Image(systemName: "chevron.right")
-                    .scaledFont(size: 18, weight: .medium)
-                    .foregroundColor(Ink.secondary)
-                }
-                Text("View all")
-                  .scaledFont(size: OmiType.caption)
-                  .foregroundColor(Ink.secondary)
-              }
-              .frame(width: 70)
-            }
-            .buttonStyle(.plain)
-          }
-        }
-      }
-    }
-  }
-}
-
 // MARK: - Grid App Section
 
 struct AppGridSection: View {
@@ -2627,122 +2561,6 @@ struct AppActionButton: View {
   }
 }
 
-// MARK: - Filter Sheet
-
-struct AppFilterSheet: View {
-  @ObservedObject var appProvider: AppProvider
-  var onDismiss: (() -> Void)? = nil
-
-  @Environment(\.dismiss) private var environmentDismiss
-
-  private func dismissSheet() {
-    if let onDismiss = onDismiss {
-      onDismiss()
-    } else {
-      environmentDismiss()
-    }
-  }
-
-  var body: some View {
-    VStack(spacing: 0) {
-      // Header
-      HStack {
-        Text("Filters")
-          .scaledFont(size: OmiType.heading, weight: .semibold)
-          .foregroundColor(Ink.primary)
-
-        Spacer()
-
-        if hasActiveFilters {
-          Button("Clear All") {
-            appProvider.clearFilters()
-            Task { await appProvider.searchApps() }
-          }
-          .scaledFont(size: OmiType.body)
-          .foregroundColor(Ink.secondary)
-        }
-
-        DismissButton(action: dismissSheet)
-      }
-      .padding()
-
-      Divider()
-        .background(Ink.rowFill)
-
-      ScrollView {
-        VStack(alignment: .leading, spacing: OmiSpacing.xxl) {
-          // Categories
-          VStack(alignment: .leading, spacing: OmiSpacing.md) {
-            Text("Category")
-              .scaledFont(size: OmiType.body, weight: .semibold)
-              .foregroundColor(Ink.primary)
-
-            FlowLayout(spacing: OmiSpacing.sm) {
-              ForEach(appProvider.categories) { category in
-                FilterChip(
-                  label: category.title,
-                  isSelected: appProvider.selectedCategory == category.id
-                ) {
-                  if appProvider.selectedCategory == category.id {
-                    appProvider.selectedCategory = nil
-                  } else {
-                    appProvider.selectedCategory = category.id
-                  }
-                  Task { await appProvider.searchApps() }
-                }
-              }
-            }
-          }
-
-          // Capabilities
-          VStack(alignment: .leading, spacing: OmiSpacing.md) {
-            Text("Capability")
-              .scaledFont(size: OmiType.body, weight: .semibold)
-              .foregroundColor(Ink.primary)
-
-            FlowLayout(spacing: OmiSpacing.sm) {
-              ForEach(appProvider.capabilities) { capability in
-                FilterChip(
-                  label: capability.title,
-                  isSelected: appProvider.selectedCapability == capability.id
-                ) {
-                  if appProvider.selectedCapability == capability.id {
-                    appProvider.selectedCapability = nil
-                  } else {
-                    appProvider.selectedCapability = capability.id
-                  }
-                  Task { await appProvider.searchApps() }
-                }
-              }
-            }
-          }
-
-          // Other filters
-          VStack(alignment: .leading, spacing: OmiSpacing.md) {
-            Text("Other")
-              .scaledFont(size: OmiType.body, weight: .semibold)
-              .foregroundColor(Ink.primary)
-
-            Toggle("Show installed only", isOn: $appProvider.showInstalledOnly)
-              .toggleStyle(OmiToggleStyle())
-              .foregroundColor(Ink.secondary)
-              .onChange(of: appProvider.showInstalledOnly) { _, _ in
-                Task { await appProvider.searchApps() }
-              }
-          }
-        }
-        .padding()
-      }
-    }
-    .frame(width: 400, height: 450)
-    .background(Ink.surface)
-  }
-
-  private var hasActiveFilters: Bool {
-    appProvider.selectedCategory != nil || appProvider.selectedCapability != nil || appProvider.showInstalledOnly
-  }
-}
-
 // MARK: - Filter Chip
 
 struct FilterChip: View {
@@ -2792,6 +2610,14 @@ struct AppDetailSheet: View {
   /// Always read live from appProvider so state survives tab switches and sheet recreations
   var isEnabled: Bool {
     appProvider.apps.first(where: { $0.id == app.id })?.enabled ?? app.enabled
+  }
+
+  /// `app` is the copy the sheet opened with. `toggleApp` flips the value it is given, so it needs
+  /// the live state, or Disable right after Install would install again.
+  private var liveApp: OmiApp {
+    var live = app
+    live.enabled = isEnabled
+    return live
   }
 
   /// The primary action the detail-sheet button offers, derived once from the
@@ -2910,7 +2736,7 @@ struct AppDetailSheet: View {
                       if app.worksExternally {
                         await handleInstall()
                       } else {
-                        await appProvider.toggleApp(app)
+                        await appProvider.toggleApp(liveApp)
                       }
                     case .chat:
                       if appDetails == nil {
@@ -2942,7 +2768,7 @@ struct AppDetailSheet: View {
               if isEnabled && !appProvider.isAppLoading(app.id) && !isSettingUp {
                 // Disabling is reversible, so it is not drawn as a delete (a red trash can).
                 Button("Disable") {
-                  Task { await appProvider.toggleApp(app) }
+                  Task { await appProvider.toggleApp(liveApp) }
                 }
                 .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
                 .help("Disable this app. You can enable it again any time.")
@@ -3178,7 +3004,7 @@ struct AppDetailSheet: View {
     let alreadyDone = await APIClient.shared.isAppSetupCompleted(url: completionUrl, uid: uid)
     if alreadyDone {
       isSetupCompleted = true
-      await appProvider.enableApp(app)
+      await appProvider.enableApp(liveApp)
       return
     }
 
@@ -3205,7 +3031,7 @@ struct AppDetailSheet: View {
 
   private func handleInstall() async {
     // Step 1: Try to enable. Backend returns 400 if setup is not yet complete.
-    await appProvider.enableApp(app)
+    await appProvider.enableApp(liveApp)
 
     // Step 2: If enable succeeded (no setup required), we're done.
     if isEnabled { return }
@@ -3263,7 +3089,7 @@ struct AppDetailSheet: View {
             isSettingUp = false
           }
           // Enable the app now that setup is done
-          if !isEnabled { await appProvider.enableApp(app) }
+          if !isEnabled { await appProvider.enableApp(liveApp) }
           break
         }
       }
@@ -3699,58 +3525,6 @@ struct FlowLayout: Layout {
 
       self.size.height = y + rowHeight
     }
-  }
-}
-
-// MARK: - Create App Card
-/// Simple card button for creating apps or persona
-
-struct CreateAppCard: View {
-  let icon: String
-  let iconColor: Color
-  let title: String
-  let onTap: () -> Void
-
-  @State private var isHovering = false
-
-  var body: some View {
-    HStack(spacing: OmiSpacing.md) {
-      // Icon
-      ZStack {
-        RoundedRectangle(cornerRadius: OmiChrome.smallControlRadius)
-          .fill(iconColor.opacity(0.15))
-          .frame(width: 44, height: 44)
-
-        Image(systemName: icon)
-          .scaledFont(size: OmiType.heading)
-          .foregroundColor(iconColor)
-      }
-
-      Text(title)
-        .scaledFont(size: OmiType.body, weight: .semibold)
-        .foregroundColor(Ink.primary)
-
-      Spacer()
-
-      Image(systemName: "chevron.right")
-        .scaledFont(size: OmiType.caption, weight: .medium)
-        .foregroundColor(Ink.secondary)
-    }
-    .padding(OmiSpacing.md)
-    .frame(maxWidth: .infinity)
-    .background(
-      RoundedRectangle(cornerRadius: OmiChrome.smallControlRadius)
-        .fill(isHovering ? Ink.rowFillHover : Ink.rowFill)
-        .overlay(
-          RoundedRectangle(cornerRadius: OmiChrome.smallControlRadius)
-            .stroke(iconColor.opacity(0.3), lineWidth: 1)
-        )
-    )
-    .contentShape(Rectangle())
-    .onTapGesture {
-      onTap()
-    }
-    .onHover { isHovering = $0 }
   }
 }
 

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-role-image-mirror-layer-fetch-terminal",
+  "family": "retry-classification",
+  "violated_contract": "A role-image CI build whose base images come from mirror.gcr.io must not report a mirror that briefly 404s a base-image layer blob as a check failure. BuildKit fetches a base-image layer lazily when a build step first needs it; mirror.gcr.io can serve the manifest and config for a pinned digest while one layer blob answers `not found` until its cache fills. Role Images run 50312357970 attempt 1 failed `listen-edge image / Build backend/edge/Dockerfile` (job 155193758944) at `#8 ERROR: failed to copy: httpReadSeeker: failed open: could not fetch content descriptor sha256:e62075da7899cbe9e0a91f5d70e8a166fe17d4766f7813eb2788b126ab247f20 (application/vnd.oci.image.layer.v1.tar+gzip) from remote: not found`, and attempt 2 of the same commit passed, so the Dockerfile, pinned digests and commit were not the defect. The build ran once and made the registry cache miss terminal for the whole job.",
+  "canonical_prevention": "Treat the docker build as retryable only for BuildKit's transient registry layer-fetch error (`httpReadSeeker: failed open: could not fetch content descriptor`): role_images.py retries that failure a bounded number of times with backoff and replays the captured build output on every attempt, while every other build failure stays terminal on its first attempt with its own output. Tests cover retry-then-success, bounded exhaustion and no retry for a non-transient compiler error.",
+  "canonical_prevention_artifact": [
+    "backend/scripts/role_images.py",
+    "backend/tests/unit/test_role_images.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/scripts/role_images.py",
+    "backend/tests/unit/test_role_images.py"
+  ],
+  "status": "open"
+}

@@ -25,12 +25,14 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from utils.batch_pipeline import record_seal_profile
 from utils.batch_pipeline.record_seal_budget import BudgetExhausted
+from utils.batch_pipeline.record_seal_pass import RecordingPass
 from config import refactor_modes
 from config import record_seal_repair as config
 from config import record_partial as partial_config
 from config.record_audio import record_identity
 from config import record_seal_rules as lease
 from database import record_custody_receipts
+from database import record_repair_hold as repair_hold
 from database.batch_pipeline_store import promote_record_recoveries
 from utils.batch_pipeline.record_producer_proof import leases_would_release
 from database.firestore_read_origin import read_origin
@@ -77,6 +79,9 @@ DISPOSITIONS = frozenset(
         'missing_cancel_eligible',
         'missing_cancelled',
         'missing_cancelled_fenced',
+        'deleted_cancel_eligible',
+        'deleted_cancelled',
+        'repair_hold',
     }
 )
 
@@ -138,6 +143,15 @@ def repair_one(store, storage, artifacts, path, *, flags, inventory, budget, mod
 
         record_seal_profile.enter('apply')
         return cancel_missing(store, uid, cid, now=time.time(), preview=mode == 'plan')
+    if job.get('state') == 'record_pending' and row.get('deleted') and config.jobs_enabled():
+        # Seal repair can only refuse a soft-deleted row, and a deletion is never
+        # undone, so the pending job would be rediscovered on every pass.
+        from database.record_pending_repair import cancel_deleted
+
+        record_seal_profile.enter('apply')
+        return cancel_deleted(store, uid, cid, preview=mode == 'plan')
+    if repair_hold.is_held(uid, cid):
+        return 'repair_hold'
     partial = bool(job.get('partial_coordinator') or config.jobs_enabled() and row.get('record_audio_partial'))
     if partial:
         # Aged pending/retired barriers retry only with the rollback switch on
@@ -256,7 +270,10 @@ def settled(data):
     crawled while recent stuck captures waited. Any change to the mark, upload
     revision or privacy fields makes the row eligible again on the next pass.
     """
-    if data.get('deleted') or data.get('discarded') or data.get('private_cloud_sync_enabled') is False:
+    from utils.batch_pipeline.record_seal_repair import privacy_refused_row
+
+    # Same predicate as repair's refusal, so a row without the sync flag is skipped too.
+    if privacy_refused_row(data):
         return True
     return (
         bool(data.get('record_audio_partial'))
@@ -382,11 +399,13 @@ def pending_blocker(row):
 
 
 class DiscoveryProgress:
-    """One content-free malformed-row count across all polls/legs in a run."""
+    """Share private discovery and observation state across all lanes in one coordinator."""
 
-    def __init__(self, progress):
+    def __init__(self, progress, *, recordings=None, shard=0):
         self.progress = progress
         self.malformed = set()
+        self.recordings = recordings
+        self.shard = shard
 
     def __call__(self, event):
         self.progress(event)
@@ -515,6 +534,7 @@ def discover_jobs(
         page = page_for(False, hash_after)
     budget.check()
     rows, cursor = [], None
+    recordings = progress.recordings if newest and isinstance(progress, DiscoveryProgress) else None
     for doc in page:
         budget.check()
         job = doc.to_dict() or {}
@@ -536,6 +556,8 @@ def discover_jobs(
             # the legacy single-shard path (which previously skipped silently).
             owner = int(hashlib.sha256(doc.id.encode()).hexdigest(), 16) % shards
             if shard == owner:
+                if recordings is not None:
+                    recordings.incomplete = True
                 if isinstance(progress, DiscoveryProgress):
                     progress.refuse_malformed(doc.id)
                 else:
@@ -548,6 +570,8 @@ def discover_jobs(
                 invalid_clock_counts['invalid_clock_rows'] += 1
             continue
         if not isinstance(enqueued, (int, float)) or isinstance(enqueued, bool) or not math.isfinite(enqueued):
+            if recordings is not None:
+                recordings.incomplete = True
             continue
         if urgent:
             deadline = job.get(order_field)
@@ -563,6 +587,8 @@ def discover_jobs(
         if age < (config.FRESH_MIN_AGE_SECONDS if fresh else config.JOBS_MIN_AGE_SECONDS):
             continue
         path = f'users/{uid}/conversations/{cid}'
+        if recordings is not None:
+            recordings.select(path, shard)
         if path in exclude:
             continue
         # Preserve selection/cursors even for zero or negative clocks. Only the metric is absent.
@@ -756,6 +782,7 @@ def coordinate(
     backlog=None,
 ):
     """Bound total concurrency and wall time; reap every child, including on failure."""
+    recordings = progress.recordings if isinstance(progress, DiscoveryProgress) else None
     pending, active, counts, reasons = deque(rows), [], Counter(), Counter()
     gaps, partial_reasons, blocker_outcomes = Counter(), Counter(), Counter()
     ledger_misses = 0
@@ -802,6 +829,8 @@ def coordinate(
                 try:
                     pending.extend(backlog(set(seen) | set(active_paths.values()) | {p for p, _ in fresh_pending}))
                 except (Exception, BudgetExhausted):
+                    if recordings is not None:
+                        recordings.incomplete = True
                     progress({'event': 'record_seal_repair_backlog', 'outcome': 'error'})
                 backlog_at = clock() + (0 if pending else 15)
                 now = clock()
@@ -841,6 +870,8 @@ def coordinate(
                     if is_fresh:
                         fresh_processes.add(process)
                 except Exception:
+                    if recordings is not None:
+                        recordings.incomplete = True
                     counts['error'] += 1
                     elapsed_by_disposition['error'] += max(0, round((clock() - now) * 1000))
             for process, expires, age, row_started, output in active[:]:
@@ -902,6 +933,11 @@ def coordinate(
                             'event': 'record_seal_repair_row',
                             'elapsed_ms': row_elapsed,
                             **output.profile,
+                            **(
+                                record_seal_profile.read_failure_fields(output.result)
+                                if disposition in ('read_error', 'proof_refused')
+                                else {}
+                            ),
                             'count': 1,
                             'lane': 'fresh' if process in fresh_processes else 'backlog',
                             **({'blocker': blocker} if blocker else {}),
@@ -919,6 +955,8 @@ def coordinate(
                         }
                     )
                     fresh_processes.discard(process)
+                    if recordings is not None:
+                        recordings.observe(active_paths[process], progress.shard, disposition, output.result)
                     active_paths.pop(process, None)
             if active or (fresh is not None or backlog is not None) and clock() < deadline:
                 pause(0.05)
@@ -979,6 +1017,9 @@ def row_main(payload, *, progress=lambda _: None):
         result = 'budget_exhausted'
     except Exception:
         pass
+    if result in ('read_error', 'proof_refused'):
+        reason.update(profile.read_failure)
+        reason['decode_status'] = profile.decode_status
     return {'disposition': result, **reason, **profile.snapshot()}
 
 
@@ -991,11 +1032,24 @@ def owns_record(uid, cid, *, shard, shards):
     return int(record_identity(uid, cid)[1], 16) % shards == shard
 
 
-def run(*, progress=lambda _: None, shard=0, shards=1, deadline=None, before=lambda: None, phase_progress=None):
+def run(
+    *,
+    progress=lambda _: None,
+    shard=0,
+    shards=1,
+    deadline=None,
+    before=lambda: None,
+    phase_progress=None,
+    recordings: RecordingPass | None = None,
+):
     validate_partition(shard, shards)
+    if recordings is not None and not recordings.available:
+        recordings = None
+    if recordings is not None:
+        recordings.begin(shard, shards)
 
     def execute():
-        discovery_progress = DiscoveryProgress(progress)
+        discovery_progress = DiscoveryProgress(progress, recordings=recordings, shard=shard)
         try:
             before()  # Projection rebuild is inside the same coordinator lease.
             return _run(
@@ -1021,6 +1075,8 @@ def run(*, progress=lambda _: None, shard=0, shards=1, deadline=None, before=lam
         lease = RepairRunLease(get_firestore_client(), shard, shards)
         acquired = lease.acquire(time.time())
     if not acquired:
+        if recordings is not None:
+            recordings.overlap = True
         return {'event': 'record_seal_repair', 'outcome': 'overlap_refused', 'shard': shard, 'shards': shards}
     try:
         return execute()
@@ -1039,7 +1095,7 @@ def _run(*, progress, shard, shards, deadline=None, phase_progress=lambda _: Non
     # discovery leg, the urgent allocation or the ordinary-job reserve.
     sweep_workers = workers
     config.require_runtime()
-    partition_options: dict[str, Any] = {'partition': (shard, shards)} if shards > 1 else {}
+    partition_options: dict[str, Any] = {'partition': (shard, shards)}
     with silent_dependencies():
         from database._client import get_firestore_client
         from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
@@ -1247,6 +1303,16 @@ def _run(*, progress, shard, shards, deadline=None, phase_progress=lambda _: Non
             report['cursor_checkpoint_outcome'] = 'budget_exhausted'
             report['work_incomplete'] = True
             progress({'event': 'record_seal_repair_checkpoint', 'outcome': 'budget_exhausted'})
+    if (
+        isinstance(progress, DiscoveryProgress)
+        and progress.recordings is not None
+        and backlog is not None
+        and backlog.started_at_head
+        and backlog.exhausted
+        and not report.get('work_incomplete')
+        and not report['dispositions'].get('deferred')
+    ):
+        progress.recordings.finish(shard)
     return {
         'event': 'record_seal_repair',
         'outcome': 'budget_exhausted' if report.get('cursor_checkpoint_outcome') == 'budget_exhausted' else 'ok',

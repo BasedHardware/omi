@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/ui/components/omi_icon_button.dart';
+import 'package:omi/ui/navigation/omi_panes.dart';
 
 /// The leading control of every pushed page.
 ///
@@ -10,8 +11,8 @@ import 'package:omi/ui/components/omi_icon_button.dart';
 ///
 /// The glyph is the platform's back icon ([BackButtonIcon]: the iOS chevron on Apple platforms,
 /// the Material arrow on Android), the label is the localized "Back", and the target is 44pt.
-/// Pressing it calls [onPressed], or `Navigator.maybePop` when that is null — so it behaves like
-/// the edge swipe and the Android system back.
+/// Pressing it calls [onPressed], or [omiMaybePop] when that is null — so it behaves like the edge
+/// swipe and the Android system back, and in the leading of two panes closes its own page.
 ///
 /// ```dart
 /// Scaffold(appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.dataPrivacy)))
@@ -26,7 +27,7 @@ class OmiBackButton extends StatelessWidget {
 
   const OmiBackButton.circled({super.key, this.onPressed, this.color, this.fillColor}) : circled = true;
 
-  /// Overrides the default `Navigator.maybePop`. Use it to step back inside a multi-step flow.
+  /// Overrides the default [omiMaybePop]. Use it to step back inside a multi-step flow.
   final VoidCallback? onPressed;
 
   /// Glyph colour; defaults to white.
@@ -40,7 +41,7 @@ class OmiBackButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = MaterialLocalizations.of(context).backButtonTooltip;
-    void pressed() => onPressed != null ? onPressed!() : Navigator.maybePop(context);
+    void pressed() => onPressed != null ? onPressed!() : omiMaybePop(context);
     if (circled) {
       return OmiIconButton.filled(
         icon: const BackButtonIcon(),
@@ -56,7 +57,7 @@ class OmiBackButton extends StatelessWidget {
 
 /// The trailing X of a modal surface: bottom sheets, full-screen dialogs, media viewers.
 ///
-/// Localized "Close" label, 44pt target, `Navigator.maybePop` by default. See [OmiBackButton] for
+/// Localized "Close" label, 44pt target, [omiMaybePop] by default. See [OmiBackButton] for
 /// the push/modal rule. [OmiCloseButton.circled] draws it in a 36pt circle for headers that float
 /// over content (viewers).
 class OmiCloseButton extends StatelessWidget {
@@ -66,7 +67,7 @@ class OmiCloseButton extends StatelessWidget {
 
   const OmiCloseButton.circled({super.key, this.onPressed, this.color, this.fillColor}) : circled = true;
 
-  /// Overrides the default `Navigator.maybePop`.
+  /// Overrides the default [omiMaybePop].
   final VoidCallback? onPressed;
 
   /// Glyph colour; defaults to white.
@@ -80,7 +81,7 @@ class OmiCloseButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = MaterialLocalizations.of(context).closeButtonTooltip;
-    void pressed() => onPressed != null ? onPressed!() : Navigator.maybePop(context);
+    void pressed() => onPressed != null ? onPressed!() : omiMaybePop(context);
     if (circled) {
       return OmiIconButton.filled(
         icon: const Icon(Icons.close),
