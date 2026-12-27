@@ -33,7 +33,8 @@ func fieldSizeRejection(message string) bool {
 }
 
 func sizeRejection(message string) *DocumentSizeError {
-	if !strings.Contains(strings.ToLower(message), "exceeds the maximum allowed size") {
+	// The emulator words the same limit as "maximum entity size is 1048576 bytes".
+	if m := strings.ToLower(message); !strings.Contains(m, "exceeds the maximum allowed size") && !strings.Contains(m, "maximum entity size is") {
 		return nil
 	}
 	result := &DocumentSizeError{}
