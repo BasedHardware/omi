@@ -7,6 +7,8 @@ the check where sound is admitted, are in ``utils.stt.server_text``.
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+import json
+from typing import Any
 
 from prometheus_client import Counter
 
@@ -15,6 +17,8 @@ from utils.stt import server_text
 REFUSED = Counter('omi_server_text_refused', 'Requests with sound stopped right before they left', ['provider'])
 UNNAMED = Counter('omi_server_text_unnamed', 'Requests with sound that name no owner', ['provider'])
 _PROVIDERS = ('deepgram', 'modulate', 'soniox', 'parakeet', 'request')  # request: refused at the API, no provider yet
+_FILES, _LINKS, _TYPES = ('inlineData', 'inline_data'), ('fileData', 'file_data'), ('mimeType', 'mime_type')
+_SILENT_FILES = ('image/', 'text/', 'application/pdf', 'application/json')
 for _provider in _PROVIDERS:
     REFUSED.labels(_provider)
     UNNAMED.labels(_provider)
@@ -59,6 +63,37 @@ def require(provider: str, uid: str | None = None) -> None:
     elif server_text.refused(uid):
         REFUSED.labels(label).inc()
         raise ServerTextOff(server_text.OFF_MESSAGE)
+
+
+def _may_hold_sound(payload: Any) -> bool:
+    """Whether a Gemini request holds a link to a file, or a file that does not say it is silent, anywhere in it."""
+    waiting = [payload]
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, dict):
+            if any(key in value for key in _LINKS):
+                return True
+            for file in (value[key] for key in _FILES if key in value):
+                kinds = [file[key] for key in _TYPES if key in file] if isinstance(file, dict) else []
+                if not kinds or any(not str(kind).strip().lower().startswith(_SILENT_FILES) for kind in kinds):
+                    return True
+            waiting.extend(value.values())
+        elif isinstance(value, list):
+            waiting.extend(value)
+    return False
+
+
+async def request_with_sound_refused(uid: str, body: bytes) -> bool:
+    """For the Gemini proxy, whose models would write down what is said in a file. Pictures and text still pass."""
+    if not await server_text.refused_async(uid):
+        return False
+    try:
+        refused = _may_hold_sound(json.loads(body))
+    except (RecursionError, ValueError):
+        refused = True
+    if refused:
+        REFUSED.labels('request').inc()
+    return refused
 
 
 async def require_async(provider: str, uid: str | None = None) -> None:

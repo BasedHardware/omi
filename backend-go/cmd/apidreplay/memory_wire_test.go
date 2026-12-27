@@ -24,7 +24,7 @@ func memoryCase(id string) bool {
 // explicit loopback endpoint supplied to docstore.Open.
 func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 	t.Helper()
-	if !memoryCase(id) && !taskIntegrationCase(id) {
+	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -40,6 +40,9 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 	}
 	var reads atomic.Int64
 	t.Cleanup(func() {
+		if taskCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
+			t.Errorf("read budget exceeded: %d > %d", reads.Load(), c.Then.Cost.Reads)
+		}
 		if ownerCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("Firestore reads exceed Python on %s", id)
 		}
@@ -59,7 +62,7 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 // headers and decoding both JSON responses through float64.
 func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.ResponseRecorder, want *outcome, in window) {
 	t.Helper()
-	if !memoryCase(id) && !taskIntegrationCase(id) {
+	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) {
 		return
 	}
 	if taskIntegrationCase(id) {
@@ -96,15 +99,19 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 		t.Fatal(err)
 	}
 	peopleReadEffects(t, id, want)
+	expected := c.Then
+	if c.ExpectGo != nil {
+		expected = c.ExpectGo
+	}
 	if id == "owner-people-people-foreignsample" {
-		omitForeignLink(t, c.Then.Body)
+		omitForeignLink(t, expected.Body)
 		omitForeignLink(t, want.Body)
 	}
 	if strings.HasPrefix(id, "owner-recaps-") {
-		omitRecapFields(c.Then.Body)
+		omitRecapFields(expected.Body)
 		omitRecapFields(want.Body)
 	}
-	if !same(t, in.mask(body), c.Then.Body) {
-		t.Errorf("wire body\n  go: %s\n  python: %s", compact(t, in.mask(body)), compact(t, c.Then.Body))
+	if !same(t, in.mask(body), expected.Body) {
+		t.Errorf("wire body\n  go: %s\n  python: %s", compact(t, in.mask(body)), compact(t, expected.Body))
 	}
 }
