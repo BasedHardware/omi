@@ -143,7 +143,8 @@ def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_move
     if order == 'old, new':
         assert delete('s') == 'erased'
         assert uploads['raw-sync', 'of-x'].exists() and uploads['raw-mobile-batch', 'of-x'].exists()
-        assert all(uploads[path, 'both'].exists() == paused for path in ('raw-sync', 'raw-mobile-batch'))
+        # x lives on in t, so an original they share stays, with the pause on or off.
+        assert all(uploads[path, 'both'].exists() for path in ('raw-sync', 'raw-mobile-batch'))
     assert delete(t) == 'erased'
     expected = [('raw-sync', 'both'), ('raw-mobile-batch', 'both')] if paused else []
     assert [name for name, blob in uploads.items() if blob.exists()] == expected
