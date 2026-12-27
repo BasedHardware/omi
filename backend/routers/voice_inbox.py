@@ -24,6 +24,7 @@ from config.mcp_agents import (
 )
 from database.voice_chat_wake import WaitUnavailable, publish_voice_inbox_message, wait_for_voice_inbox
 from dependencies import ApiKeyAuth, api_key_header, get_mcp_api_key_auth, require_mcp_scope_auth
+from utils.agent_handoff import agent_connected, retry_handoff
 from utils.button_agents import parse_routine_trigger, routine_url, setup_step
 from utils.executors import db_executor, run_blocking
 from utils.http_client import UnsafeWebhookURLError
@@ -39,6 +40,7 @@ from utils.voice_inbox import (
     resolve_agent,
     resolve_hosted_agent,
     resolve_lead_agent,
+    with_earlier_words,
 )
 from utils.voice_inbox_guide import VOICE_INBOX_GUIDE
 
@@ -94,6 +96,19 @@ class LeadAgentTestResponse(BaseModel):
     latency_ms: Optional[int] = None
     test_id: Optional[str] = None
     agent_name: str
+
+
+class HandoffRetry(BaseModel):
+    message_id: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+
+
+class HandoffRetryResponse(BaseModel):
+    """The same fields as on the chat message."""
+
+    routed_to_agent_key_id: str
+    routed_to_agent_name: str
+    delivery_status: str
+    delivery_error: Optional[str] = None
 
 
 class VoiceInboxConfigUpdate(BaseModel):
@@ -314,6 +329,7 @@ async def connect_claude_routine(
         raise HTTPException(status_code=502, detail='claude_unavailable')
     await run_blocking(db_executor, button_agents_db.save_routine, uid, routine_id, token)
     await run_blocking(db_executor, lead_agent_db.switch_lead_agent, uid, agent.key_id, keep='chosen')
+    agent_connected(uid)
     return await run_blocking(db_executor, _lead_agent_state, uid)
 
 
@@ -352,6 +368,24 @@ async def test_lead_agent(
     if not status['listening']:
         sent = replace(sent, ok=False, error='not_listening')
     return LeadAgentTestResponse(mode='long_poll', agent_name=agent.name, **asdict(sent))
+
+
+@router.post('/v1/users/lead-agent/retry', response_model=HandoffRetryResponse, tags=['users'])
+async def retry_failed_handoff(
+    body: HandoffRetry,
+    uid: str = Depends(auth_endpoints.with_rate_limit(auth_endpoints.get_current_user_uid, 'users:lead_agent_test')),
+):
+    """Send a chat message that no agent got: ChatGPT or Claude did not take it, or none was connected yet."""
+    sent = await retry_handoff(uid, body.message_id)
+    if sent is None:
+        raise HTTPException(status_code=409, detail='Nothing to send, or no agent is connected')
+    agent, state = sent
+    return HandoffRetryResponse(
+        routed_to_agent_key_id=agent.key_id,
+        routed_to_agent_name=agent.name,
+        delivery_status=state.status or 'pending',
+        delivery_error=state.error,
+    )
 
 
 # --- Agents (MCP API key) -------------------------------------------------------------------------
@@ -412,6 +446,7 @@ async def configure_voice_inbox(
     replaced_key_id = await run_blocking(db_executor, _claim_lead, auth, first_setup)
     if replaced_key_id:
         await move_pending_prompts(auth.uid, replaced_key_id, auth.key_id)
+    agent_connected(auth.uid)
     lead = await run_blocking(db_executor, _lead_status, auth.uid, auth.key_id)
     return VoiceInboxConfigResponse(mode=body.mode, ready=True, webhook_url=url, webhook_secret=secret, **lead)
 
@@ -491,6 +526,11 @@ def list_voice_inbox(
     response.headers['Cache-Control'] = 'private, no-store'
     lead_agent_db.record_agent_seen(auth.key_id)
     messages = voice_inbox_db.list_routed_messages(auth.uid, auth.key_id, status=status, limit=max(1, min(limit, 50)))
+    for message in messages:
+        if message.get('routed_as_follow_up'):
+            message['text'] = with_earlier_words(
+                auth.uid, auth.key_id, message['id'], message['text'], message['created_at']
+            )
     return {'items': messages, **_lead_status(auth.uid, auth.key_id)}
 
 

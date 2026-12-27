@@ -39,7 +39,9 @@ FOREIGN_KEY = 'key-foreign'
 
 class _Document(FakeDocumentReference):
     def get(self, field_paths=None, transaction=None, **_options):
-        return super().get()
+        snapshot = super().get()
+        snapshot.update_time = snapshot.to_dict()  # The row itself stands in for its version.
+        return snapshot
 
     def update(self, patch, option=None):
         if self.path not in self._db.docs:
@@ -173,6 +175,8 @@ def client(db, public_dns, agent_key, monkeypatch):
     app.dependency_overrides[dependencies.get_mcp_api_key_auth] = verified_auth
     monkeypatch.setattr(routes, 'get_mcp_api_key_auth', AsyncMock(side_effect=lambda *_: verified_auth()))
     monkeypatch.setattr(dependencies, '_check_api_key_rate_limit_async', AsyncMock())
+    app.state.connected = []
+    monkeypatch.setattr(routes, 'agent_connected', app.state.connected.append)
     with TestClient(app) as test_client:
         yield test_client
 
@@ -478,6 +482,7 @@ def test_webhook_secret_is_shown_once_and_encrypted_at_rest(client, db):
     }
     inbox = db.docs[f'mcp_api_keys/{KEY}']['voice_inbox']
     assert inbox['webhook_url'] is None and inbox['webhook_secret'] is None
+    assert client.app.state.connected == [UID, UID]  # A request may be waiting for this agent.
 
 
 def test_long_poll_status_follows_the_last_pull(client, db, monkeypatch):
@@ -579,6 +584,17 @@ def test_list_is_scoped_to_the_key_and_decrypts(client, db, agent_key):
     assert db.docs[f'mcp_api_keys/{KEY}']['voice_inbox']['last_seen_at']
     agent_key['key_id'] = OTHER_KEY
     assert ids(status='all') == ['m3']
+
+
+def test_a_follow_up_in_the_list_carries_what_was_said_to_omi_before_it(client, db):
+    _add_prompt(db, 'before', age_seconds=30, key_id=None, status=None, text='Draft a note to Ravi')
+    _add_prompt(db, 'omi', age_seconds=25, key_id=None, status=None, sender='ai', text='Hi Ravi, we accept.')
+    _add_prompt(db, 'clear', age_seconds=20, text='Order coffee')
+    _add_prompt(db, 'follow-up', age_seconds=10, text='Send it', routed_as_follow_up=True)
+    follow_up, clear = client.get('/v1/mcp/voice-inbox').json()['items']
+    assert clear['text'] == 'Order coffee'
+    assert follow_up['text'].splitlines()[0] == 'Send it'
+    assert follow_up['text'].splitlines()[-2:] == ['- Me: Draft a note to Ravi', '- Omi: Hi Ravi, we accept.']
 
 
 def test_ack_is_idempotent_and_hidden_from_other_keys(client, db, agent_key):

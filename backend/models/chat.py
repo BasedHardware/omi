@@ -603,6 +603,7 @@ class Message(BaseModel):
     routed_to_agent_name: Optional[str] = None
     delivery_status: Optional[str] = None  # 'pending' | 'delivered'
     delivered_at: Optional[datetime] = None
+    delivery_error: Optional[str] = None  # 'not_connected' | 'limit' | 'failed', while still pending
 
     # No return annotation: one would replace the model's response schema with a plain object.
     @model_serializer(mode='wrap')
@@ -612,6 +613,8 @@ class Message(BaseModel):
         if self.routed_to_agent_key_id is None:
             for field in ('routed_to_agent_key_id', 'routed_to_agent_name', 'delivery_status', 'delivered_at'):
                 data.pop(field, None)
+        if self.delivery_error is None:
+            data.pop('delivery_error', None)
         return data
 
     @model_validator(mode='before')

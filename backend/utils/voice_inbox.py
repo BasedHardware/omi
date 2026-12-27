@@ -15,7 +15,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple, cast
+from typing import Any, Dict, List, Optional, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -43,6 +43,10 @@ WEBHOOK_TIMEOUT_SECONDS = 5.0
 HOSTED_AGENT_TIMEOUT_SECONDS = 10.0
 RETRY_DELAYS_SECONDS = (0, 2, 5)
 NOT_CONNECTED = 'not_connected'
+EARLIER_WORDS_NOTE = 'For context, what was said just before. Do only what I ask above:'
+EARLIER_WORDS_LIMIT = 5
+EARLIER_WORDS_LENGTH = 300
+OMI_ANSWER_LENGTH = 2000
 
 
 @dataclass(frozen=True)
@@ -55,7 +59,7 @@ class LeadAgent:
     receiver_id: Optional[str] = None
 
 
-def _agent_from_key(uid: str, key_data: Dict[str, Any]) -> LeadAgent:
+def agent_from_key(uid: str, key_data: Dict[str, Any]) -> LeadAgent:
     config = lead_agent_db.voice_inbox_config(key_data)
     is_webhook = config.get('mode') == 'webhook' and bool(config.get('webhook_url'))
     return LeadAgent(
@@ -85,12 +89,12 @@ def resolve_lead_agent(uid: str) -> Optional[LeadAgent]:
     if hosted:
         return resolve_hosted_agent(uid, hosted)
     key_data = lead_agent_db.get_listening_key(uid, agent_id)
-    return _agent_from_key(uid, key_data) if key_data else None
+    return agent_from_key(uid, key_data) if key_data else None
 
 
 def resolve_agent(uid: str, key_id: str) -> Optional[LeadAgent]:
     key_data = lead_agent_db.get_owned_key(uid, key_id)
-    return _agent_from_key(uid, {**key_data, 'id': key_id}) if key_data else None
+    return agent_from_key(uid, {**key_data, 'id': key_id}) if key_data else None
 
 
 def assert_webhook_url_allowed(url: str) -> None:
@@ -166,13 +170,24 @@ def delivery_error(error: Exception) -> str:
     return type(error).__name__[:64]
 
 
-def _failure_push(name: str, error: str) -> Tuple[str, str]:
+_FAILURES = {
+    'limit': ('{} is at its limit', 'What you said is in your Omi chat. Try again later.'),
+    NOT_CONNECTED: ('{} is not connected', 'What you said is in your Omi chat. Connect it again in Integrations.'),
+    'failed': ('{} did not get that', 'What you said is in your Omi chat. Press and try again.'),
+}
+
+
+def _failure_reason(error: str) -> str:
     if error == 'HTTP 429':
-        return f'{name} is at its limit', 'What you said is in your Omi chat. Try again later.'
+        return 'limit'
     # Claude answers 400 while its routine is paused.
     if error in (NOT_CONNECTED, 'HTTP 400', 'HTTP 401', 'HTTP 403', 'HTTP 404'):
-        return f'{name} is not connected', 'What you said is in your Omi chat. Connect it again in Integrations.'
-    return f'{name} did not get that', 'What you said is in your Omi chat. Press and try again.'
+        return NOT_CONNECTED
+    return 'failed'
+
+
+def failure_title(name: str, reason: str) -> str:
+    return _FAILURES[reason][0].format(name)
 
 
 def _may_try_again(brand: str, status: int, failure: Optional[Exception]) -> bool:
@@ -182,6 +197,46 @@ def _may_try_again(brand: str, status: int, failure: Optional[Exception]) -> boo
     return failure is not None or status >= 500
 
 
+def with_earlier_words(uid: str, agent_id: str, message_id: str, text: str, created_at: datetime) -> str:
+    """The prompt, plus what was said just before when the agent cannot know it.
+
+    Every Claude run starts empty, so it gets the prompts that already went to it. Other agents remember those.
+    What the person told Omi alone, and Omi's last answer, go along only when Omi passed the prompt on as a
+    follow-up to that.
+    """
+    rows = voice_inbox_db.list_recent_chat(uid, created_at)
+    is_follow_up = any(row.get('id') == message_id and row.get('routed_as_follow_up') for row in rows)
+    starts_empty = button_agent_for_id(agent_id) == 'claude'
+    said: List[str] = []
+    omi_spoke = False
+    for row in rows:
+        words = str(row.get('text') or '')
+        if row.get('id') == message_id or not words:
+            continue
+        if row.get('sender') == 'human':
+            agent_has_it = row.get('routed_to_agent_key_id') == agent_id and not row.get('delivery_error')
+            if starts_empty if agent_has_it else is_follow_up:
+                said.append(f'- Me: {words[:EARLIER_WORDS_LENGTH]}')
+        elif is_follow_up and not omi_spoke:
+            omi_spoke = True
+            said.append(f'- Omi: {words[:OMI_ANSWER_LENGTH]}')
+        if len(said) == EARLIER_WORDS_LIMIT:
+            break
+    return '\n'.join([text, '', EARLIER_WORDS_NOTE, *reversed(said)]) if said else text
+
+
+async def _in_context(uid: str, agent: LeadAgent, message_id: str, prompt: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        created_at = datetime.fromisoformat(prompt['created_at'])
+        text = await run_blocking(
+            db_executor, with_earlier_words, uid, agent.key_id, message_id, prompt['text'], created_at
+        )
+    except Exception as e:  # The prompt alone is still worth sending.
+        logger.warning('earlier words unavailable message_id=%s error=%s', message_id, type(e).__name__)
+        return prompt
+    return {**prompt, 'text': text}
+
+
 async def _deliver_to_hosted_agent(uid: str, agent: LeadAgent, message_id: str, prompt: Dict[str, Any]) -> None:
     """Try ChatGPT or Claude up to three times, then tell the person: nothing picks this prompt up later."""
     brand = cast(str, button_agent_for_id(agent.key_id))
@@ -189,6 +244,7 @@ async def _deliver_to_hosted_agent(uid: str, agent: LeadAgent, message_id: str, 
     error: Optional[str] = 'interrupted'  # Stays when the server stops or storage fails on the way.
     receiver_id = None
     try:
+        prompt = await _in_context(uid, agent, message_id, prompt)
         while True:
             # Looked up for each try: the person may have removed it, and an older chat may take over from a closed one.
             target = await run_blocking(db_executor, resolve_hosted_agent, uid, brand)
@@ -223,17 +279,18 @@ async def _report_hosted_failure(
     uid: str, agent: LeadAgent, message_id: str, receiver_id: Optional[str], error: str
 ) -> None:
     logger.warning('hosted agent did not take a prompt agent=%s message_id=%s error=%s', agent.name, message_id, error)
-    title, body = _failure_push(agent.name, error)
+    reason = _failure_reason(error)
     await dispatch_notification_async(
         NotificationIntent(
             user_id=uid,
-            title=title,
-            body=body,
+            title=failure_title(agent.name, reason),
+            body=_FAILURES[reason][1],
             source='voice_inbox',
             kind=NotificationKind.BUTTON_AGENT_FAILED,
             data={'type': 'lead_agent', 'navigate_to': '/integrations'},
         )
     )
+    await run_blocking(db_executor, voice_inbox_db.mark_failed, uid, agent.key_id, message_id, reason)
     if receiver_id:
         await run_blocking(db_executor, button_agents_db.record_delivery, uid, receiver_id, error)
 
@@ -244,6 +301,7 @@ async def deliver_voice_prompt(uid: str, agent: LeadAgent, message_id: str, text
     if agent.receiver_id:
         await _deliver_to_hosted_agent(uid, agent, message_id, prompt)
         return
+    prompt = await _in_context(uid, agent, message_id, prompt)
     breaker = get_webhook_circuit_breaker(agent.webhook_url or '')
     error = 'circuit_open'
     for delay in RETRY_DELAYS_SECONDS:
@@ -268,18 +326,21 @@ async def deliver_voice_prompt(uid: str, agent: LeadAgent, message_id: str, text
     await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, error)
 
 
-async def hand_off_voice_prompt(uid: str, agent: LeadAgent, message_id: str, text: str, created_at: datetime) -> None:
-    """Wake the agent about a prompt that is already persisted. Never waits for the webhook."""
+async def hand_off_voice_prompt(
+    uid: str, agent: LeadAgent, message_id: str, text: str, created_at: datetime
+) -> Optional['asyncio.Task[None]']:
+    """Wake the agent about a prompt that is already persisted. Returns the running webhook delivery, if it has one."""
     from database import voice_chat_wake
 
     if not agent.receiver_id:
         await voice_chat_wake.publish_voice_inbox_message(uid, agent.key_id, message_id)
-    if agent.webhook_url:
-        start_background_task(
-            deliver_voice_prompt(uid, agent, message_id, text, created_at),
-            name='voice_inbox:webhook',
-            finish_on_shutdown=True,
-        )
+    if not agent.webhook_url:
+        return None
+    return start_background_task(
+        deliver_voice_prompt(uid, agent, message_id, text, created_at),
+        name='voice_inbox:webhook',
+        finish_on_shutdown=True,
+    )
 
 
 async def move_pending_prompts(uid: str, old_key_id: str, new_key_id: str) -> None:

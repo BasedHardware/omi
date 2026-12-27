@@ -1528,6 +1528,14 @@ _add(
         neutrals={'window': (timedelta(hours=1), 'shifts the created_at bound only; not shape-affecting')},
     )
 )
+_add(
+    DriverEntry(
+        'database.voice_inbox.list_recent_chat',
+        base={'uid': UID, 'until': T0},
+        neutrals={'window': (timedelta(minutes=15), 'shifts the created_at bound only; not shape-affecting')},
+    )
+)
+_add(DriverEntry('database.lead_agent.find_listening_key', base={'uid': UID}))
 _add(DriverEntry('database.button_agents._rows', base={'uid': UID, 'firestore_client': None}))
 _add(DriverEntry('database.button_agents.list_receivers', base={'uid': UID}))
 _add(DriverEntry('database.button_agents.find_receiver', base={'uid': UID, 'agent': 'chatgpt'}))

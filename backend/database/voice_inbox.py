@@ -1,7 +1,7 @@
 """Pendant prompts routed to one agent key, stored as ordinary ``users/{uid}/messages`` rows."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, NamedTuple, Optional
 
 try:
     from google.api_core.exceptions import FailedPrecondition, NotFound  # type: ignore[reportAssignmentType]
@@ -26,6 +26,13 @@ from database._client import get_firestore_client
 SCAN_LIMIT = 100
 # A hand-over covers one hour of chat, which can be busier than one page.
 REASSIGN_SCAN_LIMIT = 500
+
+
+class DeliveryState(NamedTuple):
+    """``status`` is ``pending`` or ``delivered``. ``error`` says why a pending prompt stays undelivered."""
+
+    status: Optional[str]
+    error: Optional[str]
 
 
 def _messages(uid: str, firestore_client: Any) -> Any:
@@ -57,6 +64,88 @@ def list_routed_messages(
         if len(items) == limit:
             break
     return items
+
+
+def list_recent_chat(
+    uid: str, until: datetime, *, window: timedelta = timedelta(minutes=15), firestore_client: Any = None
+) -> List[Dict[str, Any]]:
+    """The person's chat with Omi itself up to ``until``, newest first, decrypted."""
+    query = (
+        _messages(uid, firestore_client)
+        .where(filter=FieldFilter('created_at', '>', until - window))
+        .where(filter=FieldFilter('created_at', '<=', until))
+        .order_by('created_at', direction=firestore.Query.DESCENDING)
+        .limit(SCAN_LIMIT)
+    )
+    rows = (snapshot.to_dict() or {} for snapshot in query.stream())
+    return [
+        chat_db.decrypt_message_payload(row, uid)
+        for row in rows
+        if not row.get('plugin_id') and not row.get('from_external_integration') and not row.get('reported')
+    ]
+
+
+def route_message(
+    uid: str, message_id: str, key_id: str, agent_name: str, *, is_follow_up: bool, firestore_client: Any = None
+) -> None:
+    """Give a message that is already in the chat to an agent. Raises NotFound when it was deleted."""
+    _messages(uid, firestore_client).document(message_id).update(
+        {
+            'routed_to_agent_key_id': key_id,
+            'routed_to_agent_name': agent_name,
+            'delivery_status': 'pending',
+            'routed_as_follow_up': is_follow_up,
+        }
+    )
+
+
+def leave_for_next_agent(uid: str, message_id: str, *, is_follow_up: bool, firestore_client: Any = None) -> None:
+    """Remember a request that no agent could take yet. Raises NotFound when it was deleted."""
+    _messages(uid, firestore_client).document(message_id).update(
+        {'waits_for_agent': True, 'routed_as_follow_up': is_follow_up}
+    )
+
+
+def delivery_state(uid: str, message_id: str, *, firestore_client: Any = None) -> DeliveryState:
+    snapshot = _messages(uid, firestore_client).document(message_id).get(['delivery_status', 'delivery_error'])
+    row = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    return DeliveryState(row.get('delivery_status'), row.get('delivery_error'))
+
+
+def mark_failed(uid: str, key_id: str, message_id: str, reason: str, *, firestore_client: Any = None) -> None:
+    """Remember why a prompt that nothing picks up later was not taken. A deleted message stays deleted."""
+    ref = _messages(uid, firestore_client).document(message_id)
+    row = ref.get().to_dict() or {}
+    if row.get('routed_to_agent_key_id') == key_id and row.get('delivery_status') == 'pending':
+        ref.update({'delivery_error': reason})
+
+
+def claim_unsent(
+    uid: str, message_id: str, key_id: str, agent_name: str, *, firestore_client: Any = None
+) -> Optional[Dict[str, Any]]:
+    """Give this agent a message that no agent got, and return it decrypted. None when there is none.
+
+    That is a prompt ChatGPT or Claude did not take, or a message from before an agent was connected. Of two callers
+    at once only one gets it.
+    """
+    client = firestore_client or get_firestore_client()
+    ref = _messages(uid, client).document(message_id)
+    snapshot = ref.get()
+    row = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    was_routed = bool(row.get('routed_to_agent_key_id'))
+    if row.get('sender') != 'human' or (was_routed and not row.get('delivery_error')):
+        return None
+    patch = {
+        'routed_to_agent_key_id': key_id,
+        'routed_to_agent_name': agent_name,
+        'delivery_status': 'pending',
+        'delivery_error': None,
+    }
+    try:
+        ref.update(patch, option=client.write_option(last_update_time=snapshot.update_time))
+    except (FailedPrecondition, NotFound):
+        return None
+    return chat_db.decrypt_message_payload({**row, **patch}, uid)
 
 
 def mark_delivered(uid: str, key_id: str, message_id: str, *, firestore_client: Any = None) -> bool:

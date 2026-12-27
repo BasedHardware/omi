@@ -225,6 +225,11 @@ Tools are loaded dynamically based on user's enabled integrations and installed 
     | `perplexity_web_search_tool` | Perplexity | Web search |
   </Accordion>
 
+  <Accordion title="Agent Tool" icon="paper-plane">
+    `send_to_agent` passes a request that none of the other tools does to the agent the user connected. See
+    [Pendant Lead Agent](#pendant-lead-agent).
+  </Accordion>
+
   <Accordion title="Dynamic App Tools" icon="puzzle-piece">
     Third-party apps can define custom tools that become available when users enable them.
 
@@ -585,7 +590,7 @@ An MCP client with the user's `chat.read` Developer key can opt into voice-uploa
 
 ### Pendant Lead Agent
 
-One press of the pendant button goes to the user's Lead Agent. The pointer is `users/{uid}.lead_agent_key_id` (`PUT /v1/users/lead-agent`): an MCP API key id, or `agent:chatgpt` / `agent:claude`. A voice upload with `source=pendant` then goes to that agent. The transcript is saved as a normal human message with `routed_to_agent_key_id`, `routed_to_agent_name` and `delivery_status=pending`, and the stream sends `message:` then `routed:` (base64 JSON: `agent_key_id`, `agent_name`, `message_id`, `delivery_status`). Omi's model never runs. An agent that cannot listen (`VOICE_INBOX_UNSUPPORTED_AGENTS` in `config/mcp_agents.py`, today Instinct) is refused with a 400, and one chosen earlier reads as unset. If the key is gone or its agent cannot be reached, the upload falls back to the normal Omi answer.
+One press of the pendant button goes to the user's Lead Agent. The pointer is `users/{uid}.lead_agent_key_id` (`PUT /v1/users/lead-agent`): an MCP API key id, or `agent:chatgpt` / `agent:claude`. A voice upload with `source=pendant` then goes to that agent. The transcript is saved as a normal human message with `routed_to_agent_key_id`, `routed_to_agent_name` and `delivery_status=pending`, and the stream sends `message:` then `routed:` (base64 JSON: `agent_key_id`, `agent_name`, `message_id`, `delivery_status`, and `delivery_error` and `reply` when the outcome is known within 6 seconds). `reply` is Omi's line in the chat, "Sent to ChatGPT" or why it did not go out. The server writes it only after the outcome is known, also when the app has hung up. Omi's model never runs. An agent that cannot listen (`VOICE_INBOX_UNSUPPORTED_AGENTS` in `config/mcp_agents.py`, today Instinct) is refused with a 400, and one chosen earlier reads as unset. If the key is gone or its agent cannot be reached, the upload falls back to the normal Omi answer.
 
 **Who gets the button.** The first setup of any agent takes it, unless the user picked another working agent in the app (`users/{uid}.lead_agent_chosen`; a missing field counts as the user's pick). A repeated setup or a ChatGPT refresh never takes it from a working agent. Deleting a key keeps the pointer, which reads as unset, so that the next Lead Agent takes over prompts from the last hour still pending for a replaced key that did not work. The move scans at most 500 chat rows and skips any row that changed since it was read. ChatGPT and Claude do not get such old prompts, because they would answer each one as if it was just said.
 
@@ -597,5 +602,12 @@ One press of the pendant button goes to the user's Lead Agent. The pointer is `u
 - Claude has no inbound path but a routine with an API trigger. The user pastes the token and example request into the app (`PUT /v1/users/button-agents/claude`). They are saved only after a first test run starts.
 
 Neither can fetch a missed prompt, so after three failed tries, a storage failure or a shutdown the user gets a push that says why. A deploy first gives a running delivery 4 seconds to end (`finish_on_shutdown` in `utils/executors.py`). Each try looks up the receiver again, because the user may have removed it. Claude is not retried once a request may have reached it, because it cannot tell a repeat from a new request. `delivered_count`, `failed_count`, `last_delivered_at` and `last_delivery_error` on the row show how delivery goes.
+
+**Requests Omi cannot do.** In every other turn of the Omi chat, typed or spoken, Omi's model has the tool `send_to_agent` (`utils/agent_handoff.py`; `CHAT_AGENT_HANDOFF_TOOL_ENABLED=false` takes it away). It passes the message on to the Lead Agent, else to the newest ChatGPT or Claude setup, else to an agent with a key that listens now. The tool takes no text: the agent gets the person's own stored words, so nothing that Omi read or wrote can give it an order. One turn sends one request at most, and then closes the phone's own message tools. The tool result says what happened, so that Omi never calls a request sent that is not.
+
+- **Earlier words.** An agent that has only "yes, send it" cannot act. When Omi's model marks a message as such a follow-up (`routed_as_follow_up`), the prompt ends with what the person said in the last 15 minutes and Omi's last answer. Otherwise words said to Omi alone stay with Omi. Every Claude run starts empty, so Claude always gets the prompts it had in that time.
+- **In the chat.** Omi's answer carries an `agentHandoff` block (`messageId`, `agentId`, `agentName`, `task`, `summary`), or `connectAgent` when no agent is connected. The state is not in the block but on the person's message: `delivery_status`, and `delivery_error` (`not_connected`, `limit` or `failed`) while ChatGPT or Claude did not take it. `summary` is the whole text of a line the server wrote about a press. A client that draws the block leaves out a text equal to it, and Omi's model never sees that line.
+- **No agent yet.** Omi says "Connect an agent and I'll pass this on." and marks the message (`waits_for_agent`). The next agent the person sets up gets the newest such request of the last hour, and the chat gets the same line as after a press. Older ones stay unsent, because people repeat a request that did not work.
+- **Again.** `POST /v1/users/lead-agent/retry` (`message_id`) sends a message that no agent got to the agent that takes requests now, also one from before an agent was connected. It answers 409 when there is nothing to send.
 
 `POST /v1/users/lead-agent/test` (10 per minute) lets the user test the Lead Agent from the app. It sends one `voice_prompt.test` with no retry and no chat row, and returns `ok`, `mode`, `status_code`, `error`, `latency_ms`, `test_id` and `agent_name`. For long-poll, `ok` also needs a listener seen in the last 90 seconds (`not_listening` otherwise); a key with no setup returns `not_configured`.

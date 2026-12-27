@@ -21510,6 +21510,57 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HandoffRetry": {
+        "properties": {
+          "message_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^/]+$",
+            "title": "Message Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id"
+        ],
+        "title": "HandoffRetry",
+        "type": "object"
+      },
+      "HandoffRetryResponse": {
+        "description": "The same fields as on the chat message.",
+        "properties": {
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
+          },
+          "delivery_status": {
+            "title": "Delivery Status",
+            "type": "string"
+          },
+          "routed_to_agent_key_id": {
+            "title": "Routed To Agent Key Id",
+            "type": "string"
+          },
+          "routed_to_agent_name": {
+            "title": "Routed To Agent Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "routed_to_agent_key_id",
+          "routed_to_agent_name",
+          "delivery_status"
+        ],
+        "title": "HandoffRetryResponse",
+        "type": "object"
+      },
       "HarnessEdit": {
         "additionalProperties": false,
         "properties": {
@@ -26131,6 +26182,17 @@
               }
             ],
             "title": "Delivered At"
+          },
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
           },
           "delivery_status": {
             "anyOf": [
@@ -32546,6 +32608,17 @@
               }
             ],
             "title": "Delivered At"
+          },
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
           },
           "delivery_status": {
             "anyOf": [
@@ -86549,6 +86622,94 @@
           }
         ],
         "summary": "Set Lead Agent",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/v1/users/lead-agent/retry": {
+      "post": {
+        "description": "Send a chat message that no agent got: ChatGPT or Claude did not take it, or none was connected yet.",
+        "operationId": "retry_failed_handoff_v1_users_lead_agent_retry_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffRetry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffRetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Retry Failed Handoff",
         "tags": [
           "users"
         ]

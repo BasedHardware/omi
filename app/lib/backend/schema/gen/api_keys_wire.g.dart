@@ -138,6 +138,38 @@ class GeneratedDevApiKeyCreated {
   }
 }
 
+class GeneratedHandoffRetryResponse {
+  final String? deliveryError;
+  final String deliveryStatus;
+  final String routedToAgentKeyId;
+  final String routedToAgentName;
+
+  const GeneratedHandoffRetryResponse({
+    this.deliveryError,
+    required this.deliveryStatus,
+    required this.routedToAgentKeyId,
+    required this.routedToAgentName,
+  });
+
+  factory GeneratedHandoffRetryResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedHandoffRetryResponse(
+      deliveryError: _readFieldValue<String>(_readField(json, const ["delivery_error"]), "delivery_error", _readString, requiredField: false, nullable: true),
+      deliveryStatus: _required(_readFieldValue<String>(_readField(json, const ["delivery_status"]), "delivery_status", _readString, requiredField: true, nullable: false), "delivery_status"),
+      routedToAgentKeyId: _required(_readFieldValue<String>(_readField(json, const ["routed_to_agent_key_id"]), "routed_to_agent_key_id", _readString, requiredField: true, nullable: false), "routed_to_agent_key_id"),
+      routedToAgentName: _required(_readFieldValue<String>(_readField(json, const ["routed_to_agent_name"]), "routed_to_agent_name", _readString, requiredField: true, nullable: false), "routed_to_agent_name"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'delivery_error': deliveryError,
+      'delivery_status': deliveryStatus,
+      'routed_to_agent_key_id': routedToAgentKeyId,
+      'routed_to_agent_name': routedToAgentName,
+    };
+  }
+}
+
 class GeneratedHostedAgent {
   final String agent;
   final String id;

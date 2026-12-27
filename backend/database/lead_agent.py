@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Literal, NamedTuple, Optional
 
 from google.api_core.exceptions import NotFound
+from google.cloud.firestore_v1 import FieldFilter
 
 import database.button_agents as button_agents_db
 from config.mcp_agents import button_agent_for_id, key_supports_voice_inbox
@@ -87,6 +88,19 @@ def get_listening_key(uid: str, key_id: str, *, firestore_client: Any = None) ->
     if key_data is None or not key_supports_voice_inbox(key_data.get('name')):
         return None
     return {**key_data, 'id': key_id}
+
+
+def find_listening_key(uid: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
+    """The newest key whose agent has a webhook or asked for prompts just now."""
+    client = firestore_client or get_firestore_client()
+    rows = client.collection('mcp_api_keys').where(filter=FieldFilter('user_id', '==', uid)).stream()
+    keys = [{**(row.to_dict() or {}), 'id': row.id} for row in rows]
+    listening = [
+        key
+        for key in keys
+        if key_supports_voice_inbox(key.get('name')) and (voice_inbox_summary(key) or {}).get('listening')
+    ]
+    return max(listening, key=lambda key: key['created_at'], default=None)
 
 
 def set_lead_agent_key_id(
