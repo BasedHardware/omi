@@ -3,6 +3,7 @@
 import ast
 import json
 import logging
+import os
 import pathlib
 from urllib.parse import quote, quote_plus
 
@@ -100,22 +101,34 @@ def test_other_failed_stripe_calls_keep_the_error_without_the_query(output, monk
 def test_every_code_lookup_uses_the_guard():
     """A new lookup without the guard would put typed text back into error logs."""
 
-    def is_lookup(node):
-        return isinstance(node, ast.Call) and ast.unparse(node.func).endswith('PromotionCode.list')
+    def is_call(node, *names):
+        """The call ends in these names: `x.PromotionCode.list(...)`. Far cheaper than unparsing every call."""
+        part = node.func if isinstance(node, ast.Call) else None
+        for name in reversed(names):
+            if getattr(part, 'attr', getattr(part, 'id', None)) != name:
+                return False
+            part = getattr(part, 'value', None)
+        return True
+
+    def sources():
+        for folder, inside, names in os.walk(BACKEND):
+            inside[:] = [name for name in inside if name not in ('tests', 'node_modules') and name[0] != '.']
+            yield from (pathlib.Path(folder, name) for name in names if name.endswith('.py'))
 
     found, bare = 0, []
-    for path in BACKEND.rglob('*.py'):
-        if {'tests', '.venv'} & set(path.relative_to(BACKEND).parts) or 'PromotionCode.list' not in path.read_text():
+    for path in sources():
+        source = path.read_bytes()
+        if b'PromotionCode.list' not in source:
             continue
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(source)
         guarded = {
             id(node)
             for block in ast.walk(tree)
             if isinstance(block, ast.With)
-            and any(ast.unparse(item.context_expr).endswith('typed_code_lookup()') for item in block.items)
+            and any(is_call(item.context_expr, 'typed_code_lookup') for item in block.items)
             for node in ast.walk(block)
         }
-        lookups = [node for node in ast.walk(tree) if is_lookup(node)]
+        lookups = [node for node in ast.walk(tree) if is_call(node, 'PromotionCode', 'list')]
         found += len(lookups)
         bare += [f'{path.relative_to(BACKEND)}:{node.lineno}' for node in lookups if id(node) not in guarded]
     assert found >= 4 and bare == []
