@@ -36,7 +36,7 @@ while True:
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):
             raise SystemExit(f"Omi rejected this key ({error.code}); ask the user for a new one")
-        time.sleep(int(error.headers.get("Retry-After") or 30))
+        time.sleep(max(5, int(error.headers.get("Retry-After") or 30)))
     except subprocess.CalledProcessError:
         print("your agent failed on a prompt; it gets the prompt again in a minute", flush=True)
         time.sleep(60)
@@ -51,11 +51,12 @@ CHAT_LISTENER = '''\
 
 omi_chat_listener.py [id ...]     the ids are prompts you have answered already
 """
-import json, os, pathlib, sys, time, urllib.error, urllib.request
+import json, os, pathlib, re, sys, time, urllib.error, urllib.request
 
 BASE = "https://api.omi.me/v1/mcp/voice-inbox"
 HEADERS = {"Authorization": "Bearer " + os.environ["OMI_API_KEY"], "User-Agent": "omi-chat-listener/1"}
 CURSOR = pathlib.Path.home() / ".omi_chat_cursor"
+ANSWERED = pathlib.Path.home() / ".omi_chat_answered"
 
 
 def call(method, path, timeout=30):
@@ -64,17 +65,41 @@ def call(method, path, timeout=30):
         return json.load(response)
 
 
-answered = sys.argv[1:]
+def read(path):
+    return path.read_text().strip() if path.exists() else ""
+
+
+def acknowledge(message_id):
+    try:
+        call("POST", f"/{message_id}/ack")
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        reply = error.read().decode()
+        if "Voice prompt not found" not in reply:
+            raise SystemExit(f"Omi refused this (404): {reply[:200]}")
+        print(message_id, "is no longer in Omi", file=sys.stderr, flush=True)
+
+
+# Kept on disk until Omi has them, so a listener that is stopped here does not bring an answered prompt back.
+answered = list(dict.fromkeys(read(ANSWERED).split() + [i for i in sys.argv[1:] if not i.startswith("test_")]))
+ANSWERED.write_text("\\n".join(answered))
+waiting = False
 while True:
     try:
         while answered:
-            call("POST", f"/{answered[0]}/ack")
+            acknowledge(answered[0])
             answered.pop(0)
+            ANSWERED.write_text("\\n".join(answered))
         # Pending first: a prompt may have come while nobody listened.
-        items = call("GET", "?status=pending&limit=20")["items"]
+        items = call("GET", "?status=pending&limit=50")["items"]
         said = [{"id": i["id"], "text": i["text"], "spoken_at": i["created_at"]} for i in reversed(items)]
         if not said:
-            after = CURSOR.read_text().strip() if CURSOR.exists() else "0-1"
+            after = read(CURSOR)
+            after = after if re.fullmatch(r"[0-9]{1,19}-[0-9]{1,19}", after) else "0-1"
+            if not waiting:
+                print("waiting", file=sys.stderr, flush=True)
+            waiting = True
             new = call("GET", f"/wait?after={after}&wait_seconds=50", timeout=65)
             CURSOR.write_text(new["cursor"])
             said = [{"test_id": i} for i in new["message_ids"] if i.startswith("test_")]
@@ -84,7 +109,7 @@ while True:
     except urllib.error.HTTPError as error:
         if error.code in (400, 401, 403, 404):
             raise SystemExit(f"Omi refused this ({error.code}): {error.read().decode()[:200]}")
-        time.sleep(int(error.headers.get("Retry-After") or 30))
+        time.sleep(max(5, int(error.headers.get("Retry-After") or 30)))
     except Exception as error:
         print("retrying after", type(error).__name__, file=sys.stderr, flush=True)
         time.sleep(5)
@@ -201,8 +226,8 @@ Send `PUT /v1/mcp/voice-inbox/config` with `{"mode": "long_poll"}`, then keep on
 4. Call `/wait` again with the `cursor` you were given.
 
 Treat a wake as a hint. The same ID can appear twice, and the pending list is the truth. On 429 or 503,
-sleep for `Retry-After` seconds, or 30 when that header is missing. Run one listener per key; a second one gets
-a 503.
+sleep for `Retry-After` seconds, but at least 5, or 30 when that header is missing. Run one listener per key; a
+second one gets a 503.
 
 This listener starts a new agent run for each prompt, so the answer does not appear in the chat you are in now. If
 the user should get answers in this chat, use section 2d. Save it as `omi_listener.py` and change `handle`:
@@ -279,14 +304,17 @@ Use this when the user should get your answers in the chat you are in now. The s
 there is something new. Its end wakes you, and you answer here.
 
 1. Send `PUT /v1/mcp/voice-inbox/config` with `{"mode": "long_poll"}`.
-2. Save the script below as `omi_chat_listener.py`. Start it as a background command that tells you when it ends,
-   with the longest time limit you can set. Then do section 4.
+2. Save the script below as `omi_chat_listener.py`. Start it with `python3 ./omi_chat_listener.py` as a background
+   command that tells you when it ends, with the longest time limit you can set.
 3. When it ends, read what it printed. Treat each `text` as a message the user just sent in this chat: answer it or
-   do it now. Skip an `id` you have already answered. For a `test_id`, tell the user and quote the ID. A test is not
-   stored: if yours does not arrive within a minute, send it again. Real prompts are stored.
-4. Start it again at once, with the ids you have just answered: `omi_chat_listener.py <id> <id>`. Leave out test ids.
-5. If it was stopped by a time limit or a restart, start it again. Prompts from that time are still pending and
-   come first.
+   do it now. Skip an `id` you have already answered. For a `test_id`, tell the user and quote the ID.
+4. Start it again at once with every `id` it gave you that is answered, also the ones you skipped because you had
+   answered them before: `python3 ./omi_chat_listener.py <id> <id>`. Omi sends an id again until it gets it back this
+   way. Leave out test ids.
+5. When it first prints `waiting`, do section 4. A test is not stored, so one sent earlier can be lost. If a test
+   does not arrive within a minute, send it again.
+6. If it was stopped by a time limit or a restart, start it again. It keeps the ids you gave it until Omi has them.
+   Prompts from that time are still pending and come first. Omi looks for them in the last 100 messages of the chat.
 
 ```python
 '''
@@ -311,14 +339,16 @@ curl https://api.omi.me/v1/mcp/voice-inbox/config -H "Authorization: Bearer $OMI
 - `is_lead_agent` is `false`: you will not receive prompts. Tell the user that `active_lead_agent_name`
   answers their pendant button now, and that they can switch it to you in the Omi app: Settings →
   Integrations → your name. If the name is null, Omi itself answers; the user picks you in the same place.
-- `listening` is `false`: your listener has not called `/wait` in the last 90 seconds. Start it. With `long_poll`,
-  `ready` also stays `false` here until your first `/wait`.
+- `listening` is `false`: Omi has not heard from your listener in the last 90 seconds. Start it. Listing or
+  acknowledging prompts counts as well, so `true` does not prove that you are waiting now.
+- `ready` is `false` with `long_poll`: your key has never asked for prompts. Later it stays `true`, also when your
+  listener has stopped. A webhook sets `ready` and `listening` to `true` as soon as its URL is saved.
 - `last_delivery_error`: why the last webhook delivery failed. `pending_count`: prompts waiting for you.
 
 ## 4. Test it
 
-With your listener or webhook running, call `POST /v1/mcp/voice-inbox/test`. It adds nothing to the user's chat.
-Use `POST`, not `GET`: a `GET` here returns 405.
+Once your listener is waiting or your webhook is running, call `POST /v1/mcp/voice-inbox/test`. It adds nothing to
+the user's chat. Use `POST`, not `GET`: a `GET` here returns 405.
 
 ```bash
 curl -X POST https://api.omi.me/v1/mcp/voice-inbox/test -H "Authorization: Bearer $OMI_API_KEY"
