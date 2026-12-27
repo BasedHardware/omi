@@ -43,6 +43,15 @@ def test_inline_selection(monkeypatch, enabled):
         purge.jobs.owe_originals.assert_not_called()
 
 
+@pytest.mark.parametrize('paused', [True, False])
+def test_an_open_row_erases_nothing_while_the_purge_is_paused(monkeypatch, paused):
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', str(paused).lower())
+    bucket = Mock()
+    bucket.list_blobs.return_value = []
+    outcome = purge.delete_linked_originals(bucket, 'u', 'c', real_gcs=False, replay=True)
+    assert outcome == ('paused' if paused else 'erased') and bucket.list_blobs.called != paused
+
+
 def test_open_rows_are_checked_by_owner_and_path(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'local')
     db = Mock()

@@ -14,7 +14,7 @@ from database import archive_links as links, legal_holds, owner_data_registry
 from database import conversation_batch_purge_jobs as queue, session_audio_purge_jobs as jobs
 from database import conversation_tombstones as tombstones
 from database._client import delete_collection_recursive
-from database.privacy_check_metrics import SESSION_AUDIO_PURGE_PASSES
+from database.privacy_check_metrics import ORIGINALS_OWED, ORIGINALS_OWED_AGE, SESSION_AUDIO_PURGE_PASSES
 from tests.integration.test_session_audio_purge_emulator import _deliver, _pass, bucket, plane, sent, purge_tasks
 from utils.batch_pipeline import archive_followup as follow
 from utils.conversations.deletion_batch_purge import deferred_batch_purges
@@ -29,6 +29,7 @@ def setup(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'local')
     monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', 'true')
     monkeypatch.setenv('SYNC_ARCHIVE_FOLLOWUP_ENABLED', 'true')
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
     monkeypatch.setattr(LocalBlob, 'time_created', follow._FIRST_CREATION, raising=False)
 
 
@@ -122,15 +123,78 @@ def test_inconclusive_lookup(plane, bucket, monkeypatch, why):
     assert job.get().get('last_outcome') == 'open'
 
 
-@pytest.mark.parametrize(
-    'reason, age, kept', [('record_jobs_missing', 8, False), ('answered_success', 8, True), ('other', 15, False)]
-)
-def test_upload_activity_window(plane, bucket, reason, age, kept):
+def left_waiting(plane, blob, state, days, **fields):
+    """A link that nothing has moved for so many days."""
+    when = time.time() - days * 86400
+    ref = register(plane, blob)
+    ref.update({'state': state, 'registered': when, 'since': when, **fields})
+    return ref
+
+
+@pytest.mark.parametrize('state', ['waiting', 'ready', 'unresolved'])
+@pytest.mark.parametrize('days, reason', [(8, 'record_jobs_missing'), (15, 'other'), (400, 'answered_success')])
+def test_time_alone_allows_no_erasure(plane, bucket, sent, state, days, reason):
     blob = original(plane, bucket)
-    when = time.time() - age * 86400
-    register(plane, blob).update({'registered': when, 'since': when, 'wait_reason': reason})
-    sweep(plane)
-    assert blob.exists() == kept
+    card(plane, 'c')
+    link = left_waiting(plane, blob, state, days, wait_reason=reason)
+    owner_deletes(plane, 'c')
+    (job,) = records(plane)
+    job.update({'armed_at': jobs._now() - timedelta(days=days), 'round': 30})
+    for _ in range(2):  # The owner's delete stays owed, and shows as overdue.
+        due(job)
+        assert '"open"' in _pass(sent)[0][1] and blob.exists()
+        assert job.get().get('original_open') == job.get().get('armed_at')
+        assert job.get().get('original_due') <= jobs._now() + timedelta(days=1)
+    link.delete()
+    due(job)
+    assert '"erased"' in _pass(sent)[0][1] and not blob.exists() and not records(plane)
+
+
+def test_a_pause_keeps_what_is_owed(plane, bucket, sent, monkeypatch):
+    for cid in 'cz':
+        card(plane, cid)
+    blob = original(plane, bucket)
+    link = register(plane, blob)
+    owner_deletes(plane, 'c')
+    (job,) = records(plane)
+    link.delete()
+    monkeypatch.delenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED')  # On by default.
+    for wait in (timedelta(minutes=19), timedelta(minutes=39)):
+        due(job)
+        assert '"paused"' in _pass(sent)[0][1] and blob.exists()
+        row = job.get().to_dict()
+        assert row['last_outcome'] == 'paused' and row['original_open'] == row['armed_at']
+        assert row['original_due'] > jobs._now() + wait
+    alone = original(plane, bucket, cid='z', name='alone')
+    owner_deletes(plane, 'z')
+    assert not alone.exists() and blob.exists(), 'a delete of its owner goes on'
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
+    due(job)
+    assert '"erased"' in _pass(sent)[0][1] and not blob.exists() and not records(plane)
+
+
+@pytest.mark.parametrize('paused', ['true', 'false'])
+def test_a_delete_that_waits_is_counted_with_its_age(plane, bucket, sent, monkeypatch, paused):
+    """The owner's own delete waits for a link that never settles. It stays owed and in the count, however often asked."""
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', paused)
+    card(plane, 'c')
+    blob = original(plane, bucket)
+    link = left_waiting(plane, blob, 'waiting', 30)
+    owner_deletes(plane, 'c')
+    (job,) = records(plane)
+    then = jobs._now() - timedelta(days=20)
+    job.update({'armed_at': then, 'original_open': then})
+    for _ in range(3):
+        due(job)
+        assert len(_pass(sent)) == 1 and blob.exists()
+        assert not _pass(sent)
+        assert ORIGINALS_OWED.labels('waiting')._value.get() == 1
+        assert 20 * 86400 <= ORIGINALS_OWED_AGE.labels('waiting')._value.get() < 21 * 86400
+    link.delete()
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
+    due(job)
+    assert '"erased"' in _pass(sent)[0][1] and not blob.exists() and not _pass(sent)
+    assert ORIGINALS_OWED.labels('waiting')._value.get() == ORIGINALS_OWED_AGE.labels('waiting')._value.get() == 0
 
 
 def test_fenced_registration_and_replay(plane, bucket):
@@ -353,3 +417,15 @@ def test_finished_receipts_do_not_use_the_lookup_limit(plane, bucket, monkeypatc
     blob = original(plane, bucket)
     sweep(plane)
     assert not blob.exists() and not records(plane)
+
+
+def card(plane, cid, **row):
+    plane.client.document(f'users/{plane.uid}/conversations/{cid}').set({'created_at': jobs._now(), **row})
+
+
+def owner_deletes(plane, cid):
+    """The mark, the row, then the sweep, as the route does it."""
+    with deferred_batch_purges(plane.uid):
+        tombstones.record_deletion(plane.uid, cid, owes=tombstones.DeleteScope.CONVERSATION)
+    plane.client.document(f'users/{plane.uid}/conversations/{cid}').delete()
+    sweep(plane, cid)

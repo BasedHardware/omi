@@ -10,6 +10,7 @@ from google.api_core.exceptions import ServiceUnavailable
 
 from database import archive_links as links, conversation_tombstones as tombstones, kept_originals, legal_holds
 from database import session_audio_purge_jobs as jobs
+from database.privacy_check_metrics import ORIGINALS_OWED, ORIGINALS_OWED_AGE
 from tests.integration.test_audio_link_cleanup_emulator import original, records, register, setup, sweep  # noqa: F401
 from tests.integration.test_card_delete_atomic_firestore import _sealed_merge
 from tests.integration.test_session_audio_purge_emulator import (  # noqa: F401 -- fixtures
@@ -243,3 +244,54 @@ def test_a_legal_hold_changes_nothing(plane, bucket, merge):  # noqa: F811
     blob = original(plane, bucket, cid='a')
     merge.delete_merged_source(plane.uid, 'a', 'm')
     assert blob.exists() and left(plane) == {'a': 'm'}
+
+
+def owed(why='merged'):
+    return ORIGINALS_OWED.labels(why)._value.get(), ORIGINALS_OWED_AGE.labels(why)._value.get()
+
+
+@pytest.mark.parametrize('listed', ['source_conversation_ids', 'earlier_source_ids', 'joined_source_ids'])
+def test_what_a_later_delete_owes_is_counted_with_its_age(plane, bucket, sent, merge, listed):  # noqa: F811
+    """The owner deletes the conversation that a merge had put the words into, or one that took it in later."""
+    named = {'external_data': {'merge_metadata': {listed: ['a', 'b', 'gone']}}}
+    card(plane, 'm', **named)
+    card(plane, 'n', **named)
+    blob = original(plane, bucket, cid='a')
+    merge.delete_merged_source(plane.uid, 'a', 'm')
+    assert _pass(sent) == [] and owed() == (0, 0)  # Its words live in ``m``.
+    merge.delete_merged_source(plane.uid, 'm', 'n')
+    assert _pass(sent) == [] and owed() == (0, 0)  # A merge deletes for nobody.
+    with deferred_batch_purges(plane.uid):
+        tombstones.record_deletion(plane.uid, 'n', owes=tombstones.DeleteScope.CONVERSATION)
+    merge.delete_conversation_with_sync_sources(plane.uid, 'n')
+    (row,) = records(plane)
+    assert row.get().get('original_owed_at') and left(plane) == {'a': 'm'}
+    row.update({'original_owed_at': jobs._now() - timedelta(days=9)})
+    merge.delete_conversation_with_sync_sources(plane.uid, 'n', conversation_row=named)  # A repeat keeps the age.
+    assert _pass(sent) == [] and blob.exists()
+    count, age = owed()
+    assert count == 1 and 9 * 86400 <= age < 10 * 86400
+    row.delete()
+    assert _pass(sent) == [] and owed() == (0, 0)
+
+
+@pytest.mark.parametrize('by', ['its owner', 'a merge'])
+def test_a_cleanup_after_the_delete_of_the_merged_conversation(plane, bucket, sent, merge, by):  # noqa: F811
+    blob = original(plane, bucket, cid='a')
+    tombstones.record_deletion(plane.uid, 'm', **({'kept_by_merge': True} if by == 'a merge' else {}))
+    for _ in range(2):
+        card(plane, 'a')
+        merge.delete_merged_source(plane.uid, 'a', 'm')
+        (row,) = [row.get().to_dict() for row in records(plane)]
+        assert blob.exists() and left(plane) == {'a': 'm'} and ('original_owed_at' in row) == (by == 'its owner')
+        assert _pass(sent) == [] and owed()[0] == (by == 'its owner')
+
+
+def test_a_count_that_fails_does_not_stop_the_delete(plane, bucket, merge, monkeypatch):  # noqa: F811
+    card(plane, 'm', external_data={'merge_metadata': {'source_conversation_ids': ['a']}})
+    blob, failed = original(plane, bucket, cid='a'), kept_originals.KEPT.labels('uncounted')._value.get()
+    merge.delete_merged_source(plane.uid, 'a', 'm')
+    monkeypatch.setattr(kept_originals, 'get_firestore_client', Mock(side_effect=ServiceUnavailable('down')))
+    merge.delete_conversation_with_sync_sources(plane.uid, 'm')
+    assert not plane.client.document(f'users/{plane.uid}/conversations/m').get().exists and blob.exists()
+    assert kept_originals.KEPT.labels('uncounted')._value.get() == failed + 1

@@ -1,11 +1,12 @@
 """Upload originals that the cleanup of a merge leaves where they are while the audio purge is paused."""
 
-import hashlib
 import json
 import logging
 import time
+from contextlib import suppress
 from datetime import datetime, timezone
 
+from google.api_core.exceptions import NotFound
 from google.cloud import firestore
 from prometheus_client import Counter
 
@@ -17,10 +18,11 @@ from database.privacy_check_metrics import ORIGINAL_DECISIONS
 logger = logging.getLogger(__name__)
 KEPT = Counter(
     'omi_sync_merge_originals_kept_total',
-    'Upload originals that the cleanup of a merge left, by whether that was recorded; unlisted counts cleanups',
+    'Upload originals that the cleanup of a merge left, by whether that was recorded. unlisted counts cleanups, and '
+    'uncounted deletes of merged conversations that could not mark their records as owed',
     ['record'],
 )
-for _record in ('written', 'failed', 'unlisted'):
+for _record in ('written', 'failed', 'unlisted', 'uncounted'):
     KEPT.labels(_record)
 # Seconds between the attempts to record, while another delete of the same account is at work.
 _WAITS = (1, 3, 6)
@@ -43,23 +45,27 @@ def _record_source(uid, conversation_id, merged_into):
 
     It has no due time, so nothing erases by it. A row that still had one, from a delete that waits for a link, loses
     it: that look would not know of the merge. Two merges that took one source say no more where its words are: the row
-    then leads to itself."""
+    then leads to itself. If the owner has deleted the merged conversation by now, the original is owed at once."""
     client = get_firestore_client()
-    job = hashlib.sha256(f'originals\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40]
-    ref = client.collection(jobs.SESSION_AUDIO_COLLECTION).document(job)  # As in ``jobs.owe_originals``.
+    ref = jobs.originals_ref(client, uid, conversation_id)
+    mark = client.collection('users').document(uid).collection(jobs.TOMBSTONES).document(merged_into)
 
     def write(tx):
         with external_write_fence(uid, firestore_client=client, transaction=tx):
             row = ref.get(transaction=tx, timeout=5).to_dict() or {}
             into = conversation_id if row.get('original_merged_into', merged_into) != merged_into else merged_into
+            says = {'last_outcome': 'shared', 'original_merged_into': into}
+            gone = mark.get(transaction=tx, timeout=5)
+            if gone.exists and not (gone.to_dict() or {}).get('kept_by_merge'):
+                says['original_owed_at'] = row.get('original_owed_at') or datetime.now(timezone.utc)
             if row:
                 stopped = dict.fromkeys(_CLOCKS, firestore.DELETE_FIELD)
-                tx.update(ref, {**stopped, 'last_outcome': 'shared', 'original_merged_into': into})
+                tx.update(ref, {**stopped, **says})
                 return () if row.get('last_outcome') == 'shared' else ('shared',)
             source = dict(
                 originals=True, original_owner=uid, original_id=conversation_id, armed_at=datetime.now(timezone.utc)
             )
-            tx.set(ref, {**source, 'last_outcome': 'shared', 'original_merged_into': into})
+            tx.set(ref, {**source, **says})
             return 'opened', 'shared'
 
     for wait in (*_WAITS, None):
@@ -97,3 +103,19 @@ def leave(bucket, uid, conversation_id, merged_into):
             type(error).__name__,
         )
     KEPT.labels(record).inc(count)
+
+
+def owe(uid, sources):
+    """The owner deleted the conversation that merges had put the words of ``sources`` into. What a merge left of them is
+    owed from now on: it is counted, with its age, until a delete takes it. This erases nothing and never raises."""
+    try:
+        client = get_firestore_client()
+        refs = [jobs.originals_ref(client, uid, source) for source in dict.fromkeys(sources)]
+        for row in client.get_all(refs, timeout=5) if refs else ():
+            said = row.to_dict() or {}
+            if said.get('original_merged_into') and not said.get('original_owed_at'):
+                with suppress(NotFound):
+                    row.reference.update({'original_owed_at': datetime.now(timezone.utc)}, timeout=5)
+    except Exception as error:
+        KEPT.labels('uncounted').inc()
+        logger.warning('event=merge_original_owed uid=%s error_type=%s', uid, type(error).__name__)

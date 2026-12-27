@@ -24,6 +24,7 @@ import uuid
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from enum import Enum
+from itertools import chain
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from google.api_core import exceptions as google_exceptions
@@ -34,6 +35,7 @@ from database import conversation_tombstones, conversations_v3_backfill_runs
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
+from database.kept_originals import owe as owe_kept_originals
 from database.vector_db import delete_action_item_vectors_batch, delete_vector
 from models.audio_file import AudioFile
 from models.conversation import Conversation
@@ -1344,6 +1346,8 @@ def delete_conversation_with_sync_sources(
     if voice_samples_too:
         joined_ids = row.get('sync_merged_from') or []
         delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], **_merged_by_hand(row))
+    if not merged_into:
+        owe_kept_originals(uid, chain(*_merged_by_hand(row).values()))
     _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 

@@ -14,6 +14,7 @@ from google.cloud import firestore
 from google.cloud.storage.retry import DEFAULT_RETRY
 from prometheus_client import Counter
 
+from config.conversations_v3 import released_audio_purge_paused
 from database import archive_links, legal_holds as holds, session_audio_purge_jobs as jobs
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,10 @@ def _open_paths(uid):
 def delete_linked_originals(
     bucket, uid, conversation_id, *, real_gcs, keep_shared=False, owner_delete=False, replay=False
 ):
+    """``replay``: a row that is still open asks again by itself. While the audio purge is paused it erases nothing and
+    stays owed."""
+    if replay and released_audio_purge_paused():
+        return 'paused'
     follow = replay or (owner_delete and archive_links.cleanup_enabled())
     checked = pending = shared = False
     paths = None

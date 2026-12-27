@@ -154,10 +154,13 @@ def _original_schedule(at):
     return {'original_due': at, 'original_overdue_at': at + OVERDUE_AFTER}
 
 
+def originals_ref(client, uid, cid):
+    return _ref(client, hashlib.sha256(f'originals\x00{uid}\x00{cid}'.encode()).hexdigest()[:40])
+
+
 def owe_originals(uid, cid, outcome):
     client = get_firestore_client()
-    job = hashlib.sha256(f'originals\x00{uid}\x00{cid}'.encode()).hexdigest()[:40]
-    ref = _ref(client, job)
+    ref = originals_ref(client, uid, cid)
     now = _now()
 
     def arm(tx):
@@ -219,7 +222,7 @@ def _run_originals(client, snapshot, row, sweep):
                 'dispatched_at': firestore.DELETE_FIELD,
                 'last_outcome': outcome,
                 'attempts': 0,
-                'round': row.get('round', 0) + int(outcome == 'open'),
+                'round': row.get('round', 0) + int(outcome in ('open', 'paused')),
             },
             option=option,
         )

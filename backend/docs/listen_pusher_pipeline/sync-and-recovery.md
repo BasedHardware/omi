@@ -1092,12 +1092,16 @@ Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cach
 ### Archive link cleanup
 
 `AUDIO_LINK_CLEANUP_ENABLED` defaults on. Registration joins the account fence in its transaction.
-Owner deletes revisit matching originals after pending archive delivery. Re-registration and result
-publication refresh the activity clock. Explicitly deferred uploads use the phone retry window.
-Other uploads use the longer custody window. Shared work stays outside dispatch and overdue scans.
+Owner deletes revisit matching originals after pending archive delivery. An original waits while a
+link of it is `waiting`, `ready` or `unresolved`, however old: time alone never allows an erasure. The
+delete stays owed, asks again at most a day later and runs once the links are settled. While
+`CONVERSATIONS_V3_AUDIO_PURGE_PAUSED` is on it asks again but erases nothing. Shared work stays outside
+dispatch and overdue scans.
 Turning the switch off restores inline cleanup and registration while existing queue records continue.
 
 Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest
 `omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
 dispatcher. The existing session audio alert includes a cleanup with no answer an hour after its due
-time, or open for more than 15 days. `lookup_limit` counts accounts with too many pending links to check.
+time, or open for more than 15 days, a pause included. `omi_sync_originals_owed_records` and
+`omi_sync_originals_owed_oldest_seconds` show by `why` what deletes of their owners still owe
+([a merge keeps upload originals](changes/2026-12-27-merge-keeps-originals.md)). `lookup_limit` counts accounts with too many pending links to check.

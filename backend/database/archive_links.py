@@ -42,6 +42,7 @@ LINK_LIMIT = 2000
 
 
 def open_paths(uid, *, firestore_client=None):
+    """The originals whose words are not all delivered yet, however long ago they were sent. None if that is not sure."""
     work = collection(firestore_client if firestore_client is not None else get_firestore_client())
     paths = set()
     # Finished receipts last as long as their file, so they must not use up the limit.
@@ -66,18 +67,9 @@ def open_paths(uid, *, firestore_client=None):
             )
         ):
             return None
-        # Registration and productive transitions count. Polls that only move due do not.
-        activity = max(row.get(k, 0) for k in ('registered', 'since', 'ready_at', 'published_at'))
-        declined = row['state'] == 'waiting' and row.get('wait_reason') in (
-            'deferred_open_record',
-            'audio_coverage_unproven',
-            'record_jobs_missing',
-            'record_capture_conflict',
-        )
         if 'generation' in row and (type(row['generation']) is not int or row['generation'] <= 0):
             return None
-        if not 0 < activity <= time.time() - (7 if declined else 14) * 86400:
-            paths.update(names)
+        paths.update(names)
     return paths
 
 

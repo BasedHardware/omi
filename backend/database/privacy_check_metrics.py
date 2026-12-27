@@ -156,9 +156,13 @@ POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
 
 ORIGINAL_DECISIONS = Counter('omi_sync_original_cleanup_total', 'Archive cleanup decisions', ['outcome'])
 ORIGINAL_STOCK = Gauge('omi_sync_original_cleanup_records', 'Archive cleanup records', ['state'])
-# The longest upload window plus one daily check.
+# Nearly every upload has found its conversations by then. An older record stays owed and counts as overdue.
 ORIGINAL_OPEN_LIMIT = 15 * 86400
 ORIGINAL_AGE = Gauge('omi_sync_original_cleanup_oldest_seconds', 'Oldest open archive cleanup age')
+# What an owner's delete still owes: ``waiting`` for the links of an original or for the end of the pause, or ``merged``,
+# where the owner deleted the conversation that a merge had put the words into.
+ORIGINALS_OWED = Gauge('omi_sync_originals_owed_records', 'Kept originals of deleted conversations, by reason', ['why'])
+ORIGINALS_OWED_AGE = Gauge('omi_sync_originals_owed_oldest_seconds', 'Oldest of them', ['why'])
 
 
 SESSION_AUDIO_PURGE_PASSES = Counter(
@@ -188,6 +192,11 @@ def observe_session_audio_overdue(collection, now) -> None:
         shared = collection.where(filter=FieldFilter('last_outcome', '==', 'shared'))
         for label, query in [('open', active), ('shared', shared)]:
             ORIGINAL_STOCK.labels(label).set(query.count().get(timeout=5, retry=None)[0][0].value)
+        for why, field in [('waiting', 'original_open'), ('merged', 'original_owed_at')]:
+            owed = collection.order_by(field)
+            first = next(iter(owed.limit(1).stream(timeout=5, retry=None)), None)
+            ORIGINALS_OWED_AGE.labels(why).set(max(0, (now - first.get(field)).total_seconds()) if first else 0)
+            ORIGINALS_OWED.labels(why).set(owed.count().get(timeout=5, retry=None)[0][0].value)
         result = 'overdue' if overdue else 'clear'
     except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
         logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)
