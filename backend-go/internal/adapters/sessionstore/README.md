@@ -56,6 +56,8 @@ the expiry that runs with a claim (`expireClaims`) leaves a busy chunk to the ne
 successors. An eligible expired chunk makes its empty session available to adjacent chunks in that upload. Only
 after binding does the first refund lock completed chunks from other sessions in the same month. After a vendor send, replacing a copy
 keeps the remaining vendor and its speech spans, including after an empty Modulate reply. A saved vendor job or the paid mark of a discarded reply prevents reopening even if the last lease expired before grant.
+A temporary privacy refusal preserves the paid mark when it drops an expiring Soniox job.
+The ordinary retry can still run after the block lifts. The mark alone adds no owner usage.
 During version overlap, Settle retries a PostgreSQL deadlock abort once with the same grant and result. It cannot
 retry a transaction aborted in a different process. Upgrade all apid instances before workerd and roll back in reverse.
 The tests are in `reopen_order_test.go`, `lock_order_test.go`, `lock_rows_test.go`, `lock_chunks_test.go`, `cleanup_lock_test.go` and `cover_lock_test.go`.
