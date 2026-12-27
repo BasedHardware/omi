@@ -30,7 +30,7 @@ from typing import Any, List, Mapping, Optional, Sequence, Tuple
 from config.batch_conversation_speakers import BATCH_CONVERSATION_SCOPE
 from database import recording_cuts
 from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS, chunk_span_bounds
-from database.conversation_disclosure import _instant
+from database.conversation_disclosure import instant
 from utils.audio_timeline import is_audio_timeline_v2
 from utils.text_utils import compute_text_containment
 
@@ -84,7 +84,7 @@ def audio_window_present(row: Mapping[str, Any], start: float, end: float) -> bo
     """Check the actual cut on the audio clock, including any search padding."""
     for key in ('deleted_spans', recording_cuts.SEND_BLOCKED):
         for span in row.get(key) or []:
-            if start < _instant(span['end']).timestamp() and end > _instant(span['start']).timestamp():
+            if start < instant(span['end']).timestamp() and end > instant(span['start']).timestamp():
                 return False
     return True
 
