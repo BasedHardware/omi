@@ -2640,18 +2640,22 @@ def delete_conversation(
 ):
     # Only the authenticated owner's collection and marker confer delete authority.
     # A public/shared read or a redirect lookup cannot supply it.
+    headers = http_request.headers if http_request is not None else Headers()
+    conditional = 'X-Omi-Expected-Updated-At' in headers
     try:
-        deleted = conversation_tombstones.is_deleted(uid, conversation_id)
+        deleted = not conditional and conversation_tombstones.is_deleted(uid, conversation_id)
         observed_row = conversations_db.get_conversation_raw_snapshot(
             uid, conversation_id, field_paths=['id', 'sync_merged_into', 'transcript_corrections_moved_to']
         )
+        if conditional:
+            # A concurrent DELETE may have removed the row since a previous negative marker read.
+            deleted = conversation_tombstones.is_deleted(uid, conversation_id, live_only=True)
     except HTTPException:
         raise
     except Exception as error:
         raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
 
-    headers = http_request.headers if http_request is not None else Headers()
-    if observed_row is None and not deleted and 'X-Omi-Expected-Updated-At' in headers:
+    if observed_row is None and not deleted and conditional:
         raise HTTPException(status_code=412, detail='conversation_revision_changed')
     values = headers.getlist('X-Omi-Expected-Updated-At')
     condition = None

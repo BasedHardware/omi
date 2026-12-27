@@ -88,7 +88,7 @@ def _delete_client(monkeypatch) -> TestClient:
         'MemoryService',
     ):
         monkeypatch.setattr(conversations, name, MagicMock())
-    monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', lambda *args: False)
+    monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', lambda *args, **kwargs: False)
     monkeypatch.setattr(conversations.conversation_tombstones, 'record_deletion', MagicMock())
     monkeypatch.setattr(conversations, 'destructive_operation_gate', lambda *args, **kwargs: nullcontext())
     monkeypatch.setattr(conversations, '_legal_hold_defers_delete', lambda uid: False)
@@ -566,7 +566,7 @@ def test_public_conversation_owned_by_someone_else_is_indistinguishable_from_mis
     rows = {('other', 'shared'): {'visibility': 'public'}}
     markers = {('other', 'shared'): {'conversation_id': 'shared'}}
     row = MagicMock(side_effect=lambda uid, cid, **kw: rows.get((uid, cid)))
-    marker = MagicMock(side_effect=lambda uid, cid: (uid, cid) in markers)
+    marker = MagicMock(side_effect=lambda uid, cid, **kw: (uid, cid) in markers)
     with _delete_client(monkeypatch) as client:
         parse, compare, accept, gate = (MagicMock() for _ in range(4))
         monkeypatch.setattr(conversations, '_parse_delete_revision', parse)
@@ -582,6 +582,7 @@ def test_public_conversation_owned_by_someone_else_is_indistinguishable_from_mis
             (412, {'detail': 'conversation_revision_changed'}, dict(answers[0].headers))
         ] * 2
         assert 'X-Omi-Delete-Outcome' not in answers[0].headers
+        assert [call.kwargs for call in marker.call_args_list] == [{'live_only': True}] * 2
         for read in (row, marker):
             assert [call.args for call in read.call_args_list] == [
                 ('uid-delete-contract', 'shared'),

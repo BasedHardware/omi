@@ -139,7 +139,7 @@ def source_list(value: Any) -> list[str]:
     return list(value)
 
 
-def is_deleted(uid: str, conversation_id: str) -> bool:
+def is_deleted(uid: str, conversation_id: str, *, live_only: bool = False) -> bool:
     """Inside ``live_privacy_lease.before_write()`` a live operation's socket lease may answer.
 
     Only a check made before a write opts in (SCA-3508 L1). A re-check after a write stays live.
@@ -154,6 +154,8 @@ def is_deleted(uid: str, conversation_id: str) -> bool:
     def checked() -> bool:
         return bool(decide('tombstone', uid, db, conversation_id, live, 'tombstone_negative_cache'))
 
+    if live_only:
+        return not live()
     if not live_privacy_lease.before_write_active():
         return not checked()
     return not live_privacy_lease.consult(

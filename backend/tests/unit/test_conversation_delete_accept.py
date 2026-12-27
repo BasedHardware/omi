@@ -1536,6 +1536,62 @@ def test_lost_204_never_rearms_changes_scope_or_accepts_a_live_reuse(plane, casc
         conversations.record_product_event.assert_called_once()
 
 
+def test_conditional_retry_finds_a_delete_committed_during_the_owner_read(plane, cascade, monkeypatch):
+    url = '/v1/conversations/c1?cascade=true'
+    headers = {EXPECTED: EPOCH, 'X-Delete-Intent': 'person'}
+    with TestClient(cascade.app) as client:
+        original = deepcopy(plane.docs)
+        assert client.delete(url, headers=headers).status_code == 204
+        committed = deepcopy(plane.docs)
+        assert _conversation_path('c1') not in committed
+
+        # The first DELETE commits just as the retry reads the owner's conversation.
+        plane.docs.clear()
+        plane.docs.update(original)
+
+        def finish_first_delete(*args, **kwargs):
+            plane.docs.clear()
+            plane.docs.update(deepcopy(committed))
+            return None
+
+        monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', finish_first_delete)
+        retry = client.delete(url, headers=headers)
+        assert (retry.status_code, retry.headers.get('X-Omi-Delete-Outcome')) == (204, 'already_deleted')
+        # A cached negative from before the first commit must not mask its receipt either.
+        monkeypatch.setattr(conversation_tombstones, 'decide', lambda *args, **kwargs: True)
+        assert client.delete(url, headers=headers).status_code == 204
+        assert client.delete(url, headers={EXPECTED: EPOCH}).status_code == 412
+        assert plane.docs == committed
+        assert cascade.erased == ['c1']
+        conversations.record_product_event.assert_called_once()
+
+
+def test_conditional_retry_keeps_held_voice_repair_with_the_runner(plane, cascade, monkeypatch):
+    _hold(plane)
+    url = '/v1/conversations/c1?cascade=true'
+    headers = {EXPECTED: EPOCH, 'X-Delete-Intent': 'person'}
+    with TestClient(cascade.app) as client:
+        with monkeypatch.context() as outage:
+            outage.setattr(
+                'utils.conversations.merge_conversations.hide_held_voice_samples',
+                MagicMock(side_effect=RuntimeError('synthetic outage')),
+            )
+            assert client.delete(url, headers=headers).status_code == 503
+        assert _tombstone(plane, 'c1')[conversation_tombstones.ERASES_VOICE_SAMPLES] is True
+        assert _erasure(plane, 'c1') and not cascade.voices_hidden
+        before = deepcopy(plane.docs)
+        retry = client.delete(url, headers=headers)
+        assert (retry.status_code, retry.headers.get('X-Omi-Delete-Outcome')) == (204, 'already_deleted')
+        assert plane.docs == before
+
+    assert _drain_erasures(plane, cascade, passes=1)[0] == ['held']
+    assert cascade.voices_hidden == ['c1'] and not cascade.erased
+    _hold(plane, active=False)
+    _advance(plane, purge_jobs.HOLD_RECHECK_SECONDS + 1)
+    assert _drain_erasures(plane, cascade, passes=1)[0] == ['erased']
+    assert cascade.erased == ['c1']
+
+
 def test_held_partial_delete_continues_after_release_with_the_confirmed_scope(plane, cascade, monkeypatch):
     _hold(plane)
     accept = conversation_tombstones.accept_deletion
