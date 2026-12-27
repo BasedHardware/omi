@@ -33,11 +33,16 @@ upgrade, including 1xx–3xx responses.
 Release's `infra/rollout/bin/train.sh` invokes the full-chart Pusher workflow.
 After rollout completion and recording the candidate template, the guard
 (`backend/scripts/verify_pusher_http_guard.py`) checks for HTTP counters
-from every serving pod. It checks once per minute at settled timestamps
-and can move the start forward by up to five minutes. Missing counters at
-the deadline block the rollout, even if the pod scaled down during the wait.
-The first complete check starts a full 15-minute window. Allow two minutes
-for ingestion, for up to 22 minutes in total after the initial boundary. Every Ready
+from every serving pod. It checks once per minute at settled timestamps.
+Initial pods have five minutes to report. Pods created during the wait
+get five minutes from creation, checked at the next probe. A scale-up
+cannot extend an older pod's deadline. Missing counters block the rollout
+even if the pod scaled down during the wait. The guard retries temporary
+readiness failures within the current deadline.
+
+The start can move forward by at most ten minutes across all scale-ups.
+The first complete check starts a full 15-minute window. With two minutes
+for ingestion, the maximum scheduled wait is 27 minutes. Every Ready
 replica must match the candidate pod-template hash and exact image digest.
 The guard requires healthy scrapes and request counters for the live serving
 pods created by the start of the window. Pods added during the window are

@@ -24,25 +24,29 @@ from pusher_request_guard import (
     REGION,
     SCRAPE_INTERVAL_SECONDS,
     SETTLE_SECONDS,
+    STATUS_CLASSES,
     WINDOW_MINUTES,
     WINDOW_SECONDS,
     WORKLOAD,
     PodCohortError,
     Prometheus,
     http_query,
+    pod_creation_times,
     pod_matcher,
     rollout_template,
     scalar,
     scrape_age,
     selector_for,
     status_counts,
+    status_counts_by_pod,
     vector,
     window_pods,
 )
 
-from pusher_release_receipt import DIGEST_RE, ReceiptError, validate_live_identity
+from pusher_release_receipt import DIGEST_RE, ReceiptError, ReceiptNotReady, validate_live_identity
 
 MAX_COUNTER_WAIT_SECONDS = 5 * 60
+MAX_STARTUP_SECONDS = 2 * MAX_COUNTER_WAIT_SECONDS
 
 
 def restarts_query(pods):
@@ -180,21 +184,34 @@ def window_end(rollout_completed_at, receipt, project, serving_identity):
 
     recorded = datetime.fromisoformat(receipt['recorded_at']).timestamp()
     earliest = int(max(rollout_completed_at, recorded)) + 1
-    snapshots = [receipt['live_identity']]
-    for offset in range(0, MAX_COUNTER_WAIT_SECONDS + 1, SCRAPE_INTERVAL_SECONDS):
+    created = pod_creation_times(receipt['live_identity'])
+    deadline = earliest + MAX_COUNTER_WAIT_SECONDS
+    for offset in range(0, MAX_STARTUP_SECONDS + 1, SCRAPE_INTERVAL_SECONDS):
         start = earliest + offset
         # Probe settled instants. GMP can report up before it exports the counters.
         time.sleep(max(0, start + SETTLE_SECONDS - time.time()))
-        # A pod too new for one start can qualify for the next even if it has
-        # since scaled down. Recheck all snapshots against the proposed start.
-        snapshots.append(serving_identity())
-        pods = set().union(*(window_pods(snapshot, start) for snapshot in snapshots))
+        try:
+            identity = serving_identity()
+        except ReceiptNotReady:
+            if start >= deadline:
+                raise
+            continue
+        # Retain pods across scale-downs, including those too new for an earlier start.
+        created.update(pod_creation_times(identity))
+        pods = {pod for pod, timestamp in created.items() if timestamp <= start}
         expression = f'sum by (pod, status_class) ({METRIC}{{{selector_for(pods)}}})'
         # Each reader has a 30s deadline, shorter than the interval between probes.
-        rows = vector(Prometheus(project).query(expression, start))
-        try:
-            status_counts(rows, pods)
-        except IncompletePodTelemetry:
+        counters = status_counts_by_pod(vector(Prometheus(project).query(expression, start)))
+        if counters.keys() - pods:
+            raise PodCohortError('Unexpected Pusher pod in startup counters')
+        missing = {pod for pod in pods if pod not in counters or counters[pod].keys() != STATUS_CLASSES}
+        if missing:
+            # A new replica gets its own discovery time, but cannot extend an
+            # older missing pod's deadline or keep the rollout waiting forever.
+            oldest = min(created[pod] for pod in missing)
+            deadline = max(earliest, oldest) + MAX_COUNTER_WAIT_SECONDS
+            if start >= deadline:
+                break
             continue
         end = start + WINDOW_SECONDS
         time.sleep(max(0, end + SETTLE_SECONDS - time.time()))

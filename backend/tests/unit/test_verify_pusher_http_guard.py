@@ -40,14 +40,14 @@ def _counter_query(guard, pods):
     return f'sum by (pod, status_class) (omi_pusher_http_requests_total{{{guard.selector_for(pods)}}})'
 
 
-def _queries(guard, http, scrapes, restarts):
-    selector = guard.selector_for(PODS)
+def _queries(guard, http, scrapes, restarts, pods=PODS):
+    selector = guard.selector_for(pods)
     return {
         guard.http_query(selector): http,
         guard.scrape_query(selector): (
-            scrapes if scrapes is not None else _vector([_sample(15, pod=pod) for pod in PODS])
+            scrapes if scrapes is not None else _vector([_sample(15, pod=pod) for pod in pods])
         ),
-        guard.restarts_query(PODS): _vector([] if restarts is None else [_sample(restarts)]),
+        guard.restarts_query(pods): _vector([] if restarts is None else [_sample(restarts)]),
     }
 
 
@@ -249,7 +249,8 @@ def test_rollout_waits_for_every_serving_counter(guard, monkeypatch, tmp_path, c
         assert result['verdict'] == 'UNAVAILABLE'
         assert 'counter' in result['findings'][0]
         assert not ends
-        assert now == NOW + 1 + 300 + guard.SETTLE_SECONDS
+        wait = 360 if scenario == 'transient-scale-up' else 300
+        assert now == NOW + 1 + wait + guard.SETTLE_SECONDS
     else:
         assert exit_code == 0
         assert result['verdict'] == 'PASS'
@@ -258,11 +259,48 @@ def test_rollout_waits_for_every_serving_counter(guard, monkeypatch, tmp_path, c
         assert now == ends[0] + guard.SETTLE_SECONDS
 
 
+def test_continuous_scale_up_cannot_extend_startup_past_ten_minutes(guard, monkeypatch):
+    now = int(NOW)
+    initial = now + 1
+    created = {'initial': datetime.fromtimestamp(now, timezone.utc).isoformat()}
+
+    def identity():
+        return {'pods': [{'name': pod} for pod in created], 'pod_created_at': created.copy()}
+
+    receipt = {'recorded_at': created['initial'], 'live_identity': identity()}
+
+    def serving_identity():
+        start = now - guard.SETTLE_SECONDS
+        created[f'new-{start}'] = datetime.fromtimestamp(start, timezone.utc).isoformat()
+        return identity()
+
+    def query(expression, start):
+        assert expression == _counter_query(guard, set(created))
+        return _http(pods=set(created) - {f'new-{start}'})
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    namespace = guard.window_end.__globals__
+    monkeypatch.setitem(namespace, 'time', SimpleNamespace(time=lambda: now, sleep=sleep))
+    monkeypatch.setitem(namespace, 'Prometheus', lambda _project: SimpleNamespace(query=query))
+    with pytest.raises(guard.PodCohortError, match='startup deadline'):
+        guard.window_end(int(NOW), receipt, guard.PROJECT, serving_identity)
+    assert now == initial + 600 + guard.SETTLE_SECONDS
+
+
 @pytest.mark.parametrize(
     ('scenario', 'verdict', 'finding'),
     [
         ('empty-http', 'UNAVAILABLE', 'request series are missing'),
         ('scale-up', 'PASS', None),
+        ('late-scale-up', 'PASS', None),
+        ('replica-pending', 'PASS', None),
+        ('pod-not-ready', 'PASS', None),
+        ('pods-lag-deployment', 'PASS', None),
+        ('never-ready', 'UNAVAILABLE', 'not fully ready'),
+        ('final-not-ready', 'UNAVAILABLE', 'not fully ready'),
         ('scale-down', 'PASS', None),
         ('zero-replicas', 'UNAVAILABLE', 'not fully ready'),
         ('changed-template', 'UNAVAILABLE', 'template changed'),
@@ -319,7 +357,8 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
     if scenario == 'zero-replicas':
         live_pods = []
     elif scenario not in {'empty-http', 'scale-down'}:
-        live_pods.append(ready_pod('pusher-added', NOW + 300, 'candidate'))
+        created = NOW + 150 if scenario == 'late-scale-up' else NOW + 90
+        live_pods.append(ready_pod('pusher-added', created, 'candidate'))
     if scenario == 'changed-template':
         live_pods = [ready_pod(pod['metadata']['name'], NOW + 300, 'other') for pod in live_pods]
     if scenario == 'mixed-template':
@@ -352,18 +391,55 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
     )
     namespace = guard.main.__globals__
     state = {'time': NOW}
-    http = _vector([]) if scenario == 'empty-http' else _http()
-    queries = _queries(guard, http, scrapes=None, restarts=0)
+    initial_start = int(NOW - 5) + 1
+    retries = {'replica-pending', 'pod-not-ready', 'pods-lag-deployment'}
+    start = initial_start + (60 if scenario in retries else 0)
+    measured = PODS
+    if scenario == 'late-scale-up':
+        start += 360
+        measured = PODS | {'pusher-added'}
+    http = _vector([]) if scenario == 'empty-http' else _http(pods=measured)
+    queries = _queries(guard, http, scrapes=None, restarts=0, pods=measured)
     seen_ends = []
 
     def sleep(seconds):
         state['time'] += seconds
 
+    def command_json(args):
+        first = state['time'] == initial_start + guard.SETTLE_SECONDS
+        final = state['time'] >= start + guard.WINDOW_SECONDS
+        if args[6] == 'deployment':
+            if first and scenario == 'late-scale-up':
+                return deployment(len(original_pods), 1)
+            if (
+                (first and scenario == 'replica-pending')
+                or scenario == 'never-ready'
+                or (final and scenario == 'final-not-ready')
+            ):
+                pending = deployment(len(live_pods), 2)
+                pending['status']['readyReplicas'] -= 1
+                return pending
+            return live_deployment
+        if first and scenario in {'pods-lag-deployment', 'late-scale-up'}:
+            return {'items': original_pods}
+        if first and scenario == 'pod-not-ready':
+            pending = ready_pod('pusher-added', NOW + 90, 'candidate')
+            pending['status']['containerStatuses'][0]['ready'] = False
+            return {'items': [*original_pods, pending]}
+        return {'items': live_pods}
+
     def query(expression, end):
         assert state['time'] >= end + guard.SETTLE_SECONDS
+        if scenario == 'late-scale-up' and end <= start:
+            # Both pods take 160s to report. The scale-up first appears at
+            # +310s, after the initial deadline but well within its own.
+            assert expression == _counter_query(guard, measured if end >= NOW + 150 else PODS)
+            if end < NOW + 130:
+                return _http(pods={'pusher-one'})
+            return _http(pods=PODS if end < NOW + 310 else measured)
         receipt_pods = {pod['name'] for pod in identity['pods']}
         if expression == _counter_query(guard, receipt_pods):
-            assert end == NOW - 4
+            assert end == start
             return _http(pods=receipt_pods)
         seen_ends.append(end)
         return queries[expression]
@@ -376,18 +452,18 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
 
     monkeypatch.setitem(namespace, 'time', SimpleNamespace(time=lambda: state['time'], sleep=sleep))
     monkeypatch.setitem(namespace, 'Prometheus', lambda _project: SimpleNamespace(query=query))
-    monkeypatch.setitem(
-        namespace,
-        'command_json',
-        lambda args: live_deployment if args[6] == 'deployment' else {'items': live_pods},
-    )
+    monkeypatch.setitem(namespace, 'command_json', command_json)
     monkeypatch.setitem(namespace, 'container_error_count', container_errors)
 
-    end = int(NOW - 5) + 1 + guard.WINDOW_SECONDS
+    end = start + guard.WINDOW_SECONDS
     assert guard.main() == (0 if verdict == 'PASS' else 1)
     result = json.loads(capsys.readouterr().out)
     assert result['verdict'] == verdict
-    if scenario in {'empty-http', 'scale-up', 'scale-down'}:
+    if scenario == 'never-ready':
+        assert state['time'] == initial_start + 300 + guard.SETTLE_SECONDS
+    if scenario in {'wrong-digest', 'changed-template', 'mixed-template'}:
+        assert state['time'] == initial_start + guard.SETTLE_SECONDS
+    if scenario == 'empty-http' or verdict == 'PASS':
         assert seen_ends == [end, end]
         assert diagnostic_windows == ([(end, PODS)] if scenario == 'empty-http' else [])
     else:
