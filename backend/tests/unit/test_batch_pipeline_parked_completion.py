@@ -1,6 +1,7 @@
 """Exercise parked settlement through the normal projection and recovery paths."""
 
 from copy import deepcopy
+from dataclasses import asdict, replace
 from unittest.mock import Mock
 
 import pytest
@@ -8,12 +9,13 @@ import pytest
 from config.policy import ProjectionPolicy
 from database import batch_pipeline_store, llm_usage
 from database.batch_pipeline_projection_hold import completion_cannot_progress, hold_fields
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument, StrictFirestoreTransaction
 from tests.unit.test_batch_pipeline_quarantine_recovery import ledger_row, row, setup  # noqa: F401
 from utils import fair_use
 from utils.batch_pipeline import retention
 from utils.batch_pipeline.intake import durable_status
 from utils.batch_pipeline.projection import Projector
+from utils.batch_pipeline.projection_followup import DiscoveryHint, ProjectionFollowups
 from utils.batch_pipeline.scheduler import owner_key
 
 
@@ -58,7 +60,10 @@ def increments(client):
 
 
 def skipped(client, binding):
-    rows = {'bad': (row(client), {}), 'good': (row(client, sid='good'), row(client, 'results', 'good'))}
+    rows = {
+        sid: (row(client, sid=sid), client.rows.get(('batch_pipeline_prod_results', sid), {}))
+        for sid in binding.segment_ids
+    }
     return completion_cannot_progress(client, binding, rows, Mock(), 101)
 
 
@@ -100,24 +105,7 @@ def test_parked_settlement_replays_after_crash_then_bills_only_recovered_speech(
     retention.expire_completed_segment.assert_not_called()
     restarted.publish.assert_not_called()
 
-    assert recovery.protocol.unpark_empty_asr('bad', binding.owner_id, clock=lambda: 104) == 'unparked'
-    recovery.clock = lambda: 105
-    assert recovery.recover('bad', binding.owner_id) == 'recovered'
-    # Resume at the persisted two-second assignment from the recovered result.
-    row(client)['state'] = 'committed'
-    client.rows[('batch_pipeline_prod_results', 'bad')] = {
-        'protocol_version': 1,
-        'segment_id': 'bad',
-        'owner_key': owner_key(binding.owner_id),
-        'capture_at': 1,
-        'previous_segment_id': 'good',
-        'result': row(client)['result'],
-        'projection_state': 'persisted',
-        'projection': {'state': 'persisted', 'conversation_id': None, 'created': False, 'speech_seconds': 2},
-    }
-    restarted.clock = lambda: 106
-    assert restarted.project('bad') is not None
-    assert restarted.project('bad') is not None
+    recover_parked(client, binding, recovery, restarted)
     ledger = ledger_row(client, binding)
     assert ledger['status'] == 'completed' and ledger['usage_steps'] == [0.0, 3, 5]
     assert increments(client) == [3, 2]
@@ -147,3 +135,87 @@ def test_parked_followup_checks_the_live_merge_target(setup, parked, target_dele
         assert ledger['status'] == 'partial' and ledger['result']['updated_memories'] == ['target']
     assert row(client)['state'] == 'quarantine_parked'
     retention.expire_completed_segment.assert_not_called()
+
+
+def recover_parked(client, binding, recovery, projector):
+    assert recovery.protocol.unpark_empty_asr('bad', binding.owner_id, clock=lambda: 104) == 'unparked'
+    recovery.clock = lambda: 105
+    assert recovery.recover('bad', binding.owner_id) == 'recovered'
+    # Resume at the persisted two-second assignment from the recovered result.
+    row(client)['state'] = 'committed'
+    client.rows[('batch_pipeline_prod_results', 'bad')] = {
+        'protocol_version': 1,
+        'segment_id': 'bad',
+        'owner_key': owner_key(binding.owner_id),
+        'capture_at': 1,
+        'previous_segment_id': 'good',
+        'result': row(client)['result'],
+        'projection_state': 'persisted',
+        'projection': {'state': 'persisted', 'conversation_id': None, 'created': False, 'speech_seconds': 2},
+    }
+    projector.clock = lambda: 106
+    assert projector.project('bad') is not None
+    assert projector.project('bad') is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case,expected', [('recovering', 4)])
+async def test_repeat_visit_reads_and_recovery(setup, parked, monkeypatch, case, expected):
+    client, _, binding, _, _, recovery = setup
+    if case == 'recovering':
+        binding = replace(binding, segment_ids=(*binding.segment_ids, 'pending'))
+        pending = deepcopy(row(client))
+        pending.update(segment_id='pending', state='quarantined', recovery_state='held')
+        pending.pop('quarantine_parked_at')
+        client.rows[('batch_pipeline_prod_jobs', 'pending')] = pending
+        for sid in binding.segment_ids:
+            row(client, sid=sid)['projection_binding'] = asdict(binding)
+        ledger_row(client, binding)['batch_pipeline']['segment_ids'] = list(binding.segment_ids)
+
+    before = deepcopy(row(client))
+    parked.complete_content('good', binding)
+    policy = parked.store.policy('good')
+    # One discovered ready row per page. Count the other siblings' point reads too.
+    get = StrictFirestoreDocument.get
+    reads = []
+
+    def count(ref, *args, **kwargs):
+        reads.append(ref.path)
+        return get(ref, *args, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', count)
+    for _ in range(2):
+        runner = ProjectionFollowups(parked)
+        runner.due_clock.active = case == 'due'
+        hint = DiscoveryHint(row(client, sid='good'), row(client, 'results', 'good'), policy)
+        reads.clear()
+        if not await runner.sibling_precheck('good', 1, hint):
+            parked.complete_content('good', binding)
+        assert len(reads) == expected
+    if case != 'due':
+        reads.clear()
+        assert skipped(client, binding)
+        assert len(reads) == 0
+    assert row(client) == before and not any(tx.deletes for tx in client.transactions)
+    assert increments(client) == ([3] if case == 'due' else [])
+    if case == 'recovering':
+        assert row(client, 'results', 'good')['projection_state'] == 'ready'
+    retention.expire_completed_segment.assert_not_called()
+
+    if case == 'recovering':
+        assert recovery.recover('pending', binding.owner_id) == 'recovered'
+        pending = row(client, sid='pending')
+        pending['state'] = 'committed'
+        ready = deepcopy(row(client, 'results', 'good'))
+        ready.update(
+            segment_id='pending', capture_at=pending['capture_at'], previous_segment_id='good', result=pending['result']
+        )
+        ready['projection']['speech_seconds'] = 1
+        client.rows[('batch_pipeline_prod_results', 'pending')] = ready
+    parked.complete_content('good', binding)
+    initial = 4 if case == 'recovering' else 3
+    assert increments(client) == [initial]
+    recover_parked(client, binding, recovery, parked)
+    assert ledger_row(client, binding)['status'] == 'completed'
+    assert increments(client) == [initial, 2]
+    assert ledger_row(client, binding)['usage_steps'] == [0.0, initial, initial + 2]

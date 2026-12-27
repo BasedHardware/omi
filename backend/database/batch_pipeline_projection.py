@@ -60,7 +60,7 @@ from database.batch_pipeline_projection_finish import (
 )
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_privacy import HOLD_REASONS
-from database.batch_pipeline_projection_hold import hold_fields, is_parked_hold
+from database.batch_pipeline_projection_hold import hold_fields, is_parked_hold, terminal_hold
 from database.batch_pipeline_artifact_missing import artifact_missing, REASON_CODE as ARTIFACT_MISSING_REASON
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
 from database.sync_ledger import (
@@ -661,7 +661,7 @@ class ProjectionStore:
                 return False, {}
             held = False
             unsettled = False
-            parked = False
+            parked = recoverable = False
             ordinary_ready = False
             ready = []
             for sibling in binding.segment_ids:
@@ -685,6 +685,8 @@ class ProjectionStore:
                     ):
                         raise ProjectionBlocked('quarantined sibling binding mismatch')
                     held = quarantined = True
+                if quarantined:
+                    recoverable = recoverable or not terminal_hold(job, result)
                 unsettled = unsettled or not (
                     quarantined
                     or result.get('projection_state') == 'erased'
@@ -710,6 +712,7 @@ class ProjectionStore:
                             result,
                         )
                     )
+            unsettled = unsettled or (parked and recoverable)
             if parked and not unsettled and not parked_settled:
                 # Leave the follow-up due until the partial and its usage have committed.
                 return None, {}
