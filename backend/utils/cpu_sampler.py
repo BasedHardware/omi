@@ -15,9 +15,10 @@ from prometheus_client import Counter
 
 _started = False
 _LIMIT = 3600
-_GROUP = Counter('omi_cpu_group_seconds', 'Task CPU by estimated activity', ['group'])
+_GROUP = Counter('omi_cpu_group_samples', 'Active thread snapshots by activity', ['group'])
+_GC = Counter('omi_cpu_gc_seconds', 'CPU spent collecting garbage', ['source'])
 _POOL = Counter('omi_cpu_pool_seconds', 'Linux task user and system CPU', ['pool'])
-_MODULE = Counter('omi_cpu_frame_seconds', 'Task CPU weighted by end-of-interval stack', ['module'])
+_MODULE = Counter('omi_cpu_module_samples', 'Active snapshots by innermost backend module', ['module'])
 _ROUTE = Counter('omi_cpu_handler_seconds', 'Synchronous endpoint body thread CPU', ['route'])
 _PROCESS = Counter('omi_cpu_process_seconds', 'Independent process CPU during sampling', ['source'])
 
@@ -80,7 +81,7 @@ def _stack(frame):
                     _modules.add(module)
                 first = module if module in _modules else 'other'
         frame = frame.f_back
-    return group or 'other', first or 'none'
+    return group or ('first_party' if first else 'other'), first or 'none'
 
 
 def _over_budget(history, now, process, cost):
@@ -114,43 +115,50 @@ def _pool(tid, loop, thread):
     return prefix if prefix in _POOLS else 'other'
 
 
-def _sample(previous, loop, collections):
-    threads = {t.native_id: t for t in threading.enumerate()}
-    frames = sys._current_frames()  # type: ignore[reportPrivateUsage]
+def _clocks(tids):
     current = {}
-    for entry in os.listdir('/proc/self/task'):
-        tid = int(entry)
+    for tid in tids:
         try:
-            # Linux MAKE_THREAD_CPUCLOCK(tid, CPUCLOCK_SCHED). One syscall per task,
-            # nanosecond resolution, and a vanished TID returns EINVAL safely.
-            ns = time.clock_gettime_ns((~tid << 3) | 6)
+            # Linux MAKE_THREAD_CPUCLOCK(tid, CPUCLOCK_SCHED). A vanished TID returns EINVAL.
+            current[tid] = time.clock_gettime_ns((~tid << 3) | 6)
         except OSError:
             continue
-        current[tid] = ns
-        if previous is None:
-            continue
-        delta = ns - previous.get(tid, 0)
-        if delta > 0:
-            thread = threads.get(tid)
-            pool = _pool(tid, loop, thread)
-            _POOL.labels(pool).inc(delta / 1e9)
-            frame = frames.get(thread.ident) if thread and thread.ident is not None else None
-            group, module = _stack(frame)
-            if pool in ('grpc', 'native'):
-                group = pool
-            collected = min(delta, collections.pop(tid, 0))
-            if collected:
-                _GROUP.labels('gc').inc(collected / 1e9)
-            _GROUP.labels(group).inc((delta - collected) / 1e9)
-            _MODULE.labels(module).inc((delta - collected) / 1e9)
     return current
+
+
+def _sample(previous, loop):
+    threads = {t.native_id: t for t in threading.enumerate()}
+    current = _clocks(map(int, os.listdir('/proc/self/task')))
+    if previous is not None:
+        for tid, ns in current.items():
+            delta = ns - previous.get(tid, 0)
+            if delta > 0:
+                _POOL.labels(_pool(tid, loop, threads.get(tid))).inc(delta / 1e9)
+    threads.pop(threading.get_native_id(), None)
+    return current, {tid: t.ident for tid, t in threads.items() if tid in current and t.ident is not None}
+
+
+def _probe(threads):
+    before = _clocks(threads)
+    frames = sys._current_frames()  # type: ignore[reportPrivateUsage]
+    time.sleep(0.001)
+    for tid, ns in _clocks(before).items():
+        if ns - before[tid] < 300_000:
+            continue
+        ident = threads[tid]
+        group, module = _stack(frames.get(ident))
+        if group == 'other':
+            # Work may have started during the probe.
+            group, module = _stack(sys._current_frames().get(ident))  # type: ignore[reportPrivateUsage]
+        _GROUP.labels(group).inc()
+        _MODULE.labels(module).inc()
 
 
 class _Run:
     def __init__(self):
         self.stop = threading.Event()
         self.loop = threading.get_native_id()
-        self.collections = {}
+        self.gc_ns = 0
         self.extra_ns = 0
 
     def on_gc(self, phase, info):
@@ -158,8 +166,7 @@ class _Run:
         if phase == 'start':
             self.gc_start = start
         elif hasattr(self, 'gc_start'):
-            tid = threading.get_native_id()
-            self.collections[tid] = self.collections.get(tid, 0) + start - self.gc_start
+            self.gc_ns += start - self.gc_start
             del self.gc_start
         self.extra_ns += time.thread_time_ns() - start
 
@@ -199,18 +206,26 @@ class _Run:
                 handlers.append((dep, dep.call, wrapped))
                 dep.call = wrapped
             gc.callbacks.append(self.on_gc)
-            previous = _sample(None, self.loop, self.collections)
-            self.collections.clear()
+            previous, threads = _sample(None, self.loop)
+            last_gc = self.gc_ns
             last = time.process_time_ns()
-            while not self.stop.wait(min(2, deadline - time.monotonic())):
-                previous = _sample(previous, self.loop, self.collections)
+            next_tick = min(deadline, time.monotonic() + 2)
+            while not self.stop.wait(min(random.uniform(0.125, 0.375), next_tick - time.monotonic())):
+                if time.monotonic() < next_tick:
+                    _probe(threads)
+                    continue
+                previous, threads = _sample(previous, self.loop)
                 now = time.process_time_ns()
+                collected = self.gc_ns
+                _GC.labels('clock').inc((collected - last_gc) / 1e9)
+                last_gc = collected
                 _PROCESS.labels('clock').inc((now - last) / 1e9)
                 current = time.thread_time_ns() + self.extra_ns
                 tick = time.monotonic()
                 if tick >= deadline or _over_budget(history, tick, now, current):
                     break
                 last = now
+                next_tick = min(deadline, tick + 2)
         except Exception:
             pass
         finally:

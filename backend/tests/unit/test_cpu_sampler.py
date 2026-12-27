@@ -87,8 +87,8 @@ def test_stop_and_routes(monkeypatch, timeout):
     counter = Mock()
     monkeypatch.setattr(cpu, '_ROUTE', counter)
     monkeypatch.setattr(cpu, '_LIMIT', 0 if timeout else 3600)
-    # Synthetic process clock keeps the timeout case far below the overhead limit.
-    monkeypatch.setattr(cpu, 'time', Mock(wraps=time, process_time_ns=Mock(side_effect=[0, 1, 10**12])))
+    clock = Mock(wraps=time, monotonic=Mock(return_value=0))
+    monkeypatch.setattr(cpu, 'time', clock)
     if not timeout:
         run.extra_ns = 51_000_000
     with TestClient(app) as client:
@@ -99,6 +99,7 @@ def test_stop_and_routes(monkeypatch, timeout):
             assert client.get('/v1/conversations/private').json() == 'private'
             assert client.get('/unknown/private').json() == 'private'
             assert client.get('/async').json()
+            clock.monotonic.return_value = 2
             return False
 
         wait = Mock(side_effect=tick)
@@ -174,6 +175,15 @@ def test_stack_labels():
     assert cpu._pool(2, 1, SimpleNamespace(name='private_42')) == 'other'
 
 
+def test_probe_counts_only_active_threads(monkeypatch):
+    clocks = Mock(side_effect=[{1: 0, 2: 0, 3: 0}, {1: 1000, 2: 500_000}])
+    monkeypatch.setattr(cpu, '_clocks', clocks)
+    ident = threading.get_ident()
+    before = REGISTRY.get_sample_value('omi_cpu_module_samples_total', {'module': 'none'}) or 0
+    cpu._probe({1: ident, 2: ident, 3: ident})
+    assert REGISTRY.get_sample_value('omi_cpu_module_samples_total', {'module': 'none'}) == before + 1
+
+
 def burn(seconds):
     end = time.thread_time() + seconds
     while time.thread_time() < end:
@@ -189,8 +199,7 @@ def test_mixed_cpu():
     ) as other:
         run = cpu._Run()
         pools = totals(cpu._POOL, 'pool')
-        groups = totals(cpu._GROUP, 'group')
-        previous = cpu._sample(None, run.loop, run.collections)
+        previous, _ = cpu._sample(None, run.loop)
         start = time.process_time()
         gc.callbacks.append(run.on_gc)
         try:
@@ -200,13 +209,12 @@ def test_mixed_cpu():
             gc.collect(0)
             first.result()
             second.result()
-            cpu._sample(previous, run.loop, run.collections)
+            cpu._sample(previous, run.loop)
         finally:
             gc.callbacks.remove(run.on_gc)
         elapsed = time.process_time() - start
-        delta = {k: v - groups.get(k, 0) for k, v in totals(cpu._GROUP, 'group').items()}
-        after = totals(cpu._POOL, 'pool')
+        delta = {k: v - pools.get(k, 0) for k, v in totals(cpu._POOL, 'pool').items()}
         print(delta, elapsed)
-        assert all(after[k] - pools.get(k, 0) > 0.12 for k in ('db', 'event_loop', 'other'))
-        assert delta['gc'] > 0
+        assert all(delta[k] > 0.12 for k in ('db', 'event_loop', 'other'))
+        assert run.gc_ns > 0
         assert sum(delta.values()) == pytest.approx(elapsed, rel=0.05)
