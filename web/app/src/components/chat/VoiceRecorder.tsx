@@ -4,7 +4,7 @@ import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react
 import { Mic, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { transcribeVoiceMessage } from '@/lib/api';
-import { cacheSession } from '@/lib/cache';
+import { voiceSession } from './useVoiceDraft';
 
 type RecordingState = 'idle' | 'recording' | 'transcribing';
 
@@ -66,7 +66,7 @@ export function InlineVoiceRecorder({
 
   const startRecording = async () => {
     setError(null);
-    const isCurrentSession = cacheSession();
+    const isCurrentSession = voiceSession();
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -96,7 +96,10 @@ export function InlineVoiceRecorder({
         // Stop all tracks
         stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
-        if (!isCurrentSession()) return;
+        if (!isCurrentSession()) {
+          setState('idle');
+          return;
+        }
 
         // Process audio
         const audioBlob = new Blob(audioChunksRef.current, {
@@ -139,7 +142,7 @@ export function InlineVoiceRecorder({
 
     try {
       const transcript = await transcribeVoiceMessage(audioBlob);
-      if (!isMountedRef.current || !isCurrentSession()) return;
+      if (!isCurrentSession()) return;
       if (transcript) {
         transcriptHandler.current(transcript);
       } else {

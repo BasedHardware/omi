@@ -17,6 +17,7 @@ import { X, Send, Sparkles, Trash2, Brain, Paperclip, ArrowLeft } from 'lucide-r
 import { useChat as useChatContext } from './ChatContext';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { FilePreview, ALLOWED_EXTENSIONS, MAX_FILES } from './FilePreview';
+import { useVoiceDraft } from './useVoiceDraft';
 import { InlineVoiceRecorder } from './VoiceRecorder';
 import { uploadChatFiles, getChatApps } from '@/lib/api';
 import type { App } from '@/lib/api';
@@ -219,11 +220,7 @@ export function ChatPanel() {
     });
   };
 
-  // Handle voice transcript - append to input and focus
-  const handleVoiceTranscript = (transcript: string) => {
-    updateDraftInput(input ? `${input} ${transcript}` : transcript);
-    inputRef.current?.focus();
-  };
+  const handleVoiceTranscript = useVoiceDraft(chatDraftKeys.panel, inputRef, setInput);
 
   const sendBlocked = isUploading || isLoading || isStreaming || budget.state !== null;
   const handleSend = async (text: string = input) => {

@@ -13,6 +13,7 @@ import {
 import { useRef, useState, useEffect, useImperativeHandle } from 'react';
 import { ArrowUp, Paperclip } from 'lucide-react';
 import { FilePreview, ALLOWED_EXTENSIONS, MAX_FILES } from './FilePreview';
+import { useVoiceDraft } from './useVoiceDraft';
 import { InlineVoiceRecorder } from './VoiceRecorder';
 import { OmiPulseMark } from '@/components/ui/OmiPulseMark';
 import { uploadChatFiles } from '@/lib/api';
@@ -191,11 +192,7 @@ export function ChatComposer({
     });
   };
 
-  // Handle voice transcript - append to input and focus
-  const handleVoiceTranscript = (transcript: string) => {
-    updateDraftInput(input ? `${input} ${transcript}` : transcript);
-    inputRef.current?.focus();
-  };
+  const handleVoiceTranscript = useVoiceDraft(chatDraftKeys.home, inputRef, setInput);
 
   const handleSend = async () => {
     const text = input;
