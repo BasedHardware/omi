@@ -213,15 +213,16 @@ class LiveWordsCoordinator {
   /// vendor's line in progress breaks at the same place. Off (or without the base experiment): null,
   /// and nothing is cut or sent.
   Map<String, Object?>? onEnd(DateTime endedAt) {
-    if (!_started || !_routeAllowed || !_enabled() || !_cascade()) return null;
+    if (!_started || !_enabled() || !_cascade()) return null;
     try {
       // Only the streaming recogniser's words leave the phone with the End: the server writes the ended
       // conversation and its first summary from them, so the phone's own draft is not part of it.
-      final tail = LiveTail.payload(preview.vendorWordsUntil(endedAt), endedAt: endedAt);
+      final send = _routeAllowed;
+      final tail = send ? LiveTail.payload(preview.vendorWordsUntil(endedAt), endedAt: endedAt) : null;
       // Experimental design: the words stay on screen until the server has accepted this End
       // ([onEndAccepted]); an End that fails or never answers hides nothing.
       if (!ExperimentalDesign.enabled) preview.cutAtEnd(endedAt);
-      vendor.markEnd(endedAt);
+      if (send) vendor.markEnd(endedAt);
       // Counts only: never a word.
       _log('end_cut', {
         'tail_words': LiveTail.wordCount(tail),
@@ -239,7 +240,7 @@ class LiveWordsCoordinator {
   /// Experimental design: the server accepted the End pressed at [endedAt]; the live words are cut
   /// there now (a page still closing keeps them until it is gone, [LivePreviewController.holdEndCut]).
   void onEndAccepted(DateTime endedAt) {
-    if (!_started || !_routeAllowed || !_enabled() || !_cascade() || !ExperimentalDesign.enabled) return;
+    if (!_started || !_enabled() || !_cascade() || !ExperimentalDesign.enabled) return;
     preview.cutAtEnd(endedAt);
     _log('end_cut_applied', const {});
   }

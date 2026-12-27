@@ -704,6 +704,44 @@ void main() {
       expect(entry, {'tail_words': 4, 'tail_lines': 1, 'vendor_connected': true});
     });
 
+    for (final deferred in [false, true]) {
+      for (final route in ['reconnecting', 'local', 'custom']) {
+        test('End cuts locally without sending while $route (deferred: $deferred)', () async {
+          ExperimentalDesign.debugOverride = deferred;
+          addTearDown(() => ExperimentalDesign.debugOverride = null);
+          capture.set(state: RecordingState.deviceRecord);
+          await pumpEventQueue();
+          speak(50);
+          await pumpEventQueue();
+          final socket = sockets.single;
+          preview.onVendorLines([line('old', 'old words', 0, 1)]);
+          final endedAt = clock;
+          if (route == 'reconnecting') {
+            capture.liveWordsRoute.begin();
+          } else if (route == 'local') {
+            capture.resolve(SttResolvedPath.onDevice);
+          } else {
+            // End can observe a changed setting before the socket closes.
+            capture.liveWordsUseCustomStt = true;
+          }
+          expect(coordinator.onEnd(endedAt), isNull);
+          expect(texts(socket), isEmpty);
+          if (deferred) {
+            expect(preview.cutAt, isNull);
+            coordinator.onEndAccepted(endedAt);
+          }
+          expect(preview.cutAt, endedAt);
+          capture.liveWordsUseCustomStt = false;
+          capture.resolve(SttResolvedPath.managed);
+          await pumpEventQueue();
+          speak(100);
+          preview.onVendorLines([line('new', 'new words', 2, 3)]);
+          expect(textsOf(preview.lines), ['new words']);
+          expect(LiveTail.wordCount(coordinator.onEnd(clock)), 2);
+        });
+      }
+    }
+
     test('experimental design: an End hides nothing until the server accepts it, and a closing page holds it',
         () async {
       ExperimentalDesign.debugOverride = true;
