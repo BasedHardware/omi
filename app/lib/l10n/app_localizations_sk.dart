@@ -16147,6 +16147,19 @@ class AppLocalizationsSk extends AppLocalizations {
   String get activityOnThisPhone => 'V tomto telefóne';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nepodarilo sa zistiť, z ktorého účtu vzniklo $count nahrávok v tomto telefóne. Zostávajú v telefóne.',
+      many: 'Nepodarilo sa zistiť, z ktorého účtu vzniklo $count nahrávok v tomto telefóne. Zostávajú v telefóne.',
+      few: 'Nepodarilo sa zistiť, z ktorého účtu vznikli $count nahrávky v tomto telefóne. Zostávajú v telefóne.',
+      one: 'Nepodarilo sa zistiť, z ktorého účtu vznikla $count nahrávka v tomto telefóne. Zostáva v telefóne.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

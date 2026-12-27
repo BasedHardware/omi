@@ -12266,6 +12266,7 @@
     "homeTakingLonger": "Traje duže nego obično",
     "homeFinishingOpensWhenReady": "Otvoriće se čim bude spreman",
     "activityOnThisPhone": "Na ovom telefonu",
+    "activityUnlinkedRecordings": "{count, plural, one{Nije poznato s kojeg računa je napravljen {count} snimak na ovom telefonu. Ostaje na telefonu.} few{Nije poznato s kojeg računa su napravljena {count} snimka na ovom telefonu. Ostaju na telefonu.} many{Nije poznato s kojeg računa je napravljeno {count} snimaka na ovom telefonu. Ostaju na telefonu.} other{Nije poznato s kojeg računa je napravljeno {count} snimaka na ovom telefonu. Ostaju na telefonu.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 snimak, sačuvan samo na ovom telefonu} other{{count} snimaka, sačuvanih samo na ovom telefonu}}",
     "activityTranscribeAll": "Transkribuj sve",
     "homeRowCouldNotFinish": "Nije moguće završiti „{title}“",

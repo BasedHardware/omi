@@ -15880,6 +15880,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get activityOnThisPhone => '在此手机上';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '无法确定此手机上的 $count 条录音是用哪个账号录制的。这些录音会保留在此手机上。',
+      many: '无法确定此手机上的 $count 条录音是用哪个账号录制的。这些录音会保留在此手机上。',
+      few: '无法确定此手机上的 $count 条录音是用哪个账号录制的。这些录音会保留在此手机上。',
+      one: '无法确定此手机上的 $count 条录音是用哪个账号录制的。这些录音会保留在此手机上。',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

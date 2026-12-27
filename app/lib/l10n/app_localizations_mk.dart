@@ -16220,6 +16220,22 @@ class AppLocalizationsMk extends AppLocalizations {
   String get activityOnThisPhone => 'На овој телефон';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Не успеавме да утврдиме со која сметка се направени $count снимки на овој телефон. Остануваат на телефонот.',
+      many:
+          'Не успеавме да утврдиме со која сметка се направени $count снимки на овој телефон. Остануваат на телефонот.',
+      few:
+          'Не успеавме да утврдиме со која сметка се направени $count снимки на овој телефон. Остануваат на телефонот.',
+      one: 'Не успеавме да утврдиме со која сметка е направена $count снимка на овој телефон. Останува на телефонот.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

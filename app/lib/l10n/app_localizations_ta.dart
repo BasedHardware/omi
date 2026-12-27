@@ -16270,6 +16270,23 @@ class AppLocalizationsTa extends AppLocalizations {
   String get activityOnThisPhone => 'இந்த ஃபோனில்';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'இந்த மொபைலில் உள்ள $count பதிவுகள் எந்தக் கணக்கில் செய்யப்பட்டன எனக் கண்டறிய முடியவில்லை. அவை இந்த மொபைலிலேயே இருக்கும்.',
+      many:
+          'இந்த மொபைலில் உள்ள $count பதிவுகள் எந்தக் கணக்கில் செய்யப்பட்டன எனக் கண்டறிய முடியவில்லை. அவை இந்த மொபைலிலேயே இருக்கும்.',
+      few:
+          'இந்த மொபைலில் உள்ள $count பதிவுகள் எந்தக் கணக்கில் செய்யப்பட்டன எனக் கண்டறிய முடியவில்லை. அவை இந்த மொபைலிலேயே இருக்கும்.',
+      one:
+          'இந்த மொபைலில் உள்ள $count பதிவு எந்தக் கணக்கில் செய்யப்பட்டது எனக் கண்டறிய முடியவில்லை. அது இந்த மொபைலிலேயே இருக்கும்.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

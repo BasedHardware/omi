@@ -16184,6 +16184,19 @@ class AppLocalizationsLv extends AppLocalizations {
   String get activityOnThisPhone => 'Šajā tālrunī';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Neizdevās noteikt, kurā kontā šajā tālrunī veikti $count ieraksti. Tie paliek tālrunī.',
+      many: 'Neizdevās noteikt, kurā kontā šajā tālrunī veikti $count ieraksti. Tie paliek tālrunī.',
+      few: 'Neizdevās noteikt, kurā kontā šajā tālrunī veikti $count ieraksti. Tie paliek tālrunī.',
+      one: 'Neizdevās noteikt, kurā kontā šajā tālrunī veikts $count ieraksts. Tas paliek tālrunī.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

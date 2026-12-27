@@ -5,7 +5,9 @@ import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/auth_service.dart';
-
+import 'package:omi/utils/batch_recording.dart';
+import 'android_recording_history.dart';
+import 'native_recording_intake.dart' show countBatchRecordingFrames;
 import 'native_custody_diagnostics.dart';
 import 'native_recording_clock.dart';
 
@@ -38,8 +40,21 @@ class NativeRecordingSignIn {
     this.creation = nativeFileCreatedAt,
     this.containerCreation = nativeDirectoryCreatedAt,
     this.now = DateTime.now,
+    this.firstInstall = androidFirstInstallMs,
+    this.history = androidRecordingHistory,
+    this.metadata = readAndroidRecordingTimes,
+    bool? android,
     bool? ios,
-  }) : _ios = ios ?? Platform.isIOS;
+  })  : _android = android ?? Platform.isAndroid,
+        _ios = ios ?? Platform.isIOS;
+
+  final bool _android;
+  final Future<int?> Function() firstInstall;
+  final Future<bool> Function(Directory, String) history;
+  final AndroidRecordingTimes? Function(File) metadata;
+  bool Function(String)? queueMatches;
+  Future<bool>? _history;
+  Future<int?>? _installed;
 
   final bool _ios;
 
@@ -83,6 +98,9 @@ class NativeRecordingSignIn {
     if (login == null || !login.current() || !current(uid)) return NativeWithheldReason.missingAuthTime;
     final folder = await (_directoryTime ??= containerCreation(file.parent));
     final birth = await creation(file);
+    if (_android && birth == null) {
+      return _withoutBirth(file, uid, phoneStart, login);
+    }
     if (folder == null || birth == null || birth < folder) return NativeWithheldReason.unverifiedDevice;
     // Limitless supplies a pendant timestamp. Its download starts on this
     // phone at file creation, irrespective of when the pendant recorded it.
@@ -110,5 +128,52 @@ class NativeRecordingSignIn {
     }
     if (!login.current() || !current(uid)) return NativeWithheldReason.missingAuthTime;
     return null;
+  }
+
+  // This applies only to old Android root files without a recording receipt.
+  // Inspect the original before any truncation or move can change its ctime.
+  Future<NativeWithheldReason?> _withoutBirth(File file, String uid, int start, RecordingSignIn login) async {
+    const blocked = NativeWithheldReason.unverifiedDevice;
+    try {
+      final name = file.uri.pathSegments.last;
+      final target = name.endsWith('.part') ? name.substring(0, name.length - 5) : name;
+      if (!RegExp(r'^audio_omibatch(overflow|phone(auto)?)?_(opus|pcm16|pcm8|aac|lc3)_').hasMatch(target)) {
+        return blocked;
+      }
+      final info = BatchRecordingInfo.fromFileName(target);
+      if (info == null || info.timerStart != start || info.sampleRate <= 0 || info.frameSize <= 0) return blocked;
+      final before = metadata(file);
+      if (before == null || before.size <= 0) return blocked;
+      final installed = await (_installed ??= firstInstall());
+      final nowUs = now().microsecondsSinceEpoch;
+      final nowMs = nowUs ~/ 1000;
+      if (installed == null || installed <= 0 || installed > nowMs || start <= installed ~/ 1000) return blocked;
+      if (start < login.auth) return NativeWithheldReason.beforeSignIn;
+      if (start <= login.auth + 600) return NativeWithheldReason.withinTenMinutes;
+      const second = 1000000000;
+      if ((nowMs ~/ 1000 - login.issued).abs() > 300 ||
+          start > nowMs ~/ 1000 ||
+          before.modifiedNs ~/ second < start ||
+          before.modifiedNs > nowUs * 1000 ||
+          (before.changedNs - before.modifiedNs).abs() > 300 * second) {
+        return NativeWithheldReason.clock;
+      }
+      if (!await (_history ??= history(file.parent, uid))) return NativeWithheldReason.unknownOwner;
+      final frames = await countBatchRecordingFrames(file.path);
+      if (frames <= 0 || metadata(file) != before) return blocked;
+      // Subtract the epoch before comparing durations. Converting the full
+      // timestamp to double rounds a boundary violation back into the window.
+      if (info.frameSize > info.sampleRate || info.sampleRate > 384000) return blocked;
+      final samples = frames * info.frameSize;
+      final durationNs =
+          (samples ~/ info.sampleRate) * second + (samples % info.sampleRate) * second ~/ info.sampleRate;
+      if (before.modifiedNs - start * second - 300 * second > durationNs) return NativeWithheldReason.clock;
+      if (!current(uid) || !login.current()) return NativeWithheldReason.missingAuthTime;
+      if (queueMatches?.call(uid) != true) return NativeWithheldReason.unknownOwner;
+      return null;
+    } catch (_) {
+      // Includes old Android without statx, unreadable history and damaged metadata.
+      return blocked;
+    }
   }
 }

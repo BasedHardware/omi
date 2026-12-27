@@ -34,6 +34,7 @@ class LegacyRecordingOwners {
   LegacyRecordingOwners(this.stamps, this.corruptModified, {NativeRecordingSignIn? signIn})
       : _signIn = signIn ?? NativeRecordingSignIn();
   final NativeRecordingSignIn _signIn;
+  set queueMatches(bool Function(String) matches) => _signIn.queueMatches = matches;
   final withheld = NativeWithheldCounts();
   final Map<String, String> stamps;
   final DateTime? corruptModified;

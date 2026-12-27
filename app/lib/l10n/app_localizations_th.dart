@@ -16076,6 +16076,19 @@ class AppLocalizationsTh extends AppLocalizations {
   String get activityOnThisPhone => 'ในเครื่องนี้';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ระบุไม่ได้ว่าบัญชีใดบันทึกเสียง $count รายการในโทรศัพท์เครื่องนี้ ไฟล์ยังอยู่ในโทรศัพท์เครื่องนี้',
+      many: 'ระบุไม่ได้ว่าบัญชีใดบันทึกเสียง $count รายการในโทรศัพท์เครื่องนี้ ไฟล์ยังอยู่ในโทรศัพท์เครื่องนี้',
+      few: 'ระบุไม่ได้ว่าบัญชีใดบันทึกเสียง $count รายการในโทรศัพท์เครื่องนี้ ไฟล์ยังอยู่ในโทรศัพท์เครื่องนี้',
+      one: 'ระบุไม่ได้ว่าบัญชีใดบันทึกเสียง $count รายการในโทรศัพท์เครื่องนี้ ไฟล์ยังอยู่ในโทรศัพท์เครื่องนี้',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

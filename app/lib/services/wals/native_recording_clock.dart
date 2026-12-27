@@ -64,3 +64,39 @@ Future<int?> _createdAt(String path, {required bool directory}) async {
     return null;
   }
 }
+
+/// Only a successful statx on a regular file can prove BTIME is unavailable.
+/// A missing libc symbol, read error, link or incomplete mask is not evidence.
+typedef AndroidRecordingTimes = ({int inode, int size, int changedNs, int modifiedNs});
+
+AndroidRecordingTimes? androidTimesWithoutBirth(ByteData data) {
+  const required = 0x01 | 0x40 | 0x80 | 0x100 | 0x200; // TYPE, MTIME, CTIME, INO, SIZE
+  final mask = data.getUint32(0, Endian.host);
+  if ((mask & required) != required || (mask & 0x800) != 0 || data.getUint16(28, Endian.host) & 0xf000 != 0x8000) {
+    return null;
+  }
+  int? nanos(int offset) {
+    final seconds = data.getInt64(offset, Endian.host);
+    final fraction = data.getUint32(offset + 8, Endian.host);
+    if (seconds <= 0 || seconds > 9223372035 || fraction >= 1000000000) return null;
+    return seconds * 1000000000 + fraction;
+  }
+
+  final changed = nanos(96), modified = nanos(112);
+  if (changed == null || modified == null) return null;
+  return (
+    inode: data.getUint64(32, Endian.host),
+    size: data.getUint64(40, Endian.host),
+    changedNs: changed,
+    modifiedNs: modified
+  );
+}
+
+AndroidRecordingTimes? readAndroidRecordingTimes(File file) {
+  if (!Platform.isAndroid || file.path.contains('\x00')) return null;
+  return using((arena) {
+    final buffer = arena<Uint8>(256);
+    if (_statx(-100, file.path.toNativeUtf8(allocator: arena), 0x100, 0xfff, buffer) != 0) return null;
+    return androidTimesWithoutBirth(ByteData.sublistView(buffer.asTypedList(256)));
+  });
+}

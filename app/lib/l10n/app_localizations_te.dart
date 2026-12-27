@@ -16214,6 +16214,19 @@ class AppLocalizationsTe extends AppLocalizations {
   String get activityOnThisPhone => 'ఈ ఫోన్‌లో';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ఈ ఫోన్‌లో $count రికార్డింగ్‌లు ఏ ఖాతాతో చేశారో గుర్తించలేకపోయాం. అవి ఈ ఫోన్‌లోనే ఉంటాయి.',
+      many: 'ఈ ఫోన్‌లో $count రికార్డింగ్‌లు ఏ ఖాతాతో చేశారో గుర్తించలేకపోయాం. అవి ఈ ఫోన్‌లోనే ఉంటాయి.',
+      few: 'ఈ ఫోన్‌లో $count రికార్డింగ్‌లు ఏ ఖాతాతో చేశారో గుర్తించలేకపోయాం. అవి ఈ ఫోన్‌లోనే ఉంటాయి.',
+      one: 'ఈ ఫోన్‌లో $count రికార్డింగ్ ఏ ఖాతాతో చేశారో గుర్తించలేకపోయాం. అది ఈ ఫోన్‌లోనే ఉంటుంది.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

@@ -261,7 +261,8 @@ Future<bool> _scanOnDeviceOverflow({
   if (!await dir.exists()) return false;
 
   LegacyRecordingOwners? owners;
-  Future<LegacyRecordingOwners> loadOwners() async => owners ??= await loadOwnersFn(dir);
+  Future<LegacyRecordingOwners> loadOwners() async =>
+      owners ??= (await loadOwnersFn(dir))..queueMatches = ledger.recordingQueueMatches;
 
   var unresolvedOverflow = false;
   await for (final candidate in listDir(dir)) {

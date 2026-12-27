@@ -813,6 +813,49 @@ class SharedPreferencesUtil {
   static String _pairedReceipt(String id, String uid) =>
       '${_digest(id.toUpperCase())}:${_digest('${id.toUpperCase()}:$uid')}';
 
+  // Legacy logouts clear the login uid, but may leave paired-device receipts
+  // and account-scoped keys. An unrecognised receipt is not safe to ignore.
+  bool recordingHistoryMatches(String owner, Set<String> devices) {
+    final prefs = _preferences;
+    if (prefs == null || owner.isEmpty || owner == 'legacy' || uid != owner) return false;
+    for (final key in [ownerStampPendingKey, _cachedConversationsOwnerKey, 'unfinishedAccountDeletionUid']) {
+      if (prefs.containsKey(key) && prefs.getString(key) != owner) return false;
+    }
+    final absence = sha256.convert(utf8.encode('pendant-absence:$owner')).toString();
+    final questions = prefs.getStringList('pendant_stop_question_receipts');
+    if (questions != null && (questions.isEmpty || questions.any((id) => id != absence))) return false;
+    for (final key in prefs.getKeys()) {
+      for (final prefix in const ['pendant_last_connected_at:', 'pendant_absence_started_at:']) {
+        if (key.startsWith(prefix) && key.substring(prefix.length) != absence) return false;
+      }
+      for (final prefix in const [
+        _pairedHistoryPrefix,
+        'pendant_reconnect_nudge_last_enrolled_at:',
+        'readChatRepliesAloud:',
+        'pendingConversationCacheEvictions:',
+        'pendingMemories:',
+        'cachedMemories:',
+        'yourDaysCache:',
+        'goals_tracker_local_goals:',
+        'pendingPrimaryLanguage:',
+        'homeSampleConversationRetired:'
+      ]) {
+        if (key.startsWith(prefix) && key.substring(prefix.length) != owner) return false;
+      }
+    }
+    for (final key in ['deletedAccountUids', 'pendingDeletionOwnerUids']) {
+      final ids = prefs.getStringList(key);
+      if (ids != null && (ids.isEmpty || ids.any((id) => id != owner))) return false;
+    }
+    final paired = prefs.getStringList('$_pairedHistoryPrefix$owner');
+    if (paired != null && (paired.isEmpty || paired.any((id) => id.trim().isEmpty))) return false;
+    final receipts = prefs.getStringList(pairedDeviceReceiptsKey);
+    if (receipts == null) return true;
+    final known = {...?paired, ...devices};
+    final expected = {for (final id in known) _pairedReceipt(id, owner)};
+    return receipts.isNotEmpty && receipts.every(expected.contains);
+  }
+
   bool? _everPaired(String id, String uid) {
     final key = id.toUpperCase();
     if (_pairedHistory(uid).contains(key)) return true;

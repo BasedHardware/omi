@@ -110,8 +110,11 @@ Future<File?> recoverLegacyBatchPart(File part, LegacyRecordingOwners owners, St
   final prefs = SharedPreferencesUtil();
   final session = prefs.accountSession;
   try {
-    if (owners.corruptModified != null ||
-        owners.stamps.containsKey(name) ||
+    if (owners.corruptModified != null) {
+      owners.withheld.add(name, NativeWithheldReason.corruptMarker);
+      return null;
+    }
+    if (owners.stamps.containsKey(name) ||
         owners.stamps.containsKey('$name.part') ||
         await WalFileManager.fileIndexed(name) ||
         await FileSystemEntity.type(part.path, followLinks: false) != FileSystemEntityType.file) {
@@ -119,8 +122,9 @@ Future<File?> recoverLegacyBatchPart(File part, LegacyRecordingOwners owners, St
     }
 
     Future<bool> available() async {
-      for (final suffix in ['', '.hold', '.part.hold', '.owner.json', '.part.owner.json']) {
+      for (final suffix in ['', '.owner.json', '.part.owner.json', '.hold', '.part.hold']) {
         if (await FileSystemEntity.type('${target.path}$suffix', followLinks: false) != FileSystemEntityType.notFound) {
+          if (suffix.endsWith('.hold')) owners.withheld.add(name, NativeWithheldReason.unknownOwner);
           return false;
         }
       }
@@ -243,6 +247,7 @@ class NativeRecordingIntake {
     walksForTesting++;
     final ownersFile = File('${dir.path}/omibatch_owners.json');
     final owners = await readLegacyOwners(dir);
+    owners.queueMatches = ledger.recordingQueueMatches;
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('localRecordingJobs') ?? '';
     Map<String, String> jobs;
