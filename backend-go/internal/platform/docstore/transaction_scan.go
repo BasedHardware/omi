@@ -60,6 +60,7 @@ func (t *Tx) ScanChildren(parent Ref, scan GroupScan) ([]ScanRow, error) {
 		return nil, err
 	}
 	rows, err := t.tx.Documents(query).GetAll()
+	t.reads += max(1, len(rows)) // A query without a row costs one read.
 	if err != nil {
 		if status.Code(err) == codes.Aborted {
 			// Keep the classified error and the status Firestore needs to retry.
@@ -105,6 +106,8 @@ func (t *Tx) each(query firestore.Query, fn func(ScanRow) (bool, error)) error {
 func (t *Tx) eachDocument(query firestore.Query, fn func(*firestore.DocumentSnapshot) (bool, error)) error {
 	it := t.tx.Documents(query)
 	defer it.Stop()
+	before := t.reads
+	defer func() { t.reads = max(t.reads, before+1) }()
 	for {
 		row, err := it.Next()
 		if errors.Is(err, iterator.Done) {
@@ -116,6 +119,7 @@ func (t *Tx) eachDocument(query firestore.Query, fn func(*firestore.DocumentSnap
 			}
 			return classify(err)
 		}
+		t.reads++
 		if stop, err := fn(row); stop || err != nil {
 			return err
 		}

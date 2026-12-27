@@ -40,6 +40,11 @@ func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx)
 	})
 }
 
+// Reads is how many documents this read has cost so far through Get, GetPaths, GetMany, GetMasked, the
+// scans of children and what is built on them. Missing documents and empty queries count as one. The
+// owner's deletion marker and the other queries of this type are not included.
+func (t TenantReadTx) Reads() int { return t.tx.reads }
+
 // Get reads a tenant document into dst, reporting false for an absent document.
 func (t TenantReadTx) Get(path []string, dst any) (bool, error) {
 	ref, err := Doc("users", t.tx.owner, path...)
@@ -150,6 +155,7 @@ func (t TenantReadTx) GetPaths(paths ...[]string) ([]Snapshot, error) {
 		}
 		docs[i] = t.tx.store.client.Doc(ref.path)
 	}
+	t.tx.reads += len(docs)
 	batch, err := t.tx.tx.GetAll(docs)
 	if err != nil {
 		return nil, classifyMarkerRead(err)
@@ -180,6 +186,7 @@ func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, erro
 		positions[id] = len(docs)
 		docs = append(docs, t.tx.store.client.Doc(ref.path))
 	}
+	t.tx.reads += len(docs)
 	batch, err := t.tx.tx.GetAll(docs)
 	if err != nil {
 		return nil, classifyMarkerRead(err)

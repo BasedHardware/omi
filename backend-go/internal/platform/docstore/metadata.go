@@ -60,6 +60,7 @@ func (t *Tx) GetVersion(ref Ref, dst any) (time.Time, error) {
 // GetTimestamps reads both server timestamps in the same snapshot as the
 // fields. A subsequent edit changes the update time even for title-only edits.
 func (t *Tx) GetTimestamps(ref Ref, dst any) (created, updated time.Time, err error) {
+	t.reads++
 	snapshots, err := t.tx.GetAll([]*firestore.DocumentRef{t.store.client.Doc(ref.path)})
 	if status.Code(err) == codes.NotFound {
 		// A failed RPC says nothing about whether this document exists.

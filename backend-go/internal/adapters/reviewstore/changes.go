@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -23,8 +24,6 @@ import (
 const (
 	journalSize = 30
 	journalAge  = 30 * 24 * time.Hour
-	// journalSearch bounds how long one request reads on while every row is hidden.
-	journalSearch = 8 * time.Second
 )
 
 // DreamAudience holds the staged deployment's Python eligibility inputs.
@@ -69,6 +68,7 @@ type ChangesStore struct {
 	clock    clock.Clock
 	codec    crypt.Codec
 	audience DreamAudience
+	marks    Marks
 }
 
 // NewChanges binds the review feed to its fenced store and Dream policy.
@@ -78,57 +78,31 @@ func NewChanges(docs *docstore.Store, clk clock.Clock, secret string, audience D
 
 // Changes returns the first page with a change to show, without writing the journal. The app
 // offers no next page below an empty one, so pages whose rows are all hidden are read past, up to
-// the end of the 30 days. If the time for that runs out, the answer is to try again, never an empty
-// first page with more behind it.
+// the end of the 30 days. If the reads or the time for that run out, the answer is to try again, never
+// an empty first page with more behind it. The next try goes on from there.
 // A row that can't be read is left out. If nothing else is there to show, that is an error, not
 // an empty feed.
 func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor string) (review.ChangesPage, error) {
 	uid := call.Tenant()
-	var page review.ChangesPage
-	damaged := false
+	var found search
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) (err error) {
-		page, damaged, err = s.firstShown(tx, uid, cursor)
+		found, err = s.firstShown(ctx, tx, uid, cursor)
 		return err
 	})
-	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, docstore.ErrDeletionsUnread) || errors.Is(err, errSearchTooLong) {
+	switch {
+	case errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, docstore.ErrDeletionsUnread):
 		return review.ChangesPage{}, review.ChangesGateBusy()
-	}
-	if err == nil && damaged && cursor == "" && len(page.Changes) == 0 {
+	case err != nil:
+		return review.ChangesPage{}, err
+	case found.stopped != nil:
+		if lost := s.remember(ctx, uid, cursor, *found.stopped); lost != nil {
+			slog.WarnContext(ctx, "review change search not remembered, the next try starts over")
+		}
+		return review.ChangesPage{}, review.ChangesGateBusy()
+	case found.damaged && cursor == "" && len(found.page.Changes) == 0:
 		return review.ChangesPage{}, review.MalformedProjection()
 	}
-	return page, err
-}
-
-// firstShown reads on from the cursor to the first page with a change to show. It also reports whether
-// it left out a row that can't be read.
-func (s *ChangesStore) firstShown(tx docstore.TenantReadTx, uid, cursor string) (page review.ChangesPage, damaged bool, err error) {
-	started := s.clock.Now()
-	showDream := sync.OnceValues(func() (bool, error) {
-		var user map[string]any
-		_, readErr := tx.Get(nil, &user)
-		return readErr == nil && s.audience.eligible(uid, user), readErr
-	})
-	scan, err := journalScan(tx, uid, cursor, started.Add(-journalAge))
-	for err == nil {
-		var rows []docstore.ScanRow
-		if rows, err = tx.ScanChildren(nil, scan); err != nil {
-			break
-		}
-		var unread bool
-		page, unread, err = s.journalPage(tx, uid, rows, showDream)
-		damaged = damaged || unread
-		if err != nil || len(page.Changes) > 0 || len(rows) <= journalSize {
-			break
-		}
-		if s.clock.Now().Sub(started) > journalSearch {
-			if cursor == "" || page.NextCursor == nil {
-				err = errSearchTooLong
-			}
-			break // The app goes on from a later page, even an empty one.
-		}
-		scan, err = scan.AfterRow(rows[journalSize-1])
-	}
-	return page, damaged, err
+	return found.page, nil
 }
 
 // journalPage also reports whether it left out a row that can't be read.
@@ -159,8 +133,6 @@ func (s *ChangesStore) journalPage(tx docstore.TenantReadTx, uid string, rows []
 	}
 	return page, damaged || unread, err
 }
-
-var errSearchTooLong = errors.New("reviewstore: no change to show found in time")
 
 // journalDocument is the document ID that every writer gives a change.
 func journalDocument(change string) string {
