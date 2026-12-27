@@ -8,6 +8,29 @@ Listen registers writers before intake. Manual merges keep their existing behavi
 [Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
 Privacy deletion remains independent.
 
+## Conditional owner deletion
+
+The Python owner route `DELETE /v1/conversations/{conversation_id}` accepts one optional
+`X-Omi-Expected-Updated-At` header. Send the `updated_at` shown to the owner at confirmation.
+It comes from Firestore document metadata. Keep that value, the ID, account, `cascade` and
+voice-sample intent fixed across retries. An omitted header keeps the released behavior,
+including the default `cascade=false`. The Developer API and erase workers are unchanged.
+
+Authentication and the caller's own row or deletion marker are checked first. A shared link
+confers no delete rights. Missing and other owners' IDs give the same conditional response.
+The timestamp must have the form `2026-12-26T22:45:54.123456Z`, with whole seconds or one
+through six fractional digits, and `Z` or a numeric offset such as `+05:30`. Duplicate, empty,
+comma-joined and malformed values give 400. No rounding or truncation is allowed.
+
+Every write attempt checks the row's Firestore `update_time` in UTC before following sources.
+A different revision, a redirect or a missing row without a matching receipt gives 412
+with `{"detail":"conversation_revision_changed"}`. Refresh and ask for confirmation again.
+Gate contention still gives a retryable 409. Unavailable revision data gives 503.
+Success is an empty 204 with `X-Omi-Delete-Outcome`. The marker's `owner_delete` records only
+the confirmed revision, cascade and voice-sample choice. An exact retry after completion or
+durable acceptance returns `already_deleted` without rearming work. A live row never qualifies.
+See the [merge and retry tests](changes/2026-12-27-owner-delete-revision.md).
+
 ## Empty recording retention log
 
 After the empty conversation transaction commits, photo cleanup still runs.
