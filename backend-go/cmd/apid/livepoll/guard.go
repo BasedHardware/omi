@@ -18,7 +18,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/voicefacts"
 	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"
-	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -67,16 +66,6 @@ func allowed(tx docstore.TenantReadTx, uid string, data map[string]any) (bool, e
 	delete(pairing, "v3_audio_erased")
 	delete(pairing, "v3_audio_purge_pending")
 	return disclosure.New(tx, uid).Allowed(pairing)
-}
-
-// All current paid plans have unlimited transcription. Promotions apply before expiry.
-func paid(user map[string]any, now time.Time) (bool, error) {
-	sub, err := rules.EffectiveSubscription(user, now, false)
-	if err != nil || !sub.Active {
-		return false, err
-	}
-	plan, err := sub.ValidPlan(now, nil)
-	return plan != "" && plan != rules.Basic, err
 }
 
 func hidden(tx docstore.TenantReadTx, e convwrite.Edit, payload string, data map[string]any, now time.Time) bool {

@@ -62,7 +62,18 @@ type parityCase struct {
 	ExpectGo *outcome `json:"expect_go"`
 }
 
+func (c parityCase) expected() *outcome {
+	if c.ExpectGo != nil {
+		return c.ExpectGo
+	}
+	return c.Then
+}
+
 type outcome struct {
+	Cost struct {
+		Reads  int `json:"firestore_reads"`
+		Writes int `json:"firestore_writes"`
+	} `json:"cost"`
 	Status         int               `json:"status"`
 	Headers        map[string]string `json:"headers"`
 	Body           any               `json:"body"`
@@ -149,12 +160,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	want := c.Then
-	if c.ExpectGo != nil {
-		want = c.ExpectGo
-	}
+	want := c.expected()
 	project := "demo-w1-" + strings.ToLower(rand.Text()[:10])
-	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, memoryCosts(t, c.ID, raw)...)
+	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, memoryCosts(t, c)...)
 	if err != nil {
 		t.Fatal(err)
 	}

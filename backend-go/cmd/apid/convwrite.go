@@ -19,7 +19,11 @@ func (b *batch) convwrite() (apix.Unit, error) {
 	if b.docs == nil {
 		return convwrite.Actions(nil), nil
 	}
+	if err := b.initConversationReads(); err != nil {
+		return apix.Unit{}, err
+	}
 	s := livepoll.New(b.docs, b.redis, clock.System{}, crypt.New(b.secret), os.LookupEnv)
+	s.RefusePaidLock = b.conversationReads.RefuseActionRecovery
 	if os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
 		s.WithOwnerLookup(b.primary.Project, "")
 	}

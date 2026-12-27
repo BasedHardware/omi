@@ -27,7 +27,7 @@ type Polls struct {
 	Render                 func(row, time.Time, bool) (json.RawMessage, error)
 	StageEdit              func(*docstore.Tx, string, string, row, time.Time) error
 	Allowed                func(docstore.TenantReadTx, string, row) (bool, error)
-	Paid                   func(row, time.Time) (bool, error)
+	RefusePaidLock         func()
 	Hidden                 func(docstore.TenantReadTx, convwrite.Edit, string, row, time.Time) bool
 	History                func(context.Context, apix.Call) (string, bool)
 	Reviewers              map[string]bool

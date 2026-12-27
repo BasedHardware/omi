@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"
+	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -204,12 +205,33 @@ func (s *Polls) check(tx docstore.TenantReadTx, uid, id string, data row, now ti
 		if _, err = tx.Get(nil, &user); err != nil {
 			return convwrite.ErrRecovery
 		}
-		if ok, err = s.Paid(user, now); err != nil {
-			return convwrite.ErrRecovery
+		return s.checkRecovery(user, now)
+	}
+	return nil
+}
+
+// PaidLockRecovery.eligible disables the own-key bypass. Only an unlimited
+// plan can be resolved without reading usage.
+func (s *Polls) checkRecovery(user row, now time.Time) error {
+	sub, err := rules.EffectiveSubscription(user, now, false)
+	if err != nil {
+		return convwrite.ErrRecovery
+	}
+	if !sub.Active {
+		return convwrite.ErrLocked
+	}
+	plan, err := sub.ValidPlan(now, nil)
+	if err != nil {
+		return convwrite.ErrRecovery
+	}
+	if plan == "" || plan == rules.Basic {
+		return convwrite.ErrLocked
+	}
+	if !rules.UnlimitedTranscription(plan) {
+		if s.RefusePaidLock != nil {
+			s.RefusePaidLock()
 		}
-		if !ok {
-			return convwrite.ErrLocked
-		}
+		return convwrite.ErrRecovery
 	}
 	return nil
 }

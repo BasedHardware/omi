@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/cmd/apid/livepoll"
 	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -38,4 +40,66 @@ func TestRecordingActions(t *testing.T) {
 	if err != nil || !after.UpdateTime.Equal(result.UpdateTime) {
 		t.Fatalf("recording changed: %v", err)
 	}
+}
+
+func TestCappedLockRefusal(t *testing.T) {
+	fs := docstoretest.Open(t)
+	b := batch{docs: fs.Store, metrics: prometheus.NewRegistry(), secret: "test-encryption-secret-for-e2e-testing-32chars!"}
+	u, err := b.convwrite()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kit := apitest.Open(t, u, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	ctx := t.Context()
+	user := fs.Raw.Doc("users/owner")
+	note := user.Collection("conversations").Doc("source")
+	now := time.Now()
+	before, err := note.Set(ctx, map[string]any{"id": "source", "is_locked": true, "created_at": now, "status": "completed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := func(want int) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, "PATCH", "/v1/conversations/source/title?title=new", nil)
+		req.Header.Set("Authorization", apitest.Bearer("owner"))
+		resp := httptest.NewRecorder()
+		kit.Handler().ServeHTTP(resp, req)
+		if resp.Code != want {
+			t.Fatalf("title status %d, want %d", resp.Code, want)
+		}
+	}
+	patch(402) // No plan.
+	sub := map[string]any{"plan": "plus", "status": "active", "current_period_end": now.Add(time.Hour).Unix()}
+	if _, err = user.Set(ctx, map[string]any{"subscription": sub}); err != nil {
+		t.Fatal(err)
+	}
+	patch(503)
+	after, err := note.Get(ctx)
+	if err != nil || !after.UpdateTime.Equal(before.UpdateTime) {
+		t.Fatalf("locked note changed: %v", err)
+	}
+	checkActionRefusal(t, b.metrics)
+}
+
+func checkActionRefusal(t *testing.T, reg *prometheus.Registry) {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() != "omi_apid_conversation_read_refused_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			labels := map[string]string{}
+			for _, label := range metric.GetLabel() {
+				labels[label.GetName()] = label.GetValue()
+			}
+			if labels["route"] == "convwrite" && labels["reason"] == "paid_lock_heal" && metric.GetCounter().GetValue() == 1 {
+				return
+			}
+		}
+	}
+	t.Fatal("expected one counted paid lock refusal")
 }

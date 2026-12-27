@@ -22,7 +22,7 @@ func New(docs *docstore.Store, redis *redisx.Client, clk clock.Clock, codec cryp
 	s := &convwritestore.Polls{Docs: docs, Redis: redis, Clock: clk}
 	zones := rowfacts.NewZoneCache(4096)
 	s.ReadEdit = editReader(clk, codec, zones)
-	s.StageEdit, s.Render, s.Paid, s.Allowed, s.Hidden = stageEdit, renderCard, paid, allowed, hidden
+	s.StageEdit, s.Render, s.Allowed, s.Hidden = stageEdit, renderCard, allowed, hidden
 	enabled := func(name string) bool {
 		mode, _ := lookup(name)
 		switch strings.ToLower(strings.TrimSpace(mode)) {

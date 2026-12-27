@@ -6,11 +6,22 @@ authentication per the route manifest. GETs also have effects. Keep this unit ou
 allowlists. The separate legacy `Unit` and its 15 policies are exercised by
 `TestPolicies` and `TestValidation` (see [design](../../../docs/ports/convwrite/DESIGN.md)).
 
+**Traffic blocker** — capped plans need the transcription allowance resolver.
+For a locked note, only active paid plans with unlimited transcription can
+recover access. Go returns the recovery 503 before any write for capped
+plans, even when the user supplies their own key. The refusal increments
+`omi_apid_conversation_read_refused_total{route="convwrite",reason="paid_lock_heal"}`.
+Inactive, free and missing plans keep the 402.
+
 ## Recorded effects
 
 Reads below count Firestore documents for the single-result fixtures, including
 the request gate. The replay checks the Python read ceiling and write count
-separately on every request. These routes have no client paging parameters.
+separately on every request. Four title cases use `expect_go` to assert a 503
+and no Firestore or Redis changes where Python returns 200 (below the cap)
+or 402 (at the cap, above it, or out of credit with a user-supplied key).
+Failed and invalid usage reads already return 503 in Python. These routes have no client
+paging parameters.
 
 | Action | Go / Python reads | Source and downstream effects |
 | --- | --- | --- |

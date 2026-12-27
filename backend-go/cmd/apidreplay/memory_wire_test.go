@@ -18,30 +18,24 @@ func memoryCase(id string) bool {
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
 // explicit loopback endpoint supplied to docstore.Open.
-func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
+func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	t.Helper()
+	id := c.ID
 	if !memoryCase(id) {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
-	var c struct {
-		Then struct {
-			Cost struct {
-				Reads  int `json:"firestore_reads"`
-				Writes int `json:"firestore_writes"`
-			} `json:"cost"`
-		} `json:"then"`
-	}
-	if err := json.Unmarshal(raw, &c); err != nil {
-		t.Fatal(err)
+	wantWrites := c.Then.Cost.Writes
+	if strings.HasPrefix(id, "convwrite-") {
+		wantWrites = actionWrites(t, c)
 	}
 	var reads, writes atomic.Int64
 	t.Cleanup(func() {
 		if strings.HasPrefix(id, "convwrite-") && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("read budget exceeded: %d > %d", reads.Load(), c.Then.Cost.Reads)
 		}
-		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(c.Then.Cost.Writes) {
-			t.Errorf("commit count mismatch: %d writes, Python %d", writes.Load(), c.Then.Cost.Writes)
+		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(wantWrites) {
+			t.Errorf("commit count mismatch: %d writes, want %d", writes.Load(), wantWrites)
 		}
 		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
 	})
@@ -79,7 +73,7 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	if err := goBody.Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	if !same(t, in.mask(body), c.Then.Body) {
-		t.Errorf("wire body\n  go: %s\n  python: %s", compact(t, in.mask(body)), compact(t, c.Then.Body))
+	if !same(t, in.mask(body), c.expected().Body) {
+		t.Errorf("wire body\n  go: %s\n  expected: %s", compact(t, in.mask(body)), compact(t, c.expected().Body))
 	}
 }
