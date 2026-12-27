@@ -693,6 +693,46 @@ class QuarantineRecovery:
                 log_failure(failure)
         return 'held'
 
+    def _keep_result(self, segment_id, token, item, payload, *, second_only):
+        """Store the words and settle the unit with them. ``second_only``: the first recognizer was asked earlier."""
+        # Storage/commit failures leave running intact: the deterministic
+        # encrypted object can be reconciled without repeating STT.
+        stage = 'persist'
+        try:
+            outcome = result_outcome(payload)
+            uri = self.artifacts.persist_recovery_result(item, payload, token)
+            stage = 'settle'
+            changed = self.protocol.settle(
+                segment_id,
+                token,
+                self.clock(),
+                uri,
+                outcome=outcome,
+                measured_held_vad_speech_seconds=result_vad_evidence(payload),
+                independent_silence=payload.get('words_provider') == 'independent_empty_strict_vad',
+                speech_floor_limit_seconds=speech_floor_limit_seconds(payload),
+            )
+            if changed and second_only:
+                SECOND_WAITS.labels('finished').inc()
+            if not changed:
+                log_result_held('quarantine', 'settle', reason='refused')
+            if changed and outcome == 'no_recoverable_speech':
+                log_terminal_empty()
+            if changed and outcome == 'silence':
+                record_fallback(
+                    component='stt_selection',
+                    from_mode='batch',
+                    to_mode='none',
+                    reason='other',
+                    outcome='recovered',
+                )
+            return 'recovered' if changed else 'result_held'
+        except BatchPrivacyBlocked:
+            raise
+        except Exception as error:
+            log_result_held('quarantine', stage, exception_type=type(error).__name__)
+            return 'result_held'
+
     def _recover_steps(self, segment_id, owner_id):
         try:
             job, policy = load_stage_policy(self.store, segment_id, 'recovery')
@@ -732,7 +772,7 @@ class QuarantineRecovery:
             ):
                 return 'held'
             audio, may_send, ended = self._fetch_wanted_audio(segment_id, token, item, job)
-            if ended is not None:
+            if may_send is None:
                 return ended
             duration = item.duration_seconds
             # The input-bound worker VAD is acoustic evidence for ordinary
@@ -975,43 +1015,7 @@ class QuarantineRecovery:
                 return 'failed_held'
             if payload is None:
                 return 'held'
-            # Storage/commit failures leave running intact: the deterministic
-            # encrypted object can be reconciled without repeating STT.
-            stage = 'persist'
-            try:
-                outcome = result_outcome(payload)
-                uri = self.artifacts.persist_recovery_result(item, payload, token)
-                stage = 'settle'
-                changed = self.protocol.settle(
-                    segment_id,
-                    token,
-                    self.clock(),
-                    uri,
-                    outcome=outcome,
-                    measured_held_vad_speech_seconds=result_vad_evidence(payload),
-                    independent_silence=payload.get('words_provider') == 'independent_empty_strict_vad',
-                    speech_floor_limit_seconds=speech_floor_limit_seconds(payload),
-                )
-                if changed and answer is not None:
-                    SECOND_WAITS.labels('finished').inc()
-                if not changed:
-                    log_result_held('quarantine', 'settle', reason='refused')
-                if changed and outcome == 'no_recoverable_speech':
-                    log_terminal_empty()
-                if changed and outcome == 'silence':
-                    record_fallback(
-                        component='stt_selection',
-                        from_mode='batch',
-                        to_mode='none',
-                        reason='other',
-                        outcome='recovered',
-                    )
-                return 'recovered' if changed else 'result_held'
-            except BatchPrivacyBlocked:
-                raise
-            except Exception as error:
-                log_result_held('quarantine', stage, exception_type=type(error).__name__)
-                return 'result_held'
+            return self._keep_result(segment_id, token, item, payload, second_only=answer is not None)
         except BatchPrivacyBlocked as error:
             if error.reason in STRUCTURAL_REASONS:
                 vendor_route_metrics.dispatch_blocked(DispatchRefusalReason.UNAVAILABLE)
