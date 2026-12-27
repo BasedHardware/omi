@@ -46,6 +46,8 @@ void main() {
   String path(String name) => '${dir.path}/$name';
   String row(String account) => 'recordingCustodyWaitsV2.${id(account)}';
 
+  ParkInterval? checkedInterval;
+
   void restart({bool confirmed = true}) {
     waits = RecordingWaitDeferrals(() => now, persist: true);
     gate = SyncUploadGate(
@@ -56,8 +58,9 @@ void main() {
         if (name == RecordingUploadTelemetry.heldEvent) events.add('${properties['reason']}:${properties['hold']}');
       },
       privacyCheck: (_, __, ___) async => fail('no account hold in these tests'),
-      parkCheck: (conversation, session, valid) {
+      parkCheck: (conversation, session, valid, {interval}) {
         expect(valid(), isTrue);
+        checkedInterval = interval;
         asked.add('$conversation/$session');
         return answer(conversation);
       },
@@ -94,8 +97,13 @@ void main() {
     );
   }
 
-  ParkedRecordingFile file(String name, [String? recording, bool askable = true]) =>
-      (path: path(name), conversationId: recording ?? name, recordingSessionId: 's', askable: askable);
+  ParkedRecordingFile file(String name, [String? recording, bool askable = true]) => (
+        path: path(name),
+        conversationId: recording ?? name,
+        recordingSessionId: 's',
+        askable: askable,
+        interval: (startMs: 1000, endMs: 2000)
+      );
   Future<void> recheck(List<ParkedRecordingFile> files) =>
       gate.recheckParkedRecordings(() => files, current: () => current);
   Future<UploadFilesResult> upload(String name) =>
@@ -166,7 +174,16 @@ void main() {
     await parkedByOldBuild(['a', 'b']);
     restart();
     answer = (id) async => id.isEmpty ? SyncPrivacyAnswer.none : SyncPrivacyAnswer.allowed;
-    await recheck([file('a', ''), (path: path('b'), conversationId: 'b', recordingSessionId: 'other', askable: true)]);
+    await recheck([
+      file('a', ''),
+      (
+        path: path('b'),
+        conversationId: 'b',
+        recordingSessionId: 'other',
+        askable: true,
+        interval: (startMs: 1000, endMs: 2000)
+      )
+    ]);
     expect(asked, ['b/other', '/s']);
     expect([parked('a'), parked('b')], [true, false]);
   });
@@ -185,7 +202,14 @@ void main() {
     await parkedByOldBuild([...names, 'known']);
     restart();
     final batch = [
-      for (final name in names) (path: path(name), conversationId: '', recordingSessionId: name, askable: true),
+      for (final name in names)
+        (
+          path: path(name),
+          conversationId: '',
+          recordingSessionId: name,
+          askable: true,
+          interval: (startMs: 1000, endMs: 2000)
+        ),
       file('known'),
     ];
     answer = (id) async => id.isNotEmpty || asked.last == '/f11' ? SyncPrivacyAnswer.allowed : SyncPrivacyAnswer.none;
@@ -200,6 +224,20 @@ void main() {
     expect(parked('f11'), isFalse);
     expect(parked('f0'), isTrue);
     expect(posts, 0);
+  });
+
+  test('one answer must cover the whole unbound group, and an unknown clock keeps it parked', () async {
+    await parkedByOldBuild(['a', 'b']);
+    restart();
+    ParkedRecordingFile last(ParkInterval? span) =>
+        (path: path('b'), recordingSessionId: 's', conversationId: '', askable: true, interval: span);
+    await recheck([file('a', ''), last(null)]);
+    expect(asked, isEmpty);
+    now = now.add(const Duration(days: 2));
+    answer = (_) async => SyncPrivacyAnswer.none;
+    await recheck([file('a', ''), last((startMs: 3000, endMs: 6000))]);
+    expect(checkedInterval, (startMs: 1000, endMs: 6000));
+    expect([parked('a'), parked('b')], [true, true]);
   });
 
   test('a denied session-only check survives restart and manual sync', () async {
@@ -534,10 +572,12 @@ void main() {
 
     expect(await askUnexplainedPark('c', 's', () => true, send: olderServer), SyncPrivacyAnswer.none);
     expect(await askUnexplainedPark('', 's', () => true, send: olderServer), SyncPrivacyAnswer.none);
+    expect(await askUnexplainedPark('', 's', () => true, interval: (startMs: 1000, endMs: 2000), send: olderServer),
+        SyncPrivacyAnswer.none);
     expect(await checkSyncPrivacy('c', 's', () => true, send: olderServer), isFalse);
     expect(bodies, [
       {'conversation_id': 'c', 'recording_session_id': 's', 'no_stored_reason': true},
-      {'recording_session_id': 's', 'no_stored_reason': true},
+      {'recording_session_id': 's', 'no_stored_reason': true, 'audio_start_ms': 1000, 'audio_end_ms': 2000},
       {'conversation_id': 'c', 'recording_session_id': 's'},
     ]);
   });

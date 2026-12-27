@@ -1,9 +1,10 @@
 """Recheck a parked file's policy without receiving audio or issuing a receipt."""
 
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, TypeGuard
 
 from prometheus_client import Counter
-from pydantic import BaseModel, ConfigDict, StrictBool, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, field_validator, model_validator
 
 from config.capture_retention import RETAINED_AT
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, has_duplicate_custody
@@ -39,11 +40,21 @@ class ResumeCheck(BaseModel):
     recording_session_id: str
     # The app parked this file under a build that kept no reason. Never sent for a known privacy refusal.
     no_stored_reason: StrictBool = False
+    audio_start_ms: StrictInt | None = None
+    audio_end_ms: StrictInt | None = None
 
     @model_validator(mode='after')
     def require_target(self):
-        if not self.conversation_id and not self.no_stored_reason:
-            raise ValueError('Missing recording key')
+        if self.conversation_id:
+            if self.audio_start_ms is not None or self.audio_end_ms is not None:
+                raise ValueError('Unexpected interval')
+        elif not (
+            self.no_stored_reason
+            and self.audio_start_ms is not None
+            and self.audio_end_ms is not None
+            and 0 < self.audio_start_ms < self.audio_end_ms < 253402300800000
+        ):
+            raise ValueError('Missing recording interval')
         return self
 
     @field_validator('conversation_id', 'recording_session_id')
@@ -111,6 +122,19 @@ def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> boo
     return result.startswith('allowed')
 
 
+def _inside_first(row: dict[str, object], body: ResumeCheck) -> bool:
+    # A session ID can outlive a rollover. Only the interior of the verified first card is attributable here.
+    start, end = row.get('started_at'), row.get('finished_at')
+    if not isinstance(start, datetime) or not isinstance(end, datetime) or not start.tzinfo or not end.tzinfo:
+        return False
+    if body.audio_start_ms is None or body.audio_end_ms is None:
+        return False
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (start - epoch) // timedelta(microseconds=1) < body.audio_start_ms * 1000 and body.audio_end_ms * 1000 < (
+        end - epoch
+    ) // timedelta(microseconds=1)
+
+
 def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
     sid, cid = body.recording_session_id, body.conversation_id
     first = _binding(view, uid, sid)
@@ -155,6 +179,8 @@ def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
         origin.get(key) for key in ('deleted_spans', 'send_blocked_spans', 'v3_audio_erased', 'v3_audio_purge_pending')
     ):
         return 'refused'
+    if not body.conversation_id and not _inside_first(origin, body):
+        raise LookupError('Recording interval is ambiguous')
     initial = origin.get('external_data') or {}
     current = target.get('external_data') or {}
     if not isinstance(initial, dict) or not isinstance(current, dict) or initial.get('recording_session_id') != sid:

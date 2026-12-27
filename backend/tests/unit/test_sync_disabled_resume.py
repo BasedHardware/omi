@@ -1,6 +1,7 @@
 """Account opt-out stops audio retries. Only an authenticated policy read can wake a file."""
 
 from copy import deepcopy
+from datetime import datetime, timezone
 import json
 import socket
 from unittest.mock import Mock
@@ -270,7 +271,14 @@ def test_disabled_account_sparse_miss_then_full_upload_parks(client, rollover, m
 
 
 def test_legacy_file_without_card_needs_a_completed_binding(check, client, rollover):
-    body = {'recording_session_id': ORIGIN, **NO_REASON}
+    first = rollover.rows[FIRST]
+    first.update(
+        started_at=datetime.fromtimestamp(100, timezone.utc), finished_at=datetime.fromtimestamp(200, timezone.utc)
+    )
+    body = {'recording_session_id': ORIGIN, **NO_REASON, 'audio_start_ms': 102000, 'audio_end_ms': 198000}
+    for invalid in (None, True, '190000', 0, 102000):
+        assert client.post(PATH, json={**body, 'audio_end_ms': invalid}).status_code == 422
+    assert client.post(PATH, json={'recording_session_id': ORIGIN, **NO_REASON}).status_code == 422
     assert client.post(PATH, json={'recording_session_id': ORIGIN}).status_code == 422
     for invalid in ('', None, 'a/b'):
         assert client.post(PATH, json={**body, 'conversation_id': invalid}).status_code == 422
@@ -286,3 +294,32 @@ def test_legacy_file_without_card_needs_a_completed_binding(check, client, rollo
     assert client.post(PATH, json=body).status_code == 503
     del rollover.rows[session(ORIGIN)]
     assert client.post(PATH, json=body).status_code == 503
+
+
+@pytest.mark.parametrize('later', ['live', 'deleted', 'missing', 'cut', 'locked', 'disabled'])
+def test_session_id_cannot_authorize_a_later_card(check, client, rollover, later):
+    first = rollover.rows[FIRST]
+    first.update(
+        started_at=datetime.fromtimestamp(100, timezone.utc), finished_at=datetime.fromtimestamp(200, timezone.utc)
+    )
+    other = rollover.rows[ROW_PATH]
+    other.update(
+        started_at=datetime.fromtimestamp(200, timezone.utc), finished_at=datetime.fromtimestamp(300, timezone.utc)
+    )
+    if later == 'missing':
+        del rollover.rows[ROW_PATH]
+    elif later != 'live':
+        other.update(
+            {
+                'deleted': later == 'deleted',
+                'deleted_spans': later == 'cut',
+                'is_locked': later == 'locked',
+                FIELD: later != 'disabled',
+            }
+        )
+    body = {'recording_session_id': ORIGIN, **NO_REASON}
+    for left, right in [(99000, 102000), (100000, 120000), (150000, 200000), (190000, 210000), (210000, 220000)]:
+        response = client.post(PATH, json={**body, 'audio_start_ms': left, 'audio_end_ms': right})
+        assert response.status_code == 503 and 'allowed' not in response.json()
+    first.pop('finished_at')
+    assert client.post(PATH, json={**body, 'audio_start_ms': 110000, 'audio_end_ms': 120000}).status_code == 503

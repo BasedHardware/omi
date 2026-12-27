@@ -4338,6 +4338,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
   }
 
+  ({int startMs, int endMs})? _parkInterval(Wal wal) {
+    if ((wal.conversationId ?? '').isNotEmpty || wal.clockRun != null || wal.timerStart <= 0) return null;
+    final span = syncUploadAudioBounds([wal]);
+    if (!span.start.isFinite || !span.end.isFinite || span.start <= 0 || span.end <= span.start) return null;
+    // Some legacy rows stored whole seconds. Enclose both the upload span and any fractional last frame.
+    final frames = wal.totalFrames / wal.codec.getFramesPerSecond();
+    final end = max(span.end, span.start + frames);
+    if (!end.isFinite) return null;
+    return (startMs: (span.start * 1000).floor(), endMs: (end * 1000).ceil() + 1000);
+  }
+
   /// Files a permission check can name, oldest first: they reach the server's age limit first.
   /// Past that limit an upload cannot succeed, so those files are left out.
   Iterable<ParkedRecordingFile> _parkedRecheckCandidates(Iterable<Wal> wals) {
@@ -4354,6 +4365,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     return rows.map((wal) => (
           path: wal.filePath!,
           conversationId: wal.conversationId ?? '',
+          interval: _parkInterval(wal),
           recordingSessionId: wal.recordingSessionId!,
           askable: admitted.contains(wal) &&
               (wal.conversationId == null || wal.conversationId!.isEmpty || wal.conversationId!.trim().isNotEmpty) &&

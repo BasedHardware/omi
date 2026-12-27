@@ -1366,7 +1366,11 @@ void main() {
           limiter: SyncRateLimiter.instance,
           recordingWaits: waits,
           fairUseStatusLoader: () async => null,
-          parkCheck: (conversation, session, _) async {
+          parkCheck: (conversation, session, _, {interval}) async {
+            if (conversation.isEmpty) {
+              expect(interval?.startMs, unnamed.timerStart * 1000);
+              expect(interval!.endMs, greaterThanOrEqualTo((unnamed.timerStart + unnamed.seconds) * 1000));
+            }
             asked.add('$conversation/$session');
             return allowed ? SyncPrivacyAnswer.allowed : SyncPrivacyAnswer.refused;
           },

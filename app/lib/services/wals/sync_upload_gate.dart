@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show min, max;
 
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/http/api/conversations.dart';
@@ -57,7 +58,13 @@ typedef UploadAttemptIdFactory = String Function();
 typedef UploadClock = DateTime Function();
 
 /// A stored file and the recording a permission check would name.
-typedef ParkedRecordingFile = ({String path, String conversationId, String recordingSessionId, bool askable});
+typedef ParkedRecordingFile = ({
+  String path,
+  String conversationId,
+  String recordingSessionId,
+  bool askable,
+  ParkInterval? interval
+});
 
 /// Raised before dispatch when this recording has an active custody wait.
 class SyncRecordingWaitException extends SyncUploadHttpException {
@@ -88,7 +95,8 @@ class SyncUploadGate {
     ClientTelemetry? clientTelemetry,
     RecordingWaitDeferrals? recordingWaits,
     Future<bool> Function(String, String, bool Function()) privacyCheck = checkSyncPrivacy,
-    Future<SyncPrivacyAnswer> Function(String, String, bool Function()) parkCheck = askUnexplainedPark,
+    Future<SyncPrivacyAnswer> Function(String, String, bool Function(), {ParkInterval? interval}) parkCheck =
+        askUnexplainedPark,
     bool Function()? dispatchHeld,
   })  : _limiter = limiter,
         _dispatchHeld = dispatchHeld,
@@ -131,7 +139,7 @@ class SyncUploadGate {
   final ClientTelemetry? _clientTelemetry;
   final RecordingWaitDeferrals _recordingWaits;
   final Future<bool> Function(String, String, bool Function()) _privacyCheck;
-  final Future<SyncPrivacyAnswer> Function(String, String, bool Function()) _parkCheck;
+  final Future<SyncPrivacyAnswer> Function(String, String, bool Function(), {ParkInterval? interval}) _parkCheck;
 
   static void confirmAccountSync(String owner, bool enabled) {
     if (owner.isEmpty || owner != SharedPreferencesUtil().uid) return;
@@ -229,7 +237,7 @@ class SyncUploadGate {
   int? recordingWaitEndsAt({String? recordingGroup, String? filePath}) =>
       _recordingWaits.waitEndsAt(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
 
-  /// Ask the server about recordings an earlier build parked without a reason. Sends recording IDs only,
+  /// Ask the server about recordings an earlier build parked without a reason. Sends IDs and, for an unnamed group, its interval,
   /// never audio. An allowed recording joins the daily retry; the normal upload still runs every check.
   /// [candidates] is only read when a check may be sent now, and must be ordered by urgency.
   Future<void> recheckParkedRecordings(Iterable<ParkedRecordingFile> Function() candidates,
@@ -261,6 +269,7 @@ class SyncUploadGate {
     };
     final refusedSessions = refused.map((pair) => pair.$2).toSet();
     final recordings = <(String, String), Set<String>>{};
+    final intervals = <String, ParkInterval>{};
     // Preserve the existing queue's priority. Unbound sessions can keep returning no answer.
     final unbound = [
       for (final (cid, sid) in byRecording.keys)
@@ -280,7 +289,17 @@ class SyncUploadGate {
           if (file.askable)
             if (RecordingWaitDeferrals.key(filePath: file.path) case final key?) key,
       };
-      if (keys.any(_recordingWaits.isUnexplainedPark)) recordings[recording] = keys;
+      if (!keys.any(_recordingWaits.isUnexplainedPark)) continue;
+      if (recording.$1.isEmpty) {
+        // One answer releases this group. Require proof for the entire envelope, including every last file.
+        final spans = files.where((file) => file.askable).map((file) => file.interval).toList();
+        if (spans.any((span) => span == null)) continue;
+        intervals[recording.$2] = (
+          startMs: spans.map((span) => span!.startMs).reduce(min),
+          endMs: spans.map((span) => span!.endMs).reduce(max),
+        );
+      }
+      recordings[recording] = keys;
     }
     if (!await _recordingWaits.reserveParkChecks(recordings.length) || recordings.isEmpty) return;
     var failed = false;
@@ -293,7 +312,8 @@ class SyncUploadGate {
           if (conversation.isEmpty && refusedSessions.contains(recording)) continue;
           var answer = SyncPrivacyAnswer.none;
           try {
-            answer = await _parkCheck(conversation, recording, valid);
+            answer = await _parkCheck(conversation, recording, valid,
+                interval: conversation.isEmpty ? intervals[recording] : null);
           } catch (_) {
             // No answer: the file stays parked and is asked about later.
           }
