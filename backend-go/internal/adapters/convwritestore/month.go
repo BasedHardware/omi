@@ -65,10 +65,8 @@ func (s *Polls) monthlySeconds(ctx context.Context, tx docstore.TenantReadTx, ui
 	if s.usage.epoch != "" && selected("usage_month_total", uid, s.usage.total) {
 		var data row
 		_, err := tx.Get([]string{"monthly_usage_totals", month.Format("2006-01")}, &data)
-		if err != nil {
-			return nil, err
-		}
-		if readyMonth(data, s.usage.epoch, month) {
+		// Python counts the hourly rows when the total cannot be read. An unusable transaction fails that scan too.
+		if err == nil && readyMonth(data, s.usage.epoch, month) {
 			return projectedSeconds(data, month, cutoff)
 		}
 	}

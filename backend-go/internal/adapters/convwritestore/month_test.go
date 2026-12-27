@@ -91,7 +91,8 @@ func TestUsageReadFailure(t *testing.T) {
 			err := docs.ReadTenant(ctx, usageOwner{}, func(tx docstore.TenantReadTx) error {
 				return s.checkRecovery(ctx, tx, "owner", user, now)
 			})
-			if !errors.Is(err, convwrite.ErrRecovery) {
+			// An unreadable total falls back to the hourly rows, here none: below the limit.
+			if target == "monthly_usage_totals" && err != nil || target == "hourly_usage" && !errors.Is(err, convwrite.ErrRecovery) {
 				t.Fatalf("read failure returned %v", err)
 			}
 		})
