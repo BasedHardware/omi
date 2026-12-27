@@ -330,7 +330,7 @@ def _keep_used_recording(
         ends = (merge_end(cid, read(cid), read, stop=conversation_id) for cid in claimants)
         holder = next((end for end in ends if end not in (None, conversation_id)), None)
         used = holder is not None
-        if used and deletion_of(client, uid, holder, transaction=transaction):
+        if holder is not None and deletion_of(client, uid, holder, transaction=transaction):
             logger.info('event=conversation_delete outcome=recording_in_use reason=holder_has_delete_record')
         lists = LISTS if snapshot.exists else NAMES
         used = used or listed_by_a_living(client, uid, conversation_id, conversation_id, transaction, lists)
