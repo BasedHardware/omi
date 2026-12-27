@@ -213,8 +213,21 @@ jobs:
       odd: ${{ steps.run.outputs.odd }}
       even: ${{ steps.run.outputs.even }}
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Same PostgreSQL 16 image as backend-go. Each parallel deal gets an empty database.
+        image: ${{ matrix.slice != 'timing' && 'mirror.gcr.io/library/postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811' || '' }}
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     env:
-      LIFECYCLE_PACKAGES: redis-server=5:8.0.5-1ubuntu0.1 ffmpeg=7:8.0.1-3ubuntu2 libopus0=1.6.1-1 postgresql-18=18.7-0ubuntu0.26.04.1
+      LIFECYCLE_PACKAGES: redis-server=5:8.0.5-1ubuntu0.1 ffmpeg=7:8.0.1-3ubuntu2 libopus0=1.6.1-1
     timeout-minutes: 45
 
     steps:
@@ -373,9 +386,6 @@ jobs:
         timeout-minutes: 2
         run: |
           read -ra packages <<< "$LIFECYCLE_PACKAGES"
-          # Only the per-proof temporary cluster should be created.
-          sudo mkdir -p /etc/postgresql-common/createcluster.d
-          echo 'create_main_cluster = false' | sudo tee /etc/postgresql-common/createcluster.d/omi-proof.conf >/dev/null
           sudo env DEBIAN_FRONTEND=noninteractive \
             apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --no-download --no-remove -y "${packages[@]}"
 
@@ -387,14 +397,22 @@ jobs:
             echo "${pin%%=*}=$installed"
             [[ "$installed" == "${pin#*=}" ]]
           done
-          pg_bin=/usr/lib/postgresql/18/bin
-          "$pg_bin/initdb" --version
-          "$pg_bin/postgres" --version
-          "$pg_bin/pg_ctl" --version
-          echo "OMI_TEST_POSTGRES_BIN=$pg_bin" >> "$GITHUB_ENV"
           redis-server --version
           ffmpeg -version >/dev/null
           python -c 'from ctypes import CDLL; CDLL("libopus.so.0")'
+
+      - name: Prepare local job-store databases
+        if: matrix.slice != 'timing'
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          version=$(docker exec "$PG_CONTAINER" psql -U postgres -Atc 'SHOW server_version_num')
+          echo "PostgreSQL server version $version"
+          [[ "$version" == 160016 ]]
+          for deal in 1 2 3 4 5 6; do
+            docker exec "$PG_CONTAINER" createdb -U postgres "proof_$deal"
+          done
+          echo "OMI_PROOF_POSTGRES_16=1" >> "$GITHUB_ENV"
 
       - name: Install firebase-tools
         run: npm install -g firebase-tools@15

@@ -190,10 +190,14 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_bpp_generation_fence_emulator.py
   run_proof "Go queue erase marker" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_go_queue_erase_marker.py
-  # The fixture starts a disposable Postgres on a private Unix socket. Never use an inherited database.
+  # Only use the job's loopback service or the fixture's temporary Unix socket.
+  local proof_dsn=''
+  if [[ "${OMI_PROOF_POSTGRES_16:-}" == 1 && "$shard_index" =~ ^[1-6]$ ]]; then
+    proof_dsn="host=127.0.0.1 port=55432 user=postgres password=test dbname=proof_$shard_index"
+  fi
   run_proof "job-store deletion and held primary copies" \
     env -u OMI_TEST_POSTGRES_IAM -u OMI_TEST_POSTGRES_DSN -u OMI_TEST_POSTGRES_ALLOW_REMOTE \
-      OMI_REQUIRE_STORE_BACKENDS=emulator,postgres \
+      OMI_TEST_POSTGRES_DSN="$proof_dsn" OMI_REQUIRE_STORE_BACKENDS=emulator,postgres \
       "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_jobstore_production_copy_postgres.py
   run_proof "user document deletion fence" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_user_doc_deletion_fence_firestore.py
@@ -211,7 +215,7 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_kg_prune_citations_firestore.py
   run_proof "job-store purge of shadow copies" \
     env -u OMI_TEST_POSTGRES_IAM -u OMI_TEST_POSTGRES_DSN -u OMI_TEST_POSTGRES_ALLOW_REMOTE \
-      OMI_REQUIRE_STORE_BACKENDS=emulator,postgres \
+      OMI_TEST_POSTGRES_DSN="$proof_dsn" OMI_REQUIRE_STORE_BACKENDS=emulator,postgres \
       "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_jobstore_purge_postgres.py
   run_proof "batch voice evidence erasure" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_batch_voice_evidence_firestore.py
