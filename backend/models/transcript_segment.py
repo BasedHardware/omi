@@ -3,6 +3,7 @@ from datetime import timedelta
 from enum import Enum
 from typing import Any, Dict, Literal, Mapping, Optional, List, Tuple
 import math
+import os
 import uuid
 import re
 from pydantic import BaseModel, Field, PrivateAttr, model_serializer
@@ -10,9 +11,12 @@ from pydantic.json_schema import SkipJsonSchema
 
 from models.capture_window_proof import CaptureWindowProof
 from models.other import Person
-from models.speaker_label_provenance import project_source
+from models.speaker_label_provenance import project_source, segment_source
 from utils.model_text import format_elapsed
 from utils.speakers.display import display_participants
+
+# Resolve once per process, outside the per-segment validation and serialization loops.
+_FAST_PROJECTION = os.getenv('OMI_FAST_SEGMENT_PROJECTION', 'false').strip().lower() == 'true'
 
 # Unicode sentence-ending punctuation used across supported locales.
 # Conservative set: English (.!?), CJK (。！？), Arabic/Urdu (؟۔), Hindi/Sanskrit (।॥)
@@ -181,11 +185,14 @@ class TranscriptSegment(BaseModel):
         data = handler(self)
         if self.original_text is None:
             data.pop('original_text', None)
-        data['speaker_label_source'] = project_source(data)
+        data['speaker_label_source'] = segment_source(data) if _FAST_PROJECTION else project_source(data)
         for key in ('audio_alignment', 'audio_capture_run', 'voice_candidates', 'recurring_voice_id'):
             value = getattr(self, key)
             if value is not None:
                 data[key] = value
+        # Include/exclude checks below govern only storage fields.
+        if _FAST_PROJECTION and info.mode == 'json':
+            return data
         excluded = info.exclude if isinstance(getattr(info, 'exclude', None), (dict, set, frozenset)) else frozenset()
         included = getattr(info, 'include', None)
         included = included if isinstance(included, (dict, set, frozenset)) else None
@@ -214,13 +221,17 @@ class TranscriptSegment(BaseModel):
         speaker_in_payload = data.get('speaker') is not None
         speaker_id_in_payload = data.get('speaker_id') is not None
         super().__init__(**data)
-        self.speaker_label_source = project_source(
-            {
-                'person_id': self.person_id,
-                'is_user': self.is_user,
-                'speaker_label_source': self.speaker_label_source,
-                'speaker_match_source': self.speaker_match_source,
-            }
+        self.speaker_label_source = (
+            segment_source(self.__dict__)
+            if _FAST_PROJECTION
+            else project_source(
+                {
+                    'person_id': self.person_id,
+                    'is_user': self.is_user,
+                    'speaker_label_source': self.speaker_label_source,
+                    'speaker_match_source': self.speaker_match_source,
+                }
+            )
         )
         self._speaker_id_synthesized = not speaker_in_payload and not speaker_id_in_payload
         if not self.id:

@@ -19,6 +19,11 @@ def project_source(segment: Mapping, decision: Optional[Mapping] = None) -> Opti
         if not (decision.get('person_id') or decision.get('is_user')):
             return None
         return 'carried' if decision.get('source') == 'carried' else 'manual'
+    return segment_source(segment)
+
+
+def segment_source(segment: Mapping) -> Optional[Source]:
+    """Project a segment when there is no receipt decision to apply."""
     if not (segment.get('person_id') or segment.get('is_user')):
         return None
     stored = segment.get('speaker_label_source')
