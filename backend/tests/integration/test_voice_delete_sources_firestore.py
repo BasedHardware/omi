@@ -1,11 +1,13 @@
 """Conversation deletion across source forms and release boundaries on loopback Firestore."""
 
+from contextlib import nullcontext
 from datetime import timedelta
 
 import pytest
 from fastapi import BackgroundTasks, Request
 from google.cloud import firestore
 
+from database import conversation_batch_purge_jobs as jobs
 from database import conversation_tombstones as tomb, legal_holds, merged_sources, users
 from routers import conversations as api
 from tests.integration.test_merge_own_audio_firestore import world  # noqa: F401
@@ -139,3 +141,72 @@ def test_export_leaves_out_held_entries(samples, monkeypatch):
     export = data_export._iter_user_data_export_from_spool(w.uid, None)
     first = next(export) + next(export)
     assert w.uid in first and 'held_owner_voice_confirmations' not in first
+
+
+@pytest.mark.parametrize("scope", list(tomb.DeleteScope))
+@pytest.mark.parametrize("armed", [True, False])
+def test_pending_voice_scope(samples, monkeypatch, scope, armed):
+    check_pending_voice(samples, monkeypatch, scope, armed=armed)
+
+
+def test_pending_voice_shared(samples, monkeypatch):
+    check_pending_voice(samples, monkeypatch, tomb.DeleteScope.CONVERSATION, shared=True)
+
+
+def test_pending_voice_without_scope(samples, monkeypatch):
+    check_pending_voice(samples, monkeypatch, None, armed=False)
+
+
+def check_pending_voice(samples, monkeypatch, scope, *, armed=True, shared=False):
+    w, user, person, removed = samples
+    rec = w.documents.document('rec')
+    rec.update({'v3_pending': True})
+    marker = user.collection(tomb.COLLECTION).document('card')
+    expected = scope or tomb.DeleteScope.CONVERSATION
+    full = expected is tomb.DeleteScope.EVERYTHING
+    job = jobs.erasure_job_ref(voices.get_firestore_client(), w.uid, 'card', collection=expected.collection)
+    cascade = jobs.erasure_job_ref(voices.get_firestore_client(), w.uid, 'card')
+    calls = []
+    monkeypatch.setattr(api, 'retraction_can_be_skipped', lambda *a, **kw: False)
+    monkeypatch.setattr(api.MemoryService, 'retract_conversation_memories', lambda *a, **kw: calls.append('memories'))
+    monkeypatch.setattr(
+        api.MemoryService, 'retract_inactive_conversation_memories', lambda *a, **kw: calls.append('history')
+    )
+    monkeypatch.setattr(api.action_items_db, 'delete_action_items_for_conversation', lambda *a: calls.append('tasks'))
+
+    with tomb.defer_batch_purges(w.uid) if armed else nullcontext():
+        tomb.record_deletion(w.uid, 'card', expected_exists=True, voice_samples_too=True, owes=scope)
+    if scope is None:
+        marker.update({'voice_scope': firestore.DELETE_FIELD})
+    assert job.get().exists == armed
+    revision = job.get().get('audio_purge_revision') if full and armed else None
+    api.delete_conversation_and_frame_evidence(w.uid, 'card')
+    assert not w.documents.document('card').get().exists
+    assert marker.get().get('voice_pending') == ['rec']
+    if revision:
+        assert not tomb.settle_audio_purge(w.uid, 'card', revision=revision, source_ids=[])
+    assert not tomb.settle_partial_erasure(w.uid, 'card', scope=expected)
+    assert job.get().exists and cascade.get().exists == full
+    assert bool(job.get().to_dict().get('retract_memories')) == (expected is tomb.DeleteScope.WITH_MEMORIES)
+
+    def retry():
+        return jobs.run_erasure_job(
+            job.id,
+            int(job.get().to_dict().get('generation') or 0),
+            erase=api.erase_accepted_conversation if full else api.erase_interrupted_delete,
+            collection=expected.collection,
+        )
+
+    assert retry() == 'superseded'
+    assert job.get().exists and not removed and marker.get().get('voice_pending') == ['rec']
+    if shared:
+        w.documents.document('other').update({'v3_recording_ids': ['rec']})
+    rec.update({'v3_pending': False})
+    assert retry() == 'erased'
+    assert not job.get().exists and not cascade.get().exists and not marker.get().to_dict().get('voice_pending')
+    assert removed == ([] if shared else ['sample.wav'])
+    assert bool(person.get().to_dict().get('speech_samples')) == shared
+    assert bool(user.get().to_dict().get('owner_voice_confirmations')) == shared
+    assert ('tasks' in calls) == full
+    assert ('memories' in calls) == (expected is not tomb.DeleteScope.CONVERSATION)
+    assert ('history' in calls) == (expected is tomb.DeleteScope.WITH_MEMORIES)

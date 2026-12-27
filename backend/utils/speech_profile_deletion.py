@@ -4,12 +4,10 @@ from collections.abc import Iterable
 from functools import cache
 from typing import Optional
 
-from google.cloud import firestore
 from prometheus_client import Counter
 
 from database import conversation_tombstones, merged_sources, voice_profiles
 from database._client import get_firestore_client
-from database.conversation_batch_purge_jobs import erasure_job_ref
 from database.person_aliases import list_people
 from database.users import invalidate_person_speech_profile
 from utils.other.storage import VoiceSampleHeld, delete_speech_profile_blob
@@ -173,10 +171,4 @@ def delete_voice_samples_taught_from(
                     delete_speech_profile_blob(path)
 
     if not retain and (pending or previous):
-        # The row can go. Preserve only unresolved source keys and prevent the response-time
-        # audio purge from settling the whole obligation before the runner sees them.
-        batch = client.batch()
-        batch.update(marker, {'voice_pending': pending or firestore.DELETE_FIELD})
-        if pending:
-            batch.update(erasure_job_ref(client, uid, target), {'audio_purge_revision': None})
-        batch.commit()
+        conversation_tombstones.save_voice_pending(client, uid, target, pending, previous)
