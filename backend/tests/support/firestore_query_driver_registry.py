@@ -223,7 +223,7 @@ BODY_DIGEST = {
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.merged_sources.claim': 'caa63bd2badd9782a9d1ca16eea70592611a005f1f64542cc2ab25eebc54e9bf',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
-    'database.conversations_v3.commit_projection': 'e91485839d6d401b0935adb136096e349cabec79d2d2e5b605f05f65e07b6cfd',
+    'database.conversations_v3.commit_projection': '8a2991013bb715166f880f8ed9bbd0fbb5e632586a25140b60b2d0162e7152ec',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
