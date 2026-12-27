@@ -187,6 +187,14 @@ class _FakeDb:
 
         return _ExtraColl(store, name=name)
 
+    def collection_group(self, name: str):
+        if name != 'reviews':
+            raise NotImplementedError(name)
+        return _CollRef({}, name=name)
+
+    def document(self, path: str):
+        return _DocRef({}, path.rsplit('/', 1)[-1])
+
     def get_all(self, refs, field_paths=None):
         return [ref.get() for ref in refs]
 

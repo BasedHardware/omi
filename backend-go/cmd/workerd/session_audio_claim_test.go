@@ -156,9 +156,12 @@ func TestAudioClaimsDisjoint(t *testing.T) {
 
 func TestAudioClaimSkipsLockedOldest(t *testing.T) {
 	f := newSessionAudioFixture(t)
+	f.now = time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
 	for _, id := range []string{"first", "second", "third"} {
 		f.seed("owner", id, id, 1)
 	}
+	f.exec("UPDATE session_chunks SET received_at=$1 WHERE session_id='first'", f.now.AddDate(0, 0, -12))
+	f.exec("UPDATE session_chunks SET received_at=$1 WHERE session_id='second'", f.now.AddDate(0, 0, -11))
 	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='first'", f.now.Add(-time.Hour))
 	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='second'", f.now.Add(-time.Minute))
 	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='third'", f.now)
@@ -239,5 +242,92 @@ func TestAudioPullAsksPythonOnlyForWhatIsHandedBack(t *testing.T) {
 	f.settle("saved", true)
 	if code, reply := f.call("owner", sessionAudioSavedPath, body); code != http.StatusOK || reply.Saved || f.slot() != nil || len(sent) != 1 {
 		t.Fatalf("finished session: %d %+v, slot = %v, sent = %d", code, reply, f.slot(), len(sent))
+	}
+}
+
+func TestAudioClaimExpiringCopiesBeforeFresh(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	for days := 3; days <= 14; days++ {
+		id := "day" + strconv.Itoa(days)
+		f.seed("owner", id, id, 2)
+		written := now.AddDate(0, 0, days-14)
+		f.exec("UPDATE sessions SET audio_retry_at=$1,last_result_at=$2 WHERE session_id=$3", now.Add(-time.Duration(days)*time.Hour), now, id)
+		f.exec("UPDATE session_chunks SET received_at=$1,object_generation=$2 WHERE session_id=$3", now, written.UnixMicro(), id)
+		if days == 5 {
+			f.exec("UPDATE session_chunks SET received_at=$1,object_generation=7 WHERE session_id=$2", written, id)
+		}
+	}
+	for _, id := range []string{"leased", "handed", "settled"} {
+		f.seed("owner", id, id, 1)
+		f.exec("UPDATE session_chunks SET object_generation=$1 WHERE session_id=$2", now.AddDate(0, 0, -13).UnixMicro(), id)
+		f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id=$2", now.Add(time.Minute), id)
+	}
+	f.exec("UPDATE session_chunks SET audio_state='saved' WHERE session_id IN ('handed','settled')")
+	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='settled'", now.Add(-72*time.Hour))
+	for first := 3; first <= 10; first += 2 {
+		claims, err := f.s.ClaimAudio(t.Context(), now, 2)
+		if err != nil || len(claims) != 2 || claims[0].ID != "day"+strconv.Itoa(first) || claims[1].ID != "day"+strconv.Itoa(first+1) {
+			t.Fatalf("first %d got %+v err %v", first, claims, err)
+		}
+	}
+	claims, err := f.s.ClaimAudio(t.Context(), now.Add(time.Minute), 1)
+	if err != nil || len(claims) != 1 || claims[0].ID != "leased" {
+		t.Fatal(claims, err)
+	}
+}
+
+func TestAudioClaimHorizonCrossesAgeChange(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	now := time.Date(2027, 1, 9, 0, 0, 0, 0, time.UTC)
+	for _, id := range []string{"new", "old"} {
+		f.seed("owner", id, id, 1)
+		f.exec("UPDATE sessions SET audio_retry_at=$1,last_result_at=$1 WHERE session_id=$2", now, id)
+		f.exec("UPDATE session_chunks SET object_generation=$1 WHERE session_id=$2", now.UnixMicro(), id)
+	}
+	f.exec("UPDATE sessions SET last_result_at=$1 WHERE session_id='old'", now.AddDate(0, 0, -8))
+	f.exec("UPDATE session_chunks SET object_generation=$1 WHERE session_id='old'", now.AddDate(0, 0, -8).UnixMicro())
+	claims, err := f.s.ClaimAudio(t.Context(), now, 1)
+	if err != nil || len(claims) != 1 || claims[0].ID != "old" {
+		t.Fatal(claims, err)
+	}
+}
+
+func TestAudioGrantConcurrentLastCredit(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.exec(`INSERT INTO session_audio_spend SELECT true,d,CASE WHEN d<DATE '2027-01-12' THEN 30000 ELSE 20000 END-5760-1
+          FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS d) today`)
+	s := sessionHTTP{store: f.s, clock: clock.Fixed{T: f.now}, pullAudio: true, saverKey: []byte(strings.Repeat("s", 32))}
+	mux := http.NewServeMux()
+	s.mount(mux)
+	replies := make(chan *httptest.ResponseRecorder, 6)
+	for range 6 {
+		go func() {
+			replies <- audioRequest(mux, s.saverKey, "POST", sessionAudioClaimPath, ":"+strconv.FormatInt(f.now.Unix()+30, 10), `{"reserve":true}`)
+		}()
+	}
+	granted := 0
+	for range 6 {
+		w := <-replies
+		var reply struct {
+			Seconds int `json:"grant_seconds"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if reply.Seconds > 0 {
+			granted++
+		}
+	}
+	if granted != 1 {
+		t.Fatal(granted)
+	}
+	f.exec("UPDATE session_audio_spend SET utc_day=utc_day+1,milli_usd=1")
+	if seconds, err := f.s.ReserveAudio(t.Context()); err != nil || seconds != 0 {
+		t.Fatal(seconds, err)
+	}
+	f.exec("UPDATE session_audio_spend SET utc_day=utc_day-2,milli_usd=30000")
+	if seconds, err := f.s.ReserveAudio(t.Context()); err != nil || seconds <= 0 {
+		t.Fatal(seconds, err)
 	}
 }

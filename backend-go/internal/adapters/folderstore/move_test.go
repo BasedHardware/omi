@@ -256,3 +256,27 @@ func TestBulkMoveOfTheLargestRequestIsOneTransaction(t *testing.T) {
 		t.Fatalf("the largest request, each from its own folder, fits one commit: %d, %v", moved, err)
 	}
 }
+
+func TestMoveAndDeleteLeaveFailedAndDeletedConversationsOutOfCounts(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	b.folder(t, "a", 0, nil)
+	b.folder(t, "b", 1, nil)
+	b.conversation(t, "kept", map[string]any{"folder_id": "a"})
+	b.conversation(t, "failed", map[string]any{"folder_id": "a", "status": "failed"})
+	b.conversation(t, "deleted", map[string]any{"folder_id": "a", "deleted": true})
+	b.conversation(t, "both", map[string]any{"folder_id": "b", "deleted": true, "status": "failed"})
+	target := "b"
+	if err := b.store.Move(t.Context(), b.call, "failed", &target); err != nil {
+		t.Fatal(err)
+	}
+	if a, dest := b.count(t, "a"), b.count(t, "b"); a != int64(1) || dest != int64(0) {
+		t.Errorf("after move counts = %v, %v, want 1, 0", a, dest)
+	}
+	if err := b.store.Delete(t.Context(), b.call, "a", target); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.count(t, target); got != int64(1) {
+		t.Errorf("after rehoming count = %v, want 1", got)
+	}
+}

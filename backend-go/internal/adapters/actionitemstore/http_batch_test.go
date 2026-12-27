@@ -153,3 +153,39 @@ func TestBatchCreateWritesEveryItemOrNone(t *testing.T) {
 		t.Errorf("empty batch = %v", empty)
 	}
 }
+
+func TestReorderKeepsEarlierEditsToTheSameTask(t *testing.T) {
+	t.Parallel()
+	a := serve(t, options{})
+	a.seed(t, "a", map[string]any{"sort_order": int64(5), "indent_level": int64(2)})
+	got := a.ok(t, "PATCH /v1/action-items/batch", request{body: `{"items":[
+		{"id":"a","sort_order":4},{"id":"a","indent_level":0},{"id":"a","sort_order":1},{"id":"a"}]}`})
+	row := a.stored(t, "a")
+	if row["sort_order"] != int64(1) || row["indent_level"] != int64(0) {
+		t.Errorf("stored task = %v", row)
+	}
+	if got["updated_count"] != float64(3) || !slices.Equal(texts(got["updated_ids"]), []string{"a", "a", "a"}) ||
+		!slices.Equal(texts(got["noop_ids"]), []string{"a"}) {
+		t.Errorf("receipt = %v", got)
+	}
+}
+
+func TestSyncBatchKeepsEarlierEditsToTheSameTask(t *testing.T) {
+	t.Parallel()
+	a := serve(t, options{})
+	a.seed(t, "a", map[string]any{"description": "old", "completed": false, "sync_requested": true})
+	got := a.ok(t, "PATCH /v1/action-items/sync-batch", request{body: `{"items":[
+		{"id":"a","description":"first","exported":true},
+		{"id":"a","description":"final"},
+		{"id":"a","completed":true},{"id":"a"}]}`})
+	row := a.stored(t, "a")
+	if row["description"] != "final" || row["completed"] != true || row["status"] != "completed" || row["sync_requested"] != false {
+		t.Errorf("stored task = %v", row)
+	}
+	if got["updated_count"] != float64(3) {
+		t.Errorf("receipt = %v", got)
+	}
+	if _, meta, found := a.job(t, actionitemstoreEffectsKey(a.call, "a")); !found || !slices.Equal(meta.VectorIDs, []string{"a"}) {
+		t.Errorf("expected one description refresh, got %v", meta)
+	}
+}

@@ -71,7 +71,7 @@ func TestProfileReadsSharedCacheAndSignsOnlyMisses(t *testing.T) {
 	prefix := uid + "/additional_profile_recordings/"
 	a, b, c := prefix+"a", prefix+"b", prefix+"c"
 	redisCommand(t, cache, "SET", "users:"+uid+":speech_profile_duration", "15.5")
-	redisCommand(t, cache, "SET", "urls:"+a, "https://cached.invalid/a")
+	redisCommand(t, cache, "SET", "urls:"+a, "https://cached.invalid/a", "EX", "1800")
 	objects := &fakeObjects{profile: true, samples: []string{a, b, c}}
 	profile := NewProfile(objects, cache)
 	status, err := profile.Status(t.Context(), call)
@@ -151,11 +151,11 @@ func TestStatusHTTPWithFirestoreGateAndRedis(t *testing.T) {
 	sample := owner + "/additional_profile_recordings/one.wav"
 	durationKey := "users:" + owner + ":speech_profile_duration"
 	redisCommand(t, cache, "SADD", durationKey, "bad-duration")
-	redisCommand(t, cache, "SET", "urls:"+profilePath, "https://cached.invalid/profile")
+	redisCommand(t, cache, "SET", "urls:"+profilePath, "https://cached.invalid/profile", "EX", "1800")
 	objects := &fakeObjects{profile: true, samples: []string{sample}}
 	kit := mount(t, bench.store, NewProfile(objects, cache), bench.gate, noopEvent)
 	const endpoint = "/v3/speech-profile/status"
-	expect(t, request(t, kit, "GET", endpoint, ""), 200, `{"has_profile":true,"duration_seconds":0,"sample_count":1,"url":"https://cached.invalid/profile"}`)
+	expect(t, request(t, kit, "GET", endpoint, ""), 200, `{"has_profile":true,"duration_seconds":0.0,"sample_count":1,"url":"https://cached.invalid/profile"}`)
 	redisCommand(t, cache, "DEL", "urls:"+sample)
 	redisCommand(t, cache, "SADD", "urls:"+sample, "unreadable-cache-value")
 	resp := request(t, kit, "GET", endpoint, "")
@@ -191,5 +191,17 @@ func TestProfileRejectsForeignSampleBeforeSigning(t *testing.T) {
 	_, err := NewProfile(objects, cache).Status(t.Context(), apitest.CallForTest(t, uid))
 	if err == nil || len(objects.calls) != 2 {
 		t.Fatalf("expected rejection after existence check and listing, got %v, calls %v", err, objects.calls)
+	}
+}
+
+func TestSampleURLsSkipForeignPaths(t *testing.T) {
+	cache := redistest.Open(t, os.Getenv)
+	uid := redistest.Unique(t, "uid-test-speakers-")
+	objects := &fakeObjects{}
+	good := uid + "/people_profiles/a/ok.wav"
+	paths := []string{"other/people_profiles/a/foreign.wav", good, uid + "/unrelated/sample.wav"}
+	urls, err := NewProfile(objects, cache).SampleURLs(t.Context(), apitest.CallForTest(t, uid), paths)
+	if err != nil || len(urls) != 1 || !slices.Equal(objects.calls, []string{"sign " + good}) {
+		t.Fatalf("unexpected sample access: %v %v", objects.calls, err)
 	}
 }
