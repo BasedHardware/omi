@@ -250,6 +250,22 @@ final class CalendarOutcomeParserTests: XCTestCase {
       }
   }
 
+  func testRepeatedHourIsOrderedByInstant() async throws {
+    let firstHour = "2026-11-01T01:50:00-04:00"
+    let secondHour = "2026-11-01T01:10:00-05:00"
+    let allDay = "2026-11-01"
+    let events = try await CalendarReaderService.newestEvents(
+      in: .init(daysBack: 1, daysForward: 1, maxResults: 10), pageLimit: 500
+    ) { _ in
+      [firstHour, allDay, secondHour].map {
+        CalendarEvent(
+          id: $0, summary: "", startTime: $0, endTime: "", attendees: [],
+          location: "", description: "", isAllDay: $0 == allDay)
+      }
+    }
+    XCTAssertEqual(events.map(\.startTime), [secondHour, firstHour, allDay])
+  }
+
   func testABusyCalendarKeepsItsNewestEvents() async throws {
     let days = Array(-365...30)
     let events = try await CalendarReaderService.newestEvents(

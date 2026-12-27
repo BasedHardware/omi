@@ -301,7 +301,7 @@ actor CalendarReaderService {
       let result = try await legacyRead(
         .normalized(daysBack: daysBack, daysForward: daysForward, maxResults: maxResults), userInitiated)
       guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { throw APIError.unauthorized }
-      return result.sorted { $0.startTime > $1.startTime }
+      return Self.newestFirst(result)
     }
     if userInitiated {
       BrowserKeychainCache.shared.beginUserInitiatedOperation()
@@ -340,6 +340,14 @@ actor CalendarReaderService {
     }
   }
 
+  private static func newestFirst(_ events: [CalendarEvent]) -> [CalendarEvent] {
+    // Compare timed starts in UTC, keeping all-day dates and the original import text intact.
+    let utc = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    return events.map { event in
+      (event, event.startDate?.formatted(utc) ?? event.startTime)
+    }.sorted { $0.1 > $1.1 }.map(\.0)
+  }
+
   /// The newest `maxResults` events of the window, newest first.
   ///
   /// Google lists events oldest first and stops at the limit, so a full answer has lost
@@ -355,7 +363,7 @@ actor CalendarReaderService {
     let events = try await read(
       CalendarFetchParameters(daysBack: window.daysBack, daysForward: window.daysForward, maxResults: limit))
     let days = window.daysBack + window.daysForward
-    guard events.count >= limit, days > 7 else { return events.sorted { $0.startTime > $1.startTime } }
+    guard events.count >= limit, days > 7 else { return newestFirst(events) }
 
     // `daysBack` is negative for a half that lies wholly in the future, and the reverse.
     let middle = window.daysForward - days / 2
