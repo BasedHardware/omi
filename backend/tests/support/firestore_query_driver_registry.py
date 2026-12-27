@@ -5123,6 +5123,15 @@ _add(
 
 _add(
     DriverEntry(
+        'utils.enrichment.tail_repair.due_markers',
+        neutrals={'now': (T0.timestamp(), 'retry clock operand only'), 'limit': _LIMIT},
+        domains={'after': [None, (T0.timestamp(), 'tail-synthetic')]},
+    )
+)
+
+
+_add(
+    DriverEntry(
         'utils.enrichment.outbox.due_rows',
         neutrals={
             'now': (T0.timestamp(), 'operand clock only'),

@@ -170,9 +170,13 @@ class _YourDaysPageState extends State<YourDaysPage> {
     final previous = _reads[range];
     setState(
         () => _reads[range] = _ReadState(loading: true, ok: previous?.ok ?? true, partial: previous?.partial ?? false));
-    final read = () async {
+    late final Future<void> read;
+    read = () async {
       final result = await _source.refresh(range, today: _today, fresh: fresh, prefetch: prefetch);
       if (!mounted) return;
+      final current = _inFlight[range];
+      final recovered = current == null && _reads[range]?.ok == false && result.ok;
+      if (!identical(current, read) && !recovered) return;
       setState(() => _reads[range] = _ReadState(ok: result.ok, partial: result.partial));
     }();
     _inFlight[range] = read;

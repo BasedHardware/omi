@@ -149,10 +149,7 @@ func (s *Store) checkLimits(tx *docstore.Tx, uid string, b api.Batch, user row, 
 			return api.ErrUnavailable
 		}
 		auth.restrictUntil = restriction(state)
-		switch sub.Plan {
-		case "unlimited", "unlimited_v2", "architect", "operator":
-			auth.unlimited = true
-		}
+		auth.unlimited = rules.UnlimitedTranscription(sub.Plan)
 	}
 	if b.Lane == "backfill" && plan == "unlimited_v2" && s.BackfillLimit > 0 {
 		if s.OrdinaryOnly {
