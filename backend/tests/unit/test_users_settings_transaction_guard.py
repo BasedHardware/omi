@@ -189,7 +189,9 @@ def users_db():
         name="get_data_plane_firestore_client", return_value=client_stub.db
     )
     client_stub.data_plane_db = client_stub.db
-    client_stub.run_transactional = MagicMock()
+    client_stub.run_transactional = lambda client, fn, *args, transient=False, **kwargs: fn(
+        client.transaction(), *args, **kwargs
+    )
 
     firestore_stub = ModuleType("google.cloud.firestore")
     firestore_stub.transactional = transactional
@@ -497,3 +499,23 @@ def test_update_assistant_settings_does_not_consult_user_ai_profile_cache(users_
 
     users_db.update_assistant_settings(uid, {"focus": {"enabled": True}})
     users_db.update_ai_user_profile(uid, data_sources_used=2)
+
+
+def test_updates_use_run_transactional_with_transient_retry(users_db, monkeypatch):
+    uid = "uid-transient-flag"
+    store = _OptimisticFirestore({("users", uid): {"assistant_settings": {}, "ai_user_profile": {}}})
+    calls = []
+
+    def spy_run_transactional(client, fn, *args, transient=False, **kwargs):
+        calls.append((client is store, transient))
+        return fn(client.transaction(), *args, **kwargs)
+
+    monkeypatch.setattr(users_db, "get_data_plane_firestore_client", lambda: store)
+    monkeypatch.setattr(users_db, "db", store)
+    monkeypatch.setattr(users_db, "run_transactional", spy_run_transactional)
+    monkeypatch.setattr(users_db, "invalidate", MagicMock())
+
+    users_db.update_assistant_settings(uid, {"focus": {"enabled": True}})
+    users_db.update_ai_user_profile(uid, data_sources_used=5)
+
+    assert calls == [(True, True), (True, True)]

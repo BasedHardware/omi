@@ -153,7 +153,9 @@ client_stub.db = mock_db
 client_stub.delete_collection_recursive = MagicMock()
 client_stub.document_id_from_seed = MagicMock(return_value="seed-id")
 client_stub.get_firestore_client = MagicMock(return_value=mock_db)
-client_stub.run_transactional = MagicMock()
+client_stub.run_transactional = lambda client, fn, *args, transient=False, **kwargs: fn(
+    client.transaction(), *args, **kwargs
+)
 client_stub.run_in_transaction = MagicMock()
 client_stub.is_document_size_limit_error = MagicMock(return_value=False)
 # database.screen_activity imports the data-plane seam's lazy proxy at its own

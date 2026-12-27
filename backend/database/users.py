@@ -3556,7 +3556,7 @@ def update_assistant_settings(uid: str, settings: dict) -> dict:
             result['update_channel'] = update_channel
         return result
 
-    return _update_in_txn(client.transaction())
+    return run_transactional(client, _update_in_txn, transient=True)
 
 
 def _get_ai_user_profile_from_firestore(uid: str, *, transaction: Any = None) -> Optional[dict]:
@@ -3569,9 +3569,6 @@ def _get_ai_user_profile_from_firestore(uid: str, *, transaction: Any = None) ->
     if not doc.exists:
         return None
     return (doc.to_dict() or {}).get('ai_user_profile')
-
-
-_DEFAULT_GET_AI_USER_PROFILE_FROM_FIRESTORE = _get_ai_user_profile_from_firestore
 
 
 def get_ai_user_profile(uid: str) -> Optional[dict]:
@@ -3605,10 +3602,7 @@ def update_ai_user_profile(
         # Read existing profile directly from Firestore — never from cache — because
         # this is a read-modify-write path. Using a stale cached projection here
         # could overwrite newer profile fields.
-        if _get_ai_user_profile_from_firestore is _DEFAULT_GET_AI_USER_PROFILE_FROM_FIRESTORE:
-            raw_existing = _get_ai_user_profile_from_firestore(uid, transaction=transaction)
-        else:
-            raw_existing = _get_ai_user_profile_from_firestore(uid)
+        raw_existing = _get_ai_user_profile_from_firestore(uid, transaction=transaction)
         existing = copy.deepcopy(raw_existing) if isinstance(raw_existing, dict) else {}
         if profile_text is not None:
             existing.pop('source_memory_ids', None)
@@ -3623,7 +3617,7 @@ def update_ai_user_profile(
         transaction.update(user_ref, {'ai_user_profile': existing})
         return copy.deepcopy(existing)
 
-    result = _update_in_txn(db.transaction())
+    result = run_transactional(db, _update_in_txn, transient=True)
     invalidate(_USER_AI_PROFILE_CACHE, uid)
     return result
 

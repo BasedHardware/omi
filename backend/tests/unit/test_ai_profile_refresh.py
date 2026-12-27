@@ -375,7 +375,7 @@ def test_profile_text_edit_clears_stale_memory_ids(monkeypatch):
     mock_db = Mock()
     mock_db.transaction.return_value._max_attempts = 1
     mock_db.transaction.return_value._read_only = False
-    monkeypatch.setattr(refresh.users_db, '_get_ai_user_profile_from_firestore', lambda uid: profile)
+    monkeypatch.setattr(refresh.users_db, '_get_ai_user_profile_from_firestore', lambda uid, **kwargs: profile)
     monkeypatch.setattr(refresh.users_db, 'db', mock_db)
     monkeypatch.setattr(refresh.users_db, 'invalidate', Mock())
     assert refresh.users_db.update_ai_user_profile(UID, data_sources_used=3)['source_memory_ids'] == ['old']
