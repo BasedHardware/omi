@@ -16,6 +16,18 @@ func ownerCase(id string) bool {
 	return strings.HasPrefix(id, "owner-recap-writes-") || strings.HasPrefix(id, "speakers-") || strings.HasPrefix(id, "owner-recaps-") || strings.HasPrefix(id, "owner-people-")
 }
 
+// removalChecks is what a removal route may read beyond Python: Go looks at the owner's
+// deletion marker and account gate before each stored object (at most four in these cases),
+// and at the gate again in the final write.
+func removalChecks(id string) int {
+	for _, prefix := range []string{"speakers-sample-", "speakers-delete-", "speakers-unexpand-"} {
+		if strings.HasPrefix(id, prefix) {
+			return 2*4 + 1
+		}
+	}
+	return 0
+}
+
 func chatCase(id string) bool {
 	return strings.HasPrefix(id, "chat-data-") || strings.HasPrefix(id, "messaging-proofs-") || strings.HasPrefix(id, "voice-inbox-")
 }
@@ -39,9 +51,10 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 		t.Fatal("conversation actions must match Python")
 	}
 	var reads, writes atomic.Int64
+	budget := int64(c.Then.Cost.Reads + removalChecks(id))
 	t.Cleanup(func() {
-		if (support || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
-			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), c.Then.Cost.Reads)
+		if (support || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > budget {
+			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), budget)
 		}
 		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(wantWrites) {
 			t.Errorf("commit count mismatch: %d writes, want %d", writes.Load(), wantWrites)
