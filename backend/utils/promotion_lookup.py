@@ -14,8 +14,8 @@ def typed_code_lookup() -> Iterator[None]:
     try:
         yield
     except stripe.StripeError as error:
-        error.args = (LOOKUP_FAILED,)
-        error._message = LOOKUP_FAILED
-        error.http_body = error.json_body = error.error = None
+        stripe.StripeError.__init__(
+            error, LOOKUP_FAILED, http_status=error.http_status, headers=error.headers, code=error.code
+        )
         error.__cause__ = error.__context__ = None
         raise
