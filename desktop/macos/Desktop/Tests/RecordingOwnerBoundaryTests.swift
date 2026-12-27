@@ -738,17 +738,19 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
     XCTAssertEqual(liveRow?.status, .recording)
   }
 
-  func testNextSignInDoesNotWaitAgainForThePreviousModel() async throws {
-    _ = try await beginRecording()
-    let model = holdModel()
-    let writes = try await changeOwnerDuringStop(to: nil)
-    let start = ContinuousClock.now
-    await state.quiesceCaptureForOwnerTransition(deadline: 5)
-    let elapsed = start.duration(to: .now)
-    await model.open()
-    await writes.value
-    XCTAssertLessThan(elapsed, .seconds(2))
-  }
+  #if DEBUG
+    func testNextSignInDoesNotWaitAgainForThePreviousModel() async throws {
+      _ = try await beginRecording()
+      let model = holdModel()
+      let writes = try await changeOwnerDuringStop(to: nil)
+      let start = ContinuousClock.now
+      await state.quiesceCaptureForOwnerTransition(deadline: 5)
+      let elapsed = start.duration(to: .now)
+      await model.open()
+      await writes.value
+      XCTAssertLessThan(elapsed, .seconds(2))
+    }
+  #endif
 
   func testTimeoutPreservesAWriteRegisteredDuringTheWait() async throws {
     let gate = Gate()
@@ -765,39 +767,41 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
     await newer.value
   }
 
-  func testSameAccountReturnsBeforeItsModelLoads() async throws {
-    let row = try await beginRecording()
-    let model = holdModel()
-    let writes = try await changeOwnerDuringStop(to: nil)
-    try await changeOwner(to: ownerA, captureDeadline: 0.2)
-    try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(
-      createdOnOrAfter: .distantPast, now: Date().addingTimeInterval(11 * 60))
-    let waiting = try await TranscriptionStorage.shared.getSession(id: row)
-    XCTAssertEqual(waiting?.status, .recording)
-    await model.open()
-    await writes.value
-    let stored = try await TranscriptionStorage.shared.getSession(id: row)
-    XCTAssertEqual(stored?.status, .pendingUpload)
-    let words = try await TranscriptionStorage.shared.getSegments(sessionId: row)
-    XCTAssertEqual(words.map(\.text), ["last words"])
-    XCTAssertTrue(AppState.pendingCaptureStops.isEmpty)
-  }
+  #if DEBUG
+    func testSameAccountReturnsBeforeItsModelLoads() async throws {
+      let row = try await beginRecording()
+      let model = holdModel()
+      let writes = try await changeOwnerDuringStop(to: nil)
+      try await changeOwner(to: ownerA, captureDeadline: 0.2)
+      try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(
+        createdOnOrAfter: .distantPast, now: Date().addingTimeInterval(11 * 60))
+      let waiting = try await TranscriptionStorage.shared.getSession(id: row)
+      XCTAssertEqual(waiting?.status, .recording)
+      await model.open()
+      await writes.value
+      let stored = try await TranscriptionStorage.shared.getSession(id: row)
+      XCTAssertEqual(stored?.status, .pendingUpload)
+      let words = try await TranscriptionStorage.shared.getSegments(sessionId: row)
+      XCTAssertEqual(words.map(\.text), ["last words"])
+      XCTAssertTrue(AppState.pendingCaptureStops.isEmpty)
+    }
 
-  func testModelLoadingAfterAnAccountChangeLeavesTheNewRecordingAlone() async throws {
-    let row = try await beginRecording()
-    let model = holdModel()
-    let writes = try await changeOwnerDuringStop(to: ownerB)
-    let next = try await beginRecording()
-    XCTAssertEqual(next, row)
-    await model.open()
-    await writes.value
-    let words = try await TranscriptionStorage.shared.getSegments(sessionId: next)
-    XCTAssertTrue(words.isEmpty)
-    let live = try await TranscriptionStorage.shared.getSession(id: next)
-    XCTAssertEqual(live?.status, .recording)
-    XCTAssertEqual(state.currentSessionId, next)
-    XCTAssertTrue(AppState.pendingCaptureStops.isEmpty)
-  }
+    func testModelLoadingAfterAnAccountChangeLeavesTheNewRecordingAlone() async throws {
+      let row = try await beginRecording()
+      let model = holdModel()
+      let writes = try await changeOwnerDuringStop(to: ownerB)
+      let next = try await beginRecording()
+      XCTAssertEqual(next, row)
+      await model.open()
+      await writes.value
+      let words = try await TranscriptionStorage.shared.getSegments(sessionId: next)
+      XCTAssertTrue(words.isEmpty)
+      let live = try await TranscriptionStorage.shared.getSession(id: next)
+      XCTAssertEqual(live?.status, .recording)
+      XCTAssertEqual(state.currentSessionId, next)
+      XCTAssertTrue(AppState.pendingCaptureStops.isEmpty)
+    }
+  #endif
 
   // MARK: - Helpers
 
@@ -810,17 +814,19 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
     return writes
   }
 
-  private func holdModel() -> Gate {
-    let gate = Gate()
-    let service = LocalTranscriptionService(onSegments: { _ in })
-    state.localMicService = service
-    service.appendAudio([Int16](repeating: 1600, count: 16000).withUnsafeBufferPointer { Data(buffer: $0) })
-    service.loadModelForTesting {
-      await gate.wait()
-      return { _ in .init(text: "last words", confidence: 1, rtfx: 1) }
+  #if DEBUG
+    private func holdModel() -> Gate {
+      let gate = Gate()
+      let service = LocalTranscriptionService(onSegments: { _ in })
+      state.localMicService = service
+      service.appendAudio([Int16](repeating: 1600, count: 16000).withUnsafeBufferPointer { Data(buffer: $0) })
+      service.loadModelForTesting {
+        await gate.wait()
+        return { _ in .init(text: "last words", confidence: 1, rtfx: 1) }
+      }
+      return gate
     }
-    return gate
-  }
+  #endif
 
   /// The production transition, with capture, storage and presentation wired as
   /// they ship; only voice and the agent kernel are left out.

@@ -5,6 +5,7 @@
 // reads → throttled census-based background sync, reconcile hard-delete (+
 // empty-guard + throttle), optimistic create/toggle/update/delete (markSynced /
 // revert / keep-local), the FIX-ii deletion listener, and retryUnsynced.
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ActionItemRecord } from '../../shared/types'
 
@@ -27,7 +28,7 @@ const h = vi.hoisted(() => {
   // Mutable app_meta store keyed by flag name. A holder object (not a reassigned
   // binding) so the getAppMeta implementation below always reads the current
   // values across tests.
-  const appMeta = { values: { tasksFullSyncCompleted_v2_u1: '1' } as Record<string, string> }
+  const appMeta = { values: { tasksFullSyncCompleted_v3_u1: '1' } as Record<string, string> }
   return {
     jsonResponse,
     censusResponse,
@@ -53,7 +54,9 @@ const h = vi.hoisted(() => {
     syncTaskActionItems: vi.fn(() => ({ skipped: 0, adopted: 0, inserted: 0, updated: 0 })),
     appMeta,
     getAppMeta: vi.fn((key: string): string | null => appMeta.values[key] ?? null),
-    setAppMeta: vi.fn(),
+    setAppMeta: vi.fn((key: string, value: string) => {
+      appMeta.values[key] = value
+    }),
     // Event-driven promotion trigger (create.ts) — mocked so the engine's toggle/
     // delete promote calls are observable without pulling create's real deps.
     promoteIfNeeded: vi.fn(async () => {}),
@@ -199,7 +202,7 @@ beforeEach(() => {
   h.censusCompleted = []
   h.itemsById = {}
   h.pending = []
-  h.appMeta.values = { tasksFullSyncCompleted_v2_u1: '1' } // full-sync flag set by default
+  h.appMeta.values = { tasksFullSyncCompleted_v3_u1: '1' } // full-sync flag set by default
   h.getLocalActionItems.mockReturnValue([])
   h.getSyncedActionItemIds.mockReturnValue([])
   h.deleteActionItemByBackendId.mockReturnValue([])
@@ -496,9 +499,8 @@ describe('local tasks missing from the census', () => {
 
       expect(syncedIds()).toContain('b1')
       expect(h.send).toHaveBeenCalledWith('tasks:changed')
-      expect(h.setAppMeta).toHaveBeenCalledWith('tasksFullSyncCompleted_v2_u1', '1')
+      expect(JSON.parse(h.appMeta.values.tasksFullSyncCompleted_v3_u1).bucket).toBe('verify')
 
-      h.appMeta.values = { tasksFullSyncCompleted_v2_u1: '1' }
       h.netFetch.mockClear()
       nowSpy.mockReturnValue(1_700_000_000_000 + 5 * 60_000 + 1)
       await engine.scheduleBackgroundSync()
@@ -515,21 +517,154 @@ describe('local tasks missing from the census', () => {
     expect(h.send).toHaveBeenCalledWith('tasks:changed')
   })
 
-  it('keeps the pages that arrived when a later page fails, and fills again later', async () => {
+  it('only remembers a full listing after both buckets end, keeping rows received before interruption', async () => {
+    const fixture = new URL(
+      '../../../../../contracts/parity/wire_action_item.json',
+      import.meta.url
+    )
+    const { cases } = JSON.parse(readFileSync(fixture, 'utf8')) as {
+      cases: { payload: { id: string } }[]
+    }
+    const row = cases[0].payload
+    const empty = { action_items: [], has_more: false }
+    for (const [name, next, complete, extraRows] of [
+      ['empty', h.jsonResponse(empty), true, 0],
+      ['complete', h.jsonResponse({ action_items: [row], has_more: false }), true, 1],
+      ['empty truncated', h.jsonResponse({ ...empty, has_more: true, truncated: true }), false, 0],
+      ['unavailable', h.jsonResponse({}, false, 503), false, 0],
+      [
+        'partial',
+        h.jsonResponse({ action_items: [row], has_more: true, truncated: true }),
+        false,
+        1
+      ],
+      ['header', h.jsonResponse(empty, true, 200, { 'X-Omi-List-Truncated': 'true' }), false, 0],
+      ['empty with more', h.jsonResponse({ ...empty, has_more: true }), false, 0],
+      ['missing list', h.jsonResponse({ has_more: false }), false, 0],
+      ['missing end', h.jsonResponse({ action_items: [] }), false, 0]
+    ] as const) {
+      vi.clearAllMocks()
+      h.appMeta.values = {}
+      h.syncTaskActionItems.mockReturnValue(landed)
+      h.netFetch.mockImplementation(async (url: string) => {
+        if (url.includes('/ids')) return h.censusResponse(url, [])
+        if (url.includes('completed=true')) return h.jsonResponse(empty)
+        if (url.includes('offset=0'))
+          return h.jsonResponse({ action_items: [backendItem()], has_more: true })
+        return next
+      })
+      const { engine } = await freshEngine()
+      await engine.scheduleBackgroundSync()
+      expect(
+        listingCalls().map((c) => new URL(urlOf(c)).searchParams.get('offset')),
+        name
+      ).toEqual(complete ? ['0', '1', '0'] : ['0', '1'])
+      expect(syncedIds(), name).toEqual(extraRows ? ['b1', row.id] : ['b1'])
+      expect(h.send, name).toHaveBeenCalledWith('tasks:changed')
+      expect(
+        h.setAppMeta.mock.calls.filter(
+          ([key, value]) => key.startsWith('tasksFullSyncCompleted_') && value === '1'
+        ),
+        name
+      ).toHaveLength(complete ? 1 : 0)
+      expect(censusCalls(), name).toHaveLength(2)
+    }
+  })
+
+  it.each([
+    { competing: 0, cap: 4500, rounds: 12 },
+    { competing: 10, cap: 4500, rounds: 12 },
+    { competing: 10, cap: 2000, rounds: 18 }
+  ])(
+    'repairs 500 open and 4,500 done tasks with $competing competing reads and a $cap row cap',
+    async ({ competing, cap, rounds }) => {
+      h.appMeta.values = {}
+      h.censusIncomplete = Array.from({ length: 500 }, (_, i) => `open-${i}`)
+      h.censusCompleted = Array.from({ length: 4500 }, (_, i) => `done-${i}`)
+      const all = [...h.censusIncomplete, ...h.censusCompleted]
+      for (const id of h.censusCompleted.slice(cap))
+        h.itemsById[id] = backendItem({ id, completed: true })
+      // All IDs are already known. Only the page repair can refresh their contents.
+      h.getSyncedActionItemIds.mockReturnValue(
+        all.map((backendId) => ({
+          backendId,
+          completed: backendId.startsWith('done-')
+        }))
+      )
+      const usual = h.netFetch.getMockImplementation()!
+      let used = competing
+      let refused = 0
+      h.netFetch.mockImplementation(async (url: string, init) => {
+        if (!url.includes('/v1/action-items?')) return usual(url, init)
+        if (++used > 12) {
+          refused++
+          return h.jsonResponse({}, false, 429)
+        }
+        const q = new URL(url).searchParams
+        const completed = q.get('completed') === 'true'
+        const ids = completed ? h.censusCompleted.slice(0, cap) : h.censusIncomplete
+        const offset = Number(q.get('offset'))
+        const end = offset + Number(q.get('limit'))
+        return h.jsonResponse({
+          action_items: ids.slice(offset, end).map((id) => backendItem({ id, completed })),
+          has_more: end < ids.length
+        })
+      })
+      const now = vi.spyOn(Date, 'now')
+      const { engine } = await freshEngine()
+      for (let round = 0; round < rounds; round++) {
+        now.mockReturnValue(1_700_000_000_000 + round * 300_001)
+        const before = listingCalls().length
+        const lookups = byIdCalls().length
+        await engine.scheduleBackgroundSync()
+        expect(byIdCalls().length - lookups).toBeLessThanOrEqual(200)
+        if (round < rounds - 1 && cap === 2000)
+          expect(h.appMeta.values.tasksFullSyncCompleted_v3_u1).not.toBe('1')
+        expect(listingCalls().length - before).toBeLessThanOrEqual(5)
+        expect(censusCalls()).toHaveLength(2 * (round + 1))
+        if (round === 0) expect(syncedIds()).toEqual(all.slice(0, competing ? 200 : 500))
+        used = 0
+      }
+      expect(refused).toBe(competing ? 1 : 0)
+      expect(listingCalls()).toHaveLength(5 + cap / 100 + refused)
+      expect(byIdCalls()).toHaveLength(4500 - cap)
+      expect(syncedIds()).toEqual(all)
+      expect(h.appMeta.values.tasksFullSyncCompleted_v3_u1).toBe('1')
+    }
+  )
+
+  it('repairs a known task shifted behind the cursor, even across a restart and a failed read', async () => {
     h.appMeta.values = {}
-    h.syncTaskActionItems.mockReturnValue(landed)
+    h.censusIncomplete = ['a', 'b', 'c', 'd', 'e', 'shifted', 'last']
     const usual = h.netFetch.getMockImplementation()!
-    h.netFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
-      if (!String(url).includes('/v1/action-items?')) return usual(url, init)
-      return String(url).includes('offset=0')
-        ? h.jsonResponse({ action_items: [backendItem()], has_more: true })
-        : h.jsonResponse({}, false, 500)
+    h.netFetch.mockImplementation(async (url: string, init) => {
+      if (!url.includes('/v1/action-items?')) return usual(url, init)
+      const q = new URL(url).searchParams
+      const ids = q.get('completed') === 'true' ? [] : h.censusIncomplete
+      const offset = Number(q.get('offset'))
+      return h.jsonResponse({
+        action_items: ids.slice(offset, offset + 1).map((id) => backendItem({ id })),
+        has_more: offset + 1 < ids.length
+      })
     })
-    const { engine } = await freshEngine()
-    await engine.scheduleBackgroundSync()
-    expect(syncedIds()).toEqual(['b1'])
-    expect(h.send).toHaveBeenCalledWith('tasks:changed')
-    expect(h.setAppMeta).not.toHaveBeenCalledWith('tasksFullSyncCompleted_v2_u1', '1')
+    const localRows = () => h.censusIncomplete.map((backendId) => ({ backendId, completed: false }))
+    h.getSyncedActionItemIds.mockReturnValue(localRows())
+    const first = await freshEngine()
+    await first.engine.scheduleBackgroundSync()
+    expect(syncedIds()).toEqual(['a', 'b', 'c', 'd', 'e'])
+    h.censusIncomplete.shift() // another device deleted the first task
+    h.getSyncedActionItemIds.mockReturnValue(localRows())
+    const second = await freshEngine()
+    await second.engine.scheduleBackgroundSync()
+    expect(syncedIds().at(-1)).toBe('last')
+    expect(byIdCalls().map(urlOf)).toEqual([expect.stringContaining('/shifted')])
+    expect(h.appMeta.values.tasksFullSyncCompleted_v3_u1).not.toBe('1')
+    h.itemsById.shifted = backendItem({ id: 'shifted', description: 'edited elsewhere' })
+    const third = await freshEngine()
+    await third.engine.scheduleBackgroundSync()
+    expect(syncedIds().at(-1)).toBe('shifted')
+    expect(listingCalls()).toHaveLength(7)
+    expect(h.appMeta.values.tasksFullSyncCompleted_v3_u1).toBe('1')
   })
 
   it('new and moved tasks arrive while the completed list answers 503; nothing is deleted', async () => {
@@ -905,7 +1040,7 @@ describe('one-time full sync (versioned flag)', () => {
 
     await engine.scheduleBackgroundSync()
 
-    expect(h.setAppMeta).toHaveBeenCalledWith('tasksFullSyncCompleted_v2_u1', '1')
+    expect(h.setAppMeta).toHaveBeenCalledWith('tasksFullSyncCompleted_v3_u1', '1')
     // Both completed=false and completed=true pages were fetched for content…
     const urls = listingCalls().map(urlOf)
     expect(urls.some((u) => u.includes('completed=true'))).toBe(true)
@@ -931,19 +1066,9 @@ describe('one-time full sync (versioned flag)', () => {
 
     await engine.scheduleBackgroundSync()
 
-    expect(byIdCalls()).toHaveLength(0) // neither tail row counts as missing
+    expect(byIdCalls()).toHaveLength(2) // stale content needs a point read even for known IDs
+    expect(h.appMeta.values.tasksFullSyncCompleted_v3_u1).not.toBe('1') // both reads failed
     expect(h.deleteActionItemByBackendId).not.toHaveBeenCalled()
-  })
-
-  it('re-runs once for existing installs after the v1 → v2 bump (drift repair)', async () => {
-    // v1 flag set by a pre-fix install, v2 unset → one more full populate.
-    h.appMeta.values = { tasksFullSyncCompleted_v1_u1: '1' }
-    const { engine } = await freshEngine()
-
-    await engine.scheduleBackgroundSync()
-
-    expect(h.setAppMeta).toHaveBeenCalledWith('tasksFullSyncCompleted_v2_u1', '1')
-    expect(listingCalls().length).toBeGreaterThan(0)
   })
 })
 

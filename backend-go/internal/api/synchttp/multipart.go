@@ -159,8 +159,29 @@ func (p Ports) expand(ctx context.Context, c apix.Call, in apix.Input, files []c
 
 func matches(expr, s string) bool { return regexp.MustCompile(expr).MatchString(s) }
 
+var collisionSequence = regexp.MustCompile(`^(.+?)(_clke[0-9a-z]{1,32})?_([0-9]+(?:\.[0-9]+)?)_(u[0-9]{1,9})\.bin$`)
+
+func canonicalName(name string) string {
+	return collisionSequence.ReplaceAllString(name, "${1}_${4}${2}_${3}.bin")
+}
+
+// A receipt probe carries the phone's names. Match POST's spelling without
+// merging two members of a bundle or changing any signed retry claims.
+func (p Ports) receiptIdentity(uid string, files []Claim) string {
+	normalized := make([]Claim, len(files))
+	seen := make(map[string]bool, len(files))
+	for i, f := range files {
+		f.Name = canonicalName(f.Name)
+		if seen[f.Name] {
+			return p.identity(uid, files)
+		}
+		seen[f.Name] = true
+		normalized[i] = f
+	}
+	return p.identity(uid, normalized)
+}
+
 func canonical(files []clip) []clip {
-	re := regexp.MustCompile(`^(.+?)(_clke[0-9a-z]{1,32})?_([0-9]+(?:\.[0-9]+)?)_(u[0-9]{1,9})\.bin$`)
 	kept := files[:0]
 	old, names := map[string]bool{}, map[string]bool{}
 	for _, f := range files {
@@ -168,7 +189,7 @@ func canonical(files []clip) []clip {
 			continue
 		}
 		old[f.Name] = true
-		f.Name = re.ReplaceAllString(f.Name, "${1}_${4}${2}_${3}.bin")
+		f.Name = canonicalName(f.Name)
 		names[f.Name] = true
 		kept = append(kept, f)
 	}

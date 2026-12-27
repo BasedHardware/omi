@@ -54,7 +54,7 @@ func (c *connection) control(ctx context.Context, p pushd.Process) {
 	var status string
 	if p.Phase == pushd.ClosePrepare {
 		status, base = c.protocol.Prepare(p, d.closeRequests)
-		if status == "prepared" {
+		if status == "prepared" && !c.protocol.Terminal(cid) {
 			d.begin(ctx, cid)
 			if !d.registered[cid] {
 				status = "producer_unavailable"
