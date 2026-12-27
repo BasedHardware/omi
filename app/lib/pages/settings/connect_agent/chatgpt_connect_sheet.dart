@@ -52,9 +52,9 @@ class _ChatGptConnectSheetState extends State<ChatGptConnectSheet> with ClosesWh
         if (!mounted) return;
         // The page opens with the message typed in; the copy is for a page that did not keep it.
         await OmiClipboard.copy(context, setup.message, what: l10n.chatAppsMessage);
-        url = Uri.parse(setup.url);
+        url = setup.page;
         if (defaultTargetPlatform == TargetPlatform.android) {
-          opened = await _openInApp(setup.appUrl);
+          opened = await _openInApp(setup.appPage);
           // Without the app, a tab over Omi: closing it leads back to this sheet.
           mode = LaunchMode.inAppBrowserView;
         }
@@ -77,11 +77,11 @@ class _ChatGptConnectSheetState extends State<ChatGptConnectSheet> with ClosesWh
   /// Opens the chat in the ChatGPT app, where most people are signed in already; false without that app.
   ///
   /// Android 10 cannot refuse a browser here. The app does not run there, so it goes to the browser's own link.
-  Future<bool> _openInApp(String? appUrl) async {
-    if (appUrl == null) return false;
+  Future<bool> _openInApp(Uri? page) async {
+    if (page == null) return false;
     try {
       if ((await DeviceInfoPlugin().androidInfo).version.sdkInt < 30) return false;
-      return await launchUrl(Uri.parse(appUrl), mode: LaunchMode.externalNonBrowserApplication);
+      return await launchUrl(page, mode: LaunchMode.externalNonBrowserApplication);
     } on PlatformException {
       return false;
     }

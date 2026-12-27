@@ -60,6 +60,9 @@ class FakeAgentBackend {
   final setups = <String>[];
   bool failSetup = false;
 
+  /// The page the setup message goes in, when it is not the agent's usual one.
+  String? setupUrl;
+
   /// Opens the setup chat in the agent's own app.
   String? setupAppUrl;
   final claudePastes = <String>[];
@@ -152,8 +155,9 @@ class FakeAgentBackend {
         buttonSetup: (agent) async {
           if (failSetup) throw Exception('offline');
           setups.add(agent);
+          final host = agent == 'claude' ? 'claude.ai' : 'chatgpt.com';
           return ButtonAgentSetup(
-              message: 'message for $agent', url: 'https://$agent.example/setup', appUrl: setupAppUrl);
+              message: 'message for $agent', url: setupUrl ?? 'https://$host/setup', appUrl: setupAppUrl);
         },
         connectClaudeRoutine: (pasted) async {
           claudePastes.add(pasted);

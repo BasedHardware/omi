@@ -8,7 +8,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/services/agent_connect/agent_prompts.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/agent_connect/zkr_share.dart';
-import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/auth/signed_in_account.dart';
 import 'package:omi/utils/logger.dart';
 
 /// Product name; never translated.
@@ -87,10 +87,10 @@ enum AgentLink {
 /// subscribed to the button, Claude through a routine. Where a key agent has its key's id, the server
 /// calls these `agent:<label>` (`button_agent_id` in `backend/config/mcp_agents.py`).
 enum HostedAgent implements ConnectableAgent {
-  chatGpt('chatgpt', chatGptBrandName),
-  claude('claude', claudeBrandName);
+  chatGpt('chatgpt', chatGptBrandName, 'chatgpt.com'),
+  claude('claude', claudeBrandName, 'claude.ai');
 
-  const HostedAgent(this.label, this.displayName);
+  const HostedAgent(this.label, this.displayName, this.host);
 
   @override
   final String label;
@@ -98,7 +98,19 @@ enum HostedAgent implements ConnectableAgent {
   @override
   final String displayName;
 
+  /// The only site its setup may open.
+  final String host;
+
   String get id => 'agent:$label';
+
+  /// [link] when it is a plain https page of [host]; throws a [FormatException] for anything else.
+  Uri setupPage(String link) {
+    final page = Uri.tryParse(link);
+    if (page == null || !page.isScheme('https') || page.host != host || page.port != 443 || page.userInfo.isNotEmpty) {
+      throw const FormatException('Unexpected setup link');
+    }
+    return page;
+  }
 
   static HostedAgent? byId(String? id) => values.where((agent) => agent.id == id).firstOrNull;
 }
@@ -502,6 +514,10 @@ class AgentConnections {
   }
 }
 
+/// What the person sends to a hosted agent so that it answers the button, and where: [page] for a browser,
+/// [appPage] for the agent's own app.
+typedef HostedAgentSetup = ({String message, Uri page, Uri? appPage});
+
 /// The calls the agent screens in Integrations make. Fields are seams for tests.
 class AgentConnectService {
   AgentConnectService({
@@ -549,9 +565,12 @@ class AgentConnectService {
   /// Loads what is connected. Keys an agent has replaced by using a newer one
   /// ([supersededAgentKeys]) are revoked on the way, best effort: the list already describes each
   /// agent by its newest used key, and the next load retries a delete that failed.
+  ///
+  /// Throws [AccountChangedException] when another account signs in meanwhile.
   Future<AgentConnections> load() async {
-    final uid = SharedPreferencesUtil().uid;
+    final account = SignedInAccount();
     final results = await Future.wait([_loadGrants(), _loadKeys(), _readLeadAgent()]);
+    account.ensureCurrent();
     final grants = results[0] as McpOauthGrants;
     final keys = results[1] as List<McpApiKey>;
     final status = results[2] as LeadAgentStatus?;
@@ -576,16 +595,17 @@ class AgentConnectService {
             if (key.id != replacedLead.id) key,
         ];
       }
+      account.ensureCurrent();
     }
     var readyHosted = {
       for (final agent in HostedAgent.values)
         if (status?.hostedAgents.any((hosted) => hosted.id == agent.id && hosted.ready) ?? false) agent,
     };
     if (status != null) {
-      LeadAgentState.instance.record(leadId, uid: uid);
+      LeadAgentState.instance.record(leadId, uid: account.uid);
     } else {
       // Never revoke what was last known to be the Lead Agent's key without moving it first.
-      final lastKnown = LeadAgentState.instance.keyIdFor(uid);
+      final lastKnown = LeadAgentState.instance.keyIdFor(account.uid);
       superseded = [
         for (final key in superseded)
           if (key.id != lastKnown) key,
@@ -626,18 +646,29 @@ class AgentConnectService {
   }
 
   /// Sends pendant voice questions to the agent [id] names; null gives them back to Omi.
-  Future<void> setLeadAgent(String? id) => _record(_saveLeadAgent(id));
+  Future<void> setLeadAgent(String? id) => _record(() => _saveLeadAgent(id));
 
-  /// The words that make a hosted agent answer the button, and the page to send them from.
-  Future<ButtonAgentSetup> buttonSetup(HostedAgent agent) => _buttonSetup(agent.label);
+  /// The words that make a hosted agent answer the button, and the page to send them from. Throws when a link
+  /// of the server's leads anywhere else than to [agent]'s own site.
+  Future<HostedAgentSetup> buttonSetup(HostedAgent agent) async {
+    final setup = await _buttonSetup(agent.label);
+    final appUrl = setup.appUrl;
+    return (
+      message: setup.message,
+      page: agent.setupPage(setup.url),
+      appPage: appUrl == null ? null : agent.setupPage(appUrl),
+    );
+  }
 
-  /// Saves the person's Claude routine from what they copied in Claude. Throws [ButtonAgentException].
-  Future<void> connectClaudeRoutine(String pasted) => _record(_connectClaudeRoutine(pasted));
+  /// Saves the person's Claude routine: its token and its id. Throws [ButtonAgentException].
+  Future<void> connectClaudeRoutine(String pasted) => _record(() => _connectClaudeRoutine(pasted));
 
-  /// Keeps the server's answer for the next pendant tap, for the account that asked.
-  Future<void> _record(Future<LeadAgentStatus> request) async {
-    final uid = SharedPreferencesUtil().uid;
-    LeadAgentState.instance.record((await request).leadAgentKeyId, uid: uid);
+  /// Keeps the server's answer to [ask] for the next pendant tap. Throws when the account that asked is gone.
+  Future<void> _record(Future<LeadAgentStatus> Function() ask) async {
+    final account = SignedInAccount();
+    final status = await ask();
+    account.ensureCurrent();
+    LeadAgentState.instance.record(status.leadAgentKeyId, uid: account.uid);
   }
 
   /// Sends one test to the saved Lead Agent. Throws [LeadAgentTestException] when Omi could not run it.
@@ -661,9 +692,10 @@ class AgentConnectService {
   /// Takes back everything [agent] was given: what it can read, its keys, and the pendant button. The
   /// button goes first, so a retry after a failure still finds what is left to revoke.
   Future<void> disconnect(ConnectableAgent agent, AgentConnections connections) async {
+    final account = SignedInAccount();
     switch (agent) {
       case HostedAgent():
-        if (connections.readyHosted.contains(agent)) await _record(_disconnectButton(agent.label));
+        if (connections.readyHosted.contains(agent)) await _record(() => _disconnectButton(agent.label));
         final grants = switch (agent) {
           HostedAgent.chatGpt => connections.chatGptGrantIds,
           HostedAgent.claude => connections.claudeGrantIds,
@@ -671,6 +703,7 @@ class AgentConnectService {
         await Future.wait(grants.map(_revokeGrant));
       case KeyAgent():
         if (agent == KeyAgent.muse) await Future.wait(connections.museGrantIds.map(_revokeGrant));
+        account.ensureCurrent();
         if (connections.keyFor(agent) case final key?) await revokeAgent(agent, shownKeyId: key.id);
     }
   }
@@ -721,15 +754,20 @@ class AgentConnectService {
   ///
   /// If the list itself cannot load, the shown key is still revoked and the call throws, so the
   /// sheet says it failed and a retry (with a working list) sweeps the rest.
+  ///
+  /// The list belongs to whoever is signed in by then, so nothing is revoked once that is another account.
   Future<void> revokeAgent(KeyAgent agent, {required String shownKeyId}) async {
     if (agent.isManual) return _deleteKey(shownKeyId);
+    final account = SignedInAccount();
     final List<McpApiKey> listed;
     try {
       listed = await _loadKeys();
     } catch (_) {
+      account.ensureCurrent();
       await _deleteKey(shownKeyId);
       rethrow;
     }
+    account.ensureCurrent();
     final ids = [
       for (final key in listed)
         if (KeyAgent.fromKeyName(key.name) == agent) key.id

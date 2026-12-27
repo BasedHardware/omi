@@ -27,8 +27,9 @@ void main() {
   const listening = {'mode': 'long_poll', 'ready': true, 'listening': true};
   const away = {'mode': 'long_poll', 'ready': true, 'listening': false};
   const answers = 'Answers your pendant button';
-  const routineToken = 'sk-ant-oat01-secret';
-  const routineLink = 'https://api.anthropic.com/v1/claude_code/routines/trig_01/fire';
+  final routineToken = 'sk-ant-oat01-${'a' * 48}';
+  const routineId = 'trig_01AbCdEfGh';
+  const routineLink = 'https://api.anthropic.com/v1/claude_code/routines/$routineId/fire';
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'u1'});
@@ -354,7 +355,7 @@ void main() {
       expect(find.byIcon(Icons.check), findsNWidgets(3), reason: 'the token is in; the address is left');
       clipboard = routineLink;
       await tapKey(tester, 'connect_claude_paste');
-      expect(backend.claudePastes, [routineToken, '$routineToken\n$routineLink']);
+      expect(backend.claudePastes, ['$routineToken\n$routineId']);
       expect(find.byKey(const ValueKey('connect_claude_paste')), findsNothing, reason: 'the sheet closed by itself');
       expect(find.text('Press once to talk to Claude'), findsOneWidget);
       expect(within(row('claude'), answers), findsOneWidget);
@@ -366,7 +367,7 @@ void main() {
       await tap(tester, row('claude'));
       await tap(tester, find.byKey(setUpButton));
       await tapKey(tester, 'connect_claude_paste');
-      expect(backend.claudePastes, hasLength(1));
+      expect(backend.claudePastes, ['$routineToken\n$routineId'], reason: 'nothing else that was copied');
       expect(tester.widget<OmiSwitch>(find.byType(OmiSwitch)).value, isTrue);
     });
 
@@ -392,11 +393,40 @@ void main() {
       expect(find.byIcon(Icons.check), findsNothing);
 
       backend.rejectClaudeRoutine = false;
-      await paste('sk-ant-oat01-new', null);
-      expect(backend.claudePastes.last, 'sk-ant-oat01-new', reason: 'the refused token is not sent again');
-      await paste(routineLink, null);
+      final newToken = 'sk-ant-oat01-${'b' * 48}';
+      await paste(routineLink, "That isn't the token. Copy it in Claude, then paste it here.");
+      await paste(newToken, null);
+      expect(backend.claudePastes, ['$routineToken\n$routineId', '$newToken\n$routineId'],
+          reason: 'the refused token is not sent again');
       expect(find.byKey(const ValueKey('connect_claude_paste')), findsNothing);
       expect(backend.leadAgentId, HostedAgent.claude.id);
+    });
+
+    testWidgets('a paste that is something else stays on the phone and is forgotten', (tester) async {
+      String? clipboard;
+      captureClipboard(tester, pasted: () => clipboard);
+      final backend = await pumpPage(tester, FakeAgentBackend(claudeConnected: true));
+      await tap(tester, row('claude'));
+      await tap(tester, find.byKey(setUpButton));
+      for (final text in ['my bank password', 'a letter to $routineToken from me', 'more of it', routineLink]) {
+        clipboard = text;
+        await tapKey(tester, 'connect_claude_paste');
+      }
+      expect(backend.claudePastes, ['$routineToken\n$routineId']);
+    });
+
+    testWidgets('a newer token replaces the one before it', (tester) async {
+      String? clipboard;
+      captureClipboard(tester, pasted: () => clipboard);
+      final backend = await pumpPage(tester, FakeAgentBackend(claudeConnected: true));
+      await tap(tester, row('claude'));
+      await tap(tester, find.byKey(setUpButton));
+      final newToken = 'sk-ant-oat01-${'b' * 48}';
+      for (final text in [routineToken, newToken, routineLink]) {
+        clipboard = text;
+        await tapKey(tester, 'connect_claude_paste');
+      }
+      expect(backend.claudePastes, ['$newToken\n$routineId']);
     });
   });
 

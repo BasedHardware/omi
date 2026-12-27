@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/http/api/mcp_api.dart';
-import 'package:omi/backend/schema/lead_agent.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/connect_agent/agents_controller.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
@@ -34,10 +33,14 @@ class ClaudeConnectSheet extends StatefulWidget {
 }
 
 class _ClaudeConnectSheetState extends State<ClaudeConnectSheet> with ClosesWhenSetUp {
-  /// Everything pasted so far: Claude shows the token and the address in two places, and a phone copies one
-  /// thing at a time. The server finds both in it.
-  final _pasted = <String>[];
-  bool _hasToken = false;
+  /// The same two values the server looks for (`backend/utils/button_agents.py`).
+  static final _tokenPattern = RegExp(r'\bsk-ant-oat\d\d-[A-Za-z0-9_-]{40,200}');
+  static final _routineIdPattern = RegExp(r'\btrig_[A-Za-z0-9]{8,64}\b');
+
+  /// Claude shows the token and the address in two places, and a phone copies one thing at a time, so the first
+  /// waits here for the other. Nothing else from a paste is kept or sent.
+  String? _token;
+  String? _routineId;
   bool _openedRoutine = false;
   bool _saving = false;
   String? _problem;
@@ -47,6 +50,14 @@ class _ClaudeConnectSheetState extends State<ClaudeConnectSheet> with ClosesWhen
 
   @override
   bool isSetUp(AgentConnections connections) => connections.takesButton(HostedAgent.claude);
+
+  void _forgetPaste() => _token = _routineId = null;
+
+  @override
+  void dispose() {
+    _forgetPaste();
+    super.dispose();
+  }
 
   bool get _connected => agents.connections?.linkOf(HostedAgent.claude) == AgentLink.connected;
 
@@ -59,7 +70,7 @@ class _ClaudeConnectSheetState extends State<ClaudeConnectSheet> with ClosesWhen
   /// Copies what the routine should do, then opens Claude's form for it. The form takes nothing from its link.
   Future<void> _openRoutine() async {
     final l10n = context.l10n;
-    final ButtonAgentSetup setup;
+    final HostedAgentSetup setup;
     try {
       setup = await agents.service.buttonSetup(HostedAgent.claude);
     } catch (error) {
@@ -70,7 +81,7 @@ class _ClaudeConnectSheetState extends State<ClaudeConnectSheet> with ClosesWhen
     }
     if (!mounted) return;
     await OmiClipboard.copy(context, setup.message);
-    if (await _launch(Uri.parse(setup.url)) && mounted) setState(() => _openedRoutine = true);
+    if (await _launch(setup.page) && mounted) setState(() => _openedRoutine = true);
   }
 
   Future<bool> _launch(Uri url) async {
@@ -85,26 +96,30 @@ class _ClaudeConnectSheetState extends State<ClaudeConnectSheet> with ClosesWhen
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim() ?? '';
     if (!mounted) return;
     if (text.isEmpty) return setState(() => _problem = l10n.connectClaudePasteEmpty);
-    if (!_pasted.contains(text)) _pasted.add(text);
+    final newToken = _tokenPattern.stringMatch(text);
+    final newRoutineId = _routineIdPattern.stringMatch(text);
+    final token = _token = newToken ?? _token;
+    final routineId = _routineId = newRoutineId ?? _routineId;
+    if (token == null || routineId == null || (newToken ?? newRoutineId) == null) {
+      return setState(() => _problem = token == null
+          ? l10n.connectClaudeTokenMissing
+          // With the token just in, the next step says what is left.
+          : (newToken == null ? l10n.connectClaudeLinkMissing : null));
+    }
     setState(() {
       _saving = true;
       _problem = null;
     });
     try {
-      await agents.service.connectClaudeRoutine(_pasted.join('\n'));
+      await agents.service.connectClaudeRoutine('$token\n$routineId');
+      _forgetPaste();
       await agents.load();
     } on ButtonAgentException catch (error) {
       if (!mounted) return;
       setState(() {
-        final onlyAddressLeft = error.reason == 'routine_id_missing';
-        // With the token just in, the next step says what is left.
-        _problem = onlyAddressLeft && !_hasToken ? null : _problemFor(error.reason, l10n);
-        _hasToken = _hasToken || onlyAddressLeft;
-        // Claude refused this pair, so the next one starts clean.
-        if (error.reason == 'routine_rejected') {
-          _pasted.clear();
-          _hasToken = false;
-        }
+        _problem = _problemFor(error.reason, l10n);
+        // Claude or Omi refused this pair, so the next one starts clean. Claude may only have been out of reach.
+        if (error.reason != null && error.reason != 'claude_unavailable') _forgetPaste();
       });
     } catch (error) {
       Logger.debug('Saving the Claude routine failed: ${error.runtimeType}');
@@ -174,11 +189,11 @@ class _ClaudeConnectSheetState extends State<ClaudeConnectSheet> with ClosesWhen
       onPressed: _saving ? null : _paste,
     );
     return [
-      AgentSetupStep(number: 1, title: l10n.connectClaudeStepRoutine, done: _hasToken),
+      AgentSetupStep(number: 1, title: l10n.connectClaudeStepRoutine, done: _token != null),
       const SizedBox(height: OmiSpacing.md),
-      AgentSetupStep(number: 2, title: l10n.connectClaudeStepApi, done: _hasToken),
+      AgentSetupStep(number: 2, title: l10n.connectClaudeStepApi, done: _token != null),
       const SizedBox(height: OmiSpacing.md),
-      AgentSetupStep(number: 3, title: l10n.connectClaudeStepToken, done: _hasToken),
+      AgentSetupStep(number: 3, title: l10n.connectClaudeStepToken, done: _token != null),
       const SizedBox(height: OmiSpacing.md),
       AgentSetupStep(number: 4, title: l10n.connectClaudeStepLink),
       if (_problem case final problem?) ...[

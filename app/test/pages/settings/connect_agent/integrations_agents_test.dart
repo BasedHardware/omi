@@ -312,18 +312,23 @@ void main() {
     await tapKey(tester, 'connect_chatgpt_open');
     expect(backend.setups, ['chatgpt']);
     expect(copied.single, 'message for chatgpt');
-    expect(web.launches.last.$1, 'https://chatgpt.example/setup');
+    expect(web.launches.last.$1, 'https://chatgpt.com/setup');
     expect(find.byKey(const ValueKey('connect_chatgpt_open')), findsOneWidget);
   });
 
   /// Opens the second ChatGPT step on a phone that has the ChatGPT app.
-  Future<TestBrowser> openChatGptStep(WidgetTester tester, {bool appInstalled = true, int androidSdk = 35}) async {
+  Future<TestBrowser> openChatGptStep(
+    WidgetTester tester, {
+    bool appInstalled = true,
+    int androidSdk = 35,
+    String appUrl = 'https://chatgpt.com/app',
+  }) async {
     captureClipboard(tester);
     const channel = MethodChannel('dev.fluttercommunity.plus/device_info');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (_) async => androidDevice(androidSdk));
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
     final web = browser()..appInstalled = appInstalled;
-    final backend = await pumpPage(tester, FakeAgentBackend()..setupAppUrl = 'https://chatgpt.example/app');
+    final backend = await pumpPage(tester, FakeAgentBackend()..setupAppUrl = appUrl);
     await tap(tester, row('chatgpt'));
     backend.chatGptConnected = true;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -334,25 +339,25 @@ void main() {
 
   testWidgets('on Android the ChatGPT app gets the message', (tester) async {
     final web = await openChatGptStep(tester);
-    expect(web.appLaunches, ['https://chatgpt.example/app']);
+    expect(web.appLaunches, ['https://chatgpt.com/app']);
     expect(web.launches, isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('without the ChatGPT app, and on Android 10, a tab over Omi gets it', (tester) async {
     var web = await openChatGptStep(tester, appInstalled: false);
-    expect(web.appLaunches, ['https://chatgpt.example/app']);
-    expect(web.launches.single, ('https://chatgpt.example/setup', true, true));
+    expect(web.appLaunches, ['https://chatgpt.com/app']);
+    expect(web.launches.single, ('https://chatgpt.com/setup', true, true));
 
     await tester.pumpWidget(const SizedBox());
     web = await openChatGptStep(tester, androidSdk: 29);
     expect(web.appLaunches, isEmpty, reason: 'Android 10 would open it in a browser');
-    expect(web.launches.single, ('https://chatgpt.example/setup', true, true));
+    expect(web.launches.single, ('https://chatgpt.com/setup', true, true));
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('an iPhone sends the message from its browser', (tester) async {
     final web = await openChatGptStep(tester);
     expect(web.appLaunches, isEmpty);
-    expect(web.launches.single, ('https://chatgpt.example/setup', false, false));
+    expect(web.launches.single, ('https://chatgpt.com/setup', false, false));
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('a ChatGPT page that does not open, or a setup that does not load, says so', (tester) async {
@@ -375,8 +380,62 @@ void main() {
     expect(web.launches, hasLength(1));
     backend.failSetup = false;
     await tap(tester, find.text('Try Again'));
-    expect(web.launches.last.$1, 'https://chatgpt.example/setup');
+    expect(web.launches.last.$1, 'https://chatgpt.com/setup');
   });
+
+  /// Links that are not a plain https page of chatgpt.com or claude.ai.
+  const strangeLinks = [
+    'http://chatgpt.com/setup',
+    'http://claude.ai/setup',
+    'https://chatgpt.com.evil.example/setup',
+    'https://evil.example/?next=https://claude.ai/setup',
+    'https://chatgpt.com@evil.example/setup',
+    'https://someone@chatgpt.com/setup',
+    'https://someone@claude.ai/setup',
+    'https://chatgpt.com:8443/setup',
+    'https://sub.claude.ai/setup',
+    'intent://chatgpt.com/setup#Intent;end',
+    'javascript:alert(1)',
+    '//chatgpt.com/setup',
+    'https://[chatgpt.com/setup',
+    '',
+  ];
+
+  testWidgets("a setup link that leads elsewhere is not opened, and the sheet says so", (tester) async {
+    captureClipboard(tester);
+    final web = browser();
+    final backend = await pumpPage(tester, FakeAgentBackend(chatGptConnected: true, claudeConnected: true));
+    for (final (agent, open, otherAgent) in [
+      ('chatgpt', 'connect_chatgpt_open', 'https://claude.ai/setup'),
+      ('claude', 'connect_claude_open_routine', 'https://chatgpt.com/setup'),
+    ]) {
+      await tap(tester, row(agent));
+      await tapKey(tester, 'pendant_button_set_up');
+      for (final link in [...strangeLinks, otherAgent]) {
+        backend.setupUrl = link;
+        await tapKey(tester, open);
+        expect(tester.takeException(), isNull, reason: '$agent: $link');
+        expect(web.launches, isEmpty, reason: '$agent: $link');
+        expect(find.text('Something went wrong. Try again.'), findsOneWidget, reason: '$agent: $link');
+        await tester.pump(const Duration(seconds: 10));
+        await settle(tester);
+      }
+      Navigator.of(tester.element(find.byKey(ValueKey(open)))).pop();
+      await settle(tester);
+      await tester.pageBack();
+      await settle(tester);
+    }
+  });
+
+  testWidgets('an app link that leads elsewhere is not opened, nor the page beside it', (tester) async {
+    for (final link in [...strangeLinks, 'https://claude.ai/setup']) {
+      final web = await openChatGptStep(tester, appUrl: link);
+      expect(web.appLaunches, isEmpty, reason: link);
+      expect(web.launches, isEmpty, reason: link);
+      expect(find.text('Something went wrong. Try again.'), findsOneWidget, reason: link);
+      await tester.pumpWidget(const SizedBox());
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('connected ChatGPT shows questions to try and disconnects after confirming', (tester) async {
     final backend = await pumpPage(

@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/connector_access.dart';
 import 'package:omi/backend/schema/lead_agent.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/services/auth/signed_in_account.dart';
 
 /// What a test sent to the Lead Agent came to. [error] is a code (`not_listening`, `HTTP 500`, an
 /// exception name), never text to show as it is.
@@ -67,8 +68,30 @@ class McpApi {
     'goals.read',
   ];
 
+  /// One request for the account signed in now. Once another one is, nothing more is sent, a retry included, and
+  /// an answer that still comes is dropped: null, as when there was none.
+  static Future<http.Response?> _call({
+    required String url,
+    required String method,
+    String body = '',
+    Duration? timeout,
+    int? retries,
+  }) async {
+    final account = SignedInAccount();
+    final response = await makeApiCall(
+      url: url,
+      headers: {},
+      body: body,
+      method: method,
+      timeout: timeout,
+      retries: retries,
+      canSend: () => account.isCurrent,
+    );
+    return account.isCurrent ? response : null;
+  }
+
   static Future<List<McpApiKey>> getMcpApiKeys() async {
-    final response = await makeApiCall(url: '$_baseUrl/keys', headers: {}, body: '{}', method: 'GET');
+    final response = await _call(url: '$_baseUrl/keys', method: 'GET');
 
     if (response != null && response.statusCode == 200) {
       final List<dynamic> body = jsonDecode(response.body);
@@ -82,10 +105,12 @@ class McpApi {
     String name, {
     List<String>? scopes,
   }) async {
-    final response = await makeApiCall(
+    final account = SignedInAccount();
+    final keyScopes = scopes ?? await _defaultKeyScopes();
+    account.ensureCurrent();
+    final response = await _call(
       url: '$_baseUrl/keys',
-      headers: {},
-      body: jsonEncode({'name': name, 'scopes': scopes ?? await _defaultKeyScopes()}),
+      body: jsonEncode({'name': name, 'scopes': keyScopes}),
       method: 'POST',
     );
 
@@ -98,10 +123,8 @@ class McpApi {
 
   static Future<List<String>> _defaultKeyScopes() async {
     try {
-      final response = await makeApiCall(
+      final response = await _call(
         url: '$_baseUrl/keys/scopes',
-        headers: {},
-        body: '',
         method: 'GET',
         timeout: const Duration(seconds: 5),
         retries: 0,
@@ -123,7 +146,7 @@ class McpApi {
   /// The OAuth grants apps such as ChatGPT hold on this account, newest first. Each is a raw map
   /// (`id`, `client_id`, `scopes`, `revoked_at`, `status`, ...), revoked ones included.
   static Future<McpOauthGrants> getOauthGrants() async {
-    final response = await makeApiCall(url: _grantsUrl, headers: {}, body: '', method: 'GET');
+    final response = await _call(url: _grantsUrl, method: 'GET');
 
     if (response != null && response.statusCode == 200) {
       return McpOauthGrants.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
@@ -133,7 +156,7 @@ class McpApi {
   }
 
   static Future<void> revokeOauthGrant(String grantId) async {
-    final response = await makeApiCall(url: '$_grantsUrl/$grantId', headers: {}, body: '', method: 'DELETE');
+    final response = await _call(url: '$_grantsUrl/$grantId', method: 'DELETE');
 
     if (response == null || response.statusCode != 204) {
       throw Exception('Failed to revoke OAuth grant: ${response?.statusCode}');
@@ -143,12 +166,11 @@ class McpApi {
   static String get _leadAgentUrl => '${Env.apiBaseUrl}v1/users/lead-agent';
 
   /// Who receives pendant voice questions, and which hosted agents could.
-  static Future<LeadAgentStatus> getLeadAgent() async =>
-      _leadAgent(await makeApiCall(url: _leadAgentUrl, headers: {}, body: '', method: 'GET'));
+  static Future<LeadAgentStatus> getLeadAgent() async => _leadAgent(await _call(url: _leadAgentUrl, method: 'GET'));
 
   /// Sets the Lead Agent (null gives the button back to Omi) and returns what the server kept.
   static Future<LeadAgentStatus> setLeadAgent(String? id) async =>
-      _leadAgent(await makeApiCall(url: _leadAgentUrl, headers: {}, body: jsonEncode({'key_id': id}), method: 'PUT'));
+      _leadAgent(await _call(url: _leadAgentUrl, body: jsonEncode({'key_id': id}), method: 'PUT'));
 
   static LeadAgentStatus _leadAgent(http.Response? response) {
     if (response == null || response.statusCode != 200) {
@@ -160,7 +182,7 @@ class McpApi {
   /// What the person sends to a hosted agent ([agent] is `chatgpt` or `claude`) so that it answers the button.
   static Future<ButtonAgentSetup> getButtonAgentSetup(String agent) async {
     final url = '${Env.apiBaseUrl}v1/users/button-agents/$agent/setup';
-    final response = await makeApiCall(url: url, headers: {}, body: '', method: 'GET');
+    final response = await _call(url: url, method: 'GET');
     if (response == null || response.statusCode != 200) {
       throw Exception('Button setup request failed: ${response?.statusCode}');
     }
@@ -170,9 +192,8 @@ class McpApi {
   /// Saves the person's Claude routine from whatever they copied in Claude. Never retried: the server runs the
   /// routine once to check it. Throws [ButtonAgentException] when it could not be saved.
   static Future<LeadAgentStatus> connectClaudeRoutine(String pasted) async {
-    final response = await makeApiCall(
+    final response = await _call(
       url: '${Env.apiBaseUrl}v1/users/button-agents/claude',
-      headers: {},
       body: jsonEncode({'pasted': pasted}),
       method: 'PUT',
       timeout: const Duration(seconds: 30),
@@ -185,15 +206,13 @@ class McpApi {
   /// Stops sending the button to [agent]. The agent keeps what it can read.
   static Future<LeadAgentStatus> disconnectButtonAgent(String agent) async {
     final url = '${Env.apiBaseUrl}v1/users/button-agents/$agent';
-    return _leadAgent(await makeApiCall(url: url, headers: {}, body: '', method: 'DELETE'));
+    return _leadAgent(await _call(url: url, method: 'DELETE'));
   }
 
   /// Sends one test prompt to the Lead Agent. Never retried: each request is a real test.
   static Future<LeadAgentTestResult> testLeadAgent() async {
-    final response = await makeApiCall(
+    final response = await _call(
       url: '$_leadAgentUrl/test',
-      headers: {},
-      body: '',
       method: 'POST',
       timeout: const Duration(seconds: 20),
       retries: 0,
@@ -203,7 +222,7 @@ class McpApi {
   }
 
   static Future<void> deleteMcpApiKey(String keyId) async {
-    final response = await makeApiCall(url: '$_baseUrl/keys/$keyId', headers: {}, body: '{}', method: 'DELETE');
+    final response = await _call(url: '$_baseUrl/keys/$keyId', method: 'DELETE');
 
     if (response == null || response.statusCode != 204) {
       throw Exception('Failed to delete API key: ${response?.statusCode}');
