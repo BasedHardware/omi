@@ -127,6 +127,9 @@ allowlist before any client opens.
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | insights | 9 | 4 | 4 | 4 | 4 |
+| integration-callback | 1 | 0 | 0 | 0 | 0 |
+| integration-url | 1 | 0 | 0 | 0 | 0 |
+| integration-writes | 3 | 0 | 0 | 0 | 0 |
 | integrations | 9 | 9 | 9 | 0 | 0 |
 | mcp-hosted | 9 | 9 | 3 | 9 | 3 |
 | mcp-metadata | 8 | 8 | 4 | 8 | 4 |
@@ -138,6 +141,7 @@ allowlist before any client opens.
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
+| speakers | 5 | 4 | 4 | 4 | 4 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | staged-writes | 4 | 0 | 0 | 0 | 0 |
@@ -145,10 +149,16 @@ allowlist before any client opens.
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
 | synchttp-upload | 3 | 1 | 0 | 0 | 0 |
+| task-asana | 2 | 0 | 0 | 0 | 0 |
 | task-attribution | 2 | 0 | 0 | 0 | 0 |
+| task-callback | 4 | 0 | 0 | 0 | 0 |
+| task-clickup | 3 | 0 | 0 | 0 | 0 |
 | task-context | 2 | 0 | 0 | 0 | 0 |
 | task-integrations-reads | 2 | 2 | 2 | 2 | 2 |
+| task-oauth | 1 | 0 | 0 | 0 | 0 |
 | task-presence | 1 | 1 | 0 | 1 | 0 |
+| task-provider | 1 | 0 | 0 | 0 | 0 |
+| task-settings | 3 | 0 | 0 | 0 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
 | updates | 12 | 12 | 12 | 12 | 12 |
 | usage-quota | 1 | 1 | 1 | 1 | 1 |
@@ -160,6 +170,7 @@ allowlist before any client opens.
 | work-intents | 1 | 0 | 0 | 0 | 0 |
 | workstream-detail | 1 | 1 | 1 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
+| x-account | 2 | 0 | 0 | 0 | 0 |
 
 The smoke script builds Dockerfile.apid and compares the host and container
 JSON byte for byte for both inventories and the read allowlist (every unit with a
