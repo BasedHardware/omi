@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
 // projectPerson mirrors the public Person model. Learning evidence is used to derive
@@ -314,4 +315,38 @@ func derivedConfidence(evidence fields, ready bool) (string, []any, any) {
 		return band, reasons, nil
 	}
 	return band, reasons, labels
+}
+
+// ReadPerson uses the same Person schema as pin and applies the learning
+// defaults used when the person has no active enrollment.
+func ReadPerson(row map[string]any, id string) (map[string]any, error) {
+	if stored, ok := row["id"]; ok {
+		var valid bool
+		id, valid = stored.(string)
+		if !valid {
+			return nil, speakers.ErrPersonMissing
+		}
+	}
+	view, err := projectPerson(row, id)
+	if err != nil {
+		return nil, err
+	}
+	if !truthy(row["voice_learning_job"]) && view["voice_learning_state"] == "pending" {
+		view["voice_learning_state"] = "unknown"
+	}
+	if view["voice_learning_state"] != "needs_more_speech" {
+		view["voice_needed_seconds"] = nil
+	}
+	for _, k := range []string{"voice_speech_seconds", "voice_needed_seconds", "talk_seconds"} {
+		switch v := view[k].(type) {
+		case nil:
+		case float64:
+			view[k] = apix.Float(v)
+		case int64:
+			view[k] = apix.Float(v)
+		default:
+			return nil, speakers.ErrPersonMissing
+		}
+	}
+	return view, nil
 }

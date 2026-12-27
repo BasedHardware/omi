@@ -31,7 +31,9 @@ func TestEarlyRecordingsGiveNoStatsAndNoRating(t *testing.T) {
 	}
 	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
 	person := record{"id": "p"}
-	err := docs.Store.ReadTenant(t.Context(), call, func(tx docstore.TenantReadTx) error { return attachStats(tx, []record{person}) })
+	err := docs.Store.ReadTenant(t.Context(), call, func(tx docstore.TenantReadTx) error {
+		return new(Store).attachStats(tx, "owner", []record{person}, map[string]*personStats{})
+	})
 	if err != nil || person["conversation_count"] != 1 || person["last_heard_at"] != at {
 		t.Fatal(person, err)
 	}

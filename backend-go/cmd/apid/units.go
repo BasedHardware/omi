@@ -256,6 +256,7 @@ func (b *batch) notifications() (apix.Unit, error) {
 func (b *batch) content() (apix.Unit, error) {
 	c := clock.System{}
 	s := usercontentstore.New(b.docs, b.redis, c, rand.Text)
+	b.bindPeople(s)
 	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: s, Profiles: s, People: s}, c)
 	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{})
 	v := usercontent.SliceBUnit(extra, extra)

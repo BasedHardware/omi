@@ -12,8 +12,12 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
+func ownerCase(id string) bool {
+	return strings.HasPrefix(id, "speakers-") || strings.HasPrefix(id, "owner-recaps-") || strings.HasPrefix(id, "owner-people-")
+}
+
 func memoryCase(id string) bool {
-	return strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
+	return ownerCase(id) || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
 }
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
@@ -35,7 +39,12 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 		t.Fatal(err)
 	}
 	var reads atomic.Int64
-	t.Cleanup(func() { t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads) })
+	t.Cleanup(func() {
+		if ownerCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
+			t.Errorf("Firestore reads exceed Python on %s", id)
+		}
+		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
+	})
 	return []docstore.Accounting{{
 		Enabled: func(context.Context) bool { return true },
 		Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
@@ -69,6 +78,10 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	var body any
 	if err := goBody.Decode(&body); err != nil {
 		t.Fatal(err)
+	}
+	if strings.HasPrefix(id, "owner-recaps-") {
+		omitRecapFields(c.Then.Body)
+		omitRecapFields(want.Body)
 	}
 	if !same(t, in.mask(body), c.Then.Body) {
 		t.Errorf("wire body\n  go: %s\n  python: %s", compact(t, in.mask(body)), compact(t, c.Then.Body))

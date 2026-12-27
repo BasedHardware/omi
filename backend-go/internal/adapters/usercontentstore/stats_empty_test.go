@@ -9,7 +9,7 @@ import (
 func TestNoStatsScanWithoutPeople(t *testing.T) {
 	t.Parallel()
 	// The zero transaction cannot issue reads.
-	if err := attachStats(docstore.TenantReadTx{}, nil); err != nil {
+	if err := new(Store).attachStats(docstore.TenantReadTx{}, "owner", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }

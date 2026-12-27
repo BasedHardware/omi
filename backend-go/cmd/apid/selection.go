@@ -89,6 +89,7 @@ func registeredUnits() registry {
 		full((*batch).phone),
 		reads((*batch).review),
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
+		mixed((*batch).speakers, "/v3/speech-profile/status"),
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
 		mixed((*batch).tasks, "/v1/staged-tasks"),
 		reads((*batch).heldManifest),

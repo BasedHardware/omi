@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"math"
 	"strings"
 	"time"
@@ -21,38 +20,47 @@ const recaps = "daily_summaries"
 // Recaps lists or searches the owner’s recap snapshots.
 func (s *Store) Recaps(ctx context.Context, c apix.Call, p usercontent.Page) ([]usercontent.Record, error) {
 	var result []record
-	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+	owner := c.Tenant()
+	parent, err := docstore.Doc("users", owner)
+	if err != nil {
+		return nil, err
+	}
+	err = s.docs.FencedRead(ctx, c, owner, func(tx *docstore.Tx) error {
 		var readErr error
-		result, readErr = scanRecaps(tx, p)
+		result, readErr = scanRecaps(tx, parent, owner, p)
+		if readErr == nil {
+			refreshLearning(tx, parent, owner, result)
+		}
 		return readErr
 	})
 	return result, err
 }
 
-func scanRecaps(tx docstore.TenantReadTx, p usercontent.Page) ([]record, error) {
+func scanRecaps(tx *docstore.Tx, parent docstore.Ref, owner string, p usercontent.Page) ([]record, error) {
 	scan := docstore.GroupScan{Collection: recaps, FullDocument: true, Orders: []docstore.ScanOrder{{Field: "date", Descending: true}}, DocumentIDDescending: true}
-	budget := 1000
-	if p.Query != "" {
-		budget = 365
-	}
+	budget, remaining := 1000, 365
 	page := newRecapPage(p)
 	for budget > 0 {
-		scan.Limit = min(50, budget)
+		scan.Limit = min(25, budget, remaining)
 		if !page.search {
 			needed := min(scan.Limit, page.offset) + p.Limit - len(page.result)
 			scan.Limit = min(scan.Limit, needed)
 		}
-		rows, err := tx.ScanChildren(nil, scan)
+		rows, err := tx.ScanChildren(parent, scan)
 		if err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			page.add(row.Fields)
-			if len(page.result) == p.Limit {
-				return page.result, nil
-			}
+		visible, err := visibleRecaps(tx, parent, owner, page.candidates(rows))
+		if err != nil {
+			return nil, err
 		}
-		if len(rows) < scan.Limit {
+		if page.search {
+			remaining -= len(visible)
+		}
+		if page.collect(visible, p.Limit) {
+			return page.result, nil
+		}
+		if len(rows) < scan.Limit || remaining == 0 {
 			break
 		}
 		budget -= len(rows)
@@ -78,33 +86,49 @@ func newRecapPage(p usercontent.Page) recapPage {
 	return recapPage{result: []record{}, offset: p.Offset, search: p.Query != "", terms: strings.Fields(fold.String(p.Query)), fold: fold}
 }
 
-func (p *recapPage) add(raw record) {
-	projected, ok := recapProjection(raw, false)
-	if !ok {
-		p.invalid++
-		return
+// The list validates before source lookups and offset. Search validates
+// only after counting its 365 newest visible records.
+func (page *recapPage) candidates(rows []docstore.ScanRow) []record {
+	pending := make([]record, 0, len(rows))
+	for _, row := range rows {
+		if hiddenRecap(row.Fields) {
+			continue
+		}
+		if !page.search {
+			if _, ok := recapProjection(row.Fields, false); !ok {
+				page.invalid++
+				continue
+			}
+		}
+		pending = append(pending, row.Fields)
 	}
-	p.valid++
-	if p.offset > 0 {
-		p.offset--
-		return
-	}
-	if !p.search || recapMatches(projected, p.terms, p.fold) {
-		p.result = append(p.result, projected)
-	}
+	return pending
 }
 
-// Recap reads one owner-scoped recap.
-func (s *Store) Recap(ctx context.Context, c apix.Call, id string) (usercontent.Record, error) {
-	row, err := s.readChild(ctx, c, recaps, id)
-	if err != nil {
-		return nil, err
+func (page *recapPage) collect(rows []record, limit int) bool {
+	for _, row := range rows {
+		page.add(row)
+		if len(page.result) == limit {
+			return true
+		}
 	}
-	result, ok := recapProjection(row, false)
+	return false
+}
+
+func (page *recapPage) add(raw record) {
+	projected, ok := recapProjection(raw, false)
 	if !ok {
-		return nil, usercontent.ErrRecap
+		page.invalid++
+		return
 	}
-	return result, nil
+	page.valid++
+	if page.offset > 0 {
+		page.offset--
+		return
+	}
+	if !page.search || recapMatches(projected, page.terms, page.fold) {
+		page.result = append(page.result, projected)
+	}
 }
 
 // Visibility commits the authoritative value before updating the share index.
@@ -227,7 +251,15 @@ func recapProjection(row record, public bool) (record, bool) {
 func recapFields(row record, public bool) (record, bool) {
 	result := record{}
 	if !public {
-		maps.Copy(result, row)
+		if !validRecapValue("visibility", row["visibility"]) {
+			return nil, false
+		}
+		result["visibility"] = row["visibility"]
+		for k := range strings.FieldsSeq("status generated_at covers_until coverage_basis read_contract_version action_items_coverage memories_learned_count memories_learned_coverage") {
+			if value, ok := row[k]; ok {
+				result[k] = value
+			}
+		}
 	}
 	for _, name := range []string{"id", "date", "headline", "overview", "day_emoji", "created_at", "window_start", "window_end"} {
 		value := row[name]
@@ -303,6 +335,9 @@ func projectList(raw any, fields []string) ([]record, bool) {
 			}
 			if !recapFieldValid(field, value) {
 				return nil, false
+			}
+			if field == "latitude" || field == "longitude" {
+				value = coordinate(value)
 			}
 			item[field] = recapNumber(field, value)
 		}
@@ -434,9 +469,7 @@ func MCPRecap(raw map[string]any, memories bool) (map[string]any, bool) {
 	if !ok {
 		return nil, false
 	}
-	for k := range strings.FieldsSeq("hidden suppressed is_locked deleted pre_pairing_quarantined home_hidden_reason") {
-		delete(row, k)
-	}
+	delete(row, "visibility")
 	stats, valid := row["stats"].(record)
 	if !valid || stats == nil {
 		stats = record{}

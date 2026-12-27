@@ -179,6 +179,11 @@
 {"unit":"screen-frames","method":"POST","path":"/v1/frame-requests/{request_id}/state","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"screen-frames","method":"POST","path":"/v1/frame-requests/{request_id}/upload","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"screen-frames","method":"POST","path":"/v1/screen-activity/sync","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
+{"unit":"speakers","method":"GET","path":"/v1/speaker-tag-prompts/ignored-voices","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"speakers","method":"GET","path":"/v1/users/voice-profile-settings","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"speakers","method":"GET","path":"/v3/speech-profile","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"speakers","method":"GET","path":"/v3/speech-profile/status","effect":"read_with_cache","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"speakers","method":"POST","path":"/v1/speaker-tag-prompts/dismiss","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"speech-stt-availability","method":"GET","path":"/v3/speech-profile/stt-availability","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"staged-tasks","method":"GET","path":"/v1/candidates","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"staged-tasks","method":"GET","path":"/v1/candidates/control","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}

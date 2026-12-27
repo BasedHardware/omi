@@ -19,12 +19,15 @@ const conversations = "conversations"
 // Store owns speaker metadata under one fenced user subtree.
 type Store struct {
 	docs             *docstore.Store
+	Visible          func(map[string]any, time.Time) (bool, error)
 	hideSettlingRows bool
 }
 
 // New uses the configured HOME_HIDE_BELOW_FLOOR_ROWS value for conversation visibility.
 func New(docs *docstore.Store, hideSettlingRows bool) *Store {
-	return &Store{docs: docs, hideSettlingRows: hideSettlingRows}
+	s := &Store{docs: docs, hideSettlingRows: hideSettlingRows}
+	s.Visible = func(row fields, now time.Time) (bool, error) { return s.visible(row, now), nil }
+	return s
 }
 
 func stateRef(owner string) (docstore.Ref, error) {

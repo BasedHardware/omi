@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
@@ -118,4 +119,99 @@ func recapSources(row record) []string {
 	}
 	slices.Sort(ids)
 	return slices.Compact(ids)
+}
+
+func hiddenRecap(row record) bool { return playback.Quarantined(row) || row["hidden"] == true }
+
+// Owner reads check deletion markers without requiring live source documents.
+func visibleRecaps(tx *docstore.Tx, parent docstore.Ref, owner string, rows []record) ([]record, error) {
+	var refs []docstore.Ref
+	byID := map[string]docstore.Ref{}
+	sources := make([][]string, len(rows))
+	for i, row := range rows {
+		sources[i] = recapSources(row)
+		for _, id := range sources[i] {
+			if _, ok := byID[id]; ok {
+				continue
+			}
+			ref, err := child(owner, "deleted_conversations", id)
+			if err != nil {
+				return nil, err
+			}
+			byID[id] = ref
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 0 {
+		return rows, nil
+	}
+	if len(refs) >= 10 {
+		probe, err := tx.ScanChildren(parent, docstore.GroupScan{Collection: "deleted_conversations", Fields: []string{"__name__"}, Limit: 1})
+		if err != nil || len(probe) == 0 {
+			return rows, err
+		}
+	}
+	gone, err := tx.ExistingChildren(parent, "deleted_conversations", refs)
+	if err != nil {
+		return nil, err
+	}
+	kept := rows[:0]
+	for i, row := range rows {
+		if !slices.ContainsFunc(sources[i], func(id string) bool { _, ok := gone[byID[id]]; return ok }) {
+			kept = append(kept, row)
+		}
+	}
+	return kept, nil
+}
+
+// Recap reads one owner-scoped recap.
+func (s *Store) Recap(ctx context.Context, c apix.Call, id string) (usercontent.Record, error) {
+	owner := c.Tenant()
+	parent, err := docstore.Doc("users", owner)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := child(owner, recaps, id)
+	if err != nil {
+		return nil, usercontent.ErrMissing
+	}
+	var row record
+	err = s.docs.FencedRead(ctx, c, owner, func(tx *docstore.Tx) error {
+		var e error
+		row, e = get(tx, ref)
+		if e != nil {
+			return e
+		}
+		if hiddenRecap(row) {
+			return usercontent.ErrMissing
+		}
+		visible, e := visibleRecaps(tx, parent, owner, []record{row})
+		if e != nil {
+			return e
+		}
+		if len(visible) == 0 {
+			return usercontent.ErrMissing
+		}
+		projected, ok := recapProjection(row, false)
+		if !ok {
+			return usercontent.ErrRecap
+		}
+		refreshLearning(tx, parent, owner, []record{projected})
+		row = projected
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+func coordinate(value any) any {
+	switch n := value.(type) {
+	case int64:
+		return apix.Float(n)
+	case float64:
+		return apix.Float(n)
+	}
+	return nil
 }

@@ -179,6 +179,11 @@
 {"method": "POST", "path": "/v1/frame-requests/{request_id}/state", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/frame-requests/{request_id}/upload", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/screen-activity/sync", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/speaker-tag-prompts/ignored-voices", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/users/voice-profile-settings", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v3/speech-profile", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v3/speech-profile/status", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/speaker-tag-prompts/dismiss", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v3/speech-profile/stt-availability", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/candidates", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/candidates/control", "python": "served", "records": "get_current_user_uid"}

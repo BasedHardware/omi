@@ -25,11 +25,14 @@ import (
 
 // Store connects the content routes to Firestore and Redis.
 type Store struct {
-	docs         *docstore.Store
-	cache        *redisx.Client
-	clock        clock.Clock
-	newID        func() string
-	profileCache ProfileCache
+	docs            *docstore.Store
+	cache           *redisx.Client
+	clock           clock.Clock
+	newID           func() string
+	profileCache    ProfileCache
+	StatsTranscript func(string, record) []any
+	PersonView      func(record, string) (record, error)
+	SampleURLs      func(context.Context, apix.Call, []string) ([]string, error)
 }
 
 type record = usercontent.Record
@@ -67,17 +70,6 @@ func get(tx *docstore.Tx, ref docstore.Ref) (record, error) {
 	if err == nil && !found {
 		return nil, usercontent.ErrMissing
 	}
-	return row, err
-}
-func (s *Store) readChild(ctx context.Context, c docstore.Live, collection, id string) (record, error) {
-	var row record
-	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
-		found, e := tx.Get([]string{collection, id}, &row)
-		if errors.Is(e, docstore.ErrPath) || e == nil && !found {
-			return usercontent.ErrMissing
-		}
-		return e
-	})
 	return row, err
 }
 

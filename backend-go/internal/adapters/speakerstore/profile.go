@@ -31,6 +31,14 @@ func NewProfile(objects Objects, cache *redisx.Client) *Profile {
 	return &Profile{objects: objects, cache: cache}
 }
 
+// Exists checks only the main object, even when other samples remain.
+func (p *Profile) Exists(ctx context.Context, call apix.Call) (bool, error) {
+	if p.objects == nil || call.Err() != nil {
+		return false, call.Err()
+	}
+	return p.objects.Exists(ctx, call.Tenant()+"/speech_profile.wav")
+}
+
 const signatureTTL = time.Hour
 
 // Status checks existence, reads the duration, signs each sample, then gets the profile URL.
@@ -53,7 +61,7 @@ func (p *Profile) Status(ctx context.Context, call apix.Call) (speakers.SpeechSt
 	}
 	result.HasProfile = hasProfile
 	if hasProfile {
-		result.DurationSeconds = p.duration(ctx, owner)
+		result.DurationSeconds = apix.Float(p.duration(ctx, owner))
 	}
 	result.SampleCount, err = p.signedSampleCount(ctx, call, owner)
 	if err != nil {
@@ -112,7 +120,13 @@ func (p *Profile) signed(ctx context.Context, call apix.Call, path string) (stri
 		if !utf8.ValidString(value.Str) {
 			return "", errors.New("speakerstore: invalid cached URL encoding")
 		}
-		return value.Str, nil
+		ttl, ttlErr := p.cache.Do(ctx, "TTL", key)
+		if ttlErr != nil {
+			return "", ttlErr
+		}
+		if ttl.Int >= int64(signatureTTL/time.Second)/4 {
+			return value.Str, nil
+		}
 	}
 	signed, err := p.objects.SignGET(ctx, path, signatureTTL)
 	if err != nil {
@@ -144,4 +158,23 @@ func cacheWriteFailOpen(err error) bool {
 	default:
 		return false
 	}
+}
+
+// SampleURLs signs stored samples in their original order without listing objects.
+func (p *Profile) SampleURLs(ctx context.Context, call apix.Call, paths []string) ([]string, error) {
+	urls := []string{}
+	if p.objects == nil {
+		return urls, nil
+	}
+	for _, path := range paths {
+		if !strings.HasPrefix(path, call.Tenant()+"/people_profiles/") {
+			return nil, errors.New("speakerstore: invalid sample path")
+		}
+		url, err := p.signed(ctx, call, path)
+		if err != nil {
+			return nil, err
+		}
+		urls = append(urls, url)
+	}
+	return urls, nil
 }

@@ -22,44 +22,165 @@ func personScan() docstore.GroupScan {
 // People lists active owner-scoped people.
 func (s *Store) People(ctx context.Context, c apix.Call, options usercontent.PersonOptions) ([]usercontent.Record, error) {
 	var result []record
+	owner := c.Tenant()
+	var cacheKey string
+	var fresh map[string]*personStats
 	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
-		result = []record{}
-		scan := personScan()
-		for {
-			rows, scanErr := tx.ScanChildren(nil, scan)
-			if scanErr != nil {
-				return scanErr
-			}
-			for _, row := range rows {
-				p := personProjection(row.Fields, documentID(row.Path), options.Speech)
-				if p != nil {
-					result = append(result, p)
-				}
-			}
-			if len(rows) < scan.Limit {
-				break
-			}
-			scan.AfterPath = rows[len(rows)-1].Path
+		fresh = nil
+		cacheKey = ""
+		var err error
+		result, err = s.scanPeople(tx)
+		if err != nil {
+			return err
 		}
 		if options.Stats && len(result) > 0 {
-			return attachStats(tx, result)
+			var cached map[string]*personStats
+			cacheKey, cached = s.peopleStats(ctx, owner)
+			if cached != nil {
+				applyStats(result, cached)
+				return nil
+			}
+			fresh = map[string]*personStats{}
+			return s.attachStats(tx, owner, result, fresh)
 		}
 		return nil
+	})
+	if err == nil && cacheKey != "" && fresh != nil {
+		s.saveStats(ctx, owner, cacheKey, fresh)
+	}
+	if err == nil && options.Speech {
+		for _, person := range result {
+			if err = s.signSamples(ctx, c, person); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return result, err
+}
+
+func (s *Store) scanPeople(tx docstore.TenantReadTx) ([]record, error) {
+	result := []record{}
+	jobs := map[string]record{}
+	scan := personScan()
+	scan.Fields = append(scan.Fields, "speaker_embedding", "label_evidence", "voice_learning_job")
+	err := tx.StreamChildren(docstore.Stream{Collection: people, Fields: scan.Fields}, func(row docstore.ScanRow) (bool, error) {
+		p, readErr := s.readPerson(tx, jobs, row.Fields, documentID(row.Path))
+		if errors.Is(readErr, usercontent.ErrMissing) {
+			return false, nil
+		}
+		if readErr != nil {
+			return false, readErr
+		}
+		result = append(result, p)
+		return false, nil
 	})
 	return result, err
 }
 
 // Person reads one active person.
 func (s *Store) Person(ctx context.Context, c apix.Call, id string, options usercontent.PersonOptions) (usercontent.Record, error) {
-	row, err := s.readChild(ctx, c, people, id)
+	var result record
+	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		var row record
+		exists, e := tx.Get([]string{people, id}, &row)
+		if errors.Is(e, docstore.ErrPath) || e == nil && !exists {
+			return usercontent.ErrMissing
+		}
+		if e != nil {
+			return e
+		}
+		result, e = s.readPerson(tx, map[string]record{}, row, id)
+		return e
+	})
 	if err != nil {
 		return nil, err
 	}
-	result := personProjection(row, id, options.Speech)
-	if result == nil {
+	if options.Speech {
+		err = s.signSamples(ctx, c, result)
+	}
+	return result, err
+}
+
+func (s *Store) readPerson(tx docstore.TenantReadTx, cache map[string]record, row record, id string) (record, error) {
+	if row["is_dismissed"] == true {
 		return nil, usercontent.ErrMissing
 	}
-	return result, nil
+	if s.PersonView == nil {
+		return nil, usercontent.ErrUnavailable
+	}
+	if pointer, ok := row["voice_learning_job"].(record); ok {
+		state, err := learningState(tx, cache, pointer, id)
+		if err != nil {
+			return nil, err
+		}
+		row["voice_learning_state"] = state
+	}
+	view, err := s.PersonView(row, id)
+	if err != nil {
+		return nil, usercontent.ErrMissing
+	}
+	return view, nil
+}
+
+// Resolve each referenced learning ledger once in the person snapshot.
+func learningState(tx docstore.TenantReadTx, cache map[string]record, pointer record, id string) (string, error) {
+	conversation, ok := pointer["conversation_id"].(string)
+	jobID, valid := pointer["job_id"].(string)
+	if !ok || !valid || !docstore.StorableID(conversation) || jobID == "" {
+		return "unknown", nil
+	}
+	if _, read := cache[""]; !read {
+		var user record
+		if _, err := tx.Get(nil, &user); err != nil {
+			return "", err
+		}
+		cache[""] = user
+	}
+	if cache[""]["save_other_voice_profiles"] == false {
+		return "disabled", nil
+	}
+	if _, read := cache[conversation]; !read {
+		var ledger record
+		if _, err := tx.Get([]string{"speaker_learning_jobs", conversation}, &ledger); err != nil {
+			return "", err
+		}
+		cache[conversation] = ledger
+	}
+	jobs, ok := cache[conversation]["jobs"].(record)
+	if !ok {
+		return "unknown", nil
+	}
+	job, ok := jobs[jobID].(record)
+	if !ok || job["target"] != "person" || job["person_id"] != id {
+		return "unknown", nil
+	}
+	if job["state"] != "terminal" {
+		return "pending", nil
+	}
+	switch job["last_outcome"] {
+	case "disabled":
+		return "disabled", nil
+	case "insufficient_speech":
+		return "needs_more_speech", nil
+	}
+	return "unknown", nil
+}
+
+func (s *Store) signSamples(ctx context.Context, c apix.Call, person record) error {
+	paths, ok := person["speech_samples"].([]string)
+	if !ok || len(paths) == 0 {
+		return nil
+	}
+	if s.SampleURLs == nil {
+		person["speech_samples"] = []string{}
+		return nil
+	}
+	urls, err := s.SampleURLs(ctx, c, paths)
+	if err != nil {
+		return err
+	}
+	person["speech_samples"] = urls
+	return nil
 }
 
 func personProjection(row record, id string, signSamples bool) record {
