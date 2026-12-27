@@ -338,6 +338,7 @@ def _failing_rotation_host(db, stray, *, archive=None, during_create=None):
         h.recording_session_id = 'session-2'
         h.recording_session_ids_by_conversation['stray'] = 'session-2'
         db.documents[_key('stray')] = stray
+        controller._rotation_successor = 'stray'
         if during_create is not None:
             await during_create()
         raise RuntimeError('arm failed')
@@ -370,6 +371,9 @@ async def test_a_failed_create_keeps_a_successor_that_has_audio(monkeypatch, aud
 
     outcomes = []
     monkeypatch.setattr(controller_module, 'record_rotation', outcomes.append)
+    from routers.listen import generation_cleanup
+
+    monkeypatch.setattr(generation_cleanup, 'record_rotation', outcomes.append)
     db, stray = _failed_create_store(monkeypatch, audio)
     controller, _ = _failing_rotation_host(db, stray)
     await controller._rotate_recording('current')
