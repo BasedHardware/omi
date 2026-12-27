@@ -82,6 +82,7 @@ _BESIDE_DELETION_FIELDS = [
     'user_title',
     'user_overview',
     'v3_clean_of_deletions',
+    'v3_beside_unmarked',
     'v3_claims_transferred_to',
     'apps_results',
     'plugins_results',
@@ -131,6 +132,33 @@ _CUT_FIELDS = [
     'v3_backfill_deleted_copies',
     'v3_audio_purge_pending',
     'v3_audio_erased',
+]
+
+# A card is shown only after its recordings and their deletion markers were read (media_disclosure._load).
+_SOURCE_FIELDS = [
+    'id',
+    'recording',
+    'owner_uid',
+    'deleted',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+    'v3_claims_transferred_to',
+    'sync_merged_into',
+    'sync_merged_from',
+    'is_locked',
+    'claims',
+    'deleted_spans',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'capture_time_trust',
+    'v3_derived',
+    'manual_end',
+    'client_device_id',
+    'device_key',
+    'capture_device_key',
+    'started_at',
+    'finished_at',
+    'early_recording_opened',
 ]
 
 # An undo reads the marks of what its change names (review_change_sources.without_marked);
@@ -254,6 +282,7 @@ class StrictFirestoreDocument:
                 ['cloud_admission_grace', 'first_device_paired_at'],
                 ['deleted'],
                 ['deleted', 'discarded', 'sync_merged_into'],
+                ['deleted', 'v3_claims_transferred_to', 'sync_merged_into'],
                 ['action_item_refresh', 'structured.action_items', 'deleted', 'discarded', 'sync_relevance_user_kept'],
                 ['sync_merged_into'],
                 [
@@ -272,6 +301,7 @@ class StrictFirestoreDocument:
                 ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['v3_recording_ids'],
                 ['claims', 'deleted_spans', 'deleted', 'is_locked'],
+                ['claims', 'deleted_spans', 'deleted', 'is_locked', 'v3_deleted_lines'],
                 ['claims', 'v3_beside_deleted_spans'],
                 ['v3_notes_beside'],
                 ['v3_beside_unchecked'],
@@ -429,6 +459,7 @@ class StrictFirestoreDocument:
                 ['started_at', 'finished_at', 'discarded', 'deleted', 'sync_merged_into'],
                 _BESIDE_DELETION_FIELDS,
                 _MOVED_FIELDS,
+                [field for field in _SOURCE_FIELDS if field != 'recording'],
                 [
                     'started_at',
                     'finished_at',
@@ -922,6 +953,7 @@ class StrictFirestore:
             _MOVED_FIELDS,
             ['id'],
             _CUT_FIELDS,
+            _SOURCE_FIELDS,
             *_EARLY_RECORDING_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')

@@ -41,8 +41,8 @@ def uncovered(gone: Mapping[str, Any], spans: Iterable[Mapping[str, Any]]) -> li
     lines = []
     for segment in gone.get('transcript_segments') or []:
         start, end = (origin + timedelta(seconds=float(segment.get(key) or 0)) for key in ('start', 'end'))
-        if segment.get('id') and not any(start < right and end > left for left, right in cuts):
-            lines.append({'id': segment['id'], 'start': start, 'end': end, 'text': segment.get('text')})
+        if not any(start < right and end > left for left, right in cuts):
+            lines.append({'id': segment.get('id'), 'start': start, 'end': end, 'text': segment.get('text')})
     return lines
 
 
@@ -64,10 +64,16 @@ def marked(ref: Any, recording: Mapping[str, Any], lines: list[dict[str, Any]]) 
 
 
 def beside(deleted_id: str, lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """``UNMARKED`` entries for lines that got no mark: a reader and a builder pass leave out these lines alone."""
+    """``UNMARKED`` entries for lines that got no mark: a reader and a builder pass leave out these lines alone. One
+    without an id takes everything said in its time."""
     if not lines:
         return []
     least = timedelta(milliseconds=1)  # a reader refuses a time without length
+    timed = [
+        {'conversation_id': deleted_id, 'start': line['start'], 'end': max(line['end'], line['start'] + least)}
+        for line in lines
+        if not line['id']
+    ]
     found = [
         {
             'conversation_id': deleted_id,
@@ -77,12 +83,13 @@ def beside(deleted_id: str, lines: list[dict[str, Any]]) -> list[dict[str, Any]]
             'text': _said(deleted_id, line['text']),
         }
         for line in lines
+        if line['id']
     ]
     if rest := found[_MOST_BESIDE:]:
         ids = [mark['ids'][0] for mark in rest]
         reach = {'start': min(mark['start'] for mark in rest), 'end': max(mark['end'] for mark in rest)}
-        return [*found[:_MOST_BESIDE], {'conversation_id': deleted_id, 'ids': ids, **reach}]
-    return found
+        return [*timed, *found[:_MOST_BESIDE], {'conversation_id': deleted_id, 'ids': ids, **reach}]
+    return [*timed, *found]
 
 
 def unknown(deleted_id: str, gone: Mapping[str, Any]) -> list[dict[str, Any]]:

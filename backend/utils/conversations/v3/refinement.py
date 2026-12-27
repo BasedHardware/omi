@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from config.record_wal_duplicate import has_retained_custody
+from database.conversation_disclosure import CLEAN_OF
 from utils.conversations.smart_merge_policy import user_managed
 from utils.conversations.summary_selection import render_sections_markdown
 from utils.conversations.v3 import planner, sync_repeats
@@ -204,6 +205,9 @@ def candidate(windows, existing, recordings):
             continue
         flags = ('data_protection_level', 'private_cloud_sync_enabled', 'uses_custom_stt')
         if any(row.get(flag) != rows[0].get(flag) for row in rows[1:] for flag in flags):
+            continue
+        # One of them can still wait to be compared with a deletion the other is clean of. Together they are not clean.
+        if any(set(row.get(CLEAN_OF) or ()) != set(rows[0].get(CLEAN_OF) or ()) for row in rows[1:]):
             continue
         # A user overview edit deletes generated sections. Older edits have no
         # separate provenance marker, so preserve sectionless cards in place.

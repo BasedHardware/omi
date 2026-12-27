@@ -2635,7 +2635,7 @@ def _commit(
 
     from utils.conversations import lifecycle
 
-    beside.carry(rows, existing)
+    beside.carry(rows, existing, retire)
     try:
         return lifecycle.commit_v3_projection(
             uid,

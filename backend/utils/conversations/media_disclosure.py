@@ -189,7 +189,10 @@ def _unmarked(row: dict[str, Any]) -> tuple[set[str], list[_Window]]:
     """The deleted lines the card itself names: by id, or a whole time when their words could not be read."""
     ids: set[str] = set()
     times: list[_Window] = []
-    for mark in row.get(UNMARKED) or []:
+    marks = row.get(UNMARKED)
+    if marks is not None and not isinstance(marks, list):
+        raise ValueError
+    for mark in marks or []:
         if isinstance(mark, dict) and (named := _ids(mark.get('ids'))):
             ids |= named
         else:

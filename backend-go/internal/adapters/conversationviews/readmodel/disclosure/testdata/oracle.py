@@ -264,6 +264,14 @@ def beside(rng):
         a, b = rng.choice([(10, 20), (40, 45)])
         named = {'conversation_id': 'gone', 'ids': ids, 'start': stamp(rng, a), 'end': stamp(rng, b)}
         card[UNMARKED] = [*(card.get(UNMARKED) or []), named]
+    if rng.random() < 0.06:
+        card[UNMARKED] = rng.choice(['s1', '', 7, 0, True, {}, {'ids': ['s1']}, [], [None], ['s1'], None])
+    if rng.random() < 0.06:
+        card['transcript_segments'] = rng.choice([None, 'not decoded', {'parts': 2}, {}])
+    if rng.random() < 0.06:
+        for rid in card['v3_recording_ids']:  # no recording names it: an older card, or one the claims have not reached
+            source = store[('users', UID, 'conversations', rid)]
+            source['claims'] = [claim for claim in source['claims'] if claim.get('conversation_id') != 'c']
     return store, card
 
 

@@ -20,7 +20,7 @@ _WORD = regex.compile(r'[\p{L}\p{N}\p{M}]+')
 _JOINERS = '\u200c\u200d'
 _NOTED_TOGETHER = 2
 # How far the clocks of two devices may lie apart when both heard one line.
-_CLOCKS = timedelta(seconds=5)
+CLOCKS = timedelta(seconds=5)
 # Words of any title or summary. They name nothing that was said.
 _EVERYDAY = frozenset(
     'about action actions address addressed addresses addressing advance advice advised after afternoon again agree '
@@ -131,9 +131,9 @@ class Said:
 
     def heard_in(self, text: Any, start: datetime, end: datetime) -> bool:
         """A quarter of the triples in order, or half the pairs for a short line, at the same time."""
-        near = [line for line in self.lines if line[0] - _CLOCKS <= end and line[1] + _CLOCKS >= start]
+        near = [line for line in self.lines if line[0] - CLOCKS <= end and line[1] + CLOCKS >= start]
         middle = start + (end - start) / 2
-        if not any(first - _CLOCKS <= middle <= last + _CLOCKS for first, last, _ in near):
+        if not any(first - CLOCKS <= middle <= last + CLOCKS for first, last, _ in near):
             return False
         line = _speech(text)
         size, share = (2, 2) if len(line) <= 5 else (3, 4)

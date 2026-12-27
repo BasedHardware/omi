@@ -4116,6 +4116,11 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             row = snapshot.to_dict() or {}
             if row.get('deleted'):
                 raise Conflict('merge_recording_unavailable')
+        stored_rows = {cid: snap.to_dict() or {} for cid, snap in source_rows}
+        parts = [{**row, **{key: stored_rows[row['id']].get(key) for key in MARKS_BESIDE}} for row in sources]
+        markers = client.collection('users').document(uid).collection('deleted_conversations')
+        merged = {**target_row, 'id': target['id']}
+        marks = merged_marks(tx, markers, merged, parts, {rid: snap.to_dict() or {} for rid, snap in records})
         held = set()
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
@@ -4132,9 +4137,6 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             tx.update(coll.document(rid), {'claims': unique_claims(claims), **unblocked})
         named = target_row.get('v3_recording_ids') or []
         unlisted = held - set(named)
-        stored_rows = {cid: snap.to_dict() or {} for cid, snap in source_rows}
-        parts = [{**row, **{key: stored_rows[row['id']].get(key) for key in MARKS_BESIDE}} for row in sources]
-        marks = merged_marks(target_row, parts, {rid: snap.to_dict() or {} for rid, snap in records})
         listing: dict[str, Any] = {'v3_recording_ids': [*named, *sorted(unlisted)]} if unlisted else {}
         for field in MARKS_BESIDE:
             if field in marks:

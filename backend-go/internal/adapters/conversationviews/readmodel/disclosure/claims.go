@@ -122,8 +122,12 @@ func (c *claims) remove(item any) error {
 
 // leaveOut is _unmarked: the deleted lines the card itself names, by id, or a whole time when their
 // words could not be read.
-func (c *claims) leaveOut(marks []any) error {
+func (c *claims) leaveOut(field any) error {
 	c.named = map[string]bool{}
+	marks, ok := field.([]any)
+	if !ok && field != nil {
+		return ErrHidden
+	}
 	for _, mark := range marks {
 		known := false
 		for _, item := range as[[]any](as[map[string]any](mark)["ids"]) {
@@ -141,9 +145,13 @@ func (c *claims) leaveOut(marks []any) error {
 	return nil
 }
 
-// without is the card without the lines it names, and whether it stores one of them.
+// without is the card without the lines it names, and whether it stores one of them. Lines that were
+// not read, or not decoded, could still hold a named one.
 func (c *claims) without(row readmodel.Row) (readmodel.Row, bool) {
-	stored := as[[]any](row["transcript_segments"])
+	stored, ok := row["transcript_segments"].([]any)
+	if !ok {
+		return row, len(c.named) > 0
+	}
 	kept := slices.DeleteFunc(slices.Clone(stored), func(line any) bool {
 		return c.named[as[string](as[map[string]any](line)["id"])]
 	})
@@ -251,12 +259,16 @@ func (c *claims) retold(row, reduced readmodel.Row, card window, cuts []window) 
 		}
 		return n
 	}
+	stored, ok := row["transcript_segments"].([]any)
+	if !ok {
+		return false
+	}
 	for _, w := range cuts {
 		if count(cuts, w) != count(c.clean, w) {
 			return false
 		}
 	}
-	return len(as[[]any](reduced["transcript_segments"])) == len(as[[]any](row["transcript_segments"])) &&
+	return len(as[[]any](reduced["transcript_segments"])) == len(stored) &&
 		c.covers(card, joined(slices.Concat(c.allowed, c.clean), card))
 }
 

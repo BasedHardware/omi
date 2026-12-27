@@ -717,14 +717,60 @@ async def test_a_merged_neighbour(world, first):
     assert not world.leaks() and OWN in world.shown()[1]
 
 
+class Markers:
+    """The deletion markers of one person, by what is left to do for each."""
+
+    def __init__(self, **unchecked):
+        self.unchecked = unchecked
+
+    def document(self, cid):
+        row = {UNCHECKED: self.unchecked[cid]} if cid in self.unchecked else {}
+        return SimpleNamespace(get=lambda **kw: SimpleNamespace(to_dict=lambda: row), parent=self)
+
+    @property
+    def parent(self):
+        """The person, whose other conversations are all there."""
+        there = lambda cid: SimpleNamespace(exists=True, to_dict=dict, reference=SimpleNamespace(id=cid))
+        rows = SimpleNamespace(document=lambda cid: SimpleNamespace(get=lambda **kw: there(cid)))
+        return SimpleNamespace(collection=lambda name: rows)
+
+
 def test_a_merged_conversation_that_is_not_clean_itself_does_not_become_clean():
     live = {'live': {'deleted_spans': [{'conversation_id': 'gone', 'start': at(30), 'end': at(40)}]}}
     row = {'started_at': at(0), 'finished_at': at(50), 'v3_recording_ids': ['live']}
     source, mark = {**row, CLEAN_OF: ['gone']}, {'conversation_id': 'gone', 'ids': ['x'], 'start': at(1), 'end': at(2)}
-    assert beside.merged_marks({**row, UNMARKED: [mark]}, [source], live) == {}
-    assert beside.merged_marks({**row, UNMARKED: [mark], CLEAN_OF: ['gone']}, [source], live) == {}
-    assert beside.merged_marks({**row, CLEAN_OF: ['other']}, [source], live) == {}
-    assert beside.merged_marks(row, [source], live) == {CLEAN_OF: ['gone']}
+    merged = lambda target: beside.merged_marks(None, Markers(), target, [source], live)
+    assert merged({**row, UNMARKED: [mark]}) == {}
+    assert merged({**row, UNMARKED: [mark], CLEAN_OF: ['gone']}) == {}
+    assert merged({**row, CLEAN_OF: ['other']}) == {}
+    assert merged(row) == {CLEAN_OF: ['gone']}
+
+
+@pytest.mark.parametrize(
+    'unchecked, clean',
+    [
+        ({'left': ['mac card']}, False),
+        ({'left': [], 'blind': ['mac card']}, False),
+        ({'left': [], 'blind': ['joined before']}, False),
+        ({'left': None}, False),  # nobody has looked for neighbours yet
+        ({}, True),
+        ({'left': ['someone else'], 'blind': ['another']}, True),
+    ],
+)
+def test_a_merge_does_not_vouch_for_a_part_that_was_never_compared(unchecked, clean):
+    """The part of another device can repeat a deleted line, and no deleted time on its recordings says so."""
+    first = {
+        'id': 'first',
+        'started_at': at(0),
+        'finished_at': at(50),
+        'v3_recording_ids': ['live'],
+        CLEAN_OF: ['gone'],
+    }
+    joined = {'merge_metadata': {'source_conversation_ids': ['joined before']}}
+    second = {'id': 'mac card', 'started_at': at(0), 'finished_at': at(50), 'v3_recording_ids': ['mac']}
+    second['external_data'] = joined
+    marks = beside.merged_marks(None, Markers(gone=unchecked) if unchecked else Markers(), {}, [first, second], {})
+    assert marks == ({CLEAN_OF: ['gone']} if clean else {})
 
 
 @pytest.mark.parametrize(
@@ -944,14 +990,23 @@ async def test_a_deletion_whose_cut_is_still_owed_changes_no_neighbour(world):
 # ---- what stays hidden --------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    'extra',
-    [{'is_locked': True}, {'backfilled': True}, {'finalization_engine': 'go', 'finalization_owner_epoch': 1}],
-)
+@pytest.mark.parametrize('extra', [{'backfilled': True}, {'finalization_engine': 'go', 'finalization_owner_epoch': 1}])
 async def test_a_neighbour_this_step_may_not_write_stays_hidden(world, extra):
     beside_each_other(world, 'before', title=f'The {SECRET}', **extra)
     world.delete('gone')
     assert world.shown() == ('', '') and world.cards['kept']['structured']['title'] == f'The {SECRET}'
+
+
+async def test_a_locked_neighbour_loses_the_deleted_words_too(world):
+    """No notes are written while it is locked. A payment opens it, and then nothing deleted may be in it."""
+    beside_each_other(world, 'before', shared=True, title=f'The {SECRET}', is_locked=True)
+    client = world.firestore()
+    world.delete('gone', client=client)
+    card = world.cards['kept']
+    assert card[CLEAN_OF] == ['gone'] and UNCHECKED not in marker(client)
+    assert not card['v3_process_pending'] and policy.NOTES_AFTER_ERASURE not in card and not world.wakes
+    card['is_locked'] = False
+    assert world.shown()[0] and OWN in str(world.view('kept')['transcript_segments']) and not world.leaks()
 
 
 CLOSED_EARLY = {QUARANTINE_FIELD: True, 'home_hidden': True, 'home_hidden_reason': QUARANTINE_REASON}
@@ -1465,6 +1520,7 @@ async def test_a_neighbour_waits_only_for_a_check_that_will_reach_it(world, left
         world.delete('gone', client=client)
     if left:
         marker(client)[UNCHECKED]['left'] = left
+        client.rows.setdefault(path('conversations', 'another one'), {'id': 'another one'})
     world.delete('last', client=client)
     world.reload(client)
     reached = left != ['another one']
@@ -1813,8 +1869,10 @@ def test_where_a_conversation_went_is_followed_to_the_end():
     }
     client.rows.update({path('conversations', cid): row for cid, row in rows.items()})
     client.rows.update({path('deleted_conversations', cid): row for cid, row in marks.items()})
-    coll = client.collection('users').document('u').collection('conversations')
-    where = lambda *cids: beside._now_in(client, coll, 'u', cids)
+    user = client.collection('users').document('u')
+    where = lambda *cids: beside._now_in(
+        user.collection('deleted_conversations'), user.collection('conversations'), cids, client=client
+    )
     assert where('here') == where('moved') == where('again', 'here') == where('joined') == {'here'}
     assert where('loop') == where('deleted') == where('erased') == where() == set()
     assert where('here', 'kept') is None and where('here', 'nobody') is None
@@ -1927,7 +1985,7 @@ async def test_every_conversation_a_build_writes_is_offered_the_marks(world):
     world.delete('gone')
     offered = []
 
-    def carry(rows, cards):
+    def carry(rows, cards, retire):
         offered.extend(cid for cid, card in cards.items() if card.get(UNMARKED))
         for row in rows:
             row[UNMARKED] = [{'conversation_id': 'gone', 'start': at(1), 'end': at(2)}]

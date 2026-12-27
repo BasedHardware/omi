@@ -143,7 +143,7 @@ func (c *Cards) gather(cid string, ids []string, row readmodel.Row) (*claims, er
 			return nil, err
 		}
 	}
-	if err := out.leaveOut(as[[]any](row[unmarked])); err != nil {
+	if err := out.leaveOut(row[unmarked]); err != nil {
 		return nil, err
 	}
 	if len(out.others) == 0 {

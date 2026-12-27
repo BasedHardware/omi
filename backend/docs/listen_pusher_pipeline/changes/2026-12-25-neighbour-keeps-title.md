@@ -6,7 +6,8 @@ every living conversation whose time touches such a span, on every read, and not
 After a [conversation erasure](../conversation-lifecycle.md#accepted-conversation-erasure) commits its cut,
 `conversations_v3_beside_deletion.py` checks the other conversations on those recordings.
 It also checks nearby conversations on other devices. A merge skips this step: the merged conversation takes the lines in
-`v3_beside_unmarked` over from its parts, and counts as clean of a deletion only if every part in the deleted time does.
+`v3_beside_unmarked` over from its parts, and counts as clean of a deletion only if every part in the deleted time does
+and the check of that deletion is not still owed to one of the parts, or to a conversation merged into one before.
 
 - **Shared recordings.** Lines that overlap deleted time leave the stored transcript. A later line that starts
   exactly where a marked one ends stays. The conversation gets a new title and summary from the remaining lines.
@@ -40,18 +41,41 @@ that never had notes gets its first ones as usual.
 
 **Time.** The delete request waits at most 2 seconds for this step before the erasure and 1 second after it. The work
 goes on in the background for up to 25 seconds. The commit of the deletion lists what is to be looked at on its marker,
-and the delayed purge of the same deletion finishes what is still listed. The deleted words are gone by then, so a
-conversation that could not be compared with them loses its title, its summary and all its template results. It gets a
-new title and summary; the template results are not made again.
+and the delayed purge of the same deletion finishes what is still listed, in up to five passes (`NEIGHBOUR_ATTEMPTS`).
+What is left after those stays on the marker, and the conversation stays without title and summary. The deleted words are
+gone by then, so a conversation that could not be compared with them loses its title, its summary and all its template
+results. It gets a new title and summary; the template results are not made again.
+
+A conversation counts as clean only after a comparison. When the words are gone and another device recorded a line at the
+same time, nothing can tell whether that line repeats them. The conversation then does not name the deletion as done, and
+the marker lists it under `blind`: later passes, a merge and the next deletion do not count it as clean either, and it is
+not looked at again. A line said before or after the deleted conversation is no reason for this; the marker keeps the
+time of the last deleted line (`last_said`), as one can run past the end.
+
+The builder merges two closed conversations only if both are clean of the same deletions. One that takes over a retired
+conversation stays clean only of what that one was clean of too. The builder leaves the trace of its merge on the
+conversation that went, so a later merge or deletion follows the marker's list to where those conversations are now. If
+that is unknown, or the list is longer than 50, the conversation does not count as clean.
 
 A pass visits no conversation that already names the deletion, and it writes down what is left even when its time is up,
 so the next one goes on from there. It follows a conversation that was merged in between to where its lines are now. A
-delete that is repeated keeps the unmarked lines of the first one: only its marker still knows them.
+delete that is repeated keeps the unmarked lines of the first one: only its marker still knows them. If the first one
+could not read the words and the repeated one can, the exact lines take the place of the whole time (`exact`).
 
 **Words that come too late.** The request waits one second for the deleted words. Until they are read, the marker names
 the whole time of the deleted conversation. The work in the background reads them again and puts the exact lines there. If
 they cannot be read at all, a conversation on the same recording is not shown its part of that time. Its own lines stay
 stored.
+
+**Lines without an id.** Only its time can name such a line, so everything said in that time is left out.
+
+**Locked conversations.** They lose the deleted lines like the others. No notes are owed: a notes pass skips a locked
+conversation, and it gets them when it is opened later.
+
+**Summaries made while the page is open.** The summary on opening and the live catch-up read the stored transcript
+themselves. Both ask the reader's rule before the model is called, and again right before the result is stored. While a
+deleted line is still stored, or when that cannot be read, they answer that there is no summary now and store nothing.
+Finished notes and a finished live recap are given out as the conversation page would show them.
 
 **Transcripts in parts.** They are not edited here. The conversation names the lines it would have lost, and readers leave
 them out together with title and summary.
@@ -65,7 +89,7 @@ New fields, none of which holds readable text:
 | `v3_notes_void_before` | conversation | The content revision at which a deletion invalidated an earlier notes pass. A pass that read an older one stores nothing. |
 | `v3_rewrite_was_quiet` | conversation | These notes replace earlier ones. Holds the value `v3_quiet_repair` gets back when they are stored. |
 | `v3_beside_unmarked` | conversation | Deleted lines whose recording has no room for a mark, by id. The builder and the readers leave out exactly these lines; title and summary are withheld only while one of them is stored. An entry without ids is the whole time of a deleted conversation whose words nobody could read: readers cut it. |
-| `v3_beside_unchecked` | deletion marker | The recordings and the time whose conversations are still to be looked at, the lines without a mark, later the ids of those left. |
+| `v3_beside_unchecked` | deletion marker | The recordings and the time whose conversations are still to be looked at, the lines without a mark, when the last line ended, later the ids of those left and of those nobody can compare any more. |
 | `v3_notes_beside` | deletion marker | The conversations to wake once the erasure is done. |
 | `v3_beside_deleted_spans` | recording | Deleted time on another recording of a neighbour. The outline skips it like `deleted_spans`. Sound and readers ignore it. |
 | `v3_deleted_lines` | recording | Deleted lines inside time a neighbour owns: id, time and a keyed hash. The outline skips them. |
@@ -75,7 +99,7 @@ The line marks are written in the commit that holds the deletion mark and the cu
 
 **Room for the marks.** They may use half of the space `conversation_headroom.py` keeps free. A nearly full recording
 gets marks with the id alone. Without room for those the conversation is not marked as clean, so its title and summary
-stay hidden, and the marker keeps it for another look.
+stay hidden, and the marker keeps it for another look, within the five passes of the purge.
 
 A line whose recording has no room for a mark is named on the conversation instead, with its id, its time and a keyed
 hash (`v3_beside_unmarked`). Every later builder pass and every reader leaves out these lines and no other. Beyond 100
@@ -87,6 +111,8 @@ look reaches any conversation in their time, also one a builder pass made in bet
 conversation page. A search result keeps a title that was written again.
 
 **Go.** The detail read in `apid` follows the rule too (`readmodel/disclosure`, held to Python by `TestPythonAnswers`).
+In both a mark of an unknown shape hides the conversation, and a transcript that was not decoded counts as one that holds
+a named line.
 Release `apid` before the backend: an older one hides the new title and summary and does not know `v3_beside_unmarked`.
 
 **An earlier deletion nearby.** One whose own check is finished is cleaned up together with the new one. One whose check
@@ -102,5 +128,6 @@ A failure, unreadable words or a recording without room for the marks count as
 `omi_fallback_total{from="rewrite",to="hidden"}`. Under a legal hold nothing is cut and nothing here runs, and each neighbour's own transaction reads the hold again. While a cut is still owed (an accepted
 deletion, or a recording without room), this step waits for the cut; a neighbour in deleted time is hidden meanwhile.
 
-There is no flag and no backfill. The tests are in `backend/tests/unit/test_conversations_v3_beside_deletion.py`
-and `backend/tests/integration/test_card_delete_atomic_firestore.py`.
+There is no flag and no backfill. The tests are in `backend/tests/unit/test_conversations_v3_beside_deletion.py`,
+`test_conversations_v3_uncompared_neighbours.py` and `test_summary_stream_deleted_lines.py` beside it, and
+`backend/tests/integration/test_card_delete_atomic_firestore.py`.

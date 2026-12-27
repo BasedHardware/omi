@@ -174,6 +174,8 @@ def test_surface_3_and_4_summary_push_memories_tasks_excluded(monkeypatch):
         assert relevance_content.exclude_from_derived('owner-synth', q_doc, consumer=consumer) is True
 
     monkeypatch.setattr(v3_summary, 'prepare', MagicMock(side_effect=AssertionError('must not acquire lease')))
+    disclosure = v3_summary.media_disclosure
+    monkeypatch.setattr(disclosure, 'read_card', lambda uid, cid, row, **kw: disclosure.CardRead(row))
 
     async def _collect():
         frames = []

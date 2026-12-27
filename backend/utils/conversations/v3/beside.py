@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from database.conversation_disclosure import UNMARKED
+from database.conversation_disclosure import CLEAN_OF, UNMARKED
 from database.conversations_v3_unread_lines import BESIDE
 
 
@@ -17,8 +17,20 @@ def name(recordings: Mapping[str, dict[str, Any]], cards: Mapping[str, Mapping[s
     return recordings.values()
 
 
-def carry(rows: Iterable[dict[str, Any]], cards: Mapping[str, Mapping[str, Any]]) -> None:
-    """Give each planned conversation the entries that lie in its time, so that no later pass is without them."""
+def carry(
+    rows: Iterable[dict[str, Any]],
+    cards: Mapping[str, Mapping[str, Any]],
+    retire: Mapping[str, Mapping[str, Any]] | None = None,
+) -> None:
+    """Give each planned conversation the entries that lie in its time, so that no later pass is without them.
+
+    One that takes over a retired conversation is clean only of the deletions that this one is clean of too.
+    """
+    survivors = {row['id']: row for row in rows if row.get(CLEAN_OF)}
+    for cid, patch in (retire or {}).items():
+        if survivor := survivors.get(patch.get('sync_merged_into')):
+            clean = (cards.get(cid) or {}).get(CLEAN_OF) or ()
+            survivor[CLEAN_OF] = [deleted for deleted in survivor[CLEAN_OF] if deleted in clean]
     marked = [card for card in cards.values() if card.get(UNMARKED)]
     for row in rows if marked else ():
         start, end, known = row.get('started_at'), row.get('finished_at'), list(row.get(UNMARKED) or ())
