@@ -1283,3 +1283,11 @@ def test_skipped_local_hour_is_due_once_at_spring_forward():
         wall['now'] = jump + timedelta(minutes=15)  # missed the transition tick
         asyncio.run(n.send_daily_summary_notification())
         assert sorted(reads) == [([zone], 2), ([zone], 3)]
+
+
+def test_repeated_midnight_includes_both_occurrences():
+    with _loaded_job() as (n, *_):
+        day = datetime(2026, 11, 1).date()
+        start, end = n.local_day_bounds_utc(day, 'America/Havana')
+        assert start == datetime(2026, 11, 1, 4, tzinfo=timezone.utc)
+        assert end + timedelta(microseconds=1) == start + timedelta(hours=25)

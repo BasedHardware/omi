@@ -187,6 +187,7 @@ from utils.other.notifications import (
     bound_daily_summary_conversations,
     generate_daily_summary_on_demand,
     local_day_bounds_utc,
+    local_day_start,
 )
 from models.notification_message import NotificationMessage
 from models.daily_summary import DailySummariesResponse, DailySummaryResponse
@@ -2032,9 +2033,8 @@ def test_daily_summary(
         try:
             user_tz = pytz.timezone(time_zone_name)
             if target_date:
-                # Use the specified date
                 date_str = target_date.strftime('%Y-%m-%d')
-                start_of_day = user_tz.localize(datetime.combine(target_date, time.min))
+                start_of_day = local_day_start(target_date, user_tz)
                 end_of_day = user_tz.localize(datetime.combine(target_date, time.max))
             else:
                 # Use local day boundaries (midnight-to-midnight)
@@ -2046,7 +2046,7 @@ def test_daily_summary(
                 else:
                     display_date = now_in_user_tz.date()
                 date_str = display_date.strftime('%Y-%m-%d')
-                start_of_day = user_tz.localize(datetime.combine(display_date, time.min))
+                start_of_day = local_day_start(display_date, user_tz)
                 end_of_day = user_tz.localize(datetime.combine(display_date, time.max))
 
             start_date_utc = start_of_day.astimezone(pytz.utc)
@@ -2451,7 +2451,7 @@ def regenerate_daily_summary(
     if time_zone_name:
         try:
             user_tz = pytz.timezone(time_zone_name)
-            start_of_day = user_tz.localize(datetime.combine(target_date, time.min))
+            start_of_day = local_day_start(target_date, user_tz)
             end_of_day = user_tz.localize(datetime.combine(target_date, time.max))
             start_date_utc = start_of_day.astimezone(pytz.utc)
             end_date_utc = end_of_day.astimezone(pytz.utc)

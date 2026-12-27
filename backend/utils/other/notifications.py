@@ -59,6 +59,17 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def local_day_start(display_date, user_tz):
+    """Use the first midnight on a fold, keeping pytz's forward resolution for gaps."""
+    midnight = datetime.combine(display_date, time.min)
+    try:
+        return user_tz.localize(midnight, is_dst=None)
+    except pytz.AmbiguousTimeError:
+        return min(user_tz.localize(midnight, is_dst=True), user_tz.localize(midnight, is_dst=False))
+    except pytz.NonExistentTimeError:
+        return user_tz.localize(midnight)
+
+
 def local_day_bounds_utc(display_date, tz_name: Optional[str]):
     """Midnight-to-midnight of ``display_date`` in the user's timezone, as UTC datetimes.
 
@@ -67,7 +78,7 @@ def local_day_bounds_utc(display_date, tz_name: Optional[str]):
     if tz_name:
         try:
             user_tz = pytz.timezone(tz_name)
-            start_of_day = user_tz.localize(datetime.combine(display_date, time.min))
+            start_of_day = local_day_start(display_date, user_tz)
             end_of_day = user_tz.localize(datetime.combine(display_date, time.max))
             return start_of_day.astimezone(pytz.utc), end_of_day.astimezone(pytz.utc)
         except Exception as e:
