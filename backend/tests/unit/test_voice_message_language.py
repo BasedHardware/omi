@@ -91,6 +91,7 @@ def chat():
         "utils.other.storage": MagicMock(),
         "utils.retrieval.graph": MagicMock(),
         "utils.stt.pre_recorded": MagicMock(),
+        "utils.stt.spoken_question": MagicMock(),
     }
     fakes.update(_build_google_stubs())
 

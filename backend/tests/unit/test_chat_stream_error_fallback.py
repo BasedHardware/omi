@@ -97,6 +97,7 @@ def _make_client():
     pre_recorded.prerecorded_from_bytes = MagicMock(return_value=[{'word': 'hello'}])
     pre_recorded.get_prerecorded_service = MagicMock(return_value=('parakeet', 'en', 'parakeet'))
     pre_recorded.PrerecordedSTTConfigurationError = type('PrerecordedSTTConfigurationError', (Exception,), {})
+    _install('utils.stt.spoken_question').recognise_question = lambda recognise, path, **options: recognise()
 
     common.usage_tracker.track_usage = MagicMock()
 

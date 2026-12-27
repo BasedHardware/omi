@@ -37,6 +37,7 @@ from utils.stt.pre_recorded import (
 from utils.stt.allowance_session import current as current_allowance_operation
 from utils.stt.credit_lines import is_credit_line
 from utils.stt.parakeet_request_metrics import parakeet_caller
+from utils.stt.spoken_question import recognise_question
 from utils.stt.outcomes import (
     TranscriptionFailure,
     TranscriptionOutcome,
@@ -200,13 +201,20 @@ def _transcribe_voice_message_url(
     wants_language = is_multi and detect_language
     try:
         with parakeet_caller('voice_message'):
-            result = prerecorded(
-                url,
-                diarize=False,
+            result = recognise_question(
+                lambda: prerecorded(
+                    url,
+                    diarize=False,
+                    language=stt_language,
+                    return_language=wants_language,
+                    model=stt_model,
+                    **({"return_provider": True} if return_provider else {}),
+                ),
+                path,
+                provider=provider,
                 language=stt_language,
                 return_language=wants_language,
-                model=stt_model,
-                **({"return_provider": True} if return_provider else {}),
+                return_provider=return_provider,
             )
         if return_provider:
             words_result, served_provider, served_model = result
