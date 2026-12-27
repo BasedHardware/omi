@@ -442,6 +442,7 @@ func TestOnlyAnInferredDeletionIsCounted(t *testing.T) {
 		"after the reply":     {false, inferred, "modulate paid=true 1"},
 		"with a notice since": {false, func(f *handoverFixture) { inferred(f); f.notice("card") }, ""},
 		"confirmed since":     {false, func(f *handoverFixture) { inferred(f); f.exec("UPDATE session_privacy_purges SET fenced_at=now()") }, ""},
+		"no purge row":        {false, func(f *handoverFixture) { inferred(f); f.exec("DELETE FROM session_privacy_purges") }, ""},
 		"a notice alone":      {false, func(f *handoverFixture) { f.notice("card") }, ""},
 		"an owner's deletion": {false, func(f *handoverFixture) {
 			inferred(f)

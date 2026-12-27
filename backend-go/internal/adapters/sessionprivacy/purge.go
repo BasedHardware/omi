@@ -112,6 +112,12 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 		if inferred {
 			var deleted bool
 			deleted, wait, err = s.verify(ctx, tx, e, uid, conversation)
+			// Only the check holding this row can establish that an operator may return it.
+			// Writing restore after commit could overwrite a newer deletion verdict.
+			if err == nil && wait == errRestore {
+				_, err = tx.Exec(ctx, waitPurgeSQL(), string(WaitRestore), uid, conversation)
+				wait = nil
+			}
 			if err != nil || !deleted {
 				return err
 			}
@@ -227,7 +233,7 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 		return nil, err
 	}
 	if !locked {
-		_, err = tx.Exec(ctx, `UPDATE session_privacy_purges SET retry_at=clock_timestamp()+interval '30 seconds'
+		_, err = tx.Exec(ctx, `UPDATE session_privacy_purges SET wait_reason=NULL,retry_at=clock_timestamp()+interval '30 seconds'
 			WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
 		return nil, err
 	}

@@ -64,6 +64,10 @@ BEGIN
 	SELECT count(*) INTO ended FROM session_chunks WHERE uid = owner AND session_id = ANY (named)
 		AND state = 'failed' AND settled_at >= marked;
 
+	IF EXISTS (SELECT FROM session_chunks WHERE uid = owner AND chunk_key = ANY (keys)
+			AND metadata ? 'free_settled' AND metadata ? 'free_reserved' AND NULLIF(metadata->>'free_period','') IS NULL) THEN
+		RAISE EXCEPTION 'refused: missing reservation period';
+	END IF;
 	DELETE FROM session_privacy_purges WHERE uid = owner AND conversation_id = card;
 	UPDATE sessions SET deleted_at = NULL, last_chunk_at = clock_timestamp() WHERE uid = owner AND session_id = ANY (named);
 	-- A held piece keeps its hold and its deadline. A paid Soniox job is resumed only while the sweep will leave it alone.

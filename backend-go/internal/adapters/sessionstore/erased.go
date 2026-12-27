@@ -22,7 +22,9 @@ type erasedReply struct {
 
 // inferredDeletion is true while a recording counts as deleted only because a publication did not find its card. A notice,
 // or the cleanup's own check of the card, confirms the deletion.
-const inferredDeletion = `NOT EXISTS(SELECT FROM session_privacy_purges p WHERE p.uid=s.uid
+const inferredDeletion = `EXISTS(SELECT FROM session_privacy_purges p WHERE p.uid=s.uid
+ AND p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')) AND p.inferred AND p.fenced_at IS NULL AND p.finished_at IS NULL)
+ AND NOT EXISTS(SELECT FROM session_privacy_purges p WHERE p.uid=s.uid
  AND p.conversation_id IN ('',s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')) AND (NOT p.inferred OR p.fenced_at IS NOT NULL))`
 
 // RegisterInferredDeletions exports the count of answers and sends refused for a deletion that nobody confirmed. Each one

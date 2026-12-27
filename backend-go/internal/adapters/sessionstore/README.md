@@ -94,18 +94,18 @@ notice of a real deletion can be late, so the mark counts at once: answers are r
 end as `failed` and new audio is refused. The cleanup then reads the card (`verify` in workerd). When the card is alive it
 erases nothing and waits with `restore`. No code ever clears the mark, because a notice could still be on its way.
 
-- **Seen by**: `omi_session_inferred_deletion_refusals_total{route,paid}` counts every piece that was closed while nothing
-  but a missing card spoke for the deletion. `paid="true"` is a reply that we paid for and threw away. The alert
+- **Seen by**: `omi_session_inferred_deletion_refusals_total{route,paid}` counts refused sends and replies when only a missing
+  card indicated deletion. It excludes waiting pieces closed before a claim. `paid="true"` is a reply that we paid for and threw away. The alert
   `omi-go-session-inferred-deletion` fires on the first one, and while a card waits with `restore`. A deletion whose notice
-  comes late counts too, so a count alone does not prove a wrong mark. `restore` does.
+  comes late counts too, so a count alone does not prove a wrong mark. `restore` means the last check found a live card.
 - **Returned by**: `inferred_deletion_return.sql`, by hand, for one card, with an approval of its own. It refuses unless the
   cleanup read the card alive within the last hour, and when a notice, cloud sync off, an account deletion, a retention
   block or a handback to Python covers the recording. A legal hold does not stop it, as it erases nothing.
 - **Money**: a closed piece was never counted for its owner. It is counted once, when it completes after the return, and
   the return takes the month's reserved seconds again only if they had been given back. We pay a second time for a reply
   that was thrown away.
-- **Limits**: a piece comes back only while its staged audio exists, which the bucket deletes by age. A piece that failed
-  for good while the mark was there gets new attempts. Journal and held-backfill audio stays closed and has its own
+- **Limits**: a piece comes back only while its staged audio exists, which the bucket deletes by age. A failed piece gets new
+  attempts subject to its original allowance deadline. Expired holds still require a fresh upload. Journal and held-backfill audio stays closed and has its own
   handback. A phone that was refused keeps its file and does not send it again on its own. A mark without a card id has no
   cleanup row, so this file refuses it. After the return, a publication that again does not find the card marks it again.
 
