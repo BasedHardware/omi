@@ -307,6 +307,10 @@
     "policy": "storage",
     "reason": "Check only the retention marker on the owner-scoped capture in the transaction that promotes a waiting recovery or wakes a partial coordinator."
   },
+  "backend/database/record_resume_reads.py:collection": {
+    "policy": "storage",
+    "reason": "Check the authenticated owner's nearby recording IDs, times, upload and hold metadata in the retry transaction. An ambiguous interval keeps audio on the phone. No conversation content is returned."
+  },
   "backend/database/record_seal_worker.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
