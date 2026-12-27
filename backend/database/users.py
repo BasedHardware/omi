@@ -52,6 +52,16 @@ from database.batch_account_authority import (
     mutate_account_authority,
     write_account_authority,
 )
+from database.ai_profile_current import (
+    SOURCE_EXPLORATION,
+    SOURCE_USER_EDIT,
+    USER_TEXT,
+    current_profile,
+    exploration_read_at,
+    require_current,
+    usable_profile,
+    user_text,
+)
 from database.conversation_effect_fence import (
     AccountUnavailable,
     ConversationEffectFenced,
@@ -3561,12 +3571,34 @@ def get_ai_user_profile(uid: str) -> Optional[dict]:
     # DESIGN DECISION: cache only the low-risk ai_user_profile projection.
     # Avoid full user-doc caching because high-risk entitlement/BYOK/privacy
     # fields live on the same Firestore document.
-    return get_or_fetch(_USER_AI_PROFILE_CACHE, uid, lambda: _get_ai_user_profile_from_firestore(uid))
+    # The check for deleted conversations is live: a cached copy must not outlast a deletion.
+    return usable_profile(
+        uid, get_or_fetch(_USER_AI_PROFILE_CACHE, uid, lambda: _get_ai_user_profile_from_firestore(uid)), client=db
+    )
+
+
+def ai_user_profile_for_schedule(uid: str) -> Optional[dict]:
+    """``get_ai_user_profile`` to see whether a new one is due. Its text is not for use: the check can be minutes old."""
+    stored = get_or_fetch(_USER_AI_PROFILE_CACHE, uid, lambda: _get_ai_user_profile_from_firestore(uid))
+    return usable_profile(uid, stored, client=db, lately=True)
+
+
+def get_checked_ai_user_profile(uid: str) -> Optional[dict]:
+    """``get_ai_user_profile`` for a decision to replace it: an unreadable check raises, it is not an absent profile."""
+    stored = get_or_fetch(_USER_AI_PROFILE_CACHE, uid, lambda: _get_ai_user_profile_from_firestore(uid))
+    return current_profile(uid, stored, client=db)
 
 
 def get_ai_user_profile_fresh(uid: str) -> Optional[dict]:
-    """Uncached read for read-modify-write and refresh cadence decisions."""
+    """Uncached stored value for read-modify-write. To use its text, pass it through ``usable_profile``."""
     return _get_ai_user_profile_from_firestore(uid)
+
+
+def get_ai_user_profile_and_time(uid: str) -> tuple[Optional[dict], Optional[str]]:
+    """The stored value, and the database's clock at that read: a deletion that commits later was not seen."""
+    doc = db.collection('users').document(uid).get(['ai_user_profile'])
+    at = getattr(doc, 'read_time', None)
+    return (doc.to_dict() or {}).get('ai_user_profile'), at.isoformat() if isinstance(at, datetime) else None
 
 
 def update_ai_user_profile(
@@ -3579,16 +3611,24 @@ def update_ai_user_profile(
     """Update AI user profile.  Only writes non-None fields (partial update).
 
     ``source`` records who wrote the text (``user_edit``/``exploration`` from clients);
-    a legacy PATCH without one is recorded as ``client``.
+    a legacy PATCH without one is recorded as ``client``. Returns what a read returns now:
+    empty while text from before a deletion waits to be written again.
     """
     # Read existing profile directly from Firestore — never from cache — because
     # this is a read-modify-write path. Using a stale cached projection here
     # could overwrite newer profile fields.
     existing = _get_ai_user_profile_from_firestore(uid) or {}
     if profile_text is not None:
-        existing.pop('source_memory_ids', None)
+        own = user_text(existing)
+        read_at = exploration_read_at(profile_text, existing) if source == SOURCE_EXPLORATION else None
+        for field in ('source_memory_ids', 'sources_read_at', USER_TEXT):
+            existing.pop(field, None)
         existing['profile_text'] = profile_text
         existing['source'] = source or 'client'
+        if read_at:
+            existing['sources_read_at'] = read_at
+        if own and source != SOURCE_USER_EDIT:
+            existing[USER_TEXT] = own
     if generated_at is not None:
         existing['generated_at'] = generated_at
     elif profile_text is not None and source:
@@ -3598,7 +3638,7 @@ def update_ai_user_profile(
     user_ref = db.collection('users').document(uid)
     user_ref.update({'ai_user_profile': existing})
     invalidate(_USER_AI_PROFILE_CACHE, uid)
-    return existing
+    return usable_profile(uid, existing, client=db) or {}
 
 
 @transactional
@@ -3623,6 +3663,7 @@ def _write_ai_user_profile_if_unchanged_txn(
     current = (snapshot.to_dict() or {}).get('ai_user_profile') or {}
     if str(current.get('profile_text') or '').strip() != expected_text:
         return False
+    require_current(uid, profile, client=client)
     transaction.update(user_ref, {'ai_user_profile': profile})
     return True
 
@@ -3636,7 +3677,10 @@ def write_ai_user_profile_if_unchanged(
     conversation_inputs: tuple[ProfileConversationInput, ...] = (),
     firestore_client: Any = None,
 ) -> bool:
-    """Replace the generated profile if the account, source inputs and stored text are current."""
+    """Replace the generated profile if the account, source inputs and stored text are current.
+
+    Raises ``ProfileSourcesDeleted`` when a conversation was deleted since the sources were read.
+    """
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     written = _write_ai_user_profile_if_unchanged_txn(
         client.transaction(), client, uid, expected_text, profile, effect_source, conversation_inputs

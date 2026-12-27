@@ -247,7 +247,7 @@ def memory_stack(memory_module, monkeypatch):
     monkeypatch.setattr(pc, 'MemoryService', lambda **_: service)
     monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda *_: 'en')
     monkeypatch.setattr(pc.notification_db, 'get_user_time_zone', lambda *_: 'UTC')
-    monkeypatch.setattr(pc, 'get_user_name', lambda *_: 'David')
+    monkeypatch.setattr(pc, 'get_user_name', lambda *_, **__: 'David')
     monkeypatch.setattr(pc, 'conversation_known_spellings', lambda *_: 'Omi')
     monkeypatch.setattr(pc, '_stored_meeting_context', lambda *_: None)
     monkeypatch.setattr(pc, 'rich_roster_inputs', lambda *_: (None, False))

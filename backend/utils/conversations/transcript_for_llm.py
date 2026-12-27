@@ -326,15 +326,22 @@ def owner_safe_transcript_segments(
     return rendered, ''
 
 
+_UNSET: Any = object()
+
+
 def conversation_transcript_for_llm(
     uid: str,
     conversation: _TranscriptSource,
     people: Optional[List[Person]] = None,
+    owner_name: Optional[str] = _UNSET,
     *,
     include_timestamps: bool = False,
 ) -> str:
-    """Build a transcript string for LLM prompts using the user's configured name."""
-    user_name = get_user_name(uid, use_default=False)
+    """Build a transcript string for LLM prompts using the user's configured name.
+
+    A caller that renders the same conversation twice looks the name up once and passes it as ``owner_name``.
+    """
+    user_name = get_user_name(uid, use_default=False) if owner_name is _UNSET else owner_name
     segments = getattr(conversation, 'transcript_segments', None)
     canonical = canonical_prompt_segments(segments) if segments else []
     if segments and (len(canonical) != len(segments) or speaker_role_projection(segments) is not None):
@@ -350,13 +357,11 @@ def conversation_transcript_for_llm(
     return conversation.get_transcript(include_timestamps, people=people, user_name=user_name)
 
 
-_UNSET = object()
-
-
 def conversation_transcript_and_speaker_map(
     uid: str,
     conversation: Any,
     people: Optional[List[Person]] = None,
+    owner_name: Optional[str] = _UNSET,
     *,
     mark_wake_words: bool = False,
 ) -> tuple[str, dict[str, Optional[str]]]:
@@ -372,10 +377,10 @@ def conversation_transcript_and_speaker_map(
     """
     segments = getattr(conversation, 'transcript_segments', None) or []
     if not segments:
-        return conversation_transcript_for_llm(uid, conversation, people), {}
+        return conversation_transcript_for_llm(uid, conversation, people, owner_name), {}
 
     segments = canonical_prompt_segments(segments)
-    profile_name = get_user_name(uid, use_default=False)
+    profile_name = get_user_name(uid, use_default=False) if owner_name is _UNSET else owner_name
     people_map = {person.id: person.name for person in people} if people else {}
     segments, _ = (
         owner_safe_transcript_segments(segments) if speaker_role_projection(segments) is not None else (segments, '')
@@ -424,9 +429,10 @@ def conversation_transcripts_for_llm(
     people: Optional[List[Person]] = None,
 ) -> tuple[str, str, dict[str, Optional[str]]]:
     """Return the normal transcript, the compact task transcript, and its speaker map."""
-    normal_transcript = conversation_transcript_for_llm(uid, conversation, people)
+    owner_name = get_user_name(uid, use_default=False)
+    normal_transcript = conversation_transcript_for_llm(uid, conversation, people, owner_name)
     compact_transcript, speaker_map = conversation_transcript_and_speaker_map(
-        uid, conversation, people, mark_wake_words=True
+        uid, conversation, people, owner_name, mark_wake_words=True
     )
     return normal_transcript, compact_transcript, speaker_map
 

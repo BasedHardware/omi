@@ -26,12 +26,14 @@ import (
 )
 
 type journalBench struct {
-	store  *reviewstore.ChangesStore
-	after  map[string]func() // Runs when a read of this collection returned.
-	raw    docstoretest.Bench
-	reads  *atomic.Int64
-	writes *atomic.Int64
-	now    time.Time
+	store *reviewstore.ChangesStore
+	// withClock is the same store on another clock.
+	withClock func(clock.Clock) *reviewstore.ChangesStore
+	after     map[string]func() // Runs when a read of this collection returned.
+	raw       docstoretest.Bench
+	reads     *atomic.Int64
+	writes    *atomic.Int64
+	now       time.Time
 }
 
 const journalOwner = "uid-test-journal"
@@ -64,10 +66,24 @@ func openJournal(t *testing.T) journalBench {
 		}
 	})
 	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	withClock := func(clk clock.Clock) *reviewstore.ChangesStore {
+		return reviewstore.NewChanges(docs, clk, journalTestSecret(), reviewstore.DreamAudience{})
+	}
 	return journalBench{
-		store: reviewstore.NewChanges(docs, clock.Fixed{T: now}, journalTestSecret(), reviewstore.DreamAudience{}),
+		store: withClock(clock.Fixed{T: now}), withClock: withClock,
 		after: after, raw: raw, reads: reads, writes: writes, now: now,
 	}
+}
+
+// ticking is a clock on which five seconds pass between two looks.
+type ticking struct {
+	clock.System
+	now time.Time
+}
+
+func (c *ticking) Now() time.Time {
+	c.now = c.now.Add(5 * time.Second)
+	return c.now
 }
 
 func journalTestSecret() string { return "test-encryption-secret-for-e2e-testing-32chars!" }
@@ -91,6 +107,21 @@ func (b journalBench) row(t *testing.T, owner, id string, at time.Time, fields m
 	}}
 	maps.Copy(row, fields)
 	b.seed(t, "users/"+owner+"/review_changes/"+journalID(id), row)
+}
+
+// quotedAt is when the conversation of every quote in these tests began.
+var quotedAt = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+func (b journalBench) conversation(t *testing.T, id string) {
+	t.Helper()
+	b.seed(t, "users/"+journalOwner+"/conversations/"+id, quotedRow(nil))
+}
+
+// quotedRow is the row of the conversation that every quote in these tests comes from.
+func quotedRow(fields map[string]any) map[string]any {
+	row := map[string]any{"started_at": quotedAt, "structured": map[string]any{"title": "Secret title"}}
+	maps.Copy(row, fields)
+	return row
 }
 
 func (b journalBench) page(t *testing.T, cursor string, reads int64) (review.ChangesPage, error) {
@@ -176,7 +207,7 @@ func TestJournalChangesEmptyAndDeletionFence(t *testing.T) {
 	assertJournalError(t, err, 503)
 }
 
-func TestJournalChangesDecodesEnvelopeAndRefusesCorruptLookahead(t *testing.T) {
+func TestJournalChangesDecodesEnvelopeBeforeACorruptLookahead(t *testing.T) {
 	b := openJournal(t)
 	const id = "opaque-🎷"
 	codec := crypt.New(journalTestSecret())
@@ -189,6 +220,7 @@ func TestJournalChangesDecodesEnvelopeAndRefusesCorruptLookahead(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.row(t, journalOwner, id, b.now, map[string]any{"change": map[string]any{"review_encrypted_v1": sealed}})
+	b.conversation(t, "synthetic")
 	page, err := b.page(t, "", 4)
 	assertJournalPage(t, page, err, []string{id}, "")
 	got := page.Changes[0]
@@ -196,14 +228,16 @@ func TestJournalChangesDecodesEnvelopeAndRefusesCorruptLookahead(t *testing.T) {
 		got.Diff.GroupKey == nil || *got.Diff.GroupKey != "title|strasse|gasse" {
 		t.Fatalf("decoded journal = %+v, diff = %+v", got, got.Diff)
 	}
+	ids := []string{id}
 	for i := 1; i < 30; i++ {
-		b.row(t, journalOwner, fmt.Sprint(i), b.now.Add(-time.Duration(i)*time.Minute), nil)
+		ids = append(ids, fmt.Sprint(i))
+		b.row(t, journalOwner, ids[i], b.now.Add(-time.Duration(i)*time.Minute), nil)
 	}
 	b.row(t, journalOwner, "corrupt", b.now.Add(-30*time.Minute), map[string]any{
 		"phase": "undo", "change": map[string]any{"review_encrypted_v1": "unreadable"},
 	})
-	_, err = b.page(t, "", 32)
-	assertJournalError(t, err, 500)
+	page, err = b.page(t, "", 34)
+	assertJournalPage(t, page, err, ids, "29")
 }
 
 func TestJournalSkipsAudienceForFilteredRows(t *testing.T) {
@@ -240,6 +274,7 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/merged", map[string]any{"sync_merged_into": "live"})
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/only-memory", map[string]any{"deleted_at": b.now})
 	b.seed(t, "users/uid-test-foreign/deleted_conversations/live", map[string]any{"deleted_at": b.now})
+	b.conversation(t, "live")
 	refs := func(kind string, ids ...string) map[string]any {
 		var out []any
 		for _, id := range ids {
@@ -363,7 +398,7 @@ func TestJournalReadsPastHiddenPages(t *testing.T) {
 	assertJournalPage(t, third, err, ids[90:], "")
 }
 
-func TestJournalStopsAfterTenHiddenPages(t *testing.T) {
+func TestJournalReadsPastEveryHiddenPage(t *testing.T) {
 	b := openJournal(t)
 	ids := b.journal(t, 302, func(i int) map[string]any {
 		switch {
@@ -376,11 +411,18 @@ func TestJournalStopsAfterTenHiddenPages(t *testing.T) {
 		}
 	})
 	b.seed(t, "users/"+journalOwner, map[string]any{"dream_canary": true}) // Hides Dream rows.
-	// Ten pages with one marker each, the account marker, and the profile once.
-	first, err := b.page(t, "", 10*(31+1)+1+1)
-	assertJournalPage(t, first, err, nil, ids[299])
-	second, err := b.page(t, ids[299], 2+2)
-	assertJournalPage(t, second, err, ids[300:], "")
+	// Ten hidden pages with one marker each, the account marker, the profile once, and the last page.
+	first, err := b.page(t, "", 10*(31+1)+1+1+2)
+	assertJournalPage(t, first, err, ids[300:], "")
+
+	// A first page is never empty with more behind it. A later one can be: the app goes on from there.
+	b.store = b.withClock(&ticking{now: b.now})
+	page, err := b.store.Changes(t.Context(), apitest.CallForTest(t, journalOwner), "")
+	if refusal, refused := errors.AsType[*apix.Error](err); !refused || refusal.Status != 503 || page.Changes != nil {
+		t.Errorf("page = %+v, err = %v; want a retryable 503", page, err)
+	}
+	page, err = b.store.Changes(t.Context(), apitest.CallForTest(t, journalOwner), ids[29])
+	assertJournalPage(t, page, err, nil, ids[89])
 }
 
 func TestJournalFailsWhenAMarkerCannotBeRead(t *testing.T) {

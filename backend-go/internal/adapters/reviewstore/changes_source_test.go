@@ -129,6 +129,7 @@ func TestJournalHidesMemoryCleanupsFromDeletedConversations(t *testing.T) {
 
 func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 	b := openJournal(t)
+	b.conversation(t, "live")
 	at := b.now.Format(time.RFC3339)
 	change := func(id, kind, before, after string, refs ...any) map[string]any {
 		return map[string]any{
@@ -254,7 +255,11 @@ func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 			b.seed(t, marker, map[string]any{"deleted_at": tc.deleted})
 		}
 		// Seven rows, the account marker, one task, one deletion marker, that conversation's mark, the memory and the newest deletion. wire also asserts zero writes.
-		_, changes := b.wire(t, 7+1+1+1+1+1+1)
+		reads := int64(7 + 1 + 1 + 1 + 1 + 1 + 1)
+		if len(tc.cut) < len(unnamed) {
+			reads++ // Whether the conversation of the quotes that are left is still there.
+		}
+		_, changes := b.wire(t, reads)
 		sameJSON(t, changes["named"], named)
 		if slices.Contains(tc.cut, "task") {
 			sameJSON(t, changes["task"], cut)

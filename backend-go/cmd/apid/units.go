@@ -132,7 +132,11 @@ func (b *batch) review() (apix.Unit, error) {
 	enabled := strings.EqualFold(strings.TrimSpace(os.Getenv("REVIEW_SURFACE_MODE")), "on")
 	spaces := strings.EqualFold(os.Getenv("SPACES_SYNC_API_ENABLED"), "true")
 	u := review.Unit(reviewstore.New(b.docs, c, b.secret, nil), enabled, true)
-	changes := review.ChangesUnit(reviewstore.NewChanges(b.docs, c, b.secret, reviewstore.DreamAudience{}), reviewstore.NewSpaces(nil, nil, c), enabled, spaces)
+	journal := reviewstore.NewChanges(b.docs, c, b.secret, reviewstore.DreamAudience{})
+	if b.redis != nil {
+		journal.Remembering(b.redis)
+	}
+	changes := review.ChangesUnit(journal, reviewstore.NewSpaces(nil, nil, c), enabled, spaces)
 	u.Routes = append(u.Routes, changes.Routes...)
 	u.Reasons = review.Reasons()
 	return u, nil

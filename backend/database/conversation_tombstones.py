@@ -115,6 +115,20 @@ def defer_batch_purges(uid: str) -> Iterator[List[str]]:
         _DEFERRED_BATCH_PURGES.reset(token)
 
 
+def record_import_removal(writer: Any, client: Any, uid: str) -> None:
+    """Say that imported conversations were removed, without naming one.
+
+    A marker of their own would keep them from being imported again. Without any record a text made from them,
+    such as the AI profile or a chat summary, would stay in use. Written with the removal it stands for.
+    """
+    now, removal_id = datetime.now(timezone.utc), str(uuid4())
+    writer.set(
+        client.collection('users').document(uid).collection(COLLECTION).document(removal_id),
+        # The times keep a search for a deleted recording from taking this for one of unknown date.
+        {**deletion_metadata(removal_id, {'created_at': now, 'started_at': now}, now), 'imports_removed': True},
+    )
+
+
 def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     """Keep the start bound for lost device matches, without copying donor IDs or content."""
     marker = {

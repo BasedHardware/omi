@@ -720,7 +720,7 @@ class TestRestListCursorContract:
             {**base, "server_input_source": "voice_upload", "from_external_integration": True},
             {**base, "server_input_source": "voice_upload"},
         ]
-        monkeypatch.setattr(rest.mcp_other_handlers.chat_db, "get_messages", lambda uid, **kw: rows)
+        monkeypatch.setattr(rest.mcp_other_handlers.chat_db, "iter_main_chat_batches", lambda *a, **k: iter([rows]))
         response = client.get("/v1/mcp/chat")
         assert response.status_code == 200
         data = response.json()
@@ -732,17 +732,21 @@ class TestRestListCursorContract:
         monkeypatch.setattr(rest.mcp_other_handlers.daily_summaries_db, "get_day_recording_count", lambda *a, **k: 137)
         monkeypatch.setattr(
             rest.mcp_other_handlers.chat_db,
-            "get_messages",
-            lambda uid, **kw: [
-                {
-                    "id": "m1",
-                    "text": "hi",
-                    "sender": "human",
-                    "type": "text",
-                    "created_at": NOW,
-                    "files_id": [],
-                }
-            ],
+            "iter_main_chat_batches",
+            lambda *a, **k: iter(
+                [
+                    [
+                        {
+                            "id": "m1",
+                            "text": "hi",
+                            "sender": "human",
+                            "type": "text",
+                            "created_at": NOW,
+                            "files_id": [],
+                        }
+                    ]
+                ]
+            ),
         )
         resp = client.get("/v1/mcp/chat")
         assert resp.status_code == 200 and isinstance(resp.json(), list)

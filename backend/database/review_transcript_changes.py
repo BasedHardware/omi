@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from google.cloud import firestore
 import json
 
-from database import memory_ledger, review_store as store
+from database import memory_ledger, review_exact_undo, review_store as store
 from database.legal_holds import DestructiveOperationInProgress
 from database.review_field_states import read_field_state, write_field_state
 from database.read_boundary import parse_payload_strict
@@ -213,18 +213,23 @@ def set_undone(uid, change_id, undone):
     result = {}
 
     def build(tx):
-        data = store.require_doc(uid, journal.get(transaction=tx).to_dict())
+        entry = journal.get(transaction=tx)
+        data = store.require_doc(uid, entry.to_dict())
+        receipt = data['transcript_overlay']
+        target = owner.collection('conversations').document(receipt['conversation_id'])
+        snapshot = target.get(transaction=tx)
+        current = snapshot.to_dict()
+        # Also for a change that is settled already, because its text is returned.
+        if not current or current.get('deleted') or current.get('is_locked') or is_pre_pairing_quarantined(current):
+            raise store.ReviewConflict('Transcript no longer available')
+        if review_exact_undo.replaced(snapshot, current, entry):
+            raise store.ReviewConflict('Transcript no longer available')
         if data['change']['undone'] == undone:
             result.update(data)
             raise _AlreadySettled
-        receipt = data['transcript_overlay']
-        target = owner.collection('conversations').document(receipt['conversation_id'])
         overlay = owner.collection('transcript_corrections').document(receipt['conversation_id'])
-        current = target.get(transaction=tx).to_dict()
         stored = store.require_doc(uid, overlay.get(transaction=tx).to_dict())
         rows = stored['source']
-        if not current or current.get('deleted') or current.get('is_locked') or is_pre_pairing_quarantined(current):
-            raise store.ReviewConflict('Transcript no longer available')
         if original_fingerprint(uid, current, corrections=receipt['corrections']) != receipt['original_fingerprint']:
             raise store.ReviewConflict('Original speech changed after this correction')
         expected, destination = ('after', 'before') if undone else ('before', 'after')

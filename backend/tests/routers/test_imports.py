@@ -157,7 +157,11 @@ class _FakeWriteBatch:
     def delete(self, ref):
         self._deletes.append(ref.id)
 
+    def set(self, ref, fields):
+        ref.set(fields)
+
     def commit(self):
+        self._store.records_at_commit.append(len(self._store.removal_records))
         self._store.batch_commit_sizes.append(len(self._deletes))
         for cid in self._deletes:
             self._store.docs.pop(cid, None)
@@ -202,6 +206,9 @@ class _FakeUserDoc:
         self._store = store
 
     def collection(self, name):
+        if name == 'deleted_conversations':
+            records = self._store.removal_records
+            return SimpleNamespace(document=lambda key: SimpleNamespace(set=lambda row: records.update({key: row})))
         assert name == 'conversations'
         return _FakeConversationsCollection(self._store)
 
@@ -220,6 +227,8 @@ class _FakeFirestoreForSelectiveDelete:
         self.docs = dict(docs)
         self.recorded_filters = []
         self.batch_commit_sizes = []
+        self.removal_records = {}
+        self.records_at_commit = []
         self.queried_uids = []
 
     def collection(self, name):
@@ -279,6 +288,9 @@ class TestSelectiveDeleteLimitlessConversations:
         assert invalidated == [UID]
         # No deleted_conversations tombstones written
         assert tombstoned == []
+        # Each part says that something was removed, and none says what: they can be imported again.
+        assert fake_db.records_at_commit == [1, 2]
+        assert not any(cid in f'{fake_db.removal_records}' for cid in docs)
 
     @pytest.mark.parametrize(
         "lineage_fields",

@@ -3,7 +3,6 @@ package docstore
 import (
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -40,6 +39,11 @@ func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx)
 		return fn(TenantReadTx{tx: tx, countChildren: count})
 	})
 }
+
+// Reads is how many documents this read has cost so far through Get, GetPaths, GetMany, GetMasked, the
+// scans of children and what is built on them. Missing documents and empty queries count as one. The
+// owner's deletion marker and the other queries of this type are not included.
+func (t TenantReadTx) Reads() int { return t.tx.reads }
 
 // Get reads a tenant document into dst, reporting false for an absent document.
 func (t TenantReadTx) Get(path []string, dst any) (bool, error) {
@@ -151,6 +155,7 @@ func (t TenantReadTx) GetPaths(paths ...[]string) ([]Snapshot, error) {
 		}
 		docs[i] = t.tx.store.client.Doc(ref.path)
 	}
+	t.tx.reads += len(docs)
 	batch, err := t.tx.tx.GetAll(docs)
 	if err != nil {
 		return nil, classifyMarkerRead(err)
@@ -181,6 +186,7 @@ func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, erro
 		positions[id] = len(docs)
 		docs = append(docs, t.tx.store.client.Doc(ref.path))
 	}
+	t.tx.reads += len(docs)
 	batch, err := t.tx.tx.GetAll(docs)
 	if err != nil {
 		return nil, classifyMarkerRead(err)
@@ -281,9 +287,9 @@ func (t TenantReadTx) GetMasked(collection string, ids, fields []string) ([]Snap
 	out := make([]Snapshot, len(ids))
 	for batch := range slices.Chunk(refs, maxMasked) {
 		query := batch[0].Parent.Select(fields...).Where(firestore.DocumentID, "in", batch)
-		err := t.tx.each(query, func(row ScanRow) (bool, error) {
-			for _, i := range positions[row.Path[strings.LastIndex(row.Path, "/")+1:]] {
-				out[i] = Snapshot{Exists: true, Fields: maps.Clone(row.Fields), UpdateTime: row.UpdateTime}
+		err := t.tx.eachDocument(query, func(row *firestore.DocumentSnapshot) (bool, error) {
+			for _, i := range positions[row.Ref.ID] {
+				out[i] = Snapshot{Exists: true, Fields: row.Data(), UpdateTime: row.UpdateTime, CreateTime: row.CreateTime}
 			}
 			return false, nil
 		})

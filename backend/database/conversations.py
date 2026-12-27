@@ -14,7 +14,7 @@ from database import conversation_visibility_counts, processing_backlog, speaker
 from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
-from database import conversation_merge_policy
+from database import conversation_merge_policy, conversation_tombstones
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
@@ -4484,8 +4484,8 @@ def delete_imported_limitless_conversations(
 
     Queries ``users/{uid}/conversations`` using only the automatic single-field index
     ``imported == True`` and filters strictly in Python on ``imported is True``,
-    ``source == 'limitless'``, and not ``sync_merged_into``. Does not write
-    ``deleted_conversations`` tombstones so users can cleanly re-import.
+    ``source == 'limitless'``, and not ``sync_merged_into``. Names none of them in
+    ``deleted_conversations``, so users can cleanly re-import.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     bounded_batch_size = max(1, min(int(batch_size), 500))
@@ -4513,21 +4513,20 @@ def delete_imported_limitless_conversations(
             batch_delete_refs.append(doc.reference)
             batch_delete_ids.append(cid)
 
-    for cid in full_delete_ids:
-        delete_conversation(uid, cid)
-
-    if batch_delete_refs:
+    def remove(refs: List[Any]) -> None:
         batch = client.batch()
-        pending = 0
-        for ref in batch_delete_refs:
+        conversation_tombstones.record_import_removal(batch, client, uid)
+        for ref in refs:
             batch.delete(ref)
-            pending += 1
-            if pending >= bounded_batch_size:
-                batch.commit()
-                batch = client.batch()
-                pending = 0
-        if pending > 0:
-            batch.commit()
+        batch.commit()
+
+    if full_delete_ids:
+        remove([])
+        for cid in full_delete_ids:
+            delete_conversation(uid, cid)
+        remove([])  # Again: a text can be made from a conversation while it is still there.
+    for start in range(0, len(batch_delete_refs), bounded_batch_size):
+        remove(batch_delete_refs[start : start + bounded_batch_size])
 
     deleted_ids = [*full_delete_ids, *batch_delete_ids]
     if deleted_ids:

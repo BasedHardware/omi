@@ -15,6 +15,7 @@ import database.screen_activity as screen_activity_db
 import database.users as users_db
 from database._client import db
 from database.conversation_markers import ConversationMarkersUnavailable
+from database.conversation_sources import reusable_messages
 from database.person_aliases import normalized_person_alias
 import database.vector_db as vector_db
 import database.x_posts as x_posts_db
@@ -154,6 +155,10 @@ def get_goals(
     return {"goals": goals_db.get_all_goals(uid, include_inactive=include_inactive)}
 
 
+def _chat_unavailable() -> ToolExecutionError:
+    return ToolExecutionError('Chat messages temporarily unavailable. Retry shortly.', code=-32009, http_status=503)
+
+
 def get_chat_messages(
     uid: str,
     arguments: Dict[str, Any],
@@ -174,17 +179,19 @@ def get_chat_messages(
         max_documents=offset + LIST_READ_DEFAULT_MAX_DOCUMENTS,
     )
     try:
-        fetched = chat_db.get_messages(uid, limit=limit + 1, offset=offset, budget=budget)
+        fetched = chat_db.get_messages(uid, limit=limit + 1, offset=offset, caller_checks_sources=True, budget=budget)
+        # Same check as chat: an answer that cites a deleted conversation is left out.
+        kept = reusable_messages(uid, fetched, client=chat_db.db, budget=budget)
         budget.check()
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
-        raise ToolExecutionError(
-            'Chat messages temporarily unavailable. Retry shortly.', code=-32009, http_status=503
-        ) from exc
+        raise _chat_unavailable() from exc
+    # ``consumed`` also counts an answer left out, so the next page starts at the right row.
     page, consumed, has_more = offset_page(fetched, limit)
-    messages = [clean_chat_message(m) for m in page]
+    shown = {id(m) for m in kept}
+    messages = [clean_chat_message(m) if id(m) in shown else None for m in page]
 
     def build(count: int) -> Dict[str, Any]:
-        result: Dict[str, Any] = {"messages": messages[:count]}
+        result: Dict[str, Any] = {"messages": [m for m in messages[:count] if m is not None]}
         if has_more or count < consumed:
             result["next_cursor"] = encode_cursor(
                 kind="get_chat_messages",
@@ -198,10 +205,41 @@ def get_chat_messages(
         return build(consumed)
     result = build(admitted_row_count(consumed, build, max_response_chars))
     # Only a first message too large on its own is still over the budget here: shorten it so paging moves on.
-    text = messages[0]["text"] if messages else ""
+    first = result["messages"][0] if result["messages"] else {"text": ""}
+    text = first["text"]
     while text and (size := tool_response_serialized_chars(result)) > max_response_chars:
         text = text[: int(len(text) * 0.95 * max_response_chars / size)]
-        messages[0]["text"] = text + _SHORTENED_MESSAGE_SUFFIX
+        first["text"] = text + _SHORTENED_MESSAGE_SUFFIX
+    return result
+
+
+def get_chat_messages_by_received(uid: str, limit: int, offset: int) -> Dict[str, Any]:
+    """A full page for a client that pages by how many messages it received and ignores the cursor.
+
+    It takes a short or empty page for the end, so an answer left out is replaced by the next message.
+    """
+    if offset > 100000:
+        return get_chat_messages(uid, {"limit": limit, "offset": offset})
+    budget = ListReadBudget(
+        deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS,
+        max_documents=4 * offset + LIST_READ_DEFAULT_MAX_DOCUMENTS,  # A page passes the earlier ones again.
+    )
+    wanted, place = offset + limit + 1, 0
+    shown: List[tuple[int, Dict[str, Any]]] = []
+    try:
+        for rows in chat_db.iter_main_chat_batches(uid, wanted, budget=budget):
+            kept = {id(row) for row in reusable_messages(uid, rows, client=chat_db.db, budget=budget)}
+            shown += [(place + i, row) for i, row in enumerate(rows) if id(row) in kept]
+            place += len(rows)
+            if len(shown) >= wanted:
+                break
+        budget.check()
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+        raise _chat_unavailable() from exc
+    result: Dict[str, Any] = {"messages": [clean_chat_message(row) for _, row in shown[offset : offset + limit]]}
+    if len(shown) >= wanted:
+        position = {"offset": shown[wanted - 1][0]}
+        result["next_cursor"] = encode_cursor(kind="get_chat_messages", uid=uid, position=position, filters={})
     return result
 
 

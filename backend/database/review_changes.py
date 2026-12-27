@@ -381,13 +381,23 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
     result = {}
 
     def build(tx):
-        data = store.decode_doc(uid, ref.get(transaction=tx).to_dict())
+        entry = ref.get(transaction=tx)
+        data = store.decode_doc(uid, entry.to_dict())
         if not data or data['created_at'] < now - WINDOW:
             raise store.ReviewNotFound('Change is outside the 30-day undo window')
         result.update(data)
         if data.get('memory_edit'):
             raise store.ReviewConflict('Canonical memory edit requires its own apply path')
         if data['change']['undone'] == undone:
+            # Its text is returned, so what it was made from must still be there.
+            for edit in data['edits']:
+                if edit['collection'] == 'conversations':
+                    stored = (
+                        store.user(uid).collection('conversations').document(edit['document_id']).get(transaction=tx)
+                    )
+                    current = stored.to_dict()
+                    if not current or current.get('deleted') or review_exact_undo.replaced(stored, current, entry):
+                        raise store.ReviewConflict('Edit target no longer available')
             raise _Unchanged
         expected, destination = ('after', 'before') if undone else ('before', 'after')
         review_exact_undo.validate_generation(uid, tx, data)
@@ -411,7 +421,10 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         exact_restores = {}
         for edit in data['edits']:
             target = store.user(uid).collection(edit['collection']).document(edit['document_id'])
-            current = target.get(transaction=tx).to_dict()
+            stored = target.get(transaction=tx)
+            current = stored.to_dict()
+            if edit['collection'] == 'conversations' and review_exact_undo.replaced(stored, current, entry):
+                raise store.ReviewConflict('Edit target no longer available')
             exact = review_exact_undo.validate_row(data, edit['collection'], edit['document_id'], current, expected)
             if (
                 current is None

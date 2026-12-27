@@ -252,6 +252,7 @@ type Tx struct {
 	tx           *firestore.Transaction
 	owner        string
 	privacyPaths map[string]struct{}
+	reads        int // Documents read so far, see TenantReadTx.Reads.
 }
 
 // Fenced runs fn in one transaction that has first read owner's deletion marker. It
