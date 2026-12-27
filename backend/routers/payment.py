@@ -2313,8 +2313,12 @@ async def _handle_stripe_event(
         else:
             attempt.outcome = 'error'
         raise
-    except Exception:
+    except Exception as exc:
         attempt.outcome = 'error'
+        if attempt.wake and not retry:
+            logger.warning('Stripe handover unavailable (%s)', type(exc).__name__)
+            await attempt.defer(event['created'], stripe_subscription_replacement.SEARCH_SETTLE_SECONDS)
+            raise HTTPException(503, 'Checking replacement subscription') from None
         if retry:
             raise HTTPException(503, 'Handover retry unavailable') from None
         raise

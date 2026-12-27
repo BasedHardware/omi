@@ -2346,7 +2346,6 @@ def update_user_subscription(
                 if (
                     stripe_write
                     and stripe_write.customer
-                    and stripe_write.customer != stripe_write.previous_customer
                     and (subscription_data_to_store.get('current_period_end') or 0) <= time.time()
                 ):
                     return 'changed'

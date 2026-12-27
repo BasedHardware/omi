@@ -13,7 +13,7 @@ from config.refactor_modes import uid_digest
 from database import promotion_redemptions, users as users_db
 from models.stripe_subscription_write import StripeHandover, StripeSubscriptionWrite
 from models.users import Subscription, SubscriptionStatus
-from utils import stripe_uid_heal, stripe as stripe_utils
+from utils import late_subscription_event, stripe_uid_heal, stripe as stripe_utils
 from utils.stripe_handover_retry import Decision
 from utils.executors import db_executor, run_blocking, stripe_executor
 from utils.observability import billing_ledger
@@ -284,7 +284,12 @@ async def retain_during_retry(
 
 
 def _search(
-    uid: str, ended_id: str, now: int, project: Project, handover: StripeHandover | None, customer: str | None = None
+    uid: str,
+    ended_id: str | None,
+    now: int,
+    project: Project,
+    handover: StripeHandover | None,
+    customer: str | None = None,
 ):
     for candidate in stripe_uid_heal.verified_candidates(uid, ended_id, customer=customer):
         live = candidate.to_dict()
@@ -323,7 +328,9 @@ def replacement(
         customers = dict.fromkeys([ended['customer'], *(h['customer'] for h in hints)])
         for customer in customers:
             try:
-                result = _search(uid, ended_id, now, project, handover, customer)
+                # Preserve the existing stale-event shield for a still-live listed subscription.
+                bound = customer == ended['customer'] and late_subscription_event.guard_enabled()
+                result = _search(uid, None if bound else ended_id, now, project, handover, customer)
             except (stripe.StripeError, TimeoutError):
                 incomplete = True
             else:

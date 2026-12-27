@@ -4,128 +4,21 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 import pytest
 import stripe
 
 from config.refactor_modes import uid_digest
-from database import stripe_checkout, stripe_event_ledger, users as users_db
+from database import stripe_checkout, users as users_db
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
-from database.users import (
-    get_existing_user_subscription,
-    get_existing_user_subscription_and_fields,
-    get_user_valid_subscription,
-    update_user_subscription,
-)
+from database.users import get_user_valid_subscription, update_user_subscription
 from models.stripe_subscription_write import HANDOVER_FIELD
-from models.users import PlanType, Subscription
-from routers import payment
-from utils import cloud_tasks, stripe_handover_retry
+from models.users import PlanType
+from utils import cloud_tasks
 from utils.observability import billing_ledger
+from tests.unit.fixtures.stripe_handover import BINDING, HANDOVER, UID, _event, owner
 from tests.unit.test_stripe_missing_customer import store
-from tests.unit.test_subscription_ingestion_characterization import EVENTS, NOW, _post_webhook, event, lane
-
-UID = 'fixture-user'
-USER = ('users', UID)
-BINDING = ('ops_kill_switches', 'stripe_binding_guard')
-HANDOVER = ('ops_kill_switches', 'stripe_entitlement_handover')
-
-
-def _event(name, *, created=NOW):
-    ending = name == 'delete-a'
-    incoming = name == 'renew-b'
-    result = event(
-        EVENTS[2] if ending else EVENTS[1],
-        'canceled' if ending else 'active',
-        PlanType.unlimited_v2 if incoming else PlanType.plus,
-        sub_id='sub-b' if incoming else 'sub-a',
-        created=created,
-    )
-    result['id'] = 'evt-' + name
-    result['data']['object'].update(
-        customer='cus-b' if incoming else 'cus-a',
-        current_period_end=NOW - 1 if ending else NOW + (86400 if incoming else 100),
-        cancel_at_period_end=not incoming,
-    )
-    return result
-
-
-@pytest.fixture
-def owner(lane, store, monkeypatch):
-    lane.checkout_store = store
-    store.rows[BINDING] = {'enabled': True, 'percent': 100}
-    store.rows[HANDOVER] = {'enabled': True, 'qa_uid_sha256s': [uid_digest(UID)]}
-    row = store.rows[USER]
-    row.update(
-        stripe_customer_id='cus-a',
-        subscription=Subscription(
-            plan=PlanType.plus, stripe_subscription_id='sub-a', cancel_at_period_end=True, current_period_end=NOW + 100
-        ).model_dump(),
-    )
-    monkeypatch.setattr(
-        users_db, 'get_existing_user_subscription_and_fields', get_existing_user_subscription_and_fields
-    )
-    monkeypatch.setattr(users_db, 'update_user_subscription', update_user_subscription)
-    monkeypatch.setattr(users_db, 'get_existing_user_subscription', get_existing_user_subscription)
-    monkeypatch.setattr(stripe_event_ledger, '_client', lambda client: store)
-    lane.now = NOW
-    monkeypatch.setattr(payment.time, 'time', lambda: lane.now)
-    lane.live = {sid: _event(name)['data']['object'] for sid, name in [('sub-a', 'update-a'), ('sub-b', 'renew-b')]}
-    lane.reads = []
-    lane.listed = []
-    lane.customers = {}
-    lane.row = row
-    lane.jobs = {}
-    monkeypatch.setattr(stripe.Customer, 'retrieve', lambda cid: dict(id=cid, metadata={'uid': UID}))
-    lane.receipts = {}
-    monkeypatch.setenv('SUPERWALL_FIRST_REPORT_TASKS_QUEUE', 'fixture-queue')
-    monkeypatch.setenv(
-        'SUPERWALL_FIRST_REPORT_HANDLER_URL', 'https://billing.invalid/v2/internal/superwall/first-report'
-    )
-    monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'fixture-invoker')
-
-    def enqueue(queue, url, task_id, payload, *, audience, schedule_at, timeout):
-        assert queue == 'fixture-queue' and url == audience == 'https://billing.invalid' + stripe_handover_retry.PATH
-        assert UID not in task_id and 'sub-a' not in task_id
-        assert schedule_at > lane.now and timeout > 0
-        lane.jobs.setdefault(task_id, payload)
-        lane.receipts[payload['event']] = deepcopy(lane.event)
-
-    monkeypatch.setattr(cloud_tasks, 'enqueue_named_task', enqueue)
-    monkeypatch.setattr(
-        stripe.Event, 'retrieve', lambda eid: SimpleNamespace(to_dict_recursive=lambda: deepcopy(lane.receipts[eid]))
-    )
-
-    def retry(*, auth=True):
-        app = FastAPI()
-        app.include_router(payment.router)
-        if auth:
-            app.dependency_overrides[stripe_handover_retry.verify_task] = lambda: 0
-        return TestClient(app).post(stripe_handover_retry.PATH, json=next(iter(lane.jobs.values()))).status_code
-
-    lane.retry = retry
-
-    def subscriptions(*, customer, status, limit):
-        lane.listed.append(customer)
-        rows = lane.customers.get(customer, [])
-        if rows is None:
-            raise stripe.APIConnectionError('offline')
-        return SimpleNamespace(data=rows)
-
-    def retrieve(sid):
-        lane.reads.append(sid)
-        return stripe.Subscription.construct_from(deepcopy(lane.live[sid]), 'fixture')
-
-    def send(name, *, created=NOW):
-        lane.event = _event(name, created=created)
-        return _post_webhook().status_code
-
-    lane.send = send
-    monkeypatch.setattr(stripe.Subscription, 'retrieve', retrieve)
-    monkeypatch.setattr(stripe.Subscription, 'list', subscriptions)
-    return lane
+from tests.unit.test_subscription_ingestion_characterization import EVENTS, NOW, _post_webhook, lane
 
 
 def _assert_b(owner):
@@ -653,3 +546,31 @@ def test_task_does_not_write_if_disabled_during_provider_reads(owner, monkeypatc
     monkeypatch.setattr(stripe.Customer, 'retrieve', disable)
     assert owner.retry() == 200
     assert owner.row == before and not owner.calls
+
+
+def test_stale_terminal_still_honors_live_listed_binding_without_grace(owner):
+    owner.customers['cus-a'] = [dict(owner.live['sub-a'], metadata={})]
+    owner.live['sub-a']['current_period_end'] += 900
+    assert owner.send('delete-a', created=NOW - 600) == 200
+    assert owner.row['subscription']['plan'] == PlanType.plus
+    assert owner.row['subscription']['current_period_end'] == owner.live['sub-a']['current_period_end']
+    assert owner.reads == ['sub-a'] and not owner.jobs
+
+
+def test_partial_list_result_without_metadata_is_retrieved_before_basic(owner):
+    assert owner.send('renew-b') == 200
+    owner.live['sub-b']['status'] = 'canceled'
+    owner.customers['cus-b'] = [dict(id='sub-third', customer='cus-b')]
+    owner.live['sub-third'] = dict(owner.live['sub-b'], id='sub-third', status='active')
+    assert owner.send('delete-a', created=NOW - 600) == 200
+    assert owner.row['subscription']['stripe_subscription_id'] == 'sub-third'
+    assert owner.row['stripe_customer_id'] == 'cus-b'
+
+
+def test_unexpected_provider_failure_is_also_queued(owner, monkeypatch):
+    def unavailable(**kwargs):
+        raise RuntimeError('fixture unavailable')
+
+    monkeypatch.setattr(stripe.Subscription, 'list', unavailable)
+    assert owner.send('delete-a', created=NOW - 600) == 503
+    assert len(owner.jobs) == 1 and not owner.calls

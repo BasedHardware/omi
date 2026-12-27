@@ -142,9 +142,13 @@ def verified_candidates(uid: str, old_id: str | None = None, *, customer: str | 
     hits = _customer_subscriptions(customer) if customer else search_active(uid, all_pages=True)
     for hit in hits:
         sid = hit.get('id')
-        if not sid or sid == old_id or not hit.get('customer') or (hit.get('metadata') or {}).get('uid') != uid:
+        if not sid or sid == old_id or not hit.get('customer'):
             continue
-        if customer and (hit.get('customer') != customer or (hit.get('metadata') or {}).get('app_id')):
+        if customer:
+            # Metadata can lag on a list entry. The direct read below must still prove ownership.
+            if hit.get('customer') != customer or (hit.get('metadata') or {}).get('app_id'):
+                continue
+        elif (hit.get('metadata') or {}).get('uid') != uid:
             continue
         live = verified_candidate(uid, sid, hit['customer'])
         if live is not None:
