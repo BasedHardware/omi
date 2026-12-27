@@ -12,7 +12,6 @@ import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/backend/http/shared.dart';
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/auth/finish_account_deletion.dart';
@@ -81,9 +80,10 @@ class _FinishPutOffDeletionState extends State<FinishPutOffDeletion> {
   }
 
   Future<void> _finish() async {
-    while (mounted) {
-      final asked = accountToDelete();
-      final stands = await deletionStands(SharedPreferencesUtil().authToken, putOffDeletionDate);
+    for (var pause = _pause; mounted; pause = pause * 2 < putOffDeletionRepeat ? pause * 2 : putOffDeletionRepeat) {
+      final token = await tokenToDelete(); // The saved one can have expired while the app slept.
+      final asked = accountToDelete(); // Getting the token can be what makes this sign-in known.
+      final stands = deletionPutOff && await deletionStands(token, putOffDeletionDate);
       if (!mounted) return;
       if (stands) {
         await clearFinishedDeletion(context, asked,
@@ -92,6 +92,7 @@ class _FinishPutOffDeletionState extends State<FinishPutOffDeletion> {
         return;
       }
       await widget.checkAgain();
+      if (mounted) await Future<void>.delayed(pause);
     }
   }
 
@@ -99,7 +100,7 @@ class _FinishPutOffDeletionState extends State<FinishPutOffDeletion> {
   Widget build(BuildContext context) => Scaffold(backgroundColor: OmiColors.surface0, body: const OmiLoadingState());
 }
 
-/// Asks again by itself while a put-off deletion waits for the server.
+/// Asks again by itself while a put-off deletion waits for the server, but not behind a locked screen.
 class AskAboutPutOffDeletion extends StatefulWidget {
   const AskAboutPutOffDeletion({super.key, required this.ask, required this.child});
   final Future<void> Function() ask;
@@ -111,15 +112,30 @@ class AskAboutPutOffDeletion extends StatefulWidget {
 
 class _AskAboutPutOffDeletionState extends State<AskAboutPutOffDeletion> {
   Timer? _next;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
-    if (deletionPutOff) _next = Timer.periodic(putOffDeletionRepeat, (_) => unawaited(widget.ask()));
+    _lifecycle = AppLifecycleListener(
+      onHide: () {
+        _next?.cancel();
+        _next = null;
+      },
+      onShow: _start,
+    );
+    _start();
+  }
+
+  void _start() {
+    _next ??= Timer.periodic(putOffDeletionRepeat, (_) {
+      if (deletionPutOff) unawaited(widget.ask());
+    });
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _next?.cancel();
     super.dispose();
   }

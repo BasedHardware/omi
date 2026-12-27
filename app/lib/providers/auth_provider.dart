@@ -402,7 +402,7 @@ class AuthenticationProvider extends BaseProvider {
       }
       final deletion = await checkAccountDeletion(refresh: true);
       if (_auth.currentUser?.uid != newUid) return;
-      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when !status.pendingDeletion) {
+      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when opensAccount(status)) {
         NotificationService.instance.saveNotificationToken();
         try {
           final timeZone = (await FlutterTimezone.getLocalTimezone()).identifier;

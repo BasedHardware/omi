@@ -22,7 +22,6 @@ const _standingDeletions = {
   'deleting_auth',
   'running',
   'retrying',
-  'failed',
   'completed',
 };
 

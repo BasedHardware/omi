@@ -15,6 +15,7 @@ class RestoreAccount extends StatefulWidget {
     required this.status,
     required this.onRestored,
     required this.onFinished,
+    this.askAgain,
     this.restore,
     this.finish,
   });
@@ -22,6 +23,9 @@ class RestoreAccount extends StatefulWidget {
   final AccountDeletionStatus status;
   final VoidCallback onRestored;
   final VoidCallback onFinished;
+
+  /// Asks the server again while a deletion waits for it. The answer may only change the page while it is `idle`.
+  final Future<void> Function(bool Function() idle)? askAgain;
   final Future<ApiResult<bool>> Function()? restore;
   final Future<ApiResult<bool>> Function()? finish;
 
@@ -31,9 +35,17 @@ class RestoreAccount extends StatefulWidget {
 
 class _RestoreAccountState extends State<RestoreAccount> {
   bool _busy = false;
-  bool _restoring = true;
+  bool? _restoring; // Which of the two is under way.
+  bool _left = false;
   bool _confirmFinish = false;
   bool _notUploaded = false;
+
+  /// Nothing the person asked for is under way or done, and no question to them is open.
+  bool _idle() => mounted && !_busy && !_left && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  Future<void> _askAgain() async {
+    if (_idle()) await widget.askAgain?.call(_idle);
+  }
 
   Future<void> _act(bool restoring) async {
     if (_busy) return;
@@ -51,10 +63,14 @@ class _RestoreAccountState extends State<RestoreAccount> {
       if (!mounted) return;
       if (result case ApiSuccess<bool>(data: true)) {
         if (restoring) {
+          _left = true;
           widget.onRestored();
         } else {
           await clearFinishedDeletion(context, uid, token: token);
-          if (mounted) widget.onFinished();
+          if (mounted) {
+            _left = true;
+            widget.onFinished();
+          }
         }
       } else {
         OmiFeedback.error(context, restoring ? context.l10n.somethingWentWrong : context.l10n.deleteAccountFailed);
@@ -68,13 +84,31 @@ class _RestoreAccountState extends State<RestoreAccount> {
     }
   }
 
+  Future<void> _signOut() async {
+    setState(() {
+      _busy = true;
+      _restoring = null;
+    });
+    try {
+      await confirmAndSignOut(context);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _offerToFinish() async {
     try {
       _notUploaded = await hasRecordingsNotUploaded();
       if (mounted) setState(() => _confirmFinish = true);
     } catch (_) {
       // Erasing is not offered to somebody who can't be told what it loses.
-      if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+      if (!mounted) return;
+      OmiFeedback.error(
+        context,
+        context.l10n.somethingWentWrong,
+        actionLabel: context.l10n.tryAgain,
+        onAction: _offerToFinish,
+      );
     }
   }
 
@@ -104,7 +138,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
   @override
   Widget build(BuildContext context) {
     final remaining = widget.status.restoreDaysRemainingAt(DateTime.now());
-    return Scaffold(
+    final page = Scaffold(
       backgroundColor: OmiColors.surface0,
       body: SafeArea(
         child: Padding(
@@ -112,14 +146,16 @@ class _RestoreAccountState extends State<RestoreAccount> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SizedBox(height: OmiSpacing.xl),
-              Text(context.l10n.deleteRestoreTitle, style: OmiType.title2),
-              const SizedBox(height: OmiSpacing.sm),
-              Text(context.l10n.deleteRestoreSubtitle, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-              const SizedBox(height: OmiSpacing.lg),
+              // All text scrolls, so large text can't push the buttons off a small screen.
               Expanded(
                 child: ListView(
                   children: [
+                    const SizedBox(height: OmiSpacing.xl),
+                    Text(context.l10n.deleteRestoreTitle, style: OmiType.title2),
+                    const SizedBox(height: OmiSpacing.sm),
+                    Text(context.l10n.deleteRestoreSubtitle,
+                        style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                    const SizedBox(height: OmiSpacing.lg),
                     OmiSettingsGroup(children: [
                       OmiSettingsRow(title: context.l10n.deleteRestoreKeepData),
                       OmiSettingsRow(title: context.l10n.deleteRestoreBillingNotice),
@@ -139,16 +175,18 @@ class _RestoreAccountState extends State<RestoreAccount> {
               OmiButton(
                 key: const Key('restore_my_account'),
                 label: context.l10n.deleteRestoreButton,
+                maxLines: 3,
                 expand: true,
-                isLoading: _busy && _restoring,
+                isLoading: _busy && _restoring == true,
                 onPressed: _busy ? null : () => _act(true),
               ),
               const SizedBox(height: OmiSpacing.xs),
               if (_confirmFinish)
                 OmiButton.destructive(
                   key: const Key('finish_deleting_confirm'),
-                  isLoading: _busy && !_restoring,
+                  isLoading: _busy && _restoring == false,
                   label: context.l10n.deleteFinishNowButton,
+                  maxLines: 3,
                   expand: true,
                   onPressed: _busy ? null : _confirmFinishDeleting,
                 )
@@ -156,6 +194,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
                 OmiButton.secondary(
                   key: const Key('finish_deleting'),
                   label: context.l10n.deleteFinishButton,
+                  maxLines: 3,
                   expand: true,
                   onPressed: _busy ? null : _offerToFinish,
                 ),
@@ -166,7 +205,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
                   key: const Key('restore_page_sign_out'),
                   label: context.l10n.signOut,
                   expand: true,
-                  onPressed: _busy ? null : () => confirmAndSignOut(context),
+                  onPressed: _busy ? null : _signOut,
                 ),
               ],
             ],
@@ -174,6 +213,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
         ),
       ),
     );
+    return AskAboutPutOffDeletion(ask: _askAgain, child: page);
   }
 }
 
@@ -197,6 +237,17 @@ class AccountDeletionGate extends StatefulWidget {
 
 class _AccountDeletionGateState extends State<AccountDeletionGate> {
   late Future<ApiResult<AccountDeletionStatus>> _status = widget.check();
+
+  /// Unlike [_retry] it leaves the page as it is when there is no answer.
+  Future<void> _askAgain(bool Function() idle) async {
+    final next = widget.check(refresh: true);
+    final result = await next;
+    if (!mounted || !idle() || result is! ApiSuccess<AccountDeletionStatus>) return;
+    setState(() {
+      _status = next;
+    });
+    if (opensAccount(result.data)) widget.onRestored();
+  }
 
   Future<void> _retry() async {
     final next = widget.check(refresh: true);
@@ -229,6 +280,7 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
                 widget.onRestored();
               },
               onFinished: widget.onFinished,
+              askAgain: _askAgain,
             );
           }
           return Scaffold(

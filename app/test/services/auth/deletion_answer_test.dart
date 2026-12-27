@@ -10,6 +10,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/app_globals.dart';
+import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/wals/wal_service.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
@@ -43,8 +46,8 @@ const _held = 'blocked_operational_hold'; // The status of an account that the s
 const _next = 'next'; // Signs in while the phone waits.
 final _first = DateTime.utc(2027, 1, 10, 9, 30, 0, 0, 123), _second = DateTime.utc(2027, 1, 12); // Two requests.
 
-String _token(String uid, {int signedIn = 1000}) {
-  final exp = DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000;
+String _token(String uid, {int signedIn = 1000, bool expired = false}) {
+  final exp = DateTime.now().add(Duration(hours: expired ? -1 : 1)).millisecondsSinceEpoch ~/ 1000;
   final claims = jsonEncode({'sub': uid, 'exp': exp, 'auth_time': signedIn});
   return 'header.${base64Url.encode(utf8.encode(claims))}.signature';
 }
@@ -57,6 +60,7 @@ class _Listener implements IWalSyncListener {
 }
 
 class _Session implements AuthTokenGateway {
+  Completer<void>? signingOut; // Holds a sign-out right after it has happened.
   String? uid = _asked;
   var switchedOff = false;
   var offline = false;
@@ -67,7 +71,10 @@ class _Session implements AuthTokenGateway {
       ? throw FirebaseAuthException(code: offline ? 'network-request-failed' : 'user-disabled')
       : RefreshedAuthToken(token: _token(uid!), expirationTime: DateTime.now().add(const Duration(hours: 1)));
   @override
-  Future<void> signOut() async => uid = null;
+  Future<void> signOut() async {
+    uid = null;
+    await signingOut?.future;
+  }
 }
 
 class _User implements User {
@@ -112,6 +119,13 @@ String? _of(HttpRequest request) {
   return (jsonDecode(utf8.decode(base64Url.decode(parts[1]))) as Map)['sub'] as String;
 }
 
+bool _expired(HttpRequest request) {
+  final parts = (request.headers.value('authorization') ?? '').split('.');
+  if (parts.length != 3) return false;
+  final exp = (jsonDecode(utf8.decode(base64Url.decode(parts[1]))) as Map)['exp'] as int;
+  return exp * 1000 < DateTime.now().millisecondsSinceEpoch;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final local = _Local();
@@ -126,8 +140,11 @@ void main() {
   late DateTime date; // Of the deletion that the server has now.
   var signedOff = false; // The server takes no sign-in of anybody.
   late List<String?> statusAsked;
+  late List<String> requests; // All of them.
+  var expiredSent = 0; // Requests with a token whose time is over.
   bool? pendingSaid; // Instead of what goes with the status.
   late void Function() onErase; // "Erase my account now" is accepted.
+  var onlyFirstQuestions = false; // The question right before erasing gets no answer.
   Completer<void>? holdStatus;
   void Function()? afterStatus; // Once, when an answer is on its way.
 
@@ -210,6 +227,8 @@ void main() {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       final response = request.response..persistentConnection = false;
+      requests.add('${request.method} ${request.uri.path}');
+      if (_expired(request)) expiredSent++;
       if (request.uri.path == '/v1/users/deletion-status') {
         final uid = _of(request);
         statusAsked.add(uid);
@@ -219,7 +238,7 @@ void main() {
         afterStatus = null;
         final held = holdStatus;
         if (held != null) await held.future;
-        if (said == null) response.statusCode = 503;
+        if (said == null || onlyFirstQuestions && request.uri.hasQuery) response.statusCode = 503;
         if (signedOff) response.statusCode = 401;
         final pending = pendingSaid ?? said == 'pending_deletion';
         response.write(jsonEncode(
@@ -259,6 +278,9 @@ void main() {
       pendingSaid = null;
       onErase = () => standing[_asked] = 'pending';
       statusAsked = [];
+      requests = [];
+      expiredSent = 0;
+      onlyFirstQuestions = false;
       holdStatus = afterStatus = null;
       deletionAnswerClock = DateTime.now;
       local.apiBaseUrl = 'http://${server.address.host}:${server.port}/';
@@ -350,6 +372,40 @@ void main() {
           onFinished: () => finished++,
           onRestored: () => let.add('restored'),
         ))));
+  }
+
+  /// The restore page inside the app that can sign out for real: its navigator, its services for recordings.
+  Future<void> openRestorePage(WidgetTester tester) async {
+    late SyncProvider sync;
+    await drive(tester, () async {
+      await phone.stop();
+      (await phone.indexWorkerForTesting)?.close();
+      final service = WalService(phoneNow: () => DateTime.fromMillisecondsSinceEpoch((_start + 6000) * 1000));
+      service.start();
+      phone = phoneForDeletionTesting = service.syncs.phone;
+      await phone.walReady;
+      sync = SyncProvider(walService: service, startBackgroundSync: false);
+    });
+    await tester.pumpWidget(withUserState(
+        () => phone,
+        MultiProvider(
+          key: UniqueKey(),
+          providers: [
+            ChangeNotifierProvider<SyncProvider>(create: (_) => sync),
+            ChangeNotifierProvider<AuthenticationProvider>.value(value: auth),
+          ],
+          child: deletionTestHost(
+            AccountDeletionGate(
+              check: auth.checkAccountDeletion,
+              productBuilder: (_) => const Text('product'),
+              onFinished: () {},
+              onRestored: () {},
+            ),
+            navigatorKey: globalNavigatorKey,
+          ),
+        )));
+    await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
   }
 
   final cases = <String, ({bool sqlite, Future<void> Function(WidgetTester tester) body})>{};
@@ -567,6 +623,156 @@ void main() {
       await tester.tap(find.text('Sign Out').last);
       await until(tester, () => session.uid == null && SharedPreferencesUtil().uid.isEmpty);
       await expectKept(tester, signedIn: null);
+    });
+
+    check('the token expired while the app slept: a new one is fetched before the last question', (tester) async {
+      standing[_asked] = null;
+      await ask(tester);
+      accept();
+      await until(tester, () => cleared);
+      standing[_asked] = 'pending';
+      // Between the answer that leads to the finishing page and its own question.
+      afterStatus = () => SharedPreferencesUtil().authToken = _token(_asked, expired: true);
+      await openApp(tester);
+      await until(tester, () => finished > 0);
+      expect((finished, shown), (1, 0));
+      expect(expiredSent, 0);
+      await expectErased(tester);
+    });
+
+    check('no last answer: the finishing page asks less and less often', (tester) async {
+      await ask(tester);
+      standing[_asked] = null;
+      accept();
+      await until(tester, () => cleared);
+      standing[_asked] = 'pending';
+      onlyFirstQuestions = true;
+      await openApp(tester);
+      await until(tester, () => find.byType(FinishPutOffDeletion).evaluate().isNotEmpty);
+      statusAsked.clear();
+      await until(tester, () => false, tries: 900, step: 200); // Three minutes.
+      expect(statusAsked.length, inInclusiveRange(8, 32), reason: 'every four seconds it would be 180');
+      expect((finished, shown), (0, 0));
+      await expectKept(tester);
+      onlyFirstQuestions = false;
+      await until(tester, () => finished > 0, step: 200);
+      expect(finished, 1);
+    });
+
+    for (final said in [_held, 'failed', 'some later status']) {
+      check('$said on the restore page: it is asked again every minute, never under the finger', (tester) async {
+        await ask(tester);
+        standing[_asked] = said;
+        accept();
+        await until(tester, () => cleared);
+        await openApp(tester);
+        await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+        await tester.pumpAndSettle();
+
+        // No answer leaves the page as it is.
+        standing[_asked] = null;
+        statusAsked.clear();
+        await tester.pump(putOffDeletionRepeat);
+        await until(tester, () => statusAsked.isNotEmpty);
+        await until(tester, () => false, tries: 100);
+        expect(find.byType(RestoreAccount), findsOneWidget);
+
+        // With a question open nothing is asked, and nothing changes.
+        standing[_asked] = 'pending';
+        await tester.tap(find.byKey(const Key('finish_deleting')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('finish_deleting_confirm')));
+        await tester.pumpAndSettle();
+        statusAsked.clear();
+        await tester.pump(putOffDeletionRepeat);
+        await until(tester, () => false, tries: 100);
+        expect(statusAsked, isEmpty);
+        expect(find.byType(RestoreAccount), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        await expectKept(tester);
+
+        await tester.pump(putOffDeletionRepeat);
+        await until(tester, () => finished > 0);
+        expect((finished, shown), (1, 0));
+        await expectErased(tester);
+      });
+    }
+
+    check('behind a locked screen the restore page asks nothing', (tester) async {
+      await ask(tester);
+      standing[_asked] = _held;
+      accept();
+      await until(tester, () => cleared);
+      await openApp(tester);
+      await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+      final app = tester.binding;
+      [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]
+          .forEach(app.handleAppLifecycleStateChanged);
+      statusAsked.clear();
+      await tester.pump(putOffDeletionRepeat * 3);
+      await until(tester, () => false, tries: 40);
+      expect(statusAsked, isEmpty);
+      [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]
+          .forEach(app.handleAppLifecycleStateChanged);
+      await tester.pump(putOffDeletionRepeat);
+      await until(tester, () => statusAsked.isNotEmpty);
+      expect(statusAsked, [_asked]);
+      await expectKept(tester);
+    });
+
+    Future<void> signOutOnRestorePage(WidgetTester tester) async {
+      standing[_asked] = _held;
+      onErase = () {};
+      await ask(tester);
+      accept();
+      await until(tester, () => cleared && statusAsked.length > 1);
+      expect(deletionPutOff, isTrue);
+      await openRestorePage(tester);
+      requests.clear();
+      session.signingOut = Completer();
+      await tester.tap(find.byKey(const Key('restore_page_sign_out')));
+      await until(tester, () => find.text('Sign Out?').evaluate().isNotEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text('Sign Out').last);
+      await until(tester, () => session.uid == null);
+      expect(session.uid, isNull);
+      expect(tester.widget<OmiButton>(find.byKey(const Key('restore_my_account'))).onPressed, isNull);
+      // The start page that comes now is not part of this.
+      await tester.pumpWidget(const SizedBox());
+      session.signingOut!.complete();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    check('Sign Out on the restore page erases no recording, also after two starts and a new sign-in', (tester) async {
+      await signOutOnRestorePage(tester);
+      expect(phone.testWals, isEmpty, reason: 'nobody is signed in');
+      await expectKept(tester, signedIn: null);
+      await drive(tester, coldStart);
+      await expectKept(tester, signedIn: null);
+      await drive(tester, () async {
+        signIn(_asked, signedIn: 2000);
+        await coldStart();
+      });
+      await expectKept(tester);
+      final kept = phone.testWals.single;
+      expect((kept.fileBasename, kept.ownerUid, kept.status, kept.seconds), (name(1), _asked, WalStatus.miss, 1));
+    });
+
+    check('Sign Out on the restore page asks the server for nothing: the request to delete stays', (tester) async {
+      await signOutOnRestorePage(tester);
+      expect(requests.where((request) => request.endsWith('-account')), isEmpty, reason: '$requests');
+      expect(standing[_asked], _held);
+      // The hold ends, and the person signs in again: still the choice, and still the same request.
+      standing[_asked] = 'pending_deletion';
+      signIn(_asked, signedIn: 2000);
+      await drive(tester, () => auth.checkAccountDeletion(refresh: true)); // As every sign-in does.
+      await openApp(tester);
+      await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+      expect(find.byType(RestoreAccount), findsOneWidget);
+      expect((finished, shown), (0, 0));
+      expect(requests.where((request) => request.endsWith('-account')), isEmpty, reason: '$requests');
+      await expectKept(tester);
     });
 
     check('erasing is not offered while nobody can say what it loses', (tester) async {
