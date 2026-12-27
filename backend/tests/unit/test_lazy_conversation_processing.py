@@ -4,14 +4,14 @@ Validates `should_defer_desktop_processing`: desktop users on a non-desktop-enti
 (basic / Neo) without BYOK are deferred (raw transcript on capture, enriched on first open);
 Operator/Architect and BYOK users are processed normally; lookups fail safe to "process".
 
-Uses sys.modules stubs so importing utils.subscription doesn't trigger Firestore/Firebase init.
+Only the user lookups are replaced. Import the real subscription helpers in isolation and in the suite.
 """
 
-import sys
-import types
+from unittest.mock import MagicMock
 
 import pytest
-from unittest.mock import MagicMock
+
+from utils import subscription
 
 
 @pytest.fixture(scope='module')
@@ -23,57 +23,11 @@ def conversations_db():
 
 class TestShouldDeferDesktopProcessing:
     @pytest.fixture(autouse=True)
-    def _setup_subscription(self):
-        def _stub(name):
-            if name not in sys.modules:
-                sys.modules[name] = types.ModuleType(name)
-            return sys.modules[name]
-
-        saved = {}
-        stubs = [
-            'google.cloud',
-            'google.cloud.firestore',
-            'google.cloud.firestore_v1',
-            'firebase_admin',
-            'firebase_admin.auth',
-            'firebase_admin.firestore',
-            'database._client',
-            'database.redis_db',
-            'database.users',
-            'database.user_usage',
-            'database.announcements',
-        ]
-        for name in stubs:
-            saved[name] = sys.modules.get(name)
-            mod = _stub(name)
-            if name == 'database._client':
-                mod.db = MagicMock()
-                mod.get_customer_firestore_client = MagicMock(return_value=MagicMock())
-            elif name == 'database.redis_db':
-                mod.get_generic_cache = MagicMock(return_value=None)
-                mod.set_generic_cache = MagicMock()
-                mod.delete_generic_cache = MagicMock()
-            elif name == 'database.users':
-                mod.get_user_valid_subscription = MagicMock(return_value=None)
-                mod.is_byok_active = MagicMock(return_value=False)
-            elif name == 'database.announcements':
-                mod.compare_versions = MagicMock()
-            elif name == 'firebase_admin.auth':
-                mod.get_user = MagicMock()
-
-        if 'utils.subscription' in sys.modules:
-            del sys.modules['utils.subscription']
-        import utils.subscription as sub
-
-        self._sub = sub
-        self._users = sys.modules['database.users']
-        yield
-        for name in stubs:
-            if saved[name] is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = saved[name]
-        sys.modules.pop('utils.subscription', None)
+    def _setup_subscription(self, monkeypatch):
+        self._sub = subscription
+        self._users = subscription.users_db
+        monkeypatch.setattr(self._users, 'get_user_valid_subscription', MagicMock(return_value=None))
+        monkeypatch.setattr(self._users, 'is_byok_active', MagicMock(return_value=False))
 
     def _sub_with_plan(self, plan):
         s = MagicMock()

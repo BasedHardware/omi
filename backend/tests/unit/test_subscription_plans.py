@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, call
 import pytest
 
 from models.users import PlanType
-from testing.import_isolation import load_module_fresh, stub_modules
+from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 
 _BACKEND = Path(__file__).resolve().parents[2]
 
@@ -30,15 +30,9 @@ def subscription_module():
     """Load a fresh ``utils.subscription`` against stubbed circular-import deps."""
     announcements_stub = ModuleType("database.announcements")
     announcements_stub.compare_versions = lambda a, b: 0
-    client_stub = ModuleType("database._client")
-    client_stub.get_customer_firestore_client = MagicMock()
-    client_stub.get_data_plane_firestore_client = MagicMock()
-    client_stub.get_firestore_client = MagicMock()
-    client_stub.run_transactional = MagicMock()
-
     fakes = {
         "database.announcements": announcements_stub,
-        "database._client": client_stub,
+        "database._client": AutoMockModule("database._client"),
         "database.users": ModuleType("database.users"),
         "database.user_usage": ModuleType("database.user_usage"),
     }

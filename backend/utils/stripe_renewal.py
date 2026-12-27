@@ -184,7 +184,7 @@ async def observe_negative(event: policy.Row) -> None:
 
 
 async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> bool:
-    """True when this receipt owns the lapsed row. No broader search or second app-open repair in that case."""
+    """True asks GET to recheck effective access before falling back to ordinary paid-plan repair."""
     if not policy.binding() or int(time.time()) >= end + policy.CAP:
         return False
     state = await read_billing_db(receipts.check, uid, sid, end, claim=True, due=due)
@@ -256,6 +256,9 @@ async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> 
             )
             if state['due'] < end + 24 * policy.HOUR <= now or state['due'] == end + 24 * policy.HOUR:
                 logger.warning('stripe_renewal outcome=unconfirmed_24h')
+        elif due is not None and next_due <= time.time() < end + policy.CAP:
+            # The enqueued wake may have already run against the old due time.
+            raise HTTPException(503, 'Renewal check crossed its next deadline')
         return True
 
     period = policy.verified_period(uid, sid, live, now) if isinstance(live, Mapping) else None

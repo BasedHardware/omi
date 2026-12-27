@@ -12,7 +12,7 @@ from google.cloud.firestore_v1 import transactional
 from config.plan_catalog import resolve_stripe_price_plan
 from config.rollout_cohorts import valid_uid
 from config.stripe_renewal import CAP, SWITCH, binding, digest, identifier, mapping, matches, recurring_price
-from database import stripe_checkout
+from database import go_paid_release, stripe_checkout
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.conversation_effect_fence import ConversationEffectFenced, require_active_account
 from database.firestore_tier_context import invalidate_subscription
@@ -177,6 +177,10 @@ def confirm(uid: str, sid: str, period: dict[str, Any], *, verified: bool, fires
             if advance:
                 _pending(transaction, client, ref, uid, state, keys)
             return False
+        # A reversal can stop the old receipt after the subscription webhook
+        # advanced the user row but before a paid invoice's live read commits.
+        if state.get('stopped') and any(key in state.get('pending', []) for key in keys):
+            return False
         if _blocked(transaction, client, keys):
             if advance:
                 transaction.update(ref, {'stopped': True})
@@ -188,6 +192,7 @@ def confirm(uid: str, sid: str, period: dict[str, Any], *, verified: bool, fires
                 current_period_end=period['end'],
                 current_price_id=period['price'],
             )
+            go_paid_release.owe_if_plan_changed(transaction, client, uid, user['subscription'], row)
             transaction.update(user_ref, {'subscription': row})
         expiry = datetime.fromtimestamp(period['end'] + CAP + 86400, timezone.utc)
         transaction.set(ref, dict(uid=uid, period=period, revision=revision, due=period['end'], expires_at=expiry))

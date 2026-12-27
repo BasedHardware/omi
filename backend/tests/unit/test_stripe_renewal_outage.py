@@ -677,3 +677,71 @@ def test_exhausted_app_budget_never_starts_or_ends_an_allowance(env, existing):
     assert env.db.rows[PROOF].get('failed_at') == (END if existing else None)
     assert env.db.rows[PROOF]['due'] == env.now
     assert effective().plan == (PlanType.plus if existing else PlanType.basic)
+
+
+def test_one_release_for_verified_period_advance(env):
+    enroll(env)
+    wake(env)
+    assert not any(k[0] == 'go_paid_releases' for k in env.db.rows)
+    env.provider.side_effect = None
+    env.provider.return_value = live(END)
+    wake(env, 120)
+    assert effective().current_period_end == END + MONTH
+    asyncio.run(renewal.invoice_subscription(invoice(live(END)), SID))
+    assert [r['uid'] for k, r in env.db.rows.items() if k[0] == 'go_paid_releases'] == [UID]
+
+
+@pytest.mark.parametrize('condition', ['claimed', 'unattempted', 'deferred'])
+def test_allow_regular_paid_repair_when_no_allowance(env, monkeypatch, condition):
+    enroll(env)
+    if condition == 'claimed':
+        assert receipts.check(UID, SID, END, claim=True)['claimed']
+    if condition == 'unattempted':
+        pending = live(END)
+        pending['latest_invoice'].update(
+            status='draft',
+            paid=False,
+            attempted=False,
+            attempt_count=0,
+            charge=None,
+            amount_paid=0,
+            amount_remaining=100,
+        )
+        env.provider.side_effect = None
+        env.provider.return_value = pending
+    if condition == 'deferred':
+        monkeypatch.setattr(renewal, '_probe', lambda sid: ('deferred', None))
+    _check_paid_refresh(env, monkeypatch, PlanType.plus)
+
+
+@pytest.mark.parametrize('kind', ['charge.dispute.created', 'charge.refunded', 'credit_note.created'])
+def test_pending_reference_vetoes_reenrollment(env, kind):
+    enroll(env)
+    wake(env)
+    new = live(END)
+    paid = invoice(new)
+    with pytest.raises(stripe.APIConnectionError):
+        asyncio.run(renewal.invoice_subscription(paid, SID))
+    assert len(env.db.rows[PROOF]['pending']) == 2
+    env.user['subscription'].update(current_period_start=END, current_period_end=END + MONTH)
+    proof = policy.verified_period(UID, SID, new, END)
+    assert proof
+    obj = dict(id=paid['charge'], charge=paid['charge'], invoice=paid['id'])
+    asyncio.run(renewal.observe_negative(dict(type=kind, created=END, data=dict(object=obj))))
+    assert env.db.rows[PROOF]['stopped']
+    assert not receipts.confirm(UID, SID, proof, verified=True)
+    assert env.db.rows[PROOF]['stopped']
+
+
+def test_worker_keeps_retry_when_next_due_crossed_before_write(env, monkeypatch):
+    enroll(env)
+    real = renewal._schedule
+
+    def slow(*args):
+        real(*args)
+        env.now = END + 120
+
+    monkeypatch.setattr(renewal, '_schedule', slow)
+    with pytest.raises(HTTPException) as exc:
+        wake(env)
+    assert exc.value.status_code == 503

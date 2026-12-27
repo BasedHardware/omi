@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
-from testing.import_isolation import load_module_fresh, stub_modules
+from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 from config.plan_catalog import (
     RECOGNIZED_STRIPE_PRICE_PLAN_TYPES,
     get_plan_definition,
@@ -16,12 +16,10 @@ from models.users import Subscription
 
 
 def legacy_snapshot():
-    client = ModuleType('database._client')
-    client.get_customer_firestore_client = MagicMock()
     announcements = ModuleType('database.announcements')
     announcements.compare_versions = MagicMock()
     fakes = {
-        'database._client': client,
+        'database._client': AutoMockModule('database._client'),
         'database.users': SimpleNamespace(),
         'database.user_usage': SimpleNamespace(),
         'database.announcements': announcements,

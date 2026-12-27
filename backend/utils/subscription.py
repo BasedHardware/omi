@@ -1988,7 +1988,11 @@ async def reconcile_basic_plan_with_stripe(
         and subscription.current_period_end
         and await stripe_renewal.reconcile(uid, subscription.stripe_subscription_id, subscription.current_period_end)
     ):
-        return await read_billing_db(users_db.get_user_valid_subscription, uid)
+        # A busy worker, a deferred probe or a newly closed receipt may have
+        # granted nothing. Preserve ordinary paid-period repair in the same GET.
+        effective = await read_billing_db(users_db.get_user_valid_subscription, uid)
+        if effective is None or effective.plan != PlanType.basic:
+            return effective
 
     if await read_billing_db(stripe_uid_heal.stripe_binding_guard, uid):
         return await _reconcile_verified_binding(uid, subscription, stripe_snapshot)

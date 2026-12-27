@@ -20,7 +20,10 @@ previously approved allowance with the same deadline and eligibility checks. A f
 cannot start a new allowance. An app request with less than three seconds left
 defers the probe and cannot create an allowance. Access ends at paid end + 72 hours at the latest. The effective
 reader checks the live switch, deletion marker and binding each time. It keeps the same plan,
-price and usage counters.
+price and usage counters. If the receipt grants no access, the same app request can still
+run the ordinary paid-plan repair. A verified period advance records the usual release of held
+audio in the same transaction. A reversal of a pending invoice or charge blocks late enrollment
+even if a subscription update has already advanced the stored plan.
 No grace date is stored as a billing date or sent to clients.
 
 Only a contiguous renewal verified against the live charge advances the stored period. A signed
