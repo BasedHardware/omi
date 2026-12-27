@@ -708,7 +708,11 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
                 resumed = stripe.Subscription.modify(
                     current_subscription.stripe_subscription_id, cancel_at_period_end=False
                 )
-                if resumed.get('status') != status or resumed.get('cancel_at_period_end') is not False:
+                if (
+                    resumed.get('status') != status
+                    or resumed.get('cancel_at_period_end') is not False
+                    or resumed.get('cancel_at') is not None
+                ):
                     raise HTTPException(status_code=503, detail="Could not confirm subscription reactivation.")
                 if recovered_from_stripe:
                     current_subscription.cancel_at_period_end = False

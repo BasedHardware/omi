@@ -27,12 +27,13 @@ def _coupon_id(discount: Mapping) -> object:
     return coupon.get('id') if isinstance(coupon, Mapping) else coupon
 
 
-def add_months(start: int, months: int) -> int:
+def add_months(start: int, months: int, billing_anchor: Optional[int] = None) -> int:
     """Calendar months from a UTC anchor, clamped to the last day of the month."""
     date = datetime.fromtimestamp(start, timezone.utc)
     years, month = divmod(date.month - 1 + months, 12)
     year = date.year + years
-    day = min(date.day, monthrange(year, month + 1)[1])
+    billing_day = datetime.fromtimestamp(billing_anchor, timezone.utc).day if billing_anchor else date.day
+    day = min(billing_day, monthrange(year, month + 1)[1])
     return int(date.replace(year=year, month=month + 1, day=day).timestamp())
 
 
@@ -83,7 +84,10 @@ def term_end(stripe_sub: Mapping) -> Optional[int]:
             return None
         if months == 1:
             # A once discount has no end. The first invoice after a trial uses it.
-            return add_months(anchor, 1)
+            billing_anchor = (
+                _timestamp(stripe_sub.get('billing_cycle_anchor')) if stripe_sub.get('status') == 'active' else None
+            )
+            return add_months(anchor, 1, billing_anchor)
         # A long trial may outlast the discount before the third invoice.
         expiry = _timestamp(discount.get('end'))
         if expiry and expiry > add_months(anchor, months - 1):
