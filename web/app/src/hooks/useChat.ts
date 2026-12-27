@@ -150,6 +150,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
       if ((!text.trim() && !fileIds?.length) || isStreaming) return false;
 
       const isCurrent = claimStream();
+      const sameAccount = cacheSession();
       let failed = false;
       setError(null);
       setIsStreaming(true);
@@ -187,6 +188,13 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
       setTranscript((prev) => ({ ...prev, messages: [...prev.messages, userMessage] }));
 
       let accumulatedText = '';
+      let completed = false;
+      const finish = (reply: ClientMessage) => {
+        completed = true;
+        setTranscript((prev) => ({ ...prev, messages: [...prev.messages, reply] }));
+        setStreamingText('');
+        setCurrentThinking('');
+      };
 
       try {
         await sendMessageStream(
@@ -194,7 +202,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
           (chunk: MessageChunk) => {
             // Chunks that arrive after the reader moved to another thread
             // belong to the thread they were requested for, not this one.
-            if (!isCurrent()) return;
+            if (!isCurrent() || !sameAccount()) return;
             switch (chunk.type) {
               case 'think':
                 setCurrentThinking((prev) => prev + chunk.text);
@@ -206,15 +214,9 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
                 break;
 
               case 'done':
-                // Replace streaming text with final message
-                if (chunk.message) {
-                  setTranscript((prev) => ({
-                    ...prev,
-                    messages: [...prev.messages, chunk.message!],
-                  }));
+                if (chunk.message?.id && typeof chunk.message.text === 'string') {
+                  finish(chunk.message);
                 }
-                setStreamingText('');
-                setCurrentThinking('');
                 break;
 
               case 'message':
@@ -230,8 +232,28 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
           },
           { appId, chatSessionId, fileIds, context: context || null },
         );
+        if (!completed && !failed && isCurrent() && sameAccount()) {
+          // Older streams may end without a final frame. Only accept a new,
+          // matching turn saved in this thread, never an earlier repeated prompt.
+          const { items } = await getMessages(appId, chatSessionId);
+          if (!isCurrent() || !sameAccount()) return false;
+          const [reply, question] = items;
+          if (
+            question?.sender === 'human' &&
+            question.text === userMessage.text &&
+            Date.parse(question.created_at) >= Date.parse(createdAt) &&
+            reply?.sender === 'ai' &&
+            reply.id &&
+            reply.text &&
+            reply.text.startsWith(accumulatedText)
+          ) {
+            finish(reply);
+          } else {
+            throw new Error('Failed to send message');
+          }
+        }
       } catch (err) {
-        if (!isCurrent()) return false;
+        if (!isCurrent() || !sameAccount()) return false;
         failed = true;
         console.error('Failed to send message:', err);
         setError(err instanceof Error ? err.message : 'Failed to send message');
@@ -258,9 +280,10 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
         if (isCurrent()) {
           setIsStreaming(false);
           setStreamingText('');
+          setCurrentThinking('');
         }
       }
-      return !failed;
+      return completed && !failed;
     },
     [appId, chatSessionId, isStreaming, claimStream],
   );

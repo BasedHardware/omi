@@ -37,6 +37,7 @@ function aiMessage(id: string, text: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getMessages).mockReset().mockResolvedValue({ items: [], status: 'complete' });
 });
 
 describe('useChat session ownership', () => {
@@ -241,6 +242,93 @@ describe('useChat session ownership', () => {
 });
 
 describe('useChat sendMessage acceptance', () => {
+  it('keeps partial text and rejects a stream ending before done', async () => {
+    vi.mocked(sendMessageStream).mockImplementationOnce(async (_, emit) => {
+      emit({ type: 'data', text: 'first words' });
+    });
+    const { result } = renderHook(() => useChat());
+    await act(async () => {
+      expect(await result.current.sendMessage('hello')).toBe(false);
+    });
+    expect(result.current.messages[1].text).toBe('first words\n\n[Message interrupted]');
+  });
+
+  it('accepts a saved answer from an older server that only streams data', async () => {
+    vi.mocked(sendMessageStream).mockImplementationOnce(async (_, emit) => {
+      emit({ type: 'data', text: 'first words' });
+    });
+    vi.mocked(getMessages).mockImplementationOnce(async () => ({
+      items: [
+        aiMessage('saved', 'first words and the rest'),
+        { ...aiMessage('question', 'hello'), sender: 'human' as const },
+      ],
+      status: 'complete',
+    }));
+    const { result } = renderHook(() =>
+      useChat({ appId: 'app', chatSessionId: 'thread' }),
+    );
+    await act(async () => {
+      expect(await result.current.sendMessage('hello')).toBe(true);
+    });
+    expect(getMessages).toHaveBeenCalledWith('app', 'thread');
+    expect(result.current.messages.map((row) => row.text)).toEqual([
+      'hello',
+      'first words and the rest',
+    ]);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('does not accept an earlier identical turn as proof of completion', async () => {
+    vi.mocked(sendMessageStream).mockImplementationOnce(async (_, emit) => {
+      emit({ type: 'data', text: 'same' });
+    });
+    vi.mocked(getMessages).mockResolvedValueOnce({
+      items: [
+        aiMessage('old', 'same answer'),
+        {
+          ...aiMessage('q', 'hello'),
+          sender: 'human',
+          created_at: '2020-01-01T00:00:00Z',
+        },
+      ],
+      status: 'complete',
+    });
+    const { result } = renderHook(() => useChat());
+    await act(async () => {
+      expect(await result.current.sendMessage('hello')).toBe(false);
+    });
+    expect(result.current.messages[1].text).toBe('same\n\n[Message interrupted]');
+  });
+
+  it('drops a recovered answer if the reader changed threads during the read', async () => {
+    const history = deferred<Awaited<ReturnType<typeof getMessages>>>();
+    vi.mocked(getMessages).mockReturnValueOnce(history.promise);
+    vi.mocked(sendMessageStream).mockImplementationOnce(async (_, emit) => {
+      emit({ type: 'data', text: 'first' });
+    });
+    const { result, rerender } = renderHook(
+      (chatSessionId: string) => useChat({ chatSessionId }),
+      { initialProps: 'first' },
+    );
+    let sent!: Promise<boolean>;
+    await act(async () => {
+      sent = result.current.sendMessage('hello');
+    });
+    rerender('second');
+    await act(async () => {
+      history.resolve({
+        items: [
+          aiMessage('saved', 'first answer'),
+          { ...aiMessage('q', 'hello'), sender: 'human' },
+        ],
+        status: 'complete',
+      });
+      expect(await sent).toBe(false);
+    });
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.error).toBeNull();
+  });
+
   it('resolves true when the stream completes without an error chunk', async () => {
     vi.mocked(sendMessageStream).mockImplementation((async (
       _text: string,
