@@ -376,6 +376,33 @@
       ],
       "rules": []
     },
+    "mcp-speech": {
+      "kind": "http",
+      "python_sources": [
+        "backend/database/transcript_search.py",
+        "backend/utils/mcp_server/handlers/transcripts.py",
+        "backend/database/transcript_multipart.py",
+        "backend/routers/mcp_sse.py"
+      ],
+      "routes": [
+        "POST /v1/mcp"
+      ],
+      "rules": []
+    },
+    "shared-reads": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/conversations.py",
+        "backend/database/conversations.py",
+        "backend/database/transcript_multipart.py",
+        "backend/models/conversation.py",
+        "backend/utils/conversations/media_disclosure.py"
+      ],
+      "routes": [
+        "GET /v1/conversations/{conversation_id}/shared"
+      ],
+      "rules": []
+    },
     "folder-reads": {
       "kind": "http",
       "python_sources": [

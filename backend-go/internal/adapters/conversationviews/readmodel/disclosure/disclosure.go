@@ -83,7 +83,7 @@ func (c *Cards) Allowed(fields map[string]any) (bool, error) {
 	if truthy(fields["deleted"]) || truthy(fields["v3_audio_erased"]) || truthy(fields["v3_audio_purge_pending"]) {
 		return false, nil
 	}
-	return c.pairingAllows(fields)
+	return c.PairingAllows(fields)
 }
 
 // Project is project_card(owner=True) over a prepared row. It answers the row itself when all of
@@ -91,6 +91,17 @@ func (c *Cards) Allowed(fields map[string]any) (bool, error) {
 // cannot be verified, and ErrHidden when nothing is left. A reduced row is output only: nothing
 // stored about the whole card may be added to it.
 func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, err error) {
+	return c.project(row, true)
+}
+
+// Shared requires reciprocal claims. A visitor cannot see the owner's fallback
+// text when a source is missing, or borrow time from another live card.
+func (c *Cards) Shared(row readmodel.Row) (readmodel.Row, error) {
+	card, _, err := c.project(row, false)
+	return card, err
+}
+
+func (c *Cards) project(row readmodel.Row, owner bool) (readmodel.Row, bool, error) {
 	raw := row["v3_recording_ids"]
 	list, isList := raw.([]any)
 	if raw == nil || isList && len(list) == 0 {
@@ -110,12 +121,15 @@ func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, er
 	if len(ids) == 0 {
 		return nil, false, ErrHidden // not a list
 	}
-	claims, err := c.gather(cid, ids)
+	claims, err := c.gather(cid, ids, owner)
 	if err != nil {
 		return nil, false, err
 	}
 	if claims.uncertain {
-		card, err = claims.ownerText(row)
+		if !owner {
+			return nil, false, ErrHidden
+		}
+		card, err := claims.ownerText(row)
 		return card, true, err
 	}
 	return claims.project(row)
@@ -123,7 +137,7 @@ func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, er
 
 // gather reads the card's recordings, then the deletion marker of every other card that claims
 // part of one.
-func (c *Cards) gather(cid string, ids []string) (*claims, error) {
+func (c *Cards) gather(cid string, ids []string, owner bool) (*claims, error) {
 	if err := c.load(ids); err != nil {
 		return nil, err
 	}
@@ -148,6 +162,10 @@ func (c *Cards) gather(cid string, ids []string) (*claims, error) {
 	for i, id := range others {
 		if found[i].Exists {
 			out.observe(found[i].UpdateTime)
+		}
+		if !owner && !found[i].Exists {
+			out.elsewhere = append(out.elsewhere, out.others[id]...)
+			continue
 		}
 		if err := out.neighbour(out.others[id], found[i].Exists); err != nil {
 			return nil, err
@@ -222,7 +240,7 @@ func (c *Cards) recording(id string) (fields map[string]any, blocked bool, err e
 	if src.marked || truthy(src.fields["v3_audio_erased"]) || truthy(src.fields["v3_audio_purge_pending"]) || truthy(src.fields["is_locked"]) {
 		return src.fields, true, nil
 	}
-	allowed, err := c.pairingAllows(src.fields)
+	allowed, err := c.PairingAllows(src.fields)
 	return src.fields, !allowed, err
 }
 

@@ -11,6 +11,7 @@ import (
 	api "github.com/BasedHardware/omi/backend-go/internal/api/speakerstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/playback"
@@ -21,6 +22,7 @@ type row = map[string]any
 // Store binds tenant transactions to explicitly supplied external services.
 type Store struct {
 	Docs         *docstore.Store
+	Codec        crypt.Codec
 	Redis        *redisx.Client
 	Clock        clock.Clock
 	Evidence     Evidence
@@ -114,13 +116,6 @@ func integer(v any) int64 {
 		return 0
 	}
 	return n
-}
-
-func seconds(v any) float64 {
-	if f, ok := v.(float64); ok {
-		return f
-	}
-	return float64(integer(v))
 }
 
 func stamp(v any) time.Time {

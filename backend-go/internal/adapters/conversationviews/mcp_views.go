@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
@@ -72,7 +73,7 @@ func (s *Store) prepareMCPSpeech(tx docstore.TenantReadTx, uid, id string, row *
 		facts := rowfacts.New(tx, uid, s.codec, budget.clk, nil, &budget.Budget)
 		entries, e := facts.Overlay(id, overlay)
 		if e != nil {
-			return mcpoauth.ReadError(503, "Transcript corrections unavailable.")
+			return correctionReadError(e)
 		}
 		data, err = rowprep.CorrectSegments(data, entries)
 		if err != nil {
@@ -94,6 +95,13 @@ func (s *Store) prepareMCPSpeech(tx docstore.TenantReadTx, uid, id string, row *
 	}
 	row.Transcript = openedEnhancedParts(data)
 	return nil
+}
+
+func correctionReadError(err error) error {
+	if errors.Is(err, readmodel.ErrBudgetExhausted) {
+		return err
+	}
+	return mcpoauth.ReadError(503, "Transcript corrections unavailable.")
 }
 
 func mcpSize(v any) int {

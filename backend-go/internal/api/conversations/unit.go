@@ -95,6 +95,9 @@ type Detail struct {
 	Recording, HomeHidden, Derived         *bool
 	Language, Emoji, Category              *string
 	Photos                                 []Photo
+	SharedPeople                           []SharedPerson
+	MeetingType                            *string
+	Participants                           []any
 	AppResults                             []AppResult
 	StoredTiming                           *Timing
 	ID, Title, Overview                    string

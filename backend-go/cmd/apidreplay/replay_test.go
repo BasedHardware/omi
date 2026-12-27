@@ -142,7 +142,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
 	// Signed continuations and sealed transcripts are bound to the recorded owner.
-	if route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
+	if route == "/v1/conversations/c/shared" || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
 		id == "owner-people-people-encrypted-assignment" {
 		uid = caseUID
 	}
