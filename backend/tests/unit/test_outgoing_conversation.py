@@ -3,6 +3,7 @@
 import asyncio
 import json
 import zlib
+from datetime import timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
@@ -138,6 +139,43 @@ def test_the_old_copy_of_the_app_results_has_only_what_is_stored_and_its_sender_
     sent = as_sent(UID, conversation)
     assert [result.content for result in sent.apps_results] == ['kept', 'anew', 'later']
     assert [result.content for result in sent.plugins_results] == ['kept']
+
+
+def test_a_task_its_sender_left_out_stays_out_and_the_others_are_sent_as_they_are_now(made, store):
+    tasks = [{'description': said, 'completed': False} for said in ('kept', 'of somebody else', 'gone')]
+    structured = store._rows['whole']['structured']
+    structured['action_items'] = tasks
+    conversation = made()
+    del conversation.structured.action_items[1]
+    structured['action_items'] = [{**tasks[0], 'completed': True}, tasks[1], {**tasks[2], 'description': 'reworded'}]
+    sent = as_sent(UID, conversation).structured.action_items
+    assert [(task.description, task.completed) for task in sent] == [('kept', True)]
+
+
+def test_a_time_is_sent_in_the_zone_of_its_sender_unless_it_has_changed(made, store):
+    conversation = made()
+    at = conversation.started_at.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    there = conversation.model_copy(update={'started_at': at})
+    assert as_sent(UID, there).started_at.isoformat() == at.isoformat() != conversation.started_at.isoformat()
+    moved = conversation.model_copy(update={'started_at': at - timedelta(minutes=1)})
+    assert as_sent(UID, moved).started_at.isoformat() == conversation.started_at.isoformat()
+
+
+def test_what_has_not_changed_is_sent_in_the_form_of_its_sender_beside_what_has(made, store):
+    row = store._rows['whole']
+    at = row['started_at']
+    row['structured']['events'] = [{'title': 'first', 'start': at}]
+    row['external_data'] = {'meeting': {'start': at}}
+    conversation, naive = made(), at.replace(tzinfo=None)
+    conversation.started_at = conversation.structured.events[0].start = naive
+    conversation.external_data = {'meeting': {'start': naive}}
+    row['structured']['overview'] = 'changed'
+    row['external_data']['seen'] = True
+    sent = as_sent(UID, conversation)
+    assert (sent.structured.overview, sent.started_at, sent.structured.events[0].start) == ('changed', naive, naive)
+    assert sent.external_data == {'meeting': {'start': naive}, 'seen': True}
+    row['structured']['events'].append({'title': 'second', 'start': at})
+    assert [event.title for event in as_sent(UID, conversation).structured.events] == ['first', 'second']
 
 
 def test_words_that_were_taken_out_of_the_stored_card_itself_are_not_sent(made, store):

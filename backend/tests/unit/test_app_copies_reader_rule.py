@@ -160,7 +160,8 @@ def _refresh(monkeypatch, *personas, update=None, mark='its mark'):
         seen.append(persona['id'])
         if update is not None:
             raise update
-        await build(UID, persona, refresh=True, recent=recent)
+        if apps._prompt_is_refreshed(persona):
+            await build(UID, persona, refresh=True, recent=recent)
 
     names = {
         'generated_compute_allowed': lambda *_, **__: True,
@@ -217,8 +218,11 @@ def test_a_persona_of_public_facts_reads_no_conversation(condensed, unreadable, 
 OWN_PROMPT = {'id': 'own', 'persona_prompt': 'typed by its owner'}
 
 
-def test_a_persona_that_waits_only_for_its_description_reads_no_conversation(condensed, unreadable, monkeypatch):
+def test_a_persona_that_waits_only_for_its_description_reads_no_conversation(condensed, monkeypatch):
+    read = AsyncMock(return_value=[])
+    monkeypatch.setattr(apps, '_recent_conversations', read)
     assert _refresh(monkeypatch, {**OWN_PROMPT, 'persona_rebuild': ['description']}) == ['set', 'own']
+    read.assert_not_called()
 
 
 @pytest.mark.parametrize(
