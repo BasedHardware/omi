@@ -1913,6 +1913,13 @@ def _groups_for_open(groups, target, *, promote_outline, outline_retry):
     ]
 
 
+def _eligible_recordings(recordings, existing, *, derive):
+    eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
+    if not derive:
+        silent_finish.mark_recovered_sources(recordings, existing)
+    return eligible
+
+
 def _resolve_quarantine_anchor(uid, recordings):
     return pre_pairing_quarantine.resolve_pairing_anchor(
         uid,
@@ -2137,9 +2144,7 @@ async def reconcile(
         if on_open and existing.get(conversation_id, {}).get(policy.NATIVE_MANUAL_SETTLED):
             return 'stored'
         now = datetime.now(timezone.utc)
-        eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
-        if not derive:
-            silent_finish.mark_recovered_sources(recordings, existing)
+        eligible = _eligible_recordings(recordings, existing, derive=derive)
         if not derive and not on_open:
             # Trial telemetry (SCA-6161): age of the pending rows this live pass already loaded, from
             # v3_pending_since. Same rows, no extra read. Backfill/derive and single-conversation

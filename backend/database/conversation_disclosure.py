@@ -151,7 +151,7 @@ def unavailable_card(row: Mapping[str, Any], source: Mapping[str, Any]) -> bool:
         and 'v3_native_manual_ready_revision' not in source
         and source.get('record_lane_owner') == 'batch_live_v1'
         and source.get('record_audio_closed') is True
-        and type(seal) in (int, float)
+        and (type(seal) is int or type(seal) is float)
         and math.isfinite(seal)
         and seal > 0
         and not any(

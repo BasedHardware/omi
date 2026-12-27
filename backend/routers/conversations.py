@@ -4513,24 +4513,22 @@ async def conversation_summary_stream(
     uid: str = Depends(auth.get_current_user_uid),
     request: Request = cast(Request, None),
 ):
-    async def stored_notice(conversation):
-        if not is_unavailable_notice(conversation):
-            return None
-        card = await run_blocking(db_executor, read_card, uid, conversation_id, conversation)
-        if card.view is None:
-            raise HTTPException(status_code=404, detail='Conversation not found')
-        return StreamingResponse(
-            iter([v3_summary.done(card.view)]), media_type='text/event-stream', headers={'Cache-Control': 'no-cache'}
-        )
-
-    def reject_live_target(conversation):
+    def load_target():
+        conversation = _get_valid_conversation_by_id(uid, conversation_id)
         if v3_policy.live_summary_target(conversation) and not conversation.get('v3_unlocked'):
             detail = 'use_live_recap_stream' if live_recap_enabled(uid) else 'live_recap_unavailable'
             raise HTTPException(404, detail)
+        if not is_unavailable_notice(conversation):
+            return conversation, None
+        card = read_card(uid, conversation_id, conversation)
+        if card.view is None:
+            raise HTTPException(status_code=404, detail='Conversation not found')
+        return conversation, StreamingResponse(
+            iter([v3_summary.done(card.view)]), media_type='text/event-stream', headers={'Cache-Control': 'no-cache'}
+        )
 
-    conversation = await run_blocking(db_executor, _get_valid_conversation_by_id, uid, conversation_id)
-    reject_live_target(conversation)
-    if notice := await stored_notice(conversation):
+    conversation, notice = await run_blocking(db_executor, load_target)
+    if notice is not None:
         return notice
     await run_blocking(db_executor, require_generated_compute, uid, 'conversation_v3_summary_open')
     detail_intent = request.headers.get('X-Omi-Recording-Detail') if request is not None else None
@@ -4556,9 +4554,8 @@ async def conversation_summary_stream(
             reconcile_pending = await asyncio.wait_for(asyncio.shield(work), timeout=8) == 'busy'
         except Exception as exc:
             logger.warning('event=v3_on_open_reconcile outcome=stored exception_type=%s', type(exc).__name__)
-        conversation = await run_blocking(db_executor, _get_valid_conversation_by_id, uid, conversation_id)
-        reject_live_target(conversation)
-        if notice := await stored_notice(conversation):
+        conversation, notice = await run_blocking(db_executor, load_target)
+        if notice is not None:
             return notice
         if (
             reconcile_pending
