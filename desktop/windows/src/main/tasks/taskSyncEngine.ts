@@ -41,6 +41,7 @@
 // embedding service): `setTaskDeletionListener` wires a callback that every
 // hard-delete path (deleteTask + removeMissingTasks) calls with the storage-
 // returned deleted ids. App startup wires the embedding index's evictor to it.
+import { createHash } from 'node:crypto'
 import { BrowserWindow, net } from 'electron'
 import {
   answerEdit,
@@ -639,38 +640,49 @@ async function syncAllContent(epoch: number, external?: AbortSignal): Promise<vo
   }
 }
 
-/** Repair stale content that the ID census cannot detect. Commit each page
- *  before advancing the per-account cursor. A cut-short page can contribute
- *  rows, but must be retried at the same offset. */
+// app_meta survives sign-out. Keep only fingerprints while the repair runs,
+// never the task IDs or bodies. Replace the checkpoint with '1' when done.
+function repairFingerprint(id: string): string {
+  return createHash('sha256').update(id).digest('base64url')
+}
+
+type RepairProgress = { bucket: 'open' | 'done' | 'verify'; offset: number; seen: string[] }
+
+/** Repair stale content that the ID census alone cannot detect. Commit each
+ *  page before advancing the cursor. Verify coverage against the census even
+ *  after both listings end: offsets can shift and the server caps each list. */
 async function repairTaskPages(
   session: BackendSession,
   epoch: number,
   external?: AbortSignal
-): Promise<void> {
+): Promise<{ key: string; seen: Set<string> } | undefined> {
   const uid = uidFromToken(session.token)
   if (!uid) return
   const key = `tasksFullSyncCompleted_v3_${uid}`
   const progress = getAppMeta(key)
   if (progress === '1') return
-  const [bucket, position] = (progress ?? 'open:0').split(':')
-  let completed = bucket === 'done'
-  let offset = Number(position)
-  for (let page = 0; page < REPAIR_PAGES_PER_SYNC; page++) {
-    const { items, hasMore, truncated } = await fetchPage(completed, offset, external)
+  const cursor: RepairProgress = progress
+    ? JSON.parse(progress)
+    : { bucket: 'open', offset: 0, seen: [] }
+  for (let page = 0; page < REPAIR_PAGES_PER_SYNC && cursor.bucket !== 'verify'; page++) {
+    const { items, hasMore, truncated } = await fetchPage(
+      cursor.bucket === 'done',
+      cursor.offset,
+      external
+    )
     if (getSessionEpoch() !== epoch) return
     if (mergeItems(items)) broadcastTasksChanged()
     if (truncated || (hasMore && items.length === 0)) return
+    for (const item of items) cursor.seen.push(repairFingerprint(item.id))
     if (hasMore) {
-      offset += items.length
-    } else if (!completed) {
-      completed = true
-      offset = 0
+      cursor.offset += items.length
     } else {
-      setAppMeta(key, '1')
-      return
+      cursor.bucket = cursor.bucket === 'open' ? 'done' : 'verify'
+      cursor.offset = 0
     }
-    setAppMeta(key, `${completed ? 'done' : 'open'}:${offset}`)
+    setAppMeta(key, JSON.stringify(cursor))
   }
+  return cursor.bucket === 'verify' ? { key, seen: new Set(cursor.seen) } : undefined
 }
 
 // --- Background sync (throttled, census-based) --------------------------------
@@ -702,8 +714,9 @@ async function doBackgroundSync(): Promise<void> {
     await retryPendingEdits()
     if (getSessionEpoch() !== epoch) return
     // A refused repair page must never starve normal ID-based sync.
+    let repair
     try {
-      await repairTaskPages(session, epoch, external)
+      repair = await repairTaskPages(session, epoch, external)
     } catch (e) {
       console.warn('[tasks] content repair paused:', errName(e))
     }
@@ -719,6 +732,16 @@ async function doBackgroundSync(): Promise<void> {
     const toFetch: string[] = []
     for (const id of census.incomplete ?? []) if (local.get(id) !== false) toFetch.push(id)
     for (const id of census.completed ?? []) if (local.get(id) !== true) toFetch.push(id)
+    // New and moved tasks come first. Spend only the remaining lookup budget
+    // on existing rows skipped by changing offsets or the 2,000-row list cap.
+    const gaps = new Set<string>()
+    if (repair && census.incomplete && census.completed) {
+      for (const id of [...census.incomplete, ...census.completed]) {
+        if (!repair.seen.has(repairFingerprint(id))) gaps.add(id)
+      }
+      const queued = new Set(toFetch)
+      for (const id of gaps) if (!queued.has(id)) toFetch.push(id)
+    }
     const items: BackendActionItem[] = []
     // Slice AFTER dropping TTL-active locked skips, so a locked id can never
     // occupy one of the MAX_CENSUS_LOOKUPS slots and starve genuine new ids.
@@ -746,6 +769,21 @@ async function doBackgroundSync(): Promise<void> {
     // and before this throttle every read kicked another sync — an unconditional
     // broadcast recreates that polling loop even with the throttle in place.
     if (mergeItems(items)) broadcastTasksChanged()
+    if (repair && census.incomplete && census.completed) {
+      for (const item of items) {
+        if (gaps.delete(item.id)) repair.seen.add(repairFingerprint(item.id))
+      }
+      setAppMeta(
+        repair.key,
+        gaps.size === 0
+          ? '1'
+          : JSON.stringify({
+              bucket: 'verify',
+              offset: 0,
+              seen: [...repair.seen]
+            })
+      )
+    }
     // AFTER the per-id syncs. An id in EITHER bucket is live, so a bucket-moved row
     // whose per-id GET failed (or was cut by MAX_CENSUS_LOOKUPS) is not missing and
     // is retried next tick.

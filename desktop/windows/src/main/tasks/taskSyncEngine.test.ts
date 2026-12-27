@@ -54,7 +54,9 @@ const h = vi.hoisted(() => {
     syncTaskActionItems: vi.fn(() => ({ skipped: 0, adopted: 0, inserted: 0, updated: 0 })),
     appMeta,
     getAppMeta: vi.fn((key: string): string | null => appMeta.values[key] ?? null),
-    setAppMeta: vi.fn(),
+    setAppMeta: vi.fn((key: string, value: string) => {
+      appMeta.values[key] = value
+    }),
     // Event-driven promotion trigger (create.ts) — mocked so the engine's toggle/
     // delete promote calls are observable without pulling create's real deps.
     promoteIfNeeded: vi.fn(async () => {}),
@@ -497,9 +499,8 @@ describe('local tasks missing from the census', () => {
 
       expect(syncedIds()).toContain('b1')
       expect(h.send).toHaveBeenCalledWith('tasks:changed')
-      expect(h.setAppMeta).toHaveBeenCalledWith('tasksFullSyncCompleted_v3_u1', '1')
+      expect(JSON.parse(h.appMeta.values.tasksFullSyncCompleted_v3_u1).bucket).toBe('verify')
 
-      h.appMeta.values = { tasksFullSyncCompleted_v3_u1: '1' }
       h.netFetch.mockClear()
       nowSpy.mockReturnValue(1_700_000_000_000 + 5 * 60_000 + 1)
       await engine.scheduleBackgroundSync()
@@ -570,16 +571,19 @@ describe('local tasks missing from the census', () => {
     }
   })
 
-  it.each([0, 10])(
-    'repairs 500 open and 4,500 done tasks with %i competing reads in round one',
-    async (competing) => {
+  it.each([
+    { competing: 0, cap: 4500, rounds: 12 },
+    { competing: 10, cap: 4500, rounds: 12 },
+    { competing: 10, cap: 2000, rounds: 18 }
+  ])(
+    'repairs 500 open and 4,500 done tasks with $competing competing reads and a $cap row cap',
+    async ({ competing, cap, rounds }) => {
       h.appMeta.values = {}
-      h.setAppMeta.mockImplementation((key, value) => {
-        h.appMeta.values[key] = value
-      })
       h.censusIncomplete = Array.from({ length: 500 }, (_, i) => `open-${i}`)
       h.censusCompleted = Array.from({ length: 4500 }, (_, i) => `done-${i}`)
       const all = [...h.censusIncomplete, ...h.censusCompleted]
+      for (const id of h.censusCompleted.slice(cap))
+        h.itemsById[id] = backendItem({ id, completed: true })
       // All IDs are already known. Only the page repair can refresh their contents.
       h.getSyncedActionItemIds.mockReturnValue(
         all.map((backendId) => ({
@@ -598,7 +602,7 @@ describe('local tasks missing from the census', () => {
         }
         const q = new URL(url).searchParams
         const completed = q.get('completed') === 'true'
-        const ids = completed ? h.censusCompleted : h.censusIncomplete
+        const ids = completed ? h.censusCompleted.slice(0, cap) : h.censusIncomplete
         const offset = Number(q.get('offset'))
         const end = offset + Number(q.get('limit'))
         return h.jsonResponse({
@@ -608,21 +612,60 @@ describe('local tasks missing from the census', () => {
       })
       const now = vi.spyOn(Date, 'now')
       const { engine } = await freshEngine()
-      for (let round = 0; round < 12; round++) {
+      for (let round = 0; round < rounds; round++) {
         now.mockReturnValue(1_700_000_000_000 + round * 300_001)
         const before = listingCalls().length
+        const lookups = byIdCalls().length
         await engine.scheduleBackgroundSync()
+        expect(byIdCalls().length - lookups).toBeLessThanOrEqual(200)
+        if (round < rounds - 1 && cap === 2000)
+          expect(h.appMeta.values.tasksFullSyncCompleted_v3_u1).not.toBe('1')
         expect(listingCalls().length - before).toBeLessThanOrEqual(5)
         expect(censusCalls()).toHaveLength(2 * (round + 1))
         if (round === 0) expect(syncedIds()).toEqual(all.slice(0, competing ? 200 : 500))
         used = 0
       }
       expect(refused).toBe(competing ? 1 : 0)
-      expect(listingCalls()).toHaveLength(50 + refused)
+      expect(listingCalls()).toHaveLength(5 + cap / 100 + refused)
+      expect(byIdCalls()).toHaveLength(4500 - cap)
       expect(syncedIds()).toEqual(all)
       expect(h.appMeta.values.tasksFullSyncCompleted_v3_u1).toBe('1')
     }
   )
+
+  it('repairs a known task shifted behind the cursor, even across a restart and a failed read', async () => {
+    h.appMeta.values = {}
+    h.censusIncomplete = ['a', 'b', 'c', 'd', 'e', 'shifted', 'last']
+    const usual = h.netFetch.getMockImplementation()!
+    h.netFetch.mockImplementation(async (url: string, init) => {
+      if (!url.includes('/v1/action-items?')) return usual(url, init)
+      const q = new URL(url).searchParams
+      const ids = q.get('completed') === 'true' ? [] : h.censusIncomplete
+      const offset = Number(q.get('offset'))
+      return h.jsonResponse({
+        action_items: ids.slice(offset, offset + 1).map((id) => backendItem({ id })),
+        has_more: offset + 1 < ids.length
+      })
+    })
+    const localRows = () => h.censusIncomplete.map((backendId) => ({ backendId, completed: false }))
+    h.getSyncedActionItemIds.mockReturnValue(localRows())
+    const first = await freshEngine()
+    await first.engine.scheduleBackgroundSync()
+    expect(syncedIds()).toEqual(['a', 'b', 'c', 'd', 'e'])
+    h.censusIncomplete.shift() // another device deleted the first task
+    h.getSyncedActionItemIds.mockReturnValue(localRows())
+    const second = await freshEngine()
+    await second.engine.scheduleBackgroundSync()
+    expect(syncedIds().at(-1)).toBe('last')
+    expect(byIdCalls().map(urlOf)).toEqual([expect.stringContaining('/shifted')])
+    expect(h.appMeta.values.tasksFullSyncCompleted_v3_u1).not.toBe('1')
+    h.itemsById.shifted = backendItem({ id: 'shifted', description: 'edited elsewhere' })
+    const third = await freshEngine()
+    await third.engine.scheduleBackgroundSync()
+    expect(syncedIds().at(-1)).toBe('shifted')
+    expect(listingCalls()).toHaveLength(7)
+    expect(h.appMeta.values.tasksFullSyncCompleted_v3_u1).toBe('1')
+  })
 
   it('new and moved tasks arrive while the completed list answers 503; nothing is deleted', async () => {
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
@@ -1023,7 +1066,8 @@ describe('one-time full sync (versioned flag)', () => {
 
     await engine.scheduleBackgroundSync()
 
-    expect(byIdCalls()).toHaveLength(0) // neither tail row counts as missing
+    expect(byIdCalls()).toHaveLength(2) // stale content needs a point read even for known IDs
+    expect(h.appMeta.values.tasksFullSyncCompleted_v3_u1).not.toBe('1') // both reads failed
     expect(h.deleteActionItemByBackendId).not.toHaveBeenCalled()
   })
 })
