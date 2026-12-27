@@ -705,3 +705,121 @@ async def test_old_worker_silence_honors_explicit_opt_out_and_late_hold(
     legal_holds.place_legal_hold('synthetic', issuer='admin', active=False)
     assert await recovery.finish_handoff('synthetic', snapshot)
     assert not objects
+
+
+@pytest.fixture
+def retained_case(artifacts, monkeypatch):
+    from datetime import datetime, timezone
+    from utils.sync import retained_sources as retained
+
+    row, _, objects, fault, snap = artifacts
+    row.update(
+        state='retained',
+        retention_reason='retained_unknown',
+        retained_at=datetime.now(timezone.utc),
+        retain_audio=True,
+        cleanup_pending=False,
+        whole_audio_job='bp_go_' + '1' * 64,
+        batch_job_id='bp_go_' + '1' * 64,
+        retained_segments=1,
+        retained_conversation_ids=['a', 'b'],
+    )
+    objects.remove(row.pop('audio_parts')[0])
+    snap.reference.path = 'users/synthetic/stt_cap_holds/h1'
+    snap.update_time = snap.reference.get.return_value.update_time = row['retained_at']
+    snap.reference.get.return_value.exists = True
+    snap.to_dict = lambda: dict(row)
+    disabled = Mock(return_value=False)
+    deleted = Mock(return_value=set())
+    monkeypatch.setattr(recovery, '_storage_disabled', disabled)
+    monkeypatch.setattr(retained.conversation_sources, 'deletions_carried_out', deleted)
+    monkeypatch.setattr(retained, 'account_deletion_blocks_user_work', lambda uid, **kw: False)
+    return SimpleNamespace(
+        module=retained, row=row, snap=snap, objects=objects, fault=fault, disabled=disabled, deleted=deleted
+    )
+
+
+def test_retained_partial_or_undone_delete_is_not_authority(retained_case):
+    c = retained_case
+    for carried_out in (set(), {'a'}):
+        c.deleted.return_value = carried_out
+        assert c.module._visit(c.snap, {}, {}) == 'kept'
+        assert c.objects
+    c.deleted.side_effect = [{'a', 'b'}, {'a'}]
+    assert c.module._visit(c.snap, {}, {}) == 'changed'
+    assert c.objects
+    c.deleted.side_effect = None
+    c.deleted.return_value = {'a', 'b'}
+    assert c.module._visit(c.snap, {}, {}) == 'erased'
+    assert not c.objects
+
+
+@pytest.mark.parametrize(
+    'patch',
+    [
+        {'whole_audio_job': None},
+        {'retained_conversation_ids': []},
+        {'retained_conversation_ids': ['a', 'bad/name']},
+        {'retained_segments': 2},
+        {'retained_segments': True},
+        {'source_slice': {'low': 1}},
+        {'audio_parts': ['p']},
+        {'text_coverage': True},
+    ],
+)
+def test_retained_unknown_link_never_authorizes_erasure(retained_case, patch):
+    c = retained_case
+    c.row.update(patch)
+    c.deleted.return_value = {'a', 'b'}
+    assert c.module._visit(c.snap, {}, {}) == 'unknown_link'
+    c.deleted.assert_not_called()
+    assert c.objects
+
+
+def test_retained_late_opt_out_is_fresh_and_survives_legal_hold(retained_case, authority):
+    c = retained_case
+    c.row.pop('retained_conversation_ids')
+    c.disabled.side_effect = [True, False]
+    assert c.module._visit(c.snap, {}, {}) == 'changed'
+    c.disabled.side_effect = None
+    c.disabled.return_value = True
+    authority.rows[('legal_holds', 'synthetic')] = dict(ACTIVE_HOLD)
+    c.module._check([c.snap], 'synthetic')
+    assert c.objects
+    del authority.rows[('legal_holds', 'synthetic')]
+    c.module._check([c.snap])
+    assert not c.objects
+
+
+def test_retained_version_owner_and_record_type_fences(retained_case):
+    c = retained_case
+    c.disabled.return_value = True
+    assert c.module._visit(c.snap, {}, {}, 'other') == 'invalid'
+    c.snap.reference.get.return_value.update_time = c.snap.update_time + timedelta(seconds=1)
+    assert c.module._visit(c.snap, {}, {}) == 'changed'
+    c.row['failed_reconciliation'] = True
+    assert c.module._visit(c.snap, {}, {}) == 'other'
+    assert c.objects
+
+
+def test_daily_recheck_resumes_after_interrupted_owner_pass(retained_case, monkeypatch):
+    c = retained_case
+    c.disabled.return_value = True
+    c.fault.path = c.row['audio_path']
+    c.module._check([c.snap], 'synthetic')
+    assert c.fault.path in c.objects
+    c.fault.path = None
+    client = Mock()
+    cursor = client.collection.return_value.document.return_value
+    progress = cursor.get.return_value
+    progress.to_dict.return_value = {'after': 'users/synthetic/stt_cap_holds/h0'}
+    page = Mock(return_value=[c.snap])
+    monkeypatch.setattr(c.module.store, 'page', page)
+    monkeypatch.setattr(c.module.cap_hold, 'get_firestore_client', lambda: client)
+    c.module.daily_page()
+    assert not c.objects
+    assert page.call_args.kwargs['after'].endswith('/h0')
+    progress.to_dict.return_value = cursor.update.call_args.args[0]
+    assert progress.to_dict()['completed']
+    c.module.daily_page()
+    page.assert_called_once()

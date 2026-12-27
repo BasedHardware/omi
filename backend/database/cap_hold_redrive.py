@@ -17,6 +17,7 @@ SNAPSHOT_RPC_TIMEOUT_SECONDS = 60.0
 PENDING_STATES = ('held', 'staging', 'sealing', 'retained')
 KINDS = {
     'choices': ('processing_backlog', 'processing'),
+    'retained': ('stt_cap_holds', ['retained']),
     'staging': ('stt_cap_holds', ['staging', 'sealing']),
     'cleanup': ('stt_cap_holds', True),
     # Batch hand-offs keep their audio until batch projects it (same `state` group index).
@@ -43,6 +44,25 @@ def page(kind: str, *, after: str | None = None, firestore_client=None, limit: i
     query = client.collection_group(collection).where(
         filter=firestore.FieldFilter(field, 'in' if isinstance(state, list) else '==', state)
     )
+    if kind == 'retained':
+        # Re-read a matching version in full under the erase gate only for candidates.
+        query = query.select(
+            [
+                'state',
+                'retained_at',
+                'retention_reason',
+                'retain_audio',
+                'cleanup_pending',
+                'failed_reconciliation',
+                'retained_conversation_ids',
+                'retained_segments',
+                'batch_job_id',
+                'whole_audio_job',
+                'text_coverage',
+                'source_slice',
+                'audio_parts',
+            ]
+        )
     query = query.order_by('__name__')
     if after:
         query = query.start_after({'__name__': client.document(after)})

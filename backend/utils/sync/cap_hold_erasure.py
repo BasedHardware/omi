@@ -97,13 +97,26 @@ def erase(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
         raise
 
 
-def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
+def erase_retained(uid: str, snapshot: Any, authorized) -> bool:
+    """Recheck this exact version under the same hold gate as automatic cleanup."""
+    with legal_holds.background_erase_gate(uid):
+        fresh = snapshot.reference.get(timeout=5, retry=None)
+        if not fresh.exists or not snapshot.update_time or fresh.update_time != snapshot.update_time:
+            return False
+        row = fresh.to_dict() or {}
+        if not authorized(uid, row):
+            return False
+        _erase_objects(uid, fresh, row, checked=True)
+        return True
+
+
+def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any], *, checked=False) -> None:
     if row.get('cleanup_pending'):
         # A rotating sweep can hold a stale snapshot. Never act on a replaced or retained manifest.
         row = snapshot.reference.get().to_dict() or {}
         if not cleanup_due(row):
             raise RuntimeError('cleanup manifest changed')
-    elif row.get('live_custody_version') == 4:
+    elif not checked and row.get('live_custody_version') == 4:
         # Ingest proofs are written in a separate conversation transaction and
         # may be newer than the coordinator's in-memory completion checkpoint.
         row = {**row, **(snapshot.reference.get().to_dict() or {})}
