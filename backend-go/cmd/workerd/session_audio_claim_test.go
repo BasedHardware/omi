@@ -55,9 +55,17 @@ func TestAudioSaverRoutes(t *testing.T) {
 	allowed := map[string]bool{sessionAudioPath: true, sessionAudioOwnedPath: true, sessionAudioSavedPath: true, sessionAudioClaimPath: true}
 	for _, pattern := range routes.patterns {
 		method, path, _ := strings.Cut(pattern, " ")
-		path, _, _ = strings.Cut(path, "{")
-		if strings.HasSuffix(path, "/") {
-			path += "example"
+		// Keep literal segments between wildcards, e.g. {content}/close/{handle}.
+		parts := strings.Split(path, "/")
+		for i, part := range parts {
+			if strings.HasPrefix(part, "{") {
+				parts[i] = "example"
+			}
+		}
+		path = strings.Join(parts, "/")
+		req := httptest.NewRequestWithContext(t.Context(), method, path, nil)
+		if _, matched := routes.Handler(req); matched != pattern {
+			t.Fatalf("%s %s matched %q, want %q", method, path, matched, pattern)
 		}
 		owner := "dQ:130"
 		if path == sessionAdmissionPath {

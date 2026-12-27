@@ -3577,6 +3577,12 @@ FIELD_SITES = {
         (
             '_fence',
             'status',
+            "'completed' if completed else LEDGER_STATUS; literal aliases=[('LEDGER_STATUS', ('owner_cancelled',))]",
+            ('partial_outcome', 'partially_cancelled_hold_ids', 'pending_cap_hold_ids', 'status', 'updated_at'),
+        ),
+        (
+            '_fence',
+            'status',
             "LEDGER_STATUS; literal aliases=[('LEDGER_STATUS', ('owner_cancelled',))]",
             ('owner_cancelled_at', 'pending_cap_hold_ids', 'status', 'updated_at'),
         ),

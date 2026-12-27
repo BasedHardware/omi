@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "path": "routers/users.py",
+      "function": "set_private_cloud_sync",
+      "kind": "BackgroundTasks.add_task",
+      "count": 1,
+      "why": "The opt-out is already persisted. If the immediate recheck dies, cap-hold-durable-redrive revisits awaiting_audio and awaiting_python on an independent cursor and checks the current setting before erasing unsaved audio."
+    },
+    {
       "path": "utils/stt/server_text.py",
       "function": "OwnerList.start",
       "kind": "executor.submit",

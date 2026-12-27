@@ -219,3 +219,51 @@ async def test_sweep_resumes_python_after_retention_and_interrupted_owner_erase(
     assert 'handoffs_erased' not in await redrive.sweep()
     assert (await redrive.sweep())['handoffs_erased'] == 1
     assert erase.call_count == 2 and 'awaiting_python' not in redrive.store.PENDING_STATES
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('state', ['awaiting_audio', 'awaiting_python'])
+@pytest.mark.parametrize('opted_out', [True, False])
+async def test_sweep_rechecks_current_policy_if_opt_out_task_never_runs(monkeypatch, state, opted_out):
+    from unittest.mock import Mock
+
+    from utils.sync import cap_hold_recovery as recovery
+
+    # The request saved the opt-out, then died before recheck_opt_out ran.
+    # Only the periodic sweep sees the hold. The owner may have opted back in.
+    redrive = cap_hold_redrive
+    row = dict(state=state, settled=True, audio_opt_out_pending=True)
+    if state == 'awaiting_audio':
+        job = 'bp_go_' + 'a' * 64
+        row.update(batch_job_id=job, go_usage_job=job, attempt_content='b' * 64)
+    else:
+        row.update(batch_job_id='bp_done', python_projected=True)
+    snap = SimpleNamespace(
+        id='source', reference=SimpleNamespace(path='users/synthetic/stt_cap_holds/source'), to_dict=row.copy
+    )
+    monkeypatch.setattr(
+        redrive.store,
+        'discover',
+        lambda kind, **kw: [snap] if kind == 'awaiting_audio' and state in redrive.store.KINDS[kind][1] else [],
+    )
+    monkeypatch.setattr(redrive, '_schedule_fleet_snapshot', lambda: None)
+    monkeypatch.setattr(redrive, 'enabled', lambda: True)
+    monkeypatch.setattr(redrive, 'execution_admission_configured', lambda: False)
+    monkeypatch.setattr(redrive, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(
+        recovery.go_backfill, 'terminal_hold', Mock(return_value={'projected': True, 'remaining_audio_saved': False})
+    )
+    policy = Mock(return_value=opted_out)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'private_cloud_sync_explicitly_disabled', policy)
+    erase = Mock(return_value=True)
+    monkeypatch.setattr(recovery, '_erase_after_processing', erase)
+
+    counts = await redrive.sweep()
+
+    policy.assert_called_once_with('synthetic')
+    assert counts.get('handoffs_erased', 0) == int(opted_out)
+    if opted_out:
+        erase.assert_called_once()
+        assert erase.call_args.args[:2] == ('synthetic', snap)
+    else:
+        erase.assert_not_called()
