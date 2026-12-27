@@ -20,6 +20,13 @@ import (
 // New uses the list's cohort rules without consulting the Home index.
 func New(docs *docstore.Store, redis *redisx.Client, clk clock.Clock, codec crypt.Codec, lookup func(string) (string, bool)) *convwritestore.Polls {
 	s := &convwritestore.Polls{Docs: docs, Redis: redis, Clock: clk}
+	launch, _ := lookup("SUBSCRIPTION_LAUNCH_DATE")
+	// Legacy monthly usage treats an invalid launch date as unlaunched.
+	if date, err := time.Parse("2006-1-2", launch); err == nil && date.Year() > 0 {
+		s.SubscriptionLaunch = date
+	} else {
+		s.LaunchRequired = launchRequired(lookup)
+	}
 	zones := rowfacts.NewZoneCache(4096)
 	s.ReadEdit = editReader(clk, codec, zones)
 	s.StageEdit, s.Render, s.Allowed, s.Hidden = stageEdit, renderCard, allowed, hidden

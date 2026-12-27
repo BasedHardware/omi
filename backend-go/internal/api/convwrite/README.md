@@ -6,22 +6,38 @@ authentication per the route manifest. GETs also have effects. Keep this unit ou
 allowlists. The separate legacy `Unit` and its 15 policies are exercised by
 `TestPolicies` and `TestValidation` (see [design](../../../docs/ports/convwrite/DESIGN.md)).
 
-**Traffic blocker** — capped plans need the transcription allowance resolver.
-For a locked note, only active paid plans with unlimited transcription can
-recover access. Go returns the recovery 503 before any write for capped
-plans, even when the user supplies their own key. The refusal increments
+## Locked conversations
+
+The six by-ID actions use Python's `PaidLockRecovery.eligible` decision.
+Only active paid plans can restore access. Trial dates are display metadata.
+Unlimited plans skip usage. Plus requires strictly fewer than the catalog's
+monthly transcription seconds. Neither own keys nor support credit qualify.
+Deferred, exhausted, inactive and free rows stay locked (402). Unreadable
+usage returns 503 and increments
 `omi_apid_conversation_read_refused_total{route="convwrite",reason="paid_lock_heal"}`.
-Inactive, free and missing plans keep the 402.
+
+The hourly query uses the current UTC year and month and an inclusive
+`SUBSCRIPTION_LAUNCH_DATE` day cutoff, independent of local time and the
+current plan's start date. Match Python's launch date before selecting this
+unit. With an invalid or missing date the initial STT dispatch cohort
+gets 503 when enforcement selects live or sync. Others count zero usage.
+This path uses the environment snapshot only. A valid date avoids any
+dependency on dispatch cohort refresh. Keep `usage_month_total` and
+`usage_month_cache` off for this path.
+The existing hourly_usage index needs equality on year and month and
+ascending id. The query projects id and five counters, with one document
+read per match (one for an empty page). Python also looks up the monthly
+publication count. Go can omit that read even when a full page requires
+another query. No new secret, Postgres grant or update path is needed.
 
 ## Recorded effects
 
 Reads below count Firestore documents for the single-result fixtures, including
 the request gate. The replay checks the Python read ceiling and write count
-separately on every request. Four title cases use `expect_go` to assert a 503
-and no Firestore or Redis changes where Python returns 200 (below the cap)
-or 402 (at the cap, above it, or out of credit with a user-supplied key).
-Failed and invalid usage reads already return 503 in Python. These routes have no client
-paging parameters.
+separately on every request. `TestConversationActionsPython` accepts no
+response overrides. A locked Plus title with one hourly row costs 10 / 16
+reads below the cap, 7 / 10 at or above it and 7 / 8 for a malformed string.
+These routes have no client paging parameters.
 
 | Action | Go / Python reads | Source and downstream effects |
 | --- | --- | --- |

@@ -29,30 +29,6 @@ func TestConversationActionsPython(t *testing.T) {
 	})
 }
 
-// Only these four capped-plan cases differ. Keep Python's read ceiling even
-// when Go must refuse a request that would have healed and edited the note.
-func actionWrites(t *testing.T, c parityCase) int {
-	t.Helper()
-	var pythonStatus int
-	switch c.ID {
-	case "convwrite-title-allowance-below":
-		pythonStatus = 200
-	case "convwrite-title-allowance-at", "convwrite-title-allowance-above", "convwrite-title-allowance-own-key":
-		pythonStatus = 402
-	default:
-		if c.ExpectGo != nil {
-			t.Fatal("unexpected conversation action exception")
-		}
-		return c.Then.Cost.Writes
-	}
-	want := c.ExpectGo
-	if c.Then.Status != pythonStatus || want == nil || want.Status != 503 ||
-		want.Cost.Writes != 0 || len(want.FirestoreAfter) != 0 || len(want.RedisChanged) != 0 {
-		t.Fatal("expected a capped plan refusal without writes")
-	}
-	return 0
-}
-
 func checkSignals(t *testing.T, ctx context.Context, rdb *redisx.Client, uid string, after, want map[string]any) {
 	t.Helper()
 	publicHint(t, ctx, rdb, uid, after)
