@@ -2,9 +2,9 @@
 
 A finished recording stays while a living conversation claims or lists it. A delete request that names the recording's
 own ID records no deletion and gets the answer for a merged source: 204 `already_deleted` in the app API, 404 in the
-developer API. Once no living conversation uses it, a delete works as before. What the app shows is not checked: a
-conversation, or a recording that was in progress when the request read it, is deleted as before. An ID without a row
-stays only while a living conversation lists it as a source it was merged from.
+developer API. Once no living conversation uses it, a delete works as before. The shared-use check
+skips ordinary conversations and recordings observed in progress; both are deleted as before. An ID without a row stays
+only while a living conversation lists it as a source it was merged from.
 
 Deleting an entry that a sync already merged into another conversation leaves the merged conversation unchanged. The
 entry's audio goes when that conversation is deleted.
