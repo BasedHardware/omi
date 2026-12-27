@@ -36,6 +36,9 @@ Citations in this table are relative to backend/routers. OIDC roles are verified
 | POST | /v1/conversations-v3/backfill | sync | conversations_v3_tasks.py:202 | partition report |
 | POST | /v1/conversations-v3/legacy-users | sync | conversations_v3_tasks.py:224 | measurement |
 
+Python also exposes `POST /v1/conversations-v3/sweep-transcript-parts` for Scheduler after this
+snapshot. It uses the sync identity and returns `outcome`. This route stays on Python.
+
 ## Implicit state
 
 - batch_pipeline.py:31–65 selects worker audience and worker SA, recovery audience and sync invoker for paid recovery, or recovery audience and worker SA for shadow and commit hints. Provider uses batch_provider_stt.py:34–44. Enrichment uses enrichment.py:72–82. Finalization and v3 use distinct dependencies at conversation_finalization.py:115 and conversations_v3_tasks.py:96. Supply only configured apix.InternalOIDC instances to OIDC. Each successful verification grants its own scope. A plain internal principal without verified scopes is refused.

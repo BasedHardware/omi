@@ -839,7 +839,6 @@ class AuthService {
     Task { await FloatingBarUsageLimiter.shared.fetchPlan() }
 
     NSLog("OMI AUTH: Apple Sign in complete!")
-    fetchConversations()
   }
 
   // MARK: - Sign in with Google (Web OAuth Flow)
@@ -1132,9 +1131,6 @@ class AuthService {
       Task { await FloatingBarUsageLimiter.shared.fetchPlan() }
 
       NSLog("OMI AUTH: Sign in complete!")
-
-      // Fetch conversations after successful sign-in
-      fetchConversations()
 
     } catch AuthError.cancelled {
       // User-initiated cancel: clear any stale error and stay silent.
@@ -2488,34 +2484,6 @@ class AuthService {
       }
     }
     return nil
-  }
-
-  // MARK: - Fetch User Conversations
-
-  /// Fetches and logs user conversations (called after sign-in or on startup)
-  func fetchConversations() {
-    Task {
-      do {
-        log("Fetching user conversations...")
-        let conversations = try await APIClient.shared.getConversations(limit: 10)
-        log("Fetched \(conversations.count) conversations")
-
-        for (index, conversation) in conversations.prefix(5).enumerated() {
-          log(
-            "[\(index + 1)] \(conversation.structured.emoji) \(conversation.title) (\(conversation.formattedDuration))")
-          if !conversation.overview.isEmpty {
-            let preview = String(conversation.overview.prefix(100))
-            log("    Summary: \(preview)\(conversation.overview.count > 100 ? "..." : "")")
-          }
-        }
-
-        if conversations.count > 5 {
-          log("... and \(conversations.count - 5) more conversations")
-        }
-      } catch {
-        logError("Failed to fetch conversations", error: error)
-      }
-    }
   }
 
   // MARK: - Sign Out

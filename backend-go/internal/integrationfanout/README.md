@@ -1,6 +1,7 @@
 # Finalization fanout ports
 
-Wire the service with the integrations HTTP sender and Firestore receipts. Register
+Wire the service with the integrations HTTP sender and use Firestore receipts for both
+`Receipts` and `Conversations`. Register
 `Causes()` on the finalization kind. Call `Deliver` after the canonical revision has claimed
 fanout. A persisted Python key must match `conversation:<cid>:finalization:<rev>` for this
 conversation and is sent verbatim. With no persisted key, the service uses the canonical
@@ -31,6 +32,7 @@ Use `queue.FromError` to handle a delivery error. After committing finalization,
 
 | Rule | Test |
 | --- | --- |
+| Deletion stops outstanding deliveries, including earlier transient retries. A suppressed receipt has no pending attempt. | `TestConversationDeletionAfterLookupAndReplay`, `TestConversationDeletedBetweenDestinationsOrOnRetry` |
 | A destination needs an enabled owner setting, created-conversation trigger, active webhook and URL. | `TestOnlyEnabledCreatedTargetsAreEligible` |
 | A worker crash before or after a developer receipt commit retries only unrecorded deliveries with stable keys and recovers the original pending attempts. | `TestFanoutCrashAtDeveloperReceipt` |
 | Only unsettled receivers retry. An exhausted destination is dropped and the job can finish. | `TestFanoutRetriesOnlyUnsettledReceiversAndIsRevisionScoped`, `TestFanoutDropsTransientDeliveryOnFinalAttempt` |

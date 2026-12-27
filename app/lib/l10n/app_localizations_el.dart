@@ -9271,6 +9271,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Εφαρμογή στο τρέχον πρόγραμμα';
 
   @override
+  String get monthlyProCodeOnly => 'Αυτός ο κωδικός ισχύει για το μηνιαίο πρόγραμμα Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

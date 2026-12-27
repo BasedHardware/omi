@@ -123,10 +123,19 @@ def release_late_rollover_account(uid: str, token: str) -> None:
         pass
 
 
-def claim_refused_speech_marker(content_id: str) -> bool | None:
+# A wipe invalidates measurements that passed their privacy check before the wipe.
+# A single random generation avoids keeping a new per-owner marker.
+SPEECH_GENERATION = 'sync:refused_speech:generation:v1'
+SPEECH_SUMS = tuple(
+    f'sync:refused_speech:accounts:v1:{phone}:{kind}' for phone in ('same', 'changed') for kind in ('audio', 'speech')
+)
+
+
+def claim_refused_speech_marker(content_id: str, *, phone_sums: bool = False) -> bytes | bool | None:
     """First measurement of one refused upload (SCA-9435). Without Redis it cannot count once, so it does not count.
 
-    None: the day is full. The marker is dropped, so a retry on another day may be measured.
+    Return a generation for legacy phone sums or True for speech measurement alone.
+    False skips a duplicate. None releases a claim above today's budget for another day.
     """
     key = hashlib.sha256(content_id.encode()).hexdigest()
     try:
@@ -134,13 +143,19 @@ def claim_refused_speech_marker(content_id: str) -> bool | None:
         if not client.set(f'sync:refused_speech:v1:{key}', '1', ex=14 * 86400, nx=True):
             return False
         # Reserve a full sample before any Firestore read. Retries do not consume another slot.
-        day = f'sync:refused_speech:count:{int(time.time()) // 86400}'
+        now = int(time.time())
+        day = f'sync:refused_speech:count:{now // 86400}'
         with client.pipeline() as pipe:
-            count, _ = pipe.incr(day).expire(day, 2 * 86400).execute()
+            pipe.incr(day).expire(day, 2 * 86400)
+            if phone_sums and now < GO_ENDS_AT:
+                end = min(GO_ENDS_AT, now + 7 * 86400)
+                pipe.set(SPEECH_GENERATION, secrets.token_hex(16), nx=True, exat=end).get(SPEECH_GENERATION)
+            count, _, *grant = pipe.execute()
         if count > MAX_DAILY_SAMPLES:
             client.delete(f'sync:refused_speech:v1:{key}')
             return None
-        return True
+        # Continue the speech measurement even if the legacy phone sums have ended.
+        return grant[-1] if grant and grant[-1] else True
     except Exception:
         return False
 
@@ -154,17 +169,42 @@ def claim_device_shadow_file(kind: str, file: str) -> str:
         return '-'
 
 
-def refused_speech_accounts(uid: str, phone_id: str, audio: float, speech: float) -> dict:
-    """Add one file to its account. At most every ten minutes, return totals over the sampled accounts.
+# Check the generation and update the two fields atomically with respect to account erasure.
+# A populated hash may have an earlier deadline. Only shorten its remaining lifetime.
+_ADD_SUMS = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return nil end
+local now = redis.call('TIME')
+local cutoff = math.min(tonumber(ARGV[5]), now[1] + 7 * 86400)
+if cutoff <= tonumber(now[1]) then return nil end
+local limit = (cutoff - now[1]) * 1000 - math.floor(now[2] / 1000)
+for i=2,3 do
+    redis.call('HINCRBYFLOAT', KEYS[i], ARGV[2], ARGV[i + 1])
+    local ttl = redis.call('PTTL', KEYS[i])
+    if ttl < 0 or ttl > limit then redis.call('EXPIREAT', KEYS[i], cutoff) end
+end
+return redis.call('SET', KEYS[4], '1', 'EX', 600, 'NX')
+"""
 
-    Only Redis can tell accounts apart. Its sums end at one fixed time, which no update moves. ``error`` is the standard error of speech / audio with whole accounts as the unit, so a few heavy ones widen it.
-    """
+
+def refused_speech_accounts(uid: str, phone_id: str, audio: float, speech: float, generation: bytes) -> dict:
+    """Add one file only if no wipe has invalidated its claim. Report totals at most every ten minutes."""
+    if phone_id not in ('same', 'changed') or time.time() >= GO_ENDS_AT:
+        return {}
     key, account = f'sync:refused_speech:accounts:v1:{phone_id}', hashlib.sha256(uid.encode()).hexdigest()
     try:
-        with _marker_client().pipeline() as pipe:
-            for kind, value in (('audio', audio), ('speech', speech)):
-                pipe.hincrbyfloat(f'{key}:{kind}', account, value).expireat(f'{key}:{kind}', GO_ENDS_AT)
-            due = pipe.set(f'{key}:reported', '1', ex=600, nx=True).execute()[-1]
+        due = _marker_client().eval(
+            _ADD_SUMS,
+            4,
+            SPEECH_GENERATION,
+            f'{key}:audio',
+            f'{key}:speech',
+            f'{key}:reported',
+            generation,
+            account,
+            audio,
+            speech,
+            GO_ENDS_AT,
+        )
         if not due:
             return {}
         with _marker_client().pipeline() as pipe:

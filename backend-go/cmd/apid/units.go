@@ -14,6 +14,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/dreamcohortstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/entitlementstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
@@ -38,6 +39,7 @@ import (
 	authrules "github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/dreamcohort"
 	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
@@ -114,6 +116,17 @@ func (b *batch) entitlements() (apix.Unit, error) {
 	return entitlements.Unit(entitlements.Ports{Store: entitlementstore.NewUsage(b.docs), Clock: clock.System{}}), nil
 }
 
+func (b *batch) integrationWrites() (apix.Unit, error) {
+	if b.docs == nil {
+		return integrations.Writes(nil, nil), nil
+	}
+	store, err := integrationsstore.New(b.docs, b.redis)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return integrations.Writes(store, clock.System{}), nil
+}
+
 func (b *batch) integrations() (apix.Unit, error) {
 	if b.docs == nil {
 		return integrations.UserUnit(integrations.Handlers{}), nil
@@ -159,13 +172,20 @@ func (b *batch) chats() (apix.Unit, error) {
 	return chatsessions.Unit(s, s), nil
 }
 
-func (b *batch) conversations() (apix.Unit, error) {
+func (b *batch) initConversationReads() error {
 	if b.metrics != nil && b.conversationReads == nil {
 		m, err := conversationviews.NewReadMetrics(b.metrics)
 		if err != nil {
-			return apix.Unit{}, err
+			return err
 		}
 		b.conversationReads = m
+	}
+	return nil
+}
+
+func (b *batch) conversations() (apix.Unit, error) {
+	if err := b.initConversationReads(); err != nil {
+		return apix.Unit{}, err
 	}
 	list := b.listConfig()
 	list.Redis = homemode.RedisExists(b.redis)
@@ -284,8 +304,10 @@ func (b *batch) notifications() (apix.Unit, error) {
 func (b *batch) content() (apix.Unit, error) {
 	c := clock.System{}
 	s := usercontentstore.New(b.docs, b.redis, c, rand.Text)
-	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: s, Profiles: s, People: s}, c)
-	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{})
+	people := usercontentstore.New(b.docs, b.redis, c, nil)
+	b.bindPeople(people)
+	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: people, Profiles: s, People: people}, c)
+	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{ShareIndex: usercontentstore.RedisRecapShareIndex{Cache: b.redis}})
 	v := usercontent.SliceBUnit(extra, extra)
 	u.Routes = append(u.Routes, v.Routes...)
 	for _, reason := range v.Reasons {
@@ -421,4 +443,13 @@ func (b *batch) phone() (apix.Unit, error) {
 		Entitlements: entitlementstore.NewPlans(b.docs, c, entitlementstore.PlanConfig{}),
 		Clock:        c,
 	}), nil
+}
+
+func (b *batch) dreamCohort() (apix.Unit, error) {
+	enabled := dreamcohort.Enabled(os.Getenv("DREAM_AGENT_ENABLED"))
+	return dreamcohort.Unit(dreamcohortstore.New(b.docs, clock.System{}, enabled)), nil
+}
+
+func supportUserAuth(firebase apix.Authenticator) apix.Authenticator {
+	return dreamcohort.Firebase{Authenticator: firebase}
 }

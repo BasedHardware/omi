@@ -9205,6 +9205,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Käytä nykyiseen tilaukseen';
 
   @override
+  String get monthlyProCodeOnly => 'Tämä koodi on tarkoitettu Omi Pron kuukausitilaukseen.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

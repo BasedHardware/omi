@@ -12,39 +12,50 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
+func ownerCase(id string) bool {
+	return strings.HasPrefix(id, "owner-recap-writes-") || strings.HasPrefix(id, "speakers-") || strings.HasPrefix(id, "owner-recaps-") || strings.HasPrefix(id, "owner-people-")
+}
+
+func chatCase(id string) bool {
+	return strings.HasPrefix(id, "chat-data-") || strings.HasPrefix(id, "messaging-proofs-") || strings.HasPrefix(id, "voice-inbox-")
+}
+
 func memoryCase(id string) bool {
-	return strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
+	return chatCase(id) || ownerCase(id) || strings.HasPrefix(id, "convwrite-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
 }
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
 // explicit loopback endpoint supplied to docstore.Open.
-func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
+func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	t.Helper()
-	if !memoryCase(id) && !taskCase(id) {
+	id := c.ID
+	support := supportCase(id) || strings.HasPrefix(id, "dream-cohort-syntax-")
+	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !support {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
-	var c struct {
-		Then struct {
-			Cost struct {
-				Reads int `json:"firestore_reads"`
-			} `json:"cost"`
-		} `json:"then"`
+	wantWrites := c.Then.Cost.Writes
+	if strings.HasPrefix(id, "convwrite-") && c.ExpectGo != nil {
+		t.Fatal("conversation actions must match Python")
 	}
-	if err := json.Unmarshal(raw, &c); err != nil {
-		t.Fatal(err)
-	}
-	var reads atomic.Int64
+	var reads, writes atomic.Int64
 	t.Cleanup(func() {
-		if taskCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
-			t.Errorf("read budget exceeded: %d > %d", reads.Load(), c.Then.Cost.Reads)
+		if (support || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
+			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), c.Then.Cost.Reads)
 		}
-		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
+		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(wantWrites) {
+			t.Errorf("commit count mismatch: %d writes, want %d", writes.Load(), wantWrites)
+		}
+		label := "MEMORY-READS"
+		if support {
+			label = "SUPPORT-READS"
+		}
+		t.Logf("%s %s Go=%d Python=%d", label, id, reads.Load(), c.Then.Cost.Reads)
 	})
 	return []docstore.Accounting{{
 		Enabled: func(context.Context) bool { return true },
 		Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
-		Write:   func(_, _, _ string) {},
+		Write:   func(_, _, _ string) { writes.Add(1) },
 	}}
 }
 
@@ -52,13 +63,18 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 // headers and decoding both JSON responses through float64.
 func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.ResponseRecorder, want *outcome, in window) {
 	t.Helper()
-	if !memoryCase(id) && !taskCase(id) {
+	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !supportCase(id) {
 		return
 	}
-	for _, h := range []string{"cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
-		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
-			t.Errorf("unexpected header %s", h)
+	if chatCase(id) {
+		checkChatHeaders(t, got, want)
+	}
+	checkWireHeaders(t, id, got, want)
+	if !supportCase(id) && want.Status == 204 {
+		if got.Body.Len() != 0 {
+			t.Error("expected empty 204 response")
 		}
+		return
 	}
 	if !strings.Contains(want.Headers["content-type"], "json") {
 		return
@@ -75,11 +91,54 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	if err := goBody.Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	expected := c.Then
-	if c.ExpectGo != nil {
-		expected = c.ExpectGo
+	peopleReadEffects(t, id, want)
+	expected := c.expected()
+	if supportCase(id) {
+		expected = c.Then
+	}
+	if id == "owner-people-people-foreignsample" {
+		omitForeignLink(t, expected.Body)
+		omitForeignLink(t, want.Body)
+	}
+	if strings.HasPrefix(id, "owner-recaps-") {
+		omitRecapFields(expected.Body)
+		omitRecapFields(want.Body)
 	}
 	if !same(t, in.mask(body), expected.Body) {
-		t.Errorf("wire body\n  go: %s\n  python: %s", compact(t, in.mask(body)), compact(t, expected.Body))
+		t.Errorf("wire body\n  go: %s\n  expected: %s", compact(t, in.mask(body)), compact(t, expected.Body))
+	}
+}
+
+func checkWireHeaders(t *testing.T, id string, got *httptest.ResponseRecorder, want *outcome) {
+	t.Helper()
+	if taskIntegrationCase(id) {
+		for h := range got.Header() {
+			if _, ok := want.Headers[strings.ToLower(h)]; !ok && !strings.EqualFold(h, "Content-Length") {
+				t.Errorf("unexpected response header %s", h)
+			}
+		}
+	}
+	headers := []string{"x-omi-retryable", "location", "cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"}
+	if !supportCase(id) {
+		headers = append(headers, "x-omi-lock-reason")
+	}
+	for _, h := range headers {
+		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
+			t.Errorf("unexpected header %s", h)
+		}
+	}
+}
+
+func checkChatHeaders(t *testing.T, got *httptest.ResponseRecorder, want *outcome) {
+	t.Helper()
+	for name, values := range got.Header() {
+		key := strings.ToLower(name)
+		switch key {
+		case "content-length", "content-encoding", "vary", "date", "server", "connection", "transfer-encoding", "keep-alive":
+			continue // TRANSPORT_HEADERS in parity/port_goldens/app.py
+		}
+		if value, ok := want.Headers[key]; !ok || strings.Join(values, ", ") != value {
+			t.Errorf("unexpected response header %s: %q", name, values)
+		}
 	}
 }

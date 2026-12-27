@@ -2957,6 +2957,7 @@
     "syncCardPausedOnPhone": "你的音频已保存在此手机上。",
     "unableToDetermineFirmwareVersion": "无法确定当前固件版本",
     "applyCodeToCurrentPlan": "应用于当前套餐",
+    "monthlyProCodeOnly": "此代码适用于 Omi Pro 月付方案。",
     "subscriptionCodeResult": "{result, select, applied{代码已应用于您当前的套餐。} refused{无法应用此代码。请检查代码及其适用套餐。} conflict{代码已使用，或您的套餐已有折扣。} rateLimited{尝试次数过多。请稍后重试。} other{无法应用此代码。请重试。}}",
     "promoCode": "促销代码",
     "enterPromoCode": "输入促销代码",

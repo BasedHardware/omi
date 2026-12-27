@@ -3,6 +3,7 @@ package goalstore
 import (
 	"cmp"
 	"context"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
+	pydantic "github.com/BasedHardware/omi/backend-go/internal/api/mcprest/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -393,20 +395,75 @@ func validFocus(g goals.Document) bool {
 }
 
 func validHorizon(g goals.Document) bool {
-	if raw := g["horizon_at"]; raw != nil {
-		t, ok := goals.DateTime(raw)
-		if !ok || t.Year() < 1 {
-			return false
-		}
-		if v, ok := raw.(string); ok && !strings.ContainsAny(v[min(10, len(v)):], "Z+-") {
-			layout := "2006-01-02T15:04:05"
-			if t.Nanosecond() >= 1000 {
-				layout += ".000000"
-			}
-			g["horizon_at"] = t.Format(layout)
-		} else {
-			g["horizon_at"] = t.Truncate(time.Microsecond)
-		}
+	raw := g["horizon_at"]
+	if raw == nil {
+		return true
 	}
+	d, ok := horizonTime(raw)
+	if !ok || d.Time.Year() < 1 || d.Time.Year() > 9999 {
+		return false
+	}
+	// GoalResponse uses Z for UTC and no suffix for a naive datetime.
+	wire := d.ISOFormat()
+	if base, utc := strings.CutSuffix(wire, "+00:00"); utc {
+		wire = base + "Z"
+	}
+	g["horizon_at"] = wire
 	return true
+}
+
+// Only the single-goal response validates stored horizons as Pydantic datetimes.
+// Keep the shared goals.DateTime contract for writes, events and score windows.
+func horizonTime(raw any) (pydantic.DateTime, bool) {
+	switch v := raw.(type) {
+	case time.Time:
+		return pydantic.DateTime{Time: v, Aware: true}, true
+	case int64:
+		return horizonEpoch(v, 0), true
+	case float64:
+		// Pydantic splits a Python float before inferring seconds or milliseconds.
+		// Its fractional part is always an absolute fraction of a second.
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return pydantic.DateTime{}, false
+		}
+		_, fraction := math.Modf(v)
+		return horizonEpoch(int64(math.Floor(v)), math.Abs(fraction)), true
+	case []byte:
+		return horizonText(string(v))
+	case string:
+		return horizonText(v)
+	default:
+		return pydantic.DateTime{}, false
+	}
+}
+
+const epochSecondsLimit = 20_000_000_000
+
+func horizonText(s string) (pydantic.DateTime, bool) {
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return horizonEpoch(n, 0), true
+	}
+	unsigned := strings.TrimLeft(s, "+-")
+	if strings.Trim(unsigned, "0123456789.") != "" {
+		return pydantic.ParseDateTime(s)
+	}
+	// Decimal text is scaled before extracting the fraction, unlike a stored double.
+	n, err := strconv.ParseFloat(s, 64)
+	if err != nil || strings.HasPrefix(unsigned, ".") {
+		return pydantic.DateTime{}, false
+	}
+	if math.Abs(n) > epochSecondsLimit {
+		n /= 1000
+	}
+	whole := math.Floor(n)
+	return horizonEpoch(int64(whole), n-whole), true
+}
+
+func horizonEpoch(whole int64, fraction float64) pydantic.DateTime {
+	t := time.UnixMilli(whole)
+	if whole >= -epochSecondsLimit && whole <= epochSecondsLimit {
+		t = time.Unix(whole, 0)
+	}
+	micros := math.Round(fraction * 1e6)
+	return pydantic.DateTime{Time: t.UTC().Add(time.Duration(micros) * time.Microsecond), Aware: true}
 }

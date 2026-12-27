@@ -70,7 +70,7 @@ func prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 	if completedRuleDiscard(data) {
 		data["discarded"] = true
 	}
-	applyUserTitle(data, effectiveUserTitle(data["user_title"]))
+	ApplyUserTitle(data)
 	if err := PrepareSpeakers(data, partEnds(t), owner, c, now, facts.SuggestableVoices, reveal); err != nil {
 		return nil, false, err
 	}
@@ -201,8 +201,9 @@ func effectiveUserTitle(v any) *string {
 	return &s
 }
 
-// applyUserTitle is home_titles.apply_user_title.
-func applyUserTitle(data map[string]any, title *string) {
+// ApplyUserTitle applies the durable user override to a read copy.
+func ApplyUserTitle(data map[string]any) {
+	title := effectiveUserTitle(data["user_title"])
 	if title == nil {
 		return
 	}

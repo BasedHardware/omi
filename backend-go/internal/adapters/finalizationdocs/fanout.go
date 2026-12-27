@@ -273,7 +273,7 @@ func boundConversation(tx *docstore.Tx, claim finalization.Claim) boundSnapshot 
 	if claim.Intent.FoldedSync() {
 		id = foldedJobID(row, field[map[string]any](row, foldedCustodyField))
 	}
-	if field[bool](row, "deleted") || field[bool](row, "is_deleted") ||
+	if docstore.ConversationDeletionFlag(row) ||
 		(field[bool](row, "discarded") && !ownedDiscard) || field[bool](row, "is_locked") || field[string](row, "data_protection_level") == "private" ||
 		id != claim.Intent.JobID || field[int64](row, "finalization_revision") != claim.Intent.Revision {
 		return boundSnapshot{ref: ref}
@@ -282,7 +282,7 @@ func boundConversation(tx *docstore.Tx, claim finalization.Claim) boundSnapshot 
 }
 
 func conversationTombstoned(tx *docstore.Tx, ref finalization.Ref) (bool, error) {
-	tombstone, err := docstore.Doc("users", ref.Owner, "deleted_conversations", ref.ID)
+	tombstone, err := docstore.Doc("users", ref.Owner, docstore.ConversationTombstones, ref.ID)
 	if err != nil {
 		return false, err
 	}

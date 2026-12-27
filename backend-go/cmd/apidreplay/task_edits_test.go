@@ -33,7 +33,7 @@ func editAfterCommit(t *testing.T, e env, items invalidator) invalidator {
 	}
 	return concurrentEdit{items, func(uid string) {
 		id := e.Variables["PARITY_TASK_ID"]
-		name := e.emulator.documents + "/users/" + uid + "/action_items/" + id
+		name := e.Emulator.documents + "/users/" + uid + "/action_items/" + id
 		fields := map[string]any{}
 		switch edit {
 		case "delete":
@@ -52,6 +52,6 @@ func editAfterCommit(t *testing.T, e env, items invalidator) invalidator {
 			mask = append(mask, k)
 		}
 		write := map[string]any{"update": map[string]any{"name": name, "fields": fields}, "updateMask": map[string]any{"fieldPaths": mask}, "currentDocument": map[string]bool{"exists": true}}
-		e.emulator.call(t, ":commit", map[string]any{"writes": []any{write}})
+		e.Emulator.call(t, ":commit", map[string]any{"writes": []any{write}})
 	}}
 }

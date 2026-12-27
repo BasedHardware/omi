@@ -9205,6 +9205,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Áp dụng cho gói hiện tại';
 
   @override
+  String get monthlyProCodeOnly => 'Mã này dành cho gói Omi Pro theo tháng.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
