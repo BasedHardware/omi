@@ -2520,13 +2520,6 @@ class AuthService {
 
   // MARK: - Sign Out
 
-  /// The backend has durably admitted deletion. Persist the cleanup owner before any local transition so a
-  /// crash/relaunch cannot restore this account and migrate its local Rewind data into a new UID.
-  func recordAcceptedAccountDeletion(ownerID: String) {
-    UserDefaults.standard.set(ownerID, forKey: .acceptedAccountDeletionOwnerId)
-    AnalyticsManager.shared.forgetPerson()
-  }
-
   func signOut(acceptedAccountDeletion: Bool = false) async throws {
     let sessionAttempt = beginSessionAttempt()
     let persistedDeletionOwner = UserDefaults.standard.string(forKey: .acceptedAccountDeletionOwnerId)
@@ -2572,7 +2565,7 @@ class AuthService {
     CredentialHealthManager.shared.reset()
     APIKeyService.shared.clear()
     Self.clearMachineWideConnectorGrants()
-    ChatDraftStore.shared.clearAll(ownerID: signingOutUserID)
+    var erased = ChatDraftStore.shared.clearAll(ownerID: signingOutUserID)
 
     // Stop trial polling and reset banner state for this user session
     if let state = AppState.current {
@@ -2583,7 +2576,7 @@ class AuthService {
     TrialBannerService.shared.stop()
 
     if let signingOutUserID {
-      await ClientTelemetryTransport.shared.purgeOwner(signingOutUserID)
+      erased = await ClientTelemetryTransport.shared.purgeOwner(signingOutUserID) && erased
     }
     // Notify observers (DesktopHomeView) to reset @AppStorage-backed properties directly.
     // Using removeObject() on @AppStorage properties doesn't work because the cached value
@@ -2602,7 +2595,7 @@ class AuthService {
     UserDefaults.standard.removeObject(forKey: AssistantSettings.audioRecordingModeDefaultsKey)
     UserDefaults.standard.removeObject(forKey: AssistantSettings.lastEnabledAudioRecordingModeDefaultsKey)
 
-    if acceptedAccountDeletion {
+    if acceptedAccountDeletion, erased {
       UserDefaults.standard.removeObject(forKey: .acceptedAccountDeletionOwnerId)
     }
 

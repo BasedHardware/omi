@@ -136,6 +136,25 @@ import XCTest
       XCTAssertNotEqual(failedObservation?.attributes["operation_id"], startedObservation?.attributes["operation_id"])
     }
 
+    func testAnOutboxThatCannotBeRemovedKeepsItsOwnerKnown() throws {
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+        UUID().uuidString, isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let store = ClientTelemetryStore(directory: directory, limits: .production)
+      let now = Date()
+      XCTAssertTrue(
+        store.enqueue(telemetryObservation(ownerID: "owner-a", eventID: UUID(), enqueuedAt: now), now: now))
+      let outbox = directory.appendingPathComponent(ClientTelemetryCodec.ownerFileName("owner-a")).path
+      try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: outbox)
+      XCTAssertFalse(store.purgeOwner("owner-a"))
+      XCTAssertEqual(store.knownOwnerIDs(), ["owner-a"])
+
+      try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: outbox)
+      store.purgeOwners(except: "owner-b")
+      XCTAssertFalse(FileManager.default.fileExists(atPath: outbox))
+      XCTAssertTrue(store.knownOwnerIDs().isEmpty)
+    }
+
     func testTelemetryDedupRetryOverflowAndAuthSwap() async throws {
       let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
         UUID().uuidString, isDirectory: true)

@@ -135,7 +135,9 @@ final class ChatDraftStore {
 
   /// Explicit sign-out is destructive for that account's drafts. Light auth
   /// invalidation intentionally does not call this, so reauthentication retains text.
-  func clearAll(ownerID: String?) {
+  /// Returns false while any of them is still on disk.
+  @discardableResult
+  func clearAll(ownerID: String?) -> Bool {
     let normalizedOwnerID = Self.normalizedOwnerID(ownerID)
     let matchingIDs = Set(cache.keys.filter { $0.ownerID == normalizedOwnerID })
     for id in matchingIDs {
@@ -146,10 +148,11 @@ final class ChatDraftStore {
     }
 
     let ownerURL = rootURL.appendingPathComponent(Self.fileNameComponent(normalizedOwnerID), isDirectory: true)
-    let removeWork: @Sendable () -> Void = {
+    let removeWork: @Sendable () -> Bool = {
       try? FileManager.default.removeItem(at: ownerURL)
+      return !FileManager.default.fileExists(atPath: ownerURL.path)
     }
-    persistenceQueue.sync(execute: removeWork)
+    return persistenceQueue.sync(execute: removeWork)
   }
 
   private func storageID(for key: ChatDraftKey, ownerID: String?) -> StorageID {
