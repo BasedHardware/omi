@@ -148,6 +148,9 @@ def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_co
         'omi_external_list_(http_requests|conversation_503)_total|' + keep['regex']
     )
     keep['regex'] = keep['regex'].replace(
+        'omi_mcp_(tool_calls_total|', 'omi_mcp_(get_conversations_read_failures_total|tool_calls_total|'
+    )
+    keep['regex'] = keep['regex'].replace(
         '|batch_pipeline_.*|',
         # SCA-5987: GPU authorize-compute runs only on integration, so only it keeps the stage split.
         '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|batch_compute_admission_stage_seconds_(bucket|count|sum)|',

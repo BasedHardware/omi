@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 
 from database import mcp_read_queries
 from dependencies import ApiKeyAuth
@@ -18,6 +18,7 @@ from tests.unit.test_integration_deleted_pieces import _cut as _cut_card
 from tests.unit.test_recording_reader_visibility import AT, UID, _Snapshot, store as _store  # noqa: F401
 from utils.conversations import media_disclosure, render
 from utils.conversations.media_disclosure import project_card
+from utils.mcp_server import list_failures
 from utils.mcp_server.errors import ToolExecutionError, stable_error_code
 from utils.mcp_server.handlers import conversations as handlers
 
@@ -333,6 +334,9 @@ def test_list_isolates_unreadable_card_and_does_not_advance_sync(store, options,
     _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)])['status'] = 'in_progress'
     _newer(store)
     store.broken.add(broken)
+    reason = 'visibility_read' if broken == 'source' else 'marker_read'
+    failures = list_failures.FAILURES.labels('partial', reason)._value
+    before = failures.get()
     page = mcp_sse.execute_tool(UID, 'get_conversations', dict(include_hidden=True, **options))
     assert page['partial'] is True
     assert [card['id'] for card in page['conversations']] == ['newer']
@@ -343,6 +347,7 @@ def test_list_isolates_unreadable_card_and_does_not_advance_sync(store, options,
     retry = mcp_sse.execute_tool(UID, 'get_conversations', dict(include_hidden=True, **options))
     assert 'partial' not in retry and 'withdrawn' not in json.dumps(retry, default=str)
     assert {card['id'] for card in retry['conversations']} == {'card', 'newer'}
+    assert failures.get() == before + 1
     if 'ingested_since' in options:
         assert retry['next_ingested_since']
 
@@ -374,10 +379,48 @@ def test_list_omits_unavailable_transcript_instead_of_reusing_the_list_title(sto
         return rows
 
     monkeypatch.setattr(handlers.conversations_db, 'get_mcp_conversations_by_id', expire)
+    failures = list_failures.FAILURES.labels('partial', 'transcript')._value
+    before = failures.get()
     page = mcp_sse.execute_tool(UID, 'get_conversations', dict(include_hidden=True, include_transcript=True))
     assert page['partial'] and page['warning']
+    assert failures.get() == before + 1
     assert [row['id'] for row in page['conversations']] == ['newer']
     assert 'withdrawn' not in json.dumps(page, default=str)
+
+
+@pytest.mark.parametrize(
+    'cause,reason',
+    [
+        (DeadlineExceeded('private detail'), 'rpc_timeout'),
+        (handlers.ListReadBudgetExhausted('deadline'), 'deadline'),
+        (handlers.ListReadBudgetExhausted('documents'), 'budget'),
+        (handlers.transcript_multipart.MultipartReadExpired('private detail'), 'multipart'),
+        (KeyError('private detail'), 'missing_key'),
+    ],
+)
+def test_list_failure_counts_only_the_final_cause(monkeypatch, cause, reason):
+    def unavailable(*args):
+        raise handlers.conversation_markers.ConversationMarkersUnavailable('private detail') from cause
+
+    monkeypatch.setattr(handlers, '_list_conversations', unavailable)
+    failures = list_failures.FAILURES.labels('error', reason)._value
+    before = failures.get()
+    with pytest.raises(ToolExecutionError) as error:
+        handlers.get_conversations(UID, {})
+    assert (error.value.code, error.value.http_status) == (-32009, 503)
+    assert failures.get() == before + 1
+
+
+def test_fully_unreadable_list_counts_one_error_and_no_partial(store):
+    store._rows.clear()
+    _add(store, 'card', sources=['source'])
+    store.broken.add('source')
+    error, partial = (list_failures.FAILURES.labels(kind, 'visibility_read')._value for kind in ('error', 'partial'))
+    before = error.get(), partial.get()
+    with pytest.raises(ToolExecutionError) as exc:
+        handlers.get_conversations(UID, {'include_hidden': True})
+    assert exc.value.http_status == 503
+    assert (error.get(), partial.get()) == (before[0] + 1, before[1])
 
 
 def test_tools_report_unread_state_with_the_retryable_code(store):
