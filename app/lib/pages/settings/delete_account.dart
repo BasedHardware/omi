@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/core/app_shell.dart';
 import 'package:omi/pages/settings/data_export.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
@@ -332,7 +333,9 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
 
     try {
       asked = accountToDelete();
-      final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details);
+      final token = SharedPreferencesUtil().authToken;
+      DateTime? wipeAt;
+      final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details, onAccepted: (date) => wipeAt = date);
       if (!ok) {
         if (!mounted || !stillHere()) return;
         OmiFeedback.error(context, context.l10n.deleteAccountFailed);
@@ -345,14 +348,15 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
           reason: _flow.reason ?? 'unspecified',
           details: details,
         );
-        PlatformManager.instance.analytics.deleteUser();
       }
       _flow.exit.finished = true;
       // An accepted deletion is finished on the phone, also when the page is gone. It checks the context itself.
       // ignore: use_build_context_synchronously
-      await clearFinishedDeletion(page, asked);
+      await clearFinishedDeletion(page, asked,
+          token: token, wipeAt: wipeAt, onConfirmed: PlatformManager.instance.analytics.deleteUser);
       if (!mounted || !stillHere()) return;
-      routeToPage(context, const AppShell(), replace: true);
+      // Nothing stays open below: a deletion that was put off starts the app again with the account signed in.
+      Navigator.of(context).pushAndRemoveUntil(omiPageRoute<void>(builder: (_) => const AppShell()), (_) => false);
     } catch (_) {
       if (!mounted || !stillHere()) return;
       OmiFeedback.error(context, context.l10n.deleteAccountFailed);

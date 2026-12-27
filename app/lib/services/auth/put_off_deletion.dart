@@ -1,0 +1,40 @@
+// The note that a deletion is accepted while the server has not confirmed yet that it still stands. Nothing of the
+// account is erased meanwhile (see utils/auth/deletion_answer.dart).
+
+import 'package:omi/backend/http/api/account_deletion.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/utils/id_token_claims.dart';
+
+const _putOffKey = 'putOffAccountDeletion';
+const _pendingDeletionUidsKey = 'pendingDeletionOwnerUids'; // Of the sign-in check: not let in without an answer.
+
+/// The request to delete [uid] is accepted and nothing is erased yet. [wipeAt] is the date the request was answered with.
+/// Holds for the sign-in of [token]: an account that signs in again decides anew.
+Future<void> putOffDeletion(String uid, String token, DateTime? wipeAt) async {
+  final prefs = SharedPreferencesUtil();
+  await prefs.saveStringList(_putOffKey, [uid, '${idTokenSignInTime(token)}', wipeAt?.toUtc().toIso8601String() ?? '']);
+  await prefs.saveStringList(_pendingDeletionUidsKey, {...prefs.getStringList(_pendingDeletionUidsKey), uid}.toList());
+}
+
+/// Whether a deletion of the account that is signed in waits for the server. Without a network the token of the sign-in
+/// can be gone for hours; the next one tells whether it is still the same sign-in.
+bool get deletionPutOff {
+  final prefs = SharedPreferencesUtil();
+  final saved = prefs.getStringList(_putOffKey);
+  if (saved.length != 3 || saved[0] != prefs.uid) return false;
+  return prefs.authToken.isEmpty || saved[1] == '${idTokenSignInTime(prefs.authToken)}';
+}
+
+/// The date the request that waits was answered with.
+DateTime? get putOffDeletionDate =>
+    DateTime.tryParse(SharedPreferencesUtil().getStringList(_putOffKey).elementAtOrNull(2) ?? '');
+
+/// Whether [status] is the word the deletion waits for.
+bool confirmsPutOffDeletion(AccountDeletionStatus status) =>
+    deletionPutOff && status.confirmsDeletion(putOffDeletionDate);
+
+/// The server says that [uid] is not being deleted.
+Future<void> dropPutOffDeletion(String uid) async {
+  final prefs = SharedPreferencesUtil();
+  if (prefs.getStringList(_putOffKey).firstOrNull == uid) await prefs.remove(_putOffKey);
+}

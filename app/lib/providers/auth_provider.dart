@@ -22,6 +22,7 @@ import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
 import 'package:omi/utils/auth/settle_deleted_account.dart';
@@ -166,6 +167,9 @@ class AuthenticationProvider extends BaseProvider {
       // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
       if (changed && !data.pendingDeletion && data.standing != AccountStanding.deleting) {
         AuthService.instance.accountReturned(uid);
+      }
+      if (data.standing != AccountStanding.deleting && data.standing != AccountStanding.unknown) {
+        await dropPutOffDeletion(uid);
       }
       await settleDeletedAccount(uid, data.standing);
     }

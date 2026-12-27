@@ -79,6 +79,14 @@ class AccountDeletionStatus {
     );
   }
 
+  /// Whether the account is being deleted by the request that was answered with [wipeAt]. While a deletion can still be
+  /// undone, another date means another request. One that can't be undone counts whichever request it was.
+  bool confirmsDeletion(DateTime? wipeAt) {
+    if (standing != AccountStanding.deleting) return false;
+    final date = this.wipeAt;
+    return !pendingDeletion || (date != null && wipeAt != null && date.isAtSameMomentAs(wipeAt));
+  }
+
   /// Round down: never promise more time than the authoritative deadline allows.
   int graceDaysAt(DateTime now) {
     if (wipeAt != null) {
