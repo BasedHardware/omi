@@ -200,10 +200,8 @@ class LedgerProbe:
     after: str | None = None
     earliest_expiry: datetime | None = None
 
-    def check_expiry(self, now: datetime) -> None:
-        if self.earliest_expiry is not None and self.earliest_expiry < now - _EXPIRY_GRACE:
-            logger.error('event=account_deletion_recheck_failed stage=t7 reason=ledger_expiry_overdue')
-            raise LedgerExpiryOverdue('gateway ledger expiry overdue')
+    def overdue(self, now: datetime) -> bool:
+        return self.earliest_expiry is not None and self.earliest_expiry < now - _EXPIRY_GRACE
 
 
 def probe_gateway_ledger(
@@ -221,7 +219,11 @@ def probe_gateway_ledger(
     for field, name in (('keyed_notes_owner', ATTEMPTS_COLLECTION), ('uid_hash', USER_DAYS_COLLECTION)):
         if next(_pages(client, uid, field, remaining_seconds=remaining_seconds), None):
             return [f'/{name}'], False
-    progress.check_expiry(ts)
+    if progress.overdue(ts):
+        # A saved expiry crossed the threshold while paused. TTL may already have removed
+        # that row. Recheck the prefix under the same budget before reporting a failure.
+        progress.after = None
+        progress.earliest_expiry = None
     for page in _pages(client, uid, 'user_uid', after=progress.after, remaining_seconds=remaining_seconds):
         for row in page:
             expiry = _expiry(row)
@@ -229,6 +231,8 @@ def probe_gateway_ledger(
                 return [f'/{ATTEMPTS_COLLECTION}'], False
             if progress.earliest_expiry is None or expiry < progress.earliest_expiry:
                 progress.earliest_expiry = expiry
-        progress.check_expiry(ts)
+        if progress.overdue(ts):
+            logger.error('event=account_deletion_recheck_failed stage=t7 reason=ledger_expiry_overdue')
+            raise LedgerExpiryOverdue('gateway ledger expiry overdue')
         progress.after = page[-1].reference.id
     return [], progress.earliest_expiry is not None
