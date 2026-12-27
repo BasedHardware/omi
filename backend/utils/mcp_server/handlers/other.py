@@ -617,7 +617,12 @@ def _list_daily_summaries(
     offset = resolve_offset_cursor(arguments, kind='get_daily_summaries', uid=uid, filters=filters, offset=offset)
     # Only the ordered scan reads skipped summaries and their source markers.
     skipped = 0 if start_date and end_date else offset
-    budget = ListReadBudget(deadline_monotonic=deadline, max_documents=LIST_READ_DEFAULT_MAX_DOCUMENTS + 2 * skipped)
+    budget = ListReadBudget(
+        deadline_monotonic=deadline,
+        max_documents=LIST_READ_DEFAULT_MAX_DOCUMENTS + 2 * skipped,
+        route='mcp_daily_summaries',
+        started_monotonic=deadline - LIST_READ_DEFAULT_BUDGET_SECONDS,
+    )
     if start_date and end_date:
         # Offsets count calendar days when a bounded window is requested, so a
         # missing record cannot disappear between two generated summaries.
@@ -716,6 +721,7 @@ def _list_daily_summaries(
             for row in raw_page
         ]
     budget.check()
+    budget.observe('complete')
     if fields is not None:
         keep = {"date", *(fields or ["id", "status"])}
         page = [{key: value for key, value in row.items() if key in keep} for row in page]

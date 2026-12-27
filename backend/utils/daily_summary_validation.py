@@ -15,6 +15,8 @@ from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 logger = logging.getLogger(__name__)
+# A page of recaps that reads more documents than this is logged. Most owners' pages need about 30.
+_MANY_READS = 300
 
 
 class DailySummaryUnavailable(Exception):
@@ -95,7 +97,9 @@ def read_daily_summary_page(
 
     # Filter before offset/limit. Released clients page by returned item count; filtering an
     # already-limited raw page would hide older recaps or duplicate its last row on the next page.
-    budget = ListReadBudget.for_request(request, route='daily_summaries', owner_uid=uid)
+    budget = ListReadBudget.for_request(
+        request, route='daily_summaries' if reader == OWNER else 'developer_daily_summaries', owner_uid=uid
+    )
     try:
         rows = summaries_db.get_daily_summaries(
             uid,
@@ -112,6 +116,10 @@ def read_daily_summary_page(
         # A partial page would make released clients stop loading, hiding valid older recaps.
         raise DailySummaryUnavailable('Daily recap data is temporarily unavailable') from None
     budget.observe('complete')
+    if budget.docs_scanned > _MANY_READS:
+        logger.info(
+            'event=daily_summary_page_reads reader=%s documents=%d recaps=%d', reader, budget.docs_scanned, len(rows)
+        )
     valid = validate_daily_summaries(rows, uid=uid, operation='list')
     if invalid:
         _invalid_read(uid, 'list', invalid, partial=bool(valid) or offset > 0)

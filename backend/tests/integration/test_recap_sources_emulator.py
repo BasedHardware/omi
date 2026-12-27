@@ -15,6 +15,7 @@ import pytest
 from google.api_core.exceptions import ServiceUnavailable
 from google.cloud import firestore
 from google.cloud.firestore_v1.aggregation import AggregationQuery
+from prometheus_client import REGISTRY
 
 from database import batch_pipeline_purge, conversation_tombstones, daily_summaries, recap_sources
 from database.recap_sources import OUTSIDE, OWNER
@@ -854,6 +855,38 @@ def test_what_the_list_costs_its_owner_after_deletions(account, billed, deletion
     assert len(read_daily_summary_page(account.uid, limit=25, offset=0)) == 25
 
     assert billed.reads <= most
+
+
+def counted_reads(route):
+    """The pages and the documents that the metrics have for this list."""
+    value = lambda name, **labels: REGISTRY.get_sample_value(name, {'route': route, **labels}) or 0
+    return value('list_read_requests_total', outcome='complete'), value('list_read_documents_total')
+
+
+@pytest.mark.parametrize('deletions, logged', [(0, False), (300, True)])
+@pytest.mark.parametrize('route', ['daily_summaries', 'developer_daily_summaries', 'mcp_daily_summaries'])
+def test_the_reads_of_a_page_are_counted(account, http, billed, caplog, route, deletions, logged):
+    a_long_list(account, deletions)
+    pages, documents = counted_reads(route)
+    caplog.set_level('INFO')
+    billed.reads = 0
+
+    if route == 'mcp_daily_summaries':
+        assert len(mcp.get_daily_summaries(account.uid, {'limit': 25})['daily_summaries']) == 25
+    else:
+        path = '/v1/users/daily-summaries' if route == 'daily_summaries' else '/v1/dev/user/daily-summaries'
+        assert len(http.get(f'{path}?limit=25').json()['summaries']) == 25
+
+    now = counted_reads(route)
+    assert now[0] - pages == 1
+    # The account of the reader is looked up as well, before the list.
+    assert 0 <= billed.reads - (now[1] - documents) <= 30
+    lines = [record.getMessage() for record in caplog.records if 'daily_summary_page_reads' in record.getMessage()]
+    reader = {'daily_summaries': 'owner', 'developer_daily_summaries': 'outside'}.get(route)
+    if reader and (logged or reader == 'outside'):
+        assert lines == [f'event=daily_summary_page_reads reader={reader} documents={now[1] - documents:.0f} recaps=25']
+    else:
+        assert lines == []
 
 
 @pytest.mark.parametrize('deletions', [0, 300])
