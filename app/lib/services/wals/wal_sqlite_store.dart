@@ -20,6 +20,7 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/wal_index_row.dart';
 
 part 'held_replay_worker.dart';
+part 'wal_file_reservations.dart';
 
 /// Tests set this to model one kind of storage; null reads the platform.
 bool? walStorageFoldsCaseOverride;
@@ -84,6 +85,7 @@ class WalSqliteStore {
   static const terminalStatuses = {'synced', 'outsideRecoveryWindow', 'unsupportedAudio'};
 
   final Database _db;
+  final _reservations = _WalFileReservations();
 
   /// `synchronous=FULL`: an index commit licenses pendant ring ADVANCE and
   /// receipt retirement, so a commit must survive power loss, not only an app
@@ -371,9 +373,10 @@ class WalSqliteStore {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() {
       if (requireAuthority && !authoritative) throw WalSqliteNotAuthoritative();
-      final (kept, args) = _notExcluded(_unreadableKeys());
+      final protected = _unreadableKeys().toSet();
+      final (kept, args) = _notExcluded(protected);
       _db.execute('DELETE FROM wals WHERE 1$kept', args);
-      _insertAll(rows, now);
+      _insertAll(rows, now, protected: protected);
       return _bumpGeneration();
     });
   }
@@ -384,19 +387,21 @@ class WalSqliteStore {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() {
       if (requireAuthority && !authoritative) throw WalSqliteNotAuthoritative();
-      final (kept, args) = _notExcluded(_unreadableKeys());
+      final protected = _unreadableKeys().toSet();
+      final (kept, args) = _notExcluded(protected);
       _db.execute('DELETE FROM wals WHERE (resident=1 OR timer_start >= ?)$kept', [coldBefore, ...args]);
-      _insertAll(rows, now);
+      _insertAll(rows, now, protected: protected);
       return _bumpGeneration();
     });
   }
 
-  void _insertAll(Iterable<Map<String, dynamic>> rows, int now) {
+  void _insertAll(Iterable<Map<String, dynamic>> rows, int now, {Set<String> protected = const {}}) {
     final insert = _db.prepare(_upsertSql);
     try {
       var seq = _nextSeq();
       for (final row in rows) {
-        insert.execute(_columns(rowKey(row), row, jsonEncode(row), now, seq++));
+        final key = rowKey(row);
+        if (!protected.contains(key)) insert.execute(_columns(key, row, jsonEncode(row), now, seq++));
       }
     } finally {
       insert.dispose();
@@ -458,6 +463,8 @@ class WalSqliteStore {
       {int? nowMs}) {
     return transaction(() {
       if (!authoritative) return false;
+      // JSON has no indexed path to preserve an unreadable sibling's claim.
+      if (reservedFiles.isNotEmpty) throw const FormatException('Unresolved shared recording');
       write(allRows(), allCustodyCheckpoints());
       _db.execute('DELETE FROM pendant_custody_checkpoints');
       _setMeta(_authorityKey, '0');
@@ -506,11 +513,13 @@ class WalSqliteStore {
     final from = after ?? (seq: -1 << 62, rowKey: '');
     final max = limit ?? -1;
     WalRowPlace? last;
+    final blocked = reservedFiles;
     var visited = 0;
     void decoded(Row row) {
       visited++;
       last = (seq: row['seq'] as int, rowKey: row['row_key'] as String);
-      visit(row['row_key'] as String, _decode(row['payload_json']));
+      final hidden = WalFileReservations.reserved(blocked, row['file_path']);
+      visit(row['row_key'] as String, hidden ? null : _decode(row['payload_json']));
     }
 
     if (coldBefore != null && after == null) {
@@ -523,7 +532,7 @@ class WalSqliteStore {
           'WHERE resident=0 AND timer_start >= ? '
           'ORDER BY seq, row_key LIMIT ?',
           [coldBefore, max]);
-      final byKey = _db.prepare('SELECT row_key, seq, payload_json FROM wals WHERE row_key=?');
+      final byKey = _db.prepare('SELECT row_key, seq, file_path, payload_json FROM wals WHERE row_key=?');
       try {
         for (final key in keys) {
           decoded(byKey.select([key['row_key']]).single);
@@ -536,7 +545,7 @@ class WalSqliteStore {
       // all remaining keys again on every page.
       final warm = coldBefore == null ? '' : ' AND (resident=1 OR timer_start >= ?)';
       _eachRow(
-          'SELECT row_key, seq, payload_json FROM wals WHERE (seq, row_key) > (?, ?)$warm '
+          'SELECT row_key, seq, file_path, payload_json FROM wals WHERE (seq, row_key) > (?, ?)$warm '
           'ORDER BY seq, row_key LIMIT ?',
           [from.seq, from.rowKey, if (coldBefore != null) coldBefore, max],
           decoded);
@@ -630,7 +639,9 @@ class WalSqliteStore {
     bool keys = false,
   }) {
     final (notExcluded, excludeArgs) = _notExcluded(exclude);
-    final columns = keys ? 'row_key, payload_json' : 'payload_json';
+    // The raw inventory must still see every reference and fail on damage.
+    final blocked = coldBefore == null ? const <String>{} : reservedFiles;
+    final columns = keys ? 'row_key, file_path, payload_json' : 'file_path, payload_json';
     final statement = _db.prepare(coldBefore == null
         ? 'SELECT payload_json FROM wals ORDER BY seq'
         : 'SELECT $columns FROM wals WHERE resident=0 AND timer_start < ?$notExcluded'
@@ -639,10 +650,14 @@ class WalSqliteStore {
       final cursor = statement.selectCursor([if (coldBefore != null) coldBefore, ...excludeArgs, ...args]);
       Iterable<(String, Map<String, dynamic>)> payloads() sync* {
         while (cursor.moveNext()) {
-          yield (
-            keys ? cursor.current['row_key'] as String : '',
-            jsonDecode(cursor.current['payload_json'] as String) as Map<String, dynamic>
-          );
+          final row = cursor.current;
+          if (coldBefore != null && WalFileReservations.reserved(blocked, row['file_path'])) continue;
+          final payload = _decode(row['payload_json']);
+          if (payload == null) {
+            if (coldBefore == null) throw const FormatException('Unreadable inventory row');
+            continue;
+          }
+          yield (keys ? row['row_key'] as String : '', payload);
         }
       }
 
@@ -665,8 +680,9 @@ class WalSqliteStore {
     Iterable<String> exclude = const [],
   }) {
     final (notExcluded, excludeArgs) = _notExcluded(exclude);
+    final blocked = reservedFiles;
     final rows = _db.select(
-        'SELECT row_key, timer_start, payload_json FROM wals WHERE resident=0 AND timer_start < ?$notExcluded'
+        'SELECT row_key, timer_start, file_path, payload_json FROM wals WHERE resident=0 AND timer_start < ?$notExcluded'
         '${where.isEmpty ? '' : ' AND ($where)'} ORDER BY timer_start DESC, row_key DESC'
         '${limit == null ? '' : ' LIMIT $limit'}',
         [coldBefore, ...excludeArgs, ...args]);
@@ -675,7 +691,7 @@ class WalSqliteStore {
         (
           key: row['row_key'] as String,
           timerStart: row['timer_start'] as int,
-          row: _decode(row['payload_json']),
+          row: WalFileReservations.reserved(blocked, row['file_path']) ? null : _decode(row['payload_json']),
         ),
     ];
   }
@@ -683,10 +699,8 @@ class WalSqliteStore {
   /// Sign-out: stamps [uid] on cold rows with no owner, as the ledger stamps the
   /// rows it holds, so the next account cannot admit them. Native batch receipts
   /// (never admitted without an owner) and rows in [exclude] (the ledger's own) keep
-  /// no owner. A terminal row whose stamped identity is already taken is a twin of
-  /// that account's row (same file or device slot): only the twin's row goes, its
-  /// file stays with the row that owns it, so no later stamp, load, warm promotion
-  /// or JSON export can hand it to another account. Each row keeps its insertion
+  /// no owner. An unresolved shared file keeps all its rows unchanged. A
+  /// duplicate device slot can still collapse. Each row keeps its insertion
   /// order. Returns the rows stamped or collapsed. A null [coldBefore] stamps every
   /// ownerless row, warm and resident too (a sign-out the next launch completes).
   int stampOwnerlessCold(int? coldBefore, String uid, {Set<String> exclude = const {}, int? nowMs}) {
@@ -694,10 +708,11 @@ class WalSqliteStore {
     return transaction(() {
       if (!authoritative) throw WalSqliteNotAuthoritative();
       final rows = coldBefore == null
-          ? _db.select('SELECT row_key, seq, payload_json FROM wals WHERE owner_uid IS NULL')
+          ? _db.select('SELECT row_key, seq, file_path, payload_json FROM wals WHERE owner_uid IS NULL')
           : _db.select(
-              'SELECT row_key, seq, payload_json FROM wals WHERE resident=0 AND timer_start < ? AND owner_uid IS NULL',
+              'SELECT row_key, seq, file_path, payload_json FROM wals WHERE resident=0 AND timer_start < ? AND owner_uid IS NULL',
               [coldBefore]);
+      final blocked = rows.isEmpty ? const <String>{} : reservedFiles;
       final taken = _db.prepare('SELECT 1 FROM wals WHERE row_key=?');
       final delete = _db.prepare('DELETE FROM wals WHERE row_key=?');
       final upsert = _db.prepare(_upsertSql);
@@ -705,9 +720,17 @@ class WalSqliteStore {
       try {
         for (final row in rows) {
           final key = row['row_key'] as String;
-          if (exclude.contains(key)) continue;
+          if (exclude.contains(key) || WalFileReservations.reserved(blocked, row['file_path'])) continue;
           final payload = _decode(row['payload_json']);
-          if (payload == null) continue;
+          try {
+            if (payload == null ||
+                payload['file_path'] != row['file_path'] ||
+                decodeWalIndexRow(payload).timerStart <= 0) {
+              continue;
+            }
+          } catch (_) {
+            continue;
+          }
           final file = payload['file_path'];
           if (file is String && file.split('/').last.startsWith('audio_omibatch')) continue;
           payload['owner_uid'] = uid;
@@ -771,16 +794,25 @@ class WalSqliteStore {
     // Clearing file_path moves a row to its device coordinates. Never let a
     // colliding identity overwrite another recording, including a prior clear.
     final occupied = {for (final r in _db.select('SELECT row_key FROM wals WHERE file_path IS NULL')) r['row_key']};
-    final rows = _payloads(_db.select(
-        "SELECT payload_json FROM wals WHERE status='synced' AND storage='disk' "
+    final rows = _db.select(
+        "SELECT file_path, payload_json FROM wals WHERE status='synced' AND storage='disk' "
         "AND hold_for_user=0 AND file_path IS NOT NULL AND synced_at>0 AND synced_at<=? ORDER BY synced_at",
-        [cutoff]));
-    return [
-      for (final row in rows)
-        if (!shared.contains((row['file_path'] as String).split('/').last.toLowerCase()) &&
-            occupied.add(rowKey({...row, 'file_path': null})))
-          row,
-    ];
+        [cutoff]);
+    final candidates = <Map<String, dynamic>>[];
+    for (final stored in rows) {
+      final path = stored['file_path'] as String;
+      if (shared.contains(path.split('/').last.toLowerCase())) continue;
+      final row = _decode(stored['payload_json']);
+      if (row == null || row['file_path'] != path) continue;
+      try {
+        final wal = decodeWalIndexRow(row);
+        if (wal.timerStart <= 0 || (wal.ownerUid ?? '').trim().isEmpty || wal.ownerUid == 'legacy') continue;
+        if (occupied.add(rowKey({...row, 'file_path': null}))) candidates.add(row);
+      } catch (_) {
+        // A damaged row never authorizes reclaim.
+      }
+    }
+    return candidates;
   }
 
   /// Every row in insertion order, as the JSON index held them.
@@ -802,6 +834,7 @@ class WalSqliteStore {
   bool hasStorageAudioFrom(String device) {
     // Playback and recovered rows have different IDs. Compare the actual device
     // using the same decoder as the ledger, never a prefix of the ID.
+    final blocked = reservedFiles;
     final target = device.toUpperCase();
     final statement = _db.prepare('''SELECT payload_json FROM wals WHERE CASE
         WHEN json_valid(payload_json) THEN json_extract(payload_json, '\$.original_storage') = 'sdcard'
@@ -812,7 +845,7 @@ class WalSqliteStore {
         final row = _decode(cursor.current['payload_json']);
         try {
           final wal = decodeWalIndexRow(row);
-          if (wal.device.toUpperCase() == target) return true;
+          if (!WalFileReservations.reserved(blocked, wal.filePath) && wal.device.toUpperCase() == target) return true;
         } catch (_) {
           // As at launch, leave an unreadable row stored.
         }
@@ -829,10 +862,12 @@ class WalSqliteStore {
   /// Every file name any row references, across all owners: the orphan
   /// census and receipt purges must never treat an indexed file as unindexed.
   Set<String> referencedBasenames({Set<String> exceptOwners = const {}}) {
+    final blocked = exceptOwners.isEmpty ? const <String>{} : reservedFiles;
     final rows = _db.select('SELECT owner_uid, file_path FROM wals WHERE file_path IS NOT NULL');
     return {
       for (final row in rows)
-        if (!exceptOwners.contains(row['owner_uid'])) (row['file_path'] as String).split('/').last.toLowerCase(),
+        if (!exceptOwners.contains(row['owner_uid']) || WalFileReservations.reserved(blocked, row['file_path']))
+          (row['file_path'] as String).split('/').last.toLowerCase(),
     };
   }
 

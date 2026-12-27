@@ -219,8 +219,11 @@ always loads every row. `wal_working_set.dart` owns it.
   stays unchanged. The first concurrent commit discards the partial load. One read-only SQLite
   transaction then reads the same bounded pages on a separate isolate. Later commits remain
   visible to the next load. The isolate transfers the final list on exit without copying it.
-- **An unreadable row hides no other.** It stays stored, no ledger holds it, and `replaceAll` and
-  `replaceWarm` leave it where it is. The orphan census still stops for it: it may name any file.
+- **An unreadable row still reserves its file.** Before loading a page, check the indexed paths
+  across all owners and history, including old container paths. If any row sharing the file cannot
+  be decoded or lacks a reliable owner or time, keep all its rows and bytes. Withhold the whole file
+  from display, playback, sync and cleanup. Other files still load. Full and warm snapshot saves
+  preserve those rows. The orphan census stops on unreadable data.
 - **Nothing is lost by not loading.** Deltas only write rows the ledger changed or removed, so a
   cold row is never rewritten or deleted by a save. A full-snapshot writer replaces only the
   working set (`replaceWarm`).
@@ -246,10 +249,9 @@ always loads every row. `wal_working_set.dart` owns it.
 - **Sign-out.** Ownerless cold rows are stamped with the signed-in account in SQLite, as the
   ledger stamps the rows it holds at sign-out (native batch receipts excepted, as at load): first
   when that account's ledger loads, so an interrupted sign-out leaves none, and again at sign-out. The next load and
-  every cold read wait for that write, so the next account never lists them. A row whose stamped
-  identity is taken is a twin of that account's row (same file or device slot): the twin's row is
-  dropped and its file stays with the owning row, so no later stamp, load or export can re-key it to
-  another account. Sign-out records the outgoing uid in `wal_owner_stamp_pending_uid` unless an
+  every cold read wait for that write, so the next account never lists them. A shared file with an
+  unknown owner keeps both rows unstamped or under their original owner. An existing device slot
+  without a file can still absorb a duplicate. Sign-out records the outgoing uid in `wal_owner_stamp_pending_uid` unless an
   earlier stamp is pending. Settings sign-out and onboarding's "Use a Different Account" both
   leave that key on disk throughout the reset. Only a committed stamp clears it.
   While it is pending, a load stamps with that uid, never the signed-in one, and cold reads list

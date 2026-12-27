@@ -1,5 +1,5 @@
 // Someone whose recordings never leave the phone can have a hundred thousand of them. A launch reads
-// their index in parts, and one row nobody can read hides no other.
+// their index in parts, and damaged rows reserve their files without hiding unrelated recordings.
 import 'dart:async';
 import 'dart:io';
 
@@ -16,6 +16,7 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
+import 'package:omi/utils/wal_cleanup_worker.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -289,6 +290,128 @@ void main() {
       final projections = walSqliteProjectionsSync(walSqlitePath(dir.path));
       expect(projections.keys, hasLength(3));
       expect(projections.rows.where((row) => row.custody == null), hasLength(1));
+    });
+  });
+
+  group('a shared recording with uncertain custody', () {
+    for (final (slot, fault) in [(0, 'cut'), (4, 'cut'), (8, 'cut'), (7, 'time'), (3, 'owner')]) {
+      test('$fault in row $slot protects the file across pages, saves and deletions', () async {
+        WalFileManager.ledgerPartRows = 3;
+        final rows = [for (var n = 0; n < 9; n++) _row(n)];
+        final other = slot == 0 ? 8 : 0;
+        final mine = rows[other];
+        rows[slot]
+          ..ownerUid = fault == 'owner' ? null : 'owner-b'
+          ..filePath = mine.filePath;
+        await seed(rows);
+        if (fault == 'cut') damage(slot);
+        if (fault == 'time') {
+          raw("UPDATE wals SET payload_json=json_remove(payload_json, '\$.timer_start') WHERE owner_uid='owner-b'");
+        }
+        final file = File('${dir.path}/${mine.filePath}')..writeAsBytesSync([1, 2, 3]);
+        final sync = await launch();
+        final allowed = [
+          for (var n = 0; n < 9; n++)
+            if (n != other && n != slot) n
+        ];
+        final visible = starts(await sync.getAllWals());
+        await sync.deleteWal(mine);
+        expect(file.readAsBytesSync(), [1, 2, 3]);
+        expect(visible..sort(), allowed);
+        expect(starts(await sync.getMissingWals())..sort(), allowed);
+        expect(starts(await WalFileManager.loadIndexedWals())..sort(), allowed);
+        expect(await sync.syncWal(wal: mine), isNull);
+        await sync.deleteAllPendingWals();
+        expect(file.readAsBytesSync(), [1, 2, 3]);
+        expect(store((s) => s.rowCount), 2);
+        await sync.purgeAccountWals('owner-a');
+        expect(file.existsSync(), isTrue);
+        expect(store((s) => s.rowCount), 2);
+        expect(await WalFileManager.loadWals(), isEmpty);
+      });
+    }
+
+    for (final broken in [0, 201]) {
+      test('an old container path protects both sides of the history boundary, damaged row $broken', () async {
+        final rows = [for (var n = 0; n < 202; n++) _row(n, status: WalStatus.synced)];
+        rows[0]
+          ..filePath = '/old/container/${rows[201].filePath}'
+          ..ownerUid = 'owner-b';
+        await seed(rows);
+        damage(broken);
+        final path = walSqlitePath(dir.path);
+        final pinned = walSqlitePinnedLoad(path, 200, 7);
+        expect(starts(pinned.value as List<Wal>), [for (var i = 2; i < 201; i++) i]);
+        final projections = walSqliteProjectionsSync(path);
+        expect(projections.rows.where((r) => r.custody == null), hasLength(2));
+        expect(store((s) => s.retainedCopies(_t0 + 50000)), hasLength(200));
+        await launch();
+        final cold = (await WalFileManager.readColdRows(const WalColdQuery())).rows;
+        expect(starts([for (final (_, wal) in cold) wal]), [1]);
+        expect(store((s) => s.referencedBasenames(exceptOwners: {'owner-a', 'owner-b'})), {rows[201].filePath});
+      });
+    }
+
+    test('a previously visible row loses deletion authority after another writer damages its sibling', () async {
+      final a = _row(1);
+      final b = _row(2)
+        ..ownerUid = 'owner-b'
+        ..filePath = a.filePath;
+      await seed([a, b]);
+      final file = File('${dir.path}/${a.filePath}')..writeAsBytesSync([1, 2, 3]);
+      final sync = await launch();
+      final stale = (await sync.getAllWals()).single;
+      expect(await WalFileManager.reservedFiles(), isEmpty);
+      damage(2);
+      expect(await WalFileManager.reservedFiles(), {a.filePath});
+      await sync.deleteWal(stale);
+      await sync.deleteAllPendingWals();
+      await sync.purgeAccountWals('owner-a');
+      expect(store((s) => s.rowCount), 2);
+      expect(file.readAsBytesSync(), [1, 2, 3]);
+    });
+
+    test('cleanup, stale snapshots and JSON rollback cannot drop a shared claim', () async {
+      final a = _row(1);
+      final b = _row(2)
+        ..ownerUid = 'owner-b'
+        ..filePath = a.filePath;
+      await seed([a, b]);
+      final file = File('${dir.path}/${a.filePath}')..writeAsBytesSync([1, 2, 3]);
+      final generation = store((s) => s.generation);
+      damage(2);
+      final name = a.filePath!;
+      final outcome = runWalCleanup(
+          walSqlitePath(dir.path),
+          generation,
+          [
+            [file.path, name, null, true]
+          ],
+          {name: 1},
+          false);
+      expect(outcome!.removed, isEmpty);
+      expect(file.readAsBytesSync(), [1, 2, 3]);
+      store((s) => s.replaceWarm([a.toJson(), b.toJson()], 0));
+      store((s) => s.replaceAll([]));
+      expect(store((s) => s.rowCount), 2);
+      expect(store((s) => s.reservedFiles), {name});
+      expect(() => walSqliteRelinquishSync(dir.path), throwsFormatException);
+      expect(store((s) => s.authoritative), isTrue);
+    });
+
+    test('two readable owners keep the file when one deletes their own row', () async {
+      final a = _row(1);
+      final b = _row(2)
+        ..ownerUid = 'owner-b'
+        ..filePath = a.filePath;
+      await seed([a, b]);
+      final file = File('${dir.path}/${a.filePath}')..writeAsBytesSync([1, 2, 3]);
+      final sync = await launch();
+      final visible = await sync.getAllWals();
+      expect(starts(visible), [1]);
+      await sync.deleteWal(visible.single);
+      expect(file.readAsBytesSync(), [1, 2, 3]);
+      expect(store((s) => s.byFilePath(a.filePath!).single['owner_uid']), 'owner-b');
     });
   });
 

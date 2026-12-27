@@ -721,6 +721,13 @@ class WalFileManager {
     ]);
   }
 
+  /// Recheck detached actions against the durable references, including cold rows.
+  static Future<Set<String>> reservedFiles() async {
+    final sqlite = _sqlitePath;
+    if (sqlite == null) return const {};
+    return _sqliteIsolate<Set<String>>(WalSqliteOp.reservedFiles, sqlite);
+  }
+
   /// Whether a stored row of any owner holds sound that came from the storage of [device].
   static Future<bool> hasStorageAudioFrom(String device) => _withIndex(() async {
         final sqlite = _sqlitePath;

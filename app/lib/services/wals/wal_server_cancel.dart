@@ -149,6 +149,10 @@ extension _WalServerCancel on LocalWalSyncImpl {
   Future<bool> _deleteWalsWithServerCancel(List<Wal> targets, String jobId, int generation) =>
       _serverCancelLocked(() async {
         if (!_isCurrent(generation)) return false;
+        final blocked = await WalFileManager.reservedFiles();
+        if (!_isCurrent(generation) || targets.any((w) => blocked.contains(walStoredFileKey(w.fileBasename)))) {
+          return false;
+        }
         final eligible = [
           for (final target in targets)
             if (_isTrackedWal(target) && !target.isSyncing) target,

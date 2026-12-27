@@ -82,6 +82,8 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
       if (free == null || free < minFreeDiskReserveBytes + headroomBytes) return;
       final safeDevice = device.replaceAll(RegExp(r'[^A-Za-z0-9-]'), '-');
       final name = 'audio_playback_${safeDevice}_${codec.name}_$startSeconds.bin';
+      if (WalFileManager.sqliteIndexActive && await WalFileManager.fileIndexed(name)) return;
+      if (!_isCurrent(generation)) return;
       wal = Wal(
         timerStart: startSeconds,
         codec: codec,
@@ -110,7 +112,9 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
       // Sign-out can race a new copy before its row is indexed. The stale write
       // owns this file and must remove it before the queue can serve another account.
       try {
-        if (await file.exists()) await file.delete();
+        if (!WalFileReservations.reserved(await WalFileManager.reservedFiles(), path) && await file.exists()) {
+          await file.delete();
+        }
       } catch (_) {
         // A cache file the OS already cleared is fine.
       }
@@ -143,7 +147,7 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
       for (final wal in copies) {
         try {
           final path = await (_playbackCopyPathOverride ?? Wal.getFilePath)(wal.filePath);
-          if (path != null) {
+          if (path != null && !WalFileReservations.reserved(await WalFileManager.reservedFiles(), path)) {
             final file = File(path);
             if (await file.exists()) await file.delete();
           }

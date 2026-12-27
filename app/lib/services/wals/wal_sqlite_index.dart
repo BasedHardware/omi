@@ -108,6 +108,7 @@ enum WalSqliteOp {
   coldPlayback,
   coldReferences,
   fileKnown,
+  reservedFiles,
   storageAudioFrom;
 
   bool get readOnly => index >= coldRows.index;
@@ -204,8 +205,10 @@ Object? walSqliteWorkerHandle(Object? message) {
               exclude: _strings(m[4]), foldCase: m[5] as bool));
     case WalSqliteOp.fileKnown:
       return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.namesFile(name)));
+    case WalSqliteOp.reservedFiles:
+      return withWalSqliteStore(path, (store) => store.snapshot(() => store.reservedFiles));
     case WalSqliteOp.storageAudioFrom:
-      return withWalSqliteStore(path, (store) => store.hasStorageAudioFrom(m[2] as String));
+      return withWalSqliteStore(path, (store) => store.snapshot(() => store.hasStorageAudioFrom(m[2] as String)));
   }
 }
 
@@ -246,12 +249,12 @@ Object _coldView(String path, List<Object?> m) {
 
   return withWalSqliteStore(
       path,
-      (store) => store.withPayloads(project,
+      (store) => store.snapshot(() => store.withPayloads(project,
           coldBefore: m[2] as int,
           where: m[3] as String,
           args: m[4] as List<Object?>,
           exclude: _strings(m[6]),
-          keys: playback));
+          keys: playback)));
 }
 
 /// The commit message's changed rows, as `[row, original]` pairs.
@@ -469,7 +472,7 @@ WalSqliteProjections walSqliteProjectionsSync(String path) => withWalSqliteStore
 /// Basenames every row names, as [LiveWalReceipt.indexedBasenames] reads them
 /// from the JSON generations.
 Set<String> walSqliteReferencedBasenamesSync(String path, {Set<String> exceptOwners = const {}}) =>
-    withWalSqliteStore(path, (store) => store.referencedBasenames(exceptOwners: exceptOwners));
+    withWalSqliteStore(path, (store) => store.snapshot(() => store.referencedBasenames(exceptOwners: exceptOwners)));
 
 /// Result of a pendant checkpoint operation against the store: [handled] false
 /// means the store is not authoritative and the caller uses the JSON file.

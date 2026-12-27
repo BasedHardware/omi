@@ -173,7 +173,8 @@ WalColdRead walColdRowsWhereSync(
         String path, int coldBefore, String where, List<Object?> args, int? limit, Iterable<String> exclude,
         {bool dropOwnerless = false}) =>
     withWalSqliteStore(path, (store) {
-      final raw = store.coldRows(coldBefore, where: where, args: args, limit: limit, exclude: exclude);
+      final raw =
+          store.snapshot(() => store.coldRows(coldBefore, where: where, args: args, limit: limit, exclude: exclude));
       final rows = <(String, Wal)>[];
       for (final (:key, timerStart: _, :row) in raw) {
         if (row == null) continue;
