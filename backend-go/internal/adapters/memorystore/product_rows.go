@@ -83,10 +83,9 @@ func (s *Product) lineageHidden(tx docstore.TenantReadTx, w *listWalk, item fiel
 			root = slices.Min(ids[at:])
 			break
 		}
-		var raw productRow
-		exists, err := tx.Get([]string{"memory_items", id}, &raw)
-		if err != nil {
-			return false, err
+		raw, exists, err := s.lineageTarget(tx, w, id)
+		if err != nil || w.exhausted() {
+			return true, err
 		}
 		if !exists {
 			root = id
@@ -134,7 +133,7 @@ func (s *Product) listLegacy(w *listWalk, at memoryPoint, f fields) (productRow,
 	if uid, exists := f["uid"]; exists && uid != w.uid {
 		return nil, nil
 	}
-	if f["hidden"] == true || f["suppressed"] == true || f["pre_pairing_quarantined"] == true || f["home_hidden_reason"] == "pre_account_untrusted_capture" || f["invalid_at"] != nil || f["user_review"] == false {
+	if !indexVisible(f) {
 		return nil, nil
 	}
 	if _, ok := f["visibility"]; !ok {
@@ -226,4 +225,22 @@ func legacyAttributes(row productRow, f fields) {
 			row[k] = apix.Float(n)
 		}
 	}
+}
+
+// The memories route uses a non-strict document budget. A missing
+// snapshot costs a scan row only, while a hit consumes a document.
+func (s *Product) lineageTarget(tx docstore.TenantReadTx, w *listWalk, id string) (productRow, bool, error) {
+	if w.deadline.Sub(s.Clock.Now()) <= 50*time.Millisecond {
+		w.remaining = -1
+		return nil, false, nil
+	}
+	var raw productRow
+	exists, err := tx.Get([]string{"memory_items", id}, &raw)
+	if exists {
+		w.documents--
+		if !s.Clock.Now().Before(w.deadline) {
+			w.remaining = -1
+		}
+	}
+	return raw, exists, err
 }

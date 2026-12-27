@@ -41,8 +41,10 @@ The scan reads memory_items by updated_at, then memories by updated_at and
 created_at, all descending with ascending document IDs. It looks up items
 for legacy candidates, then overrides for missing items. This uses point
 reads even when Python groups misses into document name queries. Conversation
-markers and lineage reads share the owner snapshot. The adapter applies the
-4000 skip and six second bounds to both paging modes. Measure large offset
+markers and lineage reads share the owner snapshot. Cursor reads allow 4000
+skips. Offset reads cap raw canonical rows at the larger of 4000 and the
+requested window, up to 5000. Each historical ordering can scan 2000
+extra rows for hidden entries. Both modes have a six second deadline. Measure large offset
 reads and partial pages before enabling the unit.
 
 ## Product search

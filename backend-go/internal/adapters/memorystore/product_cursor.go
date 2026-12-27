@@ -119,7 +119,11 @@ func (s *Product) listCursor(w *listWalk) (string, error) {
 		st := w.streams[i]
 		pt := position(st.after)
 		if i > 0 && w.indexWindow && pt != nil {
-			token, err := s.Cursors.formatBookmark(w.uid, src.order, st.after, now, "2006-01-02T15:04:05.000000Z")
+			layout := time.RFC3339Nano
+			if st.after.Stamp.Nanosecond()%1000 == 0 {
+				layout = "2006-01-02T15:04:05.000000Z"
+			}
+			token, err := s.Cursors.formatBookmark(w.uid, src.order, st.after, now, layout)
 			if err != nil {
 				return "", err
 			}
