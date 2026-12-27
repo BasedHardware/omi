@@ -862,10 +862,11 @@ def visible_cards(
 
 
 def uncut(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The cards that still have their title. Raises ConversationMarkersUnavailable if that cannot be told now."""
+    """The cards that have their title, or one written again. Raises ConversationMarkersUnavailable if that cannot be
+    told now."""
     if any(isinstance(card, UnreadView) for card in cards):
         raise ConversationMarkersUnavailable('Conversation lines unavailable')
-    return [card for card in cards if not isinstance(card, IntervalView)]
+    return [card for card in cards if not isinstance(card, IntervalView) or (card.get('structured') or {}).get('title')]
 
 
 def audio_allowed(uid: str, cid: str, row: dict[str, Any], *, trim_source: bool = False) -> bool:

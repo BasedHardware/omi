@@ -623,6 +623,12 @@ def test_a_conversation_beyond_the_check_counts_as_deleted(store):
     assert sources._deleted(UID, ids, budget(), client) == {'c24', 'c25'}
 
 
+def test_a_source_that_names_no_document_counts_as_deleted(store):
+    client, _, _ = store
+    for ids in ({'a/b'}, {'a/b', 'c1'}):
+        assert sources._deleted(UID, ids, budget(), client) == {'a/b'}
+
+
 def test_notes_written_again_get_nothing_taken_from_the_same_conversation(store, monkeypatch):
     client, rows, _ = store
     populate(rows)

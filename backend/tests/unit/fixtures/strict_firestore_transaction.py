@@ -72,6 +72,7 @@ def _assert_storable(value: Any, *, in_array: bool = False) -> None:
 
 # conversations_v3_beside_deletion: the notes of the conversations beside a deleted one, without their transcript.
 _BESIDE_DELETION_FIELDS = [
+    'status',
     'started_at',
     'finished_at',
     'deleted',

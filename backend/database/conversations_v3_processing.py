@@ -152,6 +152,8 @@ def read_live_summary(uid, row, *, exact=False):
 def _strict_live_append(frozen, current):
     if not current or not policy.live_summary_target(current) or current['finished_at'] <= frozen['finished_at']:
         return False
+    if _notes_void(current, frozen.get('sync_content_revision')):  # it read a conversation deleted since
+        return False
     frozen_scope, current_scope = _live_scope(frozen), _live_scope(current)
     old_ids, new_ids = frozen_scope.get('v3_recording_ids'), current_scope.get('v3_recording_ids')
     if isinstance(old_ids, list) and old_ids and isinstance(new_ids, list):

@@ -18,6 +18,7 @@ its delayed purge: by then its marker alone keeps its words out of every prompt.
 
 ``UNREAD`` marks the deleted time on the recordings of the neighbour the deletion did not name, and ``UNREAD_LINES``
 the deleted lines inside time a neighbour owns: no outline, line or title of a later builder pass takes them from there.
+A recording can have no room for that. The neighbour then names those lines itself (``UNMARKED``).
 
 The commit of the deletion puts ``UNCHECKED`` on its marker, so none is forgotten: what the request does not get to is
 finished in the background, and what that leaves, by the delayed purge (``finish_neighbours``). ``CLEAN_OF`` then names
@@ -28,7 +29,7 @@ the deletion on the conversation; one the deletion cuts into shows no title and 
 from collections.abc import Callable, Iterable, Mapping
 from concurrent import futures
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import logging
 from types import SimpleNamespace
@@ -73,6 +74,7 @@ _RETOLD = (
 _TEMPLATES = ('apps_results', 'plugins_results')  # lists, one entry for each template
 # Read without the transcript, to find the few conversations a deletion concerns.
 _WINDOW_FIELDS = [
+    'status',
     'started_at',
     'finished_at',
     'deleted',
@@ -92,6 +94,8 @@ _SECONDS, _WAKE_SECONDS, _WORK_SECONDS = 2.0, 1.0, 25.0
 _LAST_LINE = timedelta(minutes=2)
 # From when on nobody else is at work on what the marker of a deletion still names.
 _LEFT_ALONE = timedelta(seconds=60)
+# More conversations than this beside one deletion are not looked at in one pass.
+_MOST_ROWS = 500
 
 # (deleted conversation, start, end) on a recording
 _Cut = tuple[str, datetime, datetime]
@@ -125,8 +129,9 @@ def _go_on(work: Callable[[], Any], wait: float) -> bool:
         return False
 
 
-def unchecked_neighbours(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """Plan the marker from the card's sources alone, before reading any words."""
+def unchecked_neighbours(raw: Mapping[str, Any], gone: 'Deleted | None' = None) -> dict[str, Any]:
+    """Plan the marker from the card's sources alone, before reading any words. ``gone`` adds the times of deleted
+    lines that got no mark, for a look that no longer has the words."""
     if raw.get('v3_claims_transferred_to'):
         return {}
     pieces = raw.get('recording_pieces') or []
@@ -135,7 +140,8 @@ def unchecked_neighbours(raw: Mapping[str, Any]) -> dict[str, Any]:
         return {}
     until = datetime.now(timezone.utc) + _LEFT_ALONE
     time = {'start': raw.get('started_at'), 'end': raw.get('finished_at')}
-    return {UNCHECKED: {'recordings': sorted(recordings), **time, 'until': until}}
+    unmarked = {'unmarked': gone.unmarked} if gone and gone.unmarked else {}
+    return {UNCHECKED: {'recordings': sorted(recordings), **time, 'until': until, **unmarked}}
 
 
 @dataclass
@@ -145,7 +151,7 @@ class Deleted:
     raw: dict[str, Any]
     row: dict[str, Any] | None  # decoded; None when its words are unknown
     seconds: float  # what is left of ``_SECONDS``
-    unmarked: bool = False
+    unmarked: list[dict[str, Any]] = field(default_factory=list)  # deleted lines the recording has no room to mark
 
     def marked(self, cid: str, writes: list[tuple[Any, dict[str, Any], Any]]) -> list[tuple[Any, dict[str, Any], Any]]:
         """The writes of ``recording_cuts.plan_cut``, with the deleted lines that no cut covers marked too.
@@ -155,7 +161,7 @@ class Deleted:
         """
         spans = [s for _, patch, _ in writes for s in patch['deleted_spans'] if s.get('conversation_id') == cid]
         lines = unread_lines.uncovered(self.row or {}, spans)
-        self.unmarked = False
+        self.unmarked = []
         if not lines:
             return writes
         started = rpc_deadline.now()
@@ -164,7 +170,8 @@ class Deleted:
                 unread_lines.marked(ref, {**(ref.get().to_dict() or {}), **patch}, lines) for ref, patch, _ in writes
             ]
         self.seconds -= rpc_deadline.now() - started
-        self.unmarked = None in marks
+        if None in marks:
+            self.unmarked = unread_lines.beside(cid, lines)
         return [(ref, {**patch, **(mark or {})}, version) for (ref, patch, version), mark in zip(writes, marks)]
 
 
@@ -362,6 +369,40 @@ def _overlaps(row, unchecked) -> bool:
     )
 
 
+def _meeting(row: Mapping[str, Any], unchecked: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The times of deleted lines without a mark that a conversation on the same recordings reaches."""
+    times = unchecked.get('unmarked') or []
+    if not times or not set(row.get('v3_recording_ids') or []).intersection(unchecked['recordings']):
+        return []
+    cuts = [(time['conversation_id'], time['start'], time['end']) for time in times]
+    reached = _touching(row, cuts, timedelta() if row.get('transcript_segments') else _LAST_LINE)
+    return [time for time, cut in zip(times, cuts) if cut in reached]
+
+
+def merged_marks(
+    target: Mapping[str, Any], sources: Iterable[Mapping[str, Any]], recordings: Mapping[str, Mapping[str, Any]]
+) -> dict[str, Any]:
+    """What a merged conversation takes over from its sources: every unmarked line, and the deletions it is clean of.
+
+    It is not clean of one that a source reaches without being clean of it.
+    """
+    own = [target] if target.get(CLEAN_OF) or target.get(UNMARKED) else []  # a new one holds nothing of its own yet
+    parts = [*own, *sources]
+    hidden = [mark for part in parts for mark in part.get(UNMARKED) or []]
+    clean = dict.fromkeys(cid for part in parts for cid in part.get(CLEAN_OF) or [])
+    for part in parts if clean else ():
+        cuts = [
+            (span['conversation_id'], span['start'], span['end'])
+            for rid in part.get('v3_recording_ids') or []
+            for span in (recordings.get(rid) or {}).get('deleted_spans') or []
+            if span.get('conversation_id') and span.get('start') and span.get('end')
+        ]
+        for cid in {cut[0] for cut in _touching(part, cuts)}.difference(part.get(CLEAN_OF) or []):
+            clean.pop(cid, None)
+    marks = {UNMARKED: hidden, CLEAN_OF: list(clean)}
+    return {key: value for key, value in marks.items() if value != (target.get(key) or [])}
+
+
 def _heard_elsewhere(tx, uid, ref, recordings, lines, *, mixed):
     """The repeated lines, their marks, and the lines whose recording has no room for one.
 
@@ -460,6 +501,8 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
         return said is None or said.named_in(texts, own)
 
     foreign = repeats(_written(row))
+    # The next builder pass can put these lines into the conversation, so their time is never shown there.
+    hidden = _meeting(row, unchecked)
     marked += _also_heard(tx, ref, row, touching)
     remade = bool(
         known
@@ -470,7 +513,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
     )
     if not shorter and not foreign and (remade or not touching):  # title and summary stay
         patch = _without(uid, raw, repeats)
-        if raw.get('v3_process_pending'):
+        if raw.get('v3_process_pending') or policy.live_summary_target(row):
             # A pass still at the model could have read the deleted title as context.
             revision = int(raw.get('sync_content_revision') or 0) + 1
             held = list(dict.fromkeys([*(raw.get(policy.NOTES_AFTER_ERASURE) or []), deleted_id]))
@@ -483,15 +526,15 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
                     'v3_process_retry_after': None,
                 }
             )
-        if not patch and not touching:
+        if not patch and not touching and not hidden:
             return 'kept'
     else:
         whole = {key: firestore.DELETE_FIELD for key in _RETOLD if raw.get(key) is not None}
         retold = whole if shorter or touching else _without(uid, raw, repeats)
         patch = _rewrite(uid, ref.id, raw, row, kept, shorter, retold, deleted_id)
-    if homeless:
-        times = [{'conversation_id': deleted_id, 'start': line['start'], 'end': line['end']} for line in homeless]
-        patch[UNMARKED] = [*(raw.get(UNMARKED) or []), *times]
+    hidden += unread_lines.beside(deleted_id, homeless)
+    if hidden:
+        patch[UNMARKED] = [*(raw.get(UNMARKED) or []), *hidden]
     waiting = None
     if policy.NOTES_AFTER_ERASURE in patch:
         waiting = (marker.get(field_paths=[WAITING_NOTES], transaction=tx).to_dict() or {}).get(WAITING_NOTES) or []
@@ -505,7 +548,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
         tx.update(marker, {WAITING_NOTES: list(dict.fromkeys([*waiting, ref.id]))})
     if unmarked:
         return 'unmarked'
-    if homeless:
+    if hidden:
         return 'hidden'
     return 'cleared' if patch else 'kept'
 
@@ -514,9 +557,13 @@ def _marker(client, uid: str, deleted_id: str) -> Any:
     return client.collection('users').document(uid).collection('deleted_conversations').document(deleted_id)
 
 
-def _concerned(client, collection, uid, deleted_id, unchecked, said: Said | None, outcomes) -> dict[str, list[_Cut]]:
-    """{conversation: the deleted times on the recordings it shares}, first those the reader would go on showing."""
+def _concerned(client, collection, uid, deleted_id, unchecked, said: Said | None) -> tuple[dict[str, list[_Cut]], bool]:
+    """{conversation: the deleted times on the recordings it shares}, first those the reader would go on showing.
+
+    And whether these are all: more conversations at one time than ``_MOST_ROWS`` are not.
+    """
     cuts: dict[str, list[_Cut]] = {}
+    complete = True
     for rid in unchecked['recordings']:
         recording = collection.document(rid).get(field_paths=_CLAIM_FIELDS).to_dict() or {}
         spans = [
@@ -531,17 +578,16 @@ def _concerned(client, collection, uid, deleted_id, unchecked, said: Said | None
         # One outline can name both sides of a silence shorter than the builder's gap.
         silence, _ = boundary_seconds(cohesion=stretch_cohesion_enabled())
         reach = timedelta(seconds=silence, microseconds=-1)
-        rows = store.overlapping(uid, unchecked['start'] - reach, unchecked['end'] + reach, firestore_client=client)
-        if rows is None:  # Keep checking simultaneous speech even when the wider window is full.
-            outcomes.append('error')
-            rows = store.overlapping(uid, unchecked['start'], unchecked['end'], firestore_client=client)
+        first, last = unchecked['start'] - reach, unchecked['end'] + reach
+        rows = store.overlapping(uid, first, last, limit=_MOST_ROWS, firestore_client=client)
+        complete = rows is not None
         for row in rows or []:
             if row['id'] != deleted_id:
                 cuts.setdefault(row['id'], [])
     if (left := unchecked.get('left')) is not None:
         cuts = {cid: spans for cid, spans in cuts.items() if cid in left}
     if not cuts:
-        return {}
+        return {}, complete
     found = []
     for snapshot in client.get_all([collection.document(cid) for cid in cuts], field_paths=_WINDOW_FIELDS):
         row, cid = snapshot.to_dict() or {}, snapshot.reference.id
@@ -549,6 +595,8 @@ def _concerned(client, collection, uid, deleted_id, unchecked, said: Said | None
         if not row.get('deleted') and (
             touched
             or row.get('v3_process_pending')
+            or row.get('status') == 'in_progress'  # its live summary may be at the model
+            or _meeting(row, unchecked)
             or (
                 _overlaps(row, unchecked) and set(row.get('v3_recording_ids') or []).difference(unchecked['recordings'])
             )
@@ -557,7 +605,7 @@ def _concerned(client, collection, uid, deleted_id, unchecked, said: Said | None
             or _without(uid, row, said.named_in)
         ):
             found.append((touched, cid))
-    return {cid: cuts[cid] for _, cid in sorted(found)}
+    return {cid: cuts[cid] for _, cid in sorted(found)}, complete
 
 
 def _look(client, uid, deleted_id, unchecked: Mapping[str, Any], said: Said | None, outcomes: list[str]) -> bool:
@@ -565,8 +613,10 @@ def _look(client, uid, deleted_id, unchecked: Mapping[str, Any], said: Said | No
     collection = client.collection('users').document(uid).collection('conversations')
     marker = _marker(client, uid, deleted_id)
     try:
-        concerned = _concerned(client, collection, uid, deleted_id, unchecked, said, outcomes)
-        if concerned:
+        concerned, complete = _concerned(client, collection, uid, deleted_id, unchecked, said)
+        if not complete:
+            outcomes.append('error')
+        elif concerned:
             marker.update({UNCHECKED: {**unchecked, 'left': list(concerned)}})
         left = []
         for cid, cuts in concerned.items():
@@ -593,12 +643,13 @@ def _look(client, uid, deleted_id, unchecked: Mapping[str, Any], said: Said | No
                 left.append(cid)
             if outcome in {'cleared', 'hidden', 'unmarked'}:
                 submit_with_context(postprocess_executor, conversations.sync_conversation_search_index_public, uid, cid)
-        marker.update({UNCHECKED: {**unchecked, 'left': left} if left else firestore.DELETE_FIELD})
+        if complete:
+            marker.update({UNCHECKED: {**unchecked, 'left': left} if left else firestore.DELETE_FIELD})
     except Exception as error:
         outcomes.append('error')
         _log_error(error)
         return False
-    return not left
+    return complete and not left
 
 
 def clean_neighbours(client, uid, deleted_id, gone: Deleted) -> None:
@@ -607,13 +658,13 @@ def clean_neighbours(client, uid, deleted_id, gone: Deleted) -> None:
     The request waits for what is left of ``_SECONDS``. The rest is done without it, while the deleted words are still
     in memory; they are stored nowhere.
     """
-    if not (unchecked := unchecked_neighbours(gone.raw)):
+    if not (unchecked := unchecked_neighbours(gone.raw, gone).get(UNCHECKED)):
         return
     said = None if gone.row is None else Said.of(gone.row, _notes(gone.row))
 
     def work() -> None:
         outcomes = ['error'] if gone.unmarked else []
-        _look(client, uid, deleted_id, unchecked[UNCHECKED], said, outcomes)
+        _look(client, uid, deleted_id, unchecked, said, outcomes)
         if said is None and set(outcomes) - {'known'}:
             outcomes.append('error')
         _count(outcomes)

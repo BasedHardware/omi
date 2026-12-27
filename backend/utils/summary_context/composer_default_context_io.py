@@ -45,17 +45,18 @@ def _get(ref: Any, budget: ReadBudget) -> dict[str, Any]:
 
 
 def _deleted(uid: str, ids: set[str], budget: ReadBudget, firestore_client: Any = None) -> set[str]:
-    """Those of ``ids`` with a deletion marker, whose row can outlive it. More than 24 are too many to check."""
+    """Those of ``ids`` with a deletion marker, whose row can outlive it, and those nobody can check: an id that names
+    no document, and any beyond 24."""
     known = sorted(cid for cid in ids if safe_id(cid))
     if not known:
-        return set()
+        return set(ids)
     client = firestore_client if firestore_client is not None else get_firestore_client()
     checked = known[:24]
     refs = [_root(uid, client).collection('deleted_conversations').document(cid) for cid in checked]
     found = client.get_all(refs, field_paths=['id'], retry=None, timeout=budget.reserve(len(refs)))
     clear = {doc.id for doc in found if not doc.exists}
     budget.check()
-    return set(known) - clear
+    return set(ids) - clear
 
 
 def _json(value: Any, uid: str, compressed: bool = False) -> Any:

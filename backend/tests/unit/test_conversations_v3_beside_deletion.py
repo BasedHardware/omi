@@ -170,9 +170,9 @@ def apply_field_deletes(client):
             del row[key]
 
 
-def overlapping(uid, left, right, *, firestore_client):
+def overlapping(uid, left, right, *, limit, firestore_client):
     """What the one query of ``store.overlapping`` finds; the emulator test runs the query itself."""
-    return [
+    rows = [
         {**row, 'id': key[-1]}
         for key, row in firestore_client.rows.items()
         if key[:-1] == path('conversations', '')[:-1]
@@ -180,6 +180,7 @@ def overlapping(uid, left, right, *, firestore_client):
         and row['finished_at'] >= left
         and row['started_at'] <= right
     ]
+    return rows if len(rows) <= limit else None
 
 
 class World:
@@ -709,6 +710,84 @@ async def test_a_merged_neighbour(world, first):
     assert not world.leaks() and OWN in world.shown()[1]
     await world.build()
     assert not world.leaks() and OWN in world.shown()[1]
+
+
+@pytest.mark.parametrize(
+    'source, clean',
+    [
+        ({}, ['gone']),
+        ({'v3_recording_ids': ['live']}, None),
+        ({'v3_recording_ids': ['live'], CLEAN_OF: ['gone']}, ['gone']),
+    ],
+)
+async def test_a_new_merged_conversation_takes_the_marks_of_its_sources_over(world, source, clean):
+    """``perform_merge_async`` merges into a new conversation, which starts without them."""
+    marks = [{'conversation_id': 'gone', 'id': 'x', 'start': at(12), 'end': at(20), 'text': 'hash'}]
+    first = conversation('first', 10, 50, [('live', 10, 50, OWN)], **{CLEAN_OF: ['gone'], UNMARKED: marks})
+    second = {**conversation('second', 0, 60, [('mac', 0, 60, MORE)]), **source}
+    live = {
+        **recording('live', (10, 50, OWN)),
+        'deleted_spans': [{'conversation_id': 'gone', 'start': at(30), 'end': at(40)}],
+    }
+    world.store([live, recording('mac', (0, 60, MORE), device='mac')], [first, second])
+    world.cards.update(first=first, second=second)
+    client = world.firestore()
+    client.rows[path('conversations', 'merged')] = {'v3_derived': True, 'v3_recording_ids': ['live', 'mac']}
+    # The caller read them before the deletion put its marks there.
+    read = [{k: v for k, v in row.items() if k not in (CLEAN_OF, UNMARKED)} for row in (first, second)]
+    store.transfer_claims('u', read, {'id': 'merged'}, firestore_client=client)
+    merged = client.rows[path('conversations', 'merged')]
+    assert merged[UNMARKED] == marks and merged.get(CLEAN_OF) == clean
+
+
+@pytest.mark.parametrize('title', [None, f'The {SECRET}'])
+async def test_a_live_summary_begun_before_the_deletion_is_not_stored(world, title):
+    """It read the deleted title. The conversation only grew since, which alone would let the summary in."""
+    apart(world, before=True, title=title, status='in_progress', tile_state='live', v3_notes_written=False)
+    client = world.firestore()
+    frozen = deepcopy(world.cards['kept'])
+    world.delete('gone', client=client)
+    key = path('conversations', 'kept')
+    apply_field_deletes(client)
+    row = client.rows[key]
+    segments = [*world.cards['kept']['transcript_segments'], {'id': 'more', 'text': 'later', 'start': 31, 'end': 35}]
+    row.update(transcript_segments=segments, finished_at=at(95))
+    until = datetime.now(timezone.utc) + timedelta(minutes=1)
+    client.rows[('users', 'u', leases.LEASE_COLLECTION, 'summary-kept')] = {'token': 't', 'until': until}
+    store_live = lambda: writers.store_summary(
+        'u',
+        'kept',
+        't',
+        object(),
+        {'title': f'The {SECRET}', 'overview': 'x'},
+        at(90),
+        live_input=frozen,
+        firestore_client=client,
+    )
+    with pytest.raises(Conflict):
+        store_live()
+    assert policy.LIVE_SUMMARY_FIELD not in client.rows[key]
+    row.pop(policy.NOTES_VOID_BEFORE)
+    store_live()  # Nothing but the deletion kept it out.
+    assert client.rows[key][policy.LIVE_SUMMARY_FIELD]
+
+
+async def test_every_line_without_room_is_hidden(world):
+    lines = (41, 44, f'and the {SECRET}'), (45, 50, f'and the {SECRET} too'), (51, 95, OWN)
+    two_devices(world, *lines, title=f'The {SECRET}')
+    world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, *_: UNREAD_LINES in row)
+    world.delete('gone')
+    assert [mark['id'] for mark in world.cards['kept'][UNMARKED]] == ['mac-41', 'mac-45'] and not world.leaks()
+
+
+async def test_of_two_deletions_at_one_time_both_must_be_checked(world):
+    beside_each_other(world, 'before', shared=True)
+    world.delete('gone')
+    world.notes()
+    assert OWN in world.shown()[1]
+    (span,) = world.recordings['live']['deleted_spans']
+    world.recordings['live']['deleted_spans'] = [span, {**span, 'conversation_id': 'second'}]
+    assert world.shown() == ('', '')
 
 
 async def test_merge_without_transfer_skips_neighbours(world):
@@ -1391,7 +1470,133 @@ async def test_a_recording_without_room_for_the_marks_is_still_released(world, f
     world.delete('gone')
     live = world.recordings['live']
     assert UNREAD_LINES not in live and {c['conversation_id'] for c in live['claims']} == {'kept'}
-    assert fallbacks == ['hidden']
+    assert set(fallbacks) == {'hidden'} and not world.leaks()
+    assert [mark['id'] for mark in world.cards['kept'][UNMARKED]] == ['live-12']
+
+
+@pytest.mark.parametrize('again', [False, True])
+@pytest.mark.parametrize('finished_later', [False, True])
+async def test_a_line_without_room_on_its_own_recording_never_comes_back(world, finished_later, again):
+    """The builder reads the full recording once more. It, not only the reader, has to leave the line out."""
+    talk_at_once(world)
+    world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, *_: UNREAD_LINES in row)
+    client = world.firestore()
+    if finished_later:  # the request died after its commit: only the marker knows the lines now
+        with world.monkeypatch.context() as patch:
+            patch.setattr(beside, 'clean_neighbours', lambda *a: None)
+            world.delete('gone', client=client)
+        assert [mark['id'] for mark in marker(client)[UNCHECKED]['unmarked']] == ['live-12']
+        assert SECRET not in json.dumps(marker(client), default=str)
+        later(client)
+        assert beside.finish_neighbours('u', ['gone'], firestore_client=client) is True
+        beside.wake_neighbours('u', ['gone'], firestore_client=client, last=True)
+        apply_field_deletes(client)
+        world.reload(client)
+    else:
+        world.delete('gone', client=client)
+    if again:  # transcribed again: the same words under a new id
+        world.recordings['live']['transcript_segments'][1]['id'] = 'new'
+    for _ in range(3):
+        world.recordings['live']['v3_pending'] = True
+        await world.build()
+        world.notes()
+        assert not world.leaks()
+    assert OWN in [line['text'] for card in world.cards.values() for line in card['transcript_segments']]
+
+
+async def test_a_line_without_room_is_named_only_where_it_was_said(world):
+    """The deleted time itself is minutes away from ``kept``, which only holds one of the deleted lines."""
+    own, between, said = (10, 50, OWN), (50, 250, MORE), [(12, 20, f'a {SECRET} in between'), (255, 300, GONE)]
+    world.store(
+        [recording('live', own, between, *said), recording('mac', (10, 50, 'quarterly budget numbers'), device='mac')],
+        [
+            conversation('kept', 10, 50, [('live', *own)]),
+            conversation('later', 50, 250, [('live', *between)]),
+            conversation('elsewhere', 10, 50, [('mac', 10, 50, 'quarterly budget numbers')]),
+            conversation('gone', 12, 300, [('live', *line) for line in said]),
+        ],
+    )
+    world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, *_: UNREAD_LINES in row)
+    world.delete('gone')
+    named = {cid: [mark['id'] for mark in card.get(UNMARKED) or []] for cid, card in world.cards.items()}
+    assert named == {'kept': ['live-12'], 'later': [], 'elsewhere': []}
+
+
+async def test_a_conversation_cut_off_the_marked_one_takes_the_mark_along(world):
+    marks = [{'conversation_id': 'gone', 'id': 'x', 'start': at(12), 'end': at(20), 'text': 'hash'}]
+    card = {'id': 'kept', 'v3_recording_ids': ['live'], UNMARKED: marks}
+    row = lambda cid, a, b, rid='live', **extra: {
+        'id': cid,
+        'started_at': at(a),
+        'finished_at': at(b),
+        'v3_recording_ids': [rid],
+        **extra,
+    }
+    rows = [
+        row('new', 0, 15),
+        row('other', 30, 50),
+        row('elsewhere', 0, 15, 'mac'),
+        row('gone too', 0, 15, deleted=True),
+    ]
+    beside.unread_lines.carry_beside(rows, [card, {'id': 'plain', 'v3_recording_ids': ['live']}])
+    beside.unread_lines.carry_beside(rows, [card])
+    assert [r.get(UNMARKED) for r in rows] == [marks, None, None, None]
+
+
+async def test_every_conversation_a_build_writes_is_offered_the_marks(world):
+    talk_at_once(world)
+    world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, *_: UNREAD_LINES in row)
+    world.delete('gone')
+    offered = []
+
+    def carry(rows, cards):
+        offered.extend(card['id'] for card in cards if card.get(UNMARKED))
+        for row in rows:
+            row[UNMARKED] = [{'conversation_id': 'gone', 'start': at(1), 'end': at(2)}]
+
+    world.monkeypatch.setattr(service.unread_lines, 'carry_beside', carry)
+    world.recordings['live']['v3_pending'] = True
+    await world.build()
+    written = world.committed[-1][4]
+    assert offered == ['kept'] and written and all(row[UNMARKED][0]['start'] == at(1) for row in written)
+
+
+async def test_a_named_line_is_known_by_its_id_alone(world):
+    """The same line can come back with corrected words at a corrected time."""
+    live = {'id': 'live'}
+    named = beside.unread_lines.beside('gone', [{'id': 'l', 'start': at(5), 'end': at(6), 'text': 'word'}])
+    beside.unread_lines.name_beside({'live': live}, [{'v3_recording_ids': ['live'], UNMARKED: named}])
+    skip = beside.unread_lines.matcher(live)
+    assert skip({'id': 'l', 'text': 'other'}, at(50), at(51)) and not skip({'id': 'm', 'text': 'other'}, at(5), at(6))
+
+
+def test_the_store_answers_up_to_the_bound_it_is_given():
+    query = Mock()
+    query.where.return_value = query.select.return_value = query.limit.return_value = query
+    query.stream.side_effect = lambda: [SimpleNamespace(id=f'c{n}', to_dict=dict) for n in range(40)]
+    client = Mock()
+    client.collection.return_value.document.return_value.collection.return_value = query
+    assert store.overlapping('u', at(0), at(9), firestore_client=client) is None
+    assert len(store.overlapping('u', at(0), at(9), limit=40, firestore_client=client)) == 40
+    query.limit.assert_called_with(41)
+    assert store.overlapping('u', at(0), at(9), limit=39, firestore_client=client) is None
+
+
+async def test_more_lines_than_are_named_become_one_time(world):
+    lines = [{'id': f'l{n}', 'start': at(2 * n), 'end': at(2 * n + 1), 'text': 'word'} for n in range(101)]
+    assert len(beside.unread_lines.beside('gone', lines[:100])) == 100
+    assert beside.unread_lines.beside('gone', lines) == [{'conversation_id': 'gone', 'start': at(0), 'end': at(201)}]
+    live = {'id': 'live'}
+    beside.unread_lines.name_beside(
+        {'live': live}, [{'v3_recording_ids': ['live'], UNMARKED: beside.unread_lines.beside('gone', lines)}]
+    )
+    skip = beside.unread_lines.matcher(live)
+    assert skip({'id': 'any', 'text': 'x'}, at(7), at(8)) and not skip({'id': 'any', 'text': 'x'}, at(202), at(203))
+
+
+async def test_a_line_without_length_does_not_hide_the_whole_conversation(world):
+    (mark,) = beside.unread_lines.beside('gone', [{'id': 'l', 'start': at(5), 'end': at(5), 'text': 'word'}])
+    assert mark['start'] < mark['end']
 
 
 async def test_only_so_many_marks_carry_time_and_words(world):
@@ -1810,7 +2015,9 @@ async def test_a_line_without_room_for_its_mark_still_goes_and_is_counted(world,
     client = world.firestore()
     world.delete('gone', client=client)
     assert not world.leaks() and fallbacks == ['hidden'] and world.indexed == ['kept']
-    assert world.cards['kept'][UNMARKED] == [earlier, {'conversation_id': 'gone', 'start': at(45), 'end': at(50)}]
+    first, mark = world.cards['kept'][UNMARKED]
+    assert first == earlier and mark.pop('text') and SECRET not in str(mark)
+    assert mark == {'conversation_id': 'gone', 'id': 'mac-45', 'start': at(45), 'end': at(50)}
     assert UNCHECKED not in marker(client), 'without the words another look finds nothing'
 
 
@@ -1828,7 +2035,7 @@ async def test_a_line_without_room_is_woken_when_the_deletion_ended_first(world)
 
 
 @pytest.mark.parametrize('looks', [0, 1, 5])
-async def test_a_line_without_a_mark_that_comes_back_is_shown_nowhere(world, looks):
+async def test_a_line_without_a_mark_stays_out_of_every_later_build(world, looks):
     two_devices(world, (45, 50, f'and the {SECRET} too'), (51, 95, OWN), title=f'The {SECRET}')
     world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, *_: UNREAD_LINES in row)
     client = world.firestore()
@@ -1842,8 +2049,7 @@ async def test_a_line_without_a_mark_that_comes_back_is_shown_nowhere(world, loo
         await world.build()
         world.cards['kept']['v3_process_pending'] = True
     world.notes()
-    assert {place for _, place in world.leaks()} == ({'stored transcript', 'everything stored'} if looks else set())
-    assert world.shown() == ('', '')
+    assert not world.leaks()
     assert OWN in [line['text'] for line in world.view('kept')['transcript_segments']]
 
 
@@ -1864,11 +2070,24 @@ async def test_a_nearly_full_recording_is_marked_by_id_alone(world, fallbacks):
     assert OWN in world.shown()[1] and not world.leaks()
 
 
-async def test_more_conversations_at_one_time_than_are_read_is_an_error(world, fallbacks):
+async def test_more_conversations_at_one_time_than_are_read_stay_unchecked(world, fallbacks):
+    """Some may be missing from the answer, so the marker keeps the whole check until a pass has read them all."""
     apart(world, title=f'The {SECRET}')
-    world.monkeypatch.setattr(store, 'overlapping', lambda *a, **kw: None)
-    world.delete('gone')
-    assert fallbacks == ['hidden'] and world.shown() == ('', '')
+    client = world.firestore()
+    with world.monkeypatch.context() as full:
+        full.setattr(store, 'overlapping', lambda *a, **kw: None)
+        world.delete('gone', client=client)
+        assert fallbacks == ['hidden'] and world.shown() == ('', '')
+        assert 'left' not in marker(client)[UNCHECKED]
+        later(client)
+        assert beside.finish_neighbours('u', ['gone'], firestore_client=client) is False
+        assert 'left' not in marker(client)[UNCHECKED]
+    late = conversation('late', 60, 95, [('mac', 60, 95, MORE)], title=f'The {SECRET}')
+    client.rows[path('conversations', 'late')] = late
+    assert beside.finish_neighbours('u', ['gone'], firestore_client=client) is True
+    apply_field_deletes(client)
+    assert UNCHECKED not in marker(client)
+    assert SECRET not in json.dumps(client.rows[path('conversations', 'late')]['structured'])
 
 
 # ---- scripts that write vowels as marks ----------------------------------------------------------------------

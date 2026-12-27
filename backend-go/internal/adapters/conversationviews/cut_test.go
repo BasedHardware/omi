@@ -5,13 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"cloud.google.com/go/firestore"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -72,34 +71,39 @@ func TestDetailServesNotesWrittenWithoutTheDeletedPart(t *testing.T) {
 	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
 	f.cutCard()
 	at := listNow.Add(-time.Hour)
-	card := f.bench.Raw.Doc("users/" + ownerID + "/conversations/card")
-	set := func(ref *firestore.DocumentRef, updates ...firestore.Update) {
+	set := func(id string, patch map[string]any) {
 		t.Helper()
-		if _, err := ref.Update(t.Context(), updates); err != nil {
+		ref := f.bench.Raw.Doc("users/" + ownerID + "/conversations/" + id)
+		snap, err := ref.Get(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := snap.Data()
+		maps.Copy(row, patch)
+		if _, err := ref.Set(t.Context(), row); err != nil {
 			t.Fatal(err)
 		}
 	}
 	span := func(start, end time.Duration) map[string]any {
 		return map[string]any{"conversation_id": "gone", "start": at.Add(start), "end": at.Add(end)}
 	}
-	set(f.bench.Raw.Doc("users/"+ownerID+"/conversations/rec"), firestore.Update{Path: "deleted_spans", Value: []any{span(2*time.Second, 5*time.Second)}})
+	set("rec", map[string]any{"deleted_spans": []any{span(2*time.Second, 5*time.Second)}})
 	line := func(id, text string, start, end float64) map[string]any {
 		return map[string]any{"id": id, "text": text, "speaker": "SPEAKER_00", "is_user": true, "start": start, "end": end}
 	}
-	set(card, firestore.Update{Path: "transcript_segments", Value: []any{line("a", "kept first", 0, 2), line("c", "kept last", 5, 7)}},
-		firestore.Update{Path: "finished_at", Value: at.Add(7 * time.Second)})
+	set("card", map[string]any{
+		"transcript_segments": []any{line("a", "kept first", 0, 2), line("c", "kept last", 5, 7)}, "finished_at": at.Add(7 * time.Second),
+	})
 	for _, tc := range []struct {
 		name  string
-		marks []firestore.Update
+		marks map[string]any
 		shown bool
 	}{
 		{"not looked at", nil, false},
-		{"written again", []firestore.Update{{Path: "v3_clean_of_deletions", Value: []any{"gone"}}}, true},
-		{"can come back", []firestore.Update{{Path: "v3_beside_unmarked", Value: []any{span(5*time.Second, 7*time.Second)}}}, false},
+		{"written again", map[string]any{"v3_clean_of_deletions": []any{"gone"}}, true},
+		{"can come back", map[string]any{"v3_beside_unmarked": []any{span(5*time.Second, 7*time.Second)}}, false},
 	} {
-		if tc.marks != nil {
-			set(card, tc.marks...)
-		}
+		set("card", tc.marks) // On top of the marks before it.
 		for _, query := range []string{poll, ""} {
 			res := f.detail("card", query)
 			body := res.Body.String()
@@ -111,6 +115,12 @@ func TestDetailServesNotesWrittenWithoutTheDeletedPart(t *testing.T) {
 					t.Errorf("%s %q: %q shown = %v: %s", tc.name, query, note, !tc.shown, body)
 				}
 			}
+		}
+	}
+	set("card", map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "start": at}}})
+	for _, query := range []string{poll, ""} { // Where the line lies is not known, so nothing is shown.
+		if body := f.detail("card", query).Body.String(); strings.Contains(body, "kept") || strings.Contains(body, "Synthetic") {
+			t.Errorf("unreadable mark %q: %s", query, body)
 		}
 	}
 }

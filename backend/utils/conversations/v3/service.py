@@ -71,6 +71,7 @@ from database.conversations_v3_row_codec import ESTIMATE_MARK
 from database.transcript_pointer import MultipartTranscriptUnreadable
 from database import (
     batch_go_privacy,
+    conversations_v3_unread_lines as unread_lines,
     batch_pipeline_purge,
     conversation_batch_purge_jobs as batch_purge_jobs,
     legal_holds,
@@ -2122,6 +2123,7 @@ async def reconcile(
         if on_open and existing.get(conversation_id, {}).get(policy.NATIVE_MANUAL_SETTLED):
             return 'stored'
         now = datetime.now(timezone.utc)
+        unread_lines.name_beside(recordings, existing.values())
         eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
         if not derive and not on_open:
             # Trial telemetry (SCA-6161): age of the pending rows this live pass already loaded, from
@@ -2293,6 +2295,7 @@ async def reconcile(
             batched = {'batched': True} if lean else {}
             read = partial(run_blocking, db_executor, store.adoptable, uid, **batched)
             rows, adopt_rounds = await adoption.adopt(rows, existing, read, plan)
+        unread_lines.carry_beside(rows, existing.values())
         if not (derive or on_open):
             # Experiment end_open_conversation: an End with live words and no stored speech gets its
             # conversation written by this pass (end_record). Off, nothing is read and nothing is added.

@@ -18,6 +18,7 @@ CLEAN_OF = 'v3_clean_of_deletions'
 # On a conversation: when its repeated deleted lines were said that the recording has no room to mark. A builder pass can
 # bring those back, so the reader cuts them and withholds title and summary.
 UNMARKED = 'v3_beside_unmarked'
+MARKS_BESIDE = (CLEAN_OF, UNMARKED)  # what the reader needs of a conversation beside a deletion
 # On another recording of that conversation: what it heard in the deleted time. No builder pass reads it again.
 UNREAD = 'v3_beside_deleted_spans'
 # On a recording: deleted lines inside time another conversation owns, which no deleted span covers

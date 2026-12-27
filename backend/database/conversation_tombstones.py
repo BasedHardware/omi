@@ -708,6 +708,7 @@ def record_deletion(
                     if unchecked:
                         gone = read_deleted(db, uid, row_snapshot, earlier)
                         recordings = gone.marked(conversation_id, recordings)
+                        unchecked = unchecked_neighbours(row, gone)
                         beside = gone
             if not tombstone.exists:
                 payload = _tombstone_payload(

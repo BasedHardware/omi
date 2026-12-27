@@ -5,7 +5,8 @@ every living conversation whose time touches such a span, on every read, and not
 
 After a [conversation erasure](../conversation-lifecycle.md#accepted-conversation-erasure) commits its cut,
 `conversations_v3_beside_deletion.py` checks the other conversations on those recordings.
-It also checks nearby conversations on other devices. A merge skips this step.
+It also checks nearby conversations on other devices. A merge skips this step: the merged conversation takes the lines in
+`v3_beside_unmarked` over from its parts, and counts as clean of a deletion only if every part in the deleted time does.
 
 - **Shared recordings.** Lines that overlap deleted time leave the stored transcript. A later line that starts
   exactly where a marked one ends stays. The conversation gets a new title and summary from the remaining lines.
@@ -20,7 +21,7 @@ It also checks nearby conversations on other devices. A merge skips this step.
   its notes. Only template results that repeat deleted content are removed when the transcript stays intact.
 
 **When.** A pending notes pass that could have read the deleted conversation must restart, even if its own
-transcript stayed intact. After erasure the deletion wakes these conversations. The delayed purge retries
+transcript stayed intact. A live summary that began before the deletion is not stored either. After erasure the deletion wakes these conversations. The delayed purge retries
 a failed wake before it closes the job, up to `NEIGHBOUR_ATTEMPTS`. If a deletion stopped before the erasure and
 nobody repeats it, that purge wakes them too, and waits for the work: the deletion marker already keeps the deleted
 title, transcript, memories and tasks out of the prompts. A task that came from a deleted conversation can stay in the
@@ -50,8 +51,8 @@ New fields, none of which holds readable text:
 | `v3_notes_after_erasure` | conversation | Deletions its notes still wait for. `policy.processing_due` is false while it is set. |
 | `v3_notes_void_before` | conversation | The content revision at which a deletion invalidated an earlier notes pass. A pass that read an older one stores nothing. |
 | `v3_rewrite_was_quiet` | conversation | These notes replace earlier ones. Holds the value `v3_quiet_repair` gets back when they are stored. |
-| `v3_beside_unmarked` | conversation | Time of repeated deleted lines whose recording has no room for a mark. Readers cut it and withhold title and summary. |
-| `v3_beside_unchecked` | deletion marker | The recordings and the time whose conversations are still to be looked at, later the ids of those left. |
+| `v3_beside_unmarked` | conversation | Deleted lines whose recording has no room for a mark. The builder leaves them out, readers cut their time and withhold title and summary. |
+| `v3_beside_unchecked` | deletion marker | The recordings and the time whose conversations are still to be looked at, the lines without a mark, later the ids of those left. |
 | `v3_notes_beside` | deletion marker | The conversations to wake once the erasure is done. |
 | `v3_beside_deleted_spans` | recording | Deleted time on another recording of a neighbour. The outline skips it like `deleted_spans`. Sound and readers ignore it. |
 | `v3_deleted_lines` | recording | Deleted lines inside time a neighbour owns: id, time and a keyed hash. The outline skips them. |
@@ -63,15 +64,25 @@ The line marks are written in the commit that holds the deletion mark and the cu
 gets marks with the id alone. Without room for those the conversation is not marked as clean, so its title and summary
 stay hidden, and the marker keeps it for another look.
 
-A repeated passage heard by another recording without room for marks leaves the transcript, and the conversation itself
-keeps the time of those lines in `v3_beside_unmarked`. If a later builder pass brings them back, every reader still cuts
-them. Title and summary stay withheld.
+A line whose recording has no room for a mark is named on the conversation instead, with its id, its time and a keyed
+hash (`v3_beside_unmarked`). Every later builder pass leaves the line out, every reader cuts its time, and title and
+summary stay withheld. More than 100 such lines become one time around them all. The deletion marker keeps them for a
+look that comes later.
 
-**Go.** The detail read in `apid` follows the same rule (`readmodel/disclosure`, held to Python by `TestPythonAnswers`).
+**Readers.** Lists, search, MCP, the Developer API and the shared chat read both marks and follow the same rule as the
+conversation page. A search result keeps a title that was written again.
+
+**Go.** The detail read in `apid` follows the rule too (`readmodel/disclosure`, held to Python by `TestPythonAnswers`).
 Release `apid` before the backend: an older one hides the new title and summary and does not know `v3_beside_unmarked`.
 
 **An earlier deletion nearby.** One whose own check is finished is cleaned up together with the new one. One whose check
 still has to look at this conversation keeps its own turn, and until then title and summary stay hidden.
+
+**Many conversations at one time.** One pass reads up to 500 around a deletion. With more, it changes none and the marker
+keeps the whole check for the purge.
+
+**Rolling back.** An older backend hides the new titles again and ignores the new fields. What it writes meanwhile is not
+looked at again after the next release.
 
 A failure, unreadable words or a recording without room for the marks count as
 `omi_fallback_total{from="rewrite",to="hidden"}`. Under a legal hold nothing is cut and nothing here runs, and each neighbour's own transaction reads the hold again. While a cut is still owed (an accepted
