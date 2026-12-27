@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
@@ -17,6 +18,8 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/auth/finish_account_deletion.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../helpers/real_fonts.dart';
 
 Widget deletionTestHost(Widget child, {GlobalKey<NavigatorState>? navigatorKey, double textScale = 1}) => MaterialApp(
       navigatorKey: navigatorKey,
@@ -59,6 +62,7 @@ class _Session extends Fake implements AuthTokenGateway {
 }
 
 void main() {
+  setUpAll(loadFonts); // The widths of the real letters.
   late _Session session;
   setUp(() {
     phoneForDeletionTesting = _Phone();
@@ -115,10 +119,21 @@ void main() {
       final restore = find.byKey(const Key('restore_my_account'));
       final signOut = find.byKey(const Key('restore_page_sign_out'));
       expect(signOut, held ? findsOneWidget : findsNothing);
-      for (final button in [restore, find.byKey(const Key('finish_deleting')), if (held) signOut]) {
-        expect(button.hitTestable(), findsOneWidget);
-        expect(tester.getRect(button).bottom, lessThanOrEqualTo(568));
+      void expectWhole(Iterable<Finder> buttons) {
+        for (final button in buttons) {
+          expect(button.hitTestable(), findsOneWidget);
+          expect(tester.getRect(button).bottom, lessThanOrEqualTo(568));
+          final label =
+              tester.renderObject<RenderParagraph>(find.descendant(of: button, matching: find.byType(RichText)).first);
+          expect(label.didExceedMaxLines, isFalse, reason: '${label.text.toPlainText()} is cut off');
+        }
       }
+
+      final finish = find.byKey(const Key('finish_deleting'));
+      expectWhole([restore, finish, if (held) signOut]);
+      await tester.tap(finish);
+      await tester.pumpAndSettle();
+      expectWhole([restore, find.byKey(const Key('finish_deleting_confirm')), if (held) signOut]);
 
       await tester.tap(restore);
       await tester.pump();
