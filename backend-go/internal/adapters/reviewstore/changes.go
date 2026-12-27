@@ -78,9 +78,12 @@ func NewChanges(docs *docstore.Store, clk clock.Clock, secret string, audience D
 
 // Changes returns the first page with a change to show, without writing the journal. The app
 // offers no next page below an empty one, so a page whose rows are all hidden is read past.
+// A row that can't be read is left out. If nothing else is there to show, that is an error, not
+// an empty feed.
 func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor string) (review.ChangesPage, error) {
 	uid := call.Tenant()
 	var page review.ChangesPage
+	damaged := false
 	since := s.clock.Now().Add(-journalAge)
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		showDream := sync.OnceValues(func() (bool, error) {
@@ -95,9 +98,11 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 			}
 			rows, readErr := tx.ScanChildren(nil, scan)
 			if readErr == nil {
-				page, readErr = s.journalPage(tx, uid, rows, showDream)
+				var unread bool
+				page, unread, readErr = s.journalPage(tx, uid, rows, showDream)
+				damaged = damaged || unread
 			}
-			if readErr != nil || len(page.Changes) > 0 || page.NextCursor == nil {
+			if readErr != nil || len(page.Changes) > 0 || len(rows) <= journalSize {
 				return readErr
 			}
 			scan, scanErr = scan.AfterRow(rows[journalSize-1])
@@ -107,26 +112,44 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, docstore.ErrDeletionsUnread) {
 		return review.ChangesPage{}, review.ChangesGateBusy()
 	}
+	if err == nil && damaged && cursor == "" && len(page.Changes) == 0 {
+		return review.ChangesPage{}, review.MalformedProjection()
+	}
 	return page, err
 }
 
-func (s *ChangesStore) journalPage(tx docstore.TenantReadTx, uid string, rows []docstore.ScanRow, showDream func() (bool, error)) (review.ChangesPage, error) {
-	decoded := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		fields, err := s.decodeJournal(uid, row.Fields)
-		if err != nil {
-			return review.ChangesPage{}, err
+// journalPage also reports whether it left out a row that can't be read.
+func (s *ChangesStore) journalPage(tx docstore.TenantReadTx, uid string, rows []docstore.ScanRow, showDream func() (bool, error)) (page review.ChangesPage, damaged bool, err error) {
+	decoded := make([]map[string]any, 0, journalSize)
+	for _, row := range rows[:min(journalSize, len(rows))] {
+		fields, unread := s.decodeJournal(uid, row.Fields)
+		if unread != nil {
+			damaged = true
+			continue
 		}
 		decoded = append(decoded, fields)
 	}
 	show := false
-	if slices.ContainsFunc(decoded[:min(len(decoded), journalSize)], requiresAudience) {
-		var err error
+	if slices.ContainsFunc(decoded, requiresAudience) {
 		if show, err = showDream(); err != nil {
-			return review.ChangesPage{}, err
+			return review.ChangesPage{}, damaged, err
 		}
 	}
-	return projectChanges(tx, decoded, show)
+	page, unread, err := projectChanges(tx, decoded, show)
+	if err == nil && len(rows) > journalSize {
+		page.NextCursor = lastChangeID(decoded)
+	}
+	return page, damaged || unread, err
+}
+
+// lastChangeID is the cursor behind these rows. The rows after it can't be read, so none is shown twice.
+func lastChangeID(rows []map[string]any) *string {
+	for _, row := range slices.Backward(rows) {
+		if id, ok := asObject(row["change"])["change_id"].(string); ok {
+			return &id
+		}
+	}
+	return nil
 }
 
 func journalScan(tx docstore.TenantReadTx, uid, cursor string, since time.Time) (docstore.GroupScan, error) {
@@ -227,8 +250,9 @@ func memoryConversations(memory any) []string {
 
 // sourceDeleted hides a change that names a deleted conversation, or that shows a memory with no
 // conversation left. The change shows the words of each memory, so each one is judged alone.
-func sourceDeleted(row map[string]any, deleted docstore.DeletedSet) bool {
-	return slices.ContainsFunc(changeConversations(row), func(id string) bool { return deleted[id] }) ||
+// A named conversation without a row counts too: deleting an import leaves no marker.
+func sourceDeleted(row map[string]any, deleted, absent docstore.DeletedSet) bool {
+	return slices.ContainsFunc(changeConversations(row), func(id string) bool { return deleted[id] || absent[id] }) ||
 		slices.ContainsFunc(shownMemories(row), func(memory any) bool { return deleted.All(memoryConversations(memory)) })
 }
 
@@ -249,19 +273,71 @@ func deletedSince(row map[string]any, newest func() ([]docstore.ScanRow, error))
 
 // dropUnnamedSpeech leaves the quoted speech, its conversation's title and date, and the reason
 // that explains it out of the answer when the change does not name that conversation and one was
-// deleted since, because it can be the same one.
-func dropUnnamedSpeech(row map[string]any, checked docstore.DeletedSet, newest func() ([]docstore.ScanRow, error)) error {
+// deleted since, because it can be the same one. The same if no conversation began when the quoted
+// one did, because deleting an import leaves no marker.
+func dropUnnamedSpeech(row map[string]any, checked docstore.DeletedSet, newest func() ([]docstore.ScanRow, error), living func() (map[time.Time]bool, error)) error {
 	change := asObject(row["change"])
 	if change["context"] == nil || checked.Names(changeConversations(row)) {
 		return nil
 	}
-	since, err := deletedSince(row, newest)
-	if err != nil || !since {
+	gone, err := deletedSince(row, newest)
+	if err != nil {
 		return err
+	}
+	if !gone {
+		starts, err := living()
+		if err != nil {
+			return err
+		}
+		start, dated := quotedStart(row)
+		gone = !dated || !starts[start]
+	}
+	if !gone {
+		return nil
 	}
 	delete(change, "context")
 	delete(change, "reason")
 	return nil
+}
+
+// quotedStart is the start of the conversation that a change quotes, as Python stored it with the quote.
+func quotedStart(row map[string]any) (time.Time, bool) {
+	switch date := asObject(asObject(row["change"])["context"])["conversation_date"].(type) {
+	case time.Time:
+		return date.UTC(), true
+	case string:
+		start, err := time.Parse(time.RFC3339Nano, date)
+		return start.UTC(), err == nil
+	}
+	return time.Time{}, false
+}
+
+// livingStarts returns when the quoted conversations that are still there began. A page has no more
+// rows than Firestore takes values in one "in" filter.
+func livingStarts(tx docstore.TenantReadTx, rows []map[string]any) (map[time.Time]bool, error) {
+	living := map[time.Time]bool{}
+	var starts []time.Time
+	for _, row := range rows {
+		if start, dated := quotedStart(row); dated && !slices.Contains(starts, start) {
+			starts = append(starts, start)
+		}
+	}
+	if len(starts) == 0 {
+		return living, nil
+	}
+	err := tx.StreamChildren(docstore.Stream{
+		Collection: "conversations", Fields: []string{"started_at", "deleted"},
+		Filters: []docstore.Filter{{Field: "started_at", Operator: "in", Value: starts}},
+	}, func(row docstore.ScanRow) (bool, error) {
+		if start, ok := row.Fields["started_at"].(time.Time); ok && row.Fields["deleted"] != true {
+			living[start.UTC()] = true
+		}
+		return false, nil
+	})
+	if err != nil {
+		return nil, errors.Join(docstore.ErrDeletionsUnread, err)
+	}
+	return living, nil
 }
 
 // changeTasks lists the tasks whose words a change shows.
@@ -328,11 +404,12 @@ func taskDeleted(row map[string]any, tasks map[string]string, deleted docstore.D
 }
 
 // goneConversations is DeletedConversations with the ones that carry the pre-pairing mark
-// counted as deleted: a change must not show their words either.
-func goneConversations(tx docstore.TenantReadTx, ids []string) (docstore.DeletedSet, error) {
-	gone, err := tx.DeletedConversations(ids)
+// counted as deleted: a change must not show their words either. absent are the ones that have
+// neither a marker nor a row.
+func goneConversations(tx docstore.TenantReadTx, ids []string) (gone, absent docstore.DeletedSet, err error) {
+	gone, err = tx.DeletedConversations(ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var stored []string
 	for id, deleted := range gone {
@@ -342,13 +419,15 @@ func goneConversations(tx docstore.TenantReadTx, ids []string) (docstore.Deleted
 	}
 	rows, err := tx.GetMasked("conversations", stored, playback.PairingReadFields())
 	if err != nil {
-		return nil, errors.Join(docstore.ErrDeletionsUnread, err)
+		return nil, nil, errors.Join(docstore.ErrDeletionsUnread, err)
 	}
+	absent = docstore.DeletedSet{}
 	for i, row := range rows {
 		gone[stored[i]] = playback.Quarantined(row.Fields)
+		absent[stored[i]] = !row.Exists
 	}
 	gone[earlyTask] = true
-	return gone, nil
+	return gone, absent, nil
 }
 
 func applied(row map[string]any) bool {
@@ -374,7 +453,7 @@ func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 	if err != nil {
 		return nil, err
 	}
-	deleted, err := goneConversations(tx, slices.AppendSeq(sources, maps.Values(tasks)))
+	deleted, absent, err := goneConversations(tx, slices.AppendSeq(sources, maps.Values(tasks)))
 	if err != nil {
 		return nil, err
 	}
@@ -382,9 +461,10 @@ func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 		return nil, err
 	}
 	newest := sync.OnceValues(tx.NewestDeletion)
+	living := sync.OnceValues(func() (map[time.Time]bool, error) { return livingStarts(tx, shown) })
 	var visible []map[string]any
 	for _, row := range shown {
-		hidden := sourceDeleted(row, deleted)
+		hidden := sourceDeleted(row, deleted, absent)
 		if !hidden {
 			if hidden, err = taskDeleted(row, tasks, deleted, newest); err != nil {
 				return nil, err
@@ -393,7 +473,7 @@ func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 		if hidden {
 			continue
 		}
-		if err := dropUnnamedSpeech(row, deleted, newest); err != nil {
+		if err := dropUnnamedSpeech(row, deleted, newest, living); err != nil {
 			return nil, err
 		}
 		visible = append(visible, row)
@@ -401,25 +481,20 @@ func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 	return visible, nil
 }
 
-func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) (review.ChangesPage, error) {
-	visible, err := visibleChanges(tx, rows[:min(journalSize, len(rows))], showDream)
+// projectChanges also reports whether it left out a row that has no valid change.
+func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) (page review.ChangesPage, damaged bool, err error) {
+	visible, err := visibleChanges(tx, rows, showDream)
 	if err != nil {
-		return review.ChangesPage{}, err
+		return review.ChangesPage{}, false, err
 	}
-	page := review.ChangesPage{Changes: make([]review.Change, 0, len(visible))}
+	page = review.ChangesPage{Changes: make([]review.Change, 0, len(visible))}
 	for _, row := range visible {
-		change, err := projectChange(row)
-		if err != nil {
-			return review.ChangesPage{}, err
+		change, invalid := projectChange(row)
+		if invalid != nil {
+			damaged = true
+			continue
 		}
 		page.Changes = append(page.Changes, change)
 	}
-	if len(rows) > journalSize {
-		cursor, ok := asObject(rows[journalSize-1]["change"])["change_id"].(string)
-		if !ok {
-			return review.ChangesPage{}, review.MalformedProjection()
-		}
-		page.NextCursor = &cursor
-	}
-	return page, nil
+	return page, damaged, nil
 }

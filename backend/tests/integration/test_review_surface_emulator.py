@@ -205,6 +205,21 @@ def test_journal_reverses_underlying_edit_and_suppresses_agent(harness, kind, co
     assert len(list(user.collection('memory_commits').stream())) >= 3
 
 
+def test_undo_leaves_a_conversation_that_took_the_id_of_the_edited_one(harness):
+    client, uid, user, db = harness
+    target = user.collection('conversations').document('imported')
+    target.set({'user_title': 'Before'})
+    change = ReviewChange(change_id='change', kind='title_conversation', title='An edit', created_at=NOW)
+    edit = journal.AgentEdit(collection='conversations', document_id='imported', patch={'user_title': 'After'})
+    journal.record_agent_change(uid, change, [edit], edit_key='title')
+    # Deleting an import writes no marker, and the next import of the same recording has the same ID.
+    target.delete()
+    target.set({'user_title': 'After'})
+    undo = client.post('/v1/review/changes/change/undo')
+    assert undo.status_code == 409, undo.text
+    assert target.get().get('user_title') == 'After'
+
+
 def test_undo_conflict_expiry_and_pagination(harness):
     client, uid, user, db = harness
     target = user.collection('people').document('p')

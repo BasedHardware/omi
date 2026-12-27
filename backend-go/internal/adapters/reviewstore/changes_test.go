@@ -93,6 +93,14 @@ func (b journalBench) row(t *testing.T, owner, id string, at time.Time, fields m
 	b.seed(t, "users/"+owner+"/review_changes/"+journalID(id), row)
 }
 
+// quotedAt is when the conversation of every quote in these tests began.
+var quotedAt = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+func (b journalBench) conversation(t *testing.T, id string) {
+	t.Helper()
+	b.seed(t, "users/"+journalOwner+"/conversations/"+id, map[string]any{"started_at": quotedAt})
+}
+
 func (b journalBench) page(t *testing.T, cursor string, reads int64) (review.ChangesPage, error) {
 	t.Helper()
 	b.reads.Store(0)
@@ -176,7 +184,7 @@ func TestJournalChangesEmptyAndDeletionFence(t *testing.T) {
 	assertJournalError(t, err, 503)
 }
 
-func TestJournalChangesDecodesEnvelopeAndRefusesCorruptLookahead(t *testing.T) {
+func TestJournalChangesDecodesEnvelopeBeforeACorruptLookahead(t *testing.T) {
 	b := openJournal(t)
 	const id = "opaque-🎷"
 	codec := crypt.New(journalTestSecret())
@@ -189,6 +197,7 @@ func TestJournalChangesDecodesEnvelopeAndRefusesCorruptLookahead(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.row(t, journalOwner, id, b.now, map[string]any{"change": map[string]any{"review_encrypted_v1": sealed}})
+	b.conversation(t, "synthetic")
 	page, err := b.page(t, "", 4)
 	assertJournalPage(t, page, err, []string{id}, "")
 	got := page.Changes[0]
@@ -196,14 +205,16 @@ func TestJournalChangesDecodesEnvelopeAndRefusesCorruptLookahead(t *testing.T) {
 		got.Diff.GroupKey == nil || *got.Diff.GroupKey != "title|strasse|gasse" {
 		t.Fatalf("decoded journal = %+v, diff = %+v", got, got.Diff)
 	}
+	ids := []string{id}
 	for i := 1; i < 30; i++ {
-		b.row(t, journalOwner, fmt.Sprint(i), b.now.Add(-time.Duration(i)*time.Minute), nil)
+		ids = append(ids, fmt.Sprint(i))
+		b.row(t, journalOwner, ids[i], b.now.Add(-time.Duration(i)*time.Minute), nil)
 	}
 	b.row(t, journalOwner, "corrupt", b.now.Add(-30*time.Minute), map[string]any{
 		"phase": "undo", "change": map[string]any{"review_encrypted_v1": "unreadable"},
 	})
-	_, err = b.page(t, "", 32)
-	assertJournalError(t, err, 500)
+	page, err = b.page(t, "", 34)
+	assertJournalPage(t, page, err, ids, "29")
 }
 
 func TestJournalSkipsAudienceForFilteredRows(t *testing.T) {
@@ -240,6 +251,7 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/merged", map[string]any{"sync_merged_into": "live"})
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/only-memory", map[string]any{"deleted_at": b.now})
 	b.seed(t, "users/uid-test-foreign/deleted_conversations/live", map[string]any{"deleted_at": b.now})
+	b.conversation(t, "live")
 	refs := func(kind string, ids ...string) map[string]any {
 		var out []any
 		for _, id := range ids {

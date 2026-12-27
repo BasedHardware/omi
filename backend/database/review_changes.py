@@ -381,7 +381,8 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
     result = {}
 
     def build(tx):
-        data = store.decode_doc(uid, ref.get(transaction=tx).to_dict())
+        entry = ref.get(transaction=tx)
+        data = store.decode_doc(uid, entry.to_dict())
         if not data or data['created_at'] < now - WINDOW:
             raise store.ReviewNotFound('Change is outside the 30-day undo window')
         result.update(data)
@@ -411,7 +412,10 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         exact_restores = {}
         for edit in data['edits']:
             target = store.user(uid).collection(edit['collection']).document(edit['document_id'])
-            current = target.get(transaction=tx).to_dict()
+            stored = target.get(transaction=tx)
+            current = stored.to_dict()
+            if edit['collection'] == 'conversations' and review_exact_undo.created_after(stored, entry):
+                raise store.ReviewConflict('Edit target no longer available')
             exact = review_exact_undo.validate_row(data, edit['collection'], edit['document_id'], current, expected)
             if (
                 current is None
