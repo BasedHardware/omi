@@ -103,8 +103,8 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
     for key, row in holds.items():
         if row.get('state') not in {'held', 'cancel_pending'} or not row.get('batch_job_id'):
             continue
-        if float(row.get('lease_until') or 0) > now:
-            return CancelResult(Outcome.IN_PROGRESS), ()
+        if row.get('cancel_committed') or float(row.get('lease_until') or 0) > now:
+            continue  # A sibling can still close independently.
         if not row.get('cancel_closed'):
             closing.append(key)
     if closing:
@@ -119,6 +119,10 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
                     {
                         **row,
                         'state': 'cancel_pending',
+                        # Reuse the indexed state clock. Preserve the capture
+                        # clock separately and restore it on committed adoption.
+                        'pre_cancel_listed_at': row.get('listed_at', now),
+                        'listed_at': now,
                         'cancel_job_id': job_id,
                         'cancel_closed': not bool(row.get('batch_job_id')),
                         'lease_token': '',
@@ -168,11 +172,14 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
         # Publication evidence affects the answer and the shared archive, never
         # the owner's right to remove the detached remainder of a held source.
         projected |= processed or row.get('python_projected') is True
+        # Only a matching negative acknowledgement for this pending
+        # attempt removes the handle as evidence of possible publication.
+        closed = state == 'cancel_pending' and row.get('cancel_closed') is True
+        uncertain |= bool(row.get('batch_job_id') and not closed)
         uncertain |= hold_id not in pending_ids or any(
             row.get(k)
             for k in (
                 'go_usage_job',
-                'batch_job_id',
                 'processed_paths',
                 'piece_receipts',
                 'settled',
@@ -269,7 +276,12 @@ def _mark_erased(tx: Any, uid: str, job_id: str, content_id: str, now: float) ->
     expires = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS)
     if not ledger.get('partial_outcome'):
         ledger.pop('raw_capture_paths', None)
-    tx.put('ledger', uid, content_id, {**ledger, 'owner_cancel_erased_at': now, 'expires_at': expires})
+    # Unlinked shared originals may have no other durable reference.
+    if ledger.get('raw_capture_paths'):
+        ledger.pop('expires_at', None)
+    else:
+        ledger['expires_at'] = expires
+    tx.put('ledger', uid, content_id, {**ledger, 'owner_cancel_erased_at': now})
 
 
 def _close_attempt(store: LegacyStore, uid: str, job_id: str, key: str) -> bool:
@@ -293,7 +305,7 @@ def _close_attempt(store: LegacyStore, uid: str, job_id: str, key: str) -> bool:
 
 
 def cancel_legacy_upload(
-    uid: str, job_id: str, *, store: LegacyStore, eraser: LegacyEraser, now: float
+    uid: str, job_id: str, *, store: LegacyStore, eraser: LegacyEraser, now: float, resume_hold: str | None = None
 ) -> CancelResult:
     content_id = store.find_content(uid, job_id)
     if content_id is None:
@@ -301,10 +313,15 @@ def cancel_legacy_upload(
     result, hold_ids = store.run(lambda tx: _fence(tx, uid, job_id, content_id, now))
     if result.outcome is Outcome.IN_PROGRESS and hold_ids:
         try:
-            if not _close_attempt(store, uid, job_id, hold_ids[0]):
+            # The sweep visits each pending hold by its own key. Never
+            # repeatedly choose the first sibling when its worker is down.
+            if resume_hold is not None and resume_hold not in hold_ids:
+                return result
+            if not _close_attempt(store, uid, job_id, resume_hold or hold_ids[0]):
                 return result
             result, hold_ids = store.run(lambda tx: _fence(tx, uid, job_id, content_id, now))
         except Exception:
+            cap_hold.HANDOFF_UNCONFIRMED.labels('cancel_unconfirmed').inc()
             logger.warning('event=cap_hold_handoff outcome=cancel_unconfirmed')
             return CancelResult(Outcome.IN_PROGRESS)
     if result.outcome in {Outcome.ALREADY_PROCESSED, Outcome.NOT_CANCELLABLE} and hold_ids:
@@ -333,14 +350,14 @@ def cancel_legacy_upload(
     return CancelResult(Outcome.CANCELLED, erasure='complete')
 
 
-def resume_cancel(uid: str, job_id: str) -> None:
-    from config import sync_owner_cancel
+def resume_cancel(uid: str, job_id: str, hold_id: str) -> None:
+    """The intake switch applies to new requests. Finish durable fences even when it is off."""
     from database.legal_holds import destructive_operation_gate
     from utils.batch_pipeline.owner_cancel_erase import FirestoreEraser
     from utils.sync.stage import current_stage
     import time
 
-    if not sync_owner_cancel.enabled() or not is_legacy_handle(job_id):
+    if not is_legacy_handle(job_id):
         return
     with destructive_operation_gate(uid, kind='audio_conversation_deletion', wait_seconds=0):
         cancel_legacy_upload(
@@ -349,6 +366,7 @@ def resume_cancel(uid: str, job_id: str) -> None:
             store=FirestoreLegacyStore(),
             eraser=FirestoreEraser(f'batch_pipeline_{current_stage()}'),
             now=time.time(),
+            resume_hold=hold_id,
         )
 
 

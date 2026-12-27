@@ -23,6 +23,7 @@ from utils.stt_cap_dispatch import funded_allowance
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
+from prometheus_client import Counter
 from google.api_core.exceptions import AlreadyExists, PreconditionFailed
 from database import redis_db
 from database.fsr_read_cache import forget_request_reads, memo
@@ -33,6 +34,12 @@ from database._client import get_data_plane_firestore_client as get_firestore_cl
 from database.legal_holds import external_write_fence
 from utils.encryption import encrypt, decrypt, encrypt_audio_chunk, decrypt_audio_chunk
 from utils.other.storage import get_private_cloud_sync_bucket, owner_storage_write_gate
+
+HANDOFF_UNCONFIRMED = Counter(
+    'omi_held_content_handoff_unconfirmed_total',
+    'Unconfirmed backfill closure checks by operation, including repeat visits.',
+    ['outcome'],
+)
 
 logger = logging.getLogger(__name__)
 COLLECTION = 'stt_cap_holds'

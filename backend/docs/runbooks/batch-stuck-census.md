@@ -97,7 +97,7 @@ drain windows and hold review dates are defined in `backend/config/queue_flow.py
 | `memory_outbox` | `pending`, `processing`, `retryable_failure`, `dead_letter` (count + `-1`, no acceptance clock) |
 | `enrichment_outbox` | `pending`, `parked`, `sync_hold` (`sync_reprocess_outbox`) |
 | `speaker_outbox` | `open`, `terminal_pending` (`batch_pipeline_prod_speaker_final_pass_outbox`, count + `-1`) |
-| `cap_hold` | over-cap holds: `held`, `staging`, `sealing`, `retained`, `batch_admitted` (`stt_cap_holds`) |
+| `cap_hold` | over-cap holds: `held`, `staging`, `sealing`, `retained`, `batch_admitted`, `awaiting_audio`, `awaiting_python`, `cancel_pending`, `owner_cancelled` (`stt_cap_holds`) |
 | `pipeline_ledger` | live admission and later stages: `capturing`, `sealed`, `transcribed`, `noted` |
 
 `batch:ready` counts every row in the state, including parked holds, because a
@@ -116,6 +116,15 @@ populations and overlapping predicates for diagnosis. Both `batch:committed_hidd
 and `batch:allowance_refused` overlap other stocks and are excluded from the
 total. Enrichment pending counts explicit `dormant == false` records.
 The census omits closed provider receipts and delivered memory events.
+
+`omi-cap-cancel-deadline` signals a fresh census sample with a cancellation
+pending for over an hour. In `cancel_pending`, indexed `listed_at` is the
+first cancellation timestamp. A committed handoff restores the original
+capture clock. Check `omi_held_content_handoff_unconfirmed_total` by outcome
+(`attempt_unconfirmed` for recovery and `cancel_unconfirmed` for cancellation).
+These count checks, including retries. Verify the worker version and sweep
+progress. Disabling new cancellations does not interrupt accepted requests.
+Never clear a binding manually.
 
 Queue alerts check admissions, completions, visits without progress, and
 telemetry silence. Staged transcript loss and account erasure have separate

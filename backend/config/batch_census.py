@@ -659,7 +659,7 @@ CAP_HOLD_ENTRIES = tuple(
         ('retained', 500_000, 'terminal retained hold; not actionable by this census', None),
         ('batch_admitted', 100_000, 'handed to a batch job; the job is the continuing obligation', None),
         ('awaiting_python', 500_000, 'usage settled, awaiting Python owner cleanup', None),
-        ('cancel_pending', 10_000, 'owner cancellation awaiting a backfill decision', None),
+        ('cancel_pending', 10_000, 'owner cancellation awaiting a backfill decision', 3600),
         ('awaiting_audio', 500_000, 'usage settled, awaiting Go audio acknowledgement or cleanup', None),
         ('owner_cancelled', 10_000, 'owner deleted the upload; erasure removes the row right after the fence', None),
     )

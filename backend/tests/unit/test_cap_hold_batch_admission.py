@@ -668,6 +668,8 @@ async def test_go_handoff_waits_for_remaining_audio_before_cleanup(held, monkeyp
 @pytest.mark.asyncio
 @pytest.mark.parametrize('change', ['unit_size', 'text_coverage', 'accepted', 'unavailable'])
 async def test_old_binding_resolved_before_a_new_decode(hook, monkeypatch, change):
+    metric = cap_hold.HANDOFF_UNCONFIRMED.labels('attempt_unconfirmed')
+    before = metric._value.get()
     old = 'bp_go_' + 'a' * 64
     hook.row.update(batch_job_id=old, source_binding={'parts': [{'key': 'previous'}]})
 
@@ -693,6 +695,7 @@ async def test_old_binding_resolved_before_a_new_decode(hook, monkeypatch, chang
 
     monkeypatch.setattr(adapter, 'admit_held', admit)
     assert await cap_hold_recovery.recover_selected(UID, hook.snapshot) is (change != 'unavailable')
+    assert metric._value.get() - before == int(change == 'unavailable')
     if change == 'unavailable':
         assert hook.events == [('release', 'lease')]
     elif change == 'accepted':
@@ -706,7 +709,14 @@ async def test_old_binding_resolved_before_a_new_decode(hook, monkeypatch, chang
 @pytest.mark.asyncio
 async def test_late_admitted_manifest_is_not_sent_again_after_cancellation(hook, monkeypatch):
     handle = 'bp_go_' + 'c' * 64
-    hook.row.update(state='cancel_pending', cancel_committed=True, batch_job_id=handle, seconds=42)
+    hook.row.update(
+        state='cancel_pending',
+        cancel_committed=True,
+        batch_job_id=handle,
+        seconds=42,
+        listed_at=500,
+        pre_cancel_listed_at=100,
+    )
 
     def claim(*args, **kwargs):
         assert kwargs.get('resume_committed') is True
@@ -718,4 +728,7 @@ async def test_late_admitted_manifest_is_not_sent_again_after_cancellation(hook,
     monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'reserve', reserve)
     assert not await cap_hold_recovery.finish_handoff(UID, hook.snapshot)
     assert reserve.call_args.kwargs['batch_job_id'] == handle
-    assert hook.events == [('save', {'state': 'batch_admitted', 'batch_job_id': handle}), ('release', 'lease')]
+    assert hook.events == [
+        ('save', {'state': 'batch_admitted', 'batch_job_id': handle, 'listed_at': 100}),
+        ('release', 'lease'),
+    ]
