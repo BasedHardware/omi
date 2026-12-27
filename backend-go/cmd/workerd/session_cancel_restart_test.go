@@ -13,7 +13,7 @@ import (
 
 // A part that failed can still bring text without a new upload, as long as its stored copy is kept.
 func TestOwnerCancelWaitsForAPartThatMayStartAgain(t *testing.T) {
-	const due = `state='failed',route='modulate',reserved_at=now(),authorized_at=now(),
+	const due = `state='failed',route='modulate',reservation='r',reserved_at=now(),authorized_at=now(),
 		metadata=metadata||'{"failure_reason":"error","vendor_resend":"error","second_error_due":true}'`
 	for name, tc := range map[string]struct {
 		rest  string
@@ -21,9 +21,9 @@ func TestOwnerCancelWaitsForAPartThatMayStartAgain(t *testing.T) {
 	}{
 		"its hold ran out":               {"state='failed',allowance_deadline=now()-interval '1 second'", true},
 		"its last try is due":            {due, true},
-		"it failed without a reason":     {"state='failed',reserved_at=now(),authorized_at=now()", true},
-		"it failed for good":             {"state='failed',reserved_at=now(),authorized_at=now(),metadata=metadata||'{\"failure_reason\":\"error\"}'", false},
-		"it has no words":                {"state='complete',reserved_at=now(),authorized_at=now()", false},
+		"it failed without a reason":     {"state='failed',reservation='r',reserved_at=now(),authorized_at=now()", true},
+		"it failed for good":             {"state='failed',reservation='r',reserved_at=now(),authorized_at=now(),metadata=metadata||'{\"failure_reason\":\"error\"}'", false},
+		"it has no words":                {"state='complete',reservation='r',reserved_at=now(),authorized_at=now()", false},
 		"its copy is about to be erased": {due + ",staging_purge_at=now()", false},
 		"its copy is gone":               {due + ",object_uri=NULL,object_generation=NULL", false},
 	} {
@@ -85,7 +85,8 @@ func TestOwnerCancelWaitsForTheLastVendorTry(t *testing.T) {
 	f := newResendFixture(t)
 	f.gpu.store.SecondError = true
 	handle := f.mustSend(600, clipAt(handoverKeyStart), clipAt(handoverKeyStart+20)).Handle
-	f.exec("UPDATE session_chunks SET route='modulate' WHERE chunk_key='" + string(handoverKey()) + "'")
+	f.exec(`UPDATE session_chunks SET route='modulate',metadata=metadata||'{"vendor_spans":[{"start":0,"end":6}]}'
+		WHERE chunk_key='` + string(handoverKey()) + "'")
 	f.fail(session.Modulate, vendorFault{context.DeadlineExceeded})
 	f.fail(session.Soniox, vendorFault{syscall.ECONNREFUSED})
 	if n := f.transcribe(); n != 1 || f.one("SELECT count(*) FROM sessions") != 1 {
