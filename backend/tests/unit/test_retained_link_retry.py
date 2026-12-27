@@ -218,3 +218,65 @@ async def test_overlapping_go_pages_release_one_reservation_and_keep_original(ar
     assert db.rows[res]['entries'] == {}
     assert db.rows[key]['state'] == 'retained' and db.rows[key]['retained_links_complete']
     assert objects
+
+
+@pytest.mark.parametrize('route', ['account', 'explicit'])
+def test_pending_link_does_not_block_direct_erasure_or_bypass_holds(pending, monkeypatch, route):
+    from database import legal_holds
+    from utils.other import storage
+    from utils.support import held_uploads as support
+
+    row, snap, lookup, objects = pending
+    assert not row.get('retained_conversation_ids')
+    uid = 'synthetic'
+    if route == 'account':
+        monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+        monkeypatch.delenv('PROVIDER_MODE', raising=False)
+        monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
+        monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+        for name in ('speech_profiles_bucket', 'syncing_local_bucket', 'chat_files_bucket'):
+            monkeypatch.setattr(storage, name, None)
+        monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'synthetic-private')
+
+        def listing(*, prefix, **kwargs):
+            return [
+                SimpleNamespace(name=p, delete=lambda p=p: objects.remove(p))
+                for p in sorted(objects)
+                if p.startswith(prefix)
+            ]
+
+        bucket = SimpleNamespace(list_blobs=listing)
+        monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=lambda name: bucket))
+
+        def erase():
+            storage.delete_all_user_storage_objects(
+                uid, before_page=lambda: legal_holds.assert_account_deletion_permitted(uid)
+            )
+
+    else:
+        store = Mock()
+        store.client.collection.return_value.document.return_value.collection.return_value.document.return_value.get.return_value = (
+            snap
+        )
+        ledger = dict(
+            job_id='legacy',
+            dispatch_protocol=support.HOLD_PROTOCOL,
+            status='completed',
+            result=status()['result'],
+            cap_hold_ids=['hold'],
+            pending_cap_hold_ids=[],
+        )
+        monkeypatch.setattr(support, '_resumable_ledger_row', lambda *args: ledger)
+
+        def erase():
+            with legal_holds.destructive_operation_gate(uid, kind=legal_holds.AUDIO_GATE_KIND):
+                assert support._erase_completed(store, uid, 'legacy').erasure == 'complete'
+
+    legal_holds.place_legal_hold(uid, issuer='admin')
+    with pytest.raises(legal_holds.LegalHoldActive):
+        erase()
+    assert objects
+    legal_holds.place_legal_hold(uid, issuer='admin', active=False)
+    erase()
+    assert not objects
+    lookup.assert_not_called()
