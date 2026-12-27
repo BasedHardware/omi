@@ -12,6 +12,7 @@ covers:
   - desktop/macos/Desktop/Sources/Onboarding/SecondBrain/ThreeDoorsDemoPage.swift
   - desktop/macos/Desktop/Sources/Onboarding/OnboardingFlow.swift
   - desktop/macos/Desktop/Sources/ProactiveAssistants/AccountRecordingMode.swift
+  - desktop/macos/Desktop/Sources/Onboarding/OnboardingProjectName.swift
   - desktop/macos/Desktop/Sources/Onboarding/OnboardingChatPersistence.swift
   - desktop/macos/Desktop/Sources/Onboarding/OnboardingPromptSuggestions.swift
   - desktop/macos/Desktop/Sources/PostOnboardingPromptViews.swift
