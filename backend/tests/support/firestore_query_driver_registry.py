@@ -194,7 +194,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 
 BODY_DIGEST = {
     'database.review_journal_erasure._pages': '9ea7466660dce32fc4dde2bbdbcaadd18c63fdad53735af736dec202ba01b46d',
-    'database.review_journal_erasure._give': '0ebbea032b20f04fea404594b0e1d8ed8871770f2ff9eae180a93ecdde391382',
+    'database.review_journal_erasure._give': 'ed660c0c3068d833bdaf705d01a8d863c013999926160e41d4a7b7fb0aaa95dc',
     'database.review_journal_erasure._delete_named': 'ff1c23b8f775a0ecfa1a613cd96bf8ff0ac6891cb13b218a3cbcc6f33ab4095d',
     'database.review_journal_erasure.delete_with_entries': '6b22890b10800d64e44905af383ee219d765d57fcece0d4b0ce43ac8aa3e377e',
     'database.review_journal_erasure.has_entries': 'fec98c7a4e226b0bf8624669393116cdaa8673cffde0f5ac21df848da8a66dbc',

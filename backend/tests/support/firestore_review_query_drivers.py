@@ -87,7 +87,7 @@ _JOURNAL_HELPERS = (
         _JOURNAL_DRIVERS,
         'the query of _page, inside the commit that names the merged card',
         expect_observed=False,
-        body_digest='0ebbea032b20f04fea404594b0e1d8ed8871770f2ff9eae180a93ecdde391382',
+        body_digest='ed660c0c3068d833bdaf705d01a8d863c013999926160e41d4a7b7fb0aaa95dc',
     ),
     CoveredByEntry(
         _JOURNAL + '_delete_named',
