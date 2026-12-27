@@ -159,12 +159,18 @@ void main() {
 
   test('a restored pendant is not set up again by a repeated start', () async {
     world.controller.pendantLinkInterrupted();
+    await releaseTransport();
+    final replacement = ScriptedDeviceConnection();
+    world.deviceConnection = replacement;
     await providerConnects();
-    final subscriptions = world.deviceConnection!.audioSubscriptionsOpened;
+    expect(native.authorized, isTrue);
+    expect(replacement.openAudioSubscriptions, 1);
 
     await providerConnects();
 
-    expect(world.deviceConnection!.audioSubscriptionsOpened, subscriptions);
+    expect(native.authorized, isTrue);
+    expect(replacement.openAudioSubscriptions, 1);
+    expect(replacement.audioSubscriptionsOpened, 1, reason: 'the second start keeps the same listener');
   });
 
   test('a second drop while the restore runs is restored too', () async {
