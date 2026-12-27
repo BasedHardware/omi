@@ -91,7 +91,11 @@ def populate_speaker_names(
     Mutates conversation dicts in-place. Works with both single conversations
     (pass as [conv]) and lists. A list budget bounds person batch reads.
     """
-    user_name = get_user_name(uid, use_default=False) or ('User' if preserve_api_values else 'You')
+    user_name = (
+        get_user_name(uid, use_default=False, budget=budget)
+        if budget is not None
+        else get_user_name(uid, use_default=False)
+    ) or ('User' if preserve_api_values else 'You')
 
     all_person_ids: Set[str] = set()
     for conv in conversations:

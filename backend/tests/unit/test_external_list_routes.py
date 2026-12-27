@@ -10,13 +10,15 @@ import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import DeadlineExceeded
+from requests.exceptions import Timeout as RequestsTimeout
 
+from database import auth as auth_db
 from database import folders as folders_db
 from database.conversation_markers import ConversationMarkersUnavailable
 from dependencies import ApiKeyAuth
 from routers import developer, mcp
 from utils import external_list_reads as cache
-from utils.conversations import media_disclosure
+from utils.conversations import media_disclosure, render
 from utils.mcp_server.cursors import encode_cursor
 from utils.mcp_server.handlers import memories as memory_handlers
 from utils.observability.external_lists import ExternalListMetricsMiddleware
@@ -357,6 +359,83 @@ def test_developer_first_window_without_progress_has_no_rest_retry_cursor(routes
     assert response.status_code == 503, response.text
     assert response.headers['Retry-After'] == '60'
     assert 'X-Omi-Next-Cursor' not in response.headers
+
+
+@pytest.mark.parametrize(
+    'params',
+    [
+        {'include_transcript': 'true'},
+        {'folder_id': 'folder'},
+        {'starred': 'true'},
+    ],
+    ids=['transcript', 'folder', 'starred'],
+)
+def test_developer_empty_truncated_offset_zero_is_retryable_without_resume_position(routes, monkeypatch, params):
+    client, state, _, _ = routes
+    monkeypatch.setenv('OMI_EXTERNAL_LIST_CACHE_ENABLED', 'false')
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+    state.truncated = True
+
+    response = client.get(PATHS[0], params={'limit': 100, 'offset': 0, **params})
+
+    assert response.status_code == 503, response.text
+    assert response.headers['Retry-After'] == '60'
+    assert 'X-Omi-Next-Offset' not in response.headers
+    assert 'X-Omi-Next-Cursor' not in response.headers
+
+
+@pytest.mark.parametrize('timeout_source', ['firebase', 'firestore'])
+def test_developer_speaker_owner_lookup_timeout_is_retryable_without_person_ids(routes, monkeypatch, timeout_source):
+    client, state, _, _ = routes
+    monkeypatch.setenv('OMI_EXTERNAL_LIST_CACHE_ENABLED', 'false')
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+    monkeypatch.setattr(developer, 'populate_speaker_names', render.populate_speaker_names)
+    monkeypatch.setattr(auth_db, 'cache_user_name', lambda *args, **kwargs: None)
+    state.rows = [{'id': 'c1', 'transcript_segments': []}]
+
+    if timeout_source == 'firebase':
+        timeouts = []
+
+        def firebase_timeout(uid, *, timeout):
+            assert uid == 'owner'
+            timeouts.append(timeout)
+            raise RequestsTimeout('Firebase Auth timed out')
+
+        monkeypatch.setattr(auth_db, '_firebase_get_user', firebase_timeout)
+    else:
+        monkeypatch.setattr(
+            auth_db,
+            '_firebase_get_user',
+            lambda uid, **kwargs: SimpleNamespace(
+                display_name=None,
+                uid=uid,
+                email=None,
+                email_verified=False,
+                phone_number=None,
+                photo_url=None,
+                disabled=False,
+            ),
+        )
+        firestore = MagicMock()
+        snapshot = firestore.collection.return_value.document.return_value.get.return_value
+        snapshot.exists = True
+        firestore.collection.return_value.document.return_value.get.side_effect = DeadlineExceeded(
+            'Firestore profile timed out'
+        )
+        monkeypatch.setattr(auth_db, 'get_firestore_client', lambda: firestore)
+
+    response = client.get(PATHS[0], params={'limit': 100, 'offset': 0, 'include_transcript': 'true'})
+
+    assert response.status_code == 503, response.text
+    assert response.headers['Retry-After'] == '60'
+    assert 'X-Omi-Next-Offset' not in response.headers
+    if timeout_source == 'firebase':
+        assert 0 < timeouts[0] <= 10
+    else:
+        get_call = firestore.collection.return_value.document.return_value.get
+        assert 0 < get_call.call_args.kwargs['timeout'] <= 10
 
 
 def test_folder_name_firestore_read_uses_budget_and_converts_deadline(monkeypatch):

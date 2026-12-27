@@ -1708,18 +1708,8 @@ def get_conversations(
                 uid, conversations[:limit], owner=True, budget=verification_budget
             )
             conversations = history.rows(conversations)
-        if (
-            budget is not None
-            and budget.truncated
-            and not conversations
-            and offset == 0
-            and not include_transcript
-            and folder_id is None
-            and starred is None
-        ):
+        if budget is not None and budget.truncated and not conversations and offset == 0:
             # An incomplete first window has no verified position to resume from.
-            # In particular, never expose the REST offset cursor fallback from the
-            # shared card reader on this Developer API route.
             raise ListReadBudgetExhausted(budget.exhaustion_reason or 'deadline')
         if budget is not None:
             finish_list_budget(response, budget)
