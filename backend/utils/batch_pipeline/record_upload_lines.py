@@ -45,7 +45,7 @@ def landed_units(row: dict) -> set[str] | None:
     A recording without a projection revision has had no landing. Later the list counts only while its revision is the
     recording's own: a landing by older code raises one and not the other. A merge can bring another recording's lines.
     """
-    if row.get('sync_merged_from'):
+    if row.get('sync_merged_from') or row.get('smart_merge') or (row.get('external_data') or {}).get('merge_metadata'):
         return None
     if not row.get('record_projection_revision'):
         return set()

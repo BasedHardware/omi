@@ -331,6 +331,8 @@ def test_phone_file_that_arrives_after_a_landing_stays_at_the_next_one():
         {'record_projection_revision': 1},  # landed before the units were listed
         {'record_projection_revision': 2, 'record_landed_units': {'revision': 1, 'scopes': []}},  # by older code since
         {'sync_merged_from': ['another']},
+        {'smart_merge': {'kind': 'survivor'}},
+        {'external_data': {'merge_metadata': {'source_count': 2}}},
     ],
 )
 def test_batch_line_of_unknown_origin_is_replaced(state):
