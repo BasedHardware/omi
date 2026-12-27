@@ -22,11 +22,13 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple, Uni
 import numpy as np
 
 from config.speaker_prior import pinned_speaker_prior_enabled
+from database import conversation_tombstones
 from database import owner_confirmation as owner_confirmation_db
 from database import conversations as conversations_db
 from database import redis_db
 from database import users as users_db
 from database import voice_profiles as voice_profiles_db
+from database._client import get_firestore_client
 from models.speaker_tag_prompts import (
     IgnoredVoice,
     IgnoredVoicesResponse,
@@ -168,6 +170,12 @@ def clip_expected_text(conversation: Mapping[str, Any], start: float, end: float
     return ' '.join(excerpts).strip()
 
 
+def _deleted(uid: str, conversation: Mapping[str, Any]) -> bool:
+    return conversation.get('updated_at') is not None and bool(
+        conversation_tombstones.deletion_of(get_firestore_client(), uid, conversation['id'])
+    )
+
+
 def verified_clip_pcm(
     uid: str,
     conversation: Mapping[str, Any],
@@ -207,6 +215,9 @@ def verified_clip_pcm(
         if cached.get('valid') is True:
             return pcm
     try:
+        if _deleted(uid, conversation):
+            SPEAKER_TAG_PROMPTS_SKIPPED.labels(reason='verify_failed').inc()
+            return None
         with server_text_send.sound_of(uid):
             if verification_deadline is None:
                 _transcript, valid, reason = asyncio.run(
@@ -315,6 +326,8 @@ def _owner_group_evidence(
         cached = cached_entries.get(pcm_digest)
         vector = np.asarray(cached['vector'], dtype=np.float32).reshape(-1) if cached else None
         if vector is None:
+            if _deleted(uid, conversation):
+                return None
             vector = np.asarray(
                 extract_embedding_from_bytes(pcm_to_wav(pcm), timeout=max(0.01, deadline - time.monotonic())),
                 dtype=np.float32,

@@ -10,6 +10,7 @@ from utils.speaker_tag_prompts.keys import ignored_voice_key
 from utils.speakers.auto_enroll import MODEL as SPEAKER_EMBEDDING_MODEL
 
 from ._client import get_firestore_client, run_transactional
+from .conversation_tombstones import ERASES_VOICE_SAMPLES
 from .speaker_profile_authority import owner_teaching_authorized
 from .speaker_auto_enroll import update_privacy
 
@@ -177,6 +178,9 @@ def add_owner_voice_confirmation(
             transaction, ref, uid, conversation_id, segment_ids, expected_receipt_generation, card_generation
         ):
             return 0
+        marker = ref.collection('deleted_conversations').document(conversation_id).get(transaction=transaction)
+        if (marker.to_dict() or {}).get(ERASES_VOICE_SAMPLES) is True:
+            return 0  # As for a person's sample in database/users.py.
         snapshot = ref.get(transaction=transaction)
         data = snapshot.to_dict() or {}
         base = owner_base(data)

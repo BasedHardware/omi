@@ -29,7 +29,8 @@ from typing import Any, Awaitable, Callable, Mapping, Optional, Tuple
 
 from prometheus_client import Counter
 
-from database import conversations, recording_cuts
+from database import conversation_tombstones, conversations, recording_cuts
+from database._client import get_firestore_client
 from database.conversation_disclosure import audio_window_present
 from database.speaker_profile_authority import present_segments
 from utils import speaker_sample
@@ -100,6 +101,28 @@ def _has_unplaced_overlap(conversation: Mapping[str, Any], start: float, end: fl
     return False
 
 
+def _require_same_source(uid: str, conversation_id: str, row: dict) -> None:
+    """Raise if the source changed or was deleted since ``row`` was read, or if that cannot be read."""
+    fields = ['deleted', 'v3_audio_erased', 'v3_audio_purge_pending', 'deleted_spans', recording_cuts.SEND_BLOCKED]
+    versioned = row.get('updated_at') is not None  # every row that Firestore returns
+    if versioned:
+        current = conversations.get_conversation_raw_snapshot(uid, conversation_id, field_paths=[*fields, 'claims'])
+    else:
+        # Unversioned readers use their original view for both sides of the comparison.
+        current = conversations.get_conversation(uid, conversation_id)
+    if current is None or any(current.get(key) != row.get(key) for key in fields):
+        raise RuntimeError('Voice teaching source changed')
+    if not versioned:
+        return
+    # Read the delete record of the source and of each claim that no cut on the recording covers.
+    spans = [*(current.get('deleted_spans') or []), *(current.get(recording_cuts.SEND_BLOCKED) or [])]
+    cut = {span.get('conversation_id') for span in spans}
+    owners = {conversation_id, *(claim['conversation_id'] for claim in current.get('claims') or [])} - cut
+    client = get_firestore_client()
+    if any(conversation_tombstones.deletion_of(client, uid, owner) for owner in sorted(owners)):
+        raise RuntimeError('Voice teaching source deleted')
+
+
 def teaching_source(uid: str, conversation_id: str, row: dict, segment_ids: list[str]):
     """Bind text selection and each subsequent send to the same recording cuts."""
     segments = row.get('transcript_segments') or []
@@ -114,16 +137,7 @@ def teaching_source(uid: str, conversation_id: str, row: dict, segment_ids: list
         row = {**row, 'transcript_segments': kept}
 
     async def check():
-        fields = ['deleted', 'v3_audio_erased', 'v3_audio_purge_pending', 'deleted_spans', recording_cuts.SEND_BLOCKED]
-        if row.get('updated_at') is None:
-            # Unversioned readers use their original view for both sides of the comparison.
-            current = await run_blocking(db_executor, conversations.get_conversation, uid, conversation_id)
-        else:
-            current = await run_blocking(
-                db_executor, conversations.get_conversation_raw_snapshot, uid, conversation_id, field_paths=fields
-            )
-        if current is None or any(current.get(key) != row.get(key) for key in fields):
-            raise RuntimeError('Voice teaching source changed')
+        await run_blocking(db_executor, _require_same_source, uid, conversation_id, row)
 
     return row, segment_ids, check
 

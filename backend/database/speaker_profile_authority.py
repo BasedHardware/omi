@@ -28,7 +28,14 @@ def present_segments(raw, segments):
 
 
 def current_source(
-    transaction: Any, user_ref: Any, uid: str, conversation_id: str, generation: Optional[int], *, require_whole=False
+    transaction: Any,
+    user_ref: Any,
+    uid: str,
+    conversation_id: str,
+    generation: Optional[int],
+    *,
+    require_whole=False,
+    cut_ids=None,
 ) -> Optional[Tuple[List[Mapping[str, Any]], Mapping[str, Any]]]:
     """The conversation's (segments, receipt) as of this transaction, or None when it may no longer teach."""
     # Deferred codec import breaks users -> this module -> conversations -> storage -> users.
@@ -70,10 +77,12 @@ def current_source(
         transcript_pointer.TranscriptShredded,
     ):
         return None
-    segments = present_segments(raw, segments)
-    if segments is None:
+    kept = present_segments(raw, segments)
+    if kept is None:
         return None
-    return segments, receipt
+    if cut_ids is not None and kept is not segments:
+        cut_ids.update({s.get('id') for s in segments} - {s.get('id') for s in kept})
+    return kept, receipt
 
 
 def person_teaching_authorized(
@@ -84,8 +93,13 @@ def person_teaching_authorized(
     conversation_id: str,
     segment_ids: Sequence[str],
     generation: Optional[int],
+    *,
+    allow_cut: bool = False,
 ) -> bool:
-    source = current_source(transaction, user_ref, uid, conversation_id, generation)
+    cut: set = set()
+    source = current_source(transaction, user_ref, uid, conversation_id, generation, cut_ids=cut)
+    if allow_cut:
+        segment_ids = [sid for sid in segment_ids if sid not in cut]
     if source is None or not segment_ids:
         return False
     segments, receipt = source
@@ -106,10 +120,19 @@ def owner_teaching_authorized(
     segment_ids: Optional[Sequence[str]],
     generation: Optional[int],
     card_generation: Optional[int] = None,
+    *,
+    allow_cut: bool = False,
 ) -> bool:
-    source = current_source(transaction, user_ref, uid, conversation_id, generation, require_whole=not segment_ids)
+    cut: set = set()
+    source = current_source(
+        transaction, user_ref, uid, conversation_id, generation, require_whole=not segment_ids, cut_ids=cut
+    )
     if source is None:
         return False
+    if allow_cut and segment_ids:
+        segment_ids = [sid for sid in segment_ids if sid not in cut]
+        if not segment_ids:
+            return False
     segments, receipt = source
     if not segment_ids:
         # No contributor list to recheck (legacy callers): only an untouched receipt is safe.
