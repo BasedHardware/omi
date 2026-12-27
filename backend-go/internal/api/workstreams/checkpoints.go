@@ -2,6 +2,7 @@ package workstreams
 
 import (
 	"context"
+	"strings"
 
 	"time"
 	"unicode/utf8"
@@ -73,6 +74,12 @@ func decodeMutation(in apix.Input) (Mutation, *apix.Error) {
 	if refused != nil {
 		return Mutation{}, refused
 	}
+	mutation, err := mutationHeaders(in)
+	mutation.WorkstreamID = id
+	return mutation, err
+}
+
+func mutationHeaders(in apix.Input) (Mutation, *apix.Error) {
 	var issues []apix.Issue
 	key := in.Header("Idempotency-Key")
 	switch {
@@ -83,7 +90,7 @@ func decodeMutation(in apix.Input) (Mutation, *apix.Error) {
 	case utf8.RuneCountInString(key) > 256:
 		issues = append(issues, invalidHeader("string_too_long", "Idempotency-Key", key))
 	}
-	raw := in.Header("X-Account-Generation")
+	raw := generationText(in.Header("X-Account-Generation"))
 	// Use the selected header value while sharing the scalar integer parser.
 	generation, parseIssues := apix.QueryInt(apix.Input{Query: func(name string) []string {
 		if len(in.HeaderValues(name)) == 0 {
@@ -101,7 +108,7 @@ func decodeMutation(in apix.Input) (Mutation, *apix.Error) {
 	if len(issues) > 0 {
 		return Mutation{}, apix.Invalid(issues...)
 	}
-	return Mutation{WorkstreamID: id, Key: key, Generation: int64(generation)}, nil
+	return Mutation{Key: key, Generation: int64(generation)}, nil
 }
 
 func decodeCheckpoint(in apix.Input) (CheckpointWrite, *apix.Error) {
@@ -149,4 +156,13 @@ func (p CheckpointProposal) valid() bool {
 // Valid reports whether a stored checkpoint can be returned to the caller.
 func (c Checkpoint) Valid() bool {
 	return stableID(c.ID) && stableID(c.WorkstreamID) && !c.UpdatedAt.IsZero() && c.valid()
+}
+
+// Starlette decodes raw HTTP header bytes as Latin-1.
+func generationText(raw string) string {
+	var b strings.Builder
+	for i := range len(raw) {
+		b.WriteRune(rune(raw[i]))
+	}
+	return b.String()
 }

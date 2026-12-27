@@ -59,6 +59,10 @@ type registry []UnitDescriptor
 
 // Cache approvals are scoped to a single unit and exact GET pattern.
 func registeredUnits() registry {
+	return slices.Concat(registeredUnitsAToM(), registeredUnitsNToZ())
+}
+
+func registeredUnitsAToM() registry {
 	catalog := appscatalog.Unit(appscatalog.Ports{})
 	catalog.Name = "appscatalog"
 	return registry{
@@ -69,13 +73,22 @@ func registeredUnits() registry {
 			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
 			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
 		full((*batch).sessions),
+		full((*batch).createCandidate),
+		mixed((*batch).chatData, "/v2/messages"),
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
 		mixed((*batch).conversations),
+		full((*batch).convwrite),
 		readUnit(desktop.Declaration(), (*batch).desktop),
+		full((*batch).desktopChat),
+		full((*batch).desktopPublishers),
 		readUnit(adminopstail.PromptsDeclaration(), (*batch).desktopPrompts),
+		full((*batch).desktopRealtime),
 		full((*batch).developerCards),
+		full((*batch).deviceDiagnostics),
+		full((*batch).dreamCohort),
 		readUnit(edge.Unit(edge.Ports{}), (*batch).edge, "/v1/static-map", "/v1/flags"),
 		reads((*batch).entitlements),
+		mixed((*batch).fairUse),
 		mixed((*batch).folders),
 		mixed((*batch).goals),
 		mixed((*batch).insights),
@@ -89,20 +102,31 @@ func registeredUnits() registry {
 		full((*batch).memoryHistory),
 		full((*batch).memoryList),
 		full((*batch).memorySearch),
+		full((*batch).messagingProofs),
+	}
+}
+
+func registeredUnitsNToZ() registry {
+	return registry{
+		full((*batch).pendingWork),
 		full((*batch).phone),
 		reads((*batch).review),
+		full((*batch).screenAdmission),
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
 		mixed((*batch).speakers, "/v3/speech-profile/status", "/v4/speech-profile"),
 		full((*batch).speakerTail),
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
 		mixed((*batch).tasks, "/v1/staged-tasks"),
+		full((*batch).staging),
 		reads((*batch).heldManifest),
 		receiptsWait(),
 		statusPoll(),
 		full((*batch).syncUpload),
 		full((*batch).taskAsana),
+		full((*batch).taskAttribution),
 		full((*batch).taskCallback),
 		full((*batch).taskClickUp),
+		full((*batch).taskContext),
 		readUnit(taskintegrations.ReadsDeclaration(), (*batch).taskIntegrationReads),
 		full((*batch).taskOAuth),
 		taskPresence(),
@@ -119,6 +143,10 @@ func registeredUnits() registry {
 		full((*batch).notifications),
 		mixed((*batch).users, "/v1/users/language", "/v1/users/transcription-preferences"),
 		full((*batch).userAudio),
+		reads((*batch).voiceInbox),
+		mixed((*batch).voiceProxy),
+		full((*batch).workIntents),
+		full((*batch).workstreamDetail),
 		full((*batch).workstreams),
 		full((*batch).xAccount),
 	}
