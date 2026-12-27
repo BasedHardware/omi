@@ -308,6 +308,9 @@ def test_marker_of_a_neighbor_cuts_before_the_piece_is_written(store, read, name
 @every
 @pytest.mark.parametrize('broken', ['source', 'neighbor', 'deleted_conversations'])
 def test_unread_deletion_state_is_a_retry_in_every_protocol(store, read, name, broken):
+    if name in ('tool_cards', 'tool_lines', 'tool_arrivals'):
+        # With no verified alternative, a failed read must still be retryable.
+        store._rows.clear()
     if broken == 'deleted_conversations':
         if name not in CARDS:
             pytest.skip('reads its sources without this query')
@@ -320,6 +323,61 @@ def test_unread_deletion_state_is_a_retry_in_every_protocol(store, read, name, b
     store.broken.add(broken)
     result = read(name)
     assert result.status == 503 and 'withdrawn' not in result.text and not result.cards
+
+
+@pytest.mark.parametrize('options', [{}, {'include_transcript': True}, {'ingested_since': AT.isoformat()}])
+@pytest.mark.parametrize('broken', ['source', 'neighbor'])
+def test_list_isolates_unreadable_card_and_does_not_advance_sync(store, options, broken):
+    store._rows.clear()
+    _add(store, 'card', sources=['source'], arrival_at=AT)['structured'] = WHOLE
+    _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)])['status'] = 'in_progress'
+    _newer(store)
+    store.broken.add(broken)
+    page = mcp_sse.execute_tool(UID, 'get_conversations', dict(include_hidden=True, **options))
+    assert page['partial'] is True
+    assert [card['id'] for card in page['conversations']] == ['newer']
+    assert 'withdrawn' not in json.dumps(page, default=str)
+    assert 'next_cursor' not in page and 'next_ingested_since' not in page
+    store.broken.clear()
+    store.tombstones.add('neighbor')
+    retry = mcp_sse.execute_tool(UID, 'get_conversations', dict(include_hidden=True, **options))
+    assert 'partial' not in retry and 'withdrawn' not in json.dumps(retry, default=str)
+    assert {card['id'] for card in retry['conversations']} == {'card', 'newer'}
+    if 'ingested_since' in options:
+        assert retry['next_ingested_since']
+
+
+@pytest.mark.parametrize('include_transcript', [False, True])
+def test_locked_multipart_cut_never_reveals_the_list_title(store, include_transcript):
+    store._rows.clear()
+    row = _cut(store, is_locked=True)
+    row.update(structured=WHOLE, transcript_segments={'format': handlers.transcript_multipart.FORMAT})
+    _newer(store)
+    page = mcp_sse.execute_tool(
+        UID, 'get_conversations', dict(include_hidden=True, include_transcript=include_transcript)
+    )
+    assert [card['id'] for card in page['conversations']] == ['newer']
+    assert 'withdrawn' not in json.dumps(page, default=str)
+
+
+def test_list_omits_unavailable_transcript_instead_of_reusing_the_list_title(store, monkeypatch):
+    store._rows.clear()
+    _add(store, 'card')['structured'] = WHOLE
+    _newer(store)
+    load = handlers.conversations_db.get_mcp_conversations_by_id
+
+    def expire(*args, **kwargs):
+        rows = load(*args, **kwargs)
+        for row in rows:
+            if row['id'] == 'card':
+                row['_mcp_transcript_unavailable'] = True
+        return rows
+
+    monkeypatch.setattr(handlers.conversations_db, 'get_mcp_conversations_by_id', expire)
+    page = mcp_sse.execute_tool(UID, 'get_conversations', dict(include_hidden=True, include_transcript=True))
+    assert page['partial'] and page['warning']
+    assert [row['id'] for row in page['conversations']] == ['newer']
+    assert 'withdrawn' not in json.dumps(page, default=str)
 
 
 def test_tools_report_unread_state_with_the_retryable_code(store):
