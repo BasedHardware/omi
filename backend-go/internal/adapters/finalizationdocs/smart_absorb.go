@@ -94,6 +94,7 @@ func replayAbsorb(target, state, donorState document, donor string) bool {
 
 func absorbPairRow(row document) bool {
 	return absorbVisible(row) && !absorbProtected(row) && !separateOriginal(row) &&
+		!field[bool](row, "v3_derived") && !field[bool](row, "recording") &&
 		field[string](row, "sync_merged_into") == "" && field[string](row, "merge_job_id") == "" &&
 		row["speaker_match_scores"] == nil && (row["visibility"] == nil || row["visibility"] == "private")
 }

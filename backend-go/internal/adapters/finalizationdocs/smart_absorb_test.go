@@ -108,3 +108,37 @@ func TestAbsorbRefusesSeparateOriginal(t *testing.T) {
 		}
 	}
 }
+
+func TestAbsorbPreservesConversationBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		target, donor document
+	}{
+		{"v3 donor", nil, document{"v3_derived": true}},
+		{"v3 survivor", document{"v3_derived": true}, nil},
+		{"recording donor", nil, document{"recording": true}},
+		{"recording survivor", document{"recording": true}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store, bench, g, claim := admitted(t)
+			beginClaim(t, store, g, claim)
+			pair := seedAbsorbPair(t, store, bench, claim)
+			survivor := finalization.Ref{Owner: claim.Intent.Ref.Owner, ID: pair.SurvivorID}
+			path := benchPath(survivor)
+			for where, fields := range map[string]document{path: tc.target, conversationPath: tc.donor} {
+				row := read(t, bench, where)
+				maps.Copy(row, fields)
+				put(t, bench, where, row)
+			}
+			plan := readAbsorbPlan(t, bench, claim.Intent.Ref, survivor, 0)
+			if _, err := store.Absorb(t.Context(), g, claim, plan); !errors.Is(err, finalization.ErrStale) {
+				t.Errorf("expected stale plan, got %v", err)
+			}
+			if read(t, bench, conversationPath)["deleted"] == true || read(t, bench, path)["smart_merge"] != nil {
+				t.Fatal("merged across a protected boundary")
+			}
+		})
+	}
+}
