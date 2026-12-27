@@ -1542,8 +1542,8 @@ def try_acquire_user_platform_write_lock(uid: str, platform: str, ttl: int = 600
         return True
 
 
-def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
-    """Mark that user has updated personas (expires at the user's next midnight).
+def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> str:
+    """Mark that user has updated personas (expires at the user's next midnight). Returns the mark.
 
     A UTC expiry frees the gate mid-afternoon west of UTC, which hands the user a
     second persona regeneration inside one of their days.
@@ -1554,12 +1554,17 @@ def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
     now = datetime.now(zone)
     tomorrow = datetime.combine(now.date() + timedelta(days=1), _time.min, tzinfo=zone)
     ttl = max(1, int((tomorrow - now).total_seconds()))
-    r.set(f'users:{uid}:persona_updated', '1', ex=ttl)
+    mark = uuid4().hex
+    r.set(f'users:{uid}:persona_updated', mark, ex=ttl)
+    return mark
 
 
-def clear_persona_update_timestamp(uid: str) -> None:
-    """Let the next persona refresh run today."""
-    r.delete(f'users:{uid}:persona_updated')
+def clear_persona_update_timestamp(uid: str, mark: Optional[str] = None) -> None:
+    """Let the next persona refresh run today. With ``mark``, only while no other refresh has set its own."""
+    if mark is None:
+        r.delete(f'users:{uid}:persona_updated')
+    else:
+        release_token_lock(f'users:{uid}:persona_updated', mark)
 
 
 def can_update_persona(uid: str) -> bool:

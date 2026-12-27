@@ -1200,7 +1200,7 @@ def update_personas_async(uid: str):
     logger.info(f"[PERSONAS] Starting persona updates in background thread for uid={uid}")
     personas = get_omi_personas_by_uid_db(uid)
     if personas:
-        set_persona_update_timestamp(uid, _persona_gate_zone(uid))
+        mark = set_persona_update_timestamp(uid, _persona_gate_zone(uid))
 
         async def _batch():
             # Read once, before anything is generated: a failed read then costs no generation and not the day.
@@ -1213,7 +1213,7 @@ def update_personas_async(uid: str):
         try:
             loop.run_until_complete(_batch())
         except ConversationMarkersUnavailable:
-            clear_persona_update_timestamp(uid)
+            clear_persona_update_timestamp(uid, mark)
             logger.warning(f"[PERSONAS] Conversations could not be read for uid={uid}")
         except Exception as e:
             logger.error(f"Error in persona batch update for uid={uid}: {str(e)}")

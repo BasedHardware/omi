@@ -159,8 +159,8 @@ def _refresh(monkeypatch, *personas, update=None):
         'generated_compute_allowed': lambda *_, **__: True,
         'can_update_persona': lambda _: True,
         'get_omi_personas_by_uid_db': lambda _: list(personas),
-        'set_persona_update_timestamp': lambda *_: seen.append('set'),
-        'clear_persona_update_timestamp': lambda _: seen.append('clear'),
+        'set_persona_update_timestamp': lambda *_: seen.append('set') or 'its mark',
+        'clear_persona_update_timestamp': lambda _, mark: seen.append('clear' if mark == 'its mark' else mark),
         '_persona_gate_zone': lambda _: None,
         'update_persona_prompt': built,
     }
