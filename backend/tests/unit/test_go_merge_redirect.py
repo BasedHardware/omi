@@ -56,7 +56,7 @@ def delete(monkeypatch):
             store=store, collection=lambda name: SimpleNamespace(document=lambda key: _Ref(store, (name, key)))
         )
         purge.delete_document(client, _Ref(store, SOURCE), 'u', 'source', merged_into, **options)
-        return [row['conversation_id'] for row in store.values() if 'go_notice_due_at' in row]
+        return [row['conversation_id'] for row in store.values() if 'go_waiting_since' in row]
 
     return run
 
@@ -234,7 +234,10 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
 def test_an_owners_deletion_owes_the_notice_without_a_binding(monkeypatch, row, owner_deleted, url, owed):
     monkeypatch.setattr(purge, 'workerd_url', lambda: url)
     writer = MagicMock()
-    purge.arm(writer, MagicMock(), 'u', 'conversation', row, owner_deleted=owner_deleted)
+    purge.arm(
+        writer,
+        purge.prepare_notice(writer, MagicMock(), 'u', 'conversation', row, owner_deleted=owner_deleted, marker=None),
+    )
     assert writer.set.called is owed
 
 
@@ -242,7 +245,9 @@ def test_an_owners_deletion_owes_the_notice_without_a_binding(monkeypatch, row, 
 def test_an_id_go_refuses_owes_no_notice(monkeypatch, conversation_id):
     monkeypatch.setattr(purge, 'workerd_url', lambda: 'https://workerd')
     writer = MagicMock()
-    purge.arm(writer, MagicMock(), 'u', conversation_id, {}, owner_deleted=True)
+    purge.arm(
+        writer, purge.prepare_notice(writer, MagicMock(), 'u', conversation_id, {}, owner_deleted=True, marker=None)
+    )
     writer.set.assert_not_called()
 
 
@@ -252,7 +257,9 @@ def notices(monkeypatch):
     sent, client = [], MagicMock()
     rows = [
         SimpleNamespace(
-            to_dict=lambda n=n: {'go_owner': n, 'conversation_id': n}, update_time=None, reference=MagicMock()
+            to_dict=lambda n=n: {'go_owner': n, 'conversation_id': n, 'deleted_by_person': True},
+            update_time=None,
+            reference=MagicMock(),
         )
         for n in 'abc'
     ]
@@ -286,3 +293,29 @@ def test_an_unreadable_hold_delays_only_its_own_notice(monkeypatch, notices):
     kept = notices.rows[0].reference
     kept.delete.assert_not_called()
     assert set(kept.update.call_args.args[0]) == {'go_notice_due_at'}
+
+
+def test_notice_calls_precede_transaction_writes():
+    """Keep all source reads before the first Firestore write, including after integrations."""
+    import ast
+    from pathlib import Path
+
+    for path in Path(purge.__file__).parent.glob('*.py'):
+        code = path.read_text()
+        if 'go_conversation_purge' not in code and path.stem != 'go_conversation_purge':
+            continue
+        tree = ast.parse(code)
+        names = {'arm', 'prepare_notice'} if path.stem == 'go_conversation_purge' else set()
+        for stmt in ast.walk(tree):
+            if isinstance(stmt, ast.ImportFrom) and stmt.module == 'database.go_conversation_purge':
+                names.update(item.asname or item.name for item in stmt.names if item.name in {'arm', 'prepare_notice'})
+        for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+            writes = set()
+            for call in sorted((n for n in ast.walk(fn) if isinstance(n, ast.Call)), key=lambda n: n.lineno):
+                f = call.func
+                if isinstance(f, ast.Attribute) and f.attr in {'create', 'set', 'update', 'delete'}:
+                    writes.add(ast.unparse(f.value))
+                if (isinstance(f, ast.Name) and f.id in names) or (
+                    isinstance(f, ast.Attribute) and f.attr in {'arm', 'prepare_notice'}
+                ):
+                    assert ast.unparse(call.args[0]) not in writes, (path, call.lineno)

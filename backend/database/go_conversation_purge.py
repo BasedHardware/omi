@@ -56,24 +56,79 @@ def merged_cloud_sync(rows) -> bool:
     return any(flag or (flag is None and row.get(GO_SESSION_BINDING)) for flag, row in flags)
 
 
-def arm(writer, client, uid, conversation_id, row, *, owner_deleted=False):
-    """Owe workerd the notice. A deletion by the owner owes it for every row.
+def confirmed(marker: dict) -> bool:
+    # A merged source can inherit the choice for voice samples even without a merge stamp.
+    return marker.get('deleted_by_person') is True and not (
+        marker.get('kept_by_merge') or marker.get('sync_merged_into')
+    )
 
-    Audio that Go holds for a live recording names the row only in Go's ledger, so an unbound row proves nothing.
-    """
-    if not (row.get(GO_SESSION_BINDING) or owner_deleted and workerd_url()):
-        return
-    if go_refuses_id(conversation_id):
-        return
+
+def _notice(client, uid, conversation_id):
     from database.conversation_batch_purge_jobs import COLLECTION
 
-    # Older dispatchers query due_at/post_window_due_at. Coalescers query uid.
-    # This distinct row has none of those fields, so they cannot complete it.
     key = hashlib.sha256(f'go-conversation-notice\x00{uid}\x00{conversation_id}'.encode()).hexdigest()
-    writer.set(
-        client.collection(COLLECTION).document(key),
-        {'go_owner': uid, 'conversation_id': conversation_id, 'go_notice_due_at': firestore.SERVER_TIMESTAMP},
-    )
+    return client.collection(COLLECTION).document(key)
+
+
+def _waiting(uid, conversation_id, marker, default_time):
+    when = marker.get('deleted_at')
+    since = when if isinstance(when, datetime) else default_time
+    fields = {'go_owner': uid, 'conversation_id': conversation_id, 'go_waiting_since': since}
+    # Observation only. Old marks cannot distinguish a tap from an inherited voice-sample choice.
+    if marker and 'deleted_by_person' not in marker:
+        fields['go_legacy_waiting_since'] = since
+    return fields
+
+
+def prepare_notice(transaction, client, uid, conversation_id, row, *, marker, owner_deleted=False):
+    """Read before any writes. An unconfirmed cleanup must not demote an outstanding confirmation."""
+    if not (row.get(GO_SESSION_BINDING) or owner_deleted and workerd_url()) or go_refuses_id(conversation_id):
+        return None
+    ref = _notice(client, uid, conversation_id)
+    if confirmed(marker or {}):
+        return ref, {
+            'go_owner': uid,
+            'conversation_id': conversation_id,
+            'deleted_by_person': True,
+            'go_notice_due_at': firestore.SERVER_TIMESTAMP,
+        }
+    prior = ref.get(transaction=transaction)
+    if prior.exists:
+        outstanding = prior.to_dict() or {}
+        if outstanding.get('deleted_by_person') is True or 'go_waiting_since' in outstanding:
+            return None
+    return ref, _waiting(uid, conversation_id, marker or {}, firestore.SERVER_TIMESTAMP)
+
+
+def arm(transaction, notice):
+    if notice is not None:
+        transaction.set(*notice)
+
+
+def defer_unconfirmed(client, uid, conversation_id, marker):
+    """A slow scan must not recreate a notice after a tap was delivered or the account was erased."""
+    if confirmed(marker):
+        return False
+    if not workerd_url() or go_refuses_id(conversation_id):
+        return True
+
+    from database._client import run_transactional
+
+    @firestore.transactional
+    def defer(transaction):
+        tombstone = (
+            client.collection('users').document(uid).collection('deleted_conversations').document(conversation_id)
+        )
+        latest = tombstone.get(transaction=transaction)
+        current = latest.to_dict() or {}
+        if not latest.exists or confirmed(current):
+            return
+        ref = _notice(client, uid, conversation_id)
+        if not ref.get(transaction=transaction).exists:
+            transaction.create(ref, _waiting(uid, conversation_id, current, firestore.SERVER_TIMESTAMP))
+
+    run_transactional(client, defer, transient=True)
+    return True
 
 
 def go_bound(uid, conversation_id, *, firestore_client=None) -> bool:
@@ -151,7 +206,7 @@ def delete_document(
     ``erase_later`` is for a removal that no delete by the owner covers: a merged source, or the target of a merge
     that was rolled back. The same commit then owes the later erasures of its audio, once however often it repeats.
     """
-    from database import transcript_multipart
+    from database import conversation_tombstones, transcript_multipart
     from database._client import run_transactional
     from database.session_audio_purge_jobs import covered_by_delete, schedule, split_sources
 
@@ -181,11 +236,20 @@ def delete_document(
                 survivor = _living_survivor(transaction, user_ref, merged_into)
         # A repeat finds the row gone, or already redirected to this survivor.
         repeated = not snapshot.exists or (survivor is not None and row.get('sync_merged_into') == survivor.id)
+        notice = None
+        if not survivor and row.get(GO_SESSION_BINDING):
+            marker = conversation_tombstones.deletion_of(client, uid, conversation_id, transaction=transaction)
+            notice = prepare_notice(transaction, client, uid, conversation_id, row, marker=marker)
+        later = None
         if erase_later and not repeated:
             # The same list as a delete of this row by its owner, which shares the obligation's id.
             covered = covered_by_delete(transaction, client, uid, conversation_id)
             # ``review_overlay_merge.transfer`` wrote the others on the merged row when it moved the words.
             sources, _ = split_sources(transaction, client, uid, conversation_id, row)
+            later = sources, covered
+        arm(transaction, notice)
+        if later is not None:
+            sources, covered = later
             schedule(transaction, client, uid, sources, conversation_id, covered)
         for part in parts:
             transaction.delete(part)
@@ -204,7 +268,6 @@ def delete_document(
             transaction.set(conversation_ref, redirect)
             transaction.update(survivor, {'sync_merged_from': firestore.ArrayUnion([conversation_id])})
             return
-        arm(transaction, client, uid, conversation_id, row)
         transaction.delete(conversation_ref)
 
     run_transactional(client, commit, transient=True)
@@ -218,6 +281,7 @@ def reconcile(limit: int = 40, budget_seconds: float = 20) -> int:
     if not workerd_url():
         return 0
 
+    from database import conversation_tombstones
     from database._client import get_firestore_client
     from database.batch_go_privacy import push_conversation_deletion
     from database.conversation_batch_purge_jobs import COLLECTION
@@ -242,6 +306,17 @@ def reconcile(limit: int = 40, budget_seconds: float = 20) -> int:
             break
         row = snapshot.to_dict()
         uid = row['go_owner']
+        version = client.write_option(last_update_time=snapshot.update_time)
+        if row.get('deleted_by_person') is not True:
+            marker = conversation_tombstones.deletion_of(client, uid, row['conversation_id']) or {}
+            if not confirmed(marker):
+                try:
+                    fields = _waiting(uid, row['conversation_id'], marker, snapshot.create_time)
+                    fields['go_notice_due_at'] = firestore.DELETE_FIELD
+                    snapshot.reference.update(fields, option=version, timeout=3, retry=None)
+                except (FailedPrecondition, NotFound):
+                    pass
+                continue
         acknowledged = False
         wait = timedelta(minutes=5)
         try:
@@ -253,7 +328,6 @@ def reconcile(limit: int = 40, budget_seconds: float = 20) -> int:
             pass  # Unknown is not permitted. The row waits like an unanswered one, and the others still go.
 
         # A rearm that commits while this RPC is in flight is still owed.
-        version = client.write_option(last_update_time=snapshot.update_time)
         try:
             if acknowledged:
                 snapshot.reference.delete(option=version, timeout=3, retry=None)

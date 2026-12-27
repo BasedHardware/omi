@@ -323,7 +323,7 @@ def test_a_later_tap_adds_the_voice_samples_and_nothing_takes_them_back(plane, c
     assert first['erases_voice_samples'] is False
     _delete_from(cascade, 'ios')
     _delete_from(cascade, 'windows')
-    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True, 'deleted_by_person': True}
 
     plane.docs.pop(GATE_PATH)
     _drain_erasures(plane, cascade)
@@ -336,7 +336,11 @@ def test_a_later_tap_that_erases_at_once_adds_the_voice_samples_too(plane, casca
     first = dict(_tombstone(plane, 'c1'))
     plane.docs.pop(GATE_PATH)
     _delete_from(cascade, 'ios')
-    assert cascade.erased == ['c1'] and _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+    assert cascade.erased == ['c1'] and _tombstone(plane, 'c1') == {
+        **first,
+        'erases_voice_samples': True,
+        'deleted_by_person': True,
+    }
 
 
 @pytest.fixture
@@ -351,13 +355,15 @@ def test_a_tap_takes_the_voice_samples_of_a_conversation_that_an_app_had_removed
     _delete_from(cascade, 'windows', query)
     assert _conversation_path('c1') not in plane.docs
     first, erased = dict(_tombstone(plane, 'c1')), list(cascade.erased)
-    for platform, asked in (('windows', '?cascade=true'), (None, '?cascade=true'), ('ios', '')):
-        _delete_from(cascade, platform, asked)
+    for platform in ('windows', None):
+        _delete_from(cascade, platform, '?cascade=true')
     assert cascade.erased == erased and _tombstone(plane, 'c1') == first
+    _delete_from(cascade, 'ios', '')
+    assert cascade.erased == erased and _tombstone(plane, 'c1') == {**first, 'deleted_by_person': True}
     _delete_from(cascade, 'ios')
     # The row is gone, so a failed attempt would look finished to the next tap. The runner owes it instead.
     assert cascade.erased == erased and _erasure(plane, 'c1')
-    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True, 'deleted_by_person': True}
     _delete_from(cascade, 'ios')
     _drain_erasures(plane, cascade)
     assert cascade.erased == [*erased, 'c1'] and not _erasure(plane, 'c1')

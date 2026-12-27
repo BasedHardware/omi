@@ -632,6 +632,19 @@ def test_purge_waits_for_unfinished_go_speech_then_erases_everything(
     assert strict.rows[R]['v3_audio_erased'] is True and strict.rows[R]['v3_audio_purge_pending'] is False
 
 
+@pytest.mark.parametrize('proof', [{'deleted_by_person': True}, {'erases_voice_samples': True}, {}])
+def test_audio_purge_reuses_the_recordings_own_confirmation(strict, purge_world, go_batch, monkeypatch, proof):
+    monkeypatch.setattr(store.go_conversation_purge, 'workerd_url', lambda: 'https://workerd.invalid')
+    strict.rows[R] = {'recording': True, 'status': 'completed', 'claims': [], 'v3_audio_purge_pending': True}
+    strict.rows[_tombstone('r')] = {'conversation_id': 'r', **proof}
+    service.purge_audio('synthetic', 'r')
+    [notice] = [row for row in strict.rows.values() if row.get('go_owner') == 'synthetic']
+    tapped = proof.get('deleted_by_person') is True
+    assert ('go_notice_due_at' in notice) is tapped
+    assert ('go_waiting_since' in notice) is not tapped
+    assert ('go_legacy_waiting_since' in notice) is not tapped
+
+
 def test_speech_that_became_a_card_keeps_the_recording(strict, purge_world, go_batch):
     strict.rows[R] = {
         'recording': True,

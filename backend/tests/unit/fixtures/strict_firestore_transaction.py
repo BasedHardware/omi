@@ -334,6 +334,7 @@ class StrictFirestoreDocument:
                     'status',
                     'merge_target_job_id',
                     'sync_batch_session_id',
+                    'merge_job_id',
                     'finished_at',
                     'v3_derived',
                     'v3_recording_ids',

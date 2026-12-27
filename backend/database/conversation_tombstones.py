@@ -223,6 +223,17 @@ def hide_row(
         transaction.update(conversation_ref, updates)
 
 
+def _tap(marker, row, tapped):
+    """A retry can add confirmation, but can never confer it on a merge donor."""
+    return (
+        tapped is True
+        and not source_has_merge_receipt(row)
+        and not row.get('sync_merged_into')
+        and not marker.get('kept_by_merge')
+        and not marker.get('sync_merged_into')
+    )
+
+
 @cache_writer('tombstone_negative_cache')
 def accept_deletion(
     uid: str,
@@ -233,6 +244,8 @@ def accept_deletion(
     arm_erasure: bool = True,
     expected_exists: bool = False,
     voice_samples_too: Optional[bool] = False,
+    deleted_by_person: bool = False,
+    merge_source: tuple[str, str] | None = None,
 ) -> None:
     """Accept a delete without the account gate: hide it now, owe its erasure durably.
 
@@ -257,7 +270,7 @@ def accept_deletion(
     """
     from database._client import get_firestore_client
     from database.conversation_batch_purge_jobs import accept_fields, erasure_job_ref
-    from database.go_conversation_purge import GO_SESSION_BINDING, UNRESOLVED_SOURCES, arm
+    from database.go_conversation_purge import ERASED_WITH, GO_SESSION_BINDING, UNRESOLVED_SOURCES, arm, prepare_notice
     from database.legal_holds import assert_account_deletion_permitted
 
     if not legal_hold_deferred:
@@ -282,6 +295,7 @@ def accept_deletion(
                 'status',
                 TARGET_JOB,
                 GO_SESSION_BINDING,
+                'merge_job_id',
                 *CARD_FIELDS,
             ],
             transaction=transaction,
@@ -314,15 +328,37 @@ def accept_deletion(
         blocked = (
             _plan_recordings(client, uid, conversation_id, row, cut=False, sources=seen) if write_recordings else []
         )
+        marker = tombstone.to_dict() or {}
+        if merge_source:
+            job, parent = merge_source
+            if (
+                row.get('merge_job_id') != job
+                or row.get('transcript_corrections_moved_to') not in (None, parent)
+                or row.get('sync_merged_into')
+                or marker.get(ERASED_WITH) not in (None, parent)
+            ):
+                raise ConversationDeleteTargetChanged(conversation_id)
+        tapped = _tap(marker, row, deleted_by_person) and (row_snapshot.exists or tombstone_exists)
+        if owed is not None:
+            proof = {**marker, 'deleted_by_person': True} if tapped else marker
+            notice = prepare_notice(transaction, client, uid, conversation_id, row, owner_deleted=True, marker=proof)
+            arm(transaction, notice)
         if not tombstone_exists:
             payload = _tombstone_payload(conversation_id, row, voices_too, sources=seen)
+            payload['deleted_by_person'] = tapped
+            if merge_source:
+                payload[ERASED_WITH] = merge_source[1]
             if legal_hold_deferred:
                 payload['legal_hold_deferred'] = True
                 payload['erasure_armed'] = arm_erasure or prior_owed
             transaction.create(tombstone_ref, payload)
         else:
-            existing = tombstone.to_dict() or {}
-            added: dict[str, bool] = {ERASES_VOICE_SAMPLES: True} if voices_too else {}
+            existing = marker
+            added: dict[str, Any] = {ERASES_VOICE_SAMPLES: True} if voices_too else {}
+            if merge_source and not marker.get(ERASED_WITH):
+                added[ERASED_WITH] = merge_source[1]
+            if tapped:
+                added['deleted_by_person'] = True
             if legal_hold_deferred:
                 # A held retry (or a cascade after a held non-cascade delete) must stay
                 # visible to release follow-up, and armed erasure is never un-armed.
@@ -335,7 +371,6 @@ def accept_deletion(
         _write_recordings(transaction, client, blocked)
         if owed is None:
             return
-        arm(transaction, client, uid, conversation_id, row, owner_deleted=True)
         owed_fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
         if owed.exists:
             # The acceptance owes a full cascade. An earlier response-time audio purge cannot settle it.
@@ -367,6 +402,42 @@ def marked_by_merge(uid: str, conversation_id: str) -> bool:
     """A merge removed this card with the one that had absorbed it. The owner did not delete it."""
     mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
     return bool((mark.to_dict() or {}).get('sync_merged_into'))
+
+
+def confirm_prior_delete(uid: str, conversation_id: str) -> bool:
+    """Confirm the outstanding Go scope only. Do not restart an already completed cascade."""
+    from database._client import get_firestore_client
+    from database.go_conversation_purge import ERASED_WITH, arm, confirmed, prepare_notice
+
+    client = get_firestore_client()
+    user = client.collection('users').document(uid)
+    ref = user.collection(COLLECTION).document(conversation_id)
+
+    def commit(transaction):
+        marker = ref.get(transaction=transaction).to_dict() or {}
+        # An old manual merge can leave only a bare removal mark. A stale list must not promote it.
+        if (
+            not isinstance(marker.get(ERASES_VOICE_SAMPLES), bool)
+            or marker.get(ERASED_WITH)
+            or not _tap(marker, {}, True)
+        ):
+            return False
+        if (
+            user.collection('conversations')
+            .document(conversation_id)
+            .get(field_paths=[], transaction=transaction)
+            .exists
+        ):
+            return False
+        if not confirmed(marker):
+            notice = prepare_notice(
+                transaction, client, uid, conversation_id, {}, marker={'deleted_by_person': True}, owner_deleted=True
+            )
+            arm(transaction, notice)
+            transaction.update(ref, {'deleted_by_person': True})
+        return True
+
+    return _in_transaction(client, commit)
 
 
 def deletion_of(client: Any, uid: str, conversation_id: str, *, transaction: Any = None) -> dict | None:
@@ -661,6 +732,7 @@ def record_deletion(
     *,
     expected_exists: bool = False,
     voice_samples_too: Optional[bool] = False,
+    deleted_by_person: bool = False,
     owes: DeleteScope | None = None,
     kept_by_merge: bool = False,
 ) -> frozenset[str]:
@@ -680,7 +752,7 @@ def record_deletion(
     """
     from google.cloud import firestore
 
-    from database.go_conversation_purge import UNRESOLVED_SOURCES, arm
+    from database.go_conversation_purge import UNRESOLVED_SOURCES, arm, prepare_notice
     from database.legal_holds import LegalHoldActive
     from database.session_audio_purge_jobs import covered_by_delete, schedule, split_sources
 
@@ -735,18 +807,29 @@ def record_deletion(
             _plan_recordings(db, uid, conversation_id, row, cut=not held, sources=seen) if write_recordings else []
         )
         voices_too = None if source_has_merge_receipt(row) else voice_samples_too
+        marker = tombstone.to_dict() or {}
+        tapped = (
+            not kept_by_merge and _tap(marker, row, deleted_by_person) and (row_snapshot.exists or tombstone.exists)
+        )
+        proof = {**marker, 'deleted_by_person': True} if tapped else marker
+        notice = prepare_notice(
+            transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge, marker=proof
+        )
+        arm(transaction, notice)
         if not tombstone.exists:
             payload = _tombstone_payload(conversation_id, row, voices_too, kept_by_merge=kept_by_merge, sources=seen)
+            payload['deleted_by_person'] = tapped
             transaction.create(tombstone_ref, payload)
-        elif voices_too:
-            transaction.update(tombstone_ref, {ERASES_VOICE_SAMPLES: True})
+        elif voices_too or tapped:
+            additions = {ERASES_VOICE_SAMPLES: True} if voices_too else {}
+            if tapped:
+                additions['deleted_by_person'] = True
+            transaction.update(tombstone_ref, additions)
         if row_snapshot.exists:
             # The erasure that follows reads them there, with the sources that the row lists.
             new = set(unresolved) - set(row.get(UNRESOLVED_SOURCES) or [])
             also = {UNRESOLVED_SOURCES: unresolved} if new else {}
             hide_row(transaction, conversation_ref, row, drop_content=drop_content, also=also)
-        # A retried delete preserves the original tombstone and re-arms both passes.
-        arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
         for reference, fields in obligations:
             transaction.set(reference, fields, merge=True)
         if owed is not None and owes is not None:

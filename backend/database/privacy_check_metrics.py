@@ -243,6 +243,25 @@ def observe_erasure_scan_failure() -> None:
     ERASURE_PASSES.labels('error', 'other').inc()
 
 
+GO_DELETE_WAITING = Gauge('omi_go_conversation_deletes_waiting', 'Conversation notices awaiting confirmation')
+GO_DELETE_AGE = Gauge('omi_go_conversation_delete_oldest_seconds', 'Oldest deferred conversation notice in seconds')
+GO_DELETE_OBSERVED = Gauge('omi_go_conversation_deletes_observed_at_seconds', 'Last successful backlog observation')
+
+
+def observe_go_deletes(collection, now):
+    """Read only the aggregate and the oldest timestamp, never emit a conversation or owner."""
+    try:
+        pending = collection.order_by('go_waiting_since')
+        count = pending.count().get(timeout=5, retry=None)[0][0].value
+        oldest = next(iter(pending.select(['go_waiting_since']).limit(1).stream(timeout=5, retry=None)), None)
+        age = (now - oldest.get('go_waiting_since')).total_seconds() if oldest else 0
+        GO_DELETE_WAITING.set(count)
+        GO_DELETE_AGE.set(max(0, age))
+        GO_DELETE_OBSERVED.set(time.time())
+    except Exception as error:
+        logger.warning('Go notice backlog unavailable error_type=%s', type(error).__name__)
+
+
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
     try:
         result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)

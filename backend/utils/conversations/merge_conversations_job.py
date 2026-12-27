@@ -276,18 +276,18 @@ def _delete_sources(job: dict, *, sealed: bool = False) -> None:
             raise MergeLeaseLost('merge source binding changed; retain it')
         redirected = source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source
         if bound and not redirected:
-            _accept_owner_delete(owner, cid)
+            _accept_owner_delete(owner, cid, (job['job_id'], target))
 
 
-def _accept_owner_delete(owner: str, cid: str) -> None:
+def _accept_owner_delete(owner: str, cid: str, merge_source: tuple[str, str]) -> None:
     """The delete a user's request makes, also under a legal hold: hidden now, erased by the runner."""
     from database import conversation_tombstones
     from database.legal_holds import LegalHoldActive
 
     try:
-        conversation_tombstones.accept_deletion(owner, cid)
+        conversation_tombstones.accept_deletion(owner, cid, merge_source=merge_source)
     except LegalHoldActive:
-        conversation_tombstones.accept_deletion(owner, cid, legal_hold_deferred=True)
+        conversation_tombstones.accept_deletion(owner, cid, merge_source=merge_source, legal_hold_deferred=True)
 
 
 def resume_source_cleanup(job: dict) -> bool:

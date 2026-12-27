@@ -2638,6 +2638,8 @@ def delete_conversation(
         asked_again = deleted and observed_row is None and voice_samples_too
         if asked_again:
             asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
+        if deleted and observed_row is None and not asked_again and delete_was_tapped(http_request):
+            conversation_tombstones.confirm_prior_delete(uid, conversation_id)
     except Exception as error:
         raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
     if deleted and observed_row is None and not asked_again:
@@ -2815,6 +2817,7 @@ def _accept_held_conversation_delete(
     conversation_tombstones.accept_deletion(
         uid,
         conversation_id,
+        deleted_by_person=delete_was_tapped(http_request),
         legal_hold_deferred=True,
         arm_erasure=cascade,
         expected_exists=expected_exists,
@@ -2845,7 +2848,11 @@ def _accept_conversation_delete(
 ) -> Response:
     # Hide + tombstone + owe the cascade in one commit; the obligation runner erases it.
     conversation_tombstones.accept_deletion(
-        uid, conversation_id, expected_exists=expected_exists, voice_samples_too=voice_samples_too
+        uid,
+        conversation_id,
+        deleted_by_person=delete_was_tapped(http_request),
+        expected_exists=expected_exists,
+        voice_samples_too=voice_samples_too,
     )
     # Mode change, not a failure: the user's delete is done; derived-data erasure is deferred.
     record_fallback(
@@ -2979,6 +2986,7 @@ def _delete_conversation_under_gate(
         cascade_sources = conversation_tombstones.record_deletion(
             uid,
             conversation_id,
+            deleted_by_person=delete_was_tapped(http_request),
             expected_exists=expected_exists,
             voice_samples_too=voice_samples_too,
             owes=conversation_tombstones.DeleteScope.EVERYTHING,
@@ -3078,6 +3086,7 @@ def _delete_conversation_under_gate(
             cascade_sources = conversation_tombstones.record_deletion(
                 uid,
                 conversation_id,
+                deleted_by_person=delete_was_tapped(http_request),
                 expected_exists=expected_exists,
                 voice_samples_too=voice_samples_too,
                 owes=conversation_tombstones.DeleteScope.CONVERSATION,

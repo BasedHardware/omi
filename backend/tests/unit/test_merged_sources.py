@@ -162,7 +162,7 @@ class World:
         return sum(name.split('/')[2] == cid for name in self.files)
 
     def notices(self):
-        return sorted(row['conversation_id'] for row in self.rows.values() if 'go_notice_due_at' in row)
+        return sorted(row['conversation_id'] for row in self.rows.values() if 'go_owner' in row)
 
     def state(self, cid):
         return copy.deepcopy(self.rows.get(row_of(cid))), mark_of(cid) in self.rows, self.held(cid)
@@ -553,7 +553,10 @@ def test_a_delete_and_its_later_erasures_take_only_its_own_source(world):
     request_delete(db, 's')
     assert db.state('s') == db.state('own') == (None, True, 0)
     assert later_list(db) == ['own', 'moved', 's'] and written_down(db, 's') == ['lost']
-    assert db.notices() == ['lost', 'own', 's']  # Go is told about no source that stays.
+    assert db.notices() == ['lost', 'own', 's']
+    for row in db.rows.values():
+        if 'go_owner' in row and row['conversation_id'] in ('lost', 'own'):
+            assert 'go_waiting_since' in row and 'go_notice_due_at' not in row
     for age in later_erasures.PASSES:
         db.files |= {'chunks/u/own/late', 'chunks/u/s/late'}
         later_pass(db, age)

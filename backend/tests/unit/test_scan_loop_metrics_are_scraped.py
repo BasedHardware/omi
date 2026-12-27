@@ -19,6 +19,9 @@ FAMILIES = (
     'omi_scan_loop_last_pass_timestamp_seconds',
     'omi_scan_loop_last_progress_timestamp_seconds',
     'omi_scan_loop_saturated_passes_total',
+    'omi_go_conversation_deletes_waiting',
+    'omi_go_conversation_delete_oldest_seconds',
+    'omi_go_conversation_deletes_observed_at_seconds',
 )
 
 

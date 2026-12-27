@@ -28,6 +28,7 @@ from database.go_conversation_purge import (
     follow_merge,
     merge_end,
     moved_by_its_mark,
+    prepare_notice,
 )
 
 logger = logging.getLogger(__name__)
@@ -153,7 +154,8 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
 
         ref = user.collection(TOMBSTONES).document(source)
         row, own = read(source), ref.get(transaction=tx)
-        with_this = (own.to_dict() or {}).get(ERASED_WITH) == conversation_id
+        marker = own.to_dict() or {}
+        with_this = marker.get(ERASED_WITH) == conversation_id
         row = row or moved_by_its_mark(own)
         try:
             end, reason = follow_merge(source, row, read, stop=conversation_id)
@@ -182,6 +184,11 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
         elif merging and row.get(GO_SESSION_BINDING):
             return None
         fields = {ERASED_WITH: conversation_id, **({UNLISTED: True} if reason else {})}
+        # A later cascade can copy the parent's voice-sample choice onto this mark.
+        if 'deleted_by_person' not in marker:
+            fields['deleted_by_person'] = False
+        notice = prepare_notice(tx, client, uid, source, row, marker=marker, owner_deleted=not merging)
+        arm(tx, notice)
         if own.exists:
             tx.update(ref, fields)
         else:
@@ -190,7 +197,6 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
             )
             payload.pop('open_at_delete', None)  # The recordings are not read here, so nothing is said about them.
             tx.create(ref, {**payload, **fields})
-        arm(tx, client, uid, source, row, owner_deleted=not merging)
         if covered is None:
             return None
         if _later_erasures_run():

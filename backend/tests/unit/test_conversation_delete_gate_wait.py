@@ -754,7 +754,7 @@ def test_reconciler_dispatches_new_generations_and_only_completion_clears(monkey
 def test_task_waits_for_go_delete_ack_or_keeps_both_obligations(monkeypatch, tombstone_db, dispatch, first_delay):
     tombstone_db.docs[f'users/{UID}/conversations/c1'][go_conversation_purge.GO_SESSION_BINDING] = 'session'
     with conversation_tombstones.defer_batch_purges(UID):
-        conversation_tombstones.record_deletion(UID, 'c1')
+        conversation_tombstones.record_deletion(UID, 'c1', deleted_by_person=True)
     [notice] = [path for path, row in tombstone_db.docs.items() if 'go_notice_due_at' in row]
     _purge(monkeypatch)
     scans = users_router.batch_pipeline_conversation_purge_scans
