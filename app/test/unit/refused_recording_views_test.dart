@@ -7,6 +7,8 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/local_wal_sync.dart' show isAutoUploadEligible;
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
+import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 /// A 409 leaves the row `miss`, because the upload gate may offer the file again. The lists show it as
 /// refused, and the automatic passes must not lose it.
@@ -22,6 +24,44 @@ Wal _wal(int start, {WalStatus status = WalStatus.miss}) => Wal(
     );
 
 void main() {
+  for (final count in [1, walMaxAutoRetries]) {
+    test('saved wait restored after a retry count of $count does not mark a backup', () {
+      final row = _wal(0)
+        ..conversationId = null
+        ..retryCount = count
+        ..restoreFileWait(refused: false);
+      expect(walIsConversationCopy(row), isFalse);
+      expect(row.unresolvedFileWait, isFalse);
+    });
+
+    test('saved wait cannot mask a retry count of $count', () {
+      final row = _wal(0)
+        ..restoreFileWait(refused: false)
+        ..retryCount = count;
+      expect(row.syncDisplayState, count == 1 ? WalSyncDisplayState.retrying : WalSyncDisplayState.failed);
+    });
+  }
+
+  test('saved wait leaves the ready list and Attention in step with retries', () {
+    final row = _wal(0)
+      ..conversationId = null
+      ..restoreFileWait(refused: false);
+    final views = WalDerivedViews([row]);
+    addTearDown(views.dispose);
+    expect(walIsConversationCopy(row), isTrue);
+    row.retryCount = 1;
+    views.refresh();
+    expect(walIsConversationCopy(row), isFalse);
+    expect(views.pendingWork.where(walWaitsForManualSync), [row]);
+    expect(views.hasUnresolvedFileWait, isFalse);
+    row.retryCount = walMaxAutoRetries;
+    views.refresh();
+    expect(views.attention, [row]);
+    expect(views.retryable, [row]);
+    expect(views.listedFailed, [row]);
+    expect(walIsConversationCopy(row), isFalse);
+  });
+
   test('a later upload answer clears an unresolved file wait', () {
     final row = _wal(0)..restoreFileWait(refused: false);
     expect(row.unresolvedFileWait, isTrue);

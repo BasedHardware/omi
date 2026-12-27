@@ -97,6 +97,28 @@ void main() {
   late _LocalSyncs stores;
   SyncProvider? provider;
 
+  void openPhone({bool persist = false}) {
+    gate = SyncUploadGate(
+      limiter: SyncRateLimiter.instance,
+      recordingWaits: waits = RecordingWaitDeferrals(() => DateTime.now().add(ahead), persist: persist),
+      uploader: (files,
+          {onUploadProgress,
+          conversationId,
+          captureEvidence,
+          recordingSessionId,
+          audioStartSeconds,
+          audioEndSeconds,
+          claimLiveCapture = false,
+          geolocation}) async {
+        uploads.add([for (final file in files) file.uri.pathSegments.last]);
+        if (uploadFailure != null) throw uploadFailure!;
+        return UploadFilesResult.queued('job-${uploads.length}');
+      },
+      fairUseStatusLoader: () async => {'stage': 'none'},
+    );
+    localSync = LocalWalSyncImpl(_Listener(), uploadGate: gate);
+  }
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
@@ -115,25 +137,7 @@ void main() {
     uploads = [];
     uploadFailure = null;
     ahead = Duration.zero;
-    gate = SyncUploadGate(
-      limiter: SyncRateLimiter.instance,
-      recordingWaits: waits = RecordingWaitDeferrals(() => DateTime.now().add(ahead)),
-      uploader: (files,
-          {onUploadProgress,
-          conversationId,
-          captureEvidence,
-          recordingSessionId,
-          audioStartSeconds,
-          audioEndSeconds,
-          claimLiveCapture = false,
-          geolocation}) async {
-        uploads.add([for (final file in files) file.uri.pathSegments.last]);
-        if (uploadFailure != null) throw uploadFailure!;
-        return UploadFilesResult.queued('job-${uploads.length}');
-      },
-      fairUseStatusLoader: () async => {'stage': 'none'},
-    );
-    localSync = LocalWalSyncImpl(_Listener(), uploadGate: gate);
+    openPhone();
   });
 
   tearDown(() async {
@@ -339,6 +343,81 @@ void main() {
       ['private.bin']
     ]);
     expect(copy.onDeviceOnly, isTrue);
+  });
+
+  test('saved wait ends when a single upload fails without a response', () async {
+    final row = await diskWal('failed.bin', timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 600)
+      ..restoreFileWait(refused: false);
+    final sync = await start([row]);
+    uploadFailure = const SocketException('offline');
+    await sync.syncWal(row);
+    expect(uploads, hasLength(1));
+    expect(row.retryCount, 1);
+    expect(row.syncDisplayState, WalSyncDisplayState.retrying);
+    row.retryCount = 0;
+    expect(row.unresolvedFileWait, isFalse, reason: 'a new retry budget cannot revive the old display wait');
+  });
+
+  for (final code in [401, 403]) {
+    test('saved wait does not cover a $code stop on index reload', () async {
+      SharedPreferencesUtil().uid = 'owner';
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final row = await diskWal('paused.bin', timerStart: now - 600)
+        ..ownerUid = 'owner'
+        ..pauseForAuthentication(now);
+      await WalFileManager.saveWals([row]);
+      final saved = RecordingWaitDeferrals(DateTime.now, persist: true);
+      await saved.defer({'wal:paused.bin'}, null, park: true, allowDailyRetry: true);
+      final loaded = (await WalFileManager.loadWals()).single;
+      expect(loaded.refusedByServer, isFalse);
+      expect(loaded.unresolvedFileWait, isFalse);
+      expect(loaded.syncDisplayState, WalSyncDisplayState.failed);
+      expect(saved.isWaiting('wal:paused.bin'), isTrue);
+    });
+  }
+
+  test('saved wait cannot hide a spent row after restart and Retry sends it once', () async {
+    final prefs = SharedPreferencesUtil();
+    prefs.uid = 'owner';
+    prefs.autoSyncOfflineRecordings = false;
+    final now = DateTime.now();
+    final row = await diskWal('spent.bin', timerStart: now.millisecondsSinceEpoch ~/ 1000 - 600)
+      ..ownerUid = prefs.uid
+      ..retryCount = walMaxAutoRetries
+      ..lastRetryAt = now.millisecondsSinceEpoch ~/ 1000;
+    var clock = now.subtract(const Duration(days: 6));
+    final saved = RecordingWaitDeferrals(() => clock, persist: true);
+    await saved.defer({'wal:spent.bin'}, 30);
+    clock = now.subtract(const Duration(days: 2));
+    await saved.defer({'wal:spent.bin'}, null, park: true, allowDailyRetry: true);
+    expect(row.syncDisplayState, WalSyncDisplayState.failed);
+    await WalFileManager.saveWals([row]);
+
+    // Reopen the durable index, wait ledger and provider with normal startup recovery.
+    await WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.init();
+    openPhone(persist: true);
+    localSync.start();
+    addTearDown(() async => localSync.stop());
+    await localSync.walReady;
+    final sync = provider = SyncProvider(
+      walService: _WalService(stores = _LocalSyncs(localSync)),
+      uploadGate: gate,
+      startRecovery: () async {},
+    );
+    await sync.initialized;
+    final loaded = sync.allWals.single;
+    expect(loaded, isNot(same(row)));
+    expect(loaded.syncDisplayState, WalSyncDisplayState.failed);
+    expect(sync.attentionWals, [loaded]);
+    expect(sync.retryableAttentionWals, [loaded]);
+    expect(uploads, isEmpty);
+    await sync.retryNeedsAttentionWals();
+    expect(uploads, [
+      ['spent.bin']
+    ]);
+    expect(loaded.status, WalStatus.uploaded);
+    expect(sync.attentionWals, isEmpty);
   });
 
   test('the Needs Attention retry uploads a recording whose automatic budget is spent', () async {

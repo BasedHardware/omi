@@ -3839,7 +3839,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// Re-arm recordings that spent their transient retry budget when the
   /// network returns. Permanent audio/lookback failures use terminal statuses
   /// and are intentionally untouched.
-  Future<int> resetExhaustedAutoRetries() async {
+  Future<int> resetExhaustedAutoRetries({bool startup = false}) async {
     final generation = _sessionGeneration;
     var reset = 0;
     for (final wal in _wals) {
@@ -3849,6 +3849,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           wal.retryCount < walMaxAutoRetries) {
         continue;
       }
+      // A file on a daily probe or parked at failure still needs attention on restart.
+      // A later connectivity recovery retains its normal reset.
+      if (startup && (_uploadGate.isDailyProbe(wal.filePath) || _uploadGate.blocksFileRecovery(wal.filePath))) continue;
       wal.retryCount = 0;
       wal.lastRetryAt = 0;
       reset++;

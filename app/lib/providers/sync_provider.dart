@@ -706,7 +706,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       // recordings that spent their transient retry budget: without this they
       // strand on disk until the next network flap. Refused (4xx) WALs keep
       // their persisted refusal clock and are untouched by the reset.
-      await phone.resetExhaustedAutoRetries();
+      await phone.resetExhaustedAutoRetries(startup: true);
       final coordinator = RecordingTransferCoordinator.instance;
       _backlogPacing.listen();
       coordinator.charging = () => _backlogPacing.charging;

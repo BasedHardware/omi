@@ -808,6 +808,8 @@ class Wal implements CustodyIndexRow {
     if (_retryCount == value) return;
     _changing();
     _retryCount = value;
+    // A failed attempt, even without an HTTP answer, supersedes the restored display wait.
+    if (value > 0) _unresolvedFileWait = false;
     if (value < walMaxAutoRetries) _refusalAuthPaused = false;
     _changed();
   }
@@ -1066,6 +1068,7 @@ class Wal implements CustodyIndexRow {
   }
 
   void restoreFileWait({required bool refused}) {
+    if (retryCount > 0) return;
     if (refused && !recordWaitCopy) {
       clearRecordWait(refused: true);
     } else {
@@ -1263,7 +1266,6 @@ class Wal implements CustodyIndexRow {
       case WalStatus.uploadRejected:
         return WalSyncDisplayState.uploadRejected;
       case WalStatus.miss:
-        if (unresolvedFileWait) return WalSyncDisplayState.waiting;
         if (_refusedByServer && !onDeviceOnly) {
           if (verifiedRefusal) return WalSyncDisplayState.waiting;
           return retryCount >= walMaxAutoRetries ? WalSyncDisplayState.failed : WalSyncDisplayState.uploadRejected;
@@ -1331,6 +1333,7 @@ class Wal implements CustodyIndexRow {
   bool get refusalAuthPaused => _refusalAuthPaused;
   void pauseForAuthentication(int nowSeconds) {
     _changing();
+    _unresolvedFileWait = false;
     _refusalAuthPaused = refusedByServer;
     _retryCount = walMaxAutoRetries;
     _lastRetryAt = nowSeconds;
