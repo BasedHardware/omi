@@ -69,6 +69,39 @@
       ],
       "routes": []
     },
+    "integration-callback": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/integrations.py",
+        "backend/templates/oauth_callback.html"
+      ],
+      "routes": [
+        "GET /v2/integrations/{app_key}/callback"
+      ]
+    },
+    "integration-url": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/integrations.py"
+      ],
+      "routes": [
+        "GET /v1/integrations/{app_key}/oauth-url"
+      ]
+    },
+    "integration-writes": {
+      "python_sources": [
+        "backend/routers/integrations.py",
+        "backend/utils/integrations_registry.py",
+        "backend/database/users.py",
+        "backend/database/live_account_writes.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/integrations/{app_key}",
+        "PUT /v1/integrations/apple-health/sync",
+        "PUT /v1/integrations/{app_key}"
+      ]
+    },
     "memory-history": {
       "python_sources": [
         "backend/routers/memories.py",
@@ -137,6 +170,88 @@
       ],
       "routes": [
         "GET /memory/search"
+      ]
+    },
+    "task-asana": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/task_integrations.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/task_integrations_ops.py"
+      ],
+      "routes": [
+        "GET /v1/task-integrations/asana/projects/{workspace_gid}",
+        "GET /v1/task-integrations/asana/workspaces"
+      ]
+    },
+    "task-callback": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/task_integrations.py",
+        "backend/templates/oauth_callback.html"
+      ],
+      "routes": [
+        "GET /v2/integrations/asana/callback",
+        "GET /v2/integrations/clickup/callback",
+        "GET /v2/integrations/google-tasks/callback",
+        "GET /v2/integrations/todoist/callback"
+      ]
+    },
+    "task-clickup": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/task_integrations.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/task_integrations_ops.py"
+      ],
+      "routes": [
+        "GET /v1/task-integrations/clickup/lists/{space_id}",
+        "GET /v1/task-integrations/clickup/spaces/{team_id}",
+        "GET /v1/task-integrations/clickup/teams"
+      ]
+    },
+    "task-oauth": {
+      "python_sources": [
+        "backend/routers/task_integrations.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/task-integrations/{app_key}/oauth-url"
+      ]
+    },
+    "task-provider": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/task_integrations.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/task_integrations_ops.py"
+      ],
+      "routes": [
+        "POST /v1/task-integrations/{app_key}/tasks"
+      ]
+    },
+    "task-settings": {
+      "python_sources": [
+        "backend/routers/task_integrations.py",
+        "backend/database/users.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/task-integrations/{app_key}",
+        "PUT /v1/task-integrations/default",
+        "PUT /v1/task-integrations/{app_key}"
+      ]
+    },
+    "x-account": {
+      "python_sources": [
+        "backend/routers/x_connector.py",
+        "backend/utils/x_connector.py",
+        "backend/database/users.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/x/oauth-url",
+        "POST /v1/x/disconnect"
       ]
     },
     "goal-reads": {
