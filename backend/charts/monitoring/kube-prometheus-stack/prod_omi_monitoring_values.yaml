@@ -271,10 +271,9 @@ prometheusOperator:
 
 prometheus:
   enabled: true
-  # Stage 1: keep query traffic on the existing history while replica 1 warms.
-  # Chart 75.15.1 has no Service selector override; extraManifests below owns
-  # the SAME Service identity. Restore the native Service in a separate change
-  # only after >=7d continuous history and per-replica active-query parity.
+  # Stage 2 (SCA-11346): Release accepted matching scrape target counts and
+  # healthy rules on both replicas. Replica 1 held 8.73 days vs 5.73 on replica 0.
+  # Keep the query and self-monitor Services separate in extraManifests.
   service:
     enabled: false
   podDisruptionBudget:
@@ -411,27 +410,6 @@ prometheus:
             action: keep
           - source_labels: [__meta_kubernetes_namespace]
             target_label: namespace
-          - source_labels: [__meta_kubernetes_pod_name]
-            target_label: pod
-      # Additional scrape configs for Deepgram Engine metrics
-      - job_name: "dg_engine_metrics"
-        scrape_interval: "2s"
-        kubernetes_sd_configs:
-          - role: endpoints
-            namespaces:
-              names:
-                - "prod-omi-dg-self-hosted"
-        relabel_configs:
-          - source_labels: [__meta_kubernetes_service_name]
-            regex: "(.*)-metrics"
-            action: keep
-          - source_labels: [__meta_kubernetes_endpoint_port_name]
-            regex: "metrics"
-            action: keep
-          - source_labels: [__meta_kubernetes_namespace]
-            target_label: namespace
-          - source_labels: [__meta_kubernetes_service_name]
-            target_label: service
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
       - job_name: gpu-metrics
@@ -671,9 +649,8 @@ kube-state-metrics:
 nodeExporter:
   enabled: true
 
-# Temporary warm-up pin. Helm matches kind/name/namespace, so moving the native
-# Service into extraManifests preserves its ClusterIP and both consumer URLs.
-# Stage 2 removes both temporary Services AND restores prometheus.service.enabled: true.
+# Preserve the query ClusterIP and both consumer URLs. Both Services select
+# ready replicas, but only the self-monitor Service should be scraped.
 extraManifests:
   prometheusWarmupService: |
     apiVersion: v1
@@ -683,7 +660,6 @@ extraManifests:
       namespace: {{ template "kube-prometheus-stack.namespace" . }}
       labels:
         app: {{ template "kube-prometheus-stack.name" . }}-prometheus
-        # Query routing is pinned; self-scrapes use the unpinned Service below.
         self-monitor: "false"
         {{- include "kube-prometheus-stack.labels" . | nindent 4 }}
     spec:
@@ -701,7 +677,6 @@ extraManifests:
       selector:
         app.kubernetes.io/name: prometheus
         operator.prometheus.io/name: {{ template "kube-prometheus-stack.prometheus.crname" . }}
-        statefulset.kubernetes.io/pod-name: prometheus-prod-omi-kube-prometheus-s-prometheus-0
 
   prometheusSelfMonitorService: |
     apiVersion: v1

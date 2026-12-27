@@ -85,6 +85,8 @@ class DailySummaryResponse(BaseModel):
     headline: Optional[str] = None
     overview: Optional[str] = None
     day_emoji: Optional[str] = None
+    # 'shared' while anyone with the link can open the recap; absent or 'private' otherwise.
+    visibility: Optional[str] = None
     stats: Optional[DailySummaryDayStats] = None
     highlights: Optional[List[DailySummaryTopicHighlight]] = None
     action_items: Optional[List[DailySummaryActionItem]] = None

@@ -66,6 +66,13 @@ func TestF19EmptyCleanupRequiresClosedStorageProof(t *testing.T) {
 			if deleted && read(t, bench, tombstone)["started_at"] != start.UTC() {
 				t.Fatal("quiet cleanup lost recording start")
 			}
+			session := read(t, bench, "users/"+ref.Owner+"/recording_sessions/session")
+			if _, marked := session["empty_row_removed_at"]; marked != deleted {
+				t.Fatalf("recording session says its empty conversation was removed: %t, want %t", marked, deleted)
+			}
+			if deleted && session["empty_row_removed_at"] != session["updated_at"] {
+				t.Fatal("empty cleanup time differs from session update time")
+			}
 		})
 	}
 }

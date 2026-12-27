@@ -3,10 +3,15 @@ package goalstore
 import (
 	"cmp"
 	"context"
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
+	pydantic "github.com/BasedHardware/omi/backend-go/internal/api/mcprest/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -122,7 +127,11 @@ func readGoal(tx docstore.TenantReadTx, ref []string, req goals.Read, now time.T
 		history := make([]goals.Document, 0, len(rows))
 		for _, row := range rows {
 			f := row.Fields
-			history = append(history, goals.Document{"date": text(f["date"]), "value": number(f["value"], 0), "recorded_at": stamp(f["recorded_at"], now)})
+			value := number(f["value"], 0)
+			if _, boolean := f["value"].(bool); boolean {
+				value = 0
+			}
+			history = append(history, goals.Document{"date": text(f["date"]), "value": value, "recorded_at": stamp(f["recorded_at"], now)})
 		}
 		return history, nil
 	case goals.Get, goals.Detail, goals.Current, goals.List, goals.Scores, goals.DailyScore:
@@ -138,6 +147,9 @@ func readGoal(tx docstore.TenantReadTx, ref []string, req goals.Read, now time.T
 	g := normalized(req.ID, data)
 	if req.Operation == goals.Detail {
 		return detail(tx, ref, req.ID, goalWire(g, now))
+	}
+	if !validateRead(g) {
+		return goals.InvalidStoredGoal{}, nil
 	}
 	return goalResponse(g, now), nil
 }
@@ -195,20 +207,23 @@ func detail(tx docstore.TenantReadTx, ref []string, id string, g goals.Document)
 	return goals.Document{"goal": g, "active_threads": threadList, "tasks": tasks, "progress_events": progress}, nil
 }
 
+// hiddenTask is what no route lists or counts: a removed task or one with a mark of its own.
+func hiddenTask(f map[string]any) bool { return truth(f["deleted"]) || rules.Fields(f).Hidden() }
+
 func linkedTasks(tx docstore.TenantReadTx, id string) ([]goals.Document, error) {
 	keys := []string{"task_id", "reminder_origin", "creation_receipt", "description", "status", "completed", "goal_id", "workstream_id",
 		"owner", "due", "due_at", "due_confidence", "source", "provenance", "priority", "sort_order", "indent_level", "recurrence_rule",
 		"recurrence_parent_id", "created_at", "updated_at", "completed_at", "superseded_by", "conversation_id", "is_locked",
 		"exported", "export_date", "export_platform", "apple_reminder_id"}
 	rows, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Filters: []docstore.Filter{equal("goal_id", id)},
-		Fields: append(append([]string{}, keys...), "deleted")})
+		Fields: append(append(rules.HiddenReadFields(), "deleted"), keys...)})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]goals.Document, 0, len(rows))
 	for _, row := range rows {
 		f := row.Fields
-		if truth(f["deleted"]) {
+		if hiddenTask(f) {
 			continue
 		}
 		if _, ok := f["description"].(string); !ok {
@@ -275,4 +290,115 @@ func MCPGoals(tx docstore.TenantReadTx, inactive bool) ([]goals.Document, error)
 	}
 	slices.SortStableFunc(out, func(a, b goals.Document) int { return compareCreated(b, a) })
 	return out, nil
+}
+
+func validateRead(g goals.Document) bool {
+	criteria, ok := g["success_criteria"].([]any)
+	if !ok {
+		return false
+	}
+	for _, v := range criteria {
+		if _, ok := v.(string); !ok {
+			return false
+		}
+	}
+	return validFocus(g) && validHorizon(g)
+}
+
+func validFocus(g goals.Document) bool {
+	if raw := g["focus_rank"]; raw != nil {
+		switch v := raw.(type) {
+		case int64:
+		case string:
+			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				return false
+			}
+			g["focus_rank"] = n
+		case bool:
+			g["focus_rank"] = integer(v)
+		case float64:
+			if float64(int64(v)) != v {
+				return false
+			}
+			g["focus_rank"] = int64(v)
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validHorizon(g goals.Document) bool {
+	raw := g["horizon_at"]
+	if raw == nil {
+		return true
+	}
+	d, ok := horizonTime(raw)
+	if !ok || d.Time.Year() < 1 || d.Time.Year() > 9999 {
+		return false
+	}
+	// GoalResponse uses Z for UTC and no suffix for a naive datetime.
+	wire := d.ISOFormat()
+	if base, utc := strings.CutSuffix(wire, "+00:00"); utc {
+		wire = base + "Z"
+	}
+	g["horizon_at"] = wire
+	return true
+}
+
+// Only the single-goal response validates stored horizons as Pydantic datetimes.
+// Keep the shared goals.DateTime contract for writes, events and score windows.
+func horizonTime(raw any) (pydantic.DateTime, bool) {
+	switch v := raw.(type) {
+	case time.Time:
+		return pydantic.DateTime{Time: v, Aware: true}, true
+	case int64:
+		return horizonEpoch(v, 0), true
+	case float64:
+		// Pydantic splits a Python float before inferring seconds or milliseconds.
+		// Its fractional part is always an absolute fraction of a second.
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return pydantic.DateTime{}, false
+		}
+		_, fraction := math.Modf(v)
+		return horizonEpoch(int64(math.Floor(v)), math.Abs(fraction)), true
+	case []byte:
+		return horizonText(string(v))
+	case string:
+		return horizonText(v)
+	default:
+		return pydantic.DateTime{}, false
+	}
+}
+
+const epochSecondsLimit = 20_000_000_000
+
+func horizonText(s string) (pydantic.DateTime, bool) {
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return horizonEpoch(n, 0), true
+	}
+	unsigned := strings.TrimLeft(s, "+-")
+	if strings.Trim(unsigned, "0123456789.") != "" {
+		return pydantic.ParseDateTime(s)
+	}
+	// Decimal text is scaled before extracting the fraction, unlike a stored double.
+	n, err := strconv.ParseFloat(s, 64)
+	if err != nil || strings.HasPrefix(unsigned, ".") {
+		return pydantic.DateTime{}, false
+	}
+	if math.Abs(n) > epochSecondsLimit {
+		n /= 1000
+	}
+	whole := math.Floor(n)
+	return horizonEpoch(int64(whole), n-whole), true
+}
+
+func horizonEpoch(whole int64, fraction float64) pydantic.DateTime {
+	t := time.UnixMilli(whole)
+	if whole >= -epochSecondsLimit && whole <= epochSecondsLimit {
+		t = time.Unix(whole, 0)
+	}
+	micros := math.Round(fraction * 1e6)
+	return pydantic.DateTime{Time: t.UTC().Add(time.Duration(micros) * time.Microsecond), Aware: true}
 }

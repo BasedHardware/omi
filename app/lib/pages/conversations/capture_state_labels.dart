@@ -12,6 +12,8 @@ import 'package:omi/services/sockets/pure_polling.dart' show SttBufferingReason;
 /// | [capturing]                  | Capturing                    | live capture from a camera device (photos)     |
 /// | [recording]                  | Recording                    | audio saved for later (no live transcription)  |
 /// | [paused]                     | Paused                       | the reader paused, or the OS interrupted audio (a call, another app) |
+/// | [pausePending]               | Waiting for device…          | the reader paused, but the pendant has not confirmed it and may still record |
+/// | [resumePending]              | Waiting for device…          | the reader resumed, but the pendant has not confirmed it and may still be muted |
 /// | [muted]                      | Muted                        | the device's mic is muted                      |
 /// | [connecting]                 | Connecting…                  | a pendant link is being verified before it can claim Listening |
 /// | [noAudio]                    | No audio from pendant        | the pendant is connected but its audio never arrived and recovery is exhausted |
@@ -30,6 +32,8 @@ enum CaptureDisplayState {
   capturing,
   recording,
   paused,
+  pausePending,
+  resumePending,
   muted,
   connecting,
   noAudio,
@@ -60,6 +64,8 @@ String captureStateLabel(
       return l10n.recording;
     case CaptureDisplayState.paused:
       return l10n.paused;
+    case CaptureDisplayState.pausePending || CaptureDisplayState.resumePending:
+      return l10n.waitingForDevice;
     case CaptureDisplayState.muted:
       return l10n.muted;
     case CaptureDisplayState.connecting:
@@ -129,6 +135,8 @@ CaptureCardCopy captureCardCopy(
     case CaptureDisplayState.paused when micTaken:
       return CaptureCardCopy(l10n.paused,
           detail: l10n.captureMicInUseElsewhere, explanation: l10n.captureMicInterruptedDetail);
+    case CaptureDisplayState.pausePending:
+      return CaptureCardCopy(l10n.waitingForDevice, detail: l10n.captureStillRecording);
     case CaptureDisplayState.noAudio:
       // The pendant link is there but its audio never arrived and recovery is
       // exhausted; the explanation says what the reader can do about it.
@@ -164,6 +172,8 @@ CaptureCardCopy captureCardCopy(
 CaptureDisplayState liveCaptureDisplayState({
   bool audioInterrupted = false,
   bool paused = false,
+  bool pausePending = false,
+  bool resumePending = false,
   bool deviceMuted = false,
   bool pendantNoAudio = false,
   bool pendantUnverified = false,
@@ -174,6 +184,8 @@ CaptureDisplayState liveCaptureDisplayState({
   bool capturingPhotos = false,
 }) {
   if (audioInterrupted) return CaptureDisplayState.paused;
+  if (resumePending) return CaptureDisplayState.resumePending;
+  if (pausePending) return CaptureDisplayState.pausePending;
   if (paused) return deviceMuted ? CaptureDisplayState.muted : CaptureDisplayState.paused;
   // A pendant that owes audio and cannot get it is the capture's own problem, ahead
   // of anything the transcription connection is doing.

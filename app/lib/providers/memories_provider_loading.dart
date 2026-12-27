@@ -12,6 +12,7 @@ extension _MemoriesProviderLoading on MemoriesProvider {
         offset: offset,
         thisDeviceOnly: thisDeviceOnly,
         cursor: cursor,
+        includeOwnSensitive: true,
         retry: _memoriesReadRetry,
       );
 
@@ -39,6 +40,13 @@ extension _MemoriesProviderLoading on MemoriesProvider {
     return _fetchLedgerHistoryRequest(limit: limit, offset: offset);
   }
 
+  /// Shows memories that have not synced yet beside whatever list was read.
+  void _addPendingMemories() {
+    for (final pending in SharedPreferencesUtil().pendingMemories) {
+      if (_memoryIsVisible(pending) && !_memories.any((m) => m.id == pending.id)) _memories.add(pending);
+    }
+  }
+
   Future<void> _loadMemoriesInternal({int limit = 100}) async {
     final generation = _sessionGeneration;
     final loadSequence = ++_loadSequence;
@@ -61,15 +69,14 @@ extension _MemoriesProviderLoading on MemoriesProvider {
     var ledgerHistoryHasMore = false;
     var ledgerHistoryOffset = 0;
     String? ledgerHistoryNextCursor;
+    var siriRows = 0;
     void publishProvisional({bool failed = false}) {
+      // Siri keeps what it was sent, so each page sends its own rows; the finished load sends the whole list once.
+      final arrived = _visibleMemories(all.sublist(siriRows));
+      siriRows = all.length;
+      if (arrived.isNotEmpty) SiriIntegration.current.queueUpsertMemories(arrived);
       _memories = _visibleMemories(all);
-      final pendingMemories = SharedPreferencesUtil().pendingMemories;
-      for (var pending in pendingMemories) {
-        if (_memoryIsVisible(pending) && !_memories.any((m) => m.id == pending.id)) {
-          _memories.add(pending);
-        }
-      }
-      SiriIntegration.current.queueUpsertMemories(_memories);
+      _addPendingMemories();
       _deviceScopeSupported = deviceScopeSupported;
       _loadFailed = failed;
       _loading = false;
@@ -116,8 +123,9 @@ extension _MemoriesProviderLoading on MemoriesProvider {
           final cached = SharedPreferencesUtil().cachedMemories;
           if (cached.isNotEmpty) {
             _memories = _visibleMemories(cached);
-            _setCategories();
           }
+          _addPendingMemories();
+          _setCategories();
           _loading = false;
           _hasLoaded = true;
           _notify();
@@ -273,13 +281,7 @@ extension _MemoriesProviderLoading on MemoriesProvider {
     _ledgerHistoryOffset = ledgerHistoryOffset;
     _ledgerHistoryNextCursor = ledgerHistoryNextCursor;
     _loadFailed = false;
-    // Merge pending memories that haven't synced yet
-    final pendingMemories = SharedPreferencesUtil().pendingMemories;
-    for (var pending in pendingMemories) {
-      if (_memoryIsVisible(pending) && !_memories.any((m) => m.id == pending.id)) {
-        _memories.add(pending);
-      }
-    }
+    _addPendingMemories();
     // Persist the complete server projection, including optional temporal
     // fields, so restart/offline rendering does not silently lose the
     // server's assessment clock or evidence date.

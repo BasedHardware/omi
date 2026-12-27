@@ -55,24 +55,48 @@ func (p *Pointers) raise(channel rules.Channel, generation int64) {
 
 // Resolve implements updates.Pointers.
 func (p *Pointers) Resolve(ctx context.Context, call apix.Call, channel rules.Channel) updates.PointerLookup {
-	if cached, ok := p.cache.Live(ctx, call, rules.MacOS, channel); ok && rules.AcceptCached(cached.Pointer.Generation, p.seen(channel)) {
+	path := pointerPath(rules.MacOS, channel)
+	cached, _, ok, pending := p.cache.read(ctx, call, path, rules.MacOS, channel)
+	if ok && rules.AcceptCached(cached.Pointer.Generation, p.seen(channel)) {
 		return updates.PointerLookup{Found: true, Release: cached, Source: rules.SourcePointerCache}
 	}
 	miss := rules.MissAbsent
+	started := p.cache.clock.Now()
 	release, serving, found, err := p.source.Read(ctx, call, channel)
 	switch {
 	case err != nil:
 		miss = rules.MissInvalid
 	case found && rules.AcceptCached(release.Pointer.Generation, p.seen(channel)):
 		p.raise(channel, release.Pointer.Generation)
-		// A failed cache write is counted by the cache and changes nothing served here.
-		if rememberErr := p.cache.Remember(ctx, call, release, serving); rememberErr != nil && call.Err() != nil {
+		if channel == rules.Beta && p.cache.clock.Now().Sub(started) >= rules.PointerLiveTTL {
 			return updates.PointerLookup{Miss: rules.MissInvalid}
 		}
-		return updates.PointerLookup{Found: true, Release: release, Source: rules.SourcePointer}
+		return p.publish(ctx, call, release, serving)
+	case found && channel == rules.Beta:
+		miss = rules.MissInvalid
 	}
-	if lastGood, _, _, ok := p.cache.LastGood(ctx, call, rules.MacOS, channel); ok && rules.AcceptCached(lastGood.Pointer.Generation, p.seen(channel)) {
+	lastGood, _, ok, lastPending := p.cache.read(ctx, call, path+":lkg", rules.MacOS, channel)
+	if pending || lastPending {
+		return updates.PointerLookup{Miss: rules.MissInvalid}
+	}
+	if ok && rules.AcceptCached(lastGood.Pointer.Generation, p.seen(channel)) {
 		return updates.PointerLookup{Found: true, Release: lastGood, Source: rules.SourcePointerLKG}
 	}
 	return updates.PointerLookup{Miss: miss}
+}
+
+func (p *Pointers) publish(ctx context.Context, call apix.Call, release rules.PointerRelease, serving any) updates.PointerLookup {
+	newer, err := p.cache.publish(ctx, call, release, serving)
+	beta := release.Pointer.Channel == rules.Beta
+	if err != nil && (beta || call.Err() != nil) {
+		return updates.PointerLookup{Miss: rules.MissInvalid}
+	}
+	if beta && newer != "" {
+		winner, _, ok := decodePointer(newer, rules.MacOS, rules.Beta)
+		if !ok || !rules.AcceptCached(winner.Pointer.Generation, p.seen(rules.Beta)) {
+			return updates.PointerLookup{Miss: rules.MissInvalid}
+		}
+		return updates.PointerLookup{Found: true, Release: winner, Source: rules.SourcePointerCache}
+	}
+	return updates.PointerLookup{Found: true, Release: release, Source: rules.SourcePointer}
 }

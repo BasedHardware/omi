@@ -152,9 +152,13 @@ class AppMetadataWidget extends StatelessWidget {
                                   children: [
                                     FaIcon(FontAwesomeIcons.camera, color: OmiColors.textTertiary, size: 24),
                                     const SizedBox(height: 6),
-                                    Text(
-                                      '${l10n.appIconLabel}*',
-                                      style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
+                                    Flexible(
+                                      child: Text(
+                                        '${l10n.appIconLabel}*',
+                                        textAlign: TextAlign.center,
+                                        style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
+                                        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.8),
+                                      ),
                                     ),
                                   ],
                                 ),

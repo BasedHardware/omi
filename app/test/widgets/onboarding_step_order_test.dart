@@ -33,6 +33,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/retention_tuning.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/utils/enums.dart';
 
 const _uid = 'order-uid';
@@ -94,7 +95,16 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   List<TranscriptSegment> get segments => const [];
   @override
-  bool get isPaused => false;
+  bool isPaused = false;
+  int resumes = 0;
+  bool failResume = false;
+  @override
+  Future<void> resumeCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {
+    if (failResume) throw StateError('the pendant did not answer');
+    resumes++;
+    isPaused = false;
+  }
+
   @override
   bool suppressShortCaptureNotice = false;
   @override
@@ -127,6 +137,7 @@ Future<_Devices> _open(
   WidgetTester tester, {
   Future<void> Function()? afterPairing,
   VoidCallback? onComplete,
+  _Capture? capture,
 }) async {
   // The rows are laid out in the test font, whose glyphs are wider than the app's.
   tester.view.physicalSize = const Size(800 * 3, 1000 * 3);
@@ -138,7 +149,7 @@ Future<_Devices> _open(
     providers: [
       ChangeNotifierProvider<DeviceProvider>.value(value: devices),
       ChangeNotifierProvider<OnboardingProvider>(create: (_) => _Pairing()),
-      ChangeNotifierProvider<CaptureProvider>(create: (_) => _Capture()),
+      ChangeNotifierProvider<CaptureProvider>(create: (_) => capture ?? _Capture()),
       ChangeNotifierProvider<ConversationProvider>(create: (_) => _Conversations()),
       ChangeNotifierProvider<HomeProvider>(create: (_) => HomeProvider()),
       ChangeNotifierProvider<UsageProvider>(create: (_) => _Usage()),
@@ -462,6 +473,45 @@ void main() {
       await _save(DeviceGateFlowStep.connect);
       return _open(tester, afterPairing: afterPairing);
     }
+
+    testWidgets('an Omi connected here records, whatever pause the phone still held', (tester) async {
+      await _save(DeviceGateFlowStep.connect);
+      final capture = _Capture()..isPaused = true;
+      final devices = await _open(tester, capture: capture);
+      expect(capture.isPaused, isTrue, reason: 'nothing connected yet');
+      devices.connect();
+      await _settle(tester);
+      expect(_training, findsOneWidget);
+      expect(capture.isPaused, isFalse);
+      expect(capture.resumes, 1);
+    });
+
+    testWidgets('a pause that cannot be lifted says so and can be tried again', (tester) async {
+      await _save(DeviceGateFlowStep.connect);
+      final capture = _Capture()
+        ..isPaused = true
+        ..failResume = true;
+      final devices = await _open(tester, capture: capture);
+      devices.connect();
+      await _settle(tester);
+      expect(_training, findsOneWidget);
+      expect(capture.isPaused, isTrue);
+      capture.failResume = false;
+      await tester.tap(find.text('Try Again'));
+      await _settle(tester);
+      expect(capture.isPaused, isFalse);
+    });
+
+    testWidgets('a pause made after Connect stays when the Omi comes back', (tester) async {
+      await _connectedHere();
+      await _save(DeviceGateFlowStep.training);
+      final capture = _Capture()..isPaused = true;
+      final devices = await _open(tester, capture: capture);
+      devices.connect();
+      await _settle(tester);
+      expect(_training, findsOneWidget);
+      expect(capture.resumes, 0);
+    });
 
     testWidgets('an offer comes first, then the training', (tester) async {
       final offer = Completer<void>();

@@ -61,6 +61,7 @@ class UsageProvider with ChangeNotifier {
     Future<String?> Function()? deviceTimeZone,
     UsageRequest? usageRequest,
     Future<UserSubscriptionResponse?> Function()? subscriptionRequest,
+    Future<Map<String, String>?> Function()? portalRequest,
     Future<Map<String, dynamic>?> Function()? availablePlansRequest,
     ProcessingBacklogRequest? processBacklogRequest,
     CloudHeldProcessRequest? cloudHeldProcessRequest,
@@ -73,6 +74,7 @@ class UsageProvider with ChangeNotifier {
         _deviceTimeZone = deviceTimeZone ?? getUsageDeviceTimeZone,
         _usageRequest = usageRequest ?? getUserUsage,
         _subscriptionRequest = subscriptionRequest ?? getUserSubscription,
+        _portalRequest = portalRequest ?? createCustomerPortalSession,
         _availablePlansRequest = availablePlansRequest ?? getAvailablePlans,
         _processBacklogRequest = processBacklogRequest ?? processProcessingBacklog,
         _cloudHeldProcessRequest = cloudHeldProcessRequest ?? postCloudHeldAudioProcess,
@@ -82,6 +84,7 @@ class UsageProvider with ChangeNotifier {
   final Future<String?> Function() _deviceTimeZone;
   final UsageRequest _usageRequest;
   final Future<UserSubscriptionResponse?> Function() _subscriptionRequest;
+  final Future<Map<String, String>?> Function() _portalRequest;
   final Future<Map<String, dynamic>?> Function() _availablePlansRequest;
   final SubscriptionCodeRequest _redeemCodeRequest;
   final DateTime Function() _now;
@@ -264,6 +267,7 @@ class UsageProvider with ChangeNotifier {
         ..._subscription!.toJson(),
         'processing_backlog': snapshot.toJson(),
       });
+      if (snapshot.isCapped) unawaited(fetchSubscription(fresh: true)); // A refusal carries no counts.
       _backlogIdempotencyKey = null; // A validated success definitively acknowledges this action.
       _scheduleBacklogRefresh();
       notifyListeners();
@@ -452,6 +456,7 @@ class UsageProvider with ChangeNotifier {
   bool _isUsageLoading = false;
   bool _isSubscriptionLoading = false;
   bool _isPaymentLoading = false;
+  bool get isPaymentLoading => _isPaymentLoading;
   bool get isLoading => _isUsageLoading || _isSubscriptionLoading || _isPaymentLoading;
 
   String? _error;
@@ -668,6 +673,7 @@ class UsageProvider with ChangeNotifier {
     _playManageFollowUp = null;
     _openedPlayManage = false;
     _lastResumeRefreshAt = null;
+    _subscriptionFetch = null; // The next account's read must not join this one's.
     _freshFetch = null;
     _isProcessingBacklog = false;
     TranscriptionAllowanceCache.clear();
@@ -695,6 +701,7 @@ class UsageProvider with ChangeNotifier {
     _usageFetchInFlight = null;
     _availablePlans = null;
     _playOffers = null;
+    _newOwnerOffer = null;
     _playPendingSent = false;
     _error = null;
     _subscriptionReadFailed = false;
@@ -771,14 +778,15 @@ class UsageProvider with ChangeNotifier {
       if (!fresh) return inflight;
       final generation = _sessionGeneration;
       return _freshFetch ??= inflight.then((_) async {
+        if (generation != _sessionGeneration) return;
         _freshFetch = null;
-        if (generation == _sessionGeneration) await fetchSubscription();
+        await fetchSubscription();
       });
     }
     final completer = Completer<void>();
-    _subscriptionFetch = completer.future;
+    final fetch = _subscriptionFetch = completer.future;
     _fetchSubscription().whenComplete(() {
-      _subscriptionFetch = null;
+      if (identical(_subscriptionFetch, fetch)) _subscriptionFetch = null;
       completer.complete();
     });
     return completer.future;
@@ -1239,20 +1247,22 @@ class UsageProvider with ChangeNotifier {
   Future<Map<String, String>?> openCustomerPortal() async {
     if (_isPaymentLoading) return null;
 
+    final session = _sessionGeneration;
     _isPaymentLoading = true;
-    _error = null;
     notifyListeners();
 
     try {
-      final sessionData = await createCustomerPortalSession();
-      return sessionData;
+      final sessionData = await _portalRequest();
+      return session == _sessionGeneration ? sessionData : null;
     } catch (e) {
-      _error = 'Failed to open customer portal. Please try again.';
-      Logger.debug('Error opening customer portal: $e');
+      // Portal failures have their own retry. Keep usage errors and session URLs out of it.
+      Logger.debug('Error opening customer portal: ${e.runtimeType}');
       return null;
     } finally {
-      _isPaymentLoading = false;
-      notifyListeners();
+      if (session == _sessionGeneration) {
+        _isPaymentLoading = false;
+        notifyListeners();
+      }
     }
   }
 }

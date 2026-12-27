@@ -64,7 +64,7 @@ class Ref:
 
     document = collection
 
-    def get(self):
+    def get(self, transaction=None):
         data = self.rows.get(self.path)
         return SimpleNamespace(exists=data is not None, to_dict=lambda: data)
 
@@ -74,6 +74,9 @@ class Ref:
         if self.path in self.rows:
             raise AlreadyExists('synthetic existing tombstone')
         self.rows[self.path] = data
+
+    def update(self, data):
+        self.rows[self.path].update(data)
 
     def delete(self):
         self.rows.pop(self.path, None)
@@ -88,10 +91,13 @@ def test_tombstone_precedes_batch_cleanup_and_failure_is_retryable(monkeypatch, 
     batch = SimpleNamespace(delete=staged.append, commit=lambda: [ref.delete() for ref in staged])
     client = SimpleNamespace(collection=lambda key: Ref(rows, key), batch=lambda: batch)
     monkeypatch.setattr(conversation_tombstones, 'db', client)
+    transaction = SimpleNamespace(create=Ref.create, update=Ref.update)
+    monkeypatch.setattr(conversation_tombstones, '_in_transaction', lambda _client, body: body(transaction))
 
     def reject(uid, **kwargs):
         assert kwargs == {'conversation_id': 'c'}
         assert 'users/u/deleted_conversations/c' in rows
+        assert rows['users/u/conversations/c']['deleted'] is True
         raise RuntimeError('synthetic cleanup failure')
 
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', reject)
@@ -103,6 +109,7 @@ def test_tombstone_precedes_batch_cleanup_and_failure_is_retryable(monkeypatch, 
 def test_account_purge_stops_before_recursive_wipe_if_batch_erasure_fails(monkeypatch):
     client, recursive = MagicMock(), MagicMock()
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: MagicMock())
+    monkeypatch.setattr('database.user_data_deletion._creator_owned_apps', lambda _uid, _client: [])
     monkeypatch.setattr('database.user_data_deletion.read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', MagicMock(side_effect=RuntimeError('retry')))
     with pytest.raises(RuntimeError, match='retry'):
@@ -177,7 +184,6 @@ def test_only_an_account_wipe_sweeps_the_go_staging_prefix(monkeypatch, reason):
     client = MagicMock()
     client.bucket.return_value.list_blobs.side_effect = list_blobs
     monkeypatch.setattr('utils.other.local_storage.create_storage_client', lambda: client)
-    monkeypatch.setattr('database.pendant_journal_erasure.erase_owner', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_record_wal_owner', lambda *a: None)
     monkeypatch.setattr(purge.queries, 'owner_documents', lambda *a, **k: [])
     monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
@@ -232,6 +238,9 @@ def test_account_purge_erases_cohort_membership_and_retries_failures(monkeypatch
     data_plane = MagicMock(name='data_plane_client')
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr('database.user_data_deletion.read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
+    monkeypatch.setattr(
+        'database.user_data_deletion.read_global_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset()
+    )
     monkeypatch.setattr('database.user_data_deletion.purge_plugin_user_state', lambda *_a: None)
     client.collection.return_value.document.return_value.get.return_value.exists = False
     audit = MagicMock(name='go_finalization_audit')
@@ -255,7 +264,9 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     user_ref = MagicMock()
     user_ref.get.return_value.exists = False
     user_ref.collections.return_value = []
-    client.collection.side_effect = lambda name: {'plugins_data': plugins, 'users': users}[name]
+    drafts = MagicMock()
+    collections = {'plugins_data': plugins, 'users': users, 'marketplace_drafts': drafts}
+    client.collection.side_effect = collections.__getitem__
     users.document.return_value = user_ref
 
     app_ref = MagicMock()
@@ -269,12 +280,16 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     delete_generic_cache = MagicMock()
     delete_app_cache = MagicMock()
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
-    monkeypatch.setattr(
-        'database.user_data_deletion._creator_owned_apps',
-        lambda uid, _client: [('creator-app', {'id': 'creator-app'})] if uid == 'creator' else [],
-    )
+    app = MagicMock(id='creator-app', reference=app_ref)
+    app.to_dict.return_value = {}
+    plugins.where.return_value.stream.return_value = [app]
+    orphan = MagicMock()
+    drafts.where.return_value.stream.return_value = [orphan]
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr('database.user_data_deletion.read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
+    monkeypatch.setattr(
+        'database.user_data_deletion.read_global_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset()
+    )
     monkeypatch.setattr('database.user_data_deletion.purge_plugin_user_state', lambda *_a: None)
     monkeypatch.setattr('database.user_data_deletion.delete_generic_cache', delete_generic_cache)
     monkeypatch.setattr('database.user_data_deletion.delete_app_cache_by_id', delete_app_cache)
@@ -287,7 +302,10 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
 
     assert purge_user_subtree('creator', client, recursive)['status'] == 'ok'
 
-    plugins.document.assert_called_once_with('creator-app')
+    drafts.document.assert_called_once_with('creator-app')
+    drafts.document.return_value.delete.assert_called_once_with()
+    assert drafts.where.call_args.kwargs['filter'].value == 'creator'
+    orphan.reference.delete.assert_called_once_with()
     assert [call.args[0] for call in recursive.call_args_list] == [api_keys, reviews]
     assert all(call.kwargs == {'client': client} for call in recursive.call_args_list)
     app_ref.delete.assert_called_once_with()
@@ -295,6 +313,10 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     delete_generic_cache.assert_called_once()
     # Every instance drops its catalog copy, and only after the creator's apps are gone.
     assert invalidated_after_app_delete == [True]
+    drafts.document.return_value.delete.side_effect = RuntimeError('retry draft')
+    with pytest.raises(RuntimeError, match='retry draft'):
+        purge_user_subtree('creator', client, recursive)
+    app_ref.delete.assert_called_once_with()
 
 
 def test_from_segments_ttl_policy_is_separately_reviewable_and_defaults_do_not_expand_batch_scope():

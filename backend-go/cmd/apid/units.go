@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"log/slog"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/entitlementstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
@@ -19,7 +21,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrationsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/phonecallstore"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/pilotstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pipelinehttpstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/screenframestore"
@@ -44,7 +45,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/memories"
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls"
-	"github.com/BasedHardware/omi/backend-go/internal/api/pilot"
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
@@ -114,6 +114,17 @@ func (b *batch) entitlements() (apix.Unit, error) {
 	return entitlements.Unit(entitlements.Ports{Store: entitlementstore.NewUsage(b.docs), Clock: clock.System{}}), nil
 }
 
+func (b *batch) integrationWrites() (apix.Unit, error) {
+	if b.docs == nil {
+		return integrations.Writes(nil, nil), nil
+	}
+	store, err := integrationsstore.New(b.docs, b.redis)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return integrations.Writes(store, clock.System{}), nil
+}
+
 func (b *batch) integrations() (apix.Unit, error) {
 	if b.docs == nil {
 		return integrations.UserUnit(integrations.Handlers{}), nil
@@ -167,14 +178,22 @@ func (b *batch) conversations() (apix.Unit, error) {
 		}
 		b.conversationReads = m
 	}
+	list := b.listConfig()
+	list.Redis = homemode.RedisExists(b.redis)
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).WithList(list, clock.System{}, b.conversationReads)
+	return conversations.Unit(views, clock.System{}), nil
+}
+
+func (b *batch) listConfig() conversationviews.ListConfig {
 	list := b.conversationList
 	if b.flags != nil {
-		list.ExperimentEnabled = syncreceipts.Gate{Snapshot: b.flags.Snapshot}.Enabled
+		gate := syncreceipts.Gate{Snapshot: b.flags.Snapshot}
+		list.ExperimentEnabled = gate.Enabled
+		list.FreeHistory = func(ctx context.Context, call apix.Call) (string, bool) {
+			return gate.FreshPayload(ctx, call, historygate.Key, historygate.MaxFlagAge)
+		}
 	}
-	list.Redis = homemode.RedisExists(b.redis)
-	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
-		WithList(list, clock.System{}, b.conversationReads)
-	return conversations.Unit(views, clock.System{}), nil
+	return list
 }
 
 // taskPresence serves the one pure-read route of pipelinehttp. Presence reads the document
@@ -189,7 +208,7 @@ func (b *batch) taskPresence() (apix.Unit, error) {
 
 func (b *batch) folders() (apix.Unit, error) {
 	s := folderstore.New(b.docs, newID)
-	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.conversationList, clock.System{}, nil)
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.listConfig(), clock.System{}, nil)
 	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: views, Clock: clock.System{}}), nil
 }
 
@@ -244,10 +263,6 @@ func (b *batch) users() (apix.Unit, error) {
 	return users.Unit(users.Ports{Store: userstore.New(b.docs, b.redis, "1", slog.Default()), Clock: clock.System{}}), nil
 }
 
-func (b *batch) pilot() (apix.Unit, error) {
-	return pilot.Unit(pilotstore.New(b.docs, b.redis, clock.System{})), nil
-}
-
 func (b *batch) notifications() (apix.Unit, error) {
 	s := usernotificationstore.New(b.docs)
 	return usernotifications.Unit(s, s, usernotificationstore.NewActivity(s, b.redis, clock.System{}, slog.Default())), nil
@@ -256,6 +271,7 @@ func (b *batch) notifications() (apix.Unit, error) {
 func (b *batch) content() (apix.Unit, error) {
 	c := clock.System{}
 	s := usercontentstore.New(b.docs, b.redis, c, rand.Text)
+	b.bindPeople(s)
 	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: s, Profiles: s, People: s}, c)
 	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{})
 	v := usercontent.SliceBUnit(extra, extra)

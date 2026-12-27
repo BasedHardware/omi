@@ -73,13 +73,15 @@ read 2 waits on the shared privacy lock and then retires or purges the
 committed rows, exactly as one landing after the reply would. No result is
 cached across requests.
 
-For a new one-target upload, the walks take 16 reads, down from 34; an exact
+For a new one-target upload, the walks take 16 reads, down from 34, and the
+v3 verdict two more (the deletion marker and `rollout_cohorts/{uid}`, cached
+for a minute); an exact
 replay takes 8, down from 24. Record discovery adds two reads first. A
-no-target upload with the open gate takes 12 and 6. The ordinary POST wave
+no-target upload with the open gate takes 14 and 6. The ordinary POST wave
 reads the stage ramp once per request under the barriers. A rollout change
 applies to the next request, including an exact retry. Both walks still
 check the owner and custody documents. With a cold deletion gate this costs
-12 reads on admission and 7 on replay (TestUploadWaveColdGateBudget).
+15 reads on admission and 7 on replay (TestUploadWaveColdGateBudget).
 Other paths read the ramp on both walks. No path writes to Firestore. cmd/apid
 TestSyncUploadFirestoreBudget counts these reads on the emulator.
 TestSyncUploadPreStagingFence revokes custody between Preflight and Submit
@@ -159,6 +161,12 @@ not grant them. Without them the database refuses every repair.
 Account for all replicas before increasing the stable owner percentage.
 Set open false to stop repairs. Keep readers upgraded while accepted work
 drains. Leave the global ramp and intake control unchanged.
+
+Before opening it, cut a retry by its receipt here too. backend-sync can commit
+a receipt whose pieces are not the decoded files (SCA-10803: repeated audio is
+covered, the rest is sent as slices). This path decodes each file whole, so its
+handle would not match and every retry would be refused. `Store.RepeatReceipt`
+returns the pieces to cut by.
 
 Only the original owner and exact committed upload can repair a missing
 unsettled GPU chunk. Skip live or ambiguous device matches, refunded usage,

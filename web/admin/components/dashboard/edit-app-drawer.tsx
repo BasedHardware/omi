@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
+import { isPersona } from "@/lib/app-rows";
 import type { OmiApp } from "@/lib/services/omi-api/types";
 import { useAuthFetch } from "@/hooks/useAuthToken";
 import { Loader2, Save, UploadCloud } from "lucide-react";
@@ -172,6 +173,9 @@ export function EditAppDrawer({
                 id="description"
                 rows={4}
                 value={description}
+                placeholder={
+                  isPersona(app) ? "Written by Omi, not shown" : undefined
+                }
                 onChange={(e) => setDescription(e.target.value)}
               />
             </div>
@@ -207,6 +211,7 @@ export function EditAppDrawer({
                   id="persona_prompt"
                   rows={3}
                   value={personaPrompt}
+                  placeholder="Written by Omi, not shown. Text entered here replaces it."
                   onChange={(e) => setPersonaPrompt(e.target.value)}
                 />
               </div>

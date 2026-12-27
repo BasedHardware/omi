@@ -1,6 +1,6 @@
 # pushdcustody: private-cloud audio windows in GCS
 
-Implements pushd's `custodian` on the GCS JSON API: the unframed path of
+Implements pushd's `custodian` on the GCS JSON API: both PCM paths of
 `audio_outbox.commit_pcm_window` → `commit_capture` → `storage.archive_capture_bytes`. By default one
 window becomes `raw-live/{uid}/{name}/{sha256}.bin[.enc]` and then
 `audio-outbox/{uid}/{name}/{manifest sha256}.bin[.enc]` in the private-cloud-sync bucket.
@@ -17,9 +17,11 @@ without writing replacements. To stop new assignments, set
 `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT=0` and keep discovery on. To disable the
 Go path entirely, return traffic to Python before switching off the Go opt-in.
 
-This writer omits framed packs (`frame_schema`, a cohort flag), FLAC
-compaction, and the live-privacy lease. Each is optional in Python; this writer produces what
-Python produces with them off. The window buffering, record barrier and projection queue that
+Framed packs include the media-addressed manifest path and validate the frame
+timeline. With `AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED` true (default), one
+encoder per process may store FLAC after decoding verifies every byte and the
+result saves at least five percent. PCM remains the fallback. The writer checks
+the owner for each write, without caching an allow decision across writes. The window buffering, record barrier and projection queue that
 call this writer belong to the session engine and are not here.
 
 | Rule | Test |

@@ -5,7 +5,9 @@ live subscription and clears any scheduled cancellation, so the reader stays sub
 """
 
 import logging
+from calendar import monthrange
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 import stripe
@@ -67,6 +69,26 @@ def _has_cancel_offer(sub: Any, customer: Any) -> bool:
     )
 
 
+def _has_fixed_end(sub: Any) -> bool:
+    """Whether this monthly plan ends on a date of its own (``cancel_at``: a refund, a Support correction).
+
+    A fixed end at the paid month's end is an ordinary cancellation (Stripe's portal can write it that way); the
+    offer may undo it. Any other date, earlier or later, stays. Stripe reports an earlier end as
+    ``current_period_end`` too, so the month's own end is computed here.
+    """
+    end = _get(sub, 'cancel_at')
+    if not end or _get(sub, 'cancel_at_period_end') is True:
+        return False
+    period_start = _get(sub, 'current_period_start')
+    if not period_start:
+        return True  # cannot tell: keep the end
+    start = datetime.fromtimestamp(period_start, timezone.utc)
+    anchor = datetime.fromtimestamp(_get(sub, 'billing_cycle_anchor') or period_start, timezone.utc)
+    year, month = (start.year + 1, 1) if start.month == 12 else (start.year, start.month + 1)
+    month_end = start.replace(year=year, month=month, day=min(anchor.day, monthrange(year, month)[1]))
+    return end != int(month_end.timestamp())
+
+
 def evaluate(sub: Any, customer: Any) -> RetentionOffer:
     """Pure eligibility check over a retrieved Stripe subscription (with price) and its customer."""
     if sub is None:
@@ -94,6 +116,9 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
     recurring = _get(price, 'recurring') or {}
     if _get(recurring, 'interval') != 'month' or int(_get(recurring, 'interval_count', 1) or 1) != 1:
         return _ineligible('not_monthly')
+    # Accepting clears cancel_at: Stripe would renew the plan, and bill the time after an earlier end.
+    if _has_fixed_end(sub):
+        return _ineligible('fixed_end')
     amount = _get(price, 'unit_amount')
     currency = _get(price, 'currency')
     try:
@@ -209,6 +234,7 @@ def _apply(subscription_id: str) -> None:
             subscription_id,
             discounts=[{'coupon': COUPON_ID}],
             cancel_at_period_end=False,
+            proration_behavior='none',
             metadata={offer_redemption.STAY_APPLIED: '1'},
             idempotency_key=f'retention-apply-{subscription_id}',
         )

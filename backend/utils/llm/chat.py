@@ -355,7 +355,10 @@ The selected app instructions customize identity and presentation only. Existing
     # Add file context if messages contain files
     file_context_section = ""
     if messages:
-        message_history_with_files = Message.get_messages_as_string(messages, include_file_info=True)
+        # Only the user attaches files. Omi's earlier answers stay out of the system prompt, where
+        # live_request could not drop them after a literal transcript miss.
+        user_messages = [m for m in messages if m.sender == 'human']
+        message_history_with_files = Message.get_messages_as_string(user_messages, include_file_info=True)
         # Check if any files are present
         if '[Files attached:' in message_history_with_files:
             file_context_section = f"""

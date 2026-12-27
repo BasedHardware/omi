@@ -19,7 +19,10 @@ import (
 // from the same environment Python's pusher reads.
 
 // newC1Windows is C1's per-socket buffer behind the windowBuffer port.
-func newC1Windows(sampleRate int, root string, timelineV2 bool) windowBuffer {
+func newC1Windows(sampleRate int, root string, timelineV2, framed bool) windowBuffer {
+	if framed {
+		return pushd.NewFramedWindowBuffer(root, clock.System{})
+	}
 	return pushd.NewWindowBuffer(sampleRate, root, timelineV2)
 }
 
@@ -27,9 +30,9 @@ func newC1Windows(sampleRate int, root string, timelineV2 bool) windowBuffer {
 // are, with Seal's outcome and the lease converted to the session's types.
 type recordStore struct{ pushdrecord.Store }
 
-func (r recordStore) Seal(ctx context.Context, uid, cid string) (sealOutcome, error) {
-	outcome, err := r.Store.Seal(ctx, uid, cid)
-	return sealOutcome(outcome), err
+func (r recordStore) Seal(ctx context.Context, uid, cid string) (sealOutcome, pushdrecord.Projection, error) {
+	outcome, published, err := r.Store.Seal(ctx, uid, cid)
+	return sealOutcome(outcome), published, err
 }
 
 func (r recordStore) Lease(uid string) tokenLease {
@@ -53,6 +56,11 @@ type recordSettings struct {
 // TTL, and OMI_ENV_STAGE for the batch job namespace.
 func readRecordSettings(lookup lookupEnv) (recordSettings, error) {
 	get := func(key string) string { v, _ := lookup(key); return strings.TrimSpace(v) }
+	raw, _ := lookup("RECORD_REPAIR_HOLD_MANIFEST_JSON")
+	held, err := pushdrecord.ParseRepairMembership(get("RECORD_REPAIR_HOLD_REVISION"), raw)
+	if err != nil {
+		return recordSettings{}, err
+	}
 	s := recordSettings{
 		pod: get("HOSTNAME"),
 		leases: pushdrecord.LeaseSettings{
@@ -62,6 +70,7 @@ func readRecordSettings(lookup lookupEnv) (recordSettings, error) {
 			DeployedAt:      get("RECORD_TOKEN_LEASE_DEPLOYED_AT"),
 		},
 		config: pushdrecord.Config{
+			Held:         held,
 			Stage:        strings.ToLower(get("OMI_ENV_STAGE")),
 			RefusedStamp: refusedStamp(lookup),
 			NativeWake:   defaultOn(get("PUSHER_RECORD_SEAL_WAKE_ENABLED")),

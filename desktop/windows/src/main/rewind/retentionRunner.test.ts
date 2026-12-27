@@ -10,7 +10,9 @@ const state = vi.hoisted(() => ({
 
 vi.mock('../ipc/db', () => ({ deleteRewindFramesOlderThan: () => state.removed }))
 vi.mock('./captureService', () => ({ getRewindSettings: () => ({ retentionDays: 30 }) }))
+vi.mock('./accountData', () => ({ pruneInactiveRewind: vi.fn() }))
 vi.mock('./paths', () => ({ rewindRoot: () => state.root }))
+vi.mock('electron', () => ({ app: {} }))
 
 import { pruneRewindOnce } from './retentionRunner'
 
@@ -35,10 +37,18 @@ describe('Rewind retention boundary', () => {
     const linked = join(root, 'linked')
     const reparseTarget = join(outside, 'linked.jpg')
     await Promise.all([mkdir(root), mkdir(outside)])
-    await Promise.all([writeFile(valid, Buffer.from('valid')), writeFile(escaped, Buffer.from('outside')), writeFile(reparseTarget, Buffer.from('linked'))])
+    await Promise.all([
+      writeFile(valid, Buffer.from('valid')),
+      writeFile(escaped, Buffer.from('outside')),
+      writeFile(reparseTarget, Buffer.from('linked'))
+    ])
     await symlink(outside, linked, process.platform === 'win32' ? 'junction' : 'dir')
     state.root = root
-    state.removed = [{ imagePath: valid }, { imagePath: escaped }, { imagePath: join(linked, 'linked.jpg') }]
+    state.removed = [
+      { imagePath: valid },
+      { imagePath: escaped },
+      { imagePath: join(linked, 'linked.jpg') }
+    ]
 
     await expect(pruneRewindOnce()).resolves.toBe(3)
 

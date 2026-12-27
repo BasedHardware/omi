@@ -131,6 +131,18 @@ class OpenAIGatewayBoundaryTest(unittest.TestCase):
         self.assertFalse(bindings('llm_gateway: {env: {OPENAI_API_KEY: secret}}'))
         self.assertFalse(go_signals('// get("https://api.deepgram.com/")'))
 
+    def test_only_the_routine_trigger_of_a_persons_own_claude_is_accepted(self):
+        routine = 'https://api.anthropic.com/v1/claude_code/routines/'
+        self.assertFalse(python_signals(f'def url(id): return f"{routine}{{id}}/fire"'))
+        for other in (
+            'https://api.anthropic.com/v1/messages',
+            'https://api.anthropic.com/v1/claude_code/sessions',
+            f'{routine}x https://api.anthropic.com/v1/messages',
+        ):
+            with self.subTest(other=other):
+                self.assertTrue(python_signals(f'post("{other}")'))
+                self.assertTrue(python_signals(f'URL = "{other}"'))
+
     def test_paid_modulate_endpoint_is_grandfathered_only_in_its_original_scope(self):
         for path, old, extra in (
             (
@@ -171,6 +183,43 @@ class OpenAIGatewayBoundaryTest(unittest.TestCase):
         old = 'import direct "github.com/anthropics/anthropic-sdk-go"\nfunc old() { direct.NewClient() }'
         self.assertTrue(go_signals(old + '\nfunc fresh() { direct.NewClient() }') - go_signals(old))
         self.assertTrue(go_signals('import "google.golang.org/genai"'))
+
+    def test_forbidden_env_list_values_only_are_exempt(self):
+        # Removing a vendor key via a flat list directly under forbidden_env passes.
+        self.assertFalse(bindings('job:\n  forbidden_env:\n    - SONIOX_API_KEY\n    - DEEPGRAM_API_KEY\n'))
+
+        # The same key in env, in secrets, or in any other list still fails.
+        self.assertTrue(bindings('job:\n  env:\n    SONIOX_API_KEY: "1"\n'))
+        self.assertTrue(bindings('job:\n  secrets:\n    SONIOX_API_KEY:\n      secret: SONIOX_API_KEY\n'))
+        self.assertTrue(bindings('job:\n  other_list:\n    - SONIOX_API_KEY\n'))
+
+        # A mapping under forbidden_env, or non-string entries inside a forbidden_env list, still fail.
+        self.assertTrue(bindings('job:\n  forbidden_env:\n    SONIOX_API_KEY: "1"\n'))
+        self.assertTrue(bindings('job:\n  forbidden_env:\n    - {SONIOX_API_KEY: "1"}\n'))
+        self.assertTrue(bindings('job:\n  forbidden_env:\n    - [SONIOX_API_KEY]\n'))
+
+        # Adding a key to both forbidden_env and env still fails on the env binding.
+        both = 'job:\n  forbidden_env:\n    - SONIOX_API_KEY\n  env:\n    SONIOX_API_KEY: "1"\n'
+        self.assertTrue(bindings(both))
+
+        # End-to-end diff check via new_access: adding to forbidden_env passes, adding to env fails.
+        base = 'job:\n  forbidden_env: []\n'
+        with patch.object(
+            boundary,
+            'changed',
+            return_value=[
+                ('backend/deploy/runtime_env/_base.yaml', base, 'job:\n  forbidden_env:\n    - SONIOX_API_KEY\n')
+            ],
+        ):
+            self.assertEqual(list(boundary.new_access('base')), [])
+        with patch.object(
+            boundary,
+            'changed',
+            return_value=[('backend/deploy/runtime_env/_base.yaml', base, both)],
+        ):
+            errors = list(boundary.new_access('base'))
+            self.assertEqual(len(errors), 1)
+            self.assertIn('SONIOX_API_KEY', errors[0])
 
 
 if __name__ == '__main__':

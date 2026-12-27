@@ -1,0 +1,230 @@
+"""Which conversations go along when a conversation that lists them is erased.
+
+A merged conversation lists its sources in ``sync_merged_from``, and erasing it erases them. A source can move on
+while that list stays: a merge that stops half way has already pointed it at the next conversation. Its files, its
+row and the pointer then belong to that living conversation.
+
+The pointers of a source can also break off: it has no row and no mark, or they lead to nothing. It then goes with
+the conversation that lists it, unless a living conversation lists it too. That is read in the transaction that
+decides, so no merge can take the source in between.
+"""
+
+import logging
+from typing import Any, Iterable, Mapping, Optional
+
+from google.api_core.exceptions import GoogleAPICallError, RetryError
+from google.cloud import firestore
+from prometheus_client import Counter
+
+from database import _client
+from database import conversation_tombstones as tombstones
+from database.conversation_tombstones import COLLECTION as TOMBSTONES
+from database.go_conversation_purge import (
+    ERASED_WITH,
+    GO_SESSION_BINDING,
+    UNLISTED,
+    UNRESOLVED_SOURCES,
+    arm,
+    follow_merge,
+    merge_end,
+    moved_by_its_mark,
+)
+
+logger = logging.getLogger(__name__)
+BROKEN = ('no_row', 'no_pointer', 'dead_end', 'loop')
+SOURCES = Counter(
+    'omi_sync_merged_sources_total',
+    'Checked sources of an erased conversation that had moved on, or whose pointers broke off, by what became of them',
+    ['outcome', 'reason'],
+)
+SOURCES.labels('kept', 'moved')
+SOURCES.labels('kept', 'unreadable_links')
+SOURCES.labels('waiting', 'held_merge')
+SOURCES.labels('waiting', 'hop_limit')
+SOURCES.labels('passed_on', 'hop_limit')
+for _outcome in ('erased', 'listed', 'passed_on', 'waiting'):
+    for _reason in BROKEN:
+        SOURCES.labels(_outcome, _reason)
+FIELDS = (
+    'deleted',
+    'sync_merged_into',
+    'sync_merged_from',
+    'created_at',
+    'started_at',
+    'external_data',
+    GO_SESSION_BINDING,
+)
+# Every list on which a conversation can name another whose words it holds.
+LISTS = (
+    'sync_merged_from',
+    UNRESOLVED_SOURCES,
+    'v3_recording_ids',
+    'external_data.merge_metadata.source_conversation_ids',
+    'external_data.merge_metadata.earlier_source_ids',
+)
+_LISTING_PAGE = 20
+_LISTING_PAGES = 3
+
+
+NAMES = ('sync_merged_from', UNRESOLVED_SOURCES)
+
+
+def named_by(row: Mapping[str, Any]) -> list[Any]:
+    """The sources a conversation's row names: its own and what earlier merges passed on to it."""
+    return [cid for field in NAMES for cid in tombstones.source_list(row.get(field))]
+
+
+def _open_merge(client: Any, uid: str, source: str, tx: Any) -> bool:
+    """Whether a merge of this source can still move it. A finished merge and one that gave up cannot."""
+    from database.conversation_merge_jobs import COLLECTION, KIND
+
+    jobs = (
+        client.collection(COLLECTION)
+        .where(filter=firestore.FieldFilter('conversation_ids', 'array_contains', source))
+        .where(filter=firestore.FieldFilter('uid', '==', uid))
+        .where(filter=firestore.FieldFilter('kind', '==', KIND))
+    )
+    if list(jobs.where(filter=firestore.FieldFilter('phase', '==', 'held')).limit(1).stream(transaction=tx)):
+        raise tombstones.HeldMerge('a merge awaits a decision')
+    for status in ('queued', 'leased'):
+        if list(jobs.where(filter=firestore.FieldFilter('status', '==', status)).limit(1).stream(transaction=tx)):
+            return True
+    return False
+
+
+def listed_by_a_living(client: Any, uid: str, source: str, besides: str, tx: Any = None) -> bool:
+    """Whether a conversation that lives on names this source. Raises while a merge can still change the answer."""
+    if _open_merge(client, uid, source, tx):
+        raise tombstones.SourcesUndecided('a merge of the source is open')
+    conversations = client.collection('users').document(uid).collection('conversations')
+
+    def read(cid: str) -> dict[str, Any]:
+        found = conversations.document(cid).get(field_paths=['deleted', 'sync_merged_into'], transaction=tx)
+        return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
+
+    for field in LISTS:
+        query = conversations.where(filter=firestore.FieldFilter(field, 'array_contains', source))
+        query = query.select(['deleted', 'sync_merged_into', 'merge_job_id']).limit(_LISTING_PAGE)
+        for _ in range(_LISTING_PAGES):
+            page = list(query.stream(transaction=tx))
+            for snapshot in page:
+                row = {'deleted': False, **(snapshot.to_dict() or {})}
+                if snapshot.id in (source, besides):
+                    continue
+                if merge_end(snapshot.id, row, read, stop=besides) not in (None, besides):
+                    return True
+                if row.get('merge_job_id') and _open_merge(client, uid, snapshot.id, tx):
+                    raise tombstones.SourcesUndecided('a merge of a conversation that lists the source is open')
+            if len(page) < _LISTING_PAGE:
+                break
+            query = query.start_after(page[-1])
+        else:
+            raise tombstones.SourcesUndecided('too many conversations list the source')
+    return False
+
+
+def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging: bool = False) -> list[str]:
+    """The sources to erase with this conversation. Each is marked deleted in the transaction that proves it.
+
+    No merge moves a source that has the mark, so what is returned stays true. Every reader of the list must use
+    this answer before it marks, fences or erases a source. A failed read raises: nothing is erased, and the delete
+    is repeated. ``SourcesUndecided`` asks for the same repeat. ``merging``: a merge removes the conversation, not
+    its owner. A source that Go published to is then not marked, because the merge moves it on instead. One whose
+    pointers break off stays, because ``review_overlay_merge.transfer`` passed it on to the merged conversation.
+    Pass what ``named_by`` returns.
+    """
+    if isinstance(source_ids, (str, bytes, Mapping)):
+        raise tombstones.ConversationDeleteTargetChanged(conversation_id)
+    listed = [cid for cid in dict.fromkeys(tombstones.source_list(list(source_ids))) if cid != conversation_id]
+    if not listed:
+        return []
+    client = _client.db
+    user = client.collection('users').document(uid)
+    broken: Optional[str] = None
+
+    @firestore.transactional
+    def decide(tx: Any, source: str) -> tuple[str, str] | None:
+        nonlocal broken
+        broken = None
+
+        def read(cid: str) -> dict[str, Any]:
+            found = user.collection('conversations').document(cid).get(field_paths=list(FIELDS), transaction=tx)
+            return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
+
+        ref = user.collection(TOMBSTONES).document(source)
+        row, own = read(source), ref.get(transaction=tx)
+        with_this = (own.to_dict() or {}).get(ERASED_WITH) == conversation_id
+        row = row or moved_by_its_mark(own)
+        try:
+            end, reason = follow_merge(source, row, read, stop=conversation_id)
+        except tombstones.MergeDepthExceeded:
+            if merging:
+                return 'passed_on', 'hop_limit'
+            raise
+        if end not in (None, conversation_id):
+            return 'kept', 'moved'
+        if with_this:
+            return None
+        covered = None
+        if reason is not None:
+            broken = reason
+            if merging:
+                return 'passed_on', reason
+            if tombstones._held(tx, client, uid):  # pyright: ignore[reportPrivateUsage]  # the delete's own check
+                from database.legal_holds import LegalHoldActive
+
+                raise LegalHoldActive('a hold keeps the source')
+            if listed_by_a_living(client, uid, source, conversation_id, tx):
+                return 'listed', reason
+            from database.session_audio_purge_jobs import covered_by_delete
+
+            covered = covered_by_delete(tx, client, uid, source)
+        elif merging and row.get(GO_SESSION_BINDING):
+            return None
+        fields = {ERASED_WITH: conversation_id, **({UNLISTED: True} if reason else {})}
+        if own.exists:
+            tx.update(ref, fields)
+        else:
+            payload = tombstones._tombstone_payload(  # pyright: ignore[reportPrivateUsage]  # the delete's own mark
+                source, row, voice_samples_too=None, kept_by_merge=merging
+            )
+            payload.pop('open_at_delete', None)  # The recordings are not read here, so nothing is said about them.
+            tx.create(ref, {**payload, **fields})
+        arm(tx, client, uid, source, row, owner_deleted=not merging)
+        if covered is None:
+            return None
+        if _later_erasures_run():
+            from database.session_audio_purge_jobs import schedule
+
+            # Its own later erasures, counted from this decision. The conversation's own do not cover it.
+            schedule(tx, client, uid, [], source, covered)
+        return 'erased', broken or ''
+
+    claimed: list[str] = []
+    for source in listed:
+        try:
+            answer = _client.run_transactional(client, decide, source, transient=True)
+        except (tombstones.SourcesUndecided, GoogleAPICallError, RetryError) as error:
+            if isinstance(error, tombstones.MergeDepthExceeded):
+                broken = 'hop_limit'
+            if broken is None:
+                raise
+            if isinstance(error, tombstones.HeldMerge):
+                broken = 'held_merge'
+            SOURCES.labels('waiting', broken).inc()
+            logger.info('event=conversation_merge_source outcome=waiting reason=%s', broken)
+            if isinstance(error, (tombstones.HeldMerge, tombstones.MergeDepthExceeded)):
+                raise
+            raise tombstones.SourcesUndecided(conversation_id) from error
+        if answer is not None:
+            SOURCES.labels(*answer).inc()
+            logger.info('event=conversation_merge_source outcome=%s reason=%s', *answer)
+        if answer is None or answer[0] == 'erased':
+            claimed.append(source)
+    return claimed
+
+
+def _later_erasures_run() -> bool:
+    from utils.cloud_tasks import is_conversation_batch_purge_dispatch_configured
+
+    return is_conversation_batch_purge_dispatch_configured() is True

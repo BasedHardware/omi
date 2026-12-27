@@ -90,7 +90,7 @@ func chunkSpan(c session.Chunk, meta session.Metadata, conversation string) (rul
 		Binding: rules.ProjectionBinding{Source: meta.Source, ClientDeviceID: meta.ClientDeviceID, Language: meta.Language},
 	})
 	return rules.SessionSpan{Start: c.CaptureStart, End: c.CaptureEnd, Scope: "final:batch:" + string(c.Key), Incoming: incoming,
-		Rescued: meta.VendorResend == session.ResendRecovered}, err
+		Rescued: meta.VendorResend == session.ResendRecovered || meta.VendorResend == session.ResendFinal}, err
 }
 
 func decodeSpeech(c session.Chunk, meta session.Metadata, conversation string) (rules.AssignmentMedia, error) {

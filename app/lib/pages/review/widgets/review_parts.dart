@@ -212,6 +212,8 @@ class EntityInitialAvatar extends StatelessWidget {
       child: Text(
         initial,
         style: OmiType.footnote.copyWith(fontSize: size * 0.42, fontWeight: FontWeight.w600),
+        // The circle does not grow with the text.
+        textScaler: TextScaler.noScaling,
       ),
     );
   }

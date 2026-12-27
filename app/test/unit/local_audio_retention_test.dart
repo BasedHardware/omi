@@ -27,7 +27,10 @@ class _Listener implements IWalSyncListener {
 
 const _day = 86400;
 const _mb = 1024 * 1024;
-final _now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+/// A fixed day: near [LocalAudioRetention.keepsUploadWindow]'s dates the sweeps keep more.
+final _now = DateTime.utc(2027, 3).millisecondsSinceEpoch ~/ 1000;
+DateTime _clock() => DateTime.fromMillisecondsSinceEpoch(_now * 1000);
 
 /// A recording that ended [daysAgo] days ago, confirmed [confirmedDaysAgo] days ago.
 Wal _wal(
@@ -213,6 +216,7 @@ void main() {
       stats = 0;
       sync = LocalWalSyncImpl(
         _Listener(),
+        now: _clock,
         freeDiskBytes: () async => 50 * 1024 * _mb,
         walFileLength: (_) async {
           stats++;
@@ -363,6 +367,7 @@ void main() {
 
     LocalWalSyncImpl ledgerWithPathHook(void Function(String name) onPath) => LocalWalSyncImpl(
           _Listener(),
+          now: _clock,
           freeDiskBytes: () async => 50 * 1024 * _mb,
           retentionPayload: () async => null,
           retentionV2Off: () => false,
@@ -434,6 +439,7 @@ void main() {
       var sweeps = 0;
       final ledger = LocalWalSyncImpl(
         _Listener(),
+        now: _clock,
         freeDiskBytes: () async {
           sweeps++;
           await gate.future;
@@ -526,7 +532,7 @@ void main() {
       final receipts = await LiveWalReceipt.directory(documents).create();
       final pending = await File('${receipts.path}/$name.json').writeAsString('{}');
       final ledger = LocalWalSyncImpl(_Listener(),
-          loadWals: () async => [row], persistWals: (_) async {}, existingRetentionOff: () async => false);
+          now: _clock, loadWals: () async => [row], persistWals: (_) async {}, existingRetentionOff: () async => false);
       addTearDown(ledger.stop);
       // F1: before startup admission completes (walReady), existing-install retention must not run.
       expect(await ledger.applySyncedCopyRetention(), 0);

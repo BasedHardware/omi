@@ -7,6 +7,10 @@ import 'package:omi/backend/http/api_result.dart';
 
 const _retryLimit = Duration(minutes: 1);
 
+/// The longest pause after a try nothing answered: the user may be looking at the app when the network returns.
+/// A server that did answer keeps the longer [_retryLimit].
+const _unansweredRetryLimit = Duration(seconds: 5);
+
 /// Starts the saved pendant once launch has passed every gate in front of Home.
 ///
 /// Home also starts it from its first frame. When iOS relaunches the app in the
@@ -33,7 +37,12 @@ Future<bool> connectSavedPendantAtLaunch({
   var status = await deletion();
   var delay = const Duration(seconds: 2);
   while (current() && status is ApiFailure<AccountDeletionStatus> && status.problem.retryable) {
-    await Future.any([Future<void>.delayed(delay), disposed]);
+    final unanswered = switch (status.problem.kind) {
+      ApiProblemKind.transport || ApiProblemKind.authTransient => status.problem.statusCode == null,
+      _ => false,
+    };
+    final pause = unanswered && delay > _unansweredRetryLimit ? _unansweredRetryLimit : delay;
+    await Future.any([Future<void>.delayed(pause), disposed]);
     if (!current()) return false;
     if (delay < _retryLimit) delay *= 2;
     if (delay > _retryLimit) delay = _retryLimit;

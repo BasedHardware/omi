@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -58,6 +59,13 @@ METRICS = (
     'attribution',
     'owner_precision',
     'owner_recall',
+    'taught_precision',
+    'taught_recall',
+    'stranger_false_name_rate',
+    'abstentions',
+    'failed_words',
+    'unknown_words',
+    'excluded_words',
     'named_accuracy',
     'wrong_name_rate',
     'named_coverage',
@@ -322,6 +330,8 @@ def bench(
     started = time.monotonic()
     work = ensure_private_dir(out / 'work')
     conversations = list(corpus.conversations(keys))
+    if keys and set(keys) - {c.key for c in conversations}:
+        raise ValueError('requested conversation missing from corpus')
     words = {c.key: ensure_words(c, record=record_words, private=not corpus.public) for c in conversations}
     store = CassetteStore(
         ensure_private_dir(ensure_private_dir(private_lab_root() / 'speakers') / 'cassettes'),
@@ -355,41 +365,51 @@ def bench(
         report['peer'] = peer.stats.summary()
     for job in jobs:
         Path(job['pcm_path']).unlink(missing_ok=True)
-    # Pool every arm over the same conversations: those every arm labeled (stored arms can be partial).
-    common = {c.key for c in conversations if c.truth}
-    for results in outputs.values():
-        common &= {k for k, row in results.items() if 'error' not in row}
-    report['common_conversations'] = len(common)
     scopes = {c.key: owned_words(words[c.key], (c.production or {}).get('segments')) for c in conversations}
     for name, results in outputs.items():
-        cards, agreements, errors, outcomes = {}, {}, 0, {}
-        for c in conversations:
-            row = results.get(c.key)
-            if row is None:
-                continue
-            if 'error' in row:
-                errors += 1
-                continue
-            outcome = (row.get('outcome') or {}).get('outcome')
-            if outcome:
-                outcomes[outcome] = outcomes.get(outcome, 0) + 1
-            if c.truth:
-                cards[c.key] = score.score_conversation(words[c.key], c.truth, row['segments'], scopes.get(c.key))
-            if name != 'production' and production.get(c.key) is not None:
-                agreements[c.key] = score.agreement(words[c.key], production[c.key], row['segments'])
         report['arms'][name].update(
-            pooled=score.pool(v for k, v in cards.items() if k in common) if common else None,
-            pooled_all=score.pool(cards.values()) if cards else None,
-            conversations=cards,
-            agreement_with_production=agreements or None,
-            errors=errors,
-            outcomes=outcomes,
+            score_arm(conversations, words, results, scopes, production if name != 'production' else {})
         )
     report['seconds'] = round(time.monotonic() - started, 1)
 
     atomic_write_json(out / 'report.json', report)
     (out / 'summary.md').write_text(summary_markdown(report))
     return report
+
+
+def score_arm(conversations, words, results, scopes, production) -> dict:
+    """Use identical truth denominators even if an arm fails. Never treat a failure as a safe abstention."""
+    cards, agreements, outcomes = {}, {}, {}
+    errors = missing = excluded = 0
+    for c in conversations:
+        row = results.get(c.key)
+        failed = row is None or 'error' in row or not isinstance(row.get('segments'), list)
+        missing += row is None
+        errors += failed and row is not None
+        excluded += not c.truth
+        if c.truth:
+            card = score.score_conversation(words[c.key], c.truth, [] if failed else row['segments'], scopes.get(c.key))
+            if failed:
+                card['failed_words'] = card['identity_words']
+                card['abstentions'] = 0
+            cards[c.key] = card
+        if failed:
+            continue
+        outcome = (row.get('outcome') or {}).get('outcome')
+        if outcome:
+            outcomes[outcome] = outcomes.get(outcome, 0) + 1
+        if production.get(c.key) is not None:
+            agreements[c.key] = score.agreement(words[c.key], production[c.key], row['segments'])
+    return dict(
+        pooled=score.pool(cards.values()) if cards else None,
+        conversations=cards,
+        agreement_with_production=agreements or None,
+        attempted=len(conversations),
+        excluded=excluded,
+        errors=errors,
+        missing=missing,
+        outcomes=outcomes,
+    )
 
 
 def _fmt(value: Any) -> str:
@@ -404,18 +424,17 @@ def summary_markdown(report: dict) -> str:
     lines = [
         f"Speaker bench: corpus `{report['corpus']['name']}` ({report['corpus']['kind']}, "
         f"{report['corpus']['conversations']} conversations, truth {', '.join(report['truth'])}), "
-        f"peer {report['peer_mode']}, {report['seconds']} s; pooled over the "
-        f"{report.get('common_conversations')} conversations every arm labeled",
+        f"peer {report['peer_mode']}, {report['seconds']} s. All attempts with truth contribute to recall.",
         '',
-        '| arm | words | ' + ' | '.join(METRICS) + ' | errors |',
-        '|---|---|' + '---|' * len(METRICS) + '---|',
+        '| arm | words | ' + ' | '.join(METRICS) + ' | errors | missing | no truth |',
+        '|---|---|' + '---|' * (len(METRICS) + 3),
     ]
     for name, arm in report['arms'].items():
         pooled = arm.get('pooled') or {}
         lines.append(
             f'| {name} | {_fmt(pooled.get("words"))} | '
             + ' | '.join(_fmt(pooled.get(m)) for m in METRICS)
-            + f' | {arm.get("errors", 0)} |'
+            + f' | {arm["errors"]} | {arm["missing"]} | {arm["excluded"]} |'
         )
     return '\n'.join(lines) + '\n'
 
@@ -427,8 +446,17 @@ def check_gates(report: dict, gates: list[str]) -> list[str]:
         op = '>=' if '>=' in gate else '<='
         left, value = gate.split(op)
         arm, metric = left.split('.', 1)
-        actual = ((report['arms'].get(arm) or {}).get('pooled') or {}).get(metric)
-        if actual is None or (actual < float(value) if op == '>=' else actual > float(value)):
+        result = report['arms'].get(arm) or {}
+        if result.get('errors') or result.get('missing') or result.get('excluded'):
+            failures.append(f'{gate} (incomplete arm)')
+            continue
+        pooled = result.get('pooled') or {}
+        actual = pooled.get(metric)
+        if metric in score.RATIOS and all(key in pooled for key in score.RATIOS[metric]):
+            numerator, denominator = score.RATIOS[metric]
+            actual = pooled[numerator] / pooled[denominator] if pooled[denominator] else None
+        limit = float(value)
+        if actual is None or not math.isfinite(actual) or not (actual >= limit if op == '>=' else actual <= limit):
             failures.append(f'{gate} (actual {actual})')
     return failures
 

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-auto-cleanup.png",
+      "platform": "desktop-windows",
+      "description": "Rewind settings with the new Auto-cleanup text, rendered in an isolated Electron window on macOS with stubbed IPC.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

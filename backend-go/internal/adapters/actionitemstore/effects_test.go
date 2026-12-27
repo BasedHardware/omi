@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -428,5 +430,19 @@ func TestAnUnchangedDescriptionStillQueuesAVectorRefresh(t *testing.T) {
 	if !found || job.Initializing || !slices.Equal(meta.VectorIDs, []string{"a"}) ||
 		!slices.Contains(meta.Effects, string(rules.EffectVector)) {
 		t.Errorf("expected a ready vector refresh, job=%+v meta=%+v", job, meta)
+	}
+}
+
+func TestAnAcceptedShareWhoseReplyWasLostIsStillTheFirst(t *testing.T) {
+	b := open(t)
+	client, lost := redistest.Lossy(t, os.Getenv, b.uid)
+	store := actionitemstore.New(b.docs.Store, client, b.queue.Store, clock.Fixed{T: b.now}, actionitemstore.Config{})
+	for _, want := range []bool{true, false} {
+		if first, err := store.AcceptShare(t.Context(), b.call, b.uid); err != nil || first != want {
+			t.Fatalf("accept = %t, %v; want %t", first, err, want)
+		}
+	}
+	if lost() != 1 {
+		t.Fatalf("%d lost replies", lost())
 	}
 }

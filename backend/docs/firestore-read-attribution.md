@@ -411,8 +411,7 @@ Production `firestore.Client(` construction is in `backend/database/_client.py`.
 There is no `firebase_admin.firestore.client(` and no product `AsyncClient(`.
 Operator and emulator scripts that call `firestore.Client(` without importing
 `database._client` are not covered. They are not the always-on fleet. Scripts
-that import a module which imports `_client` (for example
-`backend/scripts/enrich_historical_memory_graph.py`) are covered by the class
+that import a module which imports `_client` are covered by the class
 patch. Scripts that do not, including
 `backend/scripts/support/find_stripe_entitlement_mismatches.py` and
 `backend/scripts/scan_wake_word_variants.py`, are not.

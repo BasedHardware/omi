@@ -102,6 +102,17 @@ class CheckPostHogConfig(unittest.TestCase):
         doc['functions'][1]['randomSampling'] = 'false'
         self.assertOneError(doc, 'wedge: randomSampling must be a boolean')
 
+    def test_private_count_must_be_a_group_average(self):
+        doc = passing()
+        doc['measured'] = {'private_counts': {'averages': [100, 5000]}}
+        doc['events']['Memory Created']['est_events_per_day'] = 100
+        self.assertEqual(errors(doc), [])  # Device Connected keeps its own technical count
+        doc['events']['Memory Created']['est_events_per_day'] = 1000
+        self.assertOneError(doc, 'Memory Created: est_events_per_day would publish a company metric')
+        doc['events']['Memory Created']['est_events_per_day'] = 5000
+        doc['events']['Billing Subscription Started'] = {'est_events_per_day': 7, 'identified': True}
+        self.assertOneError(doc, 'use the group average 100, or 5000')
+
     def test_negative_estimate(self):
         doc = passing()
         doc['events']['Device Connected']['est_events_per_day'] = -40000

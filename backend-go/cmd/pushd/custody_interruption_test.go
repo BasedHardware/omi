@@ -37,7 +37,7 @@ func requireNoCustodyCapability(t *testing.T, frames [][]byte) {
 
 // Commit outcome unknown (settle_durable_commit_unresolved): the window is committed once and
 // never rerun, no 203 is sent for it even with audio_custody=1, the socket closes 1011 once,
-// and its token stays held: no clear, no seal, no debt marker for the unknown window.
+// and its token stays held: no clear or seal, but a repair scan is requested.
 func TestInterruptionCommitOutcomeUnknown(t *testing.T) {
 	t.Parallel()
 	f := newCustodyFixture()
@@ -58,8 +58,8 @@ func TestInterruptionCommitOutcomeUnknown(t *testing.T) {
 		}
 	}
 	eventually(t, "socket closed", func() bool { return h.srv.sessions() == 0 })
-	if f.j.count("commit:") != 1 || f.j.count("clear:") != 0 || f.j.count("seal:") != 0 || f.j.count("mark:") != 0 {
-		t.Fatalf("one commit, token held, no release, no debt: %q", f.j.all())
+	if f.j.count("commit:") != 1 || f.j.count("clear:") != 0 || f.j.count("seal:") != 0 || f.j.count("mark:") != 1 {
+		t.Fatalf("one commit, token held, no release, one scan: %q", f.j.all())
 	}
 	if f.tokens.token("a") == "" || sessionCount(h.m, "failure", reasonCustody) != 1 {
 		t.Fatal("the token stays held and the session counts one custody failure")
@@ -217,7 +217,7 @@ func TestRefusedSealedWindowLatchesLikeAnUnknownOutcome(t *testing.T) {
 		}
 	}
 	eventually(t, "socket closed", func() bool { return h.srv.sessions() == 0 })
-	if f.j.count("commit:") != 1 || f.j.count("clear:") != 0 || f.j.count("seal:") != 0 || f.j.count("mark:") != 0 ||
+	if f.j.count("commit:") != 1 || f.j.count("clear:") != 0 || f.j.count("seal:") != 0 || f.j.count("mark:") != 1 ||
 		f.tokens.token("a") == "" || value(h.m.custodyWindows.WithLabelValues("unresolved")) != 1 {
 		t.Fatalf("one attempt, token held, nothing released: %q", f.j.all())
 	}

@@ -181,6 +181,40 @@ def _overlay_path(env: str, runtime_env_dir: Path = RUNTIME_ENV_DIR) -> Path:
     return runtime_env_dir / f'{env}.overlay.yaml'
 
 
+def _bind_repair_hold(services: ConfigDict) -> str:
+    """One numeric Secret Manager version across admission and producer services."""
+    manifest = 'RECORD_REPAIR_HOLD_MANIFEST_JSON'
+    pins = {s.get('env', {}).get('RECORD_REPAIR_HOLD_REVISION', {}).get('value', '') for s in services.values()}
+    if len(pins) != 1:
+        raise ValueError('record repair hold revisions differ across Cloud Run services')
+    revision = pins.pop()
+    if not isinstance(revision, str):
+        raise ValueError('record repair hold revision must be a string')
+    if revision and (not re.fullmatch(r'[1-9][0-9]*', revision) or 'backend-integration' not in services):
+        raise ValueError('record repair hold requires a pinned serving revision')
+    for service in services.values():
+        if manifest in service.get('env', {}) or manifest in service.get('secrets', {}):
+            raise ValueError('record repair hold manifest must be derived from its pin')
+        if revision:
+            service.setdefault('secrets', {})[manifest] = {'secret': 'record-repair-hold', 'version': revision}
+    return revision
+
+
+def _check_repair_charts(revision: str) -> None:
+    for chart, overlays in (
+        ('backend/charts/batch-pipeline-worker', ['prod_omi_batch-pipeline-worker_values.yaml']),
+        ('backend/charts/backend-listen', ['prod_omi_backend_listen_values.yaml']),
+        ('backend/charts/pusher', ['prod_omi_pusher_values.yaml']),
+        ('backend-go/deploy/pushd', ['values-prod.yaml', 'values-prod-serve.yaml']),
+    ):
+        hold = {}
+        for name in ['values.yaml', *overlays]:
+            hold.update(_load_yaml(ROOT / chart / name).get('recordRepairHold', {}))
+        matches = hold.get('revision') == revision and hold.get('secretName') == f'record-repair-hold-{revision}'
+        if hold.get('enabled') is not bool(revision) or (revision and not matches):
+            raise ValueError(f'{chart} recordRepairHold does not match Cloud Run serving bindings')
+
+
 def _compose_environment(
     shared: object,
     overlay_doc: ConfigDict,
@@ -206,6 +240,8 @@ def _compose_environment(
 
     env_config = cast(ConfigDict, merged)
     _resolve_derived_services(env_config)
+    if env == 'prod' and env_config.get('cloud_run', {}).get('services'):
+        _bind_repair_hold(env_config['cloud_run']['services'])
     _apply_conversations_v3_stage(env_config)
     _apply_go_queue_erase_setting(env_config)
     env_config['compute_project'] = compute_project
@@ -589,6 +625,8 @@ def main() -> int:
         width=120,  # Avoid wrapping compact rollout maps in the oversized generated manifest.
     )
     if args.check:
+        services = manifest['environments']['prod']['cloud_run']['services']
+        _check_repair_charts(services['backend-integration']['env']['RECORD_REPAIR_HOLD_REVISION']['value'])
         current = args.output.read_text(encoding='utf-8') if args.output.exists() else ''
         if current != rendered:
             print(f'{args.output} is out of date; run compose_runtime_env.py', file=sys.stderr)

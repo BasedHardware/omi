@@ -6,7 +6,7 @@ import logging
 import math
 import threading
 import time
-from typing import TypeGuard
+from typing import Any, TypeGuard
 
 from google.api_core.exceptions import Aborted, FailedPrecondition, GoogleAPICallError
 
@@ -31,7 +31,7 @@ from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_store import Store
 from database.batch_pipeline_queue_flow import result_queue
 from utils.observability.queue_flow import record_queue_rows
-from utils.batch_pipeline import backlog_release, merge_wait
+from utils.batch_pipeline import backlog_release, backlog_release_checks, merge_wait
 from utils.batch_pipeline.deleted_merge_head import foreground_after, next_live_result
 from utils.batch_pipeline.result_protocol import merge_markers
 from utils.batch_pipeline.held_terminal import held_without_recovery
@@ -94,6 +94,7 @@ GONE_HEAD_PAGE_ROWS = 32
 # The held-provider GPU bypass has its own bounded capture-order scan.
 HELD_GPU_PAGE_ROWS = 160
 HELD_GPU_MAX_PAGES = 8
+HELD_GPU_RECORDINGS = 5
 
 
 class HeadWaitUnavailable(Exception):
@@ -231,7 +232,7 @@ def _queued_gpu_head(job: dict, now: float) -> bool:
 
 
 def _awaits_cut(job: dict) -> bool:
-    return job.get('state') == 'provider_pending' and bool(job.get(CUT_FIELD))
+    return job.get('state') in ('provider_pending', 'quarantined') and bool(job.get(CUT_FIELD))
 
 
 def _passed_by_siblings(job: dict) -> bool:
@@ -402,6 +403,17 @@ def _native_predecessor(tx, job: dict, *, force_order: bool = False) -> dict | N
     return {}
 
 
+def _reserved_recording(job: dict) -> bool:
+    """All that an account moved to the Go engine still commits here."""
+    binding = job.get('projection_binding') or {}
+    return (
+        binding.get('native_record') is True
+        and binding.get('record_origin') is True
+        and job.get('record_lane_owner') in ('batch_live_v1', 'batch_sync_v1')
+        and binding.get('target_conversation_id') == job.get('conversation_id')
+    )
+
+
 def _eligible_predecessor(previous: dict, fresh: dict, owner_id: str, key: str) -> bool:
     # A fresh unit can pull only its own ready dependency, never unrelated backlog.
     result = previous.get('result')
@@ -434,8 +446,11 @@ class OrderedMerge:
         commit_source: str = 'ordered_merge',
         head_wait_seconds: float | None = None,
         catch_up_depth: int | None = None,
+        release_facts: Any = None,
     ):
         self.store = store
+        # What the backlog gate checks about an account and a piece before it releases one.
+        self.release_facts = release_facts if release_facts is not None else backlog_release_checks.LiveFacts()
         self.metrics = metrics
         self.commit_source = commit_source
         # None reads BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS on every commit.
@@ -672,7 +687,13 @@ class OrderedMerge:
             )
 
     def commit_next(
-        self, owner_id: str, now: float, *, release: list[str] | None = None, waiting: dict | None = None
+        self,
+        owner_id: str,
+        now: float,
+        *,
+        release: list[str] | None = None,
+        waiting: dict | None = None,
+        held_lane: float | None = None,
     ) -> dict | None:
         """Commit the owner's next result-log row, or return None.
 
@@ -691,11 +712,26 @@ class OrderedMerge:
 
         Head-wait timer (rule commit_wake): a call that commits nothing only because a ready row is still inside
         the head wait leaves the instant that wait ends for ``wait_due``. ``waiting`` is this
-        method's own argument for that: callers leave it out."""
+        method's own argument for that: callers leave it out.
+
+        Held-speech lane: when all of that commits nothing, a listed account may release one piece through the
+        backlog gate. The account opens it, whatever its front piece looks like. ``held_lane`` (when the call
+        began) is this method's own argument too."""
         if waiting is None:
-            waiting = {}
+            waiting, began, fenced = {}, time.monotonic(), None
             # By class, not through the instance: a caller's wrapper around this method has no ``waiting``.
-            entry = OrderedMerge.commit_next(self, owner_id, now, release=release, waiting=waiting)
+            try:
+                entry = OrderedMerge.commit_next(self, owner_id, now, release=release, waiting=waiting)
+            except BatchPrivacyBlocked as error:
+                entry, fenced = None, error
+            if entry is None and kill_switch('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', log=False):
+                refusal = backlog_release.hint(self.store, owner_key(owner_id), now)
+                if refusal is None:
+                    entry = OrderedMerge.commit_next(self, owner_id, now, waiting=waiting, held_lane=began)
+                elif waiting.get('held_backlog'):
+                    backlog_release.REFUSED.labels(refusal).inc()
+            if entry is None and fenced is not None:
+                raise fenced
             self._note_wait(
                 owner_id,
                 None if entry is not None else waiting.get('due_at'),
@@ -703,7 +739,6 @@ class OrderedMerge:
             )
             return entry
         key = owner_key(owner_id)
-        started = time.monotonic()
         wait = self._head_wait()
         rule: dict = {}
 
@@ -734,7 +769,23 @@ class OrderedMerge:
         stale: dict[str, dict] = {}
         gate = {'determined': True, 'fresh_check_clear': False, 'gone_first': False}
         backlog: dict = {}
+        progress: dict = {}  # Of the account's release, as this transaction read it.
         metered = kill_switch('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', log=False)
+
+        def gated(row: dict) -> bool:
+            return _backlog_held(row) or backlog_release_checks.queued_behind(progress, row)
+
+        def later_gpu(parts: bool = False) -> list[dict]:
+            """The first ready GPU row that is not itself held; with ``parts``, the first one of a few recordings."""
+            rows: dict = {}
+            for row in _held_gpu_rows(self.store.ready_pending, key):
+                if _ready_gpu(row) and not gated(row):
+                    binding = row.get('projection_binding') or {}
+                    own = binding.get('native_record') is True and binding.get('target_conversation_id')
+                    rows.setdefault(own or row['segment_id'], row)
+                    if not parts or not own or len(rows) >= HELD_GPU_RECORDINGS:
+                        break
+            return list(rows.values())
 
         def commit(
             tx,
@@ -752,7 +803,6 @@ class OrderedMerge:
             deleted_head: str | None = None,
         ):
             blocked.clear()  # Firestore may retry this callback.
-            backlog.clear()
             bypass.clear()
             skipped_wait.clear()
             fresh_first.clear()
@@ -764,6 +814,8 @@ class OrderedMerge:
             gate['fresh_check_clear'] = False
             gate['gone_first'] = False
             owner = tx.get('owners', key)
+            progress.clear()
+            progress[backlog_release_checks.FIELD] = owner.get(backlog_release_checks.FIELD)
             pin = read_pin(owner)
             records_only = pin.engine in ('go', 'to_python') and pin.permits_reserved_recording(owner)
             gate['engine_fenced'] = not pin.merges_python and not records_only
@@ -785,19 +837,20 @@ class OrderedMerge:
                 from database.batch_pipeline_source_fallback import merge_ready
 
                 return merge_ready(tx, candidate, now)
-            if deleted_head and candidate and (_catch_up(candidate) or _backlog_held(candidate)):
+            if deleted_head and candidate and (_catch_up(candidate) or gated(candidate)):
                 # The usual foreground query can select the deleted head again.
                 if not fresh_query:
                     return None
                 resolved, fresh = foreground_after(tx, owner_id, key, candidate)
-                if not resolved or (fresh and not depth and not _backlog_held(candidate)):
+                if not resolved or (fresh and not depth and not gated(candidate)):
                     return None
             over_cap = bool(depth and candidate and _awaiting_projection(tx, owner) >= depth)
             if require_queued_gpu_head and not over_cap:
                 return None
             if candidate:
                 head['catch_up'] = _catch_up(candidate)
-                head['backlog'] = _backlog_held(candidate)
+                head['backlog'] = gated(candidate)
+                head['queued'] = backlog_release_checks.queued_behind(progress, candidate)
             # When the ordinary GPU backlog head is already ready, the
             # depth hold alone would let it take the next log position.
             # Give a ready foreground head the same transactional selection
@@ -839,7 +892,7 @@ class OrderedMerge:
                     fresh = foreground
             if tx_fresh:
                 if not candidate or not (
-                    _catch_up(candidate) or _backlog_held(candidate) or candidate['state'] != 'result_ready'
+                    _catch_up(candidate) or gated(candidate) or candidate['state'] != 'result_ready'
                 ):
                     return None
                 try:
@@ -855,12 +908,12 @@ class OrderedMerge:
                     raise _FreshGateReadError(error) from error
                 if first is not None and first['state'] == 'retry':
                     stale[first['segment_id']] = first
-                if fresh is None and not (metered and _backlog_held(candidate)):
+                if fresh is None and not (metered and gated(candidate)):
                     return None
                 if fresh is not None and (
                     first is None
                     or first['segment_id'] != fresh['segment_id']
-                    or not (_catch_up(candidate) or _backlog_held(candidate))
+                    or not (_catch_up(candidate) or gated(candidate))
                 ):
                     since = _ready_since(fresh)
                     if since is None:
@@ -870,7 +923,7 @@ class OrderedMerge:
                     delay = _ambient_wait(fresh, wait)
                     if delay <= 0 or now - since < delay:
                         # No committable fresh row; a held backlog head may use its own lane.
-                        if not (metered and _backlog_held(candidate)):
+                        if not (metered and gated(candidate)):
                             if wait > 0:
                                 wait_until(since, delay)
                                 if first is not None and _gone(first, now, wait):
@@ -887,7 +940,7 @@ class OrderedMerge:
                         }
             if gpu_behind_held is not None:
                 segment_id, waited = gpu_behind_held
-                held_head = past_held_head and bool(candidate) and _backlog_held(candidate)
+                held_head = past_held_head and bool(candidate) and gated(candidate)
                 if not candidate or (_gone(candidate, now, wait) != 'dead' and not held_head):
                     return None
                 # The outside ready page only nominates a row. Require it to be
@@ -898,7 +951,10 @@ class OrderedMerge:
                         if not _ready_gpu(row):
                             return None
                         break
-                    if _gone(row, now, wait) != 'dead' and not _backlog_held(row):
+                    if _gone(row, now, wait) == 'dead' or gated(row):
+                        continue
+                    earlier = _native_predecessor(tx, row, force_order=True) if head.get('queued') else None
+                    if not (earlier and gated(earlier)):  # Else a part whose earlier part may stay held for good.
                         return None
                 else:
                     return None
@@ -935,7 +991,7 @@ class OrderedMerge:
                 and fresh is None
                 # A held backlog head, ready or not, is not a depth hold: no marker, no re-offer.
                 and candidate is not None
-                and not _backlog_held(candidate)
+                and not gated(candidate)
             ):
                 # At the depth cap with rows pending, whatever the head's state:
                 # maintenance re-offers this owner, and the durable marker
@@ -953,7 +1009,7 @@ class OrderedMerge:
                     candidate
                     and (
                         _catch_up(candidate)
-                        or _backlog_held(candidate)
+                        or gated(candidate)
                         or _record_sibling_pending(tx, candidate)
                         or (tx_fresh and candidate['state'] != 'result_ready')
                     )
@@ -961,7 +1017,7 @@ class OrderedMerge:
                     and current.get('state') == 'result_ready'
                     and (
                         current.get('fresh_capture') is True
-                        or (_record_sibling_pending(tx, candidate) and not over_cap and not _backlog_held(current))
+                        or (_record_sibling_pending(tx, candidate) and not over_cap and not gated(current))
                     )
                 ):
                     return None
@@ -1041,16 +1097,9 @@ class OrderedMerge:
                 return None
             # Check the final selection, including fresh-first and recovery
             # bypasses. The Go session log never appends to this Python log.
-            if records_only:
-                binding = candidate.get('projection_binding') or {}
-                if not (
-                    binding.get('native_record') is True
-                    and binding.get('record_origin') is True
-                    and candidate.get('record_lane_owner') in ('batch_live_v1', 'batch_sync_v1')
-                    and binding.get('target_conversation_id') == candidate.get('conversation_id')
-                ):
-                    gate['engine_fenced'] = True
-                    return None
+            if records_only and not _reserved_recording(candidate):
+                gate['engine_fenced'] = True
+                return None
             head['visited_ready'] = result_queue(candidate)
             # Preserve native sibling order even with the fresh-merge rollout off.
             previous = _native_predecessor(
@@ -1067,25 +1116,11 @@ class OrderedMerge:
                     cursor=owner.get('record_sibling_cursor'),
                 )
                 return None
-            if not fresh_first and _backlog_held(candidate):
+            if not fresh_first and gated(candidate):
                 # Not a depth hold: no marker, no re-offer. The fresh probe below still runs.
                 # A recovered unit is held too: recovery does not make an old capture fresh.
                 held['backlog'] = True
-                if not (tx_fresh and metered):
-                    return None
-                # Sample after the gate read on every attempt: its latency, earlier transactions
-                # and retries all count toward heartbeat age and reach, using the injected clock.
-                read_clock = lambda: now + (time.monotonic() - started)
-                open_gate, reason = backlog_release.read(
-                    tx, candidate, read_clock, self.commit_source, store=self.store
-                )
-                if reason:
-                    backlog['refusal'] = reason
-                    return None
-                if backlog_release.projection_refusal(tx, owner, depth, owner_key=key, owner_id=owner_id):
-                    backlog['refusal'] = 'projection'
-                    return None
-                backlog['gate'] = open_gate
+                return None
             aged_gpu_release = False
             if over_cap and not fresh_first and not released.get('recovered') and _catch_up(candidate):
                 # Keep the owner's unprojected log short so a fresh row lands
@@ -1135,6 +1170,9 @@ class OrderedMerge:
                 if not aged_gpu_release:
                     held['catch_up'] = True
                     return None
+            return append(tx, owner, candidate, aged_gpu_release)
+
+        def append(tx, owner: dict, candidate: dict, aged_gpu_release: bool = False) -> dict | None:
             job = tx.get('jobs', candidate['segment_id'])
             markers = merge_markers(job)
             if markers is None:
@@ -1181,7 +1219,7 @@ class OrderedMerge:
                 backlog['refusal'] = backlog_release.spend(tx, open_gate)
                 if backlog['refusal']:
                     return None
-            backlog_release.mark(entry, owner, job, backlog.get('gate'), now)
+                entry['backlog_release'] = True  # Whatever its age or clock: a released piece is transcript-only.
             if aged_gpu_release:
                 entry['aged_gpu_release'] = True
             tx.put('results', job['segment_id'], entry)
@@ -1203,6 +1241,64 @@ class OrderedMerge:
             tx.put('owners', key, owner)
             return entry
 
+        def commit_held(tx) -> dict | None:
+            backlog.clear()  # Firestore may retry this callback.
+            owner = tx.get('owners', key)
+            pin = read_pin(owner)
+            records_only = pin.engine in ('go', 'to_python') and pin.permits_reserved_recording(owner)
+            if not pin.merges_python and not records_only:
+                return None
+
+            def clock() -> float:
+                # Sample after the gate read on every attempt: its latency, earlier transactions
+                # and retries all count toward heartbeat age and reach, using the injected clock.
+                return now + (time.monotonic() - (held_lane or 0))
+
+            def placement(row: dict) -> str | None:
+                if records_only and not _reserved_recording(row):
+                    return 'engine'  # The Go session log takes it, or it waits for the account to move back.
+                if merge_markers(tx.get('jobs', row['segment_id'])) is None or tx.get('results', row['segment_id']):
+                    return 'not_ready'  # The append below would refuse it, and the account with it.
+                return None if _native_predecessor(tx, row, force_order=True) is None else 'order'
+
+            open_gate, backlog['refusal'] = backlog_release.read(
+                tx, key, owner_id, clock, self.commit_source, store=self.store
+            )
+            if open_gate is None:
+                return None
+            backlog['refusal'] = backlog_release.projection_refusal(tx, owner, depth, owner_key=key, owner_id=owner_id)
+            if backlog['refusal']:
+                return None
+            candidate, backlog['refusal'] = backlog_release.pick(
+                tx, open_gate, owner, key, owner_id, clock, self.release_facts, placement=placement
+            )
+            if candidate is None:
+                if backlog['refusal'] == 'passed_over':
+                    tx.put('owners', key, owner)
+                return None
+            backlog['gate'] = open_gate
+            return append(tx, owner, candidate)
+
+        if held_lane is not None:
+            entry = None
+            for _ in range(backlog_release_checks.TRANSACTIONS_PER_COMMIT):
+                try:
+                    entry = self.store.run(commit_held)
+                except BatchPrivacyBlocked:
+                    entry, backlog['refusal'] = None, 'privacy'
+                if entry is not None or backlog.get('refusal') != 'passed_over':
+                    break
+            if backlog.get('refusal'):
+                backlog_release.REFUSED.labels(backlog['refusal']).inc()
+            if entry is not None:
+                backlog_release.COMMITTED.inc()
+                backlog_release.TOKENS_GRANTED.inc()
+                backlog_release.ALLOWLIST_HITS.inc()
+                record_correctness('committed', source=self.commit_source)
+                if self.metrics:
+                    self.metrics.record('committed')
+            return entry
+
         fenced: BatchPrivacyBlocked | None = None
         try:
             entry = self.store.run(commit)
@@ -1212,6 +1308,9 @@ class OrderedMerge:
             return None
         strict_blocked, strict_catch_up = dict(blocked), bool(held.get('catch_up'))
         strict_held_backlog = bool(held.get('backlog'))
+        # A piece the release left held may stay for good. The account's later uploads must pass it, gate open or not.
+        strict_queued = bool(head.get('queued'))
+        waiting['held_backlog'] = strict_held_backlog
         strict_gpu_age = held.get('gpu_age')
         strict_gpu_age_source = held.get('gpu_age_source')
         strict_gpu_eligible = held.get('gpu_release_eligible', False)
@@ -1305,7 +1404,7 @@ class OrderedMerge:
                             row
                             for row in page
                             if not _record_sibling_pending(tx, row)
-                            and not _backlog_held(row)
+                            and not gated(row)
                             and (row.get('fresh_capture') is True or not over_depth)
                         ]
 
@@ -1429,36 +1528,45 @@ class OrderedMerge:
                 return None
         if (
             entry is None
-            and strict_held_backlog
-            and wait > 0
+            and (
+                strict_queued
+                or strict_held_backlog
+                and wait > 0
+                and reliability_experiments.enabled(reliability_experiments.GPU_PAST_HELD_HEAD_FLAG_KEY, owner_id)
+            )
             and fresh_query
             and fresh_probe_succeeded
-            and reliability_experiments.enabled(reliability_experiments.GPU_PAST_HELD_HEAD_FLAG_KEY, owner_id)
         ):
             # Rule gpu_past_held_head: a ready head held as provider backlog lets a GPU result that
             # has waited the head wait pass it, through the same in-transaction prefix check as a
             # dead head. Fresh discovery must clear the way; depth, siblings and privacy still decide.
+            # A piece an account's release left held is such a head too, with or without the rule: before the release
+            # it left in plain order, and nothing waited behind it. There a recording whose own earlier part stays
+            # held is stepped over as well.
             try:
-                gpu = next((row for row in _held_gpu_rows(self.store.ready_pending, key) if _ready_gpu(row)), None)
+                ready_gpu = later_gpu(strict_queued)
             except GoogleAPICallError as error:
                 logger.warning(
                     'event=batch_merge outcome=held_gpu_probe_retry source=%s exception_type=%s count=1',
                     self.commit_source,
                     type(error).__name__,
                 )
-                gpu = None
-            since = _ready_since(gpu) if gpu is not None else None
-            if since is not None and now - since < wait:
-                wait_until(since)
-            elif gpu is not None and since is not None:
-                nominated = (gpu['segment_id'], now - since)
-                try:
-                    entry = self.store.run(lambda tx: commit(tx, gpu_behind_held=nominated, past_held_head=True))
-                except BatchPrivacyBlocked:
-                    self.held_owners.discard(owner_id)
-                    return None
-                if held.get('catch_up'):
-                    self.held_owners.add(owner_id)
+                ready_gpu = []
+            for gpu in ready_gpu:
+                since = _ready_since(gpu)
+                if since is not None and now - since < wait:
+                    wait_until(since)
+                elif since is not None:
+                    nominated = (gpu['segment_id'], now - since)
+                    try:
+                        entry = self.store.run(lambda tx: commit(tx, gpu_behind_held=nominated, past_held_head=True))
+                    except BatchPrivacyBlocked:
+                        self.held_owners.discard(owner_id)
+                        return None
+                    if held.get('catch_up'):
+                        self.held_owners.add(owner_id)
+                if entry is not None or not blocked.get('sibling'):
+                    break
         if entry is None and strict_blocked and wait > 0:
             # The strict transaction issues no head-wait query. Probe outside
             # it so a blocked owner takes no extra transactional query lock;
@@ -1568,7 +1676,7 @@ class OrderedMerge:
                 # Provider backlog cannot use the ordinary head-wait commit.
                 # Look for GPU work without opening a transaction on a miss.
                 try:
-                    gpu = next((row for row in _held_gpu_rows(self.store.ready_pending, key) if _ready_gpu(row)), None)
+                    gpu = next(iter(later_gpu()), None)
                 except GoogleAPICallError as error:
                     logger.warning(
                         'event=batch_merge outcome=held_gpu_probe_retry source=%s exception_type=%s count=1',
@@ -1590,13 +1698,6 @@ class OrderedMerge:
             self.metrics.gpu_depth_held_age.labels(*self.metrics.scope, strict_gpu_age_source).observe(strict_gpu_age)
         if entry is None and head.get('visited_ready'):
             record_queue_rows(head['visited_ready'], 'noop')
-        if backlog.get('refusal'):
-            backlog_release.REFUSED.labels(backlog['refusal']).inc()
-        if entry and backlog.get('gate') is not None:
-            backlog_release.COMMITTED.inc()
-            backlog_release.TOKENS_GRANTED.inc()
-            if key in backlog['gate'].owner_keys:
-                backlog_release.ALLOWLIST_HITS.inc()
         if entry:
             record_correctness('committed', source=self.commit_source)
             if self.metrics:

@@ -10,6 +10,8 @@ from database.privacy_check_metrics import (
     POST_WINDOW_CENSUS_OBSERVED_AT,
     POST_WINDOW_EXECUTION_DUE,
     POST_WINDOW_OUTCOMES,
+    POST_WINDOW_OVERDUE,
+    POST_WINDOW_OVERDUE_OBSERVED_AT,
     POST_WINDOW_PROOF_DUE,
 )
 
@@ -46,8 +48,9 @@ def test_stall_page_needs_due_work_and_no_settlement(
 
 
 @pytest.mark.parametrize('age,expected', [(0, 0), (86400, 0), (86401, 1), (9 * 86400, 1)])
-def test_account_deletion_sev1_fires_past_24_hours(age, expected):
-    rule = b.rules()['omi-bpp-account-deletion-overdue']
+@pytest.mark.parametrize('uid', ['omi-bpp-account-deletion-overdue', 'omi-bpp-delayed-erasure-overdue'])
+def test_an_overdue_erasure_pages_past_24_hours(uid, age, expected):
+    rule = b.rules()[uid]
     assert rule['labels']['severity'] == 'critical' and rule['labels']['tier'] == 'page'
     assert b.evaluate(rule, {'A': {(): [age]}}) == {(): expected}
 
@@ -57,6 +60,7 @@ def test_alert_queries_read_only_published_families():
     for uid in (
         'omi-batch-privacy-late-sweep-stalled',
         'omi-bpp-account-deletion-overdue',
+        'omi-bpp-delayed-erasure-overdue',
         'omi-bpp-late-sweep-census-stale',
     ):
         for query in b.rules()[uid]['data']:
@@ -70,6 +74,8 @@ def test_alert_queries_read_only_published_families():
             POST_WINDOW_ACCOUNT_DELETED_OLDEST_AGE,
             POST_WINDOW_CENSUS_OBSERVED_AT,
             POST_WINDOW_OUTCOMES,
+            POST_WINDOW_OVERDUE,
+            POST_WINDOW_OVERDUE_OBSERVED_AT,
         )
         for family in metric.collect()
         for sample in family.samples

@@ -79,8 +79,10 @@ CaptureEnvironment environment(
   bool signedIn = true,
   String? accountId = 'account-1',
   bool silencePaused = false,
+  bool pendantAnswers = false,
 }) =>
     CaptureEnvironment(
+      pendantAnswers: pendantAnswers,
       now: now ?? DateTime.now,
       accountId: accountId,
       silencePaused: silencePaused,
@@ -215,7 +217,7 @@ class HarnessPorts {
         runStage: (stage) async {
           await _record('stage:${stage.runtimeType}');
           if (stage is SilencePauseMarkerStage) silencePaused = stage.paused;
-          if (stage is PersistDeviceMuteStage && holdDeviceMute != null) {
+          if ((stage is PersistDeviceMuteStage || stage is ResolveDeviceMuteStage) && holdDeviceMute != null) {
             final held = holdDeviceMute!;
             holdDeviceMute = null;
             await held.future;
@@ -1006,7 +1008,7 @@ void main() {
       final held = fake.holdDeviceMute = Completer<void>();
       final start = coordinator.dispatch(DeviceStartRequested(device: pendant));
       await pumpEventQueue();
-      expect(fake.log, contains('stage:PersistDeviceMuteStage'));
+      expect(fake.log, contains('stage:ResolveDeviceMuteStage'));
       call = true;
       held.complete();
       (await start).throwIfFailed();
@@ -1710,6 +1712,32 @@ void main() {
     // Only the pendant's own mute is cleared; no capture stage starts.
     expect(resumed.effects.whereType<RunStage>().map((e) => e.stage).single,
         isA<PersistDeviceMuteStage>().having((s) => s.muted, 'muted', isFalse));
+  });
+
+  test('a Resume an Omi pendant cannot hear now only asks, and the pause stands', () {
+    final idle = CaptureCoordinatorState.idle();
+    final suspended = [
+      for (final reason in [SuspendReason.reconnect, SuspendReason.call])
+        idle.copyWith(suspended: [
+          SuspendedCapture(
+              source: CaptureSource.pendant,
+              reason: reason,
+              wasPaused: true,
+              mode: CaptureTransport.live,
+              deviceId: pendant.id,
+              deviceType: pendant.type),
+        ]),
+    ];
+    for (final state in [idle, ...suspended]) {
+      for (final event in const [DeviceResumeRequested(), ResumeCaptureRequested(), OfflineMuteToggled()]) {
+        final next = transitionCapture(state, event, environment(state, muted: true, pendantAnswers: true));
+        expect(next.state.phase, CapturePhase.idle);
+        expect(next.state.suspended.map((entry) => entry.wasPaused), everyElement(isTrue));
+        expect(next.effects.whereType<PolicyWrite>(), isEmpty);
+        expect((next.effects.last as RunStage).stage,
+            isA<AskPendantMuteStage>().having((stage) => stage.paused, 'paused', isFalse));
+      }
+    }
   });
 
   test('device resume from muted idle is inert without a device or while a call holds', () {

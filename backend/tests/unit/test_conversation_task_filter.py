@@ -218,7 +218,12 @@ class Client:
         return Query(self, (name,))
 
     def get_all(self, refs, **kwargs):
-        assert set(kwargs['field_paths']) == {'is_locked', 'deleted'}
+        assert set(kwargs['field_paths']) == {
+            'is_locked',
+            'deleted',
+            'pre_pairing_quarantined',
+            'home_hidden_reason',
+        }
         for ref in reversed(refs):
             owner, cid = ref.path[1], ref.path[-1]
             data = self.parents.get(owner, {}).get(cid)
@@ -233,14 +238,18 @@ def test_presence_uses_current_canonical_links_including_completed_and_manual_ta
             'c': {'conversation_id': 'deleted', 'deleted': True},
             'd': {'conversation_id': 'locked'},
             'e': {'conversation_id': 'gone'},
+            'f': {'conversation_id': 'flag'},
+            'g': {'conversation_id': 'reason'},
         },
         'other': {'foreign': {'conversation_id': 'no-link'}},
     }
     parents = {'owner': {cid: {} for cid in ['live', 'manual', 'deleted', 'locked', 'gone', 'no-link']}}
     parents['owner']['locked'] = {'is_locked': True}
     parents['owner']['gone'] = {'deleted': True}
+    parents['owner']['flag'] = {'pre_pairing_quarantined': True}
+    parents['owner']['reason'] = {'home_hidden_reason': 'pre_account_untrusted_capture'}
     client = Client(tasks, parents)
-    ids = ['live', 'manual', 'deleted', 'locked', 'gone', 'no-link', 'unknown']
+    ids = ['live', 'manual', 'deleted', 'locked', 'gone', 'no-link', 'unknown', 'flag', 'reason']
     result = links.visible_task_presence('owner', ids, budget=budget(), firestore_client=client)
     assert result == {cid: cid in ('live', 'manual') for cid in ids}
     client.tasks['owner'].pop('a')

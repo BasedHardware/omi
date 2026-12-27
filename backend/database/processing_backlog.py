@@ -146,7 +146,9 @@ def start(
         if trial and current.get('trial_granted_at'):
             return current
         ledger = {'trial_granted_at': time.time()} if trial else {}
-        if current.get('state') == 'processing' and current.get('period') == period:
+        running = current.get('state') == 'processing' and current.get('period') == period
+        paused = running and bool(current.get('intake_wait'))
+        if running and (automatic or not paused):
             if automatic:
                 # Upgrade intent may extend an earlier partial choice, without
                 # replacing the lease/cursors of work already in progress.
@@ -160,6 +162,10 @@ def start(
                 tx.update(ref, {'pending_upgrade': pending, **ledger})
                 return {**current, 'pending_upgrade': pending}
             return current
+        if paused and (current.get('reserved') or current.get('trial_grant')):
+            # A tap during a wait asks intake again. It keeps a trial's own hours and any open reservation.
+            tx.update(ref, {'intake_wait': {}})
+            return {**current, 'intake_wait': {}}
         updates = {
             'state': 'processing',
             'period': period,
@@ -177,6 +183,7 @@ def start(
             'cursor_audio': None,
             'cursor_text': None,
             'rolled_into': None,
+            'intake_wait': {},
         }
         if current.get('state') != 'processing':
             stage_queue_rows(tx, 'processing_backlog_choices', 'in')

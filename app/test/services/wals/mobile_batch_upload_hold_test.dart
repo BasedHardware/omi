@@ -759,6 +759,46 @@ void main() {
     });
   }
 
+  for (final single in [true, false]) {
+    test('${single ? 'a single upload' : 'a drain'} names the files that had been lost from the list', () async {
+      final directory = await custodyDirectory();
+      addTearDown(() => directory.delete(recursive: true));
+      final traces = <String>[];
+      final now = _start.add(const Duration(days: 3));
+      final gate = SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => {'stage': 'none'},
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          traces.add(UploadTrace.instance.take(files.first.path)!.trace);
+          return UploadFilesResult.queued('synthetic-job');
+        },
+      );
+      final ledger = await custodyLedger(gate: gate, now: () => now);
+      final wals = [
+        for (final (id, lost) in [
+          (1, true),
+          if (!single) ...[(31, true), (61, false)]
+        ])
+          Wal.fromJson({..._wal(id, 30).toJson(), if (lost) 'recovered_orphan': true}),
+      ];
+      for (final wal in wals) {
+        await File('${directory.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 1]);
+        await ledger.addExternalWal(wal, admittedGeneration: ledger.sessionGeneration);
+      }
+      single ? await ledger.syncWal(wal: (await ledger.getAllWals()).single) : await ledger.syncAll();
+      final returned = [for (final trace in traces) RegExp(r';returned=(\d+)$').firstMatch(trace)?.group(1)];
+      expect(returned.map((n) => int.parse(n!)).fold(0, (sum, n) => sum + n), single ? 1 : 2, reason: '$traces');
+    });
+  }
+
   test('sealed journal retains the hold stamp if publication is interrupted', () async {
     final directory = await custodyDirectory();
     addTearDown(() => directory.delete(recursive: true));

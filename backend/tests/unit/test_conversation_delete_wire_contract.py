@@ -26,6 +26,7 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import InvalidArgument
 
 from database import speaker_auto_enroll
+from database.conversation_tombstones import DeleteScope
 from routers import conversations
 from database.legal_holds import DestructiveOperationInProgress
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
@@ -177,6 +178,7 @@ def test_cascade_gate_precedes_intent_and_covers_retraction_and_cleanup(monkeypa
 
         def retraction_required(*args, **kwargs):
             assert events == ['gate', 'intent']
+            assert kwargs['cascade_sources'] == {'conversation-1', 'joined'}
             return False
 
         monkeypatch.setattr(conversations, 'retraction_can_be_skipped', retraction_required)
@@ -188,11 +190,16 @@ def test_cascade_gate_precedes_intent_and_covers_retraction_and_cleanup(monkeypa
             events.append('release')
 
         monkeypatch.setattr(conversations, 'destructive_operation_gate', gate)
-        conversations.conversation_tombstones.record_deletion.side_effect = lambda *args, **kwargs: events.append(
-            'intent'
-        )
+
+        def record(*args, **kwargs):
+            events.append('intent')
+            return frozenset({'conversation-1', 'joined'})
+
+        conversations.conversation_tombstones.record_deletion.side_effect = record
         conversations.MemoryService.return_value.retract_conversation_memories.side_effect = (
-            lambda *args: events.append('retract')
+            lambda *args, cascade_sources: events.append(
+                'retract' if cascade_sources == {'conversation-1', 'joined'} else 'merge'
+            )
         )
         conversations.delete_conversation_and_frame_evidence.side_effect = lambda *args: events.append('delete')
         response = client.delete('/v1/conversations/conversation-1?cascade=true')
@@ -304,7 +311,11 @@ def test_lake_failure_answers_retryable_503_with_intent_and_documents_intact(mon
     assert response.status_code == 503
     assert response.json()['detail'] == 'Conversation storage deletion is busy, please retry'
     conversations.conversation_tombstones.record_deletion.assert_called_once_with(
-        'uid-delete-contract', 'conversation-1', expected_exists=True
+        'uid-delete-contract',
+        'conversation-1',
+        expected_exists=True,
+        voice_samples_too=False,
+        owes=DeleteScope.EVERYTHING if cascade == 'true' else DeleteScope.CONVERSATION,
     )
     deleted.assert_not_called()
 
@@ -333,7 +344,11 @@ def test_cascade_retry_preserves_canonical_audio_donors_after_partial_lake_purge
 
     decoded.assert_not_called()
     conversations.delete_privacy_conversation_audio.assert_called_once_with(
-        'uid-delete-contract', 'conversation-1', source_ids=['donor-a', 'donor-b']
+        'uid-delete-contract',
+        'conversation-1',
+        source_ids=['donor-a', 'donor-b'],
+        owner_delete=True,
+        keep_shared_originals=True,
     )
 
 
@@ -346,7 +361,7 @@ def test_cascade_donor_inventory_read_failure_is_retryable_503(monkeypatch):
     assert response.status_code == 503
     assert response.json()['detail'] == 'Conversation storage deletion is busy, please retry'
     assert read.call_count == 2
-    assert read.call_args.kwargs == {'field_paths': ['sync_merged_from']}
+    assert read.call_args.kwargs == {'field_paths': ['sync_merged_from', 'unresolved_source_ids']}
     conversations.delete_privacy_conversation_audio.assert_not_called()
     conversations.delete_conversation_and_frame_evidence.assert_not_called()
 
@@ -369,7 +384,11 @@ def test_non_cascade_purges_primary_audio_with_canonical_donors_and_retries_read
         ok = client.delete('/v1/conversations/conversation-1?cascade=false')
     assert ok.status_code == 204 and ok.content == b''
     conversations.delete_privacy_conversation_audio.assert_called_once_with(
-        'uid-delete-contract', 'conversation-1', source_ids=['donor-a', 'donor-b']
+        'uid-delete-contract',
+        'conversation-1',
+        source_ids=['donor-a', 'donor-b'],
+        owner_delete=True,
+        keep_shared_originals=True,
     )
     conversations.delete_conversation_and_frame_evidence.assert_called_once_with(
         'uid-delete-contract', 'conversation-1'

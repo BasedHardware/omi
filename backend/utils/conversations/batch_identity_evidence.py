@@ -17,6 +17,7 @@ import numpy as np
 from google.api_core.exceptions import DeadlineExceeded
 
 from config.batch_conversation_speakers import batch_unit_scope, vendor_evidence_refused
+from config.refactor_modes import default_on
 from utils.batch_pipeline import go_unit_slots, go_units, voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.conversations.speaker_embed_order import longest_first
@@ -27,6 +28,7 @@ from utils.speaker_tag_prompts.clips import pcm_to_wav
 from utils.observability.owner_recognition_diagnostics import batch_embedding, read_stop, resolver_counts
 from utils.executors import BATCH_IDENTITY_REVALIDATION_WORKERS, batch_identity_revalidation_executor
 
+LONGEST_UNIT_FIRST_ENV = 'SPEAKER_RESOLUTION_LONGEST_UNIT_FIRST'
 # Every decoded unit is revalidated (one reference transaction plus source
 # fences) before anything leaves this invocation: before the cache upload and
 # again before publication (``speaker_resolution._resolve_original_batch``).
@@ -107,6 +109,33 @@ class BatchEvidence:
     upload_fits: Callable[[], bool] = lambda: True
 
 
+def can_hold_voice(segment, keys):
+    """Whether a stored segment may take an original-unit voice vector at all."""
+    return (
+        segment.id in keys
+        and segment.speaker_match_source != 'batch_abstention'
+        and not vendor_evidence_refused(segment)
+        and segment.end > segment.start
+    )
+
+
+def decode_order(references, segments, keys):
+    """``references`` with the units holding the most speech still to be voiced first; ties keep the given order.
+
+    Units arrive in id (hash) order. A run stopped by its time limit then kept whichever units sorted first, and the
+    one holding most of a long conversation could be the one never opened. Only segments of a second or more count,
+    because shorter ones never receive a vector.
+    """
+    if not default_on(LONGEST_UNIT_FIRST_ENV):
+        return references
+    speech = dict.fromkeys(references, 0.0)
+    for segment in segments:
+        unit = (batch_unit_scope(segment) or '').removeprefix('final:batch:')
+        if unit in speech and can_hold_voice(segment, keys) and segment.end - segment.start >= 1:
+            speech[unit] += segment.end - segment.start
+    return {unit: references[unit] for unit in longest_first(list(references), speech.__getitem__)}
+
+
 def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attempts, reason):
     # Import only on this admitted path; reconstruction is shared with the
     # final pass, but its GPU runner, budget reservation and admission are not.
@@ -166,6 +195,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         reason('private_cloud_disabled')
         resolver_counts(stop_stage='reference_read_s', stop_reason='private_cloud_disabled')
         raise PermissionError('source privacy forbids durable identity evidence')
+    references = decode_order(references, conversation.transcript_segments, keys)
     # Whole-unit sharing, erasure, expiry and receipt ownership refusals are
     # intentionally identical to the established reconstruction contract.
     checks = []
@@ -214,13 +244,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
             for word in words:
                 sid = word['segment_id']
                 segment = segments.get(sid)
-                if (
-                    segment is None
-                    or sid not in keys
-                    or segment.speaker_match_source == 'batch_abstention'
-                    or vendor_evidence_refused(segment)
-                    or segment.end <= segment.start
-                ):
+                if segment is None or not can_hold_voice(segment, keys):
                     continue
                 label = word['projection_speaker'][1]
                 by_label.setdefault(label, []).append(word)

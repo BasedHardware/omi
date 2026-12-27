@@ -88,6 +88,44 @@ void main() {
       });
     });
 
+    test('words the primary transcribes while stopping still reach Omi before its socket closes', () async {
+      final primary = _FinalWordsSocket();
+      final secondary = _FakeSocket();
+      final socket = CompositeTranscriptionSocket(primarySocket: primary, secondarySocket: secondary);
+
+      expect(await socket.connect(), isTrue);
+      final stopping = socket.stop();
+      await pumpEventQueue();
+      expect(secondary.status, PureSocketStatus.connected);
+      primary.emitMessage(jsonEncode([
+        {'text': 'the last words'},
+      ]));
+      primary.finished.complete();
+      await stopping;
+
+      expect(jsonDecode(secondary.sent.single as String)['segments'], [
+        {'text': 'the last words'},
+      ]);
+      expect(secondary.status, PureSocketStatus.disconnected);
+    });
+
+    test('a primary that never finishes cannot hold the Omi socket open', () async {
+      final primary = _FinalWordsSocket();
+      final secondary = _FakeSocket();
+      final socket = CompositeTranscriptionSocket(
+        primarySocket: primary,
+        secondarySocket: secondary,
+        stopDrainLimit: const Duration(milliseconds: 10),
+      );
+
+      expect(await socket.connect(), isTrue);
+      final stopping = socket.stop();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(secondary.status, PureSocketStatus.disconnected);
+      primary.finished.complete();
+      await stopping;
+    });
+
     test('routes Omi controls away from the audio-only Custom Live primary', () async {
       final primary = _FakeSocket();
       final secondary = _FakeSocket();
@@ -520,7 +558,7 @@ void main() {
 
     test('raw-audio opt-out does not replay buffered transcripts into a later session', () async {
       final primary = _ScriptedSocket();
-      final secondary = _ScriptedSocket(connectResults: [false, true]);
+      final secondary = _ScriptedSocket(connectResults: [false, false, false, true]);
       final composite = CompositeTranscriptionSocket(
         primarySocket: primary,
         secondarySocket: secondary,
@@ -687,6 +725,17 @@ class _FakeSocket implements IPureSocket {
   Future<void> stop() => disconnect();
 
   void emitMessage(dynamic message) => _listener?.onMessage(message);
+}
+
+/// A provider that is still transcribing its last buffer when it is told to stop.
+class _FinalWordsSocket extends _FakeSocket {
+  final finished = Completer<void>();
+
+  @override
+  Future<void> stop() async {
+    await finished.future;
+    await super.stop();
+  }
 }
 
 class _RecordingListener implements IPureSocketListener {

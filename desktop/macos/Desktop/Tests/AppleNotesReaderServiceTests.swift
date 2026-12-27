@@ -27,25 +27,6 @@ final class AppleNotesReaderServiceTests: XCTestCase {
     XCTAssertEqual(path, "/notes/NoteStore.sqlite")
   }
 
-  func testIsLikelyAttachmentDoesNotDropOrdinaryNotesContainingExecSubstring() {
-    // Regression: a raw `contains("exec")` substring match wrongly classified ordinary
-    // notes as attachment/metadata artifacts and silently dropped them from the import.
-    for title in ["Q3 execution plan", "Executive summary", "executed the migration", "executive decisions"] {
-      XCTAssertFalse(
-        AppleNotesReaderService.isLikelyAttachment(title: title, summary: "notes and details"),
-        "note titled \"\(title)\" must not be filtered as an attachment"
-      )
-    }
-  }
-
-  func testIsLikelyAttachmentStillFiltersArtifactTokens() {
-    // The metadata/artifact tokens the filter targets must still be caught.
-    XCTAssertTrue(AppleNotesReaderService.isLikelyAttachment(title: "kMDItemFSName", summary: ""))
-    XCTAssertTrue(AppleNotesReaderService.isLikelyAttachment(title: "SOLITE", summary: ""))
-    XCTAssertTrue(AppleNotesReaderService.isLikelyAttachment(title: "exec", summary: ""))
-    XCTAssertTrue(AppleNotesReaderService.isLikelyAttachment(title: "", summary: ""))
-  }
-
   func testResolveSelectedFolderAcceptsAndInfersNotesContainer() throws {
     let root = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -77,10 +58,10 @@ final class AppleNotesReaderServiceTests: XCTestCase {
       try db.execute(
         sql: """
             INSERT INTO ZICCLOUDSYNCINGOBJECT
-              (Z_PK, ZTITLE, ZSUMMARY, ZMODIFICATIONDATE, ZNOTE, ZMARKEDFORDELETION)
-            VALUES (?, ?, ?, ?, ?, ?)
+              (Z_PK, ZTITLE1, ZSNIPPET, ZMODIFICATIONDATE1, ZMARKEDFORDELETION)
+            VALUES (?, ?, ?, ?, ?)
           """,
-        arguments: [1, "Legacy folder import", "Parent folder still works", 42.0, 1, 0]
+        arguments: [1, "Legacy folder import", "Parent folder still works", 42.0, 0]
       )
     }
 
@@ -139,10 +120,10 @@ final class AppleNotesReaderServiceTests: XCTestCase {
       try db.execute(
         sql: """
             INSERT INTO ZICCLOUDSYNCINGOBJECT
-              (Z_PK, ZTITLE, ZSUMMARY, ZMODIFICATIONDATE, ZNOTE, ZMARKEDFORDELETION)
-            VALUES (?, ?, ?, ?, ?, ?)
+              (Z_PK, ZTITLE1, ZSNIPPET, ZMODIFICATIONDATE1, ZMARKEDFORDELETION)
+            VALUES (?, ?, ?, ?, ?)
           """,
-        arguments: [1, "Launch checklist", "Ship Notes connector", 42.0, 1, 0]
+        arguments: [1, "Launch checklist", "Ship Notes connector", 42.0, 0]
       )
     }
 
@@ -155,6 +136,35 @@ final class AppleNotesReaderServiceTests: XCTestCase {
     XCTAssertEqual(notes.count, 1)
     XCTAssertEqual(notes.first?.title, "Launch checklist")
     XCTAssertEqual(notes.first?.summary, "Ship Notes connector")
+  }
+
+  func testReadsNotesRatherThanTheAttachmentsInsideThem() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let notesContainer = try makeNotesContainerFixture(in: root, withSchema: true)
+    let dbQueue = try DatabaseQueue(path: notesContainer.appendingPathComponent("NoteStore.sqlite").path)
+    try await dbQueue.write { db in
+      try db.execute(
+        sql: """
+          INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, ZIDENTIFIER, ZTITLE2) VALUES
+            (1, 'DefaultFolder-CloudKit', 'Notes'), (2, 'TrashFolder-CloudKit', 'Recently Deleted');
+          INSERT INTO ZICCLOUDSYNCINGOBJECT
+            (Z_PK, ZTITLE1, ZSNIPPET, ZMODIFICATIONDATE1, ZFOLDER, ZMARKEDFORDELETION, ZISPASSWORDPROTECTED) VALUES
+            (10, 'Trip plan', 'Fly on Friday', 50, 1, 0, 0),
+            (11, 'Q3 invoice.pdf', 'Paid', 40, 1, 0, NULL),
+            (12, 'Thrown away', 'Old', 60, 2, 0, 0),
+            (13, 'Locked', NULL, 70, 1, 0, 1),
+            (14, 'Deleted', 'Gone', 80, 1, 1, 0);
+          INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, ZTITLE, ZSUMMARY, ZMODIFICATIONDATE, ZNOTE, ZMARKEDFORDELETION)
+            VALUES (20, 'boarding-pass.png', 'Document Documents Papers', 90, 10, 0);
+          """)
+    }
+
+    let notes = try await AppleNotesReaderService.shared.readRecentNotes(
+      maxResults: 10, selectedFolderPath: notesContainer.path, userInitiated: true)
+
+    XCTAssertEqual(notes.map(\.title), ["Trip plan", "Q3 invoice.pdf"])
+    XCTAssertEqual(notes.first?.summary, "Fly on Friday")
   }
 
   func testReadRecentNotesClampsNegativeLimit() async throws {
@@ -274,10 +284,17 @@ final class AppleNotesReaderServiceTests: XCTestCase {
           sql: """
               CREATE TABLE ZICCLOUDSYNCINGOBJECT (
                 Z_PK INTEGER PRIMARY KEY,
+                ZIDENTIFIER TEXT,
                 ZTITLE TEXT,
+                ZTITLE1 TEXT,
+                ZTITLE2 TEXT,
                 ZSUMMARY TEXT,
+                ZSNIPPET TEXT,
                 ZMODIFICATIONDATE REAL,
+                ZMODIFICATIONDATE1 REAL,
                 ZNOTE INTEGER,
+                ZFOLDER INTEGER,
+                ZISPASSWORDPROTECTED INTEGER,
                 ZMARKEDFORDELETION INTEGER
               )
             """

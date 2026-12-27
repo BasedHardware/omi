@@ -470,8 +470,11 @@ void main() {
     expect(analytics.propertiesOf('Upgrade Succeeded'), isEmpty);
   });
 
-  for (final state in ['paid', 'unpaid', 'basic']) {
-    testWidgets('plans recheck a 400 and follow the confirmed $state state', (tester) async {
+  for (final (status, state) in [
+    for (final status in [400, 409])
+      for (final state in ['paid', 'unpaid', 'basic']) (status, state)
+  ]) {
+    testWidgets('plans recheck a $status and follow the confirmed $state state', (tester) async {
       var reads = 0;
       final usage = await _pumpSheet(
         tester,
@@ -482,7 +485,7 @@ void main() {
                 issue: state == 'unpaid' ? const PaymentIssue(status: 'unpaid', plan: PlanType.unlimitedV2) : null),
         onSubscriptionRequest: () => reads++,
         openedFrom: 'usage_page',
-        checkoutAnswer: {'error': true, 'status_code': 400, 'detail': 'Try again'},
+        checkoutAnswer: {'error': true, 'status_code': status, 'detail': 'Try again'},
       );
       await tester.pump(const Duration(milliseconds: 400));
       expect(reads, 1);
@@ -496,15 +499,23 @@ void main() {
     });
   }
 
-  for (final days in [7, 30]) {
-    testWidgets('$days-day trial refusal closes the offer if the server now confirms Pro', (tester) async {
+  for (final (days, answer) in <(int, Map<String, dynamic>)>[
+    for (final days in [7, 30])
+      for (final answer in [
+        {'error': true, 'status_code': 400, 'code': 'trial_unavailable'},
+        {'error': true, 'status_code': 409, 'detail': 'You already have a subscription.'},
+      ])
+        (days, answer)
+  ]) {
+    testWidgets('$days-day trial ${answer['status_code']} closes the offer if the server now confirms Pro',
+        (tester) async {
       var reads = 0;
       final usage = _Usage(subscriptionRequest: () async {
         reads++;
         return _subscription(PlanType.unlimitedV2, _paidAllowance);
       })
         ..debugSetSubscription(_subscription(PlanType.basic, _freeAllowance).withTrialEligible(true))
-        ..checkoutAnswer = {'error': true, 'status_code': 400, 'code': 'trial_unavailable'};
+        ..checkoutAnswer = answer;
       addTearDown(usage.dispose);
       const offer = PaywallOffer(
         tierId: 'unlimited_v2',
@@ -545,6 +556,39 @@ void main() {
       expect(analytics.propertiesOf('Upgrade Succeeded'), isEmpty);
     });
   }
+
+  testWidgets('a coded Google Play 409 shows the server message and is never a plan recheck', (tester) async {
+    const playMessage = 'Subscribe through Google Play in the latest version of Omi.';
+    final messages = <String>[];
+    var reads = 0;
+    final usage = _Usage(subscriptionRequest: () async {
+      reads++;
+      expect(messages, [playMessage], reason: 'the reader is told before the plan is read again');
+      return _subscription(PlanType.unlimitedV2, _paidAllowance);
+    })
+      ..debugSetSubscription(_subscription(PlanType.basic, _freeAllowance).withTrialEligible(true))
+      ..checkoutAnswer = {'error': true, 'status_code': 409, 'code': 'use_google_play', 'detail': playMessage};
+    addTearDown(usage.dispose);
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+      value: usage,
+      child: const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(body: Text('offer')),
+      ),
+    ));
+    final outcome = await PaywallCheckout.start(
+      tester.element(find.text('offer')),
+      priceId: 'y',
+      plan: 'unlimited_v2',
+      interval: 'year',
+      source: 'onboarding',
+      trialDays: 7,
+      surface: messages.add,
+    );
+    expect(outcome, PaywallCheckoutOutcome.failed);
+    expect(messages, [playMessage]);
+    expect(reads, 1);
+  });
 
   for (final reason in ['Basic', 'failed read', 'timeout', 'account changed']) {
     testWidgets('trial refusal never grants access on $reason', (tester) async {

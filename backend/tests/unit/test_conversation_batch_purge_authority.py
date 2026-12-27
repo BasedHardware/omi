@@ -302,7 +302,7 @@ def test_unresolved_remote_gate_blocks_past_the_stale_bound_and_reports_it(gate_
         with pytest.raises(legal_holds.DestructiveOperationInProgress):
             with legal_holds.destructive_operation_gate(UID, kind='account_deletion'):
                 pass
-    assert 'event=destructive_gate_remote_unresolved' in caplog.text
+    assert 'event=destructive_gate_remote_unresolved' in caplog.text and UID not in caplog.text
     # An ordinary abandoned gate still goes stale as before.
     gate_client.docs[GATE_PATH]['remote_inflight'] = False
     assert _foreground_acquires(gate_client) is True

@@ -3,7 +3,7 @@ package conversations
 import (
 	"context"
 	"encoding/json"
-	"slices"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -88,12 +88,12 @@ const (
 	homeModeHeader       = "X-Omi-Home-Page-Mode"
 	listTranscriptHeader = "X-Omi-Home-List-Transcript"
 	platformHeader       = "X-App-Platform"
+	versionHeader        = "X-App-Version"
 )
 
 // Reasons the list decode leaves a request on Python.
 const (
-	// ReasonQueryInvalid is a query FastAPI answers with a 422 listing every invalid parameter; Go does
-	// not reproduce that body.
+	// ReasonQueryInvalid is reserved for the list store’s refusal metrics.
 	ReasonQueryInvalid = "query_invalid"
 	// ReasonDateOffset is a date with a UTC offset other than zero; Python keeps the offset in the
 	// cursor scope (str(datetime)), Go does not.
@@ -105,22 +105,15 @@ const (
 // cannot answer as Python does is marked Unsupported for the store to count.
 func decodeList(in apix.Input) (Filter, *apix.Error) {
 	f := Filter{Sources: queryList(in, "sources")}
-	limit, offset, issue := queryPage(in)
-	discarded, discardedIssue := queryBool(in, "include_discarded")
-	starred, starredIssue := queryBool(in, "starred")
-	start, startNaive, startOK := listDate(in, "start_date")
-	end, endNaive, endOK := listDate(in, "end_date")
-	switch {
-	case !startOK || !endOK || slices.ContainsFunc([]*apix.Error{issue, discardedIssue, starredIssue}, invalid):
-		f.Unsupported = ReasonQueryInvalid
-		return f, nil
-	case start != nil && !startNaive && start.Location() != time.UTC, end != nil && !endNaive && end.Location() != time.UTC:
+	if issue := decodeListPredicates(in, &f); issue != nil {
+		return f, issue
+	}
+	if f.Start != nil && !f.StartNaive && f.Start.Location() != time.UTC || f.End != nil && !f.EndNaive && f.End.Location() != time.UTC {
 		f.Unsupported = ReasonDateOffset
+	}
+	if f.Unsupported != "" {
 		return f, nil
 	}
-	f.Limit, f.Offset, f.Starred = limit, offset, starred
-	f.IncludeDiscarded = discarded != nil && *discarded
-	f.Start, f.End, f.StartNaive, f.EndNaive = start, end, startNaive, endNaive
 	f.Folder, _ = queryValue(in, "folder_id")
 	statuses, _ := queryValue(in, "statuses")
 	if statuses == "" {
@@ -156,32 +149,6 @@ func decodeList(in apix.Input) (Filter, *apix.Error) {
 	return f, nil
 }
 
-// invalid reports a FastAPI validation issue; the list leaves the request on Python, where
-// FastAPI answers 422 with every invalid parameter.
-func invalid(issue *apix.Error) bool { return issue != nil }
-
-// listDate parses a list date as Pydantic does for the forms Go reproduces: RFC 3339 with a
-// UTC offset, or a naive date-time or date. The time is UTC; naive reports no offset given.
-// ok is false for any other form (Python may accept it or answer 422).
-func listDate(in apix.Input, name string) (*time.Time, bool, bool) {
-	raw, exists := queryValue(in, name)
-	if !exists {
-		return nil, false, true
-	}
-	if stamp, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-		if _, offset := stamp.Zone(); offset == 0 {
-			stamp = stamp.UTC()
-		}
-		return &stamp, false, true
-	}
-	for _, layout := range []string{"2006-01-02T15:04:05", time.DateTime, time.DateOnly} {
-		if stamp, err := time.Parse(layout, raw); err == nil {
-			return &stamp, true, true
-		}
-	}
-	return nil, false, false
-}
-
 func badFilter(detail string) *apix.Error {
 	return &apix.Error{Status: 400, Reason: invalidFilter, Detail: detail}
 }
@@ -205,23 +172,64 @@ func queryList(in apix.Input, name string) []string {
 	return result
 }
 
+func collectBool(in apix.Input, name string, issues *[]apix.Issue) *bool {
+	if len(in.Query(name)) == 0 {
+		return nil
+	}
+	v, problems := apix.QueryBool(in, name)
+	*issues = append(*issues, problems...)
+	return &v
+}
+
+func decodeListPredicates(in apix.Input, f *Filter) *apix.Error {
+	var issues []apix.Issue
+	f.Limit = 100
+	if raw, ok := queryValue(in, "limit"); ok {
+		f.Limit, issues = apix.QueryInt(in, "limit")
+		if len(issues) > 0 {
+			if n, err := strconv.Atoi(strings.TrimSpace(raw)); errors.Is(err, strconv.ErrRange) {
+				f.Limit, issues = n, nil
+			}
+		}
+		if len(issues) == 0 && f.Limit < 1 {
+			issues = append(issues, apix.Issue{Type: "greater_than_equal", Loc: []any{"query", "limit"}, Msg: "Input should be greater than or equal to 1", Input: raw, Context: map[string]any{"ge": 1}})
+		} else if f.Limit > 1000 {
+			issues = append(issues, apix.Issue{Type: "less_than_equal", Loc: []any{"query", "limit"}, Msg: "Input should be less than or equal to 1000", Input: raw, Context: map[string]any{"le": 1000}})
+		}
+	}
+	if raw, ok := queryValue(in, "offset"); ok {
+		offset, problems := apix.QueryInt(in, "offset")
+		f.Offset = offset
+		issues = append(issues, problems...)
+		if len(problems) == 0 && offset < 0 {
+			issues = append(issues, apix.Issue{Type: "greater_than_equal", Loc: []any{"query", "offset"}, Msg: "Input should be greater than or equal to 0", Input: raw, Context: map[string]any{"ge": 0}})
+		}
+	}
+	discarded := collectBool(in, "include_discarded", &issues)
+	f.IncludeDiscarded = discarded != nil && *discarded
+	f.Start, f.StartNaive = listDateField(in, "start_date", f, &issues)
+	f.End, f.EndNaive = listDateField(in, "end_date", f, &issues)
+	if f.Unsupported != "" {
+		return nil
+	}
+	f.Starred = collectBool(in, "starred", &issues)
+	if len(issues) > 0 {
+		return apix.Invalid(issues...)
+	}
+	return nil
+}
+
 func queryError(field, kind, message, input string) *apix.Error {
 	return apix.Invalid(apix.Issue{Loc: []any{"query", field}, Type: kind, Msg: message, Input: input})
 }
 
 func queryBool(in apix.Input, name string) (*bool, *apix.Error) {
-	raw, exists := queryValue(in, name)
-	if !exists {
-		return nil, nil
+	var issues []apix.Issue
+	v := collectBool(in, name, &issues)
+	if len(issues) > 0 {
+		return nil, apix.Invalid(issues...)
 	}
-	switch strings.ToLower(raw) {
-	case "1", "true", "t", "yes", "y", "on":
-		return new(true), nil
-	case "0", "false", "f", "no", "n", "off":
-		return new(false), nil
-	default:
-		return nil, queryError(name, "bool_parsing", "Input should be a valid boolean, unable to interpret input", raw)
-	}
+	return v, nil
 }
 
 func queryDate(in apix.Input, name string, required bool) (*time.Time, *apix.Issue) {
@@ -395,6 +403,10 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 			func(ctx context.Context, call apix.Call, f Filter) (ListPage, error) {
 				f.Now = clk.Now()
 				page, err := reader.ListPage(ctx, call, f)
+				if err == nil && page.Truncated && string(page.Body) == "[]" && !readsTruncation(f.Platform) {
+					return ListPage{}, &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation list temporarily unavailable",
+						Header: map[string]string{"Retry-After": "10"}}
+				}
 				return page, responseError(err)
 			}, listOutput)},
 		{Method: "GET", Pattern: "/v1/conversations/count", Policy: counts, Handle: apix.Typed(decodeFilter(false),
@@ -410,6 +422,13 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 					"start_date": wireTime(q.Start), "end_date": wireTime(q.End), "tz": q.Zone.String()}, responseError(err)
 			}, jsonOutput)},
 	}
+}
+
+// readsTruncation is routers/conversations.py's _reads_truncation: only the phone tells an
+// interrupted page from an empty account. Others get a failure instead of an empty list.
+func readsTruncation(platform string) bool {
+	platform = strings.ToLower(strings.TrimSpace(platform))
+	return platform == "ios" || platform == "android"
 }
 
 func jsonOutput[T any](body T) apix.Output { return apix.Output{Body: body} }

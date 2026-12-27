@@ -7,7 +7,12 @@ import Link from '@tschk/moonshine-next/link';
 import { useSearchParams } from '@tschk/moonshine-next/navigation';
 import { Brain, GanttChartSquare, ListChecks } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { findMemoriesByIds, getActionItem, getConversation } from '@/lib/api';
+import {
+  ApiHttpError,
+  findMemoriesByIds,
+  getActionItem,
+  getConversation,
+} from '@/lib/api';
 import {
   itemListHref,
   itemListMemoryTitle,
@@ -24,7 +29,7 @@ export type ItemListRowState =
   | { status: 'loading' }
   | { status: 'ready'; title: string; completed?: boolean }
   | { status: 'unavailable' }
-  /** Not found in the part of the memory index read; it may still exist. */
+  /** Could not be read, or not in the part of the memory index read; it may still exist. */
   | { status: 'unresolved' };
 
 export interface ItemListLoaders {
@@ -63,12 +68,24 @@ const defaultLoaders: ItemListLoaders = {
   },
 };
 
-const KIND_CHROME: Record<ItemListKind, { label: string; icon: typeof Brain }> = {
+const KIND_CHROME: Record<
+  ItemListKind,
+  { label: string; icon: typeof Brain; opens: string }
+> = {
   // The sidebar's icons for each destination.
-  conversation: { label: 'Conversation', icon: GanttChartSquare },
-  task: { label: 'Task', icon: ListChecks },
-  memory: { label: 'Memory', icon: Brain },
+  conversation: {
+    label: 'Conversation',
+    icon: GanttChartSquare,
+    opens: 'Open in Conversations',
+  },
+  task: { label: 'Task', icon: ListChecks, opens: 'Open in Tasks' },
+  memory: { label: 'Memory', icon: Brain, opens: 'Open in Memories' },
 };
+
+const failedLookup = (err: unknown): ItemListRowState => ({
+  status:
+    err instanceof ApiHttpError && err.status === 404 ? 'unavailable' : 'unresolved',
+});
 
 const rowKey = (item: ItemListEntry) => `${item.kind}:${item.id}`;
 
@@ -99,14 +116,14 @@ export function ItemListPage({
           .then((r) =>
             set(rowKey(item), r ? { status: 'ready', ...r } : { status: 'unavailable' }),
           )
-          .catch(() => set(rowKey(item), { status: 'unavailable' }));
+          .catch((err) => set(rowKey(item), failedLookup(err)));
       } else if (item.kind === 'task') {
         loaders
           .task(item.id)
           .then((r) =>
             set(rowKey(item), r ? { status: 'ready', ...r } : { status: 'unavailable' }),
           )
-          .catch(() => set(rowKey(item), { status: 'unavailable' }));
+          .catch((err) => set(rowKey(item), failedLookup(err)));
       }
     }
     const memoryItems = items.filter((item) => item.kind === 'memory');
@@ -183,7 +200,7 @@ function ItemListRow({
   index: number;
   state: ItemListRowState;
 }) {
-  const { label, icon: Icon } = KIND_CHROME[item.kind];
+  const { label, icon: Icon, opens } = KIND_CHROME[item.kind];
   const eyebrow = (
     <span className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary">
       <Icon className="h-3.5 w-3.5" aria-hidden />
@@ -211,8 +228,7 @@ function ItemListRow({
       </div>
     );
   }
-  // Only a memory can be unresolved: it was not in the part of the index read.
-  const text = state.status === 'ready' ? state.title : 'Open in Memories';
+  const text = state.status === 'ready' ? state.title : opens;
   return (
     <Link
       href={itemListHref(item)}
