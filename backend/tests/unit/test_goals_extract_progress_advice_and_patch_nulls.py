@@ -98,7 +98,8 @@ def test_update_goal_ignores_explicit_none_legacy_metric_keys_and_rejects_invert
 
     ref.update.side_effect = fake_update
     # Reference operations are stubbed below; repository construction uses the same fake client.
-    fake_client = object()
+    fake_client = MagicMock()
+    fake_client.transaction.return_value.update.side_effect = lambda target, patch: target.update(patch)
     monkeypatch.setattr(
         goals_db,
         '_get_db',

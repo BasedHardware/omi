@@ -37,6 +37,7 @@ from database.conversation_markers import ConversationMarkersUnavailable, has_ma
 import database.action_items as action_items_db
 from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
 import database.goals as goals_db
+from database.ports.goals import GoalConflictError, GoalNotFoundError, GoalValidationError
 import database.users as users_db
 import database.daily_summaries as daily_summaries_db
 from database._client import db
@@ -3268,7 +3269,14 @@ def update_goal(
     if 'title' in update_data and update_data['title']:
         update_data['title'] = update_data['title'].strip()
 
-    updated_goal = goals_db.update_goal(uid, goal_id, update_data)
+    try:
+        updated_goal = goals_db.update_goal(uid, goal_id, update_data)
+    except GoalNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Goal not found") from exc
+    except GoalValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except GoalConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     if not updated_goal:
         raise HTTPException(status_code=404, detail="Goal not found")
