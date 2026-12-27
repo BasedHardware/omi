@@ -1,5 +1,6 @@
 """Recover abandoned conversation prefix sweeps without timing out a GCS mutation."""
 
+import functools
 import json
 import logging
 import os
@@ -14,7 +15,12 @@ from google.cloud import firestore
 from google.cloud.storage.retry import DEFAULT_RETRY
 from prometheus_client import Counter
 
-from database import archive_links, legal_holds as holds, session_audio_purge_jobs as jobs
+from config.conversations_v3 import released_audio_purge_paused
+from database import archive_links, conversation_tombstones, legal_holds as holds, session_audio_purge_jobs as jobs
+from database._client import get_firestore_client
+from database.go_conversation_purge import UNLISTED
+from database.merged_sources import listed_by_a_living
+from database.privacy_check_metrics import ORIGINAL_DECISIONS
 
 logger = logging.getLogger(__name__)
 GCS_DELETES = Counter(
@@ -26,6 +32,12 @@ _DELETE_TIMEOUT = 10
 # Shared by every delete under one token. Each mark renews the 90-second recovery
 # time, so one delete's retries always end before recovery may claim it.
 _RETRY_SECONDS = 30
+# Since then the mark of a delete says who started it, and the mark of a source that a merge took over does not.
+_MARKS_SAY_WHO = datetime(2026, 12, 27, 3, 0, tzinfo=timezone.utc)
+# One look at a conversation. No retry: the account is held, and the delete stays owed when a look fails.
+_LOOKUP = {'timeout': 2, 'retry': None}
+# Time budget for shared records during an owner delete.
+_EARLIER_SECONDS = 10
 _PREFIXES = frozenset(
     ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox', 'record-wal', 'raw-sync', 'raw-mobile-batch')
 )
@@ -53,6 +65,169 @@ def _shared(metadata, conversation_id, *, finished=False):
     return any(link != conversation_id for link in [*links, owner or conversation_id])
 
 
+def _names(metadata):
+    """Every conversation an original names: where it was sent and where its words went. None if that cannot be read."""
+    raw, owner = metadata.get('conversation_ids'), metadata.get('conversation_id')
+    try:
+        links = [] if raw is None else json.loads(raw)
+        if not isinstance(links, list) or not all(isinstance(link, str) and link for link in links):
+            return None
+        names = {*links, *archive_links.final_ids(metadata)}
+    except (TypeError, ValueError):
+        return None
+    if owner in (None, '', 'unknown') or owner == 'multiple' and len(links) > 1:
+        return names  # Not a conversation: none was known, or the list has them all.
+    return names | {owner}
+
+
+def _uncertain(blob, metadata, names):
+    # A settled, sole destination retains the ordinary owner rule. With several,
+    # even a complete-looking list can be a partial or joined projection.
+    if len(names) > 1:
+        created = getattr(blob, 'time_created', None)
+        if not isinstance(created, datetime) or created < archive_links.FIRST_CREATION:
+            ORIGINAL_DECISIONS.labels('legacy').inc()
+            return True
+        if not archive_links.enabled() or archive_links.FINAL not in metadata:
+            ORIGINAL_DECISIONS.labels('incomplete').inc()
+            return True
+    flag = metadata.get(archive_links.UNCERTAIN)
+    if flag is None or (len(names) == 1 and flag in (archive_links.INCOMPLETE, archive_links.LEGACY, 'true')):
+        return False
+    reason = flag if flag in (archive_links.INCOMPLETE, archive_links.LEGACY) else 'uncertain'
+    ORIGINAL_DECISIONS.labels(reason).inc()
+    return True
+
+
+class _ReviewBudget:
+    """Reserve the maximum reads of each lookup before starting it. A limit keeps the original."""
+
+    def __init__(self):
+        self.left = 3000
+        self.until = time.monotonic() + _EARLIER_SECONDS
+
+    def __call__(self, reads):
+        self.left -= reads
+        if self.left < 0 or time.monotonic() > self.until:
+            raise TimeoutError('shared review limit')
+
+
+def _recording_needed(client, uid, name, mark, charge, multiple, ancestry):
+    if not multiple and mark.get(conversation_tombstones.UNUSED_RECORDING) is True:
+        return False
+    ref = client.collection('users').document(uid).collection('conversations').document(name)
+    current = ref.get(field_paths=['recording', 'claims'], **_LOOKUP)
+    row = current.to_dict() or {}
+    if listed_by_a_living(client, uid, name, name, lists=('v3_recording_ids',), charge=charge, **_LOOKUP):
+        return True
+    # A reverse listing cannot establish that there were no claim-only cards.
+    if 'recording_claimants' not in mark and (multiple or ('open_at_delete' in mark and not current.exists)):
+        return True
+    previous = mark.get('recording_claimants', [])
+    if not isinstance(previous, list) or len(previous) > 64:
+        return True
+    claimants = set(conversation_tombstones.source_list(previous))
+    claimants.update(conversation_tombstones.recording_claimants(row))
+    if len(claimants) > 64:
+        return True
+    return any(
+        _is_needed_by(uid, None, cid, charge=charge, multiple=multiple, ancestry=ancestry | {name})
+        for cid in claimants - {name}
+    )
+
+
+def _is_needed_by(uid, deleting, name, *, charge=None, multiple=False, ancestry=frozenset()):
+    """Whether the words of this conversation are still somewhere, or nobody can say. A merged one is where they went.
+
+    The mark of a delete is no proof by itself. A merge can have had the words by then: such a mark does not say who
+    started the delete, has no times because the card was gone already, or says that a merge wrote it. A mark from
+    before marks said who is trusted only for ``deleting``, the one of this very delete, and after the merges.
+
+    A source that no living conversation listed when it was erased with another is needed again once one does."""
+    client = get_firestore_client()
+    marks = client.collection('users').document(uid).collection(conversation_tombstones.COLLECTION)
+    steps, seen = {}, set()
+    try:
+        for _ in range(8):
+            if charge:
+                charge(14)  # Record, mark, recording and the manual merge query.
+            name, state = archive_links.resolve(client, uid, name, charge=charge, manual=False, **_LOOKUP)
+            if state == 'live' or name in seen or name in ancestry or len(ancestry) >= 8:
+                return True
+            record = jobs.originals_ref(client, uid, name).get(**_LOOKUP).to_dict() or {}
+            seen.add(name)
+            if record.get('original_conflict'):
+                return True
+            for source, destination in record.get('original_steps', {}).items():
+                if steps.setdefault(source, destination) != destination:
+                    return True
+            into = record.get('original_merged_into') or steps.get(name)
+            if into == name or (name in steps and steps[name] != into):
+                return True
+            if state != 'deleted':
+                target = archive_links.manual_target(client, uid, name, None, sure=True, **_LOOKUP)
+                if target and into and target != into:
+                    return True
+                if not target and not into:
+                    if len(seen) > 1:
+                        ORIGINAL_DECISIONS.labels('unknown_destination').inc()
+                    return True
+                name = target or into
+                continue
+            mark = marks.document(name).get(**_LOOKUP).to_dict() or {}
+            if _recording_needed(client, uid, name, mark, charge, multiple, ancestry):
+                return True
+            taker = mark.get(conversation_tombstones.ERASED_WITH)
+            if mark.get(UNLISTED) and listed_by_a_living(client, uid, name, str(taker), charge=charge, **_LOOKUP):
+                return True
+            target = mark.get('sync_merged_into') or taker
+            if not target:
+                had_card = not mark.get('kept_by_merge') and (mark.get('created_at') or mark.get('started_at'))
+                if not into and had_card and conversation_tombstones.ERASES_VOICE_SAMPLES in mark:
+                    return False
+                target = archive_links.manual_target(client, uid, name, None, sure=True, **_LOOKUP)
+                if not target and into:
+                    target = into
+                if not target:
+                    since = mark.get('deleted_at')
+                    older = isinstance(since, datetime) and since <= _MARKS_SAY_WHO
+                    return not (had_card and older and name == deleting)
+            if into and target != into:
+                return True
+            name = target
+    except archive_links.UnresolvedRedirect:
+        pass
+    return True
+
+
+class _Needs:
+    """Cache by conversation and evidence requirement under a single account gate and deadline."""
+
+    def __init__(self, ask):
+        self.ask, self.known, self.failed, self.until = ask, {}, None, None
+
+    def any(self, names, own=True):
+        multiple = len(names) > 1
+        if any(self.known.get((name, multiple)) for name in names):
+            return True
+        for name in names:
+            key = name, multiple
+            if key not in self.known:
+                if self.failed is not None:
+                    raise self.failed
+                self.until = self.until or time.monotonic() + _EARLIER_SECONDS
+                if not own and time.monotonic() > self.until:
+                    return True
+                try:
+                    self.known[key] = self.ask(name, multiple=True) if multiple else self.ask(name)
+                except Exception as error:
+                    self.failed = error
+                    raise
+            if self.known[key]:
+                return True
+        return False
+
+
 def _open_paths(uid):
     try:
         return archive_links.open_paths(uid)  # Its one query has a two-second deadline and no retry.
@@ -60,41 +235,141 @@ def _open_paths(uid):
         return None
 
 
+def _left_before(uid):
+    try:
+        return jobs.shared_originals(uid)  # The same limits.
+    except Exception:
+        return None
+
+
+_REVIEW_FILES = 32
+
+
+def _original_page(bucket, prefix, uid, tokens, following):
+    directory = f'{prefix}/{uid}/'
+    if tokens is None:
+        return list(bucket.list_blobs(prefix=directory, versions=True))
+    if prefix in tokens and tokens[prefix] is None:
+        following[prefix] = None
+        return []
+    files = bucket.list_blobs(
+        prefix=directory, versions=True, page_size=_REVIEW_FILES, page_token=tokens.get(prefix), **_LOOKUP
+    )
+    if isinstance(files, list):  # Local storage.
+        start = int(tokens.get(prefix, 0))
+        end = start + _REVIEW_FILES
+        following[prefix] = str(end) if len(files) > end else None
+        return files[start:end]
+    page = list(next(files.pages, ()))
+    following[prefix] = files.next_page_token
+    return page
+
+
 def delete_linked_originals(
-    bucket, uid, conversation_id, *, real_gcs, keep_shared=False, owner_delete=False, replay=False
+    bucket,
+    uid,
+    conversation_id,
+    *,
+    real_gcs,
+    keep_shared=False,
+    owner_delete=False,
+    replay=False,
+    source_of=None,
+    review=None,
 ):
-    follow = replay or (owner_delete and archive_links.cleanup_enabled())
-    checked = pending = shared = False
+    """Check named destinations and prior shared records under the account gate.
+
+    During the pause an open replay waits for the next dispatch.
+
+    ``review``: a bounded page of shared records. Only names on this page can select files.
+
+    ``source_of``: the conversation that had taken this one in and is deleted now. This look is for what names this one.
+    The look at that conversation covers the account."""
+    if replay and released_audio_purge_paused():
+        return 'paused'
+    tokens, following = None, {}
+    if review is not None:
+        tokens = next(iter(review.values())).to_dict().get('shared_tokens', {})
+        review = {cid: row for cid, row in review.items() if row.to_dict().get('shared_tokens', {}) == tokens}
+    follow = review is not None or replay or (owner_delete and archive_links.cleanup_enabled())
+    checked = shared = unread = False
     paths = None
+    left = review
+    if review is None:
+        left = _left_before(uid) if follow and archive_links.cleanup_enabled() and not source_of else {}
+    pending = left is None
+    left = left or {}
+    kept = set()
+    charge = _ReviewBudget() if review is not None else None
+    ask = functools.partial(_is_needed_by, uid, conversation_id)
+    needs = _Needs(functools.partial(ask, charge=charge) if charge else ask)
+    uncertain = set()
     for prefix in ('raw-sync', 'raw-mobile-batch'):
-        for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
+        for blob in _original_page(bucket, prefix, uid, tokens, following):
             metadata = blob.metadata or {}
             try:
                 links = json.loads(metadata.get('conversation_ids', '[]'))
             except (TypeError, ValueError):
                 links = []
-            if metadata.get('conversation_id') != conversation_id and conversation_id not in links:
+            own = conversation_id is not None and (
+                metadata.get('conversation_id') == conversation_id
+                or isinstance(links, list)
+                and conversation_id in links
+            )
+            names = _names(metadata) if follow else None
+            unread |= names is None
+            if names is not None:
+                own = own or conversation_id in names
+            if not own and not (names and names & left.keys()):
                 continue
             if follow:
                 if not checked:
                     paths = _open_paths(uid)
                     checked = True
-                if paths is None or blob.name in paths:
-                    pending = True
+                held = paths is None or blob.name in paths
+                try:
+                    needed = names is None or held and own or _uncertain(blob, metadata, names) or needs.any(names, own)
+                    # What another conversation needs as well is not owed by this delete.
+                    wait = held and (own or not needed)
+                except Exception:
+                    wait = needed = True
+                if needed or held:
+                    if needed:
+                        uncertain.update(names or ())
+                    pending |= wait
+                    shared |= own and not wait
+                    kept |= names or set()
                     continue
-                if _shared(metadata, conversation_id, finished=True):
-                    shared = True
-                    continue
-            elif keep_shared and _shared(metadata, conversation_id):
+            elif keep_shared and _shared(metadata, conversation_id, finished=owner_delete):
                 logger.info('event=conversation_audio_purge outcome=shared_original_kept')
                 continue
             if real_gcs and (follow or holds.audio_purge_authority() is not None):
-                delete_generation(blob)
+                # Only a definitive rejection with a cleared gate lets us try the next file.
+                if not follow:
+                    delete_generation(blob)
+                    continue
+                try:
+                    if delete_generation(blob, defer_rejected=True) is not False:
+                        continue
+                except Exception:
+                    if not replay and review is None:
+                        jobs.owe_originals(uid, conversation_id, 'open')
+                    raise
             else:
-                blob.delete()
+                try:
+                    blob.delete()
+                    continue
+                except Exception:
+                    if not follow:
+                        raise
+            pending = True
+            kept.update(names or ())
+            ORIGINAL_DECISIONS.labels('file_retry').inc()
     outcome = 'open' if pending else 'shared' if shared else 'erased'
-    if follow and not replay and (pending or shared):
+    if follow and not replay and review is None and (pending or shared):
         jobs.owe_originals(uid, conversation_id, outcome)
+    for cid, row in left.items():
+        jobs.advance_shared(row, following, unread or cid in kept, unread or cid in uncertain, review is not None)
     return outcome
 
 
@@ -154,11 +429,16 @@ def _delete(blob: Any, generation: int, metageneration: int, *, recovery: bool =
         _observe_delete(blob, 'recovery' if recovery else 'conversation_purge', outcome)
 
 
-def delete_generation(blob):
-    """One version-specific mutation, retried in place. Never release on a lost response."""
+def delete_generation(blob, *, defer_rejected=False):
+    """One version-specific mutation. False only for a settled rejection the caller will retry later."""
     authority = holds.audio_purge_authority()
     if authority is None:
-        blob.delete(if_generation_match=blob.generation, if_metageneration_match=blob.metageneration)
+        try:
+            blob.delete(if_generation_match=blob.generation, if_metageneration_match=blob.metageneration)
+        except GoogleAPICallError as error:
+            if defer_rejected and _rejected(error):
+                return False
+            raise
         return
     generation, metageneration = int(blob.generation), int(blob.metageneration)
     _check_target(authority.uid, blob.name, generation, metageneration)
@@ -186,6 +466,8 @@ def delete_generation(blob):
             holds.mark_remote_erasure(authority.uid, **owner, inflight=False)
             if unanswered and isinstance(error, NotFound):
                 return  # The unanswered attempt deleted this version.
+            if defer_rejected:
+                return False
         raise error from None
     finally:
         if retried:

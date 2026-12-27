@@ -1106,12 +1106,21 @@ Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cach
 ### Archive link cleanup
 
 `AUDIO_LINK_CLEANUP_ENABLED` defaults on. Registration joins the account fence in its transaction.
-Owner deletes revisit matching originals after pending archive delivery. Re-registration and result
-publication refresh the activity clock. Explicitly deferred uploads use the phone retry window.
-Other uploads use the longer custody window. Shared work stays outside dispatch and overdue scans.
+Owner deletes check all destinations under the account gate, including current recording listings, bounded claims
+and any recorded merge steps. A live or unknown destination prevents erasure. Active links have no age cutoff.
+Waiting owner deletes follow the audio purge pause.
+For a single name the ordinary owner rule applies. Multiple names also require a known creation time in the
+delivery window, active follow-up, a final projection without uncertainty and complete claim evidence.
+The archive worker checks at most one account every ten minutes and one group of up to 16 shared records per
+account per day. It reads a page per prefix and uses fresh proof at each visit. The owner path checks up to
+1,000 shared records with a ten-second lookup budget. Age is diagnostic only. The merged age series includes
+only reviewed obligations with no known living or indeterminate destination. The lease holder withdraws its
+samples on loss of ownership. Active links older than a fortnight appear in omi_sync_archive_aged_links.
 Turning the switch off restores inline cleanup and registration while existing queue records continue.
 
 Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest
 `omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
 dispatcher. The existing session audio alert includes a cleanup with no answer an hour after its due
-time, or open for more than 15 days. `lookup_limit` counts accounts with too many pending links to check.
+time, or one open for more than 15 days unless the audio purge is paused. `omi_sync_originals_owed_records`
+and `omi_sync_originals_owed_oldest_seconds` show by `why` what deletes of their owners still owe
+by category. `lookup_limit` counts accounts with too many pending links to check.

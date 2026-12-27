@@ -3,6 +3,10 @@
     "policy": "operator",
     "reason": "Private job list scoped to the source recording and its claimed cards."
   },
+  "backend/database/audio_purge.py:collection": {
+    "policy": "storage",
+    "reason": "Owner-scoped recording and claim fields determine whether an original is still needed. Returns no content."
+  },
   "backend/database/archive_links.py:collection": {
     "policy": "storage",
     "reason": "Owner-scoped lifecycle and merge redirect metadata only, used to resolve archive delivery."

@@ -636,6 +636,8 @@ _add(
         base={'collection': ref_collection('session_audio_purge_jobs'), 'now': T0},
     )
 )
+_add(DriverEntry('database.session_audio_purge_jobs.shared_originals', base={'uid': UID}))
+_add(DriverEntry('database.session_audio_purge_jobs.shared_page', base={'now': T0}))
 # Deletes that still owe their erasure: one single-field ``accepted_at`` range in their queue.
 _add(
     DriverEntry(
@@ -5902,12 +5904,16 @@ for _entry in (
     DriverEntry(
         'database.archive_links.resolve',
         base={'uid': UID, 'cid': 'conv-1'},
-        domains={'tx': [None, ref_transaction()]},
-        neutrals={'edges': (None, 'remembered destinations affect resolution only after the same lookup')},
+        domains={'tx': [None, ref_transaction()], 'manual': [True, False]},
+        neutrals={
+            'charge': _BUDGET,
+            'edges': (None, 'remembered destinations affect resolution only after the same lookup'),
+        },
     ),
     DriverEntry(
         'database.archive_links.manual_target',
         base={'uid': UID, 'cid': 'conv-1', 'tx': ref_transaction()},
+        neutrals={'sure': (True, 'what an unclear answer means, after the same lookup')},
     ),
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',
@@ -5920,6 +5926,7 @@ for _entry in (
     DriverEntry(
         'database.merged_sources.listed_by_a_living',
         base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
+        neutrals={'charge': _BUDGET},
         domains={'tx': [None, ref_transaction()], 'lists': [merged_sources.LISTS, merged_sources.NAMES]},
     ),
     DriverEntry(

@@ -15,6 +15,7 @@ import time
 
 from google.api_core import exceptions as google_errors
 from prometheus_client import Counter, Gauge, Histogram
+from config.conversations_v3 import released_audio_purge_paused
 from config.plan_catalog import PlanType
 from database.batch_privacy_attempt import PrivacyAttempt, token_version, transaction_snapshot
 from database.firestore_tier_context import current_tier
@@ -165,10 +166,27 @@ POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
 
 
 ORIGINAL_DECISIONS = Counter('omi_sync_original_cleanup_total', 'Archive cleanup decisions', ['outcome'])
+for _outcome in (
+    'opened',
+    'shared',
+    'erased',
+    'lookup_limit',
+    'incomplete',
+    'legacy',
+    'uncertain',
+    'file_retry',
+    'unknown_destination',
+):
+    ORIGINAL_DECISIONS.labels(_outcome)
 ORIGINAL_STOCK = Gauge('omi_sync_original_cleanup_records', 'Archive cleanup records', ['state'])
-# The longest upload window plus one daily check.
+# Nearly every upload has found its conversations by then. An older record stays owed and counts as overdue.
 ORIGINAL_OPEN_LIMIT = 15 * 86400
 ORIGINAL_AGE = Gauge('omi_sync_original_cleanup_oldest_seconds', 'Oldest open archive cleanup age')
+# What an owner's delete still owes: ``waiting`` for the links of an original or for the end of the pause, ``held`` by a
+# legal hold, or ``merged``, where the owner deleted the conversation that a merge had put the words into. A record can
+# have two of these reasons.
+ORIGINALS_OWED = Gauge('omi_sync_originals_owed_records', 'Archive obligations by review state', ['why'])
+ORIGINALS_OWED_AGE = Gauge('omi_sync_originals_owed_oldest_seconds', 'Oldest of them', ['why'])
 
 
 SESSION_AUDIO_PURGE_PASSES = Counter(
@@ -178,6 +196,12 @@ SESSION_AUDIO_PURGE_PASSES = Counter(
 )
 for _result in ('clear', 'overdue', 'error'):
     SESSION_AUDIO_PURGE_PASSES.labels(_result)
+
+
+def withdraw_originals() -> None:
+    """Retire samples when another process owns the dispatcher."""
+    ORIGINALS_OWED.clear()
+    ORIGINALS_OWED_AGE.clear()
 
 
 def observe_session_audio_overdue(collection, now) -> None:
@@ -194,10 +218,20 @@ def observe_session_audio_overdue(collection, now) -> None:
         oldest = next(iter(active.limit(1).stream(timeout=5, retry=None)), None)
         age = (now - oldest.get('original_open')).total_seconds() if oldest else 0
         ORIGINAL_AGE.set(max(0, age))
-        overdue |= age >= ORIGINAL_OPEN_LIMIT
+        # The pause makes them old by itself. ``ORIGINALS_OWED_AGE`` shows that, and must not hide a late answer here.
+        overdue |= age >= ORIGINAL_OPEN_LIMIT and not released_audio_purge_paused()
         shared = collection.where(filter=FieldFilter('last_outcome', '==', 'shared'))
         for label, query in [('open', active), ('shared', shared)]:
             ORIGINAL_STOCK.labels(label).set(query.count().get(timeout=5, retry=None)[0][0].value)
+        for why, field in [
+            ('waiting', 'original_open'),
+            ('held', 'original_held'),
+            ('merged', 'original_review_due_at'),
+        ]:
+            owed = collection.order_by(field)
+            first = next(iter(owed.limit(1).stream(timeout=5, retry=None)), None)
+            ORIGINALS_OWED_AGE.labels(why).set(max(0, (now - first.get(field)).total_seconds()) if first else 0)
+            ORIGINALS_OWED.labels(why).set(owed.count().get(timeout=5, retry=None)[0][0].value)
         result = 'overdue' if overdue else 'clear'
     except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
         logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)

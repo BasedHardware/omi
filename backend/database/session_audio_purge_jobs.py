@@ -16,10 +16,12 @@ docs/listen_pusher_pipeline/changes/2026-12-23-go-session-audio-purge.md.
 """
 
 import hashlib
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 from uuid import uuid4
 
+from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
 from config.record_wal_duplicate import MERGE_TARGET_FIELD
@@ -47,6 +49,9 @@ from database.privacy_check_metrics import ORIGINAL_DECISIONS, ORIGINAL_OPEN_LIM
 PASSES = (timedelta(hours=1), timedelta(hours=24))
 # A run answers each pass with a new schedule. One this late means nothing is running or every run fails.
 OVERDUE_AFTER = timedelta(hours=1)
+# Rows of one account that a delete looks at again. An account with more has only this many looked at.
+SHARED_LIMIT = 1000
+SHARED_PAGE = 16
 # Deleted cards whose rows one recording's row replaces. Each costs its delete a read. The rest keep their own.
 MAX_CARDS = 20
 
@@ -213,31 +218,145 @@ def _original_schedule(at):
     return {'original_due': at, 'original_overdue_at': at + OVERDUE_AFTER}
 
 
+def originals_ref(client, uid, cid):
+    return _ref(client, hashlib.sha256(f'originals\x00{uid}\x00{cid}'.encode()).hexdigest()[:40])
+
+
 def owe_originals(uid, cid, outcome):
     client = get_firestore_client()
-    job = hashlib.sha256(f'originals\x00{uid}\x00{cid}'.encode()).hexdigest()[:40]
-    ref = _ref(client, job)
-    now = _now()
+    ref = originals_ref(client, uid, cid)
 
     def arm(tx):
         previous = ref.get(transaction=tx, timeout=5).to_dict() or {}
-        if previous.get('original_due'):
-            # A runner may have released the gate and still be committing its decision.
-            tx.update(ref, {'rechecked_at': now})
-            return False
-        if previous and outcome == 'shared':
-            return False
-        # Distinct payload and clocks: chunk-only consumers cannot retire this row.
-        fields = dict(originals=True, original_owner=uid, original_id=cid, armed_at=now, last_outcome=outcome)
-        if outcome == 'open':
-            fields.update(_original_schedule(now + timedelta(minutes=10)), original_open=now)
-        tx.set(ref, fields)
-        return True
+        return arm_originals(tx, ref, uid, cid, outcome, previous)
 
     if run_in_transaction(client, arm):
         ORIGINAL_DECISIONS.labels('opened').inc()
         if outcome == 'shared':
             ORIGINAL_DECISIONS.labels('shared').inc()
+
+
+def arm_originals(tx, ref, uid, cid, outcome, previous):
+    now = _now()
+    if previous.get('original_due'):
+        # A runner may have released the gate and still be committing its decision.
+        tx.update(ref, {'rechecked_at': now})
+        return False
+    if previous and outcome == 'shared':
+        return False
+    # Distinct payload and clocks: chunk-only consumers cannot retire this row.
+    fields = dict(originals=True, original_owner=uid, original_id=cid, armed_at=now, last_outcome=outcome)
+    # From ``kept_originals``: only this row still says where the words went, and since when it is owed.
+    fields.update(
+        {
+            k: previous[k]
+            for k in ('original_merged_into', 'original_owed_at', 'original_steps', 'original_conflict')
+            if k in previous
+        }
+    )
+    if outcome == 'open':
+        fields.update(_original_schedule(now + timedelta(minutes=10)), original_open=now)
+    tx.set(ref, fields)
+    return True
+
+
+def shared_page(client, now):
+    """Reserve one account before work. The owner field includes the cursor in account wipe."""
+    queue = client.collection(SESSION_AUDIO_COLLECTION)
+    cursor = queue.document('shared_scan')
+
+    def claim(tx):
+        state = cursor.get(transaction=tx, timeout=2, retry=None).to_dict() or {}
+        if state.get('next', now) > now:
+            return None
+        query = queue.where(filter=firestore.FieldFilter('last_outcome', '==', 'shared')).order_by('original_owner')
+        after = state.get('original_owner')
+        page = query.start_after([after]) if after else query
+        first = next(iter(page.limit(1).stream(transaction=tx, timeout=2, retry=None)), None)
+        if first is None and after:
+            first = next(iter(query.limit(1).stream(transaction=tx, timeout=2, retry=None)), None)
+        owner = first.get('original_owner') if first else None
+        tx.set(cursor, {'next': now + timedelta(minutes=10), **({'original_owner': owner} if owner else {})})
+        return owner
+
+    uid = run_in_transaction(client, claim)
+    if not uid:
+        return None
+    shared = queue.where(filter=firestore.FieldFilter('original_owner', '==', uid))
+    shared = shared.where(filter=firestore.FieldFilter('last_outcome', '==', 'shared')).order_by('__name__')
+    leader = next(iter(shared.limit(1).stream(timeout=2, retry=None)), None)
+    if not leader:
+        return None
+    state = leader.to_dict()
+    if state.get('shared_next', now) > now:
+        return None
+    page = shared
+    if state.get('shared_after'):
+        page = shared.start_after({'__name__': queue.document(state['shared_after'])})
+    rows = list(page.limit(SHARED_PAGE).stream(timeout=2, retry=None))
+    if not rows:
+        rows = list(shared.limit(SHARED_PAGE).stream(timeout=2, retry=None))
+    if not rows:
+        return None
+    # Advance a compatible group together. The next distinct storage cursor leads the next page.
+    tokens = rows[0].to_dict().get('shared_tokens', {})
+    after = rows[0].id
+    for row in rows[1:]:
+        if row.to_dict().get('shared_tokens', {}) != tokens:
+            break
+        after = row.id
+    leader.reference.update(
+        {'shared_next': now + timedelta(days=1), 'shared_after': after},
+        option=client.write_option(last_update_time=leader.update_time),
+    )
+    return uid, [row.reference for row in rows]
+
+
+def shared_originals(uid):
+    """The shared records by conversation for this account."""
+    query = (
+        get_firestore_client()
+        .collection(SESSION_AUDIO_COLLECTION)
+        .where(filter=firestore.FieldFilter('original_owner', '==', uid))
+        .where(filter=firestore.FieldFilter('last_outcome', '==', 'shared'))
+        .limit(SHARED_LIMIT)
+    )
+    return {row.get('original_id'): row for row in query.stream(timeout=2, retry=None)}
+
+
+def advance_shared(row, following, kept, uncertain=False, paged=True):
+    """Age only complete reviews with no living or indeterminate destination. Never authorize from a clock."""
+    data = row.to_dict()
+    more = any(following.values())
+    retained = kept or (paged and data.get('shared_kept', False))
+    unknown = uncertain or (paged and data.get('shared_uncertain', False))
+    if not more and not retained:
+        settle_shared(row)
+        return
+    changes = {}
+    if more or data.get('shared_tokens'):
+        changes = {
+            'shared_tokens': following if more else firestore.DELETE_FIELD,
+            'shared_kept': retained if more else firestore.DELETE_FIELD,
+            'shared_uncertain': unknown if more else firestore.DELETE_FIELD,
+        }
+    since = data.get('original_owed_at')
+    if unknown and data.get('original_review_due_at'):
+        changes['original_review_due_at'] = firestore.DELETE_FIELD
+    elif since and not more and not unknown and data.get('original_review_due_at') != since:
+        changes['original_review_due_at'] = since
+    if changes:
+        option = get_firestore_client().write_option(last_update_time=row.update_time)
+        with suppress(FailedPrecondition, NotFound):
+            row.reference.update(changes, option=option)
+
+
+def settle_shared(row):
+    """Retire only the version that was reviewed."""
+    option = get_firestore_client().write_option(last_update_time=row.update_time)
+    with suppress(FailedPrecondition, NotFound):
+        row.reference.delete(option=option)
+        ORIGINAL_DECISIONS.labels('erased').inc()
 
 
 def _run_originals(client, snapshot, row, sweep):
@@ -273,10 +392,11 @@ def _run_originals(client, snapshot, row, sweep):
             {
                 **schedule,
                 'original_open': firestore.DELETE_FIELD if outcome in ('held', 'shared') else row['armed_at'],
+                'original_held': row['armed_at'] if outcome == 'held' else firestore.DELETE_FIELD,
                 'dispatched_at': firestore.DELETE_FIELD,
                 'last_outcome': outcome,
                 'attempts': 0,
-                'round': row.get('round', 0) + int(outcome == 'open'),
+                'round': row.get('round', 0) + int(outcome in ('open', 'paused')),
             },
             option=option,
         )

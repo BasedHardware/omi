@@ -46,6 +46,7 @@ for _outcome in ('erased', 'listed', 'passed_on', 'waiting'):
     for _reason in BROKEN:
         SOURCES.labels(_outcome, _reason)
 FIELDS = (
+    'claims',
     'deleted',
     'sync_merged_into',
     'sync_merged_from',
@@ -74,7 +75,7 @@ def named_by(row: Mapping[str, Any]) -> list[Any]:
     return [cid for field in NAMES for cid in tombstones.source_list(row.get(field))]
 
 
-def _open_merge(client: Any, uid: str, source: str, tx: Any) -> bool:
+def _open_merge(client: Any, uid: str, source: str, tx: Any, **limits: Any) -> bool:
     """Whether a merge of this source can still move it. A finished merge and one that gave up cannot."""
     from database.conversation_merge_jobs import COLLECTION, KIND
 
@@ -84,36 +85,56 @@ def _open_merge(client: Any, uid: str, source: str, tx: Any) -> bool:
         .where(filter=firestore.FieldFilter('uid', '==', uid))
         .where(filter=firestore.FieldFilter('kind', '==', KIND))
     )
-    if list(jobs.where(filter=firestore.FieldFilter('phase', '==', 'held')).limit(1).stream(transaction=tx)):
+    held = jobs.where(filter=firestore.FieldFilter('phase', '==', 'held'))
+    if list(held.limit(1).stream(transaction=tx, **limits)):
         raise tombstones.HeldMerge('a merge awaits a decision')
     for status in ('queued', 'leased'):
-        if list(jobs.where(filter=firestore.FieldFilter('status', '==', status)).limit(1).stream(transaction=tx)):
+        at_work = jobs.where(filter=firestore.FieldFilter('status', '==', status))
+        if list(at_work.limit(1).stream(transaction=tx, **limits)):
             return True
     return False
 
 
-def listed_by_a_living(client: Any, uid: str, source: str, besides: str, tx: Any = None, lists: Any = LISTS) -> bool:
-    """Whether a conversation that lives on names this source. Raises while a merge can still change the answer."""
-    if _open_merge(client, uid, source, tx):
+def listed_by_a_living(
+    client: Any,
+    uid: str,
+    source: str,
+    besides: str,
+    tx: Any = None,
+    lists: Any = LISTS,
+    *,
+    charge: Any = None,
+    **limits: Any
+) -> bool:
+    """Whether a conversation that lives on names this source. Raises while a merge can still change the answer.
+    ``limits`` go to each read."""
+    if charge:
+        charge(3)
+    if _open_merge(client, uid, source, tx, **limits):
         raise tombstones.SourcesUndecided('a merge of the source is open')
     conversations = client.collection('users').document(uid).collection('conversations')
 
     def read(cid: str) -> dict[str, Any]:
-        found = conversations.document(cid).get(field_paths=['deleted', 'sync_merged_into'], transaction=tx)
+        if charge:
+            charge(1)
+        fields = ['deleted', 'sync_merged_into']
+        found = conversations.document(cid).get(field_paths=fields, transaction=tx, **limits)
         return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
     for field in lists:
         query = conversations.where(filter=firestore.FieldFilter(field, 'array_contains', source))
         query = query.select(['deleted', 'sync_merged_into', 'merge_job_id']).limit(_LISTING_PAGE)
         for _ in range(_LISTING_PAGES):
-            page = list(query.stream(transaction=tx))
+            if charge:
+                charge(_LISTING_PAGE * 4)  # Page and possible merge checks per listing.
+            page = list(query.stream(transaction=tx, **limits))
             for snapshot in page:
                 row = {'deleted': False, **(snapshot.to_dict() or {})}
                 if snapshot.id in (source, besides):
                     continue
                 if merge_end(snapshot.id, row, read, stop=besides) not in (None, besides):
                     return True
-                if row.get('merge_job_id') and _open_merge(client, uid, snapshot.id, tx):
+                if row.get('merge_job_id') and _open_merge(client, uid, snapshot.id, tx, **limits):
                     raise tombstones.SourcesUndecided('a merge of a conversation that lists the source is open')
             if len(page) < _LISTING_PAGE:
                 break

@@ -30,10 +30,11 @@ from google.api_core import exceptions as google_exceptions
 
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
-from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources, recording_cuts
+from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
+from database.kept_originals import merged_by_hand as _merged_by_hand, record_destination
 from database.vector_db import delete_action_item_vectors_batch, delete_vector
 from models.audio_file import AudioFile
 from models.conversation import Conversation
@@ -1273,16 +1274,6 @@ def _delete_document(uid: str, conversation_id: str, merged_into: Optional[str],
         conversations_db.delete_conversation(uid, conversation_id)
 
 
-def _merged_by_hand(row: Dict) -> Dict[str, List[str]]:
-    """What a merge made this row from. A voice sample names the conversation it was cut from."""
-    merge = ((row.get('external_data') or {}).get('merge_metadata')) or {}
-    return {
-        **({'recordings': sorted(ids)} if (ids := recording_cuts.recording_ids(row)) else {}),
-        'merge_sources': merge.get('source_conversation_ids') or [],
-        'merge_ancestors': [*(merge.get('earlier_source_ids') or []), *(merge.get('joined_source_ids') or [])],
-    }
-
-
 def hide_held_voice_samples(uid: str, conversation_id: str) -> None:
     """A delete accepted under a legal hold hides the voices taught from the conversation and erases nothing."""
     if not conversation_tombstones.erases_voice_samples(uid, conversation_id):
@@ -1344,10 +1335,12 @@ def delete_conversation_with_sync_sources(
                 source_id,
                 purge_sync_sources=False,
                 merged_into=merged_into,
+                source_of=conversation_id,
             )
     if voice_samples_too:
         joined_ids = row.get('sync_merged_from') or []
         delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], **_merged_by_hand(row))
+    record_destination(uid, conversation_id, row, merged_into, released_audio_purge_paused)
     _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 
@@ -1374,6 +1367,7 @@ def _delete_conversation_and_related_data(
     purge_sync_sources: bool = True,
     merged_into: Optional[str] = None,
     merge_claim=None,
+    source_of: Optional[str] = None,
 ) -> None:
     """
     Delete a conversation and all its generated/related data.
@@ -1457,7 +1451,10 @@ def _delete_conversation_and_related_data(
                 uid, conversation_id, merged_into=merged_into, keep_shared_originals=released_audio_purge_paused()
             )
         else:
-            delete_conversation_audio_files(uid, conversation_id, keep_shared_originals=released_audio_purge_paused())
+            # The owner's look at the conversation that had taken this one in passes over what names only this one.
+            asked = {'owner_delete': True, 'source_of': source_of} if source_of else {}
+            keep = bool(source_of) or released_audio_purge_paused()
+            delete_conversation_audio_files(uid, conversation_id, keep_shared_originals=keep, **asked)
     except Exception as e:
         if merged_into or owner_source:
             raise
