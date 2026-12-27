@@ -638,7 +638,7 @@ struct ConversationDetailView: View {
     Task { @MainActor in
       let member = await CaptureGroupPresentation.resolveMember(
         id: recording.id, loaded: appState.conversations, fetch: { await appState.loadConversation(id: $0) })
-      if let member { onOpenConversation(member) }
+      if let member { onOpenConversation(member) } else { OmiToastCenter.shared.conversationUnavailable() }
     }
   }
 
@@ -739,8 +739,7 @@ struct ConversationDetailView: View {
   /// The server doesn't find this conversation, so what it said must not stay open here.
   private func closeUnavailable(_ requestGeneration: Int) {
     guard isCurrentDetailRequest(requestGeneration) else { return }
-    OmiToastCenter.shared.notice(
-      "This conversation isn't available right now", systemImage: "exclamationmark.triangle")
+    OmiToastCenter.shared.conversationUnavailable()
     onBack()
   }
 
@@ -1434,9 +1433,9 @@ struct ConversationDetailView: View {
         appId: app.id
       )
       guard isCurrentDetailRequest(requestGeneration) else { return }
-      let updated = keepingWords(answer)
-      loadedConversation = updated
-      AppState.current?.replaceConversation(updated)
+      loadedConversation = keepingWords(answer)
+      // The words on screen can carry the audio's clock, and this one is stored.
+      AppState.current?.replaceConversation(answer)
     } catch {
       AppState.current?.processingWatcher.reprocessFailed(conversation.id, error: error)
       logError("Failed to reprocess conversation", error: error)

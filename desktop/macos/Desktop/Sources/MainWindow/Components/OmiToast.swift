@@ -88,6 +88,11 @@ final class OmiToastCenter: ObservableObject {
     show(Toast(message: message, systemImage: systemImage), duration: OmiFeedbackTiming.informational)
   }
 
+  /// For every place that was about to show a conversation that can't be loaded any more.
+  func conversationUnavailable() {
+    notice("This conversation isn't available right now", systemImage: "exclamationmark.triangle")
+  }
+
   private func show(_ toast: Toast, duration: TimeInterval = OmiFeedbackTiming.confirmation) {
     current = toast
     dismissTask?.cancel()
