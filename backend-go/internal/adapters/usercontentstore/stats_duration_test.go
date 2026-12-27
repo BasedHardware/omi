@@ -23,11 +23,12 @@ func TestPeopleStatsIgnoreNaNSegmentTimes(t *testing.T) {
 		map[string]any{"person_id": "friend", "start": 0, "end": math.NaN()},
 		map[string]any{"person_id": "friend", "start": 1, "end": 3},
 	}})
+	b.base.PersonView = func(row map[string]any, _ string) (map[string]any, error) { return row, nil }
 	b.base.PrepareSpeech = func(context.Context, docstore.TenantReadTx, string, string, map[string]any, *int, bool) error {
 		return nil
 	}
 	rows, _, err := b.base.People(ctx, call, usercontent.PersonOptions{Stats: true})
-	if err != nil || len(rows) != 1 || rows[0]["talk_seconds"] != 2.0 || rows[0]["conversation_count"] != 1 {
+	if err != nil || len(rows) != 1 || rows[0]["talk_seconds"] != apix.Float(2) || rows[0]["conversation_count"] != 1 {
 		t.Fatalf("people: %v, %v", rows, err)
 	}
 }
