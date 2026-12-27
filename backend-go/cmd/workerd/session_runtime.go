@@ -86,7 +86,7 @@ func newCustodyFailures() *prometheus.CounterVec {
 
 func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, logger *slog.Logger) (*sessionRuntime, error) {
 	s := cfg.session
-	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, newSessionFirestoreAccounting(registry), logger)
+	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, newSessionFirestoreAccounting(registry), newDeletedTimeEvents(registry), logger)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
-	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
+	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry), gate: eraseGate(docs)}
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
 		ObserveAmbientText: newAmbientText(registry).Observe,
 		ObserveCaptureText: newCaptureText(registry),
@@ -247,7 +247,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	return operations, intakes, invalid, steps, releases
 }
 
-func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, accounting docstore.Accounting, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
+func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, accounting docstore.Accounting, deletedTime docstore.DeletedTimeEvents, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
 	pool, err := openPostgresPool(startup, cfg.databaseURL)
 	if err != nil {
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
@@ -287,6 +287,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		privacyPool.Close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.Join(err, docs.Close())
 	}
+	holdDeletedTime(ctx, cfg, store, deletions, deletedTime)
 	store.ReadDeletion = deletions.Deleted
 	store.ReadServerTextOff = func(ctx context.Context, live docstore.Live) (bool, error) {
 		return deletions.ServerTextOff(ctx, live, cfg.identityStage)
@@ -400,6 +401,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	if soniox, ok := s.vendors[session.Soniox].(*speech.ReservedSoniox); ok {
 		group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, soniox.SweepStaging) })
 	}
+	s.startDeletedTimeCopies(ctx, logger, &group)
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
 	group.Go(func() { s.tick(ctx, logger, "unpublished_sessions", time.Minute, s.ages.refreshUnpublished) })
 	group.Go(func() { s.tick(ctx, logger, "age_sample", 30*time.Second, s.ages.refresh) })

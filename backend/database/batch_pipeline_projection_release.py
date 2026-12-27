@@ -24,6 +24,7 @@ from utils.observability.queue_flow_transaction import track_queue_transaction
 from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 
+from database.batch_pipeline_projection_privacy import held_for_deleted_time
 from database.batch_pipeline_projection_protocol import normalized_binding
 from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_projection_finish import projection_finish_state_fields
@@ -132,6 +133,7 @@ class ProjectionReleaseStore:
     def __init__(self, store, *, ghost_budget: int = GHOST_SETTLE_MAX_PER_PASS):
         self.store = store
         self.expired = False
+        self.deleted_time = False
         self.ghost_budget = max(0, min(ghost_budget, GHOST_SETTLE_MAX_PER_PASS))
         self.ghost_settled = False
         self.ghost_skip: str | None = None
@@ -217,6 +219,7 @@ class ProjectionReleaseStore:
             entry = self.store.ref('results', segment_id).get(transaction=transaction).to_dict() or {}
             from utils.batch_pipeline.input_retention import input_expiring
 
+            self.deleted_time = held_for_deleted_time(entry)
             terminal_input = input_expiring(job)
             if (
                 (terminal_input and (not operator or job.get('input_expiring_leg') != 'assignment'))
@@ -551,6 +554,7 @@ def release_page_settled(
     deadline: float | None = None,
     assignment_held: bool = False,
     ghost_budget: int = GHOST_SETTLE_MAX_PER_PASS,
+    deleted_time: list[str] | None = None,
 ):
     """Return (counts, next_after, settled segment ids)."""
     moment = now if now is not None else time.time()
@@ -584,6 +588,8 @@ def release_page_settled(
             ] += 1
             if release_store.ghost_settled:
                 settled.append(segment_id)
+            if release_store.deleted_time and deleted_time is not None:
+                deleted_time.append(segment_id)
             if release_store.ghost_settled or release_store.ghost_skip:
                 counts['ghost_classified'] += 1
             if release_store.ghost_skip:
@@ -607,8 +613,18 @@ def release_page(*args, **kwargs):
     return counts, next_after
 
 
-def release_scan_pass_settled(store, *, limit: int, after_id: str | None, now: float, deadline: float | None = None):
-    """Two durable discovery cursors share the existing row and time budgets."""
+def release_scan_pass_settled(
+    store,
+    *,
+    limit: int,
+    after_id: str | None,
+    now: float,
+    deadline: float | None = None,
+    deleted_time: list[str] | None = None,
+):
+    """Two durable discovery cursors share the existing row and time budgets.
+
+    ``deleted_time`` collects the rows that wait for a person (``utils.batch_pipeline.projection``)."""
     start = after_id if after_id is not None else load_release_cursor(store)['after_id']
     limit = max(1, min(limit, RELEASE_PAGE))
     enabled = projection_hold_recovery_enabled()
@@ -637,6 +653,7 @@ def release_scan_pass_settled(store, *, limit: int, after_id: str | None, now: f
             deadline=page_deadline,
             assignment_held=is_assignment,
             ghost_budget=GHOST_SETTLE_MAX_PER_PASS - counts['ghost_settled'],
+            deleted_time=deleted_time,
         )
         settled.extend(page_settled)
         for key, value in page_counts.items():

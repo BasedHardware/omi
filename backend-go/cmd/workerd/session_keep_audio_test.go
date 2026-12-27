@@ -112,7 +112,7 @@ func newKeptAudio(t *testing.T, keep bool) keptAudio {
 	f.tenant(func(a queue.Admitting) error {
 		_, _, err := f.gpu.store.Admit(t.Context(), a, session.Chunk{UID: "owner", Key: handoverKey(),
 			CaptureStart: handoverKeyStart, CaptureEnd: handoverKeyStart + 10, State: session.Pending, Route: session.GPU,
-			Object: session.ObjectRef{URI: uri, Generation: 7}, Metadata: json.RawMessage(`{"engine_epoch":1}`)})
+			Object: session.ObjectRef{URI: uri, Generation: 7}, Metadata: json.RawMessage(`{"engine_epoch":1,"client_device_id":"ios_1"}`)})
 		return err
 	})
 	return k

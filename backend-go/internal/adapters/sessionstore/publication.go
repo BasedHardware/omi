@@ -119,7 +119,7 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 		return s.discardEmpty(ctx, a, id, writer)
 	}
 	if row.ConversationID == "" {
-		return s.initialize(ctx, a, row, attempted, writer)
+		return s.initializeUnheld(ctx, a, row, attempted, writer)
 	}
 	if !publishDue(now, row) {
 		return nil
@@ -384,7 +384,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 		return err
 	}
 	stats.Lag = row.Revision - row.Flushed
-	chunks, handles, err := publishable(ctx, tx, &row)
+	chunks, handles, err := s.unheld(ctx, a, tx, &row)
 	if err != nil {
 		return err
 	}

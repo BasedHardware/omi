@@ -2217,6 +2217,9 @@ def _ingest_conversation_from_segments(
     if request.client_session_id is None and request.sent_blank_client_session_id:
         request = request.model_copy(update={'client_session_id': _derived_client_session_id(uid, request)})
 
+    developer_segments.refuse_deleted_time(
+        uid, request, device=client_device_id or client_platform, platform=client_platform
+    )
     request, covered_response = developer_segments.admit_segments(uid, request, ConversationResponse)
     if covered_response is not None:
         return covered_response
@@ -2689,7 +2692,7 @@ async def create_conversation_from_segments_user(
         if request.started_at or request.sent_blank_client_session_id:
             session_id = _derived_client_session_id(uid, request)
         else:
-            session_id = f'unkeyed:{uuid.uuid4()}'
+            session_id = f'{developer_segments.UNKEYED}{uuid.uuid4()}'
             wait_seconds = FROM_SEGMENTS_UNREPEATABLE_WAIT_SECONDS
         request = request.model_copy(update={'client_session_id': session_id})
     # BYOK keys live only in this request, so a durable job cannot use them.

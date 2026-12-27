@@ -38,12 +38,13 @@ RECORD_FROM = 45 * DAY
 MAXIMUM_AGE = RECORD_FROM + LEDGER_RETENTION_DAYS * DAY
 CONFLICT = 'record_capture_conflict'  # A 409. Its branch is the reason; a 503 names the reason itself.
 # ``live_upload``'s waits and conflicts, without ``content_receipt_conflict`` and ``alias_conflict``: there the
-# server has these very bytes, or the person cancelled them, so the file is not merely delayed.
+# server has these very bytes, or the person cancelled them, so the file is not merely delayed. Nor
+# ``deleted_time_too_old``: a refusal for age must not lift the age limit.
 KEEPS = frozenset("""
     session_invalid session_mismatch recovery_invalid recovery_not_ready handoff_conflict replay_not_ready
     target_unresolved reservation_pending owner_claim_raced owner_context_mismatch receipt_status_missing
     record_jobs_missing audio_coverage_unproven artifact_lookup_failed coverage_check_failed alias_write_failed
-    receipt_status_read_failed
+    receipt_status_read_failed deleted_time
 """.split())
 WAITS, ACCEPTED = 'waits', 'accepted'
 

@@ -6,7 +6,8 @@ into are still wanted by the owner. The outcomes are shared with the Go sender:
 - ``deleted``: a tombstone, purge mark or erased mark on any link, or the whole piece lies in deleted time.
   Final for this piece.
 - ``span_overlap``: only part of the piece is deleted time, or a card made from it is being deleted. It waits:
-  sending it would leak that part.
+  sending it would leak that part. Sound from a time the account's owner deleted waits here too
+  (``config.deleted_time``): a recorder's date is never proof enough to erase it.
 - ``span_unknown``: some time was deleted but the piece or the cut has no usable bounds. It waits.
 - ``unavailable``: a failed read, or a merge chain that is broken, loops or is too long. It waits.
 """
@@ -16,7 +17,9 @@ from datetime import datetime, timedelta, timezone
 import math
 
 from database.batch_pipeline_policy import unit_privacy_ids
+from database import deleted_time
 from database.batch_pipeline_privacy import _assert_active_account  # pyright: ignore[reportPrivateUsage]
+from utils.observability.deleted_time import Site
 from utils.observability.reasons import DispatchRefusalReason
 
 FIELDS = [
@@ -64,12 +67,25 @@ def check_dispatch(client, item, job, *, seconds: float = 0.0) -> None:
             # A recording's own units come from kept pieces, never from the decoder that sets a receipt time.
             if not (job.get('projection_binding') or {}).get('native_record'):
                 outcome = DispatchRefusalReason.SPAN_UNKNOWN
+        if outcome is None and deleted_time.holds(item.owner_id, _piece(item, job, seconds), Site.SEND):
+            outcome = DispatchRefusalReason.SPAN_OVERLAP
     except DispatchBlocked:
         raise
     except Exception as error:
         raise DispatchBlocked(DispatchRefusalReason.UNAVAILABLE) from error
     if outcome is not None:
         raise DispatchBlocked(outcome, inside_live=outcome == DispatchRefusalReason.DELETED)
+
+
+def _piece(item, job, measured: float) -> dict:
+    return {
+        **job,
+        'segment_id': item.segment_id,
+        'capture_at': item.capture_at,
+        'duration_seconds': max(item.duration_seconds, measured),
+        'capture_time_trust': item.capture_time_trust,
+        'capture_clock_reset': item.capture_clock_reset,
+    }
 
 
 def span_outcome(bounds: tuple[int, int] | None, spans: list) -> DispatchRefusalReason | None:

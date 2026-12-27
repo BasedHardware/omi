@@ -18,7 +18,12 @@ const deletedBinding = `( s.deleted_at IS NOT NULL OR EXISTS(SELECT FROM session
 const vendorBinding = ` SELECT DISTINCT s.session_id,COALESCE(s.conversation_id,''),COALESCE(s.target_conversation_id,''),
  c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + deletedBinding + "," + finalTry
 
-const chunkBindingSQL = vendorBinding + ` FROM session_chunks c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`
+const byChunk = ` FROM session_chunks c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`
+const chunkBindingSQL = vendorBinding + byChunk
+
+// Only a send with cutoff checks enabled needs the sender and the storage clock.
+const timedChunkBindingSQL = vendorBinding + `,COALESCE(c.metadata->>'client_device_id',''),c.kind,c.received_at,
+ COALESCE(c.metadata->>'client_platform',''),COALESCE(c.metadata->>'hold_accepted_at',''),COALESCE(c.object_generation,0)` + byChunk
 
 // As in statusSQL, look the handle up before filtering by owner.
 const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,capture_start_s,capture_end_s,metadata
@@ -37,6 +42,8 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 	query, arg := chunkBindingSQL, string(key)
 	if handle != "" {
 		query, arg = uploadBindingSQL, handle
+	} else if s.DeletedTimes != nil {
+		query = timedChunkBindingSQL
 	}
 	rows, err := s.pool.Query(ctx, query, a.Tenant(), arg)
 	if err != nil {
@@ -46,17 +53,14 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 	var ids []docstore.DeletionBinding
 	var fenced, extra bool
 	for rows.Next() {
-		var sid, cid, target string
-		var deleted bool
-		var binding docstore.DeletionBinding
-		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted, &extra); err != nil {
-			return err
+		binding, deleted, scanErr := scanVendorBinding(rows, key, handle == "", query == timedChunkBindingSQL, &extra)
+		if scanErr != nil {
+			return scanErr
 		}
 		if deleted {
 			fenced = true
 			continue
 		}
-		binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
 		ids = append(ids, binding)
 	}
 	if err = rows.Err(); err != nil {
@@ -82,6 +86,34 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 		return s.checkFinal(finalCtx, a, key)
 	}
 	return nil
+}
+
+// scanVendorBinding adds the storage clock only for a cutoff check on a single chunk.
+func scanVendorBinding(row pgx.Row, key session.IdempotencyKey, send, timed bool, extra *bool) (docstore.DeletionBinding, bool, error) {
+	var sid, cid, target, platform, held string
+	var deleted bool
+	var binding docstore.DeletionBinding
+	var sent session.Chunk
+	fields := []any{&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted, extra}
+	if timed {
+		fields = append(fields, &binding.Device, &sent.Kind, &sent.ReceivedAt, &platform, &held, &sent.Object.Generation)
+	}
+	if err := row.Scan(fields...); err != nil || deleted {
+		return binding, deleted, err
+	}
+	binding.IDs, binding.Send = []string{sid, cid, target}, send
+	if timed {
+		var accepted *time.Time
+		if at, parseErr := time.Parse(time.RFC3339Nano, held); parseErr == nil {
+			accepted = &at
+		} else if held != "" {
+			sent.ReceivedAt = time.Time{} // Unknown receipt time cannot prove the recording date.
+		}
+		binding.Key = string(key)
+		binding.Stored = storedAt(sent.Object.Generation)
+		binding.Unproven, binding.Arrived = sentBy(sent, platform, binding.Device, accepted)
+	}
+	return binding, false, nil
 }
 
 func (s *Store) checkDeletionBindings(ctx context.Context, a queue.Admitting, ids []docstore.DeletionBinding, handle string) error {
@@ -132,12 +164,14 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
 	case UnsettledDeletion(cause):
 		longest = 750
 	}
+	// A temporary time check refunds even the last reservation. Keep its final-try marker and budget debit.
+	terminal := "(" + finalTry + " AND NOT $8)"
 	var extra bool
 	var charged string // the month whose claim reserved the chunk's seconds
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
- state=CASE WHEN $4 OR `+finalTry+` THEN 'failed' ELSE 'pending' END,
- settled_at=CASE WHEN $4 OR `+finalTry+` THEN statement_timestamp() END,
- attempts=attempts-CASE WHEN $4 OR `+finalTry+` THEN 0 ELSE 1 END,
+ state=CASE WHEN $4 OR `+terminal+` THEN 'failed' ELSE 'pending' END,
+ settled_at=CASE WHEN $4 OR `+terminal+` THEN statement_timestamp() END,
+ attempts=attempts-CASE WHEN $4 OR `+terminal+` THEN 0 ELSE 1 END,
  metadata=CASE WHEN $5 OR NOT EXISTS(SELECT FROM soniox_staging j WHERE j.path=metadata->>'vendor_job'
    AND j.retry_at > statement_timestamp()+`+refusalPause+`+interval '2 minutes') THEN metadata-'vendor_job' ELSE metadata END,
  paid=paid OR $5,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
@@ -145,8 +179,8 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
  FROM (SELECT 0.8+0.4*random() AS jitter) spread
  WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'
  AND route IN ('modulate','soniox') AND result IS NULL AND (authorized_at IS NOT NULL)=$6
- RETURNING COALESCE(metadata->>'free_period',''),`+finalTry,
-		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest).Scan(&charged, &extra)
+ RETURNING COALESCE(metadata->>'free_period',''),`+terminal,
+		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest, errors.Is(cause, docstore.ErrTimeWaiting)).Scan(&charged, &extra)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return session.ErrLease
 	}

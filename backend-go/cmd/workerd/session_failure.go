@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -23,6 +24,8 @@ func sessionFailureCause(err error) string {
 		return "invalid_session"
 	case errors.Is(err, session.ErrDeleted):
 		return "deleted"
+	case errors.Is(err, sessionstore.ErrDeletedTime):
+		return "deleted_time"
 	case errors.Is(err, session.ErrRetained):
 		return "retained"
 	case errors.Is(err, session.ErrInitializeRefused):

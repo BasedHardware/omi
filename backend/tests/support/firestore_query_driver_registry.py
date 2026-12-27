@@ -227,6 +227,7 @@ BODY_DIGEST = {
     'database.conversations_v3.commit_projection': 'e91485839d6d401b0935adb136096e349cabec79d2d2e5b605f05f65e07b6cfd',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
+    'database.deleted_time_changes.all_held_rows': '83d12f4b179f1c73b66436e5367cf1c73724f9ff7b433aa0b75b7140b5bb8bb1',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
@@ -273,9 +274,9 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.oldest_admissible_ready': '293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
     'database.batch_pipeline_store.FirestoreStore.aged_ready': '6abad08ce99a709aa262fa609c2c64274f92f2522a28585d3fb0dfab5633ebe4',
     'database.batch_pipeline_projection_release.release_page': '15ce4bf78a33ea401c5eeb56e895c088a75ffc45471d268784f7f174e6474f30',
-    'database.batch_pipeline_projection_release.release_page_settled': 'd863e83874910f88595eb18925f58f8129e1665d7b14dbde81179c443a75c632',
+    'database.batch_pipeline_projection_release.release_page_settled': '4f8cad836edab145bb89765950ad670ff9b14ccd87ab47f85dc9e4baf0fa8327',
     'database.batch_pipeline_projection_release.release_scan_pass': '92308c42482933a9adde1ca3fc20dff803d3c7c3be88d134d608e532061a1d22',
-    'database.batch_pipeline_projection_release.release_scan_pass_settled': '0b064975a7115e66ee082bdf546b2b9bcfc75cbdf14bf08e67ccb595027c4de2',
+    'database.batch_pipeline_projection_release.release_scan_pass_settled': 'f9142eadef39a5b41a4ec34ed38d80df87e9f2c4c89222f329c20ffaa20e6c23',
     'database.monthly_usage_totals._rebuild': 'ecd0bcbd7572ede667257feb6c7905df3e510baf0dd999b2536c50d81a9ad0aa',
     'database.batch_pipeline_shadow.ShadowStore._busy': 'bf2a9290745e8dd01ebb927b03ed67b08fac05fdb43fd76f81f2dcfa54e0b85a',
     'database.batch_pipeline_shadow.ShadowStore.reap': '014a779e64fb2ab2baded6c4baef3ae9528bd080b8b7bafbd0e68948e8c418d4',
@@ -538,6 +539,23 @@ _add(
     )
 )
 # Daily count of deletes that left the conversation: one collection-group ``deleted_at`` range.
+_add(DriverEntry('database.deleted_time.list_accounts'))
+_add(
+    DriverEntry(
+        'database.deleted_time_changes.held_rows',
+        base={'uid': UID},
+        neutrals={'after': (None, 'document cursor only; order unchanged')},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.deleted_time_changes.all_held_rows',
+        ('database.deleted_time_changes.held_rows',),
+        'Asks for one page after the other; no queries of its own.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.deleted_time_changes.all_held_rows'],
+    )
+)
 _add(DriverEntry('database.delete_leftovers.count_leftovers', neutrals={'now': _NOW}))
 _add(
     CoveredByEntry(

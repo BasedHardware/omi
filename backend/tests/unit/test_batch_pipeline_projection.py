@@ -14,11 +14,13 @@ import pytest
 
 from utils.batch_pipeline.contracts import ProjectionBinding
 from database import batch_pipeline_projection as completion
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection import ProjectionStore
 from utils.batch_pipeline import projection
 from utils.sync import bridge
 from database.sync_ledger import sync_content_ledger_ref
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.fixtures.deleted_time import before, switch_on, switch_on_unreadable
 from utils.batch_pipeline.scheduler import owner_key
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.sync.capture import chunk_identity
@@ -1803,3 +1805,32 @@ def test_projection_leaves_other_sessions_alone(recovered_capture, document, pat
     before = deepcopy(rows[case.session])
     assert case.complete(150)['outcome'] == 'success'
     assert rows[case.session] == before
+
+
+@pytest.mark.parametrize('case,saved', [('old', False), ('unread', False), ('new', True), ('off', True)])
+def test_text_from_a_deleted_time_joins_no_conversation(binding, monkeypatch, case, saved):
+    """Also text that was made before the time was set."""
+    held = switch_on(monkeypatch, {binding.owner_id: before(5000.0)}, mode='off' if case == 'off' else 'on')
+    if case == 'unread':
+        switch_on_unreadable(monkeypatch)
+    projector = projection.Projector(Mock(), Mock())
+    reached = Mock(side_effect=RuntimeError('goes on'))
+    monkeypatch.setattr(projector.store, 'session', reached)
+    policy = {'projection': ProjectionPolicy().to_dict()}
+    job = {
+        'owner_id': binding.owner_id,
+        'segment_id': 'segment',
+        'conversation_id': 'target',
+        'capture_at': 91_400.0 if case == 'new' else 1000.0,
+        'duration_seconds': 60.0,
+        'audio_uri': 'gs://synthetic/segment',
+        'priority': 0,
+        'policy_parts': policy,
+        'enqueued_at': 91_500.0,
+        'projection_binding': {'client_device_id': 'ios_1'},
+    }
+    refusal = {'old': 'DELETED_TIME'}.get(case, 'deleted_time_unread')
+    with pytest.raises(RuntimeError if saved else BatchPrivacyBlocked, match='goes on' if saved else refusal):
+        projector._assign('segment', job, {'result': {'outcome': 'success'}}, binding)
+    assert reached.called is saved
+    assert len(held.rows) == (1 if case == 'old' else 0)

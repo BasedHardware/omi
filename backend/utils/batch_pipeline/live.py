@@ -23,7 +23,7 @@ from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.conversations import phase_shadow
 
 from config.capture_retention import RETAINED_AT
-from database import record_repair_hold as repair_hold
+from database import deleted_time, record_repair_hold as repair_hold
 from database import record_pause_custody as custody
 from config.record_wal_storage import canonical_regional_bucket
 from config.go_batch import external_native_record_candidate, protected_native_record_enabled
@@ -112,6 +112,7 @@ from config.record_seal_repair import fresh_enabled as fresh_seal_repair_enabled
 from utils.executors import db_executor, storage_executor, run_blocking, start_background_task
 from utils.other.local_storage import create_storage_client
 from utils.other.storage import list_audio_chunks, private_cloud_sync_bucket
+from utils.observability.deleted_time import Site
 from utils.observability.reasons import ReasonFamily, reason_label
 from utils.rollout.runtime_percent import runtime_revision, warm_ramp
 from utils.sync.stage import current_stage
@@ -768,20 +769,42 @@ async def _manual_finish_admitted(
             )
             return row if row and row.get('_recovery_transcript_decoded') is True else {}
 
+        def from_deleted_time():
+            # Sound from a time the owner deleted goes through the queue, which decides piece by piece.
+            return any(
+                deleted_time.holds(
+                    uid,
+                    {
+                        'segment_id': f'{conversation_id}:{start}',
+                        'capture_at': start,
+                        'duration_seconds': seconds,
+                        'projection_binding': {'native_record': True},
+                    },
+                    Site.SEND,
+                )
+                for start, seconds, _ in copied
+            )
+
         def privacy():
             # The batch privacy fence at the generation admission was granted under: the account's
             # current sync authorization and an unchanged privacy generation. It raises when either
             # no longer holds, and the pass treats any failure as a refusal.
             store.run(lambda tx: tx.check_privacy(uid, (conversation_id,), privacy_generation))
-            return True
+            return not from_deleted_time()
 
         def fence(transaction):
             # The same fence, read inside the transcript write's own transaction: an opt-out or a
             # generation change during the last provider request still refuses publication.
             # Read-only: no privacy-cache token is minted from inside a customer-data write.
             from database._client import get_firestore_client
-            from database.batch_pipeline_privacy import assert_batch_write_allowed
+            from database.batch_pipeline_privacy import (
+                BatchPrivacyBlocked,
+                BatchPrivacyReason,
+                assert_batch_write_allowed,
+            )
 
+            if from_deleted_time():  # The owner may have asked during the provider call.
+                raise BatchPrivacyBlocked(BatchPrivacyReason.DELETED_TIME)
             assert_batch_write_allowed(
                 get_firestore_client(),
                 transaction,

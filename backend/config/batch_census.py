@@ -74,6 +74,7 @@ PRIVACY_REASONS = (
     'conversation_fence_budget',
     'conversation_deleted',
     'recording_privacy_changed',
+    'deleted_time',
     'conversation_redirect_missing',
     'result_lease_lost',
     'owner_cancelled',

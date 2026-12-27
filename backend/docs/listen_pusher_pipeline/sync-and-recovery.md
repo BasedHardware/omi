@@ -660,7 +660,7 @@ wall-clock gaps are discarded, audio duration is preserved, and early/normal clo
 session-time bounds are omitted from temporal lookup; raw filename timestamps, source order, content IDs and chunk identity stay unchanged.
 Jobs freeze that clock or carry receipt time in their durable payload. `false` restores pre-2024 rejection; V1 keeps its original policy.
 
-The future-clock V2 batch extension defaults off in code and bindings. Only stamps more than 24 hours ahead recover; the 600-second-to-24-hour band stays refused. Unmarked sources keep immutable owner/content receipt anchors; marked future runs preserve relative offsets. Retained provenance survives clock-window changes and missing-input repair. Untrusted parts use distinct stable identities and cannot join trusted conversations, episodes or temporal duplicate groups. Stale conversation targets are ignored for recovery. Details and ramp metrics: [future capture recovery](changes/2026-11-15-future-capture-recovery.md).
+The future-clock V2 batch extension defaults off in code and bindings. Only stamps more than 24 hours ahead recover; the 600-second-to-24-hour band stays refused. Unmarked sources keep immutable owner/content receipt anchors; marked future runs preserve relative offsets. Retained provenance survives clock-window changes and missing-input repair. Untrusted parts use distinct stable identities and cannot join trusted conversations, episodes or temporal duplicate groups. Stale conversation targets are ignored for recovery, except a deleted one: the upload answers 400 `capture_source_deleted`, stores nothing and leaves the file on the phone. Only a stored job or an earlier completed receipt answers as received. Details and ramp metrics: [future capture recovery](changes/2026-11-15-future-capture-recovery.md).
 
 `omi_sync_lane_admissions_total{lane,trust,reason}` and `sync_lane_admission`
 record the final fresh-gate decision. Reasons include `recent_legacy_capture`,
@@ -826,6 +826,64 @@ authentication and show up in the client's `WAL Upload Refused` event. By defaul
 even a decodable prefix because a 202 would release the tail. The mobile ledger keeps refused audio. It never
 resends `audio_decode_failed`, size or part-count refusals; others retry daily for seven days (capture-time
 ones then weekly). It reports any refusal after seven days, asking nothing of the user.
+
+### Deleted time
+
+Only the [Support CLI](../runbooks/support-operator-cli.md#deleted-time) writes `users/{uid}/deletion_times/current`.
+Deleting a conversation does not set a cutoff. Existing conversations require separate erasure.
+[Rollout and tests](changes/2026-12-27-deleted-time.md) cover both Python and Go.
+
+Hold a recording whole if its date is uncertain or within 24 hours of a deleted interval. Cutoffs must end at
+least 24 hours before setting them. Record time, length, device and reason in `users/{uid}/deletion_held`.
+Retry if listing fails. An approved interval admits complete recordings inside it at any age. For an undated
+file, match device, name and bytes. For undated text, match device and session or, without a session, its lines.
+Lifting one interval preserves other cutoffs.
+
+Trust phone files only from 1.0.571 onward with no suspected clock reset. Mac uploads use load time.
+Stored uploads must be from phones and arrive at least an hour after the cutoff was set. Server live capture
+uses server time. Only Mac and Windows text recorded by the computer qualifies, excluding starts before 2024
+and ends more than ten minutes ahead.
+
+| Path | Held result |
+| --- | --- |
+| `POST /v2/sync-local-files` | Go routes listed accounts to Python. Return `409 record_capture_conflict` before storage. For mixed batches, phones since 1.0.573 split on `413 deleted_time_mixed`. Others keep the batch on 409. |
+| Age limit | For accounts with current or lifted cutoffs, check each file, split mixed batches on supported clients, and use 409 with `too_old` listing for age alone. A final 422 would retire older files too. Only an independent exception or prior deletion hold permits retry past the limit. |
+| `from-segments` | Return 422 before replay. Require `c0163870` and active on-device queue isolation on every phone so later recordings continue. |
+| `held-audio/commit` | List all blocked items and return `409 deleted_time`. |
+| Vendor, GPU, Finish | Preserve attempts, skip fast Finish and recheck at write. Go discards withheld GPU results immediately and Python uses staged cleanup. Retain on legal hold or unreadable hold status. |
+| Publication | Python skips held units until release. Go waits for the whole session. Existing cards stay visible. |
+| Live sockets | No original timestamp. List and alert on devices already connected or first connecting after each cutoff, except `LISTEND_DIRECT`. Imports and connected apps are outside this rule. |
+
+Workerd checks unpublished copies every five minutes and renews those at least a day old. The seven-day
+`copy_kept_until` clock begins at the last storage write. Failures raise `not_renewed`. Monthly allowance
+retention still applies.
+
+Each process refreshes the complete list every minute. Requests normally use it from memory. Failed refreshes log
+`event=deleted_time_alarm kind=refresh_failed`. Without a complete list from the last 150 seconds, the process logs
+`direct_lookup` and allows one second for a direct account read. If that also fails, even unlisted accounts must retry.
+Uploads receive `429 backfill_capacity` with a 60-second pause, text receives `503`, and workers wait. A new process
+waits up to three seconds for its first list.
+
+**The fallback is disabled even with deletion checks on.** Only tests opt in. Enabling it requires explicit approval
+and a code change in both services. It would permit the last complete list for at most 30 minutes from the start of
+its successful read, with an immediate `kind=old_list` alarm per process and repeated alerts after failed refreshes.
+A missing list or an unreadable account still blocks the request. A new cutoff could be absent from the list.
+Require one full hour without this alarm anywhere in the fleet after setting a cutoff before relying on it or erasing.
+
+`DELETED_TIME_ENABLED` is `off` (default) or `on`, in exactly these words; any other stops the process as it starts. Off
+reads nothing. Turn on workerd and the batch workers first, then the routes. Once a real time is set it stays on.
+
+Metrics: `omi_deleted_time_accounts` and `omi_go_deleted_time_accounts` (the length of the list, equal in all processes),
+`omi_deleted_time_verdicts_total{site,verdict}`, `omi_go_deleted_time_verdicts_total{verdict}` and
+`omi_deleted_time_alarms_total{kind}`. No workflow applies the log metric and alert, so an operator with write access to
+both runs this once, from the repository root:
+
+```bash
+gcloud logging metrics create deleted_time_alarm --project "$PROJECT" \
+  --config-from-file=backend/deploy/monitoring/deleted-time.metric.json
+gcloud monitoring policies create --project "$PROJECT" --notification-channels="$CHANNELS" \
+  --policy-from-file=backend/deploy/monitoring/deleted-time.alert.json
+```
 
 ### Sync full-processing settle window (occasion architecture step 1)
 

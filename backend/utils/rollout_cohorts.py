@@ -25,6 +25,7 @@ from config.rollout_cohorts import (
     load_rollout_cohorts as load_rollout_cohorts,
     warm_rollout_cohorts as warm_rollout_cohorts,
 )
+from database import deleted_time
 from database.rollout_cohorts import read_memberships, read_cohort_members
 from utils import executors, reliability_flags
 from utils.observability.fallback import record_fallback
@@ -217,3 +218,4 @@ def configure_rollout_runtime() -> None:
     # The reliability experiments read their per-account rules from the Omi flag store.
     reliability_flags.configure()
     server_text.configure()
+    deleted_time.start()

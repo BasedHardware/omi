@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -22,6 +23,7 @@ from utils import stt_cap_dispatch
 # Imported at module load: record admission is a heavy import, and one made inside a test is
 # charged to that test's CPU budget.
 from utils.batch_pipeline import live
+from tests.unit.fixtures.deleted_time import before, switch_on, switch_on_unreadable
 from utils.conversations.v3 import fast_finish, metrics as v3_metrics, triggers
 from utils.observability.stt_cap_dispatch import DispatchPath
 from utils.stt import pre_recorded
@@ -376,6 +378,63 @@ class _PrivacyStore:
                 return expected_generation
 
         return body(Tx())
+
+
+@pytest.mark.parametrize('case,sent', [('old', False), ('unread', False), ('new', True), ('off', True)])
+def test_the_pass_sends_nothing_from_a_time_the_owner_deleted(monkeypatch, case, sent):
+    """The queue then decides piece by piece."""
+    live._FAST_FINISH_STARTED.clear()
+    unit = (99_000.0, *UNIT[1:])
+    border = 12_600.0 if case == 'new' else 12_600.5
+    switch_on(monkeypatch, {UID: before(border)}, mode='off' if case == 'off' else 'on')
+    if case == 'unread':
+        switch_on_unreadable(monkeypatch)
+    allowed = []
+    monkeypatch.setattr(fast_finish, 'enabled', lambda uid: True)
+    monkeypatch.setattr(
+        fast_finish, 'run', lambda *a, privacy, **k: allowed.append(fast_finish._privacy_allows(privacy))
+    )
+
+    async def admit():
+        store = _PrivacyStore(False)
+        await live._manual_finish_admitted(store, UID, 'cid', row(), [unit, unit], object(), b'k', privacy_generation=7)
+        await asyncio.gather(*live._FAST_FINISH_TASKS)
+
+    asyncio.run(admit())
+    assert allowed == [sent]
+
+
+@pytest.mark.parametrize('case', ['meanwhile', 'unread', 'never'])
+def test_a_time_set_during_the_vendor_call_refuses_its_words(monkeypatch, case):
+    """Security's case. The write asks again, in its own transaction."""
+    live._FAST_FINISH_STARTED.clear()
+    switch_on(monkeypatch, {})
+    asked, said = Mock(), []
+    monkeypatch.setattr('database.batch_pipeline_privacy.assert_batch_write_allowed', asked)
+    monkeypatch.setattr('database._client.get_firestore_client', Mock())
+    monkeypatch.setattr(fast_finish, 'enabled', lambda uid: True)
+
+    def run(*_a, privacy, fence, **_k):
+        said.append(fast_finish._privacy_allows(privacy))
+        if case == 'meanwhile':
+            switch_on(monkeypatch, {UID: before(99_999_999.0)})
+        elif case == 'unread':
+            switch_on_unreadable(monkeypatch)
+        try:
+            fence(object())
+        except Exception as error:
+            said.append(type(error).__name__)
+
+    monkeypatch.setattr(fast_finish, 'run', run)
+
+    async def admit():
+        store = _PrivacyStore(False)
+        await live._manual_finish_admitted(store, UID, 'cid', row(), [UNIT, UNIT], object(), b'k', privacy_generation=7)
+        await asyncio.gather(*live._FAST_FINISH_TASKS)
+
+    asyncio.run(admit())
+    refused = {'meanwhile': ['BatchPrivacyBlocked'], 'unread': ['DeletedTimeUnreadable'], 'never': []}[case]
+    assert said == [True, *refused] and asked.called is (case == 'never')
 
 
 @pytest.mark.parametrize('blocked', [False, True])

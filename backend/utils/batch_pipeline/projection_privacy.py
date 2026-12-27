@@ -6,7 +6,7 @@ import logging
 from config.batch_pipeline import projection_privacy_refusal_resume_enabled
 from config.policy import ProjectionPolicy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.batch_pipeline_projection_privacy import HOLD_REASONS, hold, resume
+from database.batch_pipeline_projection_privacy import HOLD_REASONS, held_for_deleted_time, hold, resume
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from utils.batch_pipeline.metrics import (
     PROJECTION_PRIVACY_RESUMES_ATTEMPTED,
@@ -37,6 +37,8 @@ def settle_refusals(*, assignment=False):
                 hint = job.get('_projection_privacy_refusal')
                 if hint:
                     raise BatchPrivacyBlocked(hint)
+                if held_for_deleted_time(entry) and self.from_deleted_time(segment_id, job, binding):
+                    return PRIVACY_HELD if assignment else None  # As before: nothing to write.
                 if entry.get('projection_privacy_refusal'):
                     policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
                     entry = _resume(self, segment_id, binding, policy)

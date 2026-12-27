@@ -6,8 +6,10 @@ No admission flag is consulted: already accepted work drains after rollback.
 
 from config import batch_pipeline_ambient as ambient, historical_tier
 from utils.observability import ambient as ambient_metrics
+from utils.observability.deleted_time import Site
 from config.stt_cap_dispatch import execution_admission_enabled as cap_dispatch_enabled
 from config.batch_idle_backlog import stamp_idle_contributor
+from config.deleted_time import DeletedTimeUnreadable
 from config.policy import ProjectionPolicy, kill_switch
 from config.policy.batch import cohort_bucket
 from config.policy.stages import projection_phase_sample_percent
@@ -41,7 +43,7 @@ from config.batch_pipeline import (
 )
 from config.record_latency import recent_native_record
 from config.reliability_experiments import enabled as experiment
-from database import batch_pipeline_projection_release as projection_release
+from database import batch_pipeline_projection_release as projection_release, deleted_time
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay, ProjectionStore
 from database.batch_pipeline_projection_hold import note_deleted_output
 from database.batch_pipeline_projection_session import ProjectedOutputDeleted
@@ -68,6 +70,7 @@ from utils.batch_pipeline.projection_park import park_head, park_reason, project
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
+from database.batch_pipeline_projection_privacy import held_for_deleted_time
 from utils.batch_pipeline.projection_index import ProjectionIndex
 from database import conversations as conversations_db
 from utils.batch_pipeline.projection_block_reasons import projection_block_reason, sweep_block_group, sweep_block_reason
@@ -566,6 +569,10 @@ class Projector:
     def _assign(self, segment_id, job, entry, binding, *, finish=True, hint=None):
         if job.get('shadow'):
             raise ProjectionBlocked('shadow publication forbidden')
+        # Text of a time the owner deleted joins no conversation, also not if it was made before the border was set.
+        # It steps aside, so that the owner's later sound goes on (``settle_refusals``).
+        if not job.get('_projection_privacy_deleted') and self.from_deleted_time(segment_id, job, binding):
+            raise BatchPrivacyBlocked(BatchPrivacyReason.DELETED_TIME)
         policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
         if item.source_reuse_key:
@@ -649,6 +656,27 @@ class Projector:
                 self.assign_parts(item, entry, binding, finish=finish, policy=policy, hint=hint, job=job)
         if not silent:
             record_silent_read_skip(SilentReadStage.READY_ACK, outcome)
+
+    @staticmethod
+    def from_deleted_time(segment_id, job, binding) -> bool:
+        try:
+            return deleted_time.holds(binding.owner_id, {**job, 'segment_id': segment_id}, Site.SAVE)
+        except DeletedTimeUnreadable as error:
+            # Not known: the owner's queue waits here and asks again soon.
+            raise BatchPrivacyBlocked('deleted_time_unread') from error
+
+    def _let_go(self, segment_id: str) -> None:
+        """Project a result that waited for a person, once it may go on. Nothing else asks for it again."""
+        try:
+            job, entry, binding = self.store.read(segment_id)
+            if not held_for_deleted_time(entry):
+                return
+            if not ProjectionPolicy.from_dict(job['policy_parts']['projection']).async_projection:
+                self._project_read(segment_id, job, entry, binding)
+            elif self._persist_read(segment_id, job, entry, binding) is not PRIVACY_HELD:
+                self.owe_followups([segment_id])
+        except Exception as error:
+            logger.warning('event=batch_projection action=let_go outcome=retry exception_type=%s', error_type(error))
 
     def _payload(self, item, entry, hint):
         prefetched = hint.prefetched if hint is not None else None
@@ -945,13 +973,17 @@ class Projector:
 
         enabled = projection_hold_recovery_enabled()
         started = time.monotonic()
+        waited: list[str] = []
         counts, self.release_after, settled = release_scan_pass_settled(
             self.store,
             limit=limit if limit is not None else RELEASE_PAGE if enabled else HELD_PARTIAL_PAGE,
             after_id=self.release_after,
             now=self.clock(),
             deadline=time.monotonic() + RELEASE_TICK_SECONDS if enabled else None,
+            deleted_time=waited,
         )
+        for segment_id in waited:
+            self._let_go(segment_id)
         if settled and kill_switch('BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_WAKE_ENABLED'):
             self.owe_followups(settled)
         if counts.get('examined'):

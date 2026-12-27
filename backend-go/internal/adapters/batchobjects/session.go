@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/googleapi"
@@ -78,6 +79,35 @@ func (s SessionObjects) Restage(ctx context.Context, a queue.Admitting, key sess
 	}
 	object, fresh, err := s.stage(ctx, a, key, audio, replace)
 	return s.stagedRef(object), err == nil && !fresh && underHold(object), err
+}
+
+// Renew writes a waiting chunk's copy anew, so that the bucket's age rule starts again for it, and returns the copy that is
+// there then. It is safe to repeat: a copy that was written after before is only returned, also if the row still names
+// the one before it. A copy under a hold is not deleted by age and stays as it is. An erasure wins: once the copy is gone
+// nothing is written.
+func (s SessionObjects) Renew(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, before time.Time) (session.ObjectRef, error) {
+	if a.Err() != nil || !validSessionKey(key) || s.Objects == nil {
+		return session.ObjectRef{}, ErrObjectRef
+	}
+	name := s.audioName(a, key)
+	current, err := s.Objects.Get(s.Bucket, name).Context(ctx).Do()
+	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusNotFound {
+		return session.ObjectRef{}, session.ErrCopyGone
+	}
+	if err != nil || current.Generation <= 0 {
+		return session.ObjectRef{}, ErrStorageCall
+	}
+	current.Name = name
+	ref := s.stagedRef(current)
+	if underHold(current) || time.UnixMicro(current.Generation).After(before) {
+		return ref, nil
+	}
+	audio, err := s.Open(ctx, a, key, ref)
+	if err != nil {
+		return session.ObjectRef{}, err
+	}
+	object, _, err := s.stage(ctx, a, key, audio, current.Generation)
+	return s.stagedRef(object), err
 }
 
 func underHold(object *gcs.Object) bool {

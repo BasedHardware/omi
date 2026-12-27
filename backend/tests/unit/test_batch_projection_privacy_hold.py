@@ -90,6 +90,8 @@ def fence(client, binding, reason):
         client.rows[('users', uid, 'conversations', 'cycle')] = {'deleted': True, 'sync_merged_into': cid}
     elif reason == BatchPrivacyReason.CONVERSATION_REDIRECT_MISSING:
         client.rows[('users', uid, 'conversations', cid)] = {'deleted': True, 'sync_merged_into': 'missing'}
+    elif reason == BatchPrivacyReason.DELETED_TIME:
+        pass  # The projector decides it, from a list in memory.
     else:
         previous = cid
         for index in range(256):

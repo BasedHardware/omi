@@ -32,6 +32,8 @@ type sessionGPU struct {
 	vendorSlots *prometheus.GaugeVec
 	slotSeconds *prometheus.CounterVec
 	routes      *routeCollector
+	// gate keeps a new legal hold out while something is erased, and says whether one stands (eraseGate).
+	gate func(context.Context, string) (bool, func(context.Context) error, error)
 	// shutdownCall replaces defaultShutdownCall in tests.
 	shutdownCall time.Duration
 }
@@ -43,8 +45,8 @@ func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batc
 	if err != nil || len(packed) == 0 {
 		return nil, err
 	}
-	if waiting, checkErr := s.waitsForServerText(ctx, packed); waiting || checkErr != nil {
-		return nil, checkErr
+	if packed, err = s.withhold(ctx, packed); err != nil || len(packed) == 0 {
+		return nil, err
 	}
 	leases, unreadable, err := deliverSessionLeases(packed)
 	if err != nil {
@@ -142,8 +144,16 @@ func (s sessionGPU) Heartbeat(ctx context.Context, lease batch.ExternalLease) (b
 func (s sessionGPU) Authorize(ctx context.Context, lease batch.ExternalLease) (batch.ComputeGrant, error) {
 	var grant batch.ComputeGrant
 	err := s.scoped(ctx, lease, func(a queue.Admitting, key session.IdempotencyKey, token string) error {
-		var err error
-		grant.Allowed, err = s.store.Authorize(ctx, a, key, token)
+		err := s.store.CheckDeletedTime(ctx, a, key)
+		if errors.Is(err, sessionstore.ErrDeletedTime) {
+			// The worker's own answer to a refusal would cost the chunk an attempt.
+			held := sessionstore.Lease{Chunk: session.Chunk{Key: key}, Token: lease.Token}
+			grant.RetryAfter, grant.Reason = sessionstore.DeletedTimePause, deletedTimeReason
+			return s.store.HoldGPU(ctx, a, []sessionstore.Lease{held}, err)
+		}
+		if err == nil {
+			grant.Allowed, err = s.store.Authorize(ctx, a, key, token)
+		}
 		return err
 	})
 	return grant, err
@@ -152,8 +162,15 @@ func (s sessionGPU) Authorize(ctx context.Context, lease batch.ExternalLease) (b
 func (s sessionGPU) Recheck(ctx context.Context, lease batch.ExternalLease) (batch.ComputeGrant, error) {
 	var grant batch.ComputeGrant
 	err := s.scoped(ctx, lease, func(a queue.Admitting, key session.IdempotencyKey, token string) error {
-		var err error
-		grant.Allowed, err = s.store.RecheckGPU(ctx, a, key, token)
+		err := s.store.CheckDeletedTime(ctx, a, key)
+		if errors.Is(err, sessionstore.ErrDeletedTime) {
+			// The worker still holds the grant. It gives the chunk back for this long, with its attempt.
+			grant.RetryAfter, grant.Reason = sessionstore.DeletedTimePause, deletedTimeReason
+			return nil
+		}
+		if err == nil {
+			grant.Allowed, err = s.store.RecheckGPU(ctx, a, key, token)
+		}
 		return err
 	})
 	return grant, err
@@ -360,6 +377,9 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 		return session.ErrInvalid
 	}
 	ref := session.ObjectRef(wire.Object)
+	if err = s.refuseDeletedTime(ctx, a, key, token, ref); err != nil {
+		return err
+	}
 	raw, err := s.objects.OpenResult(ctx, a, key, ref)
 	if err != nil {
 		// A concurrent completion might have committed and deleted the result.
@@ -442,22 +462,4 @@ func (s sessionGPU) attemptCap() int {
 		return s.maxAttempts
 	}
 	return sessionstore.DefaultMaxAttempts
-}
-
-// waitsForServerText puts a claim back when its owner's sound may not be recognised.
-// A claim holds one session, so all of its leases have one owner. The claim is already saved, so the
-// worker giving up on this pull must not end the check: the chunks would stay reserved with nobody on them.
-func (s sessionGPU) waitsForServerText(ctx context.Context, packed []sessionstore.Lease) (waits bool, err error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), serverTextCheckTimeout)
-	defer cancel()
-	err = s.queue.Tenant(ctx, packed[0].Chunk.UID, func(sc *queue.Scope) error {
-		a := sc.Admitting()
-		cause := s.store.CheckServerText(ctx, a, "gpu")
-		if cause == nil {
-			return nil
-		}
-		waits = true
-		return s.store.HoldGPU(ctx, a, packed, cause)
-	})
-	return waits, err
 }

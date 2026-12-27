@@ -54,7 +54,7 @@ from database.batch_pipeline_store import FirestoreStore
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadDeadline, status_read_scope
 from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
-from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
+from utils.sync.deleted_conversation import is_conversation_deleted
 from utils.sync import designed_refusal
 from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
@@ -121,7 +121,7 @@ from config.go_batch import byok_held_on_python, session_log_configured
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.sync.cap_hold import hold_capture_if_exhausted
 from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
-from utils.sync.admission_responses import privacy_blocked_response
+from utils.sync.admission_responses import privacy_blocked_response, source_deleted_response
 from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
@@ -305,7 +305,7 @@ from utils.sync import legacy_dark, stage as sync_stage
 from utils.sync.capture_receipt_telemetry import MARKER_ATTR
 from utils.sync.provenance import capture_matches_server_conversation as _capture_matches_server_conversation
 
-from utils.sync import batch_census, cap_hold_redrive, stuck_people, waiting_uploads
+from utils.sync import batch_census, cap_hold_redrive, deleted_time_door, stuck_people, waiting_uploads
 
 logger = logging.getLogger(__name__)
 
@@ -950,6 +950,24 @@ async def sync_local_files_v2(
     clamp_enabled = future_capture_clamp_enabled()
     if clamp_enabled:
         future_capture_request.classify_upload((file.filename or '' for file in files), capture_received_at)
+    # Browser/mobile clients carry capture provenance in these request headers.
+    # It must survive both the inline and Cloud Tasks pipeline branches.
+    client_device_context = resolve_client_device(
+        x_app_platform=x_app_platform if isinstance(x_app_platform, str) else None,
+        x_device_id_hash=x_device_id_hash if isinstance(x_device_id_hash, str) else None,
+        x_app_version=x_app_version if isinstance(x_app_version, str) else None,
+    )
+    # Before anything is stored or counted as delivered: sound from a time the owner deleted stays on the phone.
+    door = await deleted_time_door.check(
+        uid,
+        files,
+        device=client_device_context.client_device_id,
+        platform=client_device_context.platform,
+        app_version=client_device_context.app_version,
+    )
+    if door.answer is not None:
+        future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+        return door.answer
     try:
         recovery_hint = clamp_enabled and any(
             is_implausible_future_capture_time(get_timestamp_from_path(file.filename or ''), now=capture_received_at)
@@ -969,11 +987,7 @@ async def sync_local_files_v2(
             )
         except BatchPrivacyBlocked as error:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-            return (
-                JSONResponse(status_code=200, content=deleted_conversation_result(0))
-                if is_conversation_deleted(error)
-                else privacy_blocked_response(error)
-            )
+            return source_deleted_response() if is_conversation_deleted(error) else privacy_blocked_response(error)
         conversation_id = None  # No stale record wait, live-owner lookup or explicit binding for unknown time.
     if repair_identity is None and (recent_wait := await memoized_record_wait(uid, conversation_id)) is not None:
         # An old file must reach live authority and coverage checks even
@@ -1029,13 +1043,6 @@ async def sync_local_files_v2(
             },
         )
 
-    # Browser/mobile clients carry capture provenance in these request headers.
-    # It must survive both the inline and Cloud Tasks pipeline branches.
-    client_device_context = resolve_client_device(
-        x_app_platform=x_app_platform if isinstance(x_app_platform, str) else None,
-        x_device_id_hash=x_device_id_hash if isinstance(x_device_id_hash, str) else None,
-        x_app_version=x_app_version if isinstance(x_app_version, str) else None,
-    )
     geolocation = geolocation_from_private_header(x_omi_conversation_geolocation)
 
     filenames = [f.filename or '' for f in files]
@@ -1067,8 +1074,10 @@ async def sync_local_files_v2(
     # draining/dark (M3 review; batch intake reads the mode the same way).
     legacy_mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
     legacy_allowed = legacy_dark.legacy_admission_allowed(legacy_mode)
+    lane_now = time.time()
     lane_decision = classify_sync_lane(
         filenames,
+        now=lane_now,
         client_device_id=client_device_context.client_device_id if has_server_capture_proof else None,
         # Preserve allowed promotion in ON, including ramp-read failures, without
         # the retired Redis budget. DARK/draining still pass False unchanged.
@@ -1155,6 +1164,8 @@ async def sync_local_files_v2(
 
     if not lane_decision.automatic_recovery_allowed and repair_identity is None:
         past_limit = await run_blocking(db_executor, waiting_uploads.past_limit, uid, filenames, lane_decision)
+        if past_limit is not None:
+            past_limit = await deleted_time_door.past_limit(uid, door, past_limit, now=lane_now)
         if past_limit is not None:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
             return past_limit
@@ -1377,11 +1388,7 @@ async def sync_local_files_v2(
                 )
             except BatchPrivacyBlocked as error:
                 future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-                return (
-                    JSONResponse(status_code=200, content=deleted_conversation_result(0))
-                    if is_conversation_deleted(error)
-                    else privacy_blocked_response(error)
-                )
+                return source_deleted_response() if is_conversation_deleted(error) else privacy_blocked_response(error)
             # Old WALs may carry a live conversation stamp. Keep custody proof
             # authenticated against the submitted ID, but never use it as a
             # temporal target for this isolated recovery source.

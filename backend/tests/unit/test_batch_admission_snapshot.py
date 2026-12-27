@@ -15,6 +15,7 @@ import pytest
 
 from database import batch_pipeline_privacy as privacy, batch_pipeline_store as stores
 from tests.unit.test_batch_pipeline_admission import setup, tokens
+from tests.unit.fixtures.deleted_time import before, switch_on, switch_on_unreadable
 from utils.batch_pipeline import admission
 from utils.stt.allowance_session import Operation
 
@@ -397,3 +398,25 @@ async def test_retained_record_gpu_lease_rechecks_even_sealed_grants(snapshot, m
         snapshot.observe.assert_not_called()
         if timing == 'queued':
             admission.batch_admission.assert_not_called()
+
+
+@pytest.mark.parametrize('mode,held', [('on', True), ('off', False)])
+async def test_sound_from_the_time_its_owner_deleted_is_held_before_any_spend(snapshot, monkeypatch, mode, held):
+    switch_on(monkeypatch, {'owner': before(4000.0)}, mode=mode)
+    leases = [snapshot.lease(name) for name in ('old', 'new', 'no-clock')] + [snapshot.lease('other', owner='second')]
+    for name, start in (('old', 1000.0), ('new', 90_400.0), ('no-clock', 99_000.0), ('other', 1000.0)):
+        job = snapshot.rows[f'batch_pipeline_dev_jobs/{name}']
+        job.update(capture_at=start, lease_until=200_000, enqueued_at=99_500.0)
+        job['projection_binding'].update(client_device_id='ios_1')
+    snapshot.rows['batch_pipeline_dev_jobs/no-clock']['capture_time_trust'] = 'untrusted'
+    receipt = await admission.authorize(snapshot.store, leases, now=100_000)
+    waiting = ['old', 'no-clock'] if held else []
+    assert receipt['allowed'] == [name for name in ('old', 'new', 'no-clock', 'other') if name not in waiting]
+    assert receipt['retry_after'] == dict.fromkeys(waiting, admission.HOLD_SECONDS)
+    assert receipt['held_reason'] == dict.fromkeys(waiting, 'privacy_blocked')
+
+
+async def test_an_unread_deleted_time_keeps_the_unit_for_a_short_retry(snapshot, monkeypatch):
+    switch_on_unreadable(monkeypatch)
+    receipt = await admission.authorize(snapshot.store, [snapshot.lease('a')], now=1)
+    assert receipt == {'allowed': [], 'retry_after': {'a': 30}, 'held_reason': {}}

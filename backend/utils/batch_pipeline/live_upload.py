@@ -702,6 +702,8 @@ class _ConflictBranch(StrEnum):
     RECOVERY_NOT_READY = 'recovery_not_ready'
     HANDOFF_CONFLICT = 'handoff_conflict'
     REPLAY_NOT_READY = 'replay_not_ready'
+    DELETED_TIME = 'deleted_time'
+    DELETED_TIME_TOO_OLD = 'deleted_time_too_old'
 
 
 def _custody_conflict(branch: RecordUploadWait | _ConflictBranch):
@@ -712,6 +714,14 @@ def _custody_conflict(branch: RecordUploadWait | _ConflictBranch):
     # Keep the wire code and aggregate reason stable. Only the metric distinguishes these exits.
     capture_receipt_telemetry.mark(response, reason='record_capture_conflict', branch=branch.value)
     return response
+
+
+def deleted_time_conflict(*, too_old: bool = False):
+    """The phone keeps sound its owner may have deleted, and asks again (``utils.sync.deleted_time_door``).
+
+    ``too_old``: only its age stopped it. That is no reason to take it later (``waiting_uploads.KEEPS``).
+    """
+    return _custody_conflict(_ConflictBranch.DELETED_TIME_TOO_OLD if too_old else _ConflictBranch.DELETED_TIME)
 
 
 async def registered_record_response(

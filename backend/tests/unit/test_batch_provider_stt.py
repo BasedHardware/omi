@@ -23,6 +23,7 @@ from database.jobstore.postgres_store import PostgresStore
 from database import sync_ledger  # noqa: F401  # warm legacy_dark's lazy ledger import outside the call budget
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from routers import batch_provider_stt
+from tests.unit.fixtures.deleted_time import before, switch_on
 from utils.batch_pipeline.intake import stranded_adopter
 from testing.pipeline_sim.store import CustomerData, SimStore
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem, WorkResult
@@ -31,6 +32,7 @@ from utils.batch_pipeline import dispatch_hold, merge, provider_stt, vendor_admi
 from unittest.mock import Mock
 
 from config.batch_pipeline import allowance_hold_retry_seconds
+from config.deleted_time import Account
 from config.policy import BatchUnitPolicy
 from testing.pipeline_sim.trace import GOLDEN_CONFIGS
 from utils.batch_pipeline import admission  # warm its fair-use/backfill imports outside the call budget
@@ -186,10 +188,15 @@ def item(segment_id, capture_at, *, compute=False):
     )
 
 
-def admit(monkeypatch, store, items, content_id, route=None):
+def admit(monkeypatch, store, items, content_id, route=None, device=None):
     """The real admit() transaction with its ``enqueue`` hook."""
     binding = ProjectionBinding(
-        OWNER, 'bp_' + content_id, content_id, tuple(i.segment_id for i in items), language='ja'
+        OWNER,
+        'bp_' + content_id,
+        content_id,
+        tuple(i.segment_id for i in items),
+        language='ja',
+        client_device_id=device,
     )
     enqueue = provider_stt_admission.provider_enqueue(route, Outbox(), {}) if route is not None else None
     outcome = batch_pipeline_intake.admit(store, items, binding, 100.0, namespace=store.namespace, enqueue=enqueue)
@@ -2371,10 +2378,55 @@ def test_a_card_being_deleted_holds_the_audio_it_claims(world, claims, spans, ma
 
 def dispatch(client, work=item('p1', 10), **kwargs):
     try:
-        batch_provider_dispatch.check_dispatch(client, work, {'owner_id': OWNER, **work.to_dict()}, **kwargs)
+        row = {'owner_id': OWNER, 'enqueued_at': 100.0, 'projection_binding': {'client_device_id': 'ios_1'}}
+        batch_provider_dispatch.check_dispatch(client, work, {**row, **work.to_dict()}, **kwargs)
     except batch_provider_dispatch.DispatchBlocked as refused:
         return refused.outcome
     return None
+
+
+@pytest.mark.parametrize(
+    'mode,border,expected',
+    [
+        ('on', 15, 'span_overlap'),  # the piece is second 10 to 15; it waits and is never erased
+        ('on', 11 - 86400, 'span_overlap'),
+        ('on', 10 - 86400, None),  # starts exactly a day after
+        ('off', 15, None),
+    ],
+)
+def test_sound_from_the_time_its_owner_deleted_waits(world, monkeypatch, mode, border, expected):
+    held = switch_on(monkeypatch, {OWNER: before(at(border).timestamp())}, mode=mode)
+    assert dispatch(world[0].client) == expected
+    assert len(held.of(OWNER)) == (1 if expected else 0)
+
+
+def test_a_deleted_card_still_ends_its_sound_and_a_lost_clock_waits(world, monkeypatch):
+    client = world[0].client
+    switch_on(monkeypatch, {OWNER: before(at(-86400).timestamp())})
+    assert dispatch(client) is None
+    assert dispatch(client, replace(item('p1', 10), capture_time_trust='untrusted')) == 'span_overlap'
+    switch_on(monkeypatch, {OWNER: before(at(15).timestamp())})
+    client.rows[CARDS + ('conv-1',)].update(deleted_spans=[cut(0, 60)])
+    assert dispatch(client) == 'deleted'  # a cut of its own ends the piece, although the account's time holds it too
+    client.rows[CARDS + ('conv-1',)].update(deleted_spans=[])
+    switch_on(monkeypatch, {OWNER: None})
+    assert dispatch(client) == 'unavailable'
+    client.rows[CARDS + ('conv-1',)].update(deleted=True)
+    assert dispatch(client) == 'deleted'
+
+
+def test_the_owners_newer_sound_is_sent_while_the_old_piece_waits(world, monkeypatch):
+    customer, store = world
+    switch_on(monkeypatch, {OWNER: before(at(30).timestamp())})
+    admit(monkeypatch, store, [item('old', 10), item('new', 90_000)], 'content-p', JA, device='ios_1')
+    sent = {name: Vendor() for name in ('old', 'new')}
+    outcomes = {name: stage(store, Artifacts(), vendor).run(name) for name, vendor in sent.items()}
+    assert {name: vendor.calls for name, vendor in sent.items()} == {'old': 0, 'new': 1}
+    assert outcomes['old'].defer_cause == 'dispatch_span_overlap_1' and outcomes['new'].outcome == 'done'
+    waiting = job(store, 'old')
+    assert waiting['state'] == PENDING and waiting[provider_stt.CUT_FIELD] is True
+    switch_on(monkeypatch, {OWNER: Account((), (), before(at(30).timestamp()).spans)})  # taken back
+    assert stage(store, Artifacts(), sent['old']).run('old').outcome == 'done'
 
 
 def test_a_deletion_under_legal_hold_blocks_only_the_deleted_part(world, monkeypatch):

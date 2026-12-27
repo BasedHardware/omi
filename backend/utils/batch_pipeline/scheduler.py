@@ -17,6 +17,7 @@ from database.batch_pipeline_staging import (
     run_result_attach,
 )
 from database.batch_engine_pin import require_python_admission
+from utils.observability.deleted_time import Site
 from utils.observability.queue_flow import record_queue_rows
 from database.batch_pipeline_store import Store, Transaction, pull_operation
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -33,6 +34,7 @@ from config.batch_pipeline import (
     shard_spread_enabled,
     skip_unchanged_control_write_enabled,
 )
+from config.deleted_time import HOLD_SECONDS, DeletedTimeUnreadable
 from config.record_latency import recent_record_end
 from config.policy import resolve_batch_policy
 from config.batch_pipeline_packing import sample_rate as packing_sample_rate
@@ -57,7 +59,7 @@ from utils.batch_pipeline.held_terminal import refused_for_good
 from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from utils.batch_pipeline.retry_policy import quarantine_job, expire_lease, observe_recovery
 from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_enabled, held_redrive_counter_enabled
-from database import batch_pipeline_allowance_hold as allowance_hold
+from database import batch_pipeline_allowance_hold as allowance_hold, deleted_time
 from database.batch_pipeline_legacy_period import legacy_period, stamped_period
 from database.batch_pipeline_recovery_discovery import RecoveryCaller, RecoveryQuery
 from database.guarded_scan import GuardedScan
@@ -332,6 +334,14 @@ def requeue_due_retry(tx: Transaction, job: dict, now: float, *, priority: int |
     _append(tx, control, job)
     tx.put('jobs', job['segment_id'], job)
     return 'requeued'
+
+
+def _has_deleted_time(job: dict) -> bool:
+    """From memory. A shadow job publishes nothing."""
+    try:
+        return not job.get('shadow') and bool(deleted_time.account(job['owner_id']).spans)
+    except DeletedTimeUnreadable:
+        return False
 
 
 class Scheduler:
@@ -1045,6 +1055,8 @@ class Scheduler:
 
     def complete(self, result: WorkResult, token: str, now: float) -> bool:
         retirement = bool(result.result_uri) and result_attach_retirement_enabled()
+        unasked: list[dict] = []
+        asked = False
 
         def commit(tx):
             job = tx.get('jobs', result.segment_id)
@@ -1053,6 +1065,10 @@ class Scheduler:
             if not owns_lease(job, token, now):
                 return False, False, 0, {}
             if job.get('requires_compute_admission') and job.get('compute_admission_token') != token:
+                return False, False, 0, {}
+            unasked.clear()
+            if not asked and _has_deleted_time(job):
+                unasked.append(dict(job))
                 return False, False, 0, {}
             retire_attached_result(tx, job, result.segment_id, result.result_uri, enabled=retirement)
             packing = job_observation(job)
@@ -1066,6 +1082,13 @@ class Scheduler:
         accepted, changed, seconds, packing = run_result_attach(
             self.store.run, commit, result.result_uri, enabled=retirement
         )
+        if unasked:
+            if self._withheld(unasked[0], result.segment_id, token, now):
+                return False
+            asked = True
+            accepted, changed, seconds, packing = run_result_attach(
+                self.store.run, commit, result.result_uri, enabled=retirement
+            )
         if changed and self.metrics:
             self.metrics.record('completed')
             try:
@@ -1077,6 +1100,21 @@ class Scheduler:
             except Exception:
                 pass  # The intake cohort is optional telemetry.
         return accepted
+
+    def _withheld(self, job: dict, segment_id: str, token: str, now: float) -> bool:
+        """The owner deleted this time while the GPU had the sound: it waits again as it is, and the job never names the text.
+
+        A result that no job names is removed by the ordinary cleanup of staged results (``batch_pipeline_staging.reap``),
+        which keeps what is under a legal hold. If this cannot be read the result stays: it is asked once more before
+        anything is published (``Projector.from_deleted_time``).
+        """
+        try:
+            waits = deleted_time.holds(job['owner_id'], {**job, 'segment_id': segment_id}, Site.GPU)
+        except DeletedTimeUnreadable:
+            return False
+        return waits and self.defer(
+            segment_id, token, now, HOLD_SECONDS, held_reason='privacy_blocked', admission_refused=True
+        )
 
     def fail(
         self,

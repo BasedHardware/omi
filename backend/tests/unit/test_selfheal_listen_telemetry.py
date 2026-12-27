@@ -175,13 +175,14 @@ async def test_run_listen_session_counts_no_audio_teardown_once(monkeypatch):
         def __init__(self, request):
             self.request = request
             self.state = SimpleNamespace(first_audio_byte_timestamp=None)
-            self.client_device_context = SimpleNamespace(platform='ios')
+            self.client_device_context = SimpleNamespace(platform='ios', client_device_id=None)
+            self.use_custom_stt = False
 
         async def run(self):
             return None
 
     monkeypatch.setattr(runtime_module, 'ListenSessionRuntime', _Runtime)
-    request = SimpleNamespace(source='omi')
+    request = SimpleNamespace(source='omi', uid='uid-1')
     await runtime_module.run_listen_session(request)
     assert calls == [('omi', 'ios')]
 
@@ -199,13 +200,14 @@ async def test_run_listen_session_skips_no_audio_when_first_audio_seen(monkeypat
         def __init__(self, request):
             self.request = request
             self.state = SimpleNamespace(first_audio_byte_timestamp=1.0)
-            self.client_device_context = SimpleNamespace(platform='ios')
+            self.client_device_context = SimpleNamespace(platform='ios', client_device_id=None)
+            self.use_custom_stt = False
 
         async def run(self):
             return None
 
     monkeypatch.setattr(runtime_module, 'ListenSessionRuntime', _Runtime)
-    await runtime_module.run_listen_session(SimpleNamespace(source='omi'))
+    await runtime_module.run_listen_session(SimpleNamespace(source='omi', uid='uid-1'))
     assert calls == []
 
 
@@ -226,13 +228,14 @@ async def test_no_audio_counter_does_not_emit_phone_specific_outcome(monkeypatch
         def __init__(self, request):
             self.request = request
             self.state = SimpleNamespace(first_audio_byte_timestamp=None)
-            self.client_device_context = SimpleNamespace(platform='ios')
+            self.client_device_context = SimpleNamespace(platform='ios', client_device_id=None)
+            self.use_custom_stt = False
 
         async def run(self):
             return None
 
     monkeypatch.setattr(runtime_module, 'ListenSessionRuntime', _Runtime)
-    await runtime_module.run_listen_session(SimpleNamespace(source='omi'))
+    await runtime_module.run_listen_session(SimpleNamespace(source='omi', uid='uid-1'))
 
     assert (
         _counter_value(OMI_LISTEN_NO_AUDIO_TEARDOWN_TOTAL, transcription_source='omi', client_platform='ios')
@@ -263,14 +266,15 @@ async def test_run_listen_session_runtime_failure_still_counts_accepted_session(
         def __init__(self, request):
             self.request = request
             self.state = SimpleNamespace(first_audio_byte_timestamp=None)
-            self.client_device_context = SimpleNamespace(platform='web')
+            self.client_device_context = SimpleNamespace(platform='web', client_device_id=None)
+            self.use_custom_stt = False
 
         async def run(self):
             raise RuntimeError('boom')
 
     monkeypatch.setattr(runtime_module, 'ListenSessionRuntime', _Runtime)
     with pytest.raises(RuntimeError):
-        await runtime_module.run_listen_session(SimpleNamespace(source='omi'))
+        await runtime_module.run_listen_session(SimpleNamespace(source='omi', uid='uid-1'))
     assert calls == [('omi', 'web')]
 
 

@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from prometheus_client import Counter
 from pydantic import BaseModel, ConfigDict, Field
 
+from config.deleted_time import DeletedTimeUnreadable
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_store import FirestoreStore
 from utils.batch_pipeline import leaf_timings
@@ -235,3 +236,5 @@ async def commit_held_audio_endpoint(
         if error.conversation_id:
             detail['conversation_id'] = error.conversation_id
         raise HTTPException(status_code=409, detail=detail) from error
+    except DeletedTimeUnreadable as error:
+        raise HTTPException(status_code=503, detail='deleted_time_unread', headers={'Retry-After': '30'}) from error

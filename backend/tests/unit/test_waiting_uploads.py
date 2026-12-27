@@ -163,12 +163,14 @@ def test_a_file_the_server_took_stops_holding_others_but_can_come_back(client): 
 
 REASONS = [*live_upload.RecordUploadWait, *live_upload._ConflictBranch]
 RECEIVED = {'content_receipt_conflict', 'alias_conflict'}
+# Refused for its age: no reason to lift the age limit.
+AGED = {'deleted_time_too_old'}
 
 
 def test_every_reason_is_decided():
     """A new one fails here: does the phone wait for the server, or does the server have these very bytes?"""
-    assert waiting_uploads.KEEPS | RECEIVED == {reason.value for reason in REASONS}
-    assert not waiting_uploads.KEEPS & RECEIVED
+    assert waiting_uploads.KEEPS | RECEIVED | AGED == {reason.value for reason in REASONS}
+    assert not waiting_uploads.KEEPS & (RECEIVED | AGED)
 
 
 @pytest.mark.parametrize('refuse', [live_upload._custody_conflict, live_upload._pending])
@@ -178,7 +180,7 @@ def test_only_an_old_file_the_phone_was_told_to_keep_is_recorded(reason, refuse)
         return
     names = [_filename(-46 * DAY), _filename(-44 * DAY), 'unreadable.bin']
     stuck_people._observe(UID, names, refuse(reason))
-    assert store._client.zcard(KEY) == (0 if reason.value in RECEIVED else 1)
+    assert store._client.zcard(KEY) == (0 if reason.value in RECEIVED | AGED else 1)
 
 
 NEVER = {

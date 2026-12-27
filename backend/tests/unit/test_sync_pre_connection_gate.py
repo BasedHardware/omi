@@ -9,6 +9,7 @@ import pytest
 
 from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
 from routers import sync as router
+from tests.unit.fixtures.deleted_time import before, switch_on, switch_on_unreadable
 from tests.unit.test_batch_pipeline_audio import pcm
 from tests.unit.test_sync_capture_time_skew import client, _default_skew
 from tests.unit.test_sync_future_recovery_admission import admission, ordinary_intake_for_synthetic_audio
@@ -179,3 +180,16 @@ def test_no_custody_is_opened_that_would_ask_for_the_file_again(owner, tmp_path,
     monkeypatch.setattr(lease.record_custody_append, 'begin', begin)
     assert send(http, recording(tmp_path, BEFORE), recording_session_id='session').status_code == 200
     assert state['stored'] and not begin.called
+
+
+@pytest.mark.parametrize('answer,status', [('deleted', 409), ('unread', 429), ('nobody', 200)])
+def test_a_deleted_time_is_asked_for_before_a_file_counts_as_delivered(owner, tmp_path, monkeypatch, answer, status):
+    """A 200 lets the phone drop its file. So nothing is archived or acknowledged for an owner who deleted that time."""
+    http, state = owner
+    if answer == 'unread':
+        switch_on_unreadable(monkeypatch)
+    else:
+        switch_on(monkeypatch, {'synthetic-uid' if answer == 'deleted' else 'somebody': before(CREATED + 100.0)})
+    response = send(http, recording(tmp_path, BEFORE), recording(tmp_path, BEFORE + 60))
+    assert response.status_code == status, response.text
+    assert len(state['stored']) == (2 if status == 200 else 0) and not state['staged']

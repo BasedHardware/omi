@@ -14,6 +14,7 @@ import pytest
 from database import conversations as conversations_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
+from tests.unit.fixtures.deleted_time import before, switch_on, switch_on_unreadable
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from routers import held_local_replay as replay_router
 from utils.other.timeout import TimeoutMiddleware
@@ -834,3 +835,51 @@ def test_invalid_explicit_target_never_falls_through_to_create(monkeypatch, targ
     assert client.post('/v2/sync-local-files/held-audio/commit', json=payload).status_code == 400
     assert store.tables['jobs']['one']['state'] == 'allowance_held'
     assert not store.conversations.upsert_calls
+
+
+@pytest.mark.parametrize('mode,answers', [('on', (409, 200)), ('off', (200, 200))])
+def test_text_of_sound_from_a_deleted_time_is_not_taken(monkeypatch, mode, answers):
+    switch_on(monkeypatch, {'owner-a': before(1797100000.0)}, mode=mode)
+    client, store = _deleted_time_client(monkeypatch)
+    assert tuple(_commit(client, name).status_code for name in ('old', 'new')) == answers
+    if mode == 'on':
+        assert _commit(client, 'old').json()['detail'] == {'code': 'deleted_time'}
+        assert store.tables['jobs']['old']['state'] == 'allowance_held'
+
+
+def test_every_piece_that_stops_a_replay_is_listed(monkeypatch):
+    held = switch_on(monkeypatch, {'owner-a': before(1797100000.0)})
+    client, store = _deleted_time_client(monkeypatch)
+    store.seed_job('older', _phone_job(1797098000.0))
+    line = {'text': 'words', 'start': 0.0, 'end': 1.0}
+    body = {'segment_ids': ['old', 'new', 'older'], 'client_session_id': 'old', 'segments': [line]}
+    assert client.post('/v2/sync-local-files/held-audio/commit', json=body).status_code == 409
+    assert sorted(row['start'] for row in held.of('owner-a')) == [1797098000.0, 1797099000.0]
+
+
+def test_nothing_is_taken_while_the_deleted_time_cannot_be_read(monkeypatch):
+    switch_on_unreadable(monkeypatch)
+    client, store = _deleted_time_client(monkeypatch)
+    answer = _commit(client, 'new')
+    assert answer.status_code == 503 and answer.headers['Retry-After'] == '30'
+    assert store.tables['jobs']['new']['state'] == 'allowance_held'
+
+
+def _phone_job(capture_at):
+    job = {**_sync_job('owner-a', capture_at=capture_at), 'enqueued_at': 1797190000.0}
+    job['projection_binding']['client_device_id'] = 'ios_1'
+    return job
+
+
+def _deleted_time_client(monkeypatch):
+    store = _FakeBatchStore()
+    store.seed_job('old', _phone_job(1797099000.0))
+    store.seed_job('new', _phone_job(1797186400.0))
+    given = {'uid_box': ['owner-a'], 'store': store, 'artifacts': _FakeArtifacts({}), 'invalidated': []}
+    return _make_client(monkeypatch, conv_store=_FakeConversationStore(), **given), store
+
+
+def _commit(client, name):
+    line = {'text': 'words', 'start': 0.0, 'end': 1.0}
+    body = {'segment_ids': [name], 'client_session_id': name, 'segments': [line]}
+    return client.post('/v2/sync-local-files/held-audio/commit', json=body)

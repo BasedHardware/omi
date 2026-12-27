@@ -47,7 +47,7 @@ func (s *Store) HoldGPU(ctx context.Context, a queue.Admitting, leases []Lease, 
 		return err
 	}
 	pause := serverTextRetry
-	if errors.Is(cause, ErrServerTextOff) {
+	if errors.Is(cause, ErrServerTextOff) || errors.Is(cause, ErrDeletedTime) {
 		pause = serverTextPause
 	}
 	keys, reservations := make([]string, len(leases)), make([]string, len(leases))
