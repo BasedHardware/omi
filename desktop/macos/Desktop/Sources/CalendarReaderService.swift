@@ -31,14 +31,17 @@ struct CalendarEvent: Identifiable {
     if let startDate {
       return OmiDateFormat.timestamp(startDate, now: now, calendar: calendar, locale: locale)
     }
-    let day = startTime.prefix(10).split(separator: "-").compactMap { Int($0) }
-    guard isAllDay, day.count == 3 else { return startTime }
-    var gregorian = Calendar(identifier: .gregorian)
-    gregorian.timeZone = calendar.timeZone
-    guard let date = gregorian.date(from: DateComponents(year: day[0], month: day[1], day: day[2])) else {
-      return startTime
-    }
+    guard let date = allDayStart(in: calendar.timeZone) else { return startTime }
     return OmiDateFormat.dayHeader(date, now: now, calendar: calendar, locale: locale)
+  }
+
+  fileprivate func allDayStart(in timeZone: TimeZone) -> Date? {
+    guard isAllDay else { return nil }
+    let day = startTime.prefix(10).split(separator: "-").compactMap { Int($0) }
+    guard day.count == 3 else { return nil }
+    var gregorian = Calendar(identifier: .gregorian)
+    gregorian.timeZone = timeZone
+    return gregorian.date(from: DateComponents(year: day[0], month: day[1], day: day[2]))
   }
 }
 
@@ -340,11 +343,12 @@ actor CalendarReaderService {
     }
   }
 
-  private static func newestFirst(_ events: [CalendarEvent]) -> [CalendarEvent] {
-    // Compare timed starts in UTC, keeping all-day dates and the original import text intact.
+  static func newestFirst(_ events: [CalendarEvent], timeZone: TimeZone = .current) -> [CalendarEvent] {
+    // Compare local midnight and timed starts in UTC without changing the imported text.
     let utc = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     return events.map { event in
-      (event, event.startDate?.formatted(utc) ?? event.startTime)
+      let start = event.startDate ?? event.allDayStart(in: timeZone)
+      return (event, start?.formatted(utc) ?? event.startTime)
     }.sorted { $0.1 > $1.1 }.map(\.0)
   }
 

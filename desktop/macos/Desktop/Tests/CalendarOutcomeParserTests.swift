@@ -250,20 +250,37 @@ final class CalendarOutcomeParserTests: XCTestCase {
       }
   }
 
-  func testRepeatedHourIsOrderedByInstant() async throws {
+  private func orderedStarts(_ starts: [String], allDay: String, zone: String) throws -> [String] {
+    let events = starts.map {
+      CalendarEvent(
+        id: $0, summary: "", startTime: $0, endTime: "", attendees: [],
+        location: "", description: "", isAllDay: $0 == allDay)
+    }
+    let timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+    return CalendarReaderService.newestFirst(events, timeZone: timeZone).map(\.startTime)
+  }
+
+  func testAllDayStartsAtLocalMidnightInNewYork() throws {
+    let evening = "2026-12-27T21:00:00-05:00"
+    for day in ["2026-12-28", "2026-12-28T00:00:00Z"] {
+      XCTAssertEqual(try orderedStarts([evening, day], allDay: day, zone: "America/New_York"), [day, evening])
+    }
+  }
+
+  func testAllDayStartsAtLocalMidnightInTokyo() throws {
+    let morning = "2026-12-28T08:00:00+09:00"
+    for day in ["2026-12-28", "2026-12-28T00:00:00Z"] {
+      XCTAssertEqual(try orderedStarts([day, morning], allDay: day, zone: "Asia/Tokyo"), [morning, day])
+    }
+  }
+
+  func testRepeatedHourIsOrderedByInstant() throws {
     let firstHour = "2026-11-01T01:50:00-04:00"
     let secondHour = "2026-11-01T01:10:00-05:00"
     let allDay = "2026-11-01"
-    let events = try await CalendarReaderService.newestEvents(
-      in: .init(daysBack: 1, daysForward: 1, maxResults: 10), pageLimit: 500
-    ) { _ in
-      [firstHour, allDay, secondHour].map {
-        CalendarEvent(
-          id: $0, summary: "", startTime: $0, endTime: "", attendees: [],
-          location: "", description: "", isAllDay: $0 == allDay)
-      }
-    }
-    XCTAssertEqual(events.map(\.startTime), [secondHour, firstHour, allDay])
+    XCTAssertEqual(
+      try orderedStarts([firstHour, allDay, secondHour], allDay: allDay, zone: "America/New_York"),
+      [secondHour, firstHour, allDay])
   }
 
   func testABusyCalendarKeepsItsNewestEvents() async throws {
