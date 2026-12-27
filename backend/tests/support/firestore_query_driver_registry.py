@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from tests.support.firestore_query_drivers import (
+    CLIENT,
     FROZEN_LATER,
     FROZEN_NOW,
     FROZEN_TODAY,
@@ -5078,11 +5079,11 @@ _add(
 
 _add(
     DriverEntry(
-        'utils.enrichment.outbox.due_rows',
+        'utils.enrichment.scan.due_rows',
+        base={'client': CLIENT},
         neutrals={
             'now': (T0.timestamp(), 'operand clock only'),
             'limit': _LIMIT,
-            'client': (None, 'defaults to the shared Firestore client'),
         },
     )
 )

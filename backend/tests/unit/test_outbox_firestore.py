@@ -4,6 +4,7 @@ The emulator conformance suite (lane 12, ``tests/integration/test_outbox_conform
 persistence; this file pins the row semantics and their compatibility with ``mark``/``run``.
 """
 
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -14,7 +15,7 @@ from database.outbox import Claim, Outcome
 from database.outbox_firestore import ENRICHMENT_OUTBOX as outbox, firestore_outbox
 from database.outbox import OutboxKind
 from tests.unit.test_sync_reprocess_coalesce import state, sweep_query  # noqa: F401
-from utils.enrichment import custody
+from utils.enrichment import custody, scan as enrichment_scan
 from utils.enrichment import outbox as reprocess
 
 KEY = reprocess.key('u', 'c')
@@ -309,10 +310,58 @@ def test_selector_serves_only_the_built_kinds():
 def test_pull_claims_due_rows_by_their_stored_wake(rows, monkeypatch):
     state_rows, _tasks = rows
     _enqueue(1.0)
-    monkeypatch.setattr(reprocess, 'due_rows', lambda **_: [(key, dict(row)) for key, row in state_rows.items()])
+    monkeypatch.setattr(enrichment_scan, 'due_rows', lambda **_: [(key, dict(row)) for key, row in state_rows.items()])
     claims = outbox.claim(5, 120, now=10)
     assert [claim.row_id for claim in claims] == [KEY]
     assert outbox.claim(5, 120, now=11) == []  # the leased row answers BUSY, not a second claim
+
+
+@pytest.mark.parametrize('prefix', ['leased', 'retired', 'dormant', 'missing_token', 'backlog'])
+def test_pull_reaches_work_after_excluded_rows(rows, sweep_query, monkeypatch, prefix, caplog):  # noqa: F811
+    stored, _ = rows
+    count = 125 if prefix == 'backlog' else 102
+    for i in range(count):
+        cid = f'c{i:03}'
+        key = reprocess.key('u', cid)
+        outbox.enqueue(key, 'u', dict(PAYLOAD, conversation_id=cid), 1.0, now=0)
+    # Every row has the same due time, so the document ID breaks the tie.
+    ordered = sorted(stored)
+    for key in ordered[:-1]:
+        if prefix == 'leased':
+            stored[key]['lease_until'] = 20
+        elif prefix == 'dormant':
+            stored[key]['dormant'] = True
+        elif prefix == 'missing_token':
+            stored[key].pop('task_token')
+    if prefix == 'retired':
+        monkeypatch.setattr(custody, 'discard_blocked', lambda row_id, **_: row_id != ordered[-1])
+    sweep_query.start_after.return_value = sweep_query
+
+    def page():
+        cursor = sweep_query.start_after.call_args
+        start = ordered.index(cursor.args[0].id) + 1 if cursor else 0
+        size = sweep_query.limit.call_args.args[0]
+        assert 0 < size <= 100
+        return [SimpleNamespace(id=k, to_dict=lambda k=k: dict(stored[k])) for k in ordered[start : start + size]]
+
+    sweep_query.stream.side_effect = page
+    requested = count if prefix == 'backlog' else 1
+    claimed = outbox.claim(requested, 120, now=10)
+    assert [claim.row_id for claim in claimed] == (ordered if prefix == 'backlog' else ordered[-1:])
+    assert all(claim.wake_token == '' for claim in claimed)
+    assert sweep_query.start_after.called
+    if prefix == 'missing_token':
+        assert 'reason=missing_task_token skipped=4' in caplog.text
+        assert ordered[0] not in caplog.text
+
+
+def test_pull_bounds_discovery_when_all_rows_are_leased(sweep_query):  # noqa: F811
+    sweep_query.start_after.return_value = sweep_query
+    snapshot = SimpleNamespace(id='busy', to_dict=lambda: {'lease_until': 20, 'task_token': 'secret'})
+    sweep_query.stream.side_effect = lambda: [snapshot] * sweep_query.limit.call_args.args[0]
+    assert outbox.claim(1, 120, now=10) == []
+    assert sweep_query.stream.call_count == 10
+    assert sweep_query.limit.call_args_list[0].args == (4,)
 
 
 def test_outbox_for_selects_the_firestore_enrichment_outbox():
