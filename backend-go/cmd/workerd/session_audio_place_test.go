@@ -50,7 +50,7 @@ func TestAudioClaimFindsWhatComesBackBehindItsPlace(t *testing.T) {
 	f.claims(f.s, 0, 1, "c")
 	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id IN ('a','b')", f.now)
 	f.claims(f.s, time.Minute, 1, "d")
-	f.claims(sessionstore.New(f.pool, f.q), 2*time.Minute, 1, "a") // A restart begins with the oldest copy.
+	f.claims(f.another(), 2*time.Minute, 1, "a") // A restart begins with the oldest copy.
 	f.claims(f.s, 10*time.Minute-time.Microsecond, 1, "e")
 	f.claims(f.s, 10*time.Minute, 1, "b")
 	f.claims(f.s, 11*time.Minute, 1, "f")
@@ -93,7 +93,7 @@ func TestAudioClaimPlacesOfTwoProcesses(t *testing.T) {
 	}
 	f := newStagedFixture(t, names...)
 	f.exec("UPDATE sessions SET audio_retry_at=NULL WHERE session_id IN ('s00','s01','s07')")
-	stores := []*sessionstore.Store{f.s, sessionstore.New(f.pool, f.q)}
+	stores := []*sessionstore.Store{f.s, f.another()}
 	seen, batches := map[string]bool{}, make(chan []sessionstore.AudioTarget, 2)
 	for round := range 8 {
 		for _, s := range stores {

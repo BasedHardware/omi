@@ -31,12 +31,13 @@ const audioFixtureResult = `{"audio_seconds":2,"speech_seconds":1,"words":[{"wor
 	"diarization":{"turns":[{"start":0,"end":1,"speaker":"SPEAKER_00"}]}}`
 
 type sessionAudioFixture struct {
-	t    *testing.T
-	pool *pgxpool.Pool
-	q    *queue.Store
-	s    *sessionstore.Store
-	mux  *http.ServeMux
-	now  time.Time
+	t        *testing.T
+	pool     *pgxpool.Pool
+	q        *queue.Store
+	s        *sessionstore.Store
+	mux      *http.ServeMux
+	now      time.Time
+	requests *deletionRequests
 }
 
 func newSessionAudioFixture(t *testing.T) sessionAudioFixture {
@@ -47,7 +48,8 @@ func newSessionAudioFixture(t *testing.T) sessionAudioFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	f := sessionAudioFixture{t: t, pool: pool, q: h.Store, s: sessionstore.New(pool, h.Store), mux: http.NewServeMux(), now: time.Now().Truncate(time.Microsecond)}
+	f := sessionAudioFixture{t: t, pool: pool, q: h.Store, s: sessionstore.New(pool, h.Store), mux: http.NewServeMux(), now: time.Now().Truncate(time.Microsecond), requests: &deletionRequests{}}
+	f.s.DeletionRequests = f.requests
 	if err := f.s.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +72,7 @@ type audioReply struct {
 	More         bool                `json:"more"`
 	Saved        bool                `json:"saved"`
 	Owned        bool                `json:"owned"`
+	Recorded     []string            `json:"recorded"`
 	Conversation string              `json:"conversation_id"`
 	Chunks       []sessionAudioChunk `json:"chunks"`
 }
@@ -105,9 +108,9 @@ func (f sessionAudioFixture) seed(uid, id, conversation string, n int) {
 	f.exec("INSERT INTO queue_tenants(uid) VALUES ($1) ON CONFLICT DO NOTHING", uid)
 	f.exec(`INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed,last_result_at)
 		VALUES ($1,$2,$3,100,1000,3,3,now())`, uid, id, conversation)
-	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,object_uri,object_generation,metadata,result,speech_seconds)
+	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,object_uri,object_generation,metadata,result,speech_seconds,upload_ids)
 		SELECT $1,encode(sha256(convert_to($2||i,'UTF8')),'hex'),$2,100+i*2,102+i*2,'complete',now(),'gs://bucket/'||$2||i,7,
-			'{"privacy_generation":2,"source":"omi","language":"en"}',$3::jsonb,1 FROM generate_series(1,$4::int) i`, uid, id, audioFixtureResult, n)
+			'{"privacy_generation":2,"source":"omi","language":"en"}',$3::jsonb,1,ARRAY['up_'||$2] FROM generate_series(1,$4::int) i`, uid, id, audioFixtureResult, n)
 }
 
 func TestSessionAudioListsOnlyTheAskingOwnersSession(t *testing.T) {
@@ -115,8 +118,8 @@ func TestSessionAudioListsOnlyTheAskingOwnersSession(t *testing.T) {
 	f.seed("owner", "bss_a", "conv-a", 70)
 	f.seed("owner", "bss_b", "conv-b", 1)
 	f.seed("other", "bss_c", "conv-c", 1)
-	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at)
-		VALUES ('owner',repeat('0',64),'bss_a',1,2,'failed',now())`)
+	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,upload_ids)
+		VALUES ('owner',repeat('0',64),'bss_a',1,2,'failed',now(),'{up_a}')`)
 	seen := map[string]bool{}
 	after := ""
 	for page := range 2 {
@@ -168,7 +171,7 @@ func TestSessionAudioOwnsOnlyItsOwnTranscribedPieces(t *testing.T) {
 		return key
 	}
 	failed, blocked := strings.Repeat("0", 64), f.add(200, 3)
-	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at) VALUES ('owner',$1,'bss_a',1,2,'failed',now())`, failed)
+	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,upload_ids) VALUES ('owner',$1,'bss_a',1,2,'failed',now(),'{up_a}')`, failed)
 	f.exec(`UPDATE session_chunks SET metadata=metadata||'{"phone_retry_blocked":true}' WHERE chunk_key=$1`, blocked)
 	owned := func(uid string, keys ...string) bool {
 		t.Helper()
@@ -269,8 +272,8 @@ func (f sessionAudioFixture) publish(id string, revision int64) {
 func (f sessionAudioFixture) add(start, revision int) string {
 	f.t.Helper()
 	key := strings.Repeat("a", 64)
-	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,object_uri,object_generation,metadata,result,speech_seconds,result_revision)
-		VALUES ('owner',$1,'bss_a',$2::int,$2::int+2,'complete',now(),'gs://bucket/late',7,'{"privacy_generation":2,"source":"omi","language":"en"}',$3::jsonb,1,$4)`,
+	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,object_uri,object_generation,metadata,result,speech_seconds,result_revision,upload_ids)
+		VALUES ('owner',$1,'bss_a',$2::int,$2::int+2,'complete',now(),'gs://bucket/late',7,'{"privacy_generation":2,"source":"omi","language":"en"}',$3::jsonb,1,$4,'{up_late}')`,
 		key, start, audioFixtureResult, revision)
 	return key
 }

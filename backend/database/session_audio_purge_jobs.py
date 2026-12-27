@@ -7,7 +7,8 @@ card and later for a recording that lost its last card, and the second row repla
 owes the same for each source it removes, and for its target when it is rolled back.
 
 A Go playable-audio save owes the same for its target before its first upload, and retires it once the target
-is still live after its last one. That covers an account wipe, where the target goes without a delete of its own.
+is still live after its last one. That covers an account wipe, where the target goes without a delete of its own,
+and a save that broke off before its uploads were recorded, when nobody saves that session again.
 
 Only explicit originals rows revisit archive links. A chunk pass leaves memories and tasks alone.
 These rows are separate from ``conversation_erasure_jobs``, whose
@@ -47,6 +48,8 @@ from database.privacy_check_metrics import ORIGINAL_DECISIONS, ORIGINAL_OPEN_LIM
 PASSES = (timedelta(hours=1), timedelta(hours=24))
 # A run answers each pass with a new schedule. One this late means nothing is running or every run fails.
 OVERDUE_AFTER = timedelta(hours=1)
+# How long a run waits for a save that records what an unfinished one wrote. No staged copy lives longer.
+UNRECORDED_FOR = timedelta(days=30)
 # Deleted cards whose rows one recording's row replaces. Each costs its delete a read. The rest keep their own.
 MAX_CARDS = 20
 
@@ -158,11 +161,78 @@ def schedule(
         writer.delete(_delete_ref(client, uid, card))
 
 
-def owe(uid: str, conversation_id: str, *, due_in_seconds: float = PASSES[0].total_seconds()) -> str:
-    """Owe the erasure of what the caller is about to upload; returns the id only the caller can retire."""
+def owe(
+    uid: str,
+    conversation_id: str,
+    *,
+    due_in_seconds: float = PASSES[0].total_seconds(),
+    save: dict[str, str] | None = None,
+) -> str:
+    """Owe the erasure of what the caller is about to upload; returns the id only the caller can retire.
+
+    ``save`` names its session, so that a run can ask whether anybody recorded the upload.
+    """
     job = uuid4().hex
-    _ref(get_firestore_client(), job).create(_row(uid, [conversation_id], timedelta(seconds=due_in_seconds)))
+    row = _row(uid, [conversation_id], timedelta(seconds=due_in_seconds))
+    _ref(get_firestore_client(), job).create({**row, **({'save': save} if save else {})})
     return job
+
+
+class UploadBeingErased(Exception):
+    """A run has begun to erase this upload, so nothing may be recorded with the help of it."""
+
+
+def note(job: str, *, kept: Iterable[str] = (), leans: Iterable[dict[str, Any]] = ()) -> bool:
+    """Tell the runs of a save's row what else its uploads are needed for. False when that row is gone: from then on
+    nobody erases them (``claim``), but its last run can have erased some.
+
+    ``kept``: files that no run may erase while their conversation is there. ``leans``: pieces, each with its
+    ``session`` and ``origin``, that are about to be recorded with sound of a ``file``. A run then asks about them too.
+    """
+    client = get_firestore_client()
+    ref = _ref(client, job)
+
+    @firestore.transactional
+    def write(transaction: firestore.Transaction) -> bool:
+        save = (ref.get(transaction=transaction).to_dict() or {}).get('save')
+        if not save:
+            return False
+        new = [lean for lean in leans if lean not in (save.get('leans') or [])]
+        if {lean['file'] for lean in leans} & (set(save.get('erased') or []) - set(save.get('kept') or [])):
+            raise UploadBeingErased
+        changes: dict[str, Any] = {}
+        if new:
+            changes['save.leans'] = [*(save.get('leans') or []), *new]
+        if more := set(kept) - set(save.get('kept') or []):
+            changes['save.kept'] = sorted({*(save.get('kept') or []), *more})
+        if changes:
+            transaction.update(ref, changes)
+        return True
+
+    return run_transactional(client, write, transient=True)
+
+
+def claim(job: str, files: Iterable[str], known: Iterable[dict[str, Any]] = ()) -> set[str]:
+    """Which of these uploads the caller may erase now. From here on no save records anything with the help of them.
+
+    A file that somebody needs, by a note that is not among the ``known`` ones, stays. So does each one once the row is
+    gone: whoever needs it could not say so any more.
+    """
+    client = get_firestore_client()
+    ref = _ref(client, job)
+
+    @firestore.transactional
+    def take(transaction: firestore.Transaction) -> set[str]:
+        save = (ref.get(transaction=transaction).to_dict() or {}).get('save')
+        if not save:
+            return set()
+        new = {lean['file'] for lean in save.get('leans') or [] if lean not in known}
+        free = set(files) - new - set(save.get('kept') or [])
+        if free:
+            transaction.update(ref, {'save.erased': sorted({*(save.get('erased') or []), *free})})
+        return free
+
+    return run_transactional(client, take, transient=True)
 
 
 def retire(job: str) -> None:
@@ -290,6 +360,7 @@ def run(
     generation: int,
     *,
     erase: Callable[[str, list[str]], None],
+    erase_unrecorded: Callable[[str, str, str, dict[str, Any]], bool | None] | None = None,
     firestore_client: Any = None,
     sweep_originals: Any = None,
 ) -> str:
@@ -297,7 +368,8 @@ def run(
 
     ``erase`` takes the account gate, which refuses under a legal hold or an account wipe. It is idempotent,
     so a duplicate run is harmless and needs no lease. It cannot use up a later pass either: the age of the
-    row, and not the number of runs, decides what is still owed.
+    row, and not the number of runs, decides what is still owed. ``erase_unrecorded`` gets the uploads of an unfinished
+    save whose conversation is still there, and answers whether that is settled, or None while nobody can tell.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = _ref(client, job)
@@ -338,14 +410,20 @@ def run(
             from database.merged_sources import SOURCES
 
             SOURCES.labels('kept', 'hop_limit').inc()
+    settled = True
     try:
         if erasable:
             erase(uid, erasable)
+        elif row.get('save') and erase_unrecorded is not None:
+            settled = erase_unrecorded(uid, conversation_ids[-1], job, row['save'])
     except LegalHoldActive:
         return finish('held', _due(_now() + timedelta(seconds=HOLD_RECHECK_SECONDS)))
     except Exception as error:
         if not lost_gate_to_peer(error, uid):
             raise
         return finish('busy', {'due_at': _now() + timedelta(seconds=BUSY_RETRY_SECONDS)})
+    if settled is None or not settled and started < armed_at + UNRECORDED_FOR:
+        # Soon when nobody could tell: an erasure that broke off holds the session's saves back until a run has ended it.
+        return finish('unrecorded', _due(_now() + PASSES[0 if settled is None else 1]))
     later = [armed_at + after for after in PASSES if armed_at + after > started]
     return finish('erased' if erasable else 'kept', _due(later[0]) if later else None)

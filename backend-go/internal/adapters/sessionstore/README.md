@@ -52,23 +52,34 @@ the current leave-out file: copies about to expire, new recordings and the longe
 and settlement also recheck the list and leave the retry in place. A settlement names the conversation the audio is
 saved in when a merge made that another one, and a match for it counts too. `OwedAudio` leaves out what the list does.
 
+No audio is saved of a session with a chunk of an upload that its owner asked to delete. Marks on the chunks alone can
+only refuse: a request can come before a chunk, so `Store.DeletionRequests` answers from what is kept of each request,
+once when pieces are handed out and again when they are recorded, under the lock of the owner's privacy changes. Without
+such a reader no save is claimed, offered or listed.
+
+A save records its pieces, then looks once more whether the owner deleted a card. `SettleAudio` therefore writes the next
+save (`audio_retry_at`) together with the states, so a save that dies between the two is followed by another one. For
+that, a save can also ask for the saved pieces (`saved`). `RecordedPieces` names the recorded ones of a session whatever
+happened to it since, so that only audio nobody recorded is erased.
+
 `waitingAudio` keeps the place of the first waiting session in process memory (`audioPlace`), so that a claim does not
 walk past every older settled piece again. It never decides who may be claimed: `expiringAudio` checks each session.
 
-A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
-owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
-still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
-workerd).
+A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save to be stored, also not
+after its owner switched storage on again. One that was saved before is still listed for a save that asks for the saved
+pieces, so that a deletion can be cut out of its sound. Its words can't turn the conversation's cloud sync on either,
+whatever a save that was still out answers. The erasure settles it as `sync_off`
+(`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in workerd).
 
 | `audio_state` | Meaning | Asked for again |
 | --- | --- | --- |
-| `saved` | Stored, or already there with the same start, length and content. Where a stored object is proven to be the first part of the piece, only the rest is added | No |
+| `saved` | Stored, or already there with the same start, length and content. Where a stored object is proven to be the first part of the piece, only the rest is added | No, but a save looks at it again once a card in its time was deleted |
 | `no_words` | The piece contributed no text | No |
 | `no_retained_text` | None of its text is in the conversation | With the session's next save |
 | `conflict` | Its name holds audio that is not proven to be the same or its first part. It is left alone | With the session's next save |
 | `row_sync_off` | The conversation's own row has cloud sync off, so it could not be played there. A save corrects an off that only an old summary wrote. Also a conversation that is hidden as from before pairing | With the session's next save |
 | `unlisted_card` | The conversation is a manually merged v3 card, which lists no audio saved under itself | With the session's next save |
-| `staged_missing` | The staged copy is gone | No: nothing is left to save from |
+| `staged_missing` | The staged copy is gone | No: nothing is left to save from. Like `saved`, a save looks at it again once a card in its time was deleted: one that died can have stored it |
 | `gone`, `sync_off`, `unsupported_protection` | The conversation was deleted, or the owner's current settings refuse a copy | No |
 
 ```sql
