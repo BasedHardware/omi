@@ -6,7 +6,8 @@ import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-/// Disconnects [agent] after asking, and calls [onDisconnected] once nothing it was given works any more.
+/// Disconnects [agent] after asking: its key is revoked, or ChatGPT or Claude no longer gets presses.
+/// Calls [onDisconnected] once nothing the agent was given works any more.
 class DisconnectAgentButton extends StatefulWidget {
   const DisconnectAgentButton({super.key, required this.agents, required this.agent, required this.onDisconnected});
 
@@ -21,7 +22,6 @@ class DisconnectAgentButton extends StatefulWidget {
 class _DisconnectAgentButtonState extends State<DisconnectAgentButton> {
   bool _working = false;
 
-  /// An agent that holds a key has it revoked; the others are disconnected.
   ({String label, String question, String message, String confirm}) _copy(AppLocalizations l10n) {
     final name = widget.agent.displayName;
     return switch (widget.agent) {

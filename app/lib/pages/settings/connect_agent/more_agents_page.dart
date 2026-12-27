@@ -10,9 +10,6 @@ import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-/// The web developer home: MCP and Developer API keys and their setup prompts.
-final developerHomeUrl = Uri.parse('https://app.omi.me/developers');
-
 /// The agents Integrations does not list by itself, most used first, and a way to connect any other agent with
 /// a copied prompt.
 class MoreAgentsPage extends StatelessWidget {
@@ -64,3 +61,6 @@ class MoreAgentsPage extends StatelessWidget {
     );
   }
 }
+
+/// The web developer home: MCP and Developer API keys and their setup prompts.
+final developerHomeUrl = Uri.parse('https://app.omi.me/developers');
