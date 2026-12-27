@@ -269,3 +269,29 @@ def test_a_second_landing_after_an_edit_or_deletion_restores_nothing():
     for _ in range(3):
         row = land(row, server)
         assert text(row) == ['we both heard this', 'bring the green folder']
+
+
+@pytest.mark.parametrize('named', [None, {'is_user': True}, {'person_id': 'sam'}])
+def test_kept_line_without_a_name_adds_no_numbered_speaker(named):
+    first = line(PHONE, 40, 44, 'bring the blue folder', is_user=False, audio_source={'type': 'sync', 'id': 'piece'})
+    second = line(PHONE, 60, 64, 'forget the red one', is_user=False, speaker='SPEAKER_01', speaker_id=1)
+    for segment in (first, second):
+        segment.update(named or {})
+    row = recording(first, second)
+    seen = []
+    for _ in range(3):
+        row = land(row, [line(SERVER, 1, 4, 'we both heard this', is_user=False)])
+        kept = row['transcript_segments'][1:]
+        seen.append(kept)
+        assert text(row) == ['we both heard this', first['text'], second['text']]
+        if named:
+            assert kept == [first, second]
+            continue
+        changed = {'speaker', 'speaker_id', 'speaker_identity_status', 'speaker_match_source'}
+        for segment, original in zip(kept, (first, second)):
+            assert segment['speaker'] == f"BATCH_UNASSIGNED_{original['id']}"
+            assert {k: v for k, v in segment.items() if k not in changed} == {
+                k: v for k, v in original.items() if k not in changed
+            }
+        assert len({s['speaker_id'] for s in row['transcript_segments']}) == 3
+    assert seen[0] == seen[1] == seen[2]

@@ -145,7 +145,7 @@ def replace_record(
         # The pass returns every stored line it decided on, changed or not.
         new = [*new, *deepcopy(kept)]
     else:
-        retained += kept
+        retained += [_unplaced(s, allocator) for s in kept]
     segments = retained + new
     segments.sort(key=lambda s: (s['start'], s['end'], s['id']))
     result.update(
@@ -189,6 +189,21 @@ def replace_record(
         # can stamp the first-summary debt Home and the repair read.
         stamp_projection_debt(result)
     return result, new
+
+
+def _unplaced(line, allocator):
+    """A kept line without a named speaker shows no numbered voice beside the final transcript's own."""
+    if line.get('is_user') or line.get('person_id') or line.get('speaker_label_source') in {'manual', 'carried'}:
+        return line
+    line = {
+        **line,
+        'speaker': f"BATCH_UNASSIGNED_{line['id']}",
+        'speaker_id': -1,
+        'speaker_identity_status': 'ambiguous',
+        'speaker_match_source': 'batch_abstention',
+    }
+    allocator.assign(line)
+    return line
 
 
 def _placed(segment):
