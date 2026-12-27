@@ -6,6 +6,7 @@ import random
 import sys
 import threading
 import time
+from collections import deque
 from contextlib import suppress
 from functools import wraps
 
@@ -16,7 +17,7 @@ _started = False
 _LIMIT = 3600
 _GROUP = Counter('omi_cpu_group_seconds', 'Task CPU by estimated activity', ['group'])
 _POOL = Counter('omi_cpu_pool_seconds', 'Linux task user and system CPU', ['pool'])
-_FUNCTION = Counter('omi_cpu_frame_seconds', 'Task CPU weighted by end-of-interval stack', ['function'])
+_MODULE = Counter('omi_cpu_frame_seconds', 'Task CPU weighted by end-of-interval stack', ['module'])
 _ROUTE = Counter('omi_cpu_handler_seconds', 'Synchronous endpoint body thread CPU', ['route'])
 _PROCESS = Counter('omi_cpu_process_seconds', 'Independent process CPU during sampling', ['source'])
 
@@ -26,23 +27,9 @@ _POOLS = frozenset("""critical db mcp_auth conversation-list mcp-memory-search f
     storage batch-identity-revalidation batch-identity-lookup playback-metadata playback-debt tagverify
     cimd page-dns quiet-replay openloops slr-offer postprocess_v2 pinecone-shutdown context ff-chunk
     ff-io rollout asyncio""".split())
-_FUNCTIONS = {
-    'database.conversations': {
-        '_checked_list_rows',
-        '_run',
-        '_run_lean',
-        '_hydrate',
-        'prepare_listed_conversation',
-        'get_conversations',
-        'get_conversation',
-        '_collect_visible_conversation_page',
-    },
-    'routers.conversations': {'read_page', 'finish_page', 'get_conversations', 'get_conversation_by_id'},
-    'routers.sync': {'get_sync_job_status'},
-    'routers.developer': {'get_conversations'},
-    'routers.client_telemetry': {'post_home_rows'},
-    'utils.other.endpoints': {'get_current_user_uid'},
-}
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_FIRST_PARTY = {'routers', 'utils', 'database', 'models', 'services', 'config', 'main'}
+_modules = {'none', 'other'}  # Reserve both fallback series within the 150-label ceiling.
 _ROUTES = {
     '/v1/conversations',
     '/v1/conversations/{conversation_id}',
@@ -52,6 +39,17 @@ _ROUTES = {
 
 
 def _activity(module, name):
+    if module in ('jwt', 'google.auth') or module.startswith(('jwt.', 'google.auth.')):
+        return 'auth'
+    if (
+        module == 'fastapi.encoders'
+        or (module.startswith('fastapi.') and name in ('serialize_response', 'serialize', 'serialize_json'))
+        or (
+            module.startswith(('pydantic.', 'pydantic_core'))
+            and name in ('model_dump', 'model_dump_json', 'dump_python', 'dump_json', 'to_jsonable_python')
+        )
+    ):
+        return 'serialization'
     if module == 'utils.encryption' or module.startswith('cryptography.'):
         return 'encryption'
     if module in ('gzip', 'bz2', 'lzma', 'starlette.middleware.gzip'):
@@ -68,15 +66,37 @@ def _activity(module, name):
 
 
 def _stack(frame):
-    group = function = None
-    while frame and not (group and function):
+    group = first = None
+    while frame and not (group and first):
         module = frame.f_globals.get('__name__') or ''
-        name = frame.f_code.co_name
-        group = group or _activity(module, name)
-        if not function and name in _FUNCTIONS.get(module, ()):
-            function = f'{module}.{name}'
+        group = group or _activity(module, frame.f_code.co_name)
+        if not first and module.partition('.')[0] in _FIRST_PARTY:
+            # Require a matching source file under backend, excluding installed packages and dynamic code.
+            path = os.path.join(_ROOT, module.replace('.', '/'))
+            if frame.f_code.co_filename in (path + '.py', path + '/__init__.py') and all(
+                part.isidentifier() for part in module.split('.')
+            ):
+                if len(_modules) < 150:
+                    _modules.add(module)
+                first = module if module in _modules else 'other'
         frame = frame.f_back
-    return group or 'other', function or 'other'
+    return group or 'other', first or 'none'
+
+
+def _over_budget(history, now, process, cost):
+    if cost - history[-1][2] > 50_000_000:
+        return True
+    history.append((now, process, cost))
+    cutoff = now - 60
+    if history[0][0] > cutoff:
+        return False
+    while history[1][0] <= cutoff:
+        history.popleft()
+    # Interpolate the oldest partial tick when scheduling drifts.
+    t0, p0, c0 = history[0]
+    t1, p1, c1 = history[1]
+    fraction = (cutoff - t0) / (t1 - t0)
+    return (cost - c0 - fraction * (c1 - c0)) * 100 > process - p0 - fraction * (p1 - p0)
 
 
 def _pool(tid, loop, thread):
@@ -115,14 +135,14 @@ def _sample(previous, loop, collections):
             pool = _pool(tid, loop, thread)
             _POOL.labels(pool).inc(delta / 1e9)
             frame = frames.get(thread.ident) if thread and thread.ident is not None else None
-            group, function = _stack(frame)
+            group, module = _stack(frame)
             if pool in ('grpc', 'native'):
                 group = pool
             collected = min(delta, collections.pop(tid, 0))
             if collected:
                 _GROUP.labels('gc').inc(collected / 1e9)
             _GROUP.labels(group).inc((delta - collected) / 1e9)
-            _FUNCTION.labels(function).inc((delta - collected) / 1e9)
+            _MODULE.labels(module).inc((delta - collected) / 1e9)
     return current
 
 
@@ -164,9 +184,9 @@ class _Run:
 
     def run(self, app):
         handlers = []
-        deadline = time.monotonic() + _LIMIT
-        process = time.process_time_ns()
-        worker = time.thread_time_ns()
+        start = time.monotonic()
+        deadline = start + _LIMIT
+        history = deque([(start, time.process_time_ns(), time.thread_time_ns())])
         try:
             for route in app.routes:
                 if not isinstance(route, APIRoute):
@@ -182,16 +202,15 @@ class _Run:
             previous = _sample(None, self.loop, self.collections)
             self.collections.clear()
             last = time.process_time_ns()
-            while not self.stop.wait(min(1, deadline - time.monotonic())):
+            while not self.stop.wait(min(2, deadline - time.monotonic())):
                 previous = _sample(previous, self.loop, self.collections)
                 now = time.process_time_ns()
                 _PROCESS.labels('clock').inc((now - last) / 1e9)
                 current = time.thread_time_ns() + self.extra_ns
-                cost = current - worker
-                if cost * 100 > now - process or time.monotonic() >= deadline:
+                tick = time.monotonic()
+                if tick >= deadline or _over_budget(history, tick, now, current):
                     break
-                last = process = now
-                worker = current
+                last = now
         except Exception:
             pass
         finally:

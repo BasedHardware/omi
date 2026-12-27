@@ -4,6 +4,7 @@ import gc
 import sys
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -89,7 +90,7 @@ def test_stop_and_routes(monkeypatch, timeout):
     # Synthetic process clock keeps the timeout case far below the overhead limit.
     monkeypatch.setattr(cpu, 'time', Mock(wraps=time, process_time_ns=Mock(side_effect=[0, 1, 10**12])))
     if not timeout:
-        run.extra_ns = 11 * 10**9
+        run.extra_ns = 51_000_000
     with TestClient(app) as client:
 
         def tick(delay):
@@ -110,17 +111,66 @@ def test_stop_and_routes(monkeypatch, timeout):
     assert counter.labels.return_value.inc.call_count == 2
 
 
+def test_rolling_budget():
+    history = deque([(0, 0, 0)])
+    process = 0
+    for tick in range(1, 31):
+        # A quiet first ten seconds would trip the old per-tick check.
+        process += 20_000_000 if tick <= 5 else 560_000_000
+        assert not cpu._over_budget(history, tick * 2, process, tick * 2_000_000)
+    # Sustained 2% eventually replaces the healthy samples in the window.
+    for tick in range(31, 61):
+        process += 100_000_000
+        if cpu._over_budget(history, tick * 2, process, tick * 2_000_000):
+            break
+    assert 31 < tick < 60
+
+
+def test_first_window_and_runaway():
+    history = deque([(0, 0, 0)])
+    for tick in range(1, 31):
+        assert cpu._over_budget(history, tick * 2, tick * 100_000_000, tick * 2_000_000) == (tick == 30)
+    assert cpu._over_budget(deque([(0, 0, 0)]), 2, 1_000_000_000, 50_000_001)
+
+
+def test_module_cap(monkeypatch):
+    monkeypatch.setattr(cpu, '_modules', {'none', 'other'})
+
+    def frame(module, root=cpu._ROOT, parent=None):
+        code = SimpleNamespace(co_name='private', co_filename=f"{root}/{module.replace('.', '/')}.py")
+        return SimpleNamespace(f_globals={'__name__': module}, f_code=code, f_back=parent)
+
+    outer = frame('routers.conversations')
+    inner = frame('database.conversations', parent=outer)
+    assert cpu._stack(frame('utils.secret', '/site-packages', inner))[1] == 'database.conversations'
+    assert cpu._stack(frame('utils.secret', '/site-packages'))[1] == 'none'
+    labels = {cpu._stack(frame(f'models.model_{i}'))[1] for i in range(200)}
+    assert 'other' in labels and len(cpu._modules) == 150
+    assert cpu._stack(inner)[1] == 'database.conversations'
+    assert cpu._stack(outer)[1] == 'other'
+
+
 def test_stack_labels():
     for module, name, expected in [
         ('utils.encryption', 'decrypt', 'encryption'),
         ('gzip', 'write', 'compression'),
         ('json.encoder', 'encode', 'json'),
+        ('pydantic.main', 'model_dump', 'serialization'),
+        ('pydantic.main', 'model_dump_json', 'serialization'),
+        ('pydantic.type_adapter', 'dump_python', 'serialization'),
+        ('pydantic_core', 'to_jsonable_python', 'serialization'),
+        ('fastapi.encoders', 'jsonable_encoder', 'serialization'),
+        ('fastapi.routing', 'serialize_response', 'serialization'),
+        ('jwt.api_jwt', 'decode', 'auth'),
+        ('google.auth.jwt', 'decode', 'auth'),
         ('pydantic.main', '__init__', 'model_validation'),
         ('google.cloud.firestore_v1._helpers', 'decode_value', 'database_decode'),
         ('unknown', 'private', 'other'),
     ]:
-        frame = SimpleNamespace(f_globals={'__name__': module}, f_code=SimpleNamespace(co_name=name), f_back=None)
-        assert cpu._stack(frame) == (expected, 'other')
+        frame = SimpleNamespace(
+            f_globals={'__name__': module}, f_code=SimpleNamespace(co_name=name, co_filename='<dynamic>'), f_back=None
+        )
+        assert cpu._stack(frame) == (expected, 'none')
     assert cpu._pool(2, 1, SimpleNamespace(name='private_42')) == 'other'
 
 
