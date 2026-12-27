@@ -644,6 +644,18 @@ def freeze_size_held(row):
     return owed
 
 
+def _observe_backoff_owner(row, since, finish, now):
+    if now - since <= timedelta(hours=2) or not isinstance(finish, datetime) or finish.tzinfo is None:
+        return False
+    if not timedelta(0) <= now - finish <= timedelta(days=7):
+        return False
+    # Persist across reason changes and commits. Two workers must share the same alert window.
+    last = row.get('v3_backoff_owner_observed_at')
+    return not (
+        isinstance(last, datetime) and last.tzinfo is not None and timedelta(0) <= now - last < timedelta(minutes=75)
+    )
+
+
 def record_blocked(
     uid,
     token,
@@ -655,6 +667,7 @@ def record_blocked(
     head=None,
     size_head=None,
     rejected_kind=None,
+    speech_finish=None,
     pulled=(),
     firestore_client=None,
 ):
@@ -685,6 +698,7 @@ def record_blocked(
     pruning = heading or pulling or (reason == 'document_too_large' and size_quarantine_filters())
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     stopped_since = None
+    observed_owner = False
     observation: dict[str, str] = {}
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
@@ -699,7 +713,8 @@ def record_blocked(
 
     @firestore.transactional
     def park(tx):
-        nonlocal stopped_since
+        nonlocal stopped_since, observed_owner
+        observed_owner = False
         observation.clear()
         row = ref.get(transaction=tx).to_dict() or {}
         now = datetime.now(timezone.utc)
@@ -790,6 +805,9 @@ def record_blocked(
         elif added and pruning:  # Only set aside what live seeding will actually skip.
             outcome = 'set_aside' if len({*held, *lapsed, *added}) <= SIZE_QUARANTINE_MAX else 'full'
         if not on_open:
+            if reason != 'account_deletion' and _observe_backoff_owner(row, stopped_since, speech_finish, now):
+                update['v3_backoff_owner_observed_at'] = now
+                observed_owner = True
             decision = outcome
             if not decision:
                 if head and reasons.get(head) == PULLED_BACK:
@@ -844,6 +862,8 @@ def record_blocked(
         return outcome or True
 
     result = run_preloaded_transaction_with_contention_retry(client, park)
+    if result and observed_owner:
+        metrics.safe_metric(lambda: metrics.BACKOFF_OWNERS.labels(reason).inc())
     if result and observation:
         metrics.safe_metric(lambda: metrics.PARK_DECISIONS.labels(**observation).inc())
     if isinstance(result, str):
