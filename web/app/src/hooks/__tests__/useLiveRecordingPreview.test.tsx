@@ -26,7 +26,7 @@ const other: Conversation = {
   started_at: '2026-12-26T23:30:00Z',
 };
 const newer: Conversation = { ...other, id: 'newer', started_at: '2026-12-27T00:00:30Z' };
-const refresh = vi.fn(async () => {});
+const refresh = vi.fn(async () => true);
 function mount() {
   return renderHook(
     ({ owner, enabled, rows }) => {
@@ -80,6 +80,7 @@ describe('Live recording preview', () => {
         enabled: true,
         rows: [other, { ...open, status: 'processing' }],
       });
+      return true;
     });
     await tick(60_000);
     expect(refresh).toHaveBeenCalledOnce();
@@ -91,6 +92,47 @@ describe('Live recording preview', () => {
     });
     expect(result.current[0]).toMatchObject({ conversation: { status: 'completed' } });
     expect(result.current).toHaveLength(2);
+  });
+
+  it('keeps an ended recording until a list read answers, even when another one starts', async () => {
+    const { result, rerender } = mount();
+    await tick();
+    refresh.mockResolvedValueOnce(false);
+    getPreview.mockResolvedValue({ v3: true, conversation: { ...open, id: 'next' } });
+    await tick(60_000);
+    expect(result.current.map((item) => item.id)).toEqual(['window', 'other']);
+    refresh.mockImplementationOnce(async () => {
+      rerender({
+        owner: 'a',
+        enabled: true,
+        rows: [{ ...open, status: 'completed' }, other],
+      });
+      return true;
+    });
+    await tick(60_000);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(result.current.map((item) => item.id).sort()).toEqual([
+      'next',
+      'other',
+      'window',
+    ]);
+  });
+
+  it('shows an open recording again after an answer that missed it', async () => {
+    const { result } = mount();
+    await tick();
+    for (const missed of [
+      { v3: false, conversation: null },
+      { v3: true, conversation: null },
+      { v3: true, conversation: { ...open, structured: {} } },
+    ]) {
+      getPreview.mockResolvedValueOnce(missed);
+      await tick(60_000);
+      expect(result.current.map((item) => item.id)).toEqual(['other']);
+      await tick(60_000);
+      expect(result.current.map((item) => item.id)).toEqual(['window', 'other']);
+    }
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
 
   it('keeps newer rows above the open and the finished recording', async () => {

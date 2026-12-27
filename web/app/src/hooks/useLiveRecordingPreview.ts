@@ -10,7 +10,8 @@ interface Slot {
   owner: string;
   current: () => boolean;
   openId: string;
-  finished: boolean;
+  /** Shown as open; gone from the open slot, but it may come back; or taken over by the list. */
+  state: 'open' | 'left' | 'listed';
 }
 
 // This row belongs only to the visible gallery. It must never enter a page cache,
@@ -18,7 +19,7 @@ interface Slot {
 export function useLiveRecordingPreview(
   owner: string | undefined,
   enabled: boolean,
-  refresh: () => Promise<void>,
+  refresh: () => Promise<boolean>,
   conversations: Conversation[],
 ) {
   const [preview, setPreview] = useState<Slot & { row: Conversation | null }>();
@@ -44,22 +45,27 @@ export function useLiveRecordingPreview(
       try {
         const response = await getLiveRecordingPreview(controller.signal);
         if (!valid()) return;
-        const card = response.v3 && response.conversation;
+        // The server cannot say right now. That is not the end of the recording.
+        if (!response.v3) return setPreview(undefined);
+        const card = response.conversation;
         const row =
           card && card.tile_state === 'live' && isTitledDeviceRecording(card)
             ? card
             : null;
         // The ordinary list takes over in the same keyed tile. Keep it mounted
-        // until the list has had a chance to show the processing/finished row.
-        const last = slot.current;
-        const previous = last?.owner === owner && last.current() ? last : null;
-        if (previous && !previous.finished && previous.openId !== row?.id)
-          await refresh();
-        if (!valid()) return;
-        if (row && previous?.finished && previous.openId === row.id) return;
+        // until a list read has answered, so a failed one is tried again next time.
+        const held = () =>
+          slot.current?.owner === owner && slot.current.current() ? slot.current : null;
+        const before = held();
+        if (before?.state === 'open' && before.openId !== row?.id) {
+          const answered = await refresh();
+          if (!valid() || !answered) return;
+        }
+        const last = held();
+        if (row && last?.state === 'listed' && last.openId === row.id) return;
         slot.current = row
-          ? { owner, current, openId: row.id, finished: false }
-          : previous && { ...previous, finished: true };
+          ? { owner, current, openId: row.id, state: 'open' }
+          : last && { ...last, state: last.state === 'listed' ? 'listed' : 'left' };
         setPreview(slot.current ? { ...slot.current, row } : undefined);
       } catch {
         if (valid()) setPreview(undefined);
@@ -85,9 +91,9 @@ export function useLiveRecordingPreview(
 
   // A late response must not bring the preview back after the real row was deleted.
   useEffect(() => {
-    if (replaced && active?.row) {
+    if (replaced && active && active.state !== 'listed') {
       const { owner, current, openId } = active;
-      slot.current = { owner, current, openId, finished: true };
+      slot.current = { owner, current, openId, state: 'listed' };
       setPreview({ ...slot.current, row: null });
     }
   }, [active, replaced]);

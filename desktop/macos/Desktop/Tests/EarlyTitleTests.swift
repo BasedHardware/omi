@@ -95,6 +95,7 @@ final class EarlyTitleTests: XCTestCase {
     await preview.refresh(for: session) {
       LiveRecordingResponse(v3: true, conversation: row.map { .init(row: $0, recordingIDs: recordings) })
     } refreshList: {
+      true
     }
   }
 
@@ -115,6 +116,7 @@ final class EarlyTitleTests: XCTestCase {
     await preview.refresh(for: session) {
       try JSONDecoder().decode(LiveRecordingResponse.self, from: data)
     } refreshList: {
+      true
     }
     XCTAssertEqual(rows().first?.openRecordingPreview, "Listening · 13m 6s")
     for ids in [[], ["window"], ["mac"]] {
@@ -138,6 +140,7 @@ final class EarlyTitleTests: XCTestCase {
     } refreshList: {
       XCTAssertEqual(self.rows(self.neighbours).map(\.id), ids)
       refreshed = true
+      return true
     }
     XCTAssertTrue(refreshed)
     for row in [writing, finished] {
@@ -145,6 +148,45 @@ final class EarlyTitleTests: XCTestCase {
       XCTAssertEqual(rows([row] + neighbours).first, row)
     }
     XCTAssertEqual(rows(neighbours), neighbours)
+  }
+
+  func testAnEndedRecordingStaysUntilAListReadAnswers() async throws {
+    await authority.establish(authOwnerID: "preview-a")
+    try await receive(ended)
+    let next = recording("next", "Call with Ben", "", minutes: 1, earlier: -30, status: .inProgress)
+    let session = try XCTUnwrap(RuntimeOwnerIdentity.captureAuthorizationSnapshot())
+    for answered in [false, true] {
+      await preview.refresh(for: session) {
+        LiveRecordingResponse(v3: true, conversation: .init(row: next))
+      } refreshList: {
+        answered
+      }
+      XCTAssertEqual(rows(neighbours).first?.id, answered ? "next" : "party")
+    }
+  }
+
+  func testAnAnswerThatMissedAnOpenRecordingDoesNotHideItForGood() async throws {
+    await authority.establish(authOwnerID: "preview-a")
+    try await receive(ended)
+    let session = try XCTUnwrap(RuntimeOwnerIdentity.captureAuthorizationSnapshot())
+    var reads = 0
+    for missed in [
+      LiveRecordingResponse(v3: false, conversation: nil),
+      LiveRecordingResponse(v3: true, conversation: nil),
+      LiveRecordingResponse(
+        v3: true, conversation: .init(row: recording("party", "", "", minutes: 12, status: .inProgress))),
+    ] {
+      await preview.refresh(for: session) {
+        missed
+      } refreshList: {
+        reads += 1
+        return true
+      }
+      XCTAssertEqual(rows(neighbours), neighbours)
+      try await receive(ended)
+      XCTAssertEqual(rows(neighbours).first?.id, "party")
+    }
+    XCTAssertEqual(reads, 2)
   }
 
   func testNewerRowsStayAboveTheOpenAndTheFinishedRecording() async throws {
@@ -175,6 +217,7 @@ final class EarlyTitleTests: XCTestCase {
       throw URLError(.notConnectedToInternet)
     } refreshList: {
       XCTFail("Do not reload on error")
+      return false
     }
     XCTAssertEqual(rows(neighbours), neighbours)
     try await receive(ended)
@@ -182,6 +225,7 @@ final class EarlyTitleTests: XCTestCase {
       await self.authority.establish(authOwnerID: "preview-b")
       return LiveRecordingResponse(v3: true, conversation: .init(row: self.talking))
     } refreshList: {
+      true
     }
     XCTAssertEqual(rows(neighbours), neighbours)
     await authority.establish(authOwnerID: nil)
