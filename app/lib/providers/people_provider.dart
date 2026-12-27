@@ -266,13 +266,16 @@ class PeopleProvider extends BaseProvider {
       final personIdx = personIndex();
       final sampleIdx = sampleIndex(personIdx);
       if (sampleIdx < 0) return;
-      people[personIdx].speechSamples!.removeAt(sampleIdx);
-      if (people[personIdx].speechSamples!.isEmpty) {
-        people[personIdx] = Person.fromJson({
-          ...people[personIdx].toJson(),
-          'voice_readiness': 'not_learned',
-        });
-      }
+      final person = people[personIdx];
+      final samples = [...person.speechSamples!]..removeAt(sampleIdx);
+      final transcripts = person.speechSampleTranscripts;
+      people[personIdx] = Person.fromJson({
+        ...person.toJson(),
+        'speech_samples': samples,
+        if (transcripts != null && sampleIdx < transcripts.length)
+          'speech_sample_transcripts': [...transcripts]..removeAt(sampleIdx),
+        if (samples.isEmpty) 'voice_readiness': 'not_learned',
+      });
       SharedPreferencesUtil().replaceCachedPerson(people[personIdx]);
       await setPeople();
       notifyListeners();

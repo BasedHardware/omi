@@ -142,6 +142,26 @@ void main() {
     expect(provider.people.single.speechSamples, ['c.wav']);
   });
 
+  test('a failed reload cannot pair a deleted transcript with the next sample', () async {
+    SharedPreferencesUtil().cachedPeople = [
+      Person(
+        id: 'voice',
+        name: 'Test',
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+        speechSamples: ['a.wav', 'b.wav'],
+        speechSampleTranscripts: ['first', 'second'],
+      ),
+    ];
+    final provider = PeopleProvider(deleteSample: (_, __, ___) async => true, loadPeople: () async => null);
+    addTearDown(provider.dispose);
+    await provider.deletePersonSample('voice', 'a.wav');
+    for (final person in [provider.people.single, SharedPreferencesUtil().cachedPeople.single]) {
+      expect(person.speechSamples, ['b.wav']);
+      expect(person.speechSampleTranscripts, ['second']);
+    }
+  });
+
   test('deleting one of several samples keeps readiness until refresh', () async {
     final person = Person(
       id: 'voice',
