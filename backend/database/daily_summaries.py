@@ -39,8 +39,8 @@ from utils.other.list_budget import ListReadBudget, budgeted_document_get, budge
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
 from database.conversation_markers import MERGE_FIELDS, ConversationMarkersUnavailable, as_deleted, merge_is_unclear
-from database.conversation_sources import shared_summary_source_gone, visible_records
-from database.recap_sources import OUTSIDE, one_page, visible_summaries
+from database.conversation_sources import earlier_recaps_readable, shared_summary_source_gone, visible_records
+from database.recap_sources import OUTSIDE, OWNER, one_page, visible_summaries
 from database.live_account_writes import set_for_account
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, is_pre_pairing_quarantined, utc_datetime
 import logging
@@ -66,7 +66,8 @@ def _shown(uid: str, rows: List[Dict[str, Any]], reader: Optional[str], budget: 
     """
     if reader is None:
         return visible_records(uid, rows, client=db, budget=budget, summaries=True)
-    shown = visible_summaries(uid, rows, reader, client=db, budget=budget, page=page)
+    deleted_later = lambda some: _may_have_lost_words(uid, some, client=db, budget=budget)
+    shown = visible_summaries(uid, rows, reader, client=db, budget=budget, page=page, deleted_later=deleted_later)
     return without_deleted_days(uid, shown, budget=budget) if reader == OUTSIDE else shown
 
 
@@ -281,6 +282,13 @@ def get_daily_summaries(
     def page_read() -> bool:
         return len(pending) >= min(25, offset - skipped + limit - len(summaries))
 
+    def lost_parts() -> bool:
+        """Whether the last day has only a recap without some of its parts so far. A whole one may follow."""
+        shown = _shown(uid, pending, reader, read_budget, page)
+        parts = [item for item in shown if not any(item is row for row in pending)]
+        return any(item.get('date') == pending[-1].get('date') for item in parts)
+
+    rest_of_the_day = False
     try:
         for doc in stream:
             raw: object = doc.to_dict()
@@ -291,12 +299,20 @@ def get_daily_summaries(
                 continue
             if record_filter is not None and not record_filter(row):
                 continue
-            # A whole recap replaces an incomplete one of its day, so a reader's page never cuts a day in two.
-            if pending and page_read() and (reader is None or row.get('date') != pending[-1].get('date')):
+            if rest_of_the_day and row.get('date') != pending[-1].get('date'):
+                rest_of_the_day = False
                 append_visible()
                 if len(summaries) >= limit:
                     break
             pending.append(row)
+            if rest_of_the_day or not page_read():
+                continue
+            if reader == OWNER and lost_parts():
+                rest_of_the_day = True
+                continue
+            append_visible()
+            if len(summaries) >= limit:
+                break
         if pending:
             append_visible()
     finally:
@@ -319,10 +335,16 @@ def without_deleted_days(
     (deletedDay, recap_sources.go).
     """
     unlisted = [row for row in summaries if not row.get('conversation_refs')]
-    if not unlisted:
-        return summaries
+    lost = _may_have_lost_words(uid, unlisted, client=client, budget=budget) if unlisted else []
+    return [row for row in summaries if not any(row is one for one in lost)]
+
+
+def _may_have_lost_words(
+    uid: str, summaries: List[Dict[str, Any]], *, client: Any = None, budget: Any = None
+) -> List[Dict[str, Any]]:
+    """Those of these recaps that can hold words of a conversation that was deleted after they were written."""
     client = client if client is not None else db
-    written = [utc_datetime(row.get('created_at')) for row in unlisted]
+    written = [utc_datetime(row.get('created_at')) for row in summaries]
     query = client.collection('users').document(uid).collection('deleted_conversations')
     if all(written):
         query = query.where(filter=FieldFilter('deleted_at', '>=', min(filter(None, written)) - _RECAP_WRITING_TIME))
@@ -336,16 +358,12 @@ def without_deleted_days(
     if budget is not None:
         budget.charge(max(1, len(records)))
     if len(records) == _MAX_DELETION_RECORDS:
-        return [row for row in summaries if row.get('conversation_refs')]
+        return summaries
     # A merge keeps the words in another conversation. A marker that doesn't say for sure where counts as a deletion.
     records = [
         record for key, record in records.items() if not record.get('sync_merged_into') or merge_is_unclear(record, key)
     ]
-    return [
-        row
-        for row in summaries
-        if row.get('conversation_refs') or not any(_may_have_covered(row, record) for record in records)
-    ]
+    return [row for row in summaries if any(_may_have_covered(row, record) for record in records)]
 
 
 def _may_have_covered(summary: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
@@ -357,6 +375,8 @@ def _may_have_covered(summary: Mapping[str, Any], record: Mapping[str, Any]) -> 
     # Records before Dec 23 2026 have no start and don't say that the conversation holds others.
     if started is None or record.get('has_merged_sources'):
         return True
+    if not earlier_recaps_readable(summary):
+        return True  # it was written from recaps of other days, and nobody can say which
     try:
         day = datetime.strptime(str(summary.get('date')), '%Y-%m-%d').replace(tzinfo=timezone.utc)
     except ValueError:

@@ -194,13 +194,14 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
-    'database.daily_summaries._shown': '64dde3fba663f46d896e95a912d7f247f332915d585b0914e22bc895fc45029a',
+    'database.daily_summaries._shown': '38c10bf781f4d6484853f937e82c491c4bc9909f88be26c60c69c84eb1f1f486',
     'database.daily_summaries.get_daily_summary': 'f9ff69a3ec687a2e5c854dd79604ae8bb45d8c84e76b82ea726b532cc5375364',
     'database.daily_summaries._may_be_public': '2635bc63586e90e6560b07734168954ec6933137733456b0bcf923166ba1c390',
     'database.daily_summaries.may_be_shared': '3d45e410aeecca6e82a224395e44790d549c7a3438a8dec08c296e811cec0bd4',
     'database.public_sources._Behind._on_record': '3a216c586016f5411738f391d515512306ce3625304b1578d1745962db507bec',
-    'database.recap_sources.visible_summaries': '20e098c8af918643344bb9bb0433409b12d5c5ef07648202d8059257f9163cd5',
-    'database.recap_sources._follow_merges': 'a825a30ea130939f2b7055817397d125005510496c230219e1603b61d5128ede',
+    'database.recap_sources.visible_summaries': '89329a609c246cf38eea2b154167ec2efb860798273c94890f6868b6ebcd422a',
+    'database.recap_sources._gone_for_the_owner': '643be9a4bb9c818eb4f255ef83dd5a6b825931946c6c92527be63cce5577fbdb',
+    'database.recap_sources._follow_merges': '4e2dd8df0bc48fa766ca118f55c23b06b72065e71df54e698a026fcf37bd626f',
     'database.recap_sources._named_by_markers': 'b00c750d4ce4ce159fd1e5cc9fb52edad7abd6a034a09945f6a1b0ffa484b016',
     'database.recap_sources._merged_away': '64579b96e259c314379079b1666f57939b9212be8ce9eee86dc342ae37efcbba',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
@@ -1905,6 +1906,7 @@ _add(
 for _key, _reason in {
     'visible_summaries': 'its only query is that of check_sources',
     '_follow_merges': 'reads documents by id; its queries are those of _listed_by',
+    '_gone_for_the_owner': 'its queries are those of _within_reach and check_sources',
     '_merged_away': 'its queries are those of _listed_by',
     '_named_by_markers': 'its only query is that of _listed_by, when a read of check_sources failed',
 }.items():
@@ -2379,6 +2381,13 @@ _add(
             'client': (None, 'defaults to the shared Firestore client'),
             'budget': (None, 'timeout and accounting only'),
         },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.daily_summaries._may_have_lost_words',
+        covered_by=('database.daily_summaries.without_deleted_days',),
+        reason='the query of that function, also for recaps with a source nobody can look up',
     )
 )
 for _key, _reason in {

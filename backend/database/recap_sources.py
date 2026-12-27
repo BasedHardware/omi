@@ -1,7 +1,8 @@
 """What is left of a stored daily recap for each reader once one of its conversations is gone.
 
-``OWNER`` is the person in their own app. ``OUTSIDE`` is everything else: the developer API, MCP, the public
-link, the push and the webhook. Reads only: the stored recap is never changed here.
+``OWNER`` is the person in their own app: they keep the parts that come from other conversations. ``OUTSIDE`` is
+everything else: the developer API, MCP, the public link, the push and the webhook. It gets a whole recap or none.
+Reads only: the stored recap is never changed here.
 """
 
 import logging
@@ -40,7 +41,7 @@ T = TypeVar('T')
 OWNER, OUTSIDE = 'owner', 'outside'
 # True: the owner loses what a deletion on record covers, and what carries the mark that already hides it from them
 # everywhere else (``is_pre_pairing_quarantined``). A recording that waits for its proof, and a check that can't be
-# made, change nothing for them. False: the owner gets what everybody outside gets.
+# made, change nothing for them. False: what closes a recap for everybody outside takes those parts from the owner too.
 OWNER_KEEPS_WHAT_IS_UNPROVEN = True
 # A merge by hand removes its sources. The conversation it makes lists them, and those they were made of.
 MERGED_BY_HAND = 'external_data.merge_metadata.source_conversation_ids'
@@ -64,8 +65,9 @@ _MARKED = (
     FieldFilter('pre_pairing_quarantined', '==', True),
     FieldFilter('home_hidden_reason', '==', QUARANTINE_REASON),
 )
-# The owner's quick question starts from the deletions and marks of the account. It reads this many of each, or as many
-# as there are sources to save the look-up of. With more, every source is looked up.
+# The owner's quick question starts from the deletions and marks of the account. It reads this many of each, or up to
+# one and a half times as many as there are sources: looking up a source reads its row and that of each recording. With
+# more, every source is looked up.
 _FEW = 20
 
 # The entries of a recap, and those of them that hold its text.
@@ -331,6 +333,10 @@ def _follow_merges(reads: _Reads, uid: str, ids: set[str], marks: set[str]) -> S
         if not hop and markers.keys() != marks:
             raise ConversationMarkersUnavailable('Conversation visibility unavailable')
         markers = {key: as_deleted(marker) for key, marker in markers.items()}
+        # A merge that kept the words does not lift the mark of the recording they came from.
+        kept = {key for key, marker in markers.items() if marker.get('sync_merged_into') or marker.get('kept_by_merge')}
+        for key, row in _those_stored(reads, user.collection('conversations'), kept, PAIRING_READ_FIELDS).items():
+            markers[key] = {**row, **markers[key]}
         marks = set(markers)
         seen |= ids
         rows = _stored_rows(reads, user.collection('conversations'), ids - marks, _ROW_FIELDS)
@@ -541,43 +547,91 @@ def _what_is_left(row: dict, gone: set[str]) -> dict | None:
     }
 
 
-def visible_summaries(uid: str, rows: list[dict], reader: str, *, client=None, budget=None, page=None) -> list[dict]:
-    """The recaps this reader may see, each without the parts whose conversation is gone for them.
+def _gone_for_the_owner(uid: str, ids: set[str], *, client, budget, page) -> set[str]:
+    """Which of these conversations a deletion on record or the mark takes from their owner.
 
-    A whole recap is returned as the same object. A finished one replaces an incomplete one of the same day.
-    The owner loses only what a deletion on record or the mark covers, or may cover: a source nobody can look up can be
-    the deleted one. For everybody outside a source that is hidden or missing counts as well, a recap that names such a
-    source is left out, and a check that can't be made raises.
+    If that can't be read, only what was found so far counts, and the rest of the list does not wait for it again.
+    """
+    new = ids - page.looked_up
+    if new and not page.unread:
+        try:
+            if page.asked is False:
+                page.asked = _within_reach(uid, most=max(_FEW, len(new) * 3 // 2), client=client, budget=budget)
+            suspects = new if page.asked is None else new & page.asked
+            page.gone |= check_sources(uid, suspects, client=client, budget=budget, page=page).gone
+        except ConversationMarkersUnavailable as error:
+            page.unread = True
+            page.gone |= getattr(error, 'deleted', set())
+            _not_checked(error)
+        page.looked_up |= new
+    return ids & page.gone
+
+
+def _not_checked(error: ConversationMarkersUnavailable) -> None:
+    record_fallback(
+        component='daily_summary',
+        from_mode='source_check',
+        to_mode='unchecked',
+        reason='timeout' if error.budget_or_timeout else 'error',
+        outcome='degraded',
+        log=logger,
+    )
+
+
+def visible_summaries(
+    uid: str,
+    rows: list[dict],
+    reader: str,
+    *,
+    client=None,
+    budget=None,
+    page=None,
+    deleted_later: Callable[[list[dict]], list[dict]] = lambda rows: rows,
+) -> list[dict]:
+    """The recaps this reader may see. A whole recap is returned as the same object.
+
+    Everybody outside gets only whole ones: a source that is hidden or missing, or that nobody can look up, leaves the
+    recap out, and a check that can't be made raises.
+    The owner loses only the parts that a deletion on record or the mark covers, and a finished whole recap replaces an
+    incomplete one of the same day. A check that can't be made takes nothing from them. A source nobody can look up can
+    be a deleted one, so ``deleted_later`` says which of such recaps a later deletion may have reached.
     """
     from database._client import db
 
     client = db if client is None else client
     page = one_page() if page is None else page
-    outside = reader == OUTSIDE or not OWNER_KEEPS_WHAT_IS_UNPROVEN
-    if outside:
+    strict = reader == OUTSIDE or not OWNER_KEEPS_WHAT_IS_UNPROVEN
+    if strict:
         rows = [row for row in rows if _sources_readable(row)]
     ids = set().union(*map(summary_conversation_ids, rows))
-    if not ids and all(map(_sources_readable, rows)):
+    unclear = [row for row in rows if not _sources_readable(row)]
+    if not ids and not unclear:
         return rows
-    if outside:
+    if strict:
         gone = hidden_conversations(uid, ids, client=client, budget=budget, page=page)
     else:
-        if page.asked is False:
-            page.asked = _within_reach(uid, most=max(_FEW, len(ids)), client=client, budget=budget)
-        suspects = ids if page.asked is None else ids & page.asked
-        gone = check_sources(uid, suspects, client=client, budget=budget, page=page).gone
+        gone = _gone_for_the_owner(uid, ids, client=client, budget=budget, page=page)
+        try:
+            unclear = deleted_later(unclear) if unclear and not page.unread else []
+        except ConversationMarkersUnavailable as error:
+            unclear = []
+            _not_checked(error)
 
     def whole(row: dict) -> bool:
-        return gone.isdisjoint(summary_conversation_ids(row)) and _sources_readable(row)
+        return gone.isdisjoint(summary_conversation_ids(row)) and not any(row is one for one in unclear)
 
+    if reader == OUTSIDE:
+        return [row for row in rows if whole(row)]
     shown = [(row, row if whole(row) else _what_is_left(row, gone)) for row in rows]
-    whole_days = {row.get('date') for row, left in shown if left is row and _is_finished(row)}
-    return [left for row, left in shown if left is not None and (left is row or row.get('date') not in whole_days)]
+    page.whole_days |= {row.get('date') for row, left in shown if left is row and _is_finished(row)}
+    return [left for row, left in shown if left is not None and (left is row or row.get('date') not in page.whole_days)]
 
 
 def one_page() -> SimpleNamespace:
     """What the checks of one list remember from batch to batch."""
-    return SimpleNamespace(gave_up=False, asked=False, known={})
+    return SimpleNamespace(
+        gave_up=False, unread=False, asked=False, known={}, looked_up=set(), gone=set(), whole_days=set()
+    )
 
 
 def may_be_sent(uid: str, row: Mapping, *, client=None) -> bool:
