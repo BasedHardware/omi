@@ -310,7 +310,7 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 		transcript.Release()
 	}
 	if errors.Is(err, session.ErrDeleted) {
-		return nil // The chunk is closed without the text. The deletion erases its audio.
+		return nil // The chunk is closed without the text. Staged audio follows its own cleanup rules.
 	}
 	if err != nil {
 		return err

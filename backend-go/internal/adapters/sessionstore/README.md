@@ -52,12 +52,13 @@ takes several rows takes them by id. A release of held audio goes by capture tim
 of the owner by key (`lockHeld`), as a deletion does, and a refusal locks all chunks that its steps may change. Of two
 sessions where one follows the other, the closed one comes first (`session.LockOrder`), because a closing recording goes
 from its session to the successor, whose id is a hash and can sort before its own. A poll that takes a chunk and its session together uses `SKIP LOCKED` on both, and
-the expiry that runs with a claim (`expireClaims`) leaves a busy chunk to the next claim. A repeated upload locks failed sessions before binding fresh chunks to possible
+the expiry that runs with a claim (`expireClaims`) leaves a busy chunk to the next claim. A repeated external upload locks failed sessions before binding fresh chunks to possible
 successors. An eligible expired chunk makes its empty session available to adjacent chunks in that upload. Only
 after binding does the first refund lock completed chunks from other sessions in the same month. After a vendor send, replacing a copy
 keeps the remaining vendor and its speech spans, including after an empty Modulate reply. A saved vendor job or the paid mark of a discarded reply prevents reopening even if the last lease expired before grant.
 A temporary privacy refusal preserves the paid mark when it drops an expiring Soniox job.
 The ordinary retry can still run after the block lifts. The mark alone adds no owner usage.
+A native recording upload that combines a fresh successor with a repeated older chunk still locks in upload order. It can deadlock with publication of the older session.
 During version overlap, Settle retries a PostgreSQL deadlock abort once with the same grant and result. It cannot
 retry a transaction aborted in a different process. Upgrade all apid instances before workerd and roll back in reverse.
 The tests are in `reopen_order_test.go`, `lock_order_test.go`, `lock_rows_test.go`, `lock_chunks_test.go`, `cleanup_lock_test.go` and `cover_lock_test.go`.

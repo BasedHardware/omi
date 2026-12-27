@@ -175,8 +175,10 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 		if err != nil {
 			return err
 		}
-		if err = lockOwnerChunks(ctx, tx, notice); err != nil {
-			return err
+		if result.RowsAffected() != 0 && notice.Refused {
+			if err = lockOwnerChunks(ctx, tx, notice); err != nil {
+				return err
+			}
 		}
 		if _, err = tx.Exec(ctx, purgeTranscribedSQL, notice.UID); err != nil || result.RowsAffected() == 0 {
 			return err
@@ -199,9 +201,13 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 
 // purgeTranscribedSQL schedules the audio that an owner with cloud sync off no longer needs. The
 // settlement of a later chunk schedules its own.
-const purgeTranscribedSQL = `UPDATE session_chunks c SET staging_purge_at=statement_timestamp()
-	FROM session_owner_privacy o WHERE o.uid=$1 AND o.purge_staging AND NOT o.refused AND c.uid=o.uid
-	  AND c.state='complete' AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL`
+const purgeTranscribedSQL = `WITH due AS (
+	SELECT c.chunk_key FROM session_chunks c JOIN session_owner_privacy o USING(uid)
+	WHERE c.uid=$1 AND o.purge_staging AND NOT o.refused
+	  AND c.state='complete' AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL
+	ORDER BY c.chunk_key FOR NO KEY UPDATE OF c)
+	UPDATE session_chunks c SET staging_purge_at=statement_timestamp()
+	FROM due WHERE c.uid=$1 AND c.chunk_key=due.chunk_key`
 
 // liftDuties drops the cleanup that only a refusal or a deletion owed.
 func liftDuties(ctx context.Context, tx pgx.Tx, notice Notice) error {
@@ -221,12 +227,11 @@ func liftDuties(ctx context.Context, tx pgx.Tx, notice Notice) error {
 // lockOwnerChunks takes every chunk that the steps of a refusal may change, by key as other writers do
 // (sessionstore README, "Lock order"). One step's chunks can sort before those of the step before it.
 func lockOwnerChunks(ctx context.Context, tx pgx.Tx, notice Notice) error {
-	if !notice.Refused && !notice.PurgeStaging {
-		return nil
-	}
-	_, err := tx.Exec(ctx, `SELECT FROM session_chunks WHERE uid=$1
-		AND (state IN ('pending','reserved') OR result IS NOT NULL OR object_uri IS NOT NULL)
-		ORDER BY chunk_key FOR UPDATE`, notice.UID)
+	_, err := tx.Exec(ctx, `SELECT FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
+		WHERE c.uid=$1 AND (c.state='reserved' OR ($2 AND c.state='pending')
+			OR (c.result IS NOT NULL AND (c.state='failed' OR ($2 AND c.state='complete' AND c.result_revision>s.flushed)))
+			OR ($2 AND c.state IN ('complete','failed') AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL))
+		ORDER BY c.chunk_key FOR UPDATE OF c`, notice.UID, notice.PurgeStaging)
 	return err
 }
 

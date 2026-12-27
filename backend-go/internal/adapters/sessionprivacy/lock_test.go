@@ -55,3 +55,38 @@ func TestARefusalLocksTheOwnersChunksInOrder(t *testing.T) {
 		t.Fatalf("%d of 5 copies are due for cleanup: %v", due, err)
 	}
 }
+
+func TestRepeatedPrivacyNoticeSkipsPublishedHistory(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		t.Run(fmt.Sprint(refused), func(t *testing.T) {
+			s := openTestStore(t)
+			ctx := t.Context()
+			notice := Notice{UID: "owner", Revision: time.Unix(1, 0).UTC(), Refused: refused, PurgeStaging: true}
+			if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');
+				INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,revision,flushed)
+					VALUES ('owner','s',1,2,1,1);
+				INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,
+					object_uri,object_generation,settled_at,result,result_revision)
+					VALUES ('owner','published','s',1,2,'complete','gpu','gs://b/a',1,now(),'{}',1)`); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Apply(ctx, notice); err != nil {
+				t.Fatal(err)
+			}
+			tx, err := s.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			var key string
+			if err = tx.QueryRow(ctx, "SELECT chunk_key FROM session_chunks WHERE staging_purge_at IS NOT NULL FOR UPDATE").Scan(&key); err != nil {
+				t.Fatal(err)
+			}
+			short, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if err := s.Apply(short, notice); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
