@@ -11,8 +11,14 @@ second pass in the same save cuts out what was deleted in between. The rest of t
 - **Audio that nobody recorded is erased later.** Each object of new sound carries the id of its save and its piece. The
   erasure job that a save writes before its first upload keeps the session too, and asks `workerd` which pieces were
   recorded. What nobody recorded, and no save can record any more, goes. A piece that is still the session's own keeps
-  its sound, and so does any piece that was recorded with the help of it. The job asks once a day for 30 days at most,
-  and longer only while it gets no answer. A legal hold, or one that cannot be read, stops it and the job stays.
+  its sound. The job asks once a day for 30 days at most, and longer only while it gets no answer. A legal hold, or one
+  that cannot be read, stops it and the job stays.
+- **Two saves can share an object.** A save that finds sound of a piece stored by an earlier one writes that down in the
+  earlier one's job before it records the piece, and the job then asks about that piece too. Before it erases an object
+  the job writes that down in the same place, and no save can record anything with it from then on. A save that may not
+  record what it wrote erases only what no other save has recorded or needs.
+- **A piece without words left goes also without its staged copy.** The marks on an object now say whose sound it is. One
+  that holds words of another piece stays, and so does one from before the marks.
 - **A recording with an upload that its owner asked to delete is not saved at all**, whichever part of it carries the
   request, also when the request came to nothing. This is asked when a save is handed out and again when its pieces are
   recorded. The second question is asked under the lock of the owner's own privacy changes.

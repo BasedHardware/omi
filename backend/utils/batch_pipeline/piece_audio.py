@@ -153,6 +153,15 @@ def written_by(uid: str, conversation_id: str, job: str) -> list[Any]:
     return [blob for blob in found if (blob.metadata or {}).get('save') == job]
 
 
+def span_of(blob: Any, start: float) -> tuple[float, float] | None:
+    """When the object's sound is, counted from ``start``, or None when it does not say."""
+    span = parse_span_blob_metadata(blob.metadata)
+    if span is None:
+        return None
+    first = span['start'] - start
+    return first, first + span['samples'] / span['sample_rate']
+
+
 def near(blob: Any, start: float, end: float) -> bool:
     """Whether ``saved_near`` lists it for this time."""
     return f'{start - 1:.3f}' <= blob.name.rpartition('/')[2] < f'{end + 1:.3f}'

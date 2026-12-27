@@ -178,18 +178,57 @@ def owe(
     return job
 
 
-def keep(job: str, files: list[str]) -> None:
-    """These uploads of the caller's are recorded: no run may erase them while their conversation is there."""
+class UploadBeingErased(Exception):
+    """A run has begun to erase this upload, so nothing may be recorded with the help of it."""
+
+
+def note(job: str, *, kept: Iterable[str] = (), leans: Iterable[dict[str, str]] = ()) -> None:
+    """Tell the runs of a save's row what else its uploads are needed for. They end the row only once no save can need
+    them, so without one there is nothing to tell.
+
+    ``kept``: files that no run may erase while their conversation is there. ``leans``: pieces, each with its
+    ``session`` and ``origin``, that are about to be recorded with sound of a ``file``. A run then asks about them too.
+    """
     client = get_firestore_client()
     ref = _ref(client, job)
 
     @firestore.transactional
-    def note(transaction: firestore.Transaction) -> None:
-        row = ref.get(transaction=transaction).to_dict()
-        if row:  # A run ends it only once it has waited longer than any staged copy lives.
-            transaction.update(ref, {'save.kept': sorted({*(row['save'].get('kept') or ()), *files})})
+    def write(transaction: firestore.Transaction) -> None:
+        save = (ref.get(transaction=transaction).to_dict() or {}).get('save')
+        if not save:
+            return
+        new = [lean for lean in leans if lean not in (save.get('leans') or [])]
+        if {lean['file'] for lean in new} & set(save.get('erased') or []):
+            raise UploadBeingErased
+        changes: dict[str, Any] = {}
+        if new:
+            changes['save.leans'] = [*(save.get('leans') or []), *new]
+        if more := set(kept) - set(save.get('kept') or []):
+            changes['save.kept'] = sorted({*(save.get('kept') or []), *more})
+        if changes:
+            transaction.update(ref, changes)
 
-    run_transactional(client, note, transient=True)
+    run_transactional(client, write, transient=True)
+
+
+def claim(job: str, files: Iterable[str], known: Iterable[dict[str, str]] = ()) -> set[str]:
+    """Which of these uploads the caller may erase now. From here on no save records anything with the help of them.
+
+    A file that somebody needs, by a note that is not among the ``known`` ones, stays.
+    """
+    client = get_firestore_client()
+    ref = _ref(client, job)
+
+    @firestore.transactional
+    def take(transaction: firestore.Transaction) -> set[str]:
+        save = (ref.get(transaction=transaction).to_dict() or {}).get('save') or {}
+        new = {lean['file'] for lean in save.get('leans') or [] if lean not in known}
+        free = set(files) - new - set(save.get('kept') or [])
+        if save and free:
+            transaction.update(ref, {'save.erased': sorted({*(save.get('erased') or []), *free})})
+        return free
+
+    return run_transactional(client, take, transient=True)
 
 
 def retire(job: str) -> None:

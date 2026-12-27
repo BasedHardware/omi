@@ -612,18 +612,42 @@ def test_an_erasure_that_has_to_wait_leaves_nothing_twice(world, monkeypatch, de
     assert save() == {'present': 1, 'saved': 1} and _seconds(world) == left and _length(world) == len(left)
 
 
+def _from_before_the_marks(world):
+    for fields in world.bucket.metadata.values():
+        fields.pop('save', None), fields.pop('piece', None)
+
+
+@pytest.mark.parametrize('marked', [True, False])
 @pytest.mark.parametrize('copy', ['staged', 'gone', 'never there'])
-def test_an_object_that_reaches_out_of_the_deleted_card_when_no_words_are_left_beside_it(world, copy):
-    """Sound without words is not kept. Without the staged copy nothing proves whose sound it is, so it stays."""
+def test_an_object_that_reaches_out_of_the_deleted_card_when_no_words_are_left_beside_it(world, copy, marked):
+    """Sound without words is not kept. Without the staged copy only its mark proves whose sound it is, else it stays."""
     _pieces(world, (0, 24, [(1, 5), (7, 11)]))
     _dies(world)
+    if not marked:
+        _from_before_the_marks(world)
     _delete(world, (0, 12))
     if copy != 'staged':
         world.staged.clear()
     if copy == 'never there':
         world.chunks[0]['audio_uri'] = None
     assert save() == {'no_retained_text': 1, 'saved': 1}
-    assert _seconds(world) == (set() if copy == 'staged' else set(range(24)))
+    assert _seconds(world) == (set() if copy == 'staged' or marked else set(range(24)))
+
+
+@pytest.mark.parametrize('beside', [True, False])
+def test_a_piece_without_words_leaves_what_holds_words_of_another_one(world, beside):
+    """Both were cut from the same sound. The words of the shorter one lie in the object of the longer one."""
+    _pieces(world, (0, 24, [(1, 5)]), (12, 18, [(13, 17)]))
+    both, world.chunks = world.chunks, world.chunks[:1]
+    _dies(world)
+    if beside:
+        world.chunks = both
+    else:
+        world.row['transcript_segments'].pop()
+    _delete(world)
+    world.staged.clear()
+    save()
+    assert world.states[KEYS[0]] == 'no_retained_text' and _seconds(world) == (set(range(24)) if beside else set())
 
 
 @pytest.mark.parametrize('call', [1, 2])
@@ -907,6 +931,7 @@ def test_a_copy_that_was_moved_on_a_little_still_lies_in_the_deleted_card(world,
     _pieces(world, (0, 6, [(1, 5)]))
     _dies(world)
     world.staged.clear()
+    _from_before_the_marks(world)
     (name,) = world.bucket.names
     world.bucket.metadata[name]['v2_start'] = repr(START + moved)
     _delete(world)
