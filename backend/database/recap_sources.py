@@ -6,7 +6,7 @@ Reads only: the stored recap is never changed here.
 """
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sized
 from types import SimpleNamespace
 from typing import Any, NamedTuple, TypeVar
 
@@ -38,6 +38,7 @@ from utils.other.list_budget import LIST_READ_MIN_RPC_SECONDS, ListReadBudgetExh
 
 logger = logging.getLogger(__name__)
 T = TypeVar('T')
+Found = TypeVar('Found', bound=Sized)
 OWNER, OUTSIDE = 'owner', 'outside'
 # True: the owner loses what a deletion on record covers, and what carries the mark that already hides it from them
 # everywhere else (``is_pre_pairing_quarantined``). A recording that waits for its proof, and a check that can't be
@@ -130,7 +131,7 @@ class _Reads:
         self.until = budget.remaining_seconds / 2 if budget is not None else 0
         self.documents = budget.remaining_documents // 2 if budget is not None else 0
 
-    def __call__(self, documents: int, read: Callable[[float], T]) -> T:
+    def __call__(self, documents: int, read: Callable[[float], Found]) -> Found:
         def limit():
             if self.budget is None:
                 return BATCH_READ_SECONDS
@@ -339,7 +340,8 @@ def _follow_merges(reads: _Reads, uid: str, ids: set[str], marks: set[str]) -> S
         markers = {key: as_deleted(marker) for key, marker in markers.items()}
         # A merge that kept the words does not lift the mark of the recording they came from.
         kept = {key for key, marker in markers.items() if marker.get('sync_merged_into') or marker.get('kept_by_merge')}
-        for key, row in _those_stored(reads, user.collection('conversations'), kept, PAIRING_READ_FIELDS).items():
+        stored = _those_stored(reads, user.collection('conversations'), kept, list(PAIRING_READ_FIELDS))
+        for key, row in stored.items():
             markers[key] = {**row, **markers[key]}
         marks = set(markers)
         seen |= ids

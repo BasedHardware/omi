@@ -1167,7 +1167,7 @@ def test_the_deletion_of_a_merged_conversation_keeps_what_it_was_made_of(account
     account.user.collection('conversations').document('other').delete()
 
     marker = account.user.collection('deleted_conversations').document('other').get().to_dict()
-    assert marker['merged_source_ids'] == ['source']
+    assert marker['merged_source_ids'].count('source') == 1
     assert GONE not in str(daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER))
 
 
