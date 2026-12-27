@@ -17,9 +17,10 @@ from tests.unit.test_conversations_v3_deleted_talk import (  # noqa: F401 -- fix
 )
 from tests.unit.test_conversations_v3_derived_budget import claim
 from tests.unit.test_conversations_v3_head_set_aside import budget_group, frozen, switched_on  # noqa: F401
+from tests.unit.test_conversations_v3_engine import entry
 from tests.unit.test_conversations_v3_review import AT
 from tests.unit.test_conversations_v3_size_quarantine import lease, owner  # noqa: F401
-from utils.conversations.v3 import refused_talks
+from utils.conversations.v3 import outline, planner, refused_talks
 
 
 def saying(**said):
@@ -100,11 +101,18 @@ def test_a_talk_behind_other_speech_goes_on_with_what_followed_it_then():
     assert refusal(rows, said, begins=begins) == (0, 90, ['e', 'a'])
 
 
-def test_a_remembered_talk_keeps_its_minutes():
+@pytest.mark.parametrize('over', [None, 20])
+def test_a_remembered_talk_keeps_its_minutes(over):
     rows = [card('dead', 0, 60, a=(0, 9), e=(40, 60))]
     recordings = saying(a=[(0, 9)], e=[(40, 60)])
     recordings['a'][refused_talks.MARK] = {'dead': {'start': at(0), 'end': at(20), 'since': AT, 'recordings': ['a']}}
-    assert refusal(rows, recordings) == (0, 20, ['a'])
+    if over:
+        recordings['a'][refused_talks.MARK]['dead']['over'] = at(over)
+    found = refused_talks.refusal(
+        {'dead': {}}, rows, {}, recordings, begins={}, sources=store._direct_documents, gap=timedelta(minutes=5)
+    )
+    end = at(over) if over else refused_talks.FOREVER
+    assert found == {'dead': {'start': at(0), 'end': at(20), 'over': end, 'recordings': ['a']}}
 
 
 @pytest.mark.parametrize(
@@ -156,7 +164,6 @@ GAP, NEAR = timedelta(minutes=5), timedelta(seconds=10)
         ('no silence between them', [0]),
         ('goes on with what is on a card', []),
         ('begins again after what is on a card', [400]),
-        ('landed', []),
         ('hidden by a mark', []),
         ('hidden by a mark, then goes on', [20]),
         ('hidden by a mark in part', []),
@@ -175,8 +182,6 @@ def test_a_recording_starts_to_speak_after_a_silence(case, starts):
     recording = saying(a=lines)['a']
     if 'on a card' in case:
         recording['claims'] = [{'conversation_id': 'x', 'start': at(0), 'end': at(9)}]
-    elif case == 'landed':
-        recording['v3_pending'] = False
     elif case.startswith('hidden'):
         begins = at(5 if 'in part' in case else 0)
         recording['deleted_spans'] = [{'conversation_id': 'x', 'start': begins, 'end': at(9)}]
@@ -248,6 +253,77 @@ def test_only_the_line_that_starts_beside_the_deleted_minutes_makes_it_a_copy():
         'u', recordings, waiting, started, id_of(0), {'created_at': at(0), 'finished_at': at(50)}, NEAR
     )
     assert not {MARK, BEGAN} & recordings['a'].keys()
+
+
+def delete(recordings, start, end=None):
+    """Mark ``recordings`` for the deleted conversation of these seconds."""
+    waiting = {rid: refused_talks.waiting_lines(row) for rid, row in recordings.items()}
+    started = {rid: refused_talks.starts(row, GAP) for rid, row in recordings.items()}
+    marker = {'created_at': at(start), **({} if end is None else {'finished_at': at(end)})}
+    refused_talks.mark_deleted('u', recordings, waiting, started, id_of(start), marker, NEAR)
+
+
+@pytest.mark.parametrize('case', ['known end', 'no end', 'remembered'])
+def test_a_recording_that_waits_for_nothing_is_planned_without_the_deleted_minutes(case):
+    """Its words there were a copy of the deleted ones. What a card has of it stays, and so does the rest."""
+    said = [(-400, -390), (-5, -1), (3, 9), (10, 20), (30, 40), (400, 410)]
+    recordings = saying(landed=said, b=said)
+    recordings['landed']['claims'] = [{'conversation_id': 'x', 'start': at(10), 'end': at(20)}]
+    if case == 'remembered':
+        refused_talks.mark(recordings, {id_of(0): {'start': at(0), 'end': at(40)}})
+    else:
+        delete(recordings, 0, 40 if case == 'known end' else None)
+    gone = {'known end': {(-5, -1), (3, 9), (30, 40)}, 'remembered': {(3, 9), (30, 40)}}.get(case, set())
+    left = [(at(start), at(end)) for start, end in said if (start, end) not in gone]
+    assert refused_talks.lines(recordings['landed']) == left and BEGAN not in recordings['landed']
+    runs = {'known end': [(-5, 9), (30, 40)], 'remembered': [(3, 9), (30, 40)]}.get(case, [])
+    assert recordings['landed'].get(refused_talks.LEFT_OUT, []) == [(at(start), at(end)) for start, end in runs]
+    assert len(refused_talks.lines(recordings['b'])) == len(said) and {MARK, BEGAN} & recordings['b'].keys()
+
+
+def test_a_recording_can_speak_in_several_deleted_conversations():
+    recordings = saying(a=[(0, 9), (400, 409), (800, 809)])
+    delete(recordings, 0, 9)
+    delete(recordings, 400, 409)
+    refused_talks.mark(recordings, {'remembered': {'start': at(800), 'end': at(809)}})
+    assert recordings['a'][MARK].keys() == {id_of(0), id_of(400), 'remembered'}
+
+
+@pytest.mark.parametrize('end, said, mark', [(None, [0, 6, 400], {BEGAN}), (9, [400], set())])
+def test_a_recording_that_still_goes_on_is_planned_without_lines_of_known_minutes(end, said, mark):
+    """Without an end it is marked like every other one. What was read from the document stays whole."""
+    recordings = saying(a=[(0, 5), (6, 8), (400, 405)])
+    recordings['a']['status'] = 'in_progress'
+    read = recordings['a']['transcript_segments']
+    delete(recordings, 0, end)
+    assert [line['start'] for line in recordings['a']['transcript_segments']] == said and len(read) == 3
+    assert {MARK, BEGAN} & recordings['a'].keys() == mark
+
+
+def test_the_minutes_of_every_deleted_conversation_are_left_out():
+    recordings = saying(a=[(0, 5), (100, 105), (200, 209), (201, 203)])
+    recordings['a']['status'] = 'in_progress'
+    delete(recordings, 0, 5)
+    delete(recordings, 200, 209)
+    assert recordings['a'][refused_talks.LEFT_OUT] == [(at(0), at(5)), (at(200), at(209))]
+
+
+@pytest.mark.parametrize('card', ['new', 'closed', 'closed and takes late speech'])
+def test_a_card_does_not_claim_what_it_leaves_out(card):
+    said = [(0, 9), (20, 29), (40, 49), (60, 69)]
+    recording = {**saying(a=said)['a'], 'id': 'a', 'recording': True, 'source': 'omi'}
+    (window,) = planner.windows(outline.stretches([recording], AT + timedelta(hours=9)), [[entry()]])
+    left = [line for line in window['lines'] if line['start'] != at(20)]
+    recording[refused_talks.LEFT_OUT] = [(at(20), at(29))]
+    existing, claims = None, [(0, 20), (29, 69)]
+    if card != 'new':
+        recording['claims'] = [{'conversation_id': 'x', 'start': at(40), 'end': at(49)}]
+        existing = {'id': 'x', 'status': 'completed', 'started_at': at(40), 'finished_at': at(49), 'structured': {}}
+        existing |= {'transcript_segments': [], 'v3_recording_ids': ['a']}
+        claims = [(40, 49)] if card == 'closed' else [(0, 20), (29, 40), (40, 49), (49, 69)]
+    window = {**window, 'lines': left, '_absorbed_late': card == 'closed and takes late speech'}
+    row = planner.build('u', window, {'a': recording}, existing)
+    assert row['_v3_claims'] == {'a': [{'start': at(start), 'end': at(end)} for start, end in claims]}
 
 
 @pytest.mark.parametrize('claims', [['x'], [{'start': str(AT), 'end': str(at(9))}], [{'start': at(0)}], [{}]])

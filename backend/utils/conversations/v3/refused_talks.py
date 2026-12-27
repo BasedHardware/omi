@@ -11,7 +11,7 @@ times is planned as before, by whichever recording. Only recordings that speak i
 """
 
 from datetime import datetime, timedelta, timezone
-from itertools import islice
+from itertools import groupby, islice
 from uuid import NAMESPACE_URL, uuid5
 
 from utils.conversations.v3.outline import utc
@@ -24,12 +24,18 @@ LIMIT = 64
 MARK = '_v3_refused_talks'
 # ... and the deleted conversations that began where the recording starts to speak: {id: (when it began, the line)}.
 BEGAN = '_v3_deleted_began'
+# ... and the stretches of what it is planned without (_leave_out). A card claims the speech around them and not these,
+# so that no later pass takes them for a part of that card.
+LEFT_OUT = '_v3_left_out'
 FOREVER = datetime.max.replace(tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 
 
 def mark(recordings, talks):
     for recording in recordings.values() if talks else ():
+        if recording.get('v3_pending') is not True:  # As in mark_deleted.
+            said = waiting_lines(recording)
+            _leave_out(recording, {line for line in said for talk in talks.values() if _speaks([line], talk)})
         said = lines(recording)
         if found := {cid: talk for cid, talk in talks.items() if _speaks(said, talk)}:
             recording.setdefault(MARK, {}).update(found)
@@ -64,8 +70,6 @@ def waiting_lines(recording):
 
 def starts(recording, gap):
     """The waiting lines with which the recording starts to speak after a silence. A conversation can have begun there."""
-    if recording.get('v3_pending') is not True:
-        return []
     waiting, silent_since, found = set(waiting_lines(recording)), None, []
     for start, end in sorted(lines(recording)) if waiting else ():
         if (silent_since is None or start > silent_since + gap) and (start, end) in waiting:
@@ -78,9 +82,10 @@ def mark_deleted(uid, recordings, said, started, cid, marker, near):
     """Mark the waiting recordings that say something in the minutes of a deleted conversation: ``said`` are their
     waiting lines and ``started`` their ``starts``, by recording. One that starts to speak within ``near`` before them is
     a copy of its first words by another clock. A marker without an end tells only where the conversation began, so that
-    a start within ``near`` counts on both sides. A recording that still goes on is planned without those lines: it
-    cannot wait for its end with all that follows. Only a card that the builder made counts: its marker says so, and the
-    id of an older one does."""
+    a start within ``near`` counts on both sides. Two recordings are planned without those lines instead: one that still
+    goes on cannot wait for its end with all that follows, and one that waits for nothing was saved without them before,
+    as a copy of what was deleted. Only a card that the builder made counts: its marker says so, and the id of an older
+    one does."""
     began = utc(marker.get('created_at'))
     if not (marker.get('v3_derived') or cid == str(uuid5(NAMESPACE_URL, f'v3:{uid}:{began.isoformat()}'))):
         return
@@ -89,15 +94,15 @@ def mark_deleted(uid, recordings, said, started, cid, marker, near):
         recording = recordings[rid]
         # The mark of this conversation hides its words in the recording. What it says beside them is not deleted.
         own = any(span.get('conversation_id') == cid for span in recording.get('deleted_spans') or ())
-        inside = {line for line in waiting if ended and _meet(*line, began, ended)}
+        inside = {line for line in waiting if ended and _meet(line[0], line[1], began, ended)}
         after = timedelta() if own or ended else near
         beside = {
             line
             for line in started.get(rid, ())
             if line not in inside and (timedelta() if own else -near) <= line[0] - began <= after
         }
-        if recording.get('status') == 'in_progress' and ended:
-            _leave_out(recording, inside | beside)
+        if recording.get('v3_pending') is not True or (ended and recording.get('status') == 'in_progress'):
+            _leave_out(recording, inside | beside if ended else ())
             continue
         if inside:
             recording.setdefault(MARK, {})[cid] = {'start': began, 'end': ended, 'over': ended}
@@ -107,6 +112,9 @@ def mark_deleted(uid, recordings, said, started, cid, marker, near):
 
 def _leave_out(recording, said):
     if said:
+        runs = groupby(sorted(lines(recording)), key=lambda line: line in said)
+        left = [list(run) for out, run in runs if out]
+        recording.setdefault(LEFT_OUT, []).extend((run[0][0], max(end for _, end in run)) for run in left)
         segments = recording['transcript_segments']
         recording['transcript_segments'] = [each for each in segments if _line(recording, each) not in said]
 

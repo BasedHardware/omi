@@ -153,6 +153,27 @@ async def test_a_device_that_heard_other_speech_just_before_does_not_show_it_eit
     assert hidden(today, *DELETED_WORDS) and WORDS['e'] in outside_recordings(today.rows)
 
 
+@pytest.mark.parametrize('seconds, ended', [(0, True), (0.4, True), (2, True), (0, False)])
+async def test_a_second_device_that_was_hidden_as_a_copy_does_not_bring_the_words_back(today, seconds, ended):
+    """It waits for nothing, and the original is not planned with it when a later recording joins its later speech."""
+    said = [*((20 * number, words) for number, words in enumerate(DELETED_WORDS)), (720, KEPT_WORDS)]
+    recording(today.rows, 'z', seconds, said)
+    says_it_all(today.rows, 'a', 0)
+    assert await today.run(2) == ['committed'] * 2 and ('a',) in cards(today.rows) and ('z',) in cards(today.rows)
+    dead = deleted_until(today.rows, 'marked')
+    del today.rows[C + dead]
+    if not ended:  # Then only what is remembered tells its minutes.
+        del today.rows[MARKERS + dead]['finished_at']
+        talk = {'start': at(0), 'end': at(50), 'since': at(60), 'recordings': ['q']}
+        today.rows[LEASE][store.refused_talks.FIELD] = {dead: talk}
+        recording(today.rows, 'q', 3, [(0, DELETED_WORDS[0])])
+    arrives(today, 'b', 725, [(0, WORDS['b'])])
+    await passes(today)
+    assert hidden(today, *DELETED_WORDS) and owed(today.rows) == (set() if ended else {'q'})
+    shown = outside_recordings(today.rows)
+    assert KEPT_WORDS in shown and WORDS['b'] in shown
+
+
 async def test_a_copy_that_comes_when_nothing_is_remembered_any_more_is_held_too(today):
     dead = deleted_until(today.rows, 'waits')
     await passes(today)
@@ -190,6 +211,54 @@ async def test_a_recording_that_still_goes_on_shows_the_rest_and_is_held_when_it
     await passes(today)
     assert hidden(today, *DELETED_WORDS) and owed(today.rows) == {'z'} and ('z',) in cards(today.rows)
     assert repr(today.rows[C + 'z']['transcript_segments']) == stored and store.size_quarantined('u') == {'z'}
+
+
+@pytest.mark.parametrize('ended', ['waits', 'waits for nothing'])
+async def test_what_a_card_leaves_out_between_two_of_its_lines_stays_out(today, ended):
+    """The card claims what the recording said around the deleted minutes, not them: nothing takes them for a part of it
+    when the recording has ended or when somebody else speaks later, and its sound does not have them either."""
+    deleted_until(today.rows, 'erased')
+    said = [(0, WORDS['b']), (60, DELETED_WORDS[1]), (80, DELETED_WORDS[2]), (120, KEPT_WORDS)]
+    recording(today.rows, 'z', -40, said, status='in_progress')
+    today.rows[C + 'z']['audio_files'] = [{'id': 'sound', 'duration': 130, 'started_at': at(-40)}]
+    assert 'blocked' not in await today.run(4) and cards(today.rows) == [('c',), ('z',)]
+    claims = [(span['start'], span['end']) for span in today.rows[C + 'z']['claims']]
+    assert claims == [(at(-40), at(20)), (at(50), at(90))]
+    today.rows[C + 'z'].update(status='completed', v3_pending=ended == 'waits', v3_pending_since=at(500))
+    arrives(today, 'n', 200, [(0, AGAIN)])
+    today.revisions.update(z=at(500), n=at(500))
+    await passes(today)
+    shown = outside_recordings(today.rows)
+    assert hidden(today, *DELETED_WORDS) and all(words in shown for words in (WORDS['b'], KEPT_WORDS, AGAIN))
+    assert owed(today.rows) == ({'z'} if ended == 'waits' else set())
+    card = next(row for row in today.rows.values() if 'z' in (row.get('v3_recording_ids') or ()))
+    sound = [(piece['start'], piece['end']) for piece in card['recording_pieces'] if piece['recording_id'] == 'z']
+    assert sound == [(0, 60), (90, 130)]
+
+
+@pytest.mark.parametrize('seconds, beside', [(2, 420), (-4, 420), (-4, -100)])
+async def test_two_devices_that_went_on_after_the_deletion_do_not_stop_what_comes_later(today, seconds, beside):
+    """They share a card when they end, so that the one that does not wait is planned with the one that does, also when
+    that card began before the deleted words. Another copy of them waits with it."""
+    deleted_until(today.rows, 'erased')
+    go_on = 400 if beside > 0 else 90
+    recording(today.rows, 'z', seconds, [(0, DELETED_WORDS[1]), (go_on, KEPT_WORDS)], status='in_progress')
+    today.rows[C + 'z']['transcript_segments'][0]['end'] = 3
+    recording(today.rows, 'b', beside, [(0, WORDS['b']), (200 if beside < 0 else 20, AGAIN)], status='in_progress')
+    assert 'blocked' not in await today.run(4) and any({'b', 'z'} <= set(card) for card in cards(today.rows))
+    for rid in 'zb':
+        today.rows[C + rid].update(status='completed', v3_pending=True, v3_pending_since=at(500))
+    today.revisions.update(z=at(500), b=at(500))
+    await passes(today)
+    arrives(today, 'n', 3500, [(0, WORDS['e'])])
+    assert 'blocked' not in await today.run(4) and owed(today.rows) == {'z'}
+    said = [*((20 * number, words) for number, words in enumerate(DELETED_WORDS)), (go_on + 30, 'the third device')]
+    recording(today.rows, 'y', 1, said)  # Its last line belongs on the card that z has a part of.
+    today.revisions['y'] = at(500)
+    await passes(today)
+    assert owed(today.rows) == {'z', 'y'} == set(*refused(today.rows).values()) and hidden(today, *DELETED_WORDS)
+    shown = outside_recordings(today.rows)
+    assert all(words in shown for words in (KEPT_WORDS, WORDS['b'], AGAIN, WORDS['e']))
 
 
 @pytest.mark.parametrize('seconds', [-5, 5])
@@ -230,6 +299,18 @@ def marked(real, *rids):
     return [len({cid for field in fields for cid in recordings[rid].get(field) or ()}) for rid in rids]
 
 
+async def test_a_conversation_that_began_within_a_long_line_is_found(real):
+    real.rows[C + 'a']['transcript_segments'][0]['end'] = 90
+    real.rows[MARKERS + delete_conversation(real.rows, 60)]['finished_at'] = at(80)
+    assert marked(real, 'a') == [1]
+
+
+async def test_a_recording_that_is_on_a_card_with_all_it_says_is_not_asked_about(real):
+    delete_conversation(real.rows)
+    real.rows[C + 'a'].update(v3_pending=False, claims=[claim('live', at(0), 10)])
+    assert marked(real, 'a') == [0] and reads(real) == []
+
+
 @pytest.mark.parametrize('others', [0, 3, 300])
 async def test_many_deletions_in_a_long_time_without_new_lines_are_passed_over(real, others):
     """d starts a day after a. Both conversations were deleted, and so were many between them, the last one first."""
@@ -245,11 +326,12 @@ async def test_a_long_deleted_conversation_is_found_by_what_was_said_at_its_end(
     assert marked(real, 'a') == [found]
 
 
+@pytest.mark.parametrize('moment', [3, 10])  # 10 is the last one that is looked for.
 @pytest.mark.parametrize('others', [31, 32, 100, 287, 288])
-async def test_more_deletions_of_one_moment_than_a_read_takes_are_all_seen(real, others):
+async def test_more_deletions_of_one_moment_than_a_read_takes_are_all_seen(real, others, moment):
     """Those of the same time too: the next read goes on after the last document and not after its time."""
     for number in range(others):
-        cid = delete_conversation(real.rows, number / 10 if number < 30 else 3)
+        cid = delete_conversation(real.rows, number / 10 if number < 30 else moment)
         real.rows[MARKERS + f'{cid}{number}'] = {**real.rows.pop(MARKERS + cid), 'v3_derived': True}
     assert marked(real, 'a') == [others]
     assert reads(real) == [32, 256, 256][: 1 + (others >= 32) + (others >= 288)]

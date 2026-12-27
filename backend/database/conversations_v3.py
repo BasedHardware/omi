@@ -592,8 +592,9 @@ UPLOADED_FILE_KEPT = timedelta(days=14)
 
 # Transient load mark, never stored: a held recording that a closure still loads (the open window's source, a
 # claimed row's co-source). Firestore cannot grow it (#27655: the recording's own transcript fills the 1 MiB
-# document), so the plan sees only the lines its claims already own, and the commit changes nothing on it but those
-# claims: its other speech stays owed (v3_pending) and stays in the recording, untouched, for a later attempt.
+# document), or its other lines wait for a deleted conversation (v3/refused_talks). So the plan sees only the lines
+# its claims already own, and the commit changes nothing on it but those claims: its other speech stays owed
+# (v3_pending) and stays in the recording, untouched, for a later attempt.
 SIZE_HELD = '_v3_size_held'
 # Transient, on a SIZE_HELD recording planned with all its lines: this commit puts it on the hold list (v3/full_card).
 HOLD_OWED = '_v3_hold_owed'
@@ -1092,13 +1093,12 @@ def _silence_gap():
 
 
 def _mark_deleted_talks(client, uid, recordings):
-    """Mark the waiting recordings that speak in the minutes of a deleted conversation, or start to speak when it began
+    """Mark the recordings that speak in the minutes of a deleted conversation, or start to speak when it began
     (v3/refused_talks). Its marker is found by when it began, up to MARKERS_REACH before the first of their lines that is
-    on no card yet, so one read answers for all of them. Deletions of a longer time without such lines are passed over.
+    on no card, so one read answers for all of them. Deletions of a longer time without such lines are passed over.
     """
     near, size = SET_ASIDE_SLACK, MARKERS_PAGE
-    pending = {rid: row for rid, row in recordings.items() if row.get('v3_pending') is True}
-    said = {rid: found for rid, row in pending.items() if (found := refused_talks.waiting_lines(row))}
+    said = {rid: found for rid, row in recordings.items() if (found := refused_talks.waiting_lines(row))}
     started = {rid: refused_talks.starts(recordings[rid], _silence_gap()) for rid in said}
     # When a conversation can have begun that a line belongs to.
     ahead = sorted((start - MARKERS_REACH, max(start + near, end)) for found in said.values() for start, end in found)
@@ -1778,10 +1778,13 @@ def load(
     else:
         state = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
     state = _without_full_card(uid, state)
-    # Both holds skip bounded seeding. Only size-held sources are frozen to claimed lines; a head
-    # pulled back into the closure needs all its lines for the overlap and deleted-target checks.
+    # Both holds skip bounded seeding. Size-held sources are frozen to claimed lines, and so is one that waits for a
+    # deleted conversation: its other lines would be refused again and stop every recording that shares a card with
+    # it. Another head pulled back into the closure needs all its lines for the overlap and deleted-target checks.
     held = _held_ids(state, datetime.now(timezone.utc)) if size_quarantine_filters() else frozenset()
-    size_held = held.difference(state.get(SET_ASIDE_REASON_FIELD) or ())
+    reasons = state.get(SET_ASIDE_REASON_FIELD) or {}
+    talk = refused_talks.names(state.get(refused_talks.FIELD))
+    size_held = {rid for rid in held if rid not in reasons or (rid in talk and reasons[rid] == 'target_deleted')}
     quarantined = held if unlocked_page is not None and not conversation_id else frozenset()
     # The terminal scan already loaded these full snapshots under this pass's lease.
     # Never extend the pending query just to speculate about a linked source.
@@ -2122,14 +2125,15 @@ def load(
     # Last, so every read above (time neighbours, successors, sibling holds) is main's.
     for rid in recordings.keys() & (held - size_held):
         recordings[rid][HELD_WHOLE] = True
-    _mark_deleted_talks(client, uid, recordings)
-    refused_talks.mark(recordings, state.get(refused_talks.FIELD))
     frozen = sorted(recordings.keys() & size_held)
     if frozen:
         owed = sum(freeze_size_held(recordings[rid]) for rid in frozen)
         metrics.safe_metric(
             lambda: logger.info('event=v3_size_held_frozen recordings=%d owed_lines=%d', len(frozen), owed)
         )
+    # By what this pass plans: a frozen recording waits for no card with its other lines.
+    _mark_deleted_talks(client, uid, recordings)
+    refused_talks.mark(recordings, state.get(refused_talks.FIELD))
     return {**recordings, **unreadable}, existing, cache
 
 
@@ -2398,7 +2402,9 @@ def _deleted_conflict(markers, begins, rows, batch_rows, existing, recordings):
     refused = refused_talks.refusal(
         markers, rows, existing, recordings, begins=begins, sources=_direct_documents, gap=_silence_gap()
     )
-    conflict.refused, conflict.loaded = refused, frozenset(recordings)
+    conflict.refused = refused
+    # What a frozen recording says beside its cards was not planned: it still belongs to the talk it waits for.
+    conflict.loaded = frozenset(rid for rid, row in recordings.items() if not row.get(SIZE_HELD))
     if refused.keys() == markers.keys():
         conflict.feeders = tuple(sorted(refused_talks.names(refused)))
         conflict.head = next(iter(refused_talks.together(refused, refused)), None)

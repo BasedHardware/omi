@@ -68,6 +68,13 @@ def test_freezing_keeps_exactly_the_lines_a_claim_owns():
     assert [s['start'] for s in row['transcript_segments']] == [0, 'later']
 
 
+def test_a_refusal_that_met_a_frozen_recording_keeps_it_with_the_talk_it_waits_for():
+    """Its other lines were not planned, so that nothing shows whether it still speaks in the deleted minutes."""
+    recordings = {'n': held_source('n'), 'o': held_source()}
+    store.freeze_size_held(recordings['o'])
+    assert store._deleted_conflict({'dead': {}}, {}, [], [], {}, recordings).loaded == {'n'}
+
+
 def test_a_held_recording_with_nothing_claimed_is_not_planned():
     row = held_source(claims=[])
     store.freeze_size_held(row)
@@ -98,11 +105,27 @@ def _open_window_rows(**lease):
 
 @pytest.mark.parametrize(
     'case,frozen',
-    [('held', True), ('on-open', True), ('lapsed', False), ('switch-off', False), ('unheld', False)],
+    [
+        ('held', True),
+        ('on-open', True),
+        ('lapsed', False),
+        ('switch-off', False),
+        ('unheld', False),
+        ('v3_derived_budget', False),
+        ('target_deleted', False),
+        ('v3_derived_budget of a deleted talk', False),
+        ('target_deleted of a deleted talk', True),
+    ],
 )
 def test_a_closure_loads_a_held_recording_with_only_its_claimed_lines(monkeypatch, case, frozen):
     ago = store.SIZE_QUARANTINE_HOLD if case == 'lapsed' else timedelta(0)
     rows = _open_window_rows(**({} if case == 'unheld' else hold('o', ago=ago)))
+    if '_' in case:  # Held as a head: whole, unless its other lines wait for a deleted conversation.
+        monkeypatch.setenv('CONVERSATIONS_V3_HEAD_SET_ASIDE', 'on')
+        rows[LEASE][store.SET_ASIDE_REASON_FIELD] = {'o': case.split()[0]}
+    if 'talk' in case:
+        talk = {'start': AT, 'end': AT + timedelta(minutes=1), 'since': AT, 'recordings': ['o']}
+        rows[LEASE][store.refused_talks.FIELD] = {'dead': talk}
     if case == 'switch-off':
         monkeypatch.setenv('CONVERSATIONS_V3_SIZE_QUARANTINE', 'off')
     if case == 'on-open':
@@ -114,7 +137,9 @@ def test_a_closure_loads_a_held_recording_with_only_its_claimed_lines(monkeypatc
         assert 'a' in recordings  # The seed; the open window brought ``o`` in on its own.
     assert 'do' in existing
     loaded = recordings['o']
-    assert bool(loaded.get(store.SIZE_HELD)) is frozen
+    assert bool(loaded.get(store.SIZE_HELD)) is frozen and bool(loaded.get(store.HELD_WHOLE)) is (
+        '_' in case and not frozen
+    )
     assert len(loaded['transcript_segments']) == (1 if frozen else 2)
     # The stored recording is untouched: freezing is what this pass plans from, never what it writes.
     assert len(rows[C + 'o']['transcript_segments']) == 2

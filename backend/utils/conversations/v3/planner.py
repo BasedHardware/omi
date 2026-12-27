@@ -20,6 +20,7 @@ from utils.conversations.v3 import (
     metrics,
     policy,
     receipt_copy,
+    refused_talks,
     sync_repeats,
     visibility,
 )
@@ -885,16 +886,17 @@ def build(
         left, right = min(l['start'] for l in owned), max(l['end'] for l in owned)
         occupied = published.get(rid, {})
         held = [(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] == cid]
+        taken = [*(allocated or {}).get(rid, ()), *recording.get(refused_talks.LEFT_OUT, ())]
         if (retained or window.get('_held_provisional')) and held:
             spans = sorted(set(held))
             if grows:
                 # Absorbed late speech of a recording this card already claims: claim the rest of it too,
                 # never speech another conversation claims.
                 others = [(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] != cid]
-                others.extend((allocated or {}).get(rid, ()))
+                others.extend(taken)
                 spans = sorted({*spans, *_unowned_spans(left, right, [*others, *spans])})
         else:
-            blocked_claims = [*occupied.get('claims', ()), *(allocated or {}).get(rid, ())]
+            blocked_claims = [*occupied.get('claims', ()), *taken]
             spans = list(_unowned_spans(left, right, blocked_claims))
             if left == right and not any(a <= left < b for a, b in blocked_claims):
                 spans = [(left, right)]

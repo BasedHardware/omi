@@ -585,7 +585,8 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   Markers name its end (`finished_at`) since Dec 27 2026. A waiting recording that says anything in those minutes, or
   starts to speak up to ten seconds before them, is refused and set aside like above, from the first pass on, whichever
   recording the conversation came from. One that is still going on is planned without those lines and is refused when it
-  ends. A marker without an end, or of a manual merge, counts only for recordings that start to speak within ten seconds
+  ends; its card does not claim them, so a link to that card shows the words without the notes. One that waits for
+  nothing is planned without them too. A held recording is planned with its claimed lines only. A marker without an end, or of a manual merge, counts only for recordings that start to speak within ten seconds
   of its start. A recording whose `deleted_spans` name that conversation counts only inside its minutes.
 - **Long waits.** A deleted conversation refused again two days or more after its first refusal counts its waiting
   recordings once a day in `omi_conversations_v3_deleted_talk_waits_total{sound}`, and one warning line
