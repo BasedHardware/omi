@@ -106,7 +106,7 @@ func TestTheCommandWaitsForANotice(t *testing.T) {
 	}
 	short, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	got, showErr := f.gpu.store.ShowHidden(short, "owner", 80, 150)
+	got, showErr := f.gpu.store.ShowHidden(short, "owner", 80, 150, f.writer())
 	if err = tx.Rollback(t.Context()); err != nil {
 		t.Fatal(err)
 	}

@@ -79,6 +79,56 @@ func TestRefreshFindsLostRefusalForRetainedAudio(t *testing.T) {
 	}
 }
 
+// Hidden words can be older than any sound that the bucket keeps.
+func TestRefreshFindsLostRefusalForHiddenWords(t *testing.T) {
+	s := openTestStore(t)
+	docs := docstoretest.Open(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('sync-off'),('e2ee'),('allowed');
+		INSERT INTO hidden_speech(uid,chunk_key,session_id,conversations,capture_start_s,capture_end_s,received_at,route,
+				object_uri,object_generation,metadata,result,hidden_at,hidden_until,hidden_by,sure,sound_due_at)
+			SELECT uid,'words','s','{}',1,2,now()-interval '25 days','gpu','gs://fixture/'||uid,7,'{}','{}',now()-interval '25 days',
+				now()+interval '1 day','{}',true,now()+interval '1 day'
+			FROM queue_tenants`); err != nil {
+		t.Fatal(err)
+	}
+	for uid, fields := range map[string]map[string]any{
+		"sync-off": {"go_user_refused": true, "go_sync_off": true}, "e2ee": {"go_user_refused": true}, "allowed": {"go_user_refused": false},
+	} {
+		key := fmt.Sprintf("%x", sha256.Sum256([]byte(uid)))
+		fields["go_revision"], fields["go_owner_key"] = time.Unix(1234, 0), key
+		if _, err := docs.Raw.Collection(privacyCollection).Doc(key).Set(ctx, fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := docs.Raw.Collection("users").Doc("sync-off").Set(ctx, map[string]any{"data_protection_level": "enhanced"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := docs.Raw.Collection("users").Doc("e2ee").Set(ctx, map[string]any{"data_protection_level": "e2ee"}); err != nil {
+		t.Fatal(err)
+	}
+	for slice := range int64(refreshSlices) {
+		if err := s.refreshSlice(ctx, docs.Store, slice); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := noHold(func(context.Context, string, string) error { return nil })
+	for range 8 {
+		if _, err := s.Purge(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var left []string
+	if err := s.pool.QueryRow(ctx, `SELECT array_agg(uid||CASE WHEN object_uri IS NULL THEN ', no sound' ELSE '' END ORDER BY uid)
+		FROM hidden_speech`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"allowed", "e2ee, no sound", "sync-off, no sound"}; !slices.Equal(left, want) {
+		t.Fatalf("left = %q, want %q", left, want)
+	}
+}
+
 // Consecutive claims must take consecutive slices even when a pass runs late.
 func TestRefreshClaimsStayOnTheTenMinuteGrid(t *testing.T) {
 	s := openTestStore(t)

@@ -446,6 +446,22 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Select only actionable due holds',
         '774dd98ce5b6ae8b2cffc8996d0165d6291c0bf455a3791ba018ab8d8cd8002f',
     ),
+    'database.batch_pipeline_waiting_sound.waits': _legacy(
+        'Whether one owner has sound of one recording that nobody was shown; a full page is a yes, so none follows it',
+        100,
+        'before one recording is erased',
+        'Remove with the term of hidden speech',
+        '200c033eeef4de23b89786f98e7e9398c27a8b01c5b7536f3bd3ecac60932130',
+        owner='conversations v3 / hidden speech',
+    ),
+    'database.batch_pipeline_waiting_sound.held': _legacy(
+        'Whether live sound of one recording waits for the allowance; a full page is a yes, so none follows it',
+        2000,
+        'before one recording is erased',
+        'Remove with the term of hidden speech',
+        'cd8fa9cbac37de1b8c18b3df497b029449558d6eea21ea6322a529c2a7621dbf',
+        owner='conversations v3 / hidden speech',
+    ),
     'database.lifecycle_metrics_queries.blocked_byok': _legacy(
         'Bounded BYOK time-window audit is separate from action selection',
         1000,

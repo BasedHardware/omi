@@ -125,7 +125,7 @@
     }
   ],
   "budget": {
-    "reads": 419,
+    "reads": 422,
     "writes": 106,
     "deletes": 2,
     "noop_writes": 11,
@@ -133,6 +133,6 @@
       "stt": 0,
       "llm": 13
     },
-    "note": "Measured 2026-12-01 with F2 appended to F1's recording (375 reads, 96 writes, 2 deletes, 10 no-op, 0 STT, 11 LLM; caps about +10%). The builder now asks which deleted time is near speech that no conversation shows yet, once per load: 412 to 418 reads."
+    "note": "Measured 2026-12-01 with F2 appended to F1's recording (375 reads, 96 writes, 2 deletes, 10 no-op, 0 STT, 11 LLM; caps about +10%). The builder now asks which deleted time is near speech that no conversation shows yet, once per load: 412 to 418 reads. The sweep looks once for hidden speech whose term is over: three sweeps, 421."
   }
 }

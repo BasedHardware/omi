@@ -192,6 +192,32 @@ def test_a_held_source_whose_rows_did_not_change_is_left_as_stored(strict):
     assert strict.rows[R] == stored
 
 
+@pytest.mark.parametrize('moved', [True, False], ids=['new speech landed since', 'as it was loaded'])
+@pytest.mark.parametrize('was_cut', [True, False], ids=['a term cut it', 'nothing was cut'])
+def test_a_held_source_that_loses_its_last_claim_is_looked_at_when_a_term_cut_it(strict, was_cut, moved):
+    """Only its claims change. What the term cut is still stored, and nothing else would find it."""
+    end, day = AT + timedelta(seconds=60), timedelta(days=1)
+    cut = {'conversation_id': 'hidden_speech_term', 'start': AT, 'end': end, 'until': end, 'deleted_by': []}
+    stored = _stored(
+        claims=[{'conversation_id': 'c', 'start': end, 'end': end + timedelta(seconds=30)}],
+        **({'deleted_spans': [cut]} if was_cut else {}),
+    )
+    begins = datetime.now(timezone.utc)
+    strict.rows[R] = dict(stored)
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    loaded = {'r': {'id': 'r', **stored, '_v3_revision': 1, store.SIZE_HELD: True}}
+    if moved:
+        loaded['r'].update(_v3_revision=0, _v3_fence=store.source_fence(stored))
+        stored['transcript_segments'] = strict.rows[R]['transcript_segments'] = 'with a line more'
+    # Its card is made of other speech now.
+    card = {**_window(), 'v3_recording_ids': []}
+    store.commit_projection('synthetic', token, loaded, {}, [card], [], firestore_client=strict)
+    row = dict(strict.rows[R])
+    look = row.pop('v3_hidden_until', None)
+    assert row == {**stored, 'claims': []}
+    assert begins + day <= look <= datetime.now(timezone.utc) + day if was_cut else look is None
+
+
 def _growth_commit(owner, calls):
     """Firestore's refusal of a recording that has no room for one more claim: any planned row ``o`` does not
     already claim that takes speech from ``o``."""

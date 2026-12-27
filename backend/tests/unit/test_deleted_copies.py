@@ -494,4 +494,5 @@ def test_recordings_without_a_deletion_nearby_cost_one_query(owner, monkeypatch)
 def test_what_is_counted_reaches_the_monitoring(profile):
     documents = yaml.safe_load_all((BACKEND / 'deploy' / profile).read_text())
     rules = [rule for document in documents for rule in _keep_regexes(document)]
-    assert any(re.fullmatch(rule, 'omi_conversations_v3_deleted_copies_total') for rule in rules)
+    for name in ('deleted_copies', 'hidden_speech_ended', 'hidden_speech_late', 'sweep_steps'):
+        assert any(re.fullmatch(rule, f'omi_conversations_v3_{name}_total') for rule in rules), name

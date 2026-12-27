@@ -12,5 +12,6 @@ group is one module with a `register(groups)` function; the CLI writes the audit
 | `account.py`, `plan_correction.py`, `plan_correction_receipts.py` | Account operations and plan repair |
 | `transcription_credit.py` | Support transcription credit |
 | `late_sound.py` | Shows sound again that a deletion hid |
+| `timed_erasure_keeps.py` | Sends the list of accounts whose hidden speech no timer erases |
 
 Output and audit records carry counts, states and digests, never customer content.

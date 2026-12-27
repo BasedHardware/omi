@@ -937,15 +937,18 @@ Cloud Scheduler calls `POST /v1/conversations-v3/sweep` every five minutes with 
 attempt deadline. Client setup has 15 s, stale owners 240 s, owed summaries 90 s, audio
 purges 60 s, transcript parts 45 s, memory 75 s and planned backfills 30 s. This leaves
 45 s for request overhead. A phase timeout stops further dispatch from that phase.
+The end of hidden speech runs after memory, in what the phases before it left of
+their 525 s. It begins no recording in the last 30 s of these: the rest waits.
 An in-flight executor call can still finish under its own RPC deadline.
 
 Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
 
-- `finished` counts a phase that returned. `deferred` also increments when stale work
-  reaches 210 s and saves a cursor. The next run resumes after that row, including
-  timestamp ties. A completed scan clears the cursor. If the cursor expires after an
-  hour or Redis cannot read it, discovery starts at the head. Check Redis and queue
-  latency if deferrals persist alongside increasing pending age.
+- `finished` counts a phase that returned. `deferred` also increments when hidden speech
+  is left for the next run, and when stale work reaches 210 s and saves a cursor.
+  The next run resumes after that row, including timestamp ties. A completed scan
+  clears the cursor. If the cursor expires after an hour or Redis cannot read it,
+  discovery starts at the head. Check Redis and queue latency if deferrals persist
+  alongside increasing pending age.
 - `failed` counts a failed wake, unreadable row, scan, cursor write or phase timeout.
   `stopped` records three consecutive failed wakes. Later phases still run and
   `SweepIncomplete` produces HTTP 500. A clean deferral alone allows HTTP 200.
@@ -1101,7 +1104,8 @@ PYTHONPATH=backend backend/.venv/bin/python $S run --owners-file $O --since 2026
   their notes take no derived effects and they never fan out again.
   - Never touched: open windows and every source they hold, rows that overlap `since` or `until`,
     sources that are pending, unsealed, still transcribing, failed, purge-pending, private, deleted,
-    legacy backfill donors or within a claims update of Firestore's 1 MiB document limit
+    legacy backfill donors, with hidden speech or cut at the end of its term (`hidden_speech`), or within
+    a claims update of Firestore's 1 MiB document limit
     (`size_limit`, reported by the dry-run; and every row on them), and rows that are edited (`user_title`,
     corrections, speaker assignments, star, folder, photos, kept), locked, shared, private,
     discarded, deleted, backfilled by a legacy run, unreadable or still owed notes. These are offered
@@ -1172,7 +1176,9 @@ PYTHONPATH=backend backend/.venv/bin/python $S run --owners-file $O --since 2026
     each source's claim list back in its original order. It refuses (`undo.reason`) after the owner
     deleted a rebuilt row (`owner_deleted_rebuilt_row`), after the owner edited, shared, locked,
     merged or retitled a row the run wrote, created or retired (`owner_edited_rebuilt_row`; compared
-    against the owner-surface digest each settled partition records), or while a newer live run
+    against the owner-surface digest each settled partition records), when a source that a row named is
+    gone, erased, merged or about to be erased (`undo_source_missing`; also while a legal hold keeps
+    that erasure waiting), or while a newer live run
     restamped one (`undo_newer_run_first`: undo that one first). A standalone task linked to a card
     scheduled for removal also blocks undo (`undo_created_row_has_tasks`). The run checks all such
     cards before restoring any group and rechecks each group inside its transaction, including

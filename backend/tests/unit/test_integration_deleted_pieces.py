@@ -22,6 +22,7 @@ from tests.unit.test_merge_own_audio import world  # noqa: F401
 from tests.unit.test_recording_reader_visibility import AT, UID, _row, store  # noqa: F401
 from utils.conversations import media_disclosure
 from utils.conversations.media_disclosure import _owner_text, project_card, visible_cards
+from utils.conversations.v3.deleted_copies import TERM_CUT
 
 LIST = '/v2/integrations/app/conversations'
 SEARCH = '/v2/integrations/app/search/conversations'
@@ -503,8 +504,14 @@ SHAPES = {
         source=dict(MERGED, sync_merged_into='target'),
         target=dict(claims=[('gone', 0, 1), ('card', 1, 10)], sync_merged_from=['source']),
     ),
+    'hidden_speech_ended': dict(source=dict(claims=[('card', 0, 10)], deleted_spans=[(TERM_CUT, 0, 1)])),
+    'merged_hidden_speech_ended': dict(
+        source=dict(MERGED, sync_merged_into='target', deleted_spans=[(TERM_CUT, 0, 1)]),
+        target=dict(claims=[('card', 0, 10)], sync_merged_from=['source']),
+    ),
 }
-UNCUT = ['whole', 'overlap_live', 'merged']
+# The card never had speech that was hidden from it, so the end of its term is no news for the card.
+UNCUT = ['whole', 'overlap_live', 'merged', 'hidden_speech_ended', 'merged_hidden_speech_ended']
 # No deletion here, only a claim that does not cover every line. The link shows no line without a claim. An app
 # reads every live conversation of the account, so it gets the card as stored.
 APP_UNCUT = ['piece_unclaimed', 'neighbor_live', 'not_claimed']
@@ -519,7 +526,7 @@ def _install(store, shape, prefix=''):
         row = store._rows[prefix + rid] = _row(prefix + rid, recording=True)
         for key, value in fields.items():
             if key in ('claims', 'deleted_spans'):
-                value = [_claim(prefix + cid, start, end) for cid, start, end in value]
+                value = [_claim(cid if cid == TERM_CUT else prefix + cid, *times) for cid, *times in value]
             elif key == 'sync_merged_from':
                 value = [prefix + old for old in value]
             row[key] = prefix + value if key == 'sync_merged_into' else value

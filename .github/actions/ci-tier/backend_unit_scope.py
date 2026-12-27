@@ -111,6 +111,7 @@ EMULATOR_PROOF_PATHS = (
     "backend/tests/integration/test_batch_projection_ghost_holds_firestore.py",
     "backend/tests/integration/test_batch_projection_held_dead_letter_firestore.py",
     "backend/tests/integration/test_batch_push_wakes_whole_chain_firestore.py",
+    "backend/tests/integration/test_batch_waiting_sound_emulator.py",
     "backend/tests/integration/test_conversation_batch_purge_emulator.py",
     "backend/tests/integration/test_conversation_purge_coalescing_emulator.py",
     "backend/tests/integration/test_conversation_purge_mixed_version_emulator.py",

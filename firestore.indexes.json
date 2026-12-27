@@ -6879,6 +6879,29 @@
       ]
     },
     {
+      "collectionGroup": "conversations",
+      "fieldPath": "v3_hidden_until",
+      "ttl": false,
+      "indexes": [
+        {
+          "queryScope": "COLLECTION",
+          "order": "ASCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "order": "DESCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "queryScope": "COLLECTION_GROUP",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "transcript_parts",
       "fieldPath": "transcript_retirement_oldest_at",
       "ttl": false,

@@ -117,6 +117,23 @@ func (f *handoverFixture) pass(writer session.ConversationWriter) (failed []erro
 	return failed
 }
 
+// segments is the transcript of a stored conversation.
+func (f *handoverFixture) segments(fields map[string]any) json.RawMessage {
+	f.t.Helper()
+	raw, err := json.Marshal(map[string]any{"base64": fields["transcript_segments"]})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	segments, err := crypt.New(conversationCodecKey).Decode("owner", crypt.Transcript{Segments: raw, Compressed: true})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if raw, err = json.Marshal(segments); err != nil {
+		f.t.Fatal(err)
+	}
+	return raw
+}
+
 // texts returns the words of each of the owner's conversations.
 func (f *handoverFixture) texts() []string {
 	f.t.Helper()
@@ -124,25 +141,16 @@ func (f *handoverFixture) texts() []string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	codec := crypt.New(conversationCodecKey)
 	texts := []string{}
 	for _, doc := range docs {
 		if doc.Data()["transcript_segments"] == nil {
 			continue
 		}
-		raw, err := json.Marshal(map[string]any{"base64": doc.Data()["transcript_segments"]})
-		if err != nil {
-			f.t.Fatal(err)
-		}
-		segments, err := codec.Decode("owner", crypt.Transcript{Segments: raw, Compressed: true})
-		if err != nil {
-			f.t.Fatal(err)
-		}
 		var lines []struct {
 			Text string `json:"text"`
 		}
-		if raw, err = json.Marshal(segments); err != nil || json.Unmarshal(raw, &lines) != nil {
-			f.t.Fatal(err)
+		if json.Unmarshal(f.segments(doc.Data()), &lines) != nil {
+			f.t.Fatal("odd transcript")
 		}
 		words := make([]string, len(lines))
 		for i, line := range lines {
@@ -240,6 +248,11 @@ func TestWordsLeftOutOnceStayOut(t *testing.T) {
 	f.send("", 124)
 	f.publish()
 	f.wantTexts("B100. A124. B124.")
+	if got := f.show(90, 111); got != 0 {
+		t.Fatalf("shown %v without the mark", got)
+	}
+	f.erase(60, 99)
+	f.allow()
 	if got := f.show(90, 111); got != 1 {
 		t.Fatalf("shown %v", got)
 	}
@@ -364,7 +377,7 @@ func TestShowWaitsForThePublicationThatHides(t *testing.T) {
 	shown := make(chan int, 1)
 	f.bucket().during = func() {
 		go func() {
-			n, err := f.gpu.store.ShowHidden(t.Context(), "owner", 90, 131)
+			n, err := f.gpu.store.ShowHidden(t.Context(), "owner", 90, 131, f.writer())
 			if err != nil {
 				t.Error(err)
 			}

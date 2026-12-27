@@ -57,6 +57,14 @@ def entries():
             },
         ),
         DriverEntry(
+            'database.batch_pipeline_waiting_sound.waits',
+            base={'uid': 'owner', 'recordings': ['recording-1'], 'first': 2000000000.0, 'last': 2000001800.0},
+        ),
+        DriverEntry(
+            'database.batch_pipeline_waiting_sound.held',
+            base={'uid': 'owner', 'recording': 'recording-1', 'first': 2000000000.0, 'last': 2000001800.0},
+        ),
+        DriverEntry(
             'database.missing_target_placement_reads.committed_between',
             domains={'namespace': namespaces},
             base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},

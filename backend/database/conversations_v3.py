@@ -138,7 +138,7 @@ from database.conversations_v3_source_fence import (
 from config.firestore_read_levers import lever_enabled
 from utils.conversations import terminal_settled
 from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
-from utils.conversations.v3.deleted_copies import HIDES_SPEECH
+from utils.conversations.v3.deleted_copies import HIDES_SPEECH, NOTHING_HIDDEN, TERM_CUT, cut_by_owner
 from utils.conversations.v3 import (
     Conflict,
     SiblingReads,
@@ -3075,19 +3075,20 @@ def commit_projection(
                     claims.extend({'conversation_id': row['id'], **span} for span in spans)
                 if original_claims_changed(observed[rid], claims):
                     raise Conflict('source_changed')
+                claims = unique_claims(claims)
                 # The new speech is still owed to the next pass; leave purge decisions to that pass.
                 update = {
                     **(hold_patch if hold_patch.get(policy.SETTLE_UNTIL_FIELD) is not None else {}),
-                    'claims': unique_claims(claims),
+                    'claims': claims,
                     'v3_pending': True,
                     'v3_pending_since': observed[rid].get('v3_pending_since')
                     or recording.get('v3_pending_since')
                     or datetime.now(timezone.utc),
-                    **({HIDES_SPEECH: True} if deleted_copies.hides_speech(recording) else {}),
+                    **deleted_copies.stored(recording, claims, datetime.now(timezone.utc)),
                 }
                 if recording.get(SIZE_HELD):
                     # Held for size: its claims only, as below.
-                    update = {'claims': update['claims']}
+                    update = {'claims': claims, **deleted_copies.look_at_empty(observed[rid], claims)}
                 if not recording.get('_v3_rederive_live'):
                     update.update(
                         _source_quarantine_patch(recording, observed[rid], update['claims'], rows_by_id, existing)
@@ -3110,7 +3111,6 @@ def commit_projection(
                 raise Conflict('source_changed')
             wake_at = deferred_wakes.get(rid) if final or not clear_pending else None
             existing_pending_at = recording.get('v3_pending_since')
-            hides_speech = deleted_copies.hides_speech(recording)
             if not clear_pending and wake_at is not None and recording.get('v3_pending'):
                 wake_at = min(wake_at, existing_pending_at or wake_at)
             update = {
@@ -3131,14 +3131,15 @@ def commit_projection(
                     or existing_pending_at
                     or (datetime.now(timezone.utc) if recording.get('_v3_derive') and not final else None)
                 ),
-                'v3_audio_purge_pending': bool(recording.get('deleted_spans'))
+                # The end of a term is not enough: only its own step looks for sound that waits.
+                'v3_audio_purge_pending': bool(cut_by_owner(recording) or observed[rid].get('v3_audio_purge_pending'))
                 and final
                 and clear_pending
                 and not claims
                 and not recording.get('_v3_derive')
                 and not recording.get('v3_backfill_run')
                 and recording.get('status') == 'completed',
-                **({HIDES_SPEECH: hides_speech} if hides_speech or recording.get(HIDES_SPEECH) else {}),
+                **deleted_copies.stored(recording, claims, datetime.now(timezone.utc), whole=final and clear_pending),
                 **(backfill_conversion(recording) if recording.get('_v3_derive') else {}),
             }
             if recording.get('_v3_rederive_live'):
@@ -3149,7 +3150,7 @@ def commit_projection(
                 # Held for size (freeze_size_held): the plan saw only its claimed lines, so it cannot say the
                 # recording is done. It stays owed with its stored pending and purge fields, and its claims change
                 # only as the rows it already feeds change. Unchanged claims write nothing to the full document.
-                update = {'claims': claims}
+                update = {'claims': claims, **deleted_copies.look_at_empty(observed[rid], claims)}
             if not recording.get('_v3_rederive_live'):
                 update.update(_source_quarantine_patch(recording, observed.get(rid), claims, rows_by_id, existing))
             conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)
@@ -3416,6 +3417,7 @@ BACKFILL_TRACKED = (
     'deleted_spans',
     'v3_backfill_deleted_copies',
     HIDES_SPEECH,
+    *NOTHING_HIDDEN,
 )
 BACKFILL_SOURCES = frozenset({'omi', 'phone'})
 # Metadata page for planning an owner's window; a larger window is refused, never truncated.
@@ -3672,7 +3674,7 @@ def deleted_after_backfill(donor):
     if donor.get('v3_backfill_deleted_copies'):
         return True
     prior = donor.get('v3_backfill_prior') or {}
-    before = {s.get('conversation_id') for s in prior.get('deleted_spans') or []}
+    before = {TERM_CUT, *(s.get('conversation_id') for s in prior.get('deleted_spans') or [])}
     return any(s.get('conversation_id') not in before for s in donor.get('deleted_spans') or [])
 
 
@@ -3902,8 +3904,10 @@ def _go_audio_sources(rid, row, proven, donors, read):
     return sources, saved
 
 
-def go_purge_sources(uid, rid, *, firestore_client=None):
-    """The IDs Go Batch must finish and close before ``claim_audio_purge`` may erase the recording."""
+def go_purge_sources(uid, rid, *, owed=True, firestore_client=None):
+    """The IDs Go Batch must finish and close before ``claim_audio_purge`` may erase the recording.
+
+    ``owed=False`` asks before the erasure is owed."""
     client = firestore_client or get_firestore_client()
     conversations_ref = user_conversations(client, uid)
 
@@ -3912,10 +3916,10 @@ def go_purge_sources(uid, rid, *, firestore_client=None):
         return conversations_ref.document(cid).get().to_dict() or {}
 
     row = read(rid)
-    return frozenset(_go_sources(rid, row, read)[0]) if _audio_purge_due(row) else frozenset()
+    return frozenset(_go_sources(rid, row, read)[0]) if not owed or _audio_purge_due(row) else frozenset()
 
 
-def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), firestore_client=None):
+def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), waits=None, firestore_client=None):
     """Close the owner before prefix deletion so late sync cannot reuse it.
 
     A user deletion outranks record-WAL duplicate custody: the same commit that
@@ -3932,7 +3936,8 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     the rest before this returns. Where purges are dispatched
     (``defer_intake_purge``), the last commit also owes the later erasures of
     everything the caller is about to erase, in one row that also takes over
-    those of the recording's deleted cards. Returns False when the row is not
+    those of the recording's deleted cards. ``waits`` is asked in each transaction
+    whether something else keeps the row now. Returns False when the row is not
     purgeable, else an ``AudioPurgeClaim``.
     """
     client = firestore_client or get_firestore_client()
@@ -3945,7 +3950,7 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     def claim(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         intent = tombstones.document(rid).get(transaction=tx)
-        if not _audio_purge_due(row):
+        if not _audio_purge_due(row) or waits is not None and waits(client, uid, row, tx):
             return False, []
 
         @functools.cache

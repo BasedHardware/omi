@@ -23,8 +23,9 @@ import (
 // that reads one can show them.
 
 const (
-	// The two terms of hidden_until. The sound is renewed until then.
-	hiddenTerm  = "720 hours"
+	// hidden_until: 26 days after the deletion, and never less than 14 whole days. Then sessionprivacy.EndHidden erases
+	// the words and their sound. So they are gone 30 days after they were hidden, with four days for what delays the end.
+	hiddenTerm  = "624 hours"
 	hiddenLeast = "336 hours"
 	// The bucket's age rule must never reach a copy, also when a worker is down for some days.
 	hiddenCopyAge   = "72 hours"
@@ -236,10 +237,10 @@ const dueHiddenSQL = `WITH due AS (
 ) UPDATE hidden_speech h SET sound_due_at=statement_timestamp()+interval '` + hiddenRetry + `' FROM due
 	WHERE h.uid=due.uid AND h.chunk_key=due.chunk_key RETURNING h.uid,h.chunk_key`
 
-// KeepHiddenSound renews the staged audio of hidden words while they wait. The bucket deletes a copy by its age, and
-// its rule stays as it is. Nothing is renewed for an owner with E2EE or cloud sync off (sessionprivacy removes it), or
-// whose account waits for its deletion. If this stops, the bucket's rule applies again. It returns how many copies were
-// renewed and how many were already gone.
+// KeepHiddenSound renews the staged audio of hidden words for as long as they are here. The bucket deletes a copy by its
+// age, and its rule stays as it is. Nothing is renewed for an owner with E2EE or cloud sync off (sessionprivacy removes
+// it), or whose account waits for its deletion. If this stops, the bucket's rule applies again. It returns how many
+// copies were renewed and how many were already gone.
 func (s *Store) KeepHiddenSound(ctx context.Context) (renewed, lost int, err error) {
 	if there, tableErr := pg.HiddenSpeech(ctx, s.pool); tableErr != nil || !there {
 		return 0, 0, tableErr
@@ -288,21 +289,14 @@ func (s *Store) renewHidden(ctx context.Context, a queue.Admitting, key session.
 		return 0, 0, err
 	}
 	var old session.ObjectRef
-	var waits bool
-	err = tx.QueryRow(ctx, `SELECT object_uri,object_generation,hidden_until>statement_timestamp() FROM hidden_speech h
+	err = tx.QueryRow(ctx, `SELECT object_uri,object_generation FROM hidden_speech h
 		WHERE uid=$1 AND chunk_key=$2 AND object_uri IS NOT NULL AND erase_asked_at IS NULL AND `+keepsCopies+` FOR NO KEY UPDATE`,
-		a.Tenant(), key).Scan(&old.URI, &old.Generation, &waits)
+		a.Tenant(), key).Scan(&old.URI, &old.Generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, 0, nil
 	}
 	if err != nil {
 		return 0, 0, err
-	}
-	if !waits {
-		if _, err = tx.Exec(ctx, "UPDATE hidden_speech SET sound_due_at=NULL WHERE uid=$1 AND chunk_key=$2", a.Tenant(), key); err != nil {
-			return 0, 0, err
-		}
-		return 0, 0, tx.Commit(ctx)
 	}
 	now, err := s.HiddenSound.Renew(ctx, a, key, old)
 	if err != nil {

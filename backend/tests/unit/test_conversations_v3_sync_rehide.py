@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from utils.conversations.v3 import outline, planner, sync_repeats
+from utils.conversations.v3.deleted_copies import TERM_CUT
 
 T0 = datetime(2026, 3, 14, 9, 0, tzinfo=timezone.utc)
 NOW = T0 + timedelta(hours=2)
@@ -113,6 +114,17 @@ def test_deleted_live_segments_still_hide_their_stored_sync_copy():
     rebuilt = planner.build('synthetic', window_of(live_deleted, COPY), {'copy': COPY, 'live': live_deleted}, stored)
     # FIRST and SECOND were deleted from live and must not resurrect from the stored sync copy.
     assert texts(rebuilt) == [('live', THIRD), ('copy', ONLY_COPY)]
+
+
+@pytest.mark.parametrize('cut_by,shown', [('the owner', SECOND), (TERM_CUT, f'{FIRST} {SECOND}')])
+def test_only_the_owners_cut_takes_the_words_from_a_longer_stored_line(cut_by, shown):
+    """The end of a hidden term says nothing about this copy, so the finished conversation keeps its line whole."""
+    longer = rec('copy', 'sync:wal-1', [(0.5, 13.0, f'{FIRST} {SECOND}')])
+    stored = dict(planner.build('synthetic', window_of(longer), {'copy': longer}), status='completed')
+    live = rec('live', 'socket:0', [(0.0, 6.0, FIRST), (40.0, 46.0, THIRD)])
+    live['deleted_spans'] = [{'conversation_id': cut_by, 'start': T0, 'end': T0 + timedelta(seconds=6.2)}]
+    rebuilt = planner.build('synthetic', window_of(live, longer), {'copy': longer, 'live': live}, stored)
+    assert texts(rebuilt) == [('copy', shown), ('live', THIRD)]
 
 
 def test_all_live_segments_deleted_still_hides_their_stored_sync_copies():

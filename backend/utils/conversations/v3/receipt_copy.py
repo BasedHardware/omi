@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import datetime
 
 from utils.conversations.v3 import sync_repeats
+from utils.conversations.v3.deleted_copies import cut_by_owner
 from utils.sync.receipt_provenance import FILE
 
 # An exact, unique eight-word anchor tolerates different segment boundaries. Two clocks may be displaced
@@ -35,7 +36,7 @@ def paired_sources(members):
     """Only independent captures from one device and protection partition can enter receipt matching."""
     # The existing outline uses deleted speech to keep its copies hidden. Preserve that path
     # for the whole loaded group, even when a second, intact live recording shares its device.
-    if any(row.get('deleted_spans') for row in members):
+    if any(cut_by_owner(row) for row in members):
         return {}
     live = defaultdict(set)
     by_id = {}

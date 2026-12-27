@@ -523,7 +523,7 @@ def stretches(
             start = origin + timedelta(seconds=float(segment.get('start') or 0))
             end = origin + timedelta(seconds=max(float(segment.get('end') or 0), float(segment.get('start') or 0)))
             hidden = {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
-            if deleted_copies.hides(row, start, end):
+            if deleted_copies.left_out(row, start, end):
                 # Before the comparison with other recordings: their copy of these words is judged on its own.
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
                     spent.append(hidden)

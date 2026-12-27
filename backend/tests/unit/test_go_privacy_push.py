@@ -1,8 +1,9 @@
 """Exercise the Python writer boundaries with no network or service credentials."""
 
 import io
+from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 import requests
@@ -217,6 +218,28 @@ def test_close_is_true_only_when_workerd_says_nothing_waits(destination, monkeyp
     monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
     assert batch_go_privacy.close_conversation('fixture', 'conv') is False
     assert send.call_count == 2
+
+
+def test_what_of_a_recording_still_waits_in_go(destination, monkeypatch):
+    sent = Mock(return_value=b'{"version":1,"until":1766700000,"sound_waits":true}')
+    monkeypatch.setattr(batch_go_privacy, '_send', sent)
+    until = datetime.fromtimestamp(1766700000, timezone.utc)
+    assert batch_go_privacy.still_in_go('fixture', ['recording', 'merged'], 1.5, 60) == (until, True)
+    sent.assert_called_once_with(
+        ('https://fixture.invalid/internal/batch/privacy/hidden-until', 'fixture-audience'),
+        {'uid': 'fixture', 'recordings': ['recording', 'merged'], 'first': 1.5, 'last': 60},
+        answer=True,
+    )
+    sent.return_value = b'{"version":1,"until":0,"sound_waits":false}'
+    assert batch_go_privacy.still_in_go('fixture', ['recording', 'merged'], 1.5, 60) == (None, False)
+
+    # With the notices off nobody can say it. Without Go there is nothing to say.
+    monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
+    with pytest.raises(RuntimeError):
+        batch_go_privacy.still_in_go('fixture', ['recording', 'merged'], 1.5, 60)
+    monkeypatch.delenv('GO_BATCH_WORKERD_URL')
+    assert batch_go_privacy.still_in_go('fixture', ['recording', 'merged'], 1.5, 60) == (None, False)
+    assert sent.call_count == 2
 
 
 def test_a_workerd_that_does_not_answer_holds_up_one_close_not_every_one(destination, monkeypatch):

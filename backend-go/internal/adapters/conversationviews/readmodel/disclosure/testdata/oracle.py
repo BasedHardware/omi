@@ -20,6 +20,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 from utils.conversations import media_disclosure
+from utils.conversations.v3.deleted_copies import TERM_CUT
 
 UID = 'synthetic-uid-1'
 T0 = datetime(2026, 12, 1, 10, 0, 0, 250000, tzinfo=timezone.utc)
@@ -107,7 +108,7 @@ def recording(rng, others):
             row['claims'].append(claim(rng, rng.choice(others), edges(rng, inside=False)))
     if rng.random() < 0.3:
         row['deleted_spans'] = [
-            {'start': stamp(rng, a), 'end': stamp(rng, b)}
+            {'start': stamp(rng, a), 'end': stamp(rng, b)} | ({'conversation_id': TERM_CUT} if b in (20, 45) else {})
             for a, b in (edges(rng, inside=False) for _ in range(rng.choice([0, 1, 1, 2])))
         ]
     if rng.random() < 0.12:
@@ -215,13 +216,27 @@ def scenario(rng):
     return store, card
 
 
+def hiding(rng, count):
+    """Random cards again, over recordings of which some hide speech or did."""
+    for _ in range(count):
+        store, card = scenario(rng)
+        for path, row in store.items():
+            if path[2:3] == ('conversations',) and rng.random() < 0.7:
+                row['v3_hides_speech'] = rng.random() < 0.8
+        yield store, card
+
+
 def around_hidden_speech():
     """Two claims of the card on one recording, and between them a hole where deleted speech was hidden."""
 
     def line(start, end):
         return {'id': f's{start}', 'start': float(start), 'end': float(end), 'text': 'Synthetic line.', 'is_user': True}
 
+    def cut(**of):
+        return {'v3_hides_speech': False, 'deleted_spans': [{'start': at(20), 'end': at(40), **of}]}
+
     outside, inside = [line(0, 10), line(10, 20), line(40, 60)], [line(0, 20), line(25, 35), line(40, 60)]
+    ended, deleted = cut(conversation_id=TERM_CUT), cut(conversation_id='gone')
     for hides, stored, neighbour, marked in [
         ({}, outside, None, False),
         ({'v3_hides_speech': True}, outside, None, False),
@@ -229,6 +244,9 @@ def around_hidden_speech():
         ({'v3_hides_speech': True}, inside, None, False),
         ({'v3_hides_speech': True}, outside, 'n1', False),
         ({'v3_hides_speech': True}, outside, 'n1', True),
+        (ended, outside, None, False),
+        (ended, inside, None, False),
+        (deleted, outside, None, False),
     ]:
         windows = [('c', 0, 20), ('c', 40, LENGTH)] + ([(neighbour, 25, 35)] if neighbour else [])
         claims = [{'conversation_id': cid, 'start': at(a), 'end': at(b)} for cid, a, b in windows]
@@ -241,6 +259,21 @@ def around_hidden_speech():
         yield store, {
             'id': 'c', 'started_at': at(0), 'finished_at': at(LENGTH), 'status': 'completed', 'v3_recording_ids': ['r0'],
             'structured': {'title': 'Synthetic title'}, 'transcript_segments': stored,
+        }  # fmt: skip
+    whole = [{'conversation_id': 'c', 'start': at(0), 'end': at(LENGTH)}]
+    for donor in ({}, ended, deleted):
+        store = {
+            ('users', UID): {'created_at': at(-3600)},
+            ('users', UID, 'conversations', 'r0'): {
+                'id': 'r0', 'recording': True, 'claims': whole, 'sync_merged_from': ['r1'],
+            },
+            ('users', UID, 'conversations', 'r1'): {
+                'id': 'r1', 'recording': True, 'deleted': True, 'sync_merged_into': 'r0', **donor,
+            },
+        }  # fmt: skip
+        yield store, {
+            'id': 'c', 'started_at': at(0), 'finished_at': at(LENGTH), 'status': 'completed', 'v3_recording_ids': ['r1'],
+            'structured': {'title': 'Synthetic title'}, 'transcript_segments': outside,
         }  # fmt: skip
 
 
@@ -272,7 +305,8 @@ def answer(store, card):
 def main(count=200, seed=9191, out=None):
     rng = random.Random(int(seed))
     cases = []
-    for store, card in [*(scenario(rng) for _ in range(int(count))), *around_hidden_speech()]:
+    more = hiding(random.Random(int(seed) + 1), int(count) // 4)
+    for store, card in [*(scenario(rng) for _ in range(int(count))), *around_hidden_speech(), *more]:
         given = {'/'.join(path[2:]): encode(doc) for path, doc in store.items()}
         cases.append({'store': given, 'card': encode(card), **answer(store, card)})
     path = out or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'oracle.json')
