@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+from fastapi import HTTPException
 import pytest
 
 from database import conversations_v3_context, conversations_v3_live, processing_attention, summary_ready_push
@@ -104,9 +105,10 @@ def _day_recap(world):
     world.patch(notifications.daily_summaries_db, get_daily_summary_by_date=lambda *_a: None)
     world.patch(notifications, deserialize_conversations=lambda rows: _seen_rows(UID, rows))
     now = datetime.now(timezone.utc)
-    with pytest.raises(_Seen) as seen:
-        notifications._generate_and_store_daily_summary(UID, 'x', now - timedelta(days=9), now)
-    return seen.value
+    try:
+        return notifications._generate_and_store_daily_summary(UID, 'x', now - timedelta(days=9), now)
+    except _Seen as seen:
+        return seen
 
 
 def _asked_recap(world, asked):
@@ -121,9 +123,13 @@ def _asked_recap(world, asked):
     )
     world.patch(users.notification_db, get_user_time_zone=lambda _uid: None, get_all_tokens=lambda _uid: ['x'])
     world.patch(users.daily_summaries_db, get_daily_summary=lambda *_a: {'date': '2026-12-20'})
-    with pytest.raises(_Seen) as seen:
-        asked()
-    return seen.value
+    try:
+        return asked()
+    except _Seen as seen:
+        return seen
+    except HTTPException as error:  # The conversation had no other line, so the day has nothing to tell.
+        assert error.detail == 'No conversations found for 2026-12-20'
+        return error.detail
 
 
 def _recap_now(world):

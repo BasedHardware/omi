@@ -43,9 +43,9 @@ func TestJournalHidesTasksOfDeletedConversations(t *testing.T) {
 		_, changes := b.wire(t, reads)
 		return slices.Sorted(maps.Keys(changes))
 	}
-	// Six rows, the account marker, five tasks, three deletion markers, the marks of what is left, the open comparisons and
-	// the newest deletion.
-	const reads = 6 + 1 + 5 + 3 + 1 + 1 + 1
+	// Six rows, the account marker, five tasks, three deletion markers, the marks of what is left, the open comparisons, the
+	// newest marker and the newest one that is not of a merge.
+	const reads = 6 + 1 + 5 + 3 + 1 + 1 + 1 + 1
 	all := []string{"doomed", "erased", "live", "manual", "merged", "unstored"}
 	if got := shown(reads); !slices.Equal(got, all) {
 		t.Errorf("nothing deleted: %v", got)

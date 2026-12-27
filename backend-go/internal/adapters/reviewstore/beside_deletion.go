@@ -89,9 +89,9 @@ func goneFor(row map[string]any, origins []string, deleted docstore.DeletedSet, 
 // latestDeletion returns the marker of the last conversation that the owner deleted, or no row. The marker of a merge is
 // passed over. After too many of those it returns a row without a time, which counts as a deletion of any time.
 func latestDeletion(tx besideReads) ([]docstore.ScanRow, error) {
-	scan := docstore.GroupScan{Collection: deletionMarkers, Fields: markerFields(), Limit: markerPage,
+	scan := docstore.GroupScan{Collection: deletionMarkers, Fields: markerFields(), Limit: 1, // It is hardly ever a merge.
 		Orders: []docstore.ScanOrder{{Field: "deleted_at", Descending: true}}, DocumentIDDescending: true}
-	for read := 0; read < maxBeside; read += markerPage {
+	for read := 0; read < maxBeside; {
 		rows, err := tx.ScanChildren(nil, scan)
 		if err != nil {
 			return nil, errors.Join(docstore.ErrDeletionsUnread, err)
@@ -105,6 +105,8 @@ func latestDeletion(tx besideReads) ([]docstore.ScanRow, error) {
 		if scan, err = scan.AfterRow(rows[len(rows)-1]); err != nil {
 			return nil, errors.Join(docstore.ErrDeletionsUnread, err)
 		}
+		read += len(rows)
+		scan.Limit = min(markerPage, maxBeside-read)
 	}
 	return []docstore.ScanRow{{}}, nil
 }
