@@ -11,11 +11,11 @@ from google.cloud import firestore
 
 from database import (
     archive_links,
-    audio_erasure_debt,
     cap_hold_redrive as store,
     conversation_sources,
     conversation_tombstones,
 )
+from database.audio_erasure_debt import add_cap_window
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.batch_pipeline import go_session
 from utils.sync import cap_hold, cap_hold_erasure, cap_hold_recovery
@@ -207,7 +207,7 @@ def daily_page():
         }
         batch = client.batch()
         if done:
-            audio_erasure_debt.add_cap_window(
+            add_cap_window(
                 batch,
                 client,
                 start,
