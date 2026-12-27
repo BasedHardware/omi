@@ -50,10 +50,11 @@ func (t TenantReadTx) CurrentProfile(profile map[string]any) (map[string]any, er
 		delete(current, profileUserText)
 		return current, nil
 	}
+	var current map[string]any
 	if own := ProfileUserText(profile); own != "" {
-		return map[string]any{"profile_text": own, "source": "user_edit", "generated_at": profile["generated_at"]}, nil
+		current = map[string]any{"profile_text": own, "source": "user_edit", "generated_at": profile["generated_at"]}
 	}
-	return nil, nil
+	return current, nil
 }
 
 // profileWindow tells from which stamp on a deletion ends this text, and since when the database must
@@ -79,7 +80,15 @@ func ProfileUserText(profile map[string]any) string {
 	if profile["source"] == "user_edit" {
 		key = "profile_text"
 	}
-	text, _ := profile[key].(string)
+	return trimmed(profile[key])
+}
+
+// trimmed is a stored text without space around it. Anything else counts as no text.
+func trimmed(value any) string {
+	text, ok := value.(string)
+	if !ok {
+		return ""
+	}
 	return strings.TrimSpace(text)
 }
 
@@ -105,14 +114,14 @@ func SetProfileText(profile map[string]any, text, source any, current map[string
 // explorationReadAt tells since when a deletion can concern a text the Mac made from the profile it read
 // and new insights. It is unknown if the text it built on is not the one that is used now.
 func explorationReadAt(value any, current map[string]any, now time.Time) (time.Time, bool) {
-	text, _ := value.(string)
 	at := now.Add(-explorationTakes)
-	cut := strings.LastIndex(text, explorationSeparator)
-	if cut < 0 {
+	text, ok := value.(string)
+	base, _, built := strings.CutLast(text, explorationSeparator)
+	if !ok || !built {
 		return at, true
 	}
-	base, _ := current["profile_text"].(string)
-	if strings.TrimSpace(text[:cut]) == "" || !strings.HasPrefix(strings.TrimSpace(base), strings.TrimSpace(text[:cut])) {
+	base = strings.TrimSpace(base)
+	if base == "" || !strings.HasPrefix(trimmed(current["profile_text"]), base) {
 		return time.Time{}, false
 	}
 	if current["source"] == "user_edit" {
