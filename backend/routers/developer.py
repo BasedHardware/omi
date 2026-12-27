@@ -2860,7 +2860,10 @@ def delete_conversation_endpoint(
             )
 
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if conversation is None and conversation_tombstones.is_deleted(uid, conversation_id):
+    # A repeat finds the row hidden by the first request's tombstone and finishes that request's cleanup.
+    hidden = not conversation or conversation.get('deleted', False)
+    repeated = hidden and conversation_tombstones.is_deleted(uid, conversation_id)
+    if conversation is None and repeated:
         # A prior attempt may have purged the lake transcript blob before failing
         # with 503; fall back to the raw parent row so retries can finish cleanup.
         try:
@@ -2869,7 +2872,7 @@ def delete_conversation_endpoint(
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
             ) from error
-    gone = is_pre_pairing_quarantined(conversation) or not conversation or conversation.get('deleted', False)
+    gone = is_pre_pairing_quarantined(conversation) or not conversation or (hidden and not repeated)
     if gone or conversation.get('sync_merged_into'):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
@@ -2878,6 +2881,8 @@ def delete_conversation_endpoint(
     # Lazy: keep developer routes off the merge/memory import graph so stubbed
     # ``utils.memory.*`` tests can load this module without a complete retraction_scope.
     import os
+
+    from database import merged_sources
     from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
     from database.legal_holds import (
         DestructiveGateTakeover,
@@ -2940,17 +2945,17 @@ def delete_conversation_endpoint(
                 if not cascade:
                     conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True, owes=scope)
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
-                source_ids = list(conversation.get('sync_merged_from') or [])
+                source_ids = merged_sources.named_by(conversation)
                 if os.getenv('BUCKET_CANONICAL_AUDIO'):
                     try:
                         raw = conversations_db.get_conversation_raw_snapshot(
-                            uid, conversation_id, field_paths=['sync_merged_from']
+                            uid, conversation_id, field_paths=list(merged_sources.NAMES)
                         )
                     except Exception as error:
                         raise HTTPException(
                             status_code=503, detail='Conversation storage deletion is busy, please retry'
                         ) from error
-                    source_ids = list((raw or {}).get('sync_merged_from') or [])
+                    source_ids = merged_sources.named_by(raw or {})
                 try:
                     delete_privacy_conversation_audio(
                         uid,
@@ -2998,6 +3003,8 @@ def delete_conversation_endpoint(
             status_code=409,
             detail='Conversation changed during deletion; refresh and retry',
         ) from error
+    except conversation_tombstones.SourcesUndecided as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
     except (
         DestructiveGateTakeover,
         DestructiveOperationInProgress,

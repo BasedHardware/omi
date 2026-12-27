@@ -687,3 +687,40 @@ def test_a_failed_completion_notes_wake_never_skips_the_committed_follow_ups(rec
     assert row.get().to_dict()['due_at'] == NOW + 5
     f.store._mirror.assert_called()
     f.store._settle_allowance.assert_called_once()
+
+
+@pytest.mark.parametrize('eager', [False, True])
+def test_released_record_replay_never_enqueues_or_expedites_notes(recording, monkeypatch, eager):
+    f = recording
+    monkeypatch.setenv('RECORD_NOTES_EAGER_ENABLED', str(eager))
+    row = _sealed_live(f)
+    expedite = Mock(side_effect=AssertionError('release expedited ordinary notes'))
+    monkeypatch.setattr(FirestoreEnrichmentOutbox, 'expedite', expedite)
+    for sid in f.binding.segment_ids:
+        entry = f.client.rows[f.store.ref('results', sid).path]
+        entry['backlog_release'] = True
+        # A stale follow-up may already have read a pre-fix receipt.
+        entry['projection'].update(enrichment_required=True, record_notes_deferred=True)
+        f.store.mark_enrichment(sid, f.binding, NOW, 'capture', 'en', policy=POLICY)
+        receipt = f.store.ref('results', sid).get().to_dict()['projection']
+        assert receipt['state'] == 'ready' and receipt['silent_redrive'] and not receipt['enrichment_required']
+    assert f.store.complete('last', f.binding, NOW, f.accounting, policy=POLICY)
+    assert not row.get().exists
+    expedite.assert_not_called()
+    f.wake.assert_not_called()
+
+
+def test_released_sibling_does_not_inherit_ordinary_deferred_notes(recording):
+    f = recording
+    f.store.mark_enrichment('first', f.binding, NOW, 'capture', 'en', policy=POLICY)
+    extra = f.conversation.parent.document('released')
+    extra.create({'status': 'completed'})
+    entry = f.client.rows[f.store.ref('results', 'last').path]
+    entry['backlog_release'] = True
+    entry['projection'].update(conversation_id='released')
+    f.store.ready('last', f.binding, NOW, policy=POLICY)
+    result = f.store.complete('last', f.binding, NOW, f.accounting, policy=POLICY)
+    assert set(result['updated_memories']) == {'capture', 'released'}
+    outbox = f.client.collection(reprocess.COLLECTION)
+    assert outbox.document(reprocess.key(f.binding.owner_id, 'capture')).get().exists
+    assert not outbox.document(reprocess.key(f.binding.owner_id, 'released')).get().exists

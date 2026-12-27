@@ -94,12 +94,14 @@ class ReadOnlyRef:
 def test_the_whole_run_only_reads(monkeypatch, capsys):
     marker = {'deleted_at': datetime(2026, 12, 1, tzinfo=timezone.utc)}
     rows = {f'users/u1/deleted_conversations/{name}': marker for name in ('live', 'hidden', 'gone')}
+    rows['users/u1/deleted_conversations/owed'] = {**marker, 'erase_owed': True}
+    rows['users/u1/conversations/owed'] = {'deleted': True}
     rows |= {'users/u1/conversations/live': {}, 'users/u1/conversations/hidden': {'deleted': True}}
     before = {path: dict(row) for path, row in rows.items()}
     monkeypatch.setattr(cleanup, 'runtime_client', lambda: ReadOnlyRef(rows))
     assert cleanup.main([]) == 0
     out = capsys.readouterr().out
-    for state in ('live', 'soft_deleted', 'gone'):
+    for state in ('live', 'soft_deleted', 'erase_owed', 'gone'):
         assert f'conversation_{state}=1' in out
     assert rows == before
 

@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from utils.conversations.search import ConversationSearchUnavailableError, search_conversations
+from utils.retrieval.lexical_recall import PLAIN_SEARCH_CUTOFF_MS
 
 
 def test_search_conversations_typesense_timeout_failsoft():
@@ -87,3 +88,98 @@ def test_keyword_helper_can_surface_degradation(monkeypatch):
     assert search.keyword_search_conversation_ids('uid', 'topic') == []
     with pytest.raises(ConversationSearchUnavailableError):
         search.keyword_search_conversation_ids('uid', 'topic', raise_on_error=True)
+
+
+@pytest.mark.parametrize(
+    'query, guarded',
+    [
+        ('one', False),
+        ('one two', False),
+        ('one two three', False),
+        ('one two three four', False),
+        ('  a   b   c   d   e  ', False),
+        ('one two three four five six', True),
+        ('  a   b\tc   d   e  f  ', True),
+        ('one two three four five six seven eight', True),
+        ('東京出張の日程調整下半期開発計画会議', False),
+        ('', False),
+        ('*', False),
+    ],
+)
+def test_plain_search_parameters(monkeypatch: pytest.MonkeyPatch, query: str, guarded: bool):
+    monkeypatch.delenv('OMI_LONG_PLAIN_SEARCH_GUARD_ENABLED', raising=False)
+    with patch('utils.conversations.search.client') as client:
+        search = client.collections['conversations'].documents.search
+        search.return_value = {'hits': []}
+        search_conversations('owner', query, include_discarded=False, start_date=100, end_date=200)
+        expected = {
+            'q': query.strip() or '*',
+            'query_by': 'structured.overview, structured.title',
+            'filter_by': 'userId:=owner && discarded:=false && created_at:>=100 && created_at:<=200',
+            'sort_by': 'created_at:desc',
+            'per_page': 10,
+            'page': 1,
+            'search_cutoff_ms': PLAIN_SEARCH_CUTOFF_MS,
+        }
+        if guarded:
+            expected.update(num_typos=1, min_len_1typo=7, prefix=False)
+        search.assert_called_once_with(expected)
+
+
+@pytest.mark.parametrize('off', ['false', '0', 'off', 'no'])
+def test_plain_search_kill_switch_is_read_per_call(monkeypatch: pytest.MonkeyPatch, off: str):
+    query = 'one two three four five six'
+    with patch('utils.conversations.search.client') as client:
+        search = client.collections['conversations'].documents.search
+        search.return_value = {'hits': []}
+        monkeypatch.delenv('OMI_LONG_PLAIN_SEARCH_GUARD_ENABLED', raising=False)
+        search_conversations('owner', query)
+        guarded = search.call_args.args[0]
+        monkeypatch.setenv('OMI_LONG_PLAIN_SEARCH_GUARD_ENABLED', off)
+        search_conversations('owner', query)
+        baseline = search.call_args.args[0]
+        assert not {'num_typos', 'min_len_1typo', 'prefix'}.intersection(baseline)
+        assert guarded == dict(baseline, num_typos=1, min_len_1typo=7, prefix=False)
+
+
+@pytest.mark.parametrize(
+    'query, switch, guard, elapsed, outcome, over_4s',
+    [
+        ('one two three four five six', 'true', 'applied', 4.0, 'ok', 'true'),
+        ('one two three four five six', 'off', 'disabled', 3.99, 'ok', 'false'),
+        ('short', 'true', 'not_applicable', 0.1, 'ok', 'false'),
+        ('one two three four five six', 'true', 'applied', 5.0, 'timeout', 'true'),
+        ('one two three four five six', 'off', 'disabled', 4.1, 'cutoff', 'true'),
+    ],
+)
+def test_plain_search_counter(
+    monkeypatch: pytest.MonkeyPatch, query: str, switch: str, guard: str, elapsed: float, outcome: str, over_4s: str
+):
+    monkeypatch.setenv('OMI_LONG_PLAIN_SEARCH_GUARD_ENABLED', switch)
+    with (
+        patch('utils.conversations.search.client') as client,
+        patch('utils.conversations.search.time') as clock,
+        patch('utils.conversations.search.OMI_CONVERSATION_PLAIN_SEARCH_TOTAL') as counter,
+    ):
+        clock.monotonic.side_effect = [0, elapsed]
+        search = client.collections['conversations'].documents.search
+        search.return_value = {'hits': [], 'search_cutoff': outcome == 'cutoff'}
+        if outcome == 'timeout':
+            search.side_effect = TimeoutError('Read timed out')
+        if outcome == 'ok':
+            search_conversations('owner', query)
+        else:
+            with pytest.raises(ConversationSearchUnavailableError):
+                search_conversations('owner', query)
+        counter.labels.assert_called_once_with(long_query_guard=guard, over_4s=over_4s)
+        counter.labels.return_value.inc.assert_called_once_with()
+
+
+def test_empty_plain_search_without_filters_skips_index_and_counter():
+    with (
+        patch('utils.conversations.search.client') as client,
+        patch('utils.conversations.search.OMI_CONVERSATION_PLAIN_SEARCH_TOTAL') as counter,
+    ):
+        assert search_conversations('owner', '  ')['items'] == []
+        client.collections.__getitem__.assert_not_called()
+        counter.labels.assert_not_called()
