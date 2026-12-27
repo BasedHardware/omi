@@ -431,6 +431,13 @@ func releaseChosen(ctx context.Context, tx pgx.Tx, uid, digest string, plan Audi
 	return state, done, reserve(ctx, tx, uid, digest, plan.period(), state, 0)
 }
 
+func (mode releaseMode) pausedState() (string, error) {
+	if mode.Rate > 0 {
+		return "", errors.New("uncompared paid release paused")
+	}
+	return "waiting_choice", nil
+}
+
 // processHeld is ProcessHeld with a release mode.
 func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, mode releaseMode) (userstail.Backlog, released, error) {
 	var out userstail.Backlog
@@ -452,11 +459,9 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 			return prior
 		}
 		if s.PauseUncomparedHeld && !mode.DryRun {
-			if mode.Rate > 0 {
-				return errors.New("uncompared paid release paused")
-			}
-			out.State = "waiting_choice"
-			return nil
+			state, err := mode.pausedState()
+			out.State = state
+			return err
 		}
 		remaining, known, err := releasable(ctx, tx, uid, plan)
 		if err != nil {
