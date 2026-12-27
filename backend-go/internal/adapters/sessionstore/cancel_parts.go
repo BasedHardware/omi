@@ -37,6 +37,13 @@ const neverWritten = `COALESCE((c.result_revision IS NULL AND (c.state<>'complet
 	OR (s.flushed=0 AND s.first_flush_started_at IS NULL)
 	OR c.metadata ? 'phone_retry_blocked',false)`
 
+// mayStartAgain is a failed chunk that can still bring text without a new upload: a covered release
+// reopens one whose hold ran out, and RetrySecondErrors and Recover send one again. All of them need
+// the stored copy, so its age ends this.
+const mayStartAgain = `COALESCE(c.state='failed' AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL AND ` + copyKept + `
+	AND (` + expiredHold + ` OR c.metadata ? 'second_error_due'
+		OR (c.authorized_at IS NOT NULL AND NOT COALESCE(c.metadata ? 'failure_reason',false))),false)`
+
 // sharedChunk is audio that another upload brought too, and whose owner did not delete that one.
 // An upload that is still arriving counts, and one whose receipt keeps an original with this audio.
 const sharedChunk = `(EXISTS (SELECT FROM unnest(c.upload_ids) AS u(handle) WHERE u.handle<>$2
@@ -46,7 +53,8 @@ const sharedChunk = `(EXISTS (SELECT FROM unnest(c.upload_ids) AS u(handle) WHER
 
 // As in statusSQL, look the handle up before filtering by owner.
 const cancelPartsSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,kind,state,result,result_revision,metadata,
-			upload_ids,staging_purge_at,object_uri FROM session_chunks WHERE upload_ids @> ARRAY[$2::text]),
+			upload_ids,staging_purge_at,staging_purge_if_refused_at,object_uri,object_generation,received_at,settled_at,
+			authorized_at,allowance_deadline FROM session_chunks WHERE upload_ids @> ARRAY[$2::text]),
 		others AS MATERIALIZED (SELECT r.handle,r.keys FROM session_external_receipts r WHERE r.uid=$1 AND r.handle<>$2
 			AND r.keys && ARRAY(SELECT c.chunk_key FROM c WHERE c.uid=$1)
 			AND (r.committed OR EXISTS (SELECT FROM session_external_parts p
@@ -55,7 +63,7 @@ const cancelPartsSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,
 		` + stoppedBy + `,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(` + deletedBinding + `,false),
 		` + publishedText + `,` + neverWritten + `,
-		c.state IN ('silent','failed') OR (c.state='complete' AND c.result IS NULL),
+		(c.state IN ('silent','failed') OR (c.state='complete' AND c.result IS NULL)) AND NOT ` + mayStartAgain + `,
 		c.kind<>'external_upload' OR s.journal_generation IS NOT NULL OR COALESCE(c.metadata ?| ` + serverHeldKeys + `,false),
 		` + sharedChunk + `,
 		` + stagedLeft + ` AND (s.deleted_at IS NOT NULL OR COALESCE(c.metadata->'owner_cancelled' ? $2,false)),
@@ -69,7 +77,7 @@ type cancelPart struct {
 	Deleted, Deleting bool
 	// Published text is in a conversation. Unwritten text is proven to be in none. Neither may hold.
 	Published, Unwritten bool
-	// Ended work brings no text any more.
+	// Ended work brings no text any more, unless its audio is sent again.
 	Ended bool
 	// Held is audio that another server record keeps too, and Shared that another upload brought too.
 	Held, Shared bool

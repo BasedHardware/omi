@@ -442,14 +442,18 @@ What ends `in_progress`:
 | --- | --- |
 | Text that is ready, or a write without an answer | The next publication pass, normally seconds: `already_processed` |
 | A part still being computed beside published text | Its result or its last retry: `already_processed` |
+| A failed part beside published text that can start again: its hold ran out, a last vendor try is due, or it failed without a reason and chunk recovery may send it | That work, or the age of its stored copy, at most 14 days: `already_processed` |
 | A deletion of the conversation | The conversation cleanup, every 15 seconds: `not_found` |
 | Copies of a stopped upload (`cancelled`, not `erased`) | The staging cleanup, every 15 seconds. A worker that was sending keeps its copy until its lease ends, at most 15 minutes. A hold keeps it until it is lifted |
-| A piece that another upload also brought | That piece's publication: `already_processed` |
+| A piece that another upload also brought | That piece's publication: `already_processed`. If the piece ends without text, the wait has no end yet |
+
+Seconds of a piece that was waiting or at a worker go back to the owner's allowance. Those of text that was
+already finished stay used, as for a conversation that is deleted later.
 
 | Rule | Test |
 | --- | --- |
 | Every state before publication stops, its copy is erased, and no card appears | `TestOwnerCancelStopsAnUploadWithoutPublishedText`, `TestOwnerCancelBeforeACardIsOpened` |
-| Published text stays and is named, once nothing more can come | `TestOwnerCancelLeavesPublishedText`, `TestOwnerCancelWaitsForTheRestOfAPublishedUpload`, `TestOwnerCancelDuringAPublicationNamesItsCard` |
+| Published text stays and is named, once nothing more can come | `TestOwnerCancelLeavesPublishedText`, `TestOwnerCancelWaitsForTheRestOfAPublishedUpload`, `TestOwnerCancelWaitsForAPartThatMayStartAgain`, `TestOwnerCancelNamesWhatALaterReleaseBrought`, `TestOwnerCancelDuringAPublicationNamesItsCard` |
 | A write without an answer is never taken for no write, and no later text is lost behind it | `TestOwnerCancelWaitsForAWriteWithoutAnAnswer`, `TestOwnerCancelKeepsTheTextOfOtherUploads` |
 | Only a live conversation is named | `TestOwnerCancelNamesOnlyALiveConversation` |
 | An empty card that its owner changed stays | `TestOwnerCancelLeavesACardThatItsOwnerChanged` |
