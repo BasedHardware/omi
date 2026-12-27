@@ -481,6 +481,19 @@ class TestCountryEndpoints(unittest.TestCase):
         self.assertNotIn("error", data)
         self.assertIn("no land borders", data["result"])
 
+    def test_sri_lanka_has_no_land_border(self):
+        response = self.client.post("/tools/get_border_countries", json={"country": "LKA"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no land borders", response.json()["result"])
+
+    def test_land_borders_are_reciprocal(self):
+        from data import COUNTRIES_DB
+        borders = {country["cca3"]: country["borders"] for country in COUNTRIES_DB}
+        for origin, neighbors in borders.items():
+            for neighbor in neighbors:
+                with self.subTest(origin=origin, neighbor=neighbor):
+                    self.assertIn(origin, borders[neighbor])
+
     def test_get_border_countries_unknown(self):
         """Unknown country returns structured error."""
         resp = self.client.post("/tools/get_border_countries", json={"country": "Narnia"})
