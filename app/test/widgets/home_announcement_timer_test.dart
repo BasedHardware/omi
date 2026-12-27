@@ -188,6 +188,7 @@ void main() {
         tester.view.physicalSize = const Size(890, 626);
         await settleRenderFrames(tester, frames: 12);
         expect(askBar, findsNothing, reason: 'Ask Omi is beside it');
+        expect(find.descendant(of: find.byType(HomePage), matching: find.text('Today')), findsOneWidget);
         expect(tester.getRect(find.byType(ChatPage)), const Rect.fromLTRB(445, 0, 890, 626));
         expect(find.byKey(const Key('chat_close')), findsNothing, reason: 'nothing opened it');
         expect(find.byType(ConversationDetailPage), findsNothing);

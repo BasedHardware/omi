@@ -9,6 +9,7 @@ import type { ActionItem } from '@/types/conversation';
 interface TaskListViewProps {
   // The rows to show, already narrowed by searchQuery. TaskHub resolves focusedIndex
   // against these same rows (pending first, then completed), so do not filter them here.
+  complete: boolean;
   pendingTasks: ActionItem[];
   completedTasks: ActionItem[];
   showCompleted: boolean;
@@ -28,6 +29,7 @@ interface TaskListViewProps {
 }
 
 export function TaskListView({
+  complete,
   pendingTasks,
   completedTasks,
   showCompleted,
@@ -45,6 +47,8 @@ export function TaskListView({
   onEnterSelectionMode,
 }: TaskListViewProps) {
   const isEmpty = pendingTasks.length === 0 && completedTasks.length === 0;
+
+  if (isEmpty && !complete) return null;
 
   if (isEmpty && !searchQuery) {
     return (
@@ -92,7 +96,7 @@ export function TaskListView({
           ))}
         </AnimatePresence>
 
-        {pendingTasks.length === 0 && (
+        {complete && pendingTasks.length === 0 && (
           <div className="px-4 py-8 text-center text-text-tertiary text-sm">
             No pending tasks
           </div>
