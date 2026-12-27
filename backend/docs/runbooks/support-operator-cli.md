@@ -41,6 +41,24 @@ python scripts/support/ops.py --ticket 215476871538429 --actor "Aryan Gupta" \
   --reason "DSAR litigation hold" --agent support-vm hold status <uid>
 ```
 
+## Upload status
+
+`uploads status <uid>` is read-only and rejects `--apply`. Use the ticket, actor, reason and agent flags above
+and set `OMI_ENV_STAGE` for the deployment. It counts stored sync upload receipts for one account, excluding
+owner cancellations. Dates are UTC creation times of the receipts. A receipt can span many pieces.
+
+- Finished means the ledger marked the upload completed. It says nothing about visibility on Home.
+- Waiting at the gate means all remaining pieces have results and at least one is provider backlog.
+  This reports the queue, without checking whether the live release gate is open.
+- Held includes partial receipts, allowance and vendor holds, privacy blocks and parked or quarantined work.
+- Failed includes failed receipts, missing artifacts and dead jobs except retained holds.
+- Other work is processing. Unresolved or foreign piece references show as unknown.
+
+`truncated` means the scan reached its limit of 10,000 receipts in document order.
+Then `newest` is null, and group dates and counts cover only the scanned receipts. At most 20,000 distinct job documents
+are read, newest uploads first. When `pieces_capped` is true, unexamined jobs also count as unknown.
+The command never polls or retries an upload.
+
 ## Legal holds
 
 A legal hold blocks Omi's destructive paths for one account (the app delete route only; the developer API conversation delete does not check holds yet): account wipe,

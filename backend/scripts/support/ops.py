@@ -20,6 +20,7 @@ cloud credentials, for holds, retention checks, DSAR exports and account operati
     python scripts/support/ops.py --ticket T --actor A --reason R retention check UID [--conversation CID] [--month 2025-08]
     python scripts/support/ops.py --ticket T --actor A --reason R dsar export UID --approval NOTE_ID --apply
     python scripts/support/ops.py --ticket T --actor A --reason R account summary UID
+    python scripts/support/ops.py --ticket T --actor A --reason R uploads status UID
     python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit status UID
     python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit grant UID --hours 30 [--expires-days 30] --apply
     python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit revoke UID GRANT_ID --apply
@@ -59,7 +60,7 @@ sys.path.insert(0, str(ROOT))
 from database import support_actions  # noqa: E402
 from utils.staging_fence import PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES  # noqa: E402
 from utils.support import account, dsar_export, holds, plan_correction, retention, transcription_credit  # noqa: E402
-from utils.support import deleted_time, deletion_requests, early_recordings  # noqa: E402
+from utils.support import deleted_time, deletion_requests, early_recordings, uploads  # noqa: E402
 
 Handler = Callable[[argparse.Namespace, support_actions.ActionContext, support_actions.ActionRecord], dict[str, Any]]
 MODULES = (
@@ -71,6 +72,7 @@ MODULES = (
     account,
     transcription_credit,
     early_recordings,
+    uploads,
 )
 
 

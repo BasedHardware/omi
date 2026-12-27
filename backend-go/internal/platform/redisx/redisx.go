@@ -346,12 +346,23 @@ func roundTrip(ctx context.Context, cn *conn, args []string) (Value, error) {
 }
 
 func (c *Client) get(ctx context.Context) (*conn, error) {
-	select {
-	case cn := <-c.idle:
-		return cn, nil
-	default:
+	var stale error
+	for {
+		select {
+		case cn := <-c.idle:
+			if cn.alive() {
+				return cn, nil
+			}
+			stale = errors.Join(stale, cn.nc.Close())
+		default:
+			cn, err := c.dial(ctx)
+			if err != nil {
+				// A close error on a spent connection only matters beside a failed dial.
+				return nil, errors.Join(err, stale)
+			}
+			return cn, nil
+		}
 	}
-	return c.dial(ctx)
 }
 
 // dial opens and authenticates a new connection.

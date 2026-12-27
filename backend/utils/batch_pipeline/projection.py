@@ -45,6 +45,8 @@ from config.record_latency import recent_native_record
 from config.reliability_experiments import enabled as experiment
 from database import batch_pipeline_projection_release as projection_release, deleted_time
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay, ProjectionStore
+from database.batch_pipeline_projection_hold import note_deleted_output
+from database.batch_pipeline_projection_session import ProjectedOutputDeleted
 from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
 from utils.batch_pipeline.projection_receipts import followup_parts
@@ -778,7 +780,9 @@ class Projector:
                 else self.store.prepare_accounting(binding, self.clock())
             )
         if accounting is None:
-            self.store.hold_for_quarantine(segment_id, binding, self.clock(), policy=policy)
+            self.store.hold_for_quarantine(
+                segment_id, binding, self.clock(), policy=policy, settle_parked=self._settle_parked
+            )
             return None
         if not accounting.get('source_deleted'):
             with projection_phase('usage', policy, unit_key=segment_id):
@@ -825,6 +829,16 @@ class Projector:
                     # cannot count the same multipart unit again.
                     observe_full_completion(binding, result)
         return result
+
+    def _settle_parked(self, binding, held) -> bool:
+        try:
+            return self.complete_held(binding) is not None
+        except ProjectedOutputDeleted:
+            note_deleted_output(self.store.client, binding, held)
+            return False
+        except Exception as error:
+            logger.warning('event=batch_held_partial outcome=retry exception_type=%s', error_type(error))
+            return False
 
     def complete_held(self, binding):
         """Complete an upload as partial once its unprojected units are all held.
