@@ -104,10 +104,13 @@ def action_items_list_page_core(
             offset=offset,
             budget=budget,
         )
+        page, consumed, has_more = offset_page([i for i in fetched if not i.get("deleted", False)], limit)
+        visible = _visible_items(uid, page, budget=budget)
     except FailedPrecondition as e:
         raise_action_item_index_error(e)
-    page, consumed, has_more = offset_page([i for i in fetched if not i.get("deleted", False)], limit)
-    visible = _visible_items(uid, page, budget=budget)
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+        # A bare MCP list cannot flag a partial page or safely advance past unchecked rows.
+        raise _unavailable() from exc
     items = [clean_action_item(i) for i in visible]
     admitted = _admitted(items, max_response_chars)
     if admitted < len(items):

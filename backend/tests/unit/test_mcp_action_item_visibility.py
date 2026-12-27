@@ -5,10 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi import HTTPException, Response
 from google.api_core.exceptions import DeadlineExceeded
 
 from database import _client
 from database.firestore_retry import FIRESTORE_NO_RETRY
+from routers import mcp
 from utils.mcp_server import transport
 from utils.mcp_server.auth import MCPAuthContext
 from utils.mcp_server.errors import ToolExecutionError
@@ -175,3 +177,18 @@ def test_raw_source_timeout_has_retryable_status_but_other_errors_propagate(monk
     lookup.side_effect = RuntimeError('unexpected')
     with pytest.raises(RuntimeError, match='unexpected'):
         action_items.get_action_items('u', {})
+
+
+def test_rest_task_stream_timeout_is_retryable_instead_of_an_empty_page(monkeypatch):
+    query = MagicMock()
+    monkeypatch.setattr(action_items.action_items_db, 'db', query)
+    for method in ('collection', 'document', 'where', 'select', 'limit'):
+        getattr(query, method).return_value = query
+    query.stream.side_effect = DeadlineExceeded('slow task stream')
+    response = Response()
+    with pytest.raises(HTTPException) as error:
+        mcp.get_action_items(response, completed=False, uid='u')
+    assert error.value.status_code == 503
+    assert error.value.headers['Retry-After'] == mcp._REST_RETRY_AFTER
+    assert 'X-Next-Cursor' not in response.headers
+    assert query.stream.call_args.kwargs['timeout'] > 0
