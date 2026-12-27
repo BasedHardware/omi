@@ -38,19 +38,19 @@ struct SBOnboardingWidgetShape: Equatable {
 /// `SBOnboardingModel+Steps.swift`.
 @MainActor
 final class SBOnboardingModel: ObservableObject {
-  enum CaptureSelection: Equatable {
-    case onlyMeetings
-    case always
-
-    var audioRecordingMode: AssistantSettings.AudioRecordingMode {
-      switch self {
-      case .onlyMeetings: .onlyMeetings
-      case .always: .always
-      }
-    }
+  /// What the capture step offers, the default first. An account that signed in again keeps the
+  /// mode it had unless it picks another one.
+  static func captureChoices(
+    kept: AssistantSettings.AudioRecordingMode?
+  ) -> [AssistantSettings.AudioRecordingMode] {
+    let offered: [AssistantSettings.AudioRecordingMode] = [.onlyMeetings, .always]
+    guard let kept else { return offered }
+    return [kept] + offered.filter { $0 != kept }
   }
 
-  static let defaultCaptureSelection: CaptureSelection = .onlyMeetings
+  var keptRecordingMode: AssistantSettings.AudioRecordingMode? {
+    AssistantSettings.shared.keptAudioRecordingMode(of: RuntimeOwnerIdentity.currentOwnerId())
+  }
 
   enum Step: Int, CaseIterable {
     case promise, name, howHeard, language, role
@@ -773,8 +773,8 @@ final class SBOnboardingModel: ObservableObject {
 
   // MARK: capture choice → completes onboarding
 
-  func capture(_ selection: CaptureSelection) {
-    AssistantSettings.shared.audioRecordingMode = selection.audioRecordingMode
+  func capture(_ mode: AssistantSettings.AudioRecordingMode) {
+    AssistantSettings.shared.audioRecordingMode = mode
     complete()
   }
 
@@ -836,6 +836,15 @@ final class SBOnboardingModel: ObservableObject {
   func skip() {
     recordStepExit(skipped: true)
     finishOnboardingHandoff(clearOnboardingChatFlag: false)
+    showRecordingModeAfterSkip()
+  }
+
+  /// The question about recording was not answered. Someone without a mode of their own to come
+  /// back to has to see which one applies.
+  func showRecordingModeAfterSkip() {
+    guard keptRecordingMode == nil else { return }
+    let mode = CaptureListeningLogic.audioRecordingModeTitle(AssistantSettings.shared.audioRecordingMode)
+    OmiToastCenter.shared.notice("Audio recording: \(mode)", systemImage: "mic")
   }
 
   /// Replicates the essential real side-effects of the legacy handleOnboardingComplete().

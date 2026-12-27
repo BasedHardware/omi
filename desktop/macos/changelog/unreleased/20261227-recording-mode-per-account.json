@@ -1,0 +1,3 @@
+{
+  "change": "Fixed your recording mode being reset when you sign out and in again; each account on a Mac now keeps its own"
+}

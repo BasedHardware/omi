@@ -85,6 +85,12 @@ enum OnboardingFlow {
     return .resetForDifferentOwner
   }
 
+  /// The account that finished onboarding on this Mac and has not signed out since.
+  static func completionOwner(in defaults: UserDefaults = .standard) -> String? {
+    defaults.bool(forKey: DefaultsKey.hasCompletedOnboarding.rawValue)
+      ? defaults.string(forKey: completionOwnerKey) : nil
+  }
+
   static func markCompleted(for ownerID: String?, defaults: UserDefaults = .standard) {
     guard let ownerID, !ownerID.isEmpty else { return }
     defaults.set(ownerID, forKey: completionOwnerKey)

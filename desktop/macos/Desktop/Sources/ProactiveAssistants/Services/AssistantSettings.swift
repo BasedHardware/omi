@@ -15,7 +15,7 @@ class AssistantSettings {
   }
 
   nonisolated static let audioRecordingModeDefaultsKey = "audioRecordingMode"
-  /// The last mode that was not off. Sign-out removes it with the mode itself.
+  /// The last mode that was not off. It is put aside with the mode itself when its account leaves.
   nonisolated static let lastEnabledAudioRecordingModeDefaultsKey = "lastEnabledAudioRecordingMode"
 
   // MARK: - UserDefaults Keys
@@ -198,8 +198,19 @@ class AssistantSettings {
     UserDefaults.standard.set(mode.rawValue, forKey: Self.lastEnabledAudioRecordingModeDefaultsKey)
   }
 
+  /// Puts the mode of another account in place without announcing it. Without one, the default applies.
+  func replaceAudioRecordingMode(_ mode: AudioRecordingMode?, lastEnabled: String?) {
+    announcedAudioRecordingMode = mode ?? defaultAudioRecordingMode
+    UserDefaults.standard.set(lastEnabled, forKey: Self.lastEnabledAudioRecordingModeDefaultsKey)
+    if let mode {
+      UserDefaults.standard.set(mode.rawValue, forKey: Self.audioRecordingModeDefaultsKey)
+    } else {
+      UserDefaults.standard.removeObject(forKey: Self.audioRecordingModeDefaultsKey)
+    }
+  }
+
   /// Announces a mode written around the setter, such as `defaults write` from an automation, so
-  /// capture follows the same value the UI shows. Removing the key is a reset (sign-out), not a
+  /// capture follows the same value the UI shows. Removing the key is a reset, not a
   /// choice to record, so it is noted without starting capture.
   private func announcePersistedAudioRecordingModeIfNeeded() {
     let mode = audioRecordingMode

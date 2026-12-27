@@ -4,15 +4,13 @@ import XCTest
 
 @MainActor
 final class SBOnboardingCaptureSelectionTests: XCTestCase {
-  func testDefaultCaptureSelectionRecordsOnlyDuringMeetings() {
-    let selection = SBOnboardingModel.defaultCaptureSelection
-
-    XCTAssertEqual(selection.audioRecordingMode, .onlyMeetings)
+  func testOnlyMeetingsIsTheDefaultForSomeoneNew() {
+    XCTAssertEqual(SBOnboardingModel.captureChoices(kept: nil), [.onlyMeetings, .always])
   }
 
-  func testAlwaysSelectionMapsToAlwaysOn() {
-    let selection = SBOnboardingModel.CaptureSelection.always
-
-    XCTAssertEqual(selection.audioRecordingMode, .always)
+  func testSomeoneWhoSignedInAgainKeepsTheirModeByDefault() {
+    XCTAssertEqual(SBOnboardingModel.captureChoices(kept: .always), [.always, .onlyMeetings])
+    XCTAssertEqual(SBOnboardingModel.captureChoices(kept: .onlyMeetings), [.onlyMeetings, .always])
+    XCTAssertEqual(SBOnboardingModel.captureChoices(kept: .off), [.off, .onlyMeetings, .always])
   }
 }

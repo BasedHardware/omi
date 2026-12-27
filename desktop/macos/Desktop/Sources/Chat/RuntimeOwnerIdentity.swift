@@ -441,6 +441,7 @@ enum RuntimeOwnerIdentity {
     previousOwner: String?,
     nextOwner: String?
   ) async {
+    await AssistantSettings.shared.handOverAudioRecordingMode(from: previousOwner, to: nextOwner)
     guard previousOwner != nextOwner else {
       await RewindDatabase.shared.retargetEffectiveOwner(to: nextOwner)
       return
