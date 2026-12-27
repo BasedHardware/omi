@@ -389,7 +389,8 @@ def test_a_save_killed_at_any_step_leaves_no_audio_of_a_deleted_conversation_and
         with pytest.raises(Killed):
             save()
     world.on_settle = None
-    assert world.finished == 0 and world.states == {}
+    # Workerd records what was written before the save gives up its obligation, never after.
+    assert world.finished == 0 and list(world.states.values()) == (['saved'] * 2 if step == 'retire' else [])
     assert bool(_owed(world)) == (step not in ('owe', 'acknowledge'))
     if deleted:
         _delete_without_cascade(world, bucket)

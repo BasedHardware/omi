@@ -59,7 +59,8 @@ def test_pieces_that_stay_owed_never_keep_a_save_from_the_ones_behind_them(world
         world.row['transcript_segments'] = world.row['transcript_segments'][-3:]
     _save_until_settled(world, slow)
     # The first five outlast the limit in every save, yet each save settles one more piece for good.
-    assert list(world.states.values()) == [leading] * 5 + ['saved'] * 3 and len(slow.saves) == 3
+    assert [state for _, state in sorted(world.states.items())] == [leading] * 5 + ['saved'] * 3
+    assert len(slow.saves) == 3
 
 
 def test_a_dry_run_checks_every_piece_however_long_it_takes(world, slow):
