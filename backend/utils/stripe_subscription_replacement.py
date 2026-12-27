@@ -12,7 +12,7 @@ from config.plan_catalog import PAID_PLAN_TYPES
 from config.refactor_modes import uid_digest
 from database import promotion_redemptions, users as users_db
 from models.stripe_subscription_write import StripeHandover, StripeSubscriptionWrite
-from models.users import Subscription, SubscriptionStatus
+from models.users import PlanType, Subscription, SubscriptionStatus
 from utils import late_subscription_event, stripe_uid_heal, stripe as stripe_utils
 from utils.stripe_handover_retry import Decision
 from utils.executors import db_executor, run_blocking, stripe_executor
@@ -144,21 +144,49 @@ def _verified_handover(uid: str, hint: dict, project: Project) -> tuple[Subscrip
     return None
 
 
-def _paid_until(live: dict, sub: Subscription) -> int:
-    """Only a confirmed paid invoice can support continuity during a later provider outage."""
+def _paid_until(live: dict, sub: Subscription, previous: Subscription) -> int:
+    """Require a settled payment for at least the tier we would retain."""
+    if sub.plan != previous.plan and (previous.plan, sub.plan) != (PlanType.plus, PlanType.unlimited_v2):
+        return 0
     invoice = live.get('latest_invoice')
     if isinstance(invoice, str):
-        invoice = stripe.Invoice.retrieve(invoice)
+        invoice = stripe.Invoice.retrieve(invoice, expand=['charge'])
         if invoice.get('id') != live['latest_invoice']:
             return 0
     if (
-        invoice
-        and invoice.get('status') == 'paid'
-        and invoice.get('subscription', live['id']) == live['id']
-        and invoice.get('customer', live['customer']) == live['customer']
+        not invoice
+        or not invoice.get('id')
+        or invoice.get('status') != 'paid'
+        or invoice.get('paid') is not True
+        or type(invoice.get('amount_paid')) is not int
+        or invoice['amount_paid'] <= 0
+        or invoice.get('amount_remaining') != 0
+        or invoice.get('post_payment_credit_notes_amount', 0) != 0
+        or invoice.get('subscription') != live['id']
+        or invoice.get('customer') != live['customer']
     ):
-        return min(live['current_period_end'], sub.current_period_end or 0)
-    return 0
+        return 0
+    charge = invoice.get('charge')
+    if isinstance(charge, str):
+        charge = stripe.Charge.retrieve(charge)
+        if charge.get('id') != invoice['charge']:
+            return 0
+    if (
+        not charge
+        or not charge.get('id')
+        or charge.get('customer') != live['customer']
+        or charge.get('paid') is not True
+        or charge.get('captured') is not True
+        or charge.get('invoice') != invoice['id']
+        or charge.get('amount_captured') != invoice['amount_paid']
+        or not invoice.get('currency')
+        or charge.get('currency') != invoice['currency']
+        or charge.get('refunded') is not False
+        or charge.get('disputed') is not False
+        or charge.get('amount_refunded') != 0
+    ):
+        return 0
+    return min(live['current_period_end'], sub.current_period_end or 0)
 
 
 async def _save(uid: str, previous: Subscription, customer: str, update: StripeHandover) -> None:
@@ -195,11 +223,14 @@ async def other_customer_event(
         old
         and expected
         and obj.get('customer') == old['customer']
-        and obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
+        and (
+            obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
+            or obj.get('status') in ('past_due', 'paused', 'unpaid', 'incomplete')
+        )
         and event['created'] >= old['created']
         and old.get('paid_until')
     ):
-        # A known cancellation removes continuity evidence even if Stripe later becomes unavailable.
+        # A known loss of paid status removes continuity evidence even if Stripe later becomes unavailable.
         revised = [dict(h, paid_until=0, created=event['created']) if h == old else h for h in hints]
         hold = expected.get('hold') or {}
         restore = hold.get('original') if previous.current_period_end == hold.get('until') else None
@@ -222,8 +253,9 @@ async def other_customer_event(
             return None
         if not keep:
             return verified[1]
-        hint['paid_until'] = await run_blocking(stripe_executor, _paid_until, verified[1], verified[0])
+        hint['paid_until'] = await run_blocking(stripe_executor, _paid_until, verified[1], verified[0], previous)
         hint['owner'] = uid_digest(uid)
+        hint['plan'] = previous.plan.value
     except (stripe.StripeError, TimeoutError):
         # The signed coordinates can be checked at cancellation, even if the renewal retry is delayed.
         # They carry no paid evidence until Stripe confirms both subscription and invoice.
@@ -317,6 +349,7 @@ def replacement(
     losing_access: bool,
     project: Project,
     handover: StripeHandover | None = None,
+    retain_plan: PlanType | None = None,
 ) -> tuple[Subscription, dict] | None:
     """Only a completed customer lookup can establish absence for an opted-in binding."""
     ended = event['data']['object']
@@ -341,7 +374,7 @@ def replacement(
                 direct = _verified_handover(uid, hint, project)
             except (stripe.StripeError, TimeoutError):
                 incomplete = True
-                if hint.get('owner') == uid_digest(uid):
+                if retain_plan and hint.get('owner') == uid_digest(uid) and hint.get('plan') == retain_plan.value:
                     paid_until = max(paid_until, hint.get('paid_until', 0))
             else:
                 if direct:
@@ -378,3 +411,32 @@ def replacement(
             log=logger,
         )
     return None
+
+
+async def resolve(
+    uid: str,
+    event: dict,
+    now: int,
+    losing_access: bool,
+    project: Project,
+    handover: StripeHandover | None,
+    previous: Subscription | None,
+    customer: str | None,
+) -> tuple[Subscription, dict] | None:
+    """Subscription and schedule events must make the same decision at expiry."""
+    try:
+        return await run_blocking(
+            stripe_executor,
+            replacement,
+            uid,
+            event,
+            now,
+            losing_access,
+            project,
+            handover,
+            previous.plan if previous else None,
+        )
+    except Pending as pending:
+        if handover and previous and customer:
+            await retain_during_retry(uid, event, previous, customer, handover.expected, pending.paid_until)
+        raise

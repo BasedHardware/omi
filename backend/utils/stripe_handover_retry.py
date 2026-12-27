@@ -21,6 +21,7 @@ from utils.observability import billing_ledger
 logger = logging.getLogger(__name__)
 PATH = '/v2/internal/stripe/handover'
 RULE = 'stripe_entitlement_handover'
+SCHEDULE_EVENTS = ('subscription_schedule.completed', 'subscription_schedule.updated', 'subscription_schedule.canceled')
 
 
 def _binding() -> tuple[str, str]:
@@ -74,11 +75,21 @@ class Retry(BaseModel):
             'customer.subscription.deleted',
             'customer.subscription.updated',
             'customer.subscription.created',
+            *SCHEDULE_EVENTS,
         ):
             return None
         obj = event['data']['object']
         metadata = obj.get('metadata') or {}
         if metadata.get('uid') != self.uid or metadata.get('app_id'):
+            return None
+        if event['type'] in SCHEDULE_EVENTS:
+            # The schedule adapter re-reads the bound subscription on every delivery.
+            if (
+                obj.get('subscription') == bound_id
+                and obj.get('customer') in (None, customer)
+                and obj.get('status') in ('completed', 'canceled')
+            ):
+                return event
             return None
         if obj.get('id') == bound_id:
             # A task must never replay an old cancellation over a renewed or transferred subscription.

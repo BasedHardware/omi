@@ -1,6 +1,6 @@
 # Stripe subscription handover
 
-`ops_kill_switches/stripe_entitlement_handover` selects subscription webhooks
+`ops_kill_switches/stripe_entitlement_handover` selects subscription and schedule webhooks
 independently of `stripe_binding_guard`. It uses the existing billing rollout
 parser for QA digests, percentage and the disable override. A missing,
 invalid, disabled or unreadable rule keeps existing webhook behavior. No
@@ -47,21 +47,26 @@ return 503 to the queue. Queue retry limits apply. Disabling the rule stops
 new work and queued writes. Completed writes remain.
 
 If a previously verified second subscription cannot be checked by ID,
-only a confirmed paid invoice can support a temporary hold. Preserve the
+a temporary hold requires a settled invoice on that subscription and a
+matching captured charge. The customer, currency and amount must agree.
+A dispute, refund, post-payment credit, missing evidence or a change to
+the original plan disqualifies the hold. Only a matching tier or a
+verified Pro payment covering Plus qualifies. Preserve the
 existing plan and identity through the earlier of that paid period's end
 and one hour from the first hold. The original end and fixed deadline stay
 in the candidate state so repeated failures cannot extend the window.
-A signed cancellation removes that evidence. A single subscription, an
+A signed cancellation, pause or loss of payment removes that evidence. A single subscription, an
 unverified renewal or conflicting ownership cannot earn a hold. Access
 can lapse if no safe evidence is available or the outage exceeds the cap.
 
-## Observability and schedule dependency
+## Observability and schedule events
 
 `omi_stripe_handover_total` uses fixed source and outcome labels.
 `omi_stripe_handover_seconds` records latency by source. Both include
 decisions before broader rollout and contain no account labels.
 
-Schedule callbacks are owned by #30097. Before rollout, its schedule fence
-must select the union of the binding and handover cohorts. Its original
-binding-only check would leave handover-only owners exposed to late schedule
-events. This change leaves the schedule implementation separate.
+A completed or canceled schedule can update only the current Stripe
+binding. Re-read that subscription, verify its owner and use the same
+replacement check and task if it has ended. A replacement keeps its own
+cancellation settings. Ignore late events for the old binding. Owners
+outside this rule continue to use the existing schedule handler.

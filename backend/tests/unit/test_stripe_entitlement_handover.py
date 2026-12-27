@@ -18,7 +18,7 @@ from utils import cloud_tasks
 from utils.observability import billing_ledger
 from tests.unit.fixtures.stripe_handover import BINDING, HANDOVER, UID, _event, owner
 from tests.unit.test_stripe_missing_customer import store
-from tests.unit.test_subscription_ingestion_characterization import EVENTS, NOW, _post_webhook, lane
+from tests.unit.test_subscription_ingestion_characterization import EVENTS, NOW, _post_webhook, _schedule_event, lane
 
 
 def _assert_b(owner):
@@ -141,7 +141,9 @@ def test_renew_then_late_update_then_delete_with_empty_search(owner, monkeypatch
     assert owner.row[HANDOVER_FIELD] == dict(
         bound_id='sub-a',
         bound_customer='cus-a',
-        candidates=[dict(id='sub-b', customer='cus-b', created=NOW, owner=uid_digest(UID), paid_until=NOW + 86400)],
+        candidates=[
+            dict(id='sub-b', customer='cus-b', created=NOW, owner=uid_digest(UID), plan='plus', paid_until=NOW + 86400)
+        ],
     )
     assert owner.send('update-a', created=NOW - 10) == 200
     assert owner.row['subscription']['stripe_subscription_id'] == 'sub-a'
@@ -574,3 +576,166 @@ def test_unexpected_provider_failure_is_also_queued(owner, monkeypatch):
     monkeypatch.setattr(stripe.Subscription, 'list', unavailable)
     assert owner.send('delete-a', created=NOW - 600) == 503
     assert len(owner.jobs) == 1 and not owner.calls
+
+
+@pytest.mark.parametrize('status', ['completed', 'canceled'])
+@pytest.mark.parametrize('kind', ['updated', 'named'])
+@pytest.mark.parametrize('legacy', [True, False])
+def test_schedule_after_replacement(owner, monkeypatch, status, kind, legacy):
+    owner.checkout_store.rows[BINDING]['enabled'] = legacy
+    monkeypatch.setenv('BILLING_WEBHOOK_LEDGER_ENABLED', 'true')
+    assert owner.send('renew-b') == 200
+    assert owner.send('update-a', created=NOW - 10) == 200
+    owner.live['sub-a'] = _event('delete-a')['data']['object']
+    assert owner.send('delete-a', created=NOW - 301) == 200
+    _assert_b(owner)
+    owner.calls.clear()
+    owner.reads.clear()
+    owner.event = _schedule_event(status)
+    owner.event.update(id='evt-schedule', created=NOW - 600)
+    owner.event['data']['object']['subscription'] = 'sub-a'
+    if kind == 'updated':
+        owner.event['type'] = 'subscription_schedule.updated'
+    assert _post_webhook().status_code == 200
+    assert _post_webhook().status_code == 200
+    _assert_b(owner)
+    assert owner.calls == owner.reads == []
+
+
+@pytest.mark.parametrize('status', ['completed', 'canceled'])
+@pytest.mark.parametrize('guarded', [True, False])
+def test_schedule_arrives_before_terminal_notification(owner, monkeypatch, status, guarded):
+    owner.checkout_store.rows[BINDING]['enabled'] = guarded
+    assert owner.send('renew-b') == 200
+    owner.now += 600
+    owner.live['sub-a'] = _event('delete-a')['data']['object']
+    owner.event = _schedule_event(status)
+    owner.event.update(id='evt-schedule', created=NOW)
+    owner.event['data']['object']['subscription'] = 'sub-a'
+    with monkeypatch.context() as patch:
+        original = stripe.Subscription.retrieve
+
+        def offline(sid):
+            if sid == 'sub-b':
+                raise stripe.APIConnectionError('fixture')
+            return original(sid)
+
+        patch.setattr(stripe.Subscription, 'retrieve', offline)
+        assert _post_webhook().status_code == 503
+        assert len(owner.jobs) == 1
+        assert owner.row['subscription']['current_period_end'] > owner.now
+    assert owner.retry() == 200
+    _assert_b(owner)
+    assert owner.retry() == 200
+    _assert_b(owner)
+
+
+@pytest.mark.parametrize(
+    'invalid',
+    [
+        {'subscription': None},
+        {'customer': None},
+        {'subscription': 'sub-other'},
+        {'customer': 'cus-other'},
+        {'amount_paid': 0},
+        {'amount_remaining': 1},
+        {'paid': False},
+        {'charge': {'refunded': True}},
+        {'charge': {'disputed': True}},
+        {'post_payment_credit_notes_amount': 100},
+    ],
+)
+def test_unproven_payment_cannot_support_continuity(owner, monkeypatch, invalid):
+    owner.live['sub-b']['latest_invoice'].update(invalid)
+    assert owner.send('renew-b') == 200
+    assert owner.row[HANDOVER_FIELD]['candidates'][0]['paid_until'] == 0
+    owner.now += 600
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    assert owner.send('delete-a') == 503
+    assert len(owner.jobs) == 1 and not owner.row[HANDOVER_FIELD].get('hold')
+
+
+@pytest.mark.parametrize('status', ['past_due', 'unpaid', 'paused', 'incomplete'])
+def test_negative_renewal_removes_continuity_proof(owner, monkeypatch, status):
+    assert owner.send('renew-b') == 200
+    owner.event = _event('renew-b', created=NOW + 20)
+    owner.event['id'] = 'evt-unpaid'
+    owner.event['data']['object']['status'] = status
+    assert _post_webhook().status_code == 200
+    assert owner.row[HANDOVER_FIELD]['candidates'][0]['paid_until'] == 0
+    owner.now += 600
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    assert owner.send('delete-a') == 503
+    assert owner.row['subscription']['current_period_end'] == NOW + 100
+
+
+@pytest.mark.parametrize(
+    'invalid',
+    [
+        {'customer': 'cus-other'},
+        {'id': None},
+        {'paid': False},
+        {'captured': False},
+        {'amount_captured': 1},
+        {'refunded': True},
+        {'amount_refunded': 1},
+        {'disputed': True},
+        {'invoice': 'in-other'},
+        {'currency': 'usd'},
+        {},
+    ],
+)
+def test_invoice_and_charge_are_retrieved_and_matched(owner, monkeypatch, invalid):
+    obj = owner.live['sub-b']
+    invoice = obj['latest_invoice']
+    charge = dict(invoice['charge'], **invalid)
+    obj['latest_invoice'] = invoice['id']
+    invoice['charge'] = 'ch-test'
+    monkeypatch.setattr(stripe.Invoice, 'retrieve', lambda ref, **kwargs: invoice)
+    monkeypatch.setattr(stripe.Charge, 'retrieve', lambda ref: charge)
+    assert owner.send('renew-b') == 200
+    assert owner.row[HANDOVER_FIELD]['candidates'][0]['paid_until'] == (0 if invalid else NOW + 86400)
+
+
+@pytest.mark.parametrize('when', ['before', 'after'])
+def test_evidence_does_not_carry_across_a_change_to_a_higher_tier(owner, monkeypatch, when):
+    if when == 'before':
+        owner.row['subscription']['plan'] = PlanType.architect
+    assert owner.send('renew-b') == 200
+    owner.row['subscription']['plan'] = PlanType.architect
+    owner.now += 600
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    assert owner.send('delete-a') == 503
+    assert owner.row['subscription']['current_period_end'] == NOW + 100
+
+
+@pytest.mark.parametrize('change', ['customer', 'metadata', 'app', 'switch', 'rebound', 'event', 'live-owner'])
+def test_schedule_task_rechecks_scope_and_owner(owner, change):
+    assert owner.send('renew-b') == 200
+    owner.now += 600
+    owner.live['sub-a'] = _event('delete-a')['data']['object']
+    owner.live['sub-b']['status'] = 'canceled'
+    owner.customers['cus-b'] = None
+    owner.event = _schedule_event('completed')
+    owner.event.update(id='evt-schedule', created=NOW)
+    owner.event['data']['object']['subscription'] = 'sub-a'
+    assert _post_webhook().status_code == 503
+    owner.customers['cus-b'] = []
+    obj = owner.receipts['evt-schedule']['data']['object']
+    if change == 'customer':
+        obj['customer'] = 'cus-changed'
+    elif change == 'metadata':
+        obj['metadata']['uid'] = 'another'
+    elif change == 'app':
+        obj['metadata']['app_id'] = 'app'
+    elif change == 'switch':
+        owner.checkout_store.rows[HANDOVER]['disabled'] = True
+    elif change == 'rebound':
+        owner.row['stripe_customer_id'] = 'cus-changed'
+    elif change == 'event':
+        obj['subscription'] = 'sub-other'
+    elif change == 'live-owner':
+        owner.live['sub-a']['metadata']['uid'] = 'another'
+    before = deepcopy(owner.row)
+    assert owner.retry() == 200
+    assert owner.row == before and not owner.calls

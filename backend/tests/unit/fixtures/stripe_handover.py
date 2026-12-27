@@ -42,6 +42,27 @@ def _event(name, *, created=NOW):
         current_period_end=NOW - 1 if ending else NOW + (86400 if incoming else 100),
         cancel_at_period_end=not incoming,
     )
+    if incoming:
+        result['data']['object']['latest_invoice'].update(
+            subscription='sub-b',
+            customer='cus-b',
+            currency='jpy',
+            amount_paid=2999,
+            amount_remaining=0,
+            paid=True,
+            charge={
+                'id': 'ch-test',
+                'customer': 'cus-b',
+                'paid': True,
+                'currency': 'jpy',
+                'amount_captured': 2999,
+                'invoice': 'in-fixture',
+                'captured': True,
+                'refunded': False,
+                'disputed': False,
+                'amount_refunded': 0,
+            },
+        )
     return result
 
 
