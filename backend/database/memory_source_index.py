@@ -118,10 +118,16 @@ class Snapshot:
         self.epoch = epoch
         self.keys = keys
         self.writers = writers
+        self.malformed = False
+        self.epoch_mismatch = False
 
     def excludes(self, conversation_id: str) -> bool:
         """True only when a current index proves no historical row names the id."""
         return self.keys is not None and source_key(conversation_id) not in self.keys
+
+
+def _valid_counter(value: object) -> bool:
+    return type(value) is int and value >= 0
 
 
 def read(uid: str, *, firestore_client: Any = None) -> Snapshot:
@@ -138,7 +144,29 @@ def read(uid: str, *, firestore_client: Any = None) -> Snapshot:
     encoded = data.get(KEYS_FIELD)
     if isinstance(encoded, str) and data.get(EPOCH_FIELD) == epoch and writers <= 0:
         keys = frozenset(key for key in encoded.split(',') if key)
-    return Snapshot(exists=True, update_time=snapshot.update_time, epoch=epoch, keys=keys, writers=writers)
+    observed = Snapshot(exists=True, update_time=snapshot.update_time, epoch=epoch, keys=keys, writers=writers)
+    if keys is None:
+        # Diagnostics only. Don't mistake a coerced writer count for an active writer.
+        if not isinstance(raw, dict) or not _valid_counter(raw_writers) or not _valid_counter(epoch):
+            observed.malformed = True
+        elif writers == 0 and (KEYS_FIELD in data or EPOCH_FIELD in data):
+            row_epoch = data.get(EPOCH_FIELD)
+            if isinstance(encoded, str) and 'epoch' in data and _valid_counter(row_epoch):
+                observed.epoch_mismatch = row_epoch != epoch
+            else:
+                observed.malformed = True
+    return observed
+
+
+def _record_unindexed_scan(observed: Snapshot) -> None:
+    if observed.malformed:
+        EVENTS.labels(event='unindexed_reason', outcome='malformed').inc()
+    elif observed.writers > 0:
+        EVENTS.labels(event='unindexed_reason', outcome='writer_active').inc()
+    elif observed.epoch_mismatch:
+        EVENTS.labels(event='unindexed_reason', outcome='epoch_mismatch').inc()
+    else:
+        EVENTS.labels(event='unindexed_reason', outcome='missing_index').inc()
 
 
 def store(uid: str, observed: Snapshot, conversation_ids: Iterable[str], *, firestore_client: Any = None) -> str:
@@ -247,5 +275,7 @@ def retraction_historical_ids(
             firestore_client=firestore_client,
         )
     EVENTS.labels(event='retraction_scan', outcome=outcome).inc()
+    if observed is not None and observed.keys is None:
+        _record_unindexed_scan(observed)
     logger.info('event=memory_retraction_historical_scan outcome=%s uid=%s rows=%d', outcome, uid, len(records))
     return [record.memory.id for record in records if in_retraction(record, conversation_id, cascade_sources)]
