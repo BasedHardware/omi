@@ -491,5 +491,11 @@ def test_cloud_opt_out_clock_restarts_on_last_disable(store, monkeypatch):
     assert not retained._off_for_day(UID)
     snap.read_time += timedelta(microseconds=1)
     assert retained._off_for_day(UID)
+    speaker_auto_enroll.update_privacy(UID, {'save_other_voice_profiles': False}, firestore_client=store)
+    snap.to_dict.return_value = dict(store.rows[OWNER])
+    assert retained._off_for_day(UID)
+    snap.read_time = first
+    assert not retained._off_for_day(UID)
+    snap.read_time = first + timedelta(hours=48)
     snap.to_dict.return_value[retained.SPEAKER_PRIVACY_VERSION] += 1
     assert not retained._off_for_day(UID)

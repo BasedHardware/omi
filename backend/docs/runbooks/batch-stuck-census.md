@@ -424,3 +424,11 @@ or stale clock increments `omi_held_content_retained_undated_opt_out_total`
 per check. These observations are not unique owners. Explicit deletions
 keep their own authorization path. Keep retention writes disabled until
 both the visitor and the daily lookup and preference safeguards are deployed.
+
+The ten-second optional status budget belongs to settlement only.
+The subsequent daily visitor uses its own 30-second page and a one-second
+lookup limit. It opens a rotation with a conditional cursor write before
+the first query. A failed first query leaves the start time intact.
+Reserve five seconds before starting another source. If a later row
+times out near the deadline, retry it first on the next sweep. A source
+that times out alone can be deferred until the next rotation.

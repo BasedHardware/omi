@@ -861,7 +861,14 @@ def test_daily_cursor_does_not_skip_unvisited_rows(retained_case, monkeypatch):
     cursor.get.return_value.to_dict.return_value = {}
     second = Mock()
     second.reference.path = 'users/synthetic/stt_cap_holds/h2'
-    monkeypatch.setattr(c.module, 'SECONDS', 0)
+    clock = SimpleNamespace(now=0)
+    monkeypatch.setattr(c.module, 'time', SimpleNamespace(monotonic=lambda: clock.now))
+
+    def consume_page(*args):
+        clock.now += c.module.SECONDS
+        return set()
+
+    c.deleted.side_effect = consume_page
     monkeypatch.setattr(c.module.store, 'retained_page', lambda *a, **kw: [c.snap, second])
     monkeypatch.setattr(c.module.cap_hold, 'get_firestore_client', lambda: client)
     c.module.daily_page()
@@ -881,6 +888,14 @@ def test_daily_index_not_ready_does_not_advance_or_fail_recovery(retained_case, 
     monkeypatch.setattr(c.module.cap_hold, 'get_firestore_client', lambda: client)
     c.module.daily_page()
     assert 'outcome=index_unavailable' in caplog.text
-    cursor.update.assert_not_called()
-    cursor.create.assert_not_called()
+    assert set(cursor.update.call_args.args[0]) == {'before'}
+    client.batch.assert_not_called()
     assert c.objects
+
+
+def test_full_delete_proof_is_independent_of_unavailable_preference(retained_case):
+    c = retained_case
+    c.disabled.side_effect = RuntimeError('unavailable')
+    c.deleted.return_value = {'a', 'b'}
+    assert c.module._visit(c.snap, {}, {}) == 'erased'
+    assert not c.objects

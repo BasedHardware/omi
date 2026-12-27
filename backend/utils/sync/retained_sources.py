@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 PAGE = 800
 SECONDS = 30
 LINK_DAYS = 7
+# Reserve time for the attempt write, the one-second lookup and the result write.
+LINK_HEADROOM = 5
 LINK_ATTEMPTS = MetricCounter('omi_held_content_link_attempts', 'Reserved daily link lookups')
 LINK_AGE = Gauge('omi_held_content_link_oldest_age_seconds', 'Oldest unresolved link in the last or current rotation')
 LINK_OBSERVED = Gauge('omi_held_content_link_observed_at_seconds', 'Last retained rotation observation')
@@ -162,7 +164,7 @@ class _PageFull(Exception):
 
 def _require_lookup_time() -> None:
     left = rpc_deadline.remaining()
-    if left is not None and left < 1:
+    if left is not None and left < LINK_HEADROOM:
         raise _PageFull
 
 
@@ -182,16 +184,18 @@ def _retry_link(uid: str, snap: Any, row: dict, now: datetime) -> Any:
     ):
         return snap
     _require_lookup_time()
-    if account_deletion_blocks_user_work(uid, fresh=True):
-        return snap
+    with rpc_deadline.rpc_deadline(time.monotonic() + 2):
+        if account_deletion_blocks_user_work(uid, fresh=True):
+            return snap
     _require_lookup_time()
     ref = snap.reference
-    reserved = ref.update(
-        {'retained_link_attempts': count + 1, 'retained_link_day': day},
-        option=firestore.LastUpdateOption(snap.update_time),
-        timeout=3,
-        retry=None,
-    )
+    with rpc_deadline.rpc_deadline(time.monotonic() + 2):
+        reserved = ref.update(
+            {'retained_link_attempts': count + 1, 'retained_link_day': day},
+            option=firestore.LastUpdateOption(snap.update_time),
+            timeout=2,
+            retry=None,
+        )
     LINK_ATTEMPTS.inc()
     links = cap_hold_recovery.retained_links(uid, row, receipt)
     if not links.get('retained_link_non_unique') and not _links({**row, **links}):
@@ -216,7 +220,15 @@ def _visit(snap: Any, choices: dict[str, bool], deleted: dict[str, dict[str, boo
     if not _settled(row):
         return 'other'
     if uid not in choices:
-        choices[uid] = owner is None and _off_for_day(uid)
+        try:
+            with rpc_deadline.rpc_deadline(time.monotonic() + 2):
+                choices[uid] = owner is None and _off_for_day(uid)
+        except Exception:
+            # An unavailable preference grants no authority. Independent
+            # conversation deletion evidence can still be checked.
+            _require_lookup_time()
+            choices[uid] = False
+            logger.warning('event=cap_retained_recheck outcome=preference_unavailable')
     if not choices[uid]:
         if owner is None and row.get('retained_link_pending') is True:
             snap = _retry_link(uid, snap, row, datetime.now(timezone.utc))
@@ -245,12 +257,18 @@ def _check(rows: list[Any], owner: str | None = None) -> Any:
     deadline = time.monotonic() + SECONDS
     last = None
     for snap in rows:
+        if deadline - time.monotonic() < LINK_HEADROOM:
+            break
         try:
             with rpc_deadline.rpc_deadline(deadline):
                 outcome = _visit(snap, choices, deleted, owner)
         except _PageFull:
             break
         except Exception:
+            # Retry a truncated tail on a fresh page. A row that consumed
+            # the entire page by itself must not starve every later source.
+            if last is not None and deadline - time.monotonic() < LINK_HEADROOM:
+                break
             outcome = 'deferred'
         VISITS.labels(outcome=outcome).inc()
         counts[outcome] += 1
@@ -303,14 +321,26 @@ def daily_page():
         previous = progress.to_dict() or {}
         now = datetime.now(timezone.utc)
         today = now.date().isoformat()
-        started = previous.get('before') or now
-        ROTATION_AGE.set(max(0, (now - started).total_seconds()))
-        ROTATION_OBSERVED.set(now.timestamp())
+        before = previous.get('before')
+        _publish_age(min((t for t in (previous.get('oldest'), previous.get('last_oldest')) if t), default=None), now)
         if previous.get('completed') == today:
-            _publish_age(previous.get('last_oldest'), now)
+            ROTATION_AGE.set(0)
+            ROTATION_OBSERVED.set(now.timestamp())
             return
-        # Freeze the high-water mark so arrivals cannot keep the rotation open.
-        before = started
+        revision = progress.update_time
+        if before is None:
+            # Persist the start before querying the index. An unavailable
+            # index or a failed first page must not reset the clock.
+            before = now
+            if progress.exists:
+                opened = cursor.update(
+                    {'before': before}, option=firestore.LastUpdateOption(revision), timeout=5, retry=None
+                )
+            else:
+                opened = cursor.create({'before': before}, timeout=5, retry=None)
+            revision = opened.update_time
+        ROTATION_AGE.set(max(0, (now - before).total_seconds()))
+        ROTATION_OBSERVED.set(now.timestamp())
         try:
             rows = store.retained_page(before, after=previous.get('after'), firestore_client=client, limit=PAGE)
         except FailedPrecondition:
@@ -350,10 +380,7 @@ def daily_page():
                 deferred=totals['deferred'],
             )
         # A crash replays the last page. A slower overlapping pass cannot rewind it.
-        if progress.exists:
-            batch.update(cursor, fields, option=firestore.LastUpdateOption(progress.update_time))
-        else:
-            batch.create(cursor, fields)
+        batch.update(cursor, fields, option=firestore.LastUpdateOption(revision))
         batch.commit(timeout=5, retry=None)
         if done:
             ROTATION_AGE.set(0)
