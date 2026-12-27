@@ -55,6 +55,7 @@ func (s *Store) RecordVendorReceipt(ctx context.Context, a queue.Admitting, key 
 const replayReceiptSQL = `SELECT c.uid,c.chunk_key,c.reservation,c.result,c.speech_seconds,c.paid
 			FROM session_chunks c JOIN sessions s USING(uid,session_id)
 			WHERE c.state='reserved' AND c.authorized_at IS NOT NULL AND c.result IS NOT NULL
+			  AND c.ready_at<=statement_timestamp()
 			  AND (c.route=$1 OR ($1='' AND c.lease_until<=statement_timestamp()))
 			ORDER BY c.lease_until LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED FOR UPDATE OF c SKIP LOCKED`
 
@@ -63,13 +64,12 @@ const replayReceiptSQL = `SELECT c.uid,c.chunk_key,c.reservation,c.result,c.spee
 func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (bool, error) {
 	var changed bool
 	var actual session.Route
-	var uid, charged string
+	var uid, charged, token string
 	var key session.IdempotencyKey
 	var audio settledAudio
 	var result session.Result
 	var gone erasedReply
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var token string
 		err := tx.QueryRow(ctx, replayReceiptSQL, route).
 			Scan(&uid, &key, &token, &result.Payload, &result.SpeechSeconds, &result.Paid)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -89,6 +89,13 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND object_uri IS NOT NULL`, uid, key, token)
 		return err
 	})
+	if err != nil && token != "" && ctx.Err() == nil {
+		// The settlement rolled back. Give other saved replies a turn without
+		// changing the grant or delaying a worker still settling directly.
+		_, deferErr := s.pool.Exec(ctx, `UPDATE session_chunks SET ready_at=statement_timestamp()+interval '1 minute'
+			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND result IS NOT NULL`, uid, key, token)
+		return false, errors.Join(err, deferErr)
+	}
 	if err == nil && gone.closed {
 		s.afterErased(gone, result.Paid)
 		if gone.charged != "" {

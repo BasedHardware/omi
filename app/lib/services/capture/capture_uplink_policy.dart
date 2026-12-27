@@ -253,6 +253,7 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   Future<void> _abandonTranscriptionSocket({required String reason, bool userStop = false}) async {
+    _liveRecovery.listenWatch?.cancel();
     final previousSocket = _socket;
     _releaseEndBarrier();
     _socket = null;

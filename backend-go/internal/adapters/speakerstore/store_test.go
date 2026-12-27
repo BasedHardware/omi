@@ -416,7 +416,7 @@ func TestTenantRelativeReads(t *testing.T) {
 	if err != nil || !settings.PromptsEnabled {
 		t.Fatalf("settings = %+v, err = %v", settings, err)
 	}
-	voices, err := store.IgnoredVoices(t.Context(), call, frozenTime())
+	voices, err := store.IgnoredVoices(t.Context(), call, frozenTime(), "", "")
 	if err != nil || len(voices) != 0 {
 		t.Fatalf("voices = %+v, err = %v", voices, err)
 	}

@@ -440,3 +440,22 @@ func TestDefaultSessionPagesMatchPython(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopSlackExhaustionDoesNotSignalEndOfHistory(t *testing.T) {
+	t.Parallel()
+	b, store, call, now := fixture(t, nil)
+	// One visible message followed by more than the 1,000 reported-row
+	// allowance, with another visible message still beyond the scan.
+	put(t, b, owner, "/messages/new", message("new", now.Add(time.Second), nil))
+	put(t, b, owner, "/messages/old", message("old", now.Add(-time.Second), nil))
+	batch := b.Raw.BulkWriter(t.Context())
+	for i := range 1001 {
+		id := fmt.Sprintf("hidden-%04d", i)
+		if _, err := batch.Set(b.Raw.Doc("users/"+owner+"/messages/"+id), message(id, now, map[string]any{"reported": true})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch.End()
+	_, err := store.Messages(t.Context(), call, chatsessions.MessageQuery{Limit: 2})
+	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.HistoryGated)
+}

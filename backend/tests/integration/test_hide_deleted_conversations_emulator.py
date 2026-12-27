@@ -29,6 +29,7 @@ def client(monkeypatch):
     hostname = urlparse(f"//{(os.environ.get('FIRESTORE_EMULATOR_HOST') or '').strip()}").hostname
     if hostname not in {'127.0.0.1', 'localhost', '::1'}:
         pytest.fail('FIRESTORE_EMULATOR_HOST must point to a loopback Firestore emulator')
+    monkeypatch.setattr(repair, 'APPLY_READY', True)
     monkeypatch.setattr(repair, 'PAGE', 2)
     monkeypatch.setattr(repair.time, 'sleep', lambda _seconds: None)
     client = get_firestore_client()

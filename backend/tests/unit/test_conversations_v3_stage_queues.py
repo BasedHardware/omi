@@ -46,6 +46,7 @@ from utils.conversations.v3 import (
     memory,
     pass_budget,
     policy,
+    recovery_sweep,
     service,
     summary_wake,
     triggers,
@@ -161,7 +162,7 @@ def inline(monkeypatch):
     async def run(_executor, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
-    for module in (service, memory, handoff, created):
+    for module in (service, memory, handoff, created, recovery_sweep):
         monkeypatch.setattr(module, 'run_blocking', run)
 
 
@@ -648,12 +649,13 @@ async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(
     retirement_calls = []
     monkeypatch.setattr(service, 'enqueue', lambda uid, **_: woken.append(uid))
 
-    def retire(now):
+    def retire(now, *, firestore_client, raise_on_error):
+        assert firestore_client is None and not raise_on_error
         retirement_calls.append(now)
         if retirement_fails:
             raise ValueError('invalid retirement checkpoint')
 
-    monkeypatch.setattr(service.transcript_part_retirement, 'sweep_due_parts', retire)
+    monkeypatch.setattr(recovery_sweep.transcript_part_retirement, 'sweep_due_parts', retire)
     try:
         assert await service.sweep() == 2  # both owners had work started for them
     finally:
