@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:omi/backend/http/api/conversations.dart' show InProgressConversationRequestSender;
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
@@ -280,6 +281,7 @@ class CaptureReplayWorld {
   late StreamController<void> networkChangeStream;
   late RecordingTransferCoordinator coordinator;
   ScriptedPureSocket? socket;
+  IPureSocket Function(ScriptedPureSocket)? wrapSocket;
   int socketCreates = 0;
   bool autoUploadAllowed = true;
 
@@ -342,6 +344,7 @@ class CaptureReplayWorld {
 
   /// When set, Process Now returns this outcome instead of a transport miss.
   Future<InProgressProcessOutcome> Function()? processOutcome;
+  InProgressConversationRequestSender? processSender;
 
   /// Optional real-index write barrier for close/admission race scenarios. Null preserves the
   /// production persistence path; callers that override it own writing the supplied inventory.
@@ -385,6 +388,7 @@ class CaptureReplayWorld {
     required Directory tempDir,
     DateTime? startTime,
     Map<String, Object> initialPrefs = const {},
+    InProgressConversationRequestSender? processSender,
     bool initiallyConnected = true,
     BleAudioCodec pendantCodec = BleAudioCodec.pcm16,
     MicrophoneInput Function()? microphoneInput,
@@ -404,6 +408,7 @@ class CaptureReplayWorld {
       pendantCodec: pendantCodec,
     );
     world.microphoneInput = microphoneInput;
+    world.processSender = processSender;
     world.calendarGapMonitor = calendarGapMonitor;
     world.deviceMuteWriter = deviceMuteWriter;
     world.deviceMuteReader = deviceMuteReader;
@@ -544,13 +549,16 @@ class CaptureReplayWorld {
       },
       discardDeleteRetryDelays: const [Duration.zero, Duration.zero, Duration.zero],
       bleListeners: bleListenersForNextBoot,
-      processInProgressOutcome: () async {
-        processCalls++;
-        onProcessInProgress?.call();
-        final custom = processOutcome;
-        if (custom != null) return custom();
-        return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
-      },
+      processRequestSender: processSender,
+      processInProgressOutcome: processSender != null
+          ? null
+          : () async {
+              processCalls++;
+              onProcessInProgress?.call();
+              final custom = processOutcome;
+              if (custom != null) return custom();
+              return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
+            },
       audioCodecLoader: (deviceId) async {
         final loader = audioCodecLoader;
         if (loader != null) return loader(deviceId);
@@ -712,6 +720,7 @@ class _ReplayCaptureController extends CaptureProvider {
     super.conversationLocationCapture,
     super.deviceConnectionLoader,
     super.processInProgressOutcome,
+    super.processRequestSender,
     super.deleteDiscardedConversation,
     super.discardDeleteRetryDelays,
     super.omiCallState,
@@ -751,7 +760,7 @@ class _ReplayCaptureController extends CaptureProvider {
       sampleRate,
       codec,
       language,
-      transport,
+      world.wrapSocket?.call(transport) ?? transport,
       source: source,
       clientConversationId: clientConversationId,
       customSttMode: customSttConfig?.isEnabled ?? false,

@@ -12,7 +12,10 @@ enum EmptyRecordingReason { emptyDeleted, discarded, nullResult }
 enum ProcessAbsence { notFound, transport, emptyBody }
 
 class InProgressProcessOutcome {
-  const InProgressProcessOutcome({this.response, this.absence, this.endStoredAt});
+  const InProgressProcessOutcome({this.response, this.absence, this.endStoredAt, this.awaitingLastWords = false});
+
+  /// The microphone is off and its copy is safe. The last request still owns its Home row.
+  final bool awaitingLastWords;
 
   final CreateConversationResponse? response;
   final ProcessAbsence? absence;

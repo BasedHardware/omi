@@ -272,6 +272,11 @@ void _expectTranscriptKept(_Capture capture) {
 }
 
 void main() {
+  test('a stopped mic awaiting a final reply returns to Home without a false success', () {
+    const answer = InProgressProcessOutcome(awaitingLastWords: true);
+    expect(FinishOutcome.fromProcess(answer, heardSomething: true), isA<FinishAwaitingResult>());
+  });
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();

@@ -13,6 +13,7 @@ sealed class FinishOutcome {
   /// live window can be finished before its transcript arrives, and v3 Finish feedback accounts
   /// for audio that may still be in transit even when the page is empty.
   static FinishOutcome fromProcess(InProgressProcessOutcome outcome, {required bool heardSomething}) {
+    if (outcome.awaitingLastWords) return const FinishAwaitingResult();
     final conversation = outcome.response?.conversation;
     if (conversation == null) {
       return switch (outcome.absence) {

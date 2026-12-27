@@ -158,6 +158,9 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
 
   ConversationSessionEvent? _liveRecording;
   ConversationSessionEvent? get liveRecording => _liveRecording;
+  // A final reconnect can rotate the binding while stop() is waiting for custom STT.
+  String? _lastStopConversationId;
+  String? get lastStopConversationId => _lastStopConversationId;
 
   /// Reports foreground / live-transcript visibility to the server while connected.
   VoidCallback? _clientStateListener;
@@ -477,6 +480,7 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
       if (event is ConversationSessionEvent) {
         if (event.inProgress) {
           _liveRecording = event;
+          if (_stoppedIntentionally) _lastStopConversationId = event.recordingId;
         } else if (_liveRecording?.recordingId == event.recordingId &&
             _liveRecording?.clientSessionId == event.clientSessionId) {
           _liveRecording = null;
@@ -553,6 +557,7 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
   void onConnected() {
     _binaryAudioBytesSent = 0;
     _stoppedIntentionally = false;
+    _lastStopConversationId = null;
     _attachClientState();
     _listeners.forEach((k, v) {
       v.onConnected();
