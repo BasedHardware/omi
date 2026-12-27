@@ -193,6 +193,7 @@ function isTombstoned(backendId: string): boolean {
  *  baseline (cross-account hygiene). */
 export function resetPendingDeletes(): void {
   pendingDeletes.clear()
+  pendingToggles.clear()
   lockedItemSkips.clear()
   liveMissingSkips.clear()
   goneUntilCensus.clear()
@@ -918,12 +919,30 @@ async function pushCreate(row: ActionItemRecord, epoch: number): Promise<boolean
   }
 }
 
+// IPC returns before PATCH settles. A second click can undo an optimistic
+// change that never reached the server. Only the last queued toggle owns the UI.
+type ToggleState = { epoch: number; confirmed: boolean; pending: number }
+const pendingToggles = new Map<string, ToggleState>()
+
 /** Toggle completion: flip locally, PATCH in the background. On success absorb the
  *  server echo; on FAILURE REVERT the local completion (Mac behavior). */
 export function toggleTask(backendId: string, completed: boolean): void {
   updateCompletionStatus(backendId, completed, Date.now())
   broadcastTasksChanged()
-  void inTaskOrder(backendId, (epoch) => pushToggle(backendId, completed, epoch))
+  const previous = pendingToggles.get(backendId)
+  const epoch = getSessionEpoch()
+  const state = previous?.epoch === epoch ? previous : { epoch, confirmed: !completed, pending: 0 }
+  state.pending++
+  pendingToggles.set(backendId, state)
+  void inTaskOrder(backendId, async () => {
+    try {
+      await pushToggle(backendId, completed, state)
+    } finally {
+      if (--state.pending === 0 && pendingToggles.get(backendId) === state) {
+        pendingToggles.delete(backendId)
+      }
+    }
+  })
   // Event-driven promote (Mac TasksStore.swift:1225): completing a task vacates a
   // slot, so pull the top staged task up. ONLY on complete (not un-complete), like
   // Mac. Deviation: UNGATED — Mac gates on `source contains "screenshot"`, but the
@@ -942,7 +961,12 @@ function absorbEcho(item: BackendActionItem): void {
   syncTaskActionItems([mapBackendItem(item, now)], { now, isTombstoned, onlyExisting: true })
 }
 
-async function pushToggle(backendId: string, completed: boolean, epoch: number): Promise<void> {
+async function pushToggle(
+  backendId: string,
+  completed: boolean,
+  state: ToggleState
+): Promise<void> {
+  const { epoch } = state
   const session = getBackendSession()
   if (!session) return
   const external = getAbortSignal()
@@ -964,13 +988,15 @@ async function pushToggle(backendId: string, completed: boolean, epoch: number):
     if (!res.ok) throw new HttpError(res.status)
     const item = (await res.json()) as BackendActionItem
     if (getSessionEpoch() !== epoch) return
+    state.confirmed = item.completed
+    if (state.pending > 1) return
     absorbEcho(item)
     broadcastTasksChanged()
   } catch (e) {
     console.warn('[tasks] toggle sync failed — reverting:', errName(e))
     // Re-check the epoch: never revert into a different user's DB after sign-out.
-    if (getSessionEpoch() !== epoch) return
-    updateCompletionStatus(backendId, !completed, Date.now())
+    if (getSessionEpoch() !== epoch || state.pending > 1) return
+    updateCompletionStatus(backendId, state.confirmed, Date.now())
     broadcastTasksChanged()
   }
 }

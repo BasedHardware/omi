@@ -750,6 +750,32 @@ describe('optimistic create', () => {
 })
 
 describe('optimistic toggle', () => {
+  it('keeps the original open state when both complete and undo fail', async () => {
+    const { engine } = await freshEngine()
+    h.netFetch.mockResolvedValueOnce(h.jsonResponse({}, false, 503))
+    h.netFetch.mockResolvedValueOnce(h.jsonResponse({}, false, 503))
+
+    engine.toggleTask('b1', true)
+    engine.toggleTask('b1', false)
+    await flush()
+
+    expect(h.netFetch).toHaveBeenCalledTimes(2)
+    expect(h.updateCompletionStatus).toHaveBeenLastCalledWith('b1', false, expect.any(Number))
+  })
+
+  it('rolls back a failed undo to the successful completion', async () => {
+    const { engine } = await freshEngine()
+    h.netFetch.mockResolvedValueOnce(h.jsonResponse(backendItem({ completed: true })))
+    h.netFetch.mockResolvedValueOnce(h.jsonResponse({}, false, 503))
+
+    engine.toggleTask('b1', true)
+    engine.toggleTask('b1', false)
+    await flush()
+
+    expect(h.syncTaskActionItems).not.toHaveBeenCalled() // no stale echo over the undo
+    expect(h.updateCompletionStatus).toHaveBeenLastCalledWith('b1', true, expect.any(Number))
+  })
+
   it('reverts the local completion when the PATCH fails', async () => {
     h.netFetch.mockImplementation(async (_u: string, init?: { method?: string }) => {
       if (init?.method === 'PATCH') return h.jsonResponse({}, false, 500)
