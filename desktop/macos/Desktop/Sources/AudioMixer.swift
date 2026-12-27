@@ -25,11 +25,12 @@ class AudioMixer: @unchecked Sendable {
   private var onMixedChunk: AudioChunkHandler?
   private var isRunning = false
 
-  /// Clock function for timestamps. Defaults to `CFAbsoluteTimeGetCurrent()`.
+  /// Measure source stalls with uptime, independent of changes to the system clock.
   /// Tests inject a fake clock to avoid real sleeps.
   private let clock: () -> CFAbsoluteTime
 
-  init(outputMode: OutputMode = .mono, clock: @escaping () -> CFAbsoluteTime = { CFAbsoluteTimeGetCurrent() }) {
+  init(outputMode: OutputMode = .mono, clock: @escaping () -> CFAbsoluteTime = { ProcessInfo.processInfo.systemUptime })
+  {
     self.outputMode = outputMode
     self.clock = clock
   }
@@ -85,6 +86,15 @@ class AudioMixer: @unchecked Sendable {
     log("AudioMixer: Started (mode=\(outputMode == .mono ? "mono" : "stereo"))")
   }
 
+  /// Send the old conversation's partial samples before switching destinations.
+  /// No capture callback can race the old service's last drain or overtake it.
+  func rotateConversation(_ switchDestination: () -> Void) {
+    bufferLock.withLock {
+      if isRunning { processBuffers(flush: true) }
+      switchDestination()
+    }
+  }
+
   /// Stop the mixer and flush remaining audio
   func stop() {
     bufferLock.lock()
@@ -117,12 +127,6 @@ class AudioMixer: @unchecked Sendable {
       }
     }
 
-    // Prevent unbounded buffer growth
-    if micBuffer.count > maxBufferBytes {
-      let excess = micBuffer.count - maxBufferBytes
-      micBuffer.removeFirst(excess)
-    }
-
     processBuffers()
   }
 
@@ -141,12 +145,6 @@ class AudioMixer: @unchecked Sendable {
         systemSourceStalled = false
         log("AudioMixer: System audio source recovered")
       }
-    }
-
-    // Prevent unbounded buffer growth
-    if systemBuffer.count > maxBufferBytes {
-      let excess = systemBuffer.count - maxBufferBytes
-      systemBuffer.removeFirst(excess)
     }
 
     processBuffers()
@@ -201,7 +199,9 @@ class AudioMixer: @unchecked Sendable {
         if sysStalled { log("AudioMixer: System audio source stalled — forwarding mic audio only") }
       }
 
-      if micStalled || sysStalled {
+      // A burst can fill the buffer before the timeout. Forward it instead of
+      // trimming the oldest samples while waiting for the other source.
+      if micStalled || sysStalled || max(micBuffer.count, systemBuffer.count) >= maxBufferBytes {
         // Single-source mode: process whichever buffer has data, pad the other
         let available = max(micBuffer.count, systemBuffer.count)
         guard available >= minBufferBytes else { return }

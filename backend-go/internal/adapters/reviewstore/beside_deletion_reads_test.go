@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,24 +19,37 @@ func (f oneFailing) GetMasked(collection string, ids, _ []string) ([]docstore.Sn
 		return nil, errors.New("unavailable")
 	}
 	rows := make([]docstore.Snapshot, len(ids))
-	for i := range ids {
-		rows[i].Fields = map[string]any{"sync_merged_into": "second", "deleted_spans": []any{map[string]any{"conversation_id": "gone"}}}
+	for i, id := range ids {
+		rows[i] = docstore.Snapshot{Exists: true, Fields: map[string]any{"deleted_spans": []any{map[string]any{"conversation_id": "gone"}}}}
+		if id == "first" {
+			rows[i].Fields["sync_merged_into"] = "second"
+		}
 	}
 	return rows, nil
 }
 
+func (f oneFailing) ScanChildren([]string, docstore.GroupScan) ([]docstore.ScanRow, error) {
+	if f.id == "unchecked" {
+		return nil, errors.New("unavailable")
+	}
+	return nil, nil
+}
+
 // One failed read must not look like "nothing was deleted beside it", whichever of the reads it is.
 func TestDeletedBesideNeedsEveryRead(t *testing.T) {
-	changes := []map[string]any{{"edits": []any{map[string]any{"collection": conversationRows, "document_id": "kept"}}}}
-	living := map[string]map[string]any{"kept": {"v3_recording_ids": []any{"first"}}}
-	if found, err := deletedBeside(oneFailing{}, changes, living); err != nil || !found["kept"].every {
+	living := onRecording("first")
+	if found, err := deletedBeside(oneFailing{}, living); err != nil || !found["kept"].every {
 		t.Fatalf("without a failure: %v, %v", found, err)
 	}
-	for _, failing := range []oneFailing{{conversationRows, "first"}, {conversationRows, "second"}, {"deleted_conversations", "gone"}} {
-		if found, err := deletedBeside(failing, changes, living); !errors.Is(err, docstore.ErrDeletionsUnread) || found != nil {
+	for _, failing := range []oneFailing{{conversationRows, "first"}, {conversationRows, "second"}, {deletionMarkers, "gone"}, {deletionMarkers, "unchecked"}} {
+		if found, err := deletedBeside(failing, living); !errors.Is(err, docstore.ErrDeletionsUnread) || found != nil {
 			t.Errorf("%v: %v, %v; want the refusal", failing, found, err)
 		}
 	}
+}
+
+func onRecording(ids ...any) map[string]docstore.Snapshot {
+	return map[string]docstore.Snapshot{"kept": {Exists: true, Fields: map[string]any{"v3_recording_ids": ids}}}
 }
 
 // manyClaims is a recording that this many other conversations claim, and none of them is deleted.
@@ -48,23 +62,93 @@ func (n manyClaims) GetMasked(collection string, ids, _ []string) ([]docstore.Sn
 		for i := range claims {
 			claims[i] = map[string]any{"conversation_id": strconv.Itoa(i)}
 		}
-		rows[0].Fields = map[string]any{"claims": claims}
+		rows[0] = docstore.Snapshot{Exists: true, Fields: map[string]any{"claims": claims}}
 	}
 	return rows, nil
 }
 
+func (manyClaims) ScanChildren([]string, docstore.GroupScan) ([]docstore.ScanRow, error) {
+	return nil, nil
+}
+
+// longChain is recordings that were merged into one another, this many in all.
+type longChain int
+
+func (n longChain) GetMasked(_ string, ids, _ []string) ([]docstore.Snapshot, error) {
+	rows := make([]docstore.Snapshot, len(ids))
+	for i, id := range ids {
+		step, _, _ := strings.Cut(id, "-")
+		rows[i] = docstore.Snapshot{Exists: true, Fields: map[string]any{}}
+		if step == "0" && int(n) > 0 {
+			rows[i].Fields["sync_merged_into"] = "1" + strings.TrimPrefix(id, step)
+		}
+	}
+	return rows, nil
+}
+
+func (longChain) ScanChildren([]string, docstore.GroupScan) ([]docstore.ScanRow, error) {
+	return nil, nil
+}
+
+// manyUnchecked is this many deletions that still have to be compared.
+type manyUnchecked int
+
+func (manyUnchecked) GetMasked(_ string, ids, _ []string) ([]docstore.Snapshot, error) {
+	return make([]docstore.Snapshot, len(ids)), nil
+}
+
+func (n manyUnchecked) ScanChildren(_ []string, scan docstore.GroupScan) ([]docstore.ScanRow, error) {
+	first := 0
+	if scan.AfterPath != "" {
+		last, err := strconv.Atoi(scan.AfterPath[strings.LastIndex(scan.AfterPath, "/")+1:])
+		if err != nil {
+			return nil, err
+		}
+		first = last + 1
+	}
+	rows := make([]docstore.ScanRow, 0, scan.Limit)
+	for i := first; i < min(int(n), first+scan.Limit); i++ {
+		rows = append(rows, docstore.ScanRow{Path: "users/u/deleted_conversations/" + strconv.Itoa(i), Fields: map[string]any{
+			uncheckedBeside: map[string]any{"until": i, "left": []any{"of " + strconv.Itoa(i)}},
+		}})
+	}
+	return rows, nil
+}
+
+func TestDeletedBesideReadsEveryUncheckedDeletion(t *testing.T) {
+	for _, n := range []int{markerPage, maxBeside - 1} {
+		living := onRecording("first")
+		living["of "+strconv.Itoa(n-1)] = living["kept"]
+		found, err := deletedBeside(manyUnchecked(n), living)
+		if err != nil || found["kept"].every || !found["of "+strconv.Itoa(n-1)].every {
+			t.Errorf("%d: %v, %v; want the last one to count", n, found, err)
+		}
+	}
+	if found, err := deletedBeside(manyUnchecked(maxBeside), onRecording("first")); !errors.Is(err, docstore.ErrDeletionsUnread) || found != nil {
+		t.Errorf("too many: %v, %v; want the refusal", found, err)
+	}
+}
+
 func TestDeletedBesideReadsALimitedNumber(t *testing.T) {
-	changes := []map[string]any{{"edits": []any{map[string]any{"collection": conversationRows, "document_id": "kept"}}}}
-	living := map[string]map[string]any{"kept": {"v3_recording_ids": []any{"first"}}}
-	if found, err := deletedBeside(manyClaims(maxBeside), changes, living); err != nil || found["kept"].every {
+	living := onRecording("first")
+	if found, err := deletedBeside(manyClaims(maxBeside), living); err != nil || found["kept"].every {
 		t.Errorf("at the limit: %v, %v", found, err)
 	}
-	if found, err := deletedBeside(manyClaims(maxBeside+1), changes, living); !errors.Is(err, docstore.ErrDeletionsUnread) || found != nil {
+	if found, err := deletedBeside(manyClaims(maxBeside+1), living); !errors.Is(err, docstore.ErrDeletionsUnread) || found != nil {
 		t.Errorf("past it: %v, %v; want the refusal", found, err)
 	}
-	living["kept"]["v3_recording_ids"] = slices.Repeat([]any{"first"}, maxBeside+1)
-	if _, err := deletedBeside(manyClaims(0), changes, living); err != nil {
+	if _, err := deletedBeside(manyClaims(0), onRecording(slices.Repeat([]any{"first"}, maxBeside+1)...)); err != nil {
 		t.Errorf("one recording named often: %v", err)
+	}
+	many := make([]any, maxBeside/2+1)
+	for i := range many {
+		many[i] = "0-" + strconv.Itoa(i)
+	}
+	if _, err := deletedBeside(longChain(0), onRecording(many...)); err != nil {
+		t.Errorf("half as many recordings: %v", err)
+	}
+	if _, err := deletedBeside(longChain(1), onRecording(many...)); !errors.Is(err, docstore.ErrDeletionsUnread) {
+		t.Errorf("as many again that they were merged into: %v; want the refusal", err)
 	}
 }
 

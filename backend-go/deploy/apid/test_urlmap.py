@@ -449,7 +449,8 @@ def test_guard_reads_route_rules():
 
 
 CHECK_MARKS = wave_plan.check_deletion_marks
-MARKED = [n for n in NAMES if wave_plan.CARD_ROUTES & {wave_plan.route_key(r) for r in wave_plan.wave(n)["routes"]}]
+# P1 asks the list for recordings in progress only.
+MARKED = [n for n in NAMES if n != "P1" and wave_plan.CARD_ROUTES & {wave_plan.route_key(r) for r in wave_plan.wave(n)["routes"]}]
 
 
 def apid_that_marks(*routes):
@@ -479,6 +480,9 @@ def test_no_conversation_is_routed_to_an_apid_that_would_show_deleted_lines(monk
     def plan(manifest):
         return wave_plan.plan(start, name, *stages[:2], apid_manifest=manifest, apid_timeout_seconds=130)
     assert plan(ready) and wave_plan.guard(served, w["allowlist"], ready)
+    # The map of before a conversion can send conversations to apid as well.
+    back = lambda manifest: wave_plan.restore(served, start, manifest)
+    assert api(back(ready)) == api(served)
     with pytest.raises(ValueError, match="pass --apid-manifest"):
         plan(None)
     for manifest in refused:
@@ -486,10 +490,11 @@ def test_no_conversation_is_routed_to_an_apid_that_would_show_deleted_lines(monk
             plan(manifest)
         # Nor does an install or a rollback put one behind a live route, unless apid is all that route has.
         if routes <= set(REAL_GRADUATED(w)):
-            assert wave_plan.guard(served, w["allowlist"], manifest)
+            assert wave_plan.guard(served, w["allowlist"], manifest) and back(manifest)
         else:
-            with pytest.raises(ValueError, match="does not leave deleted lines out of"):
-                wave_plan.guard(served, w["allowlist"], manifest)
+            for other in (back, lambda manifest: wave_plan.guard(served, w["allowlist"], manifest)):
+                with pytest.raises(ValueError, match="does not leave deleted lines out of"):
+                    other(manifest)
     assert wave_plan.plan(served, name, stages[-1], 0)  # The way back needs no reader.
 
 

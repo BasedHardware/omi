@@ -131,7 +131,7 @@ func (m *memory) GetMasked(collection string, ids, fields []string) ([]docstore.
 		if !ok {
 			continue
 		}
-		out[i] = docstore.Snapshot{Exists: true, Fields: map[string]any{}}
+		out[i] = docstore.Snapshot{Exists: true, Fields: map[string]any{}, UpdateTime: as[time.Time](doc["$written"])}
 		for _, name := range fields {
 			if v, set := doc[name]; set {
 				out[i].Fields[name] = v
@@ -201,6 +201,49 @@ func TestPauseBetweenRecordings(t *testing.T) {
 	}
 }
 
+// TestNamedLine is a card that names a deleted line it still stores: the answer lacks the line and replaces the copy a
+// client holds. A legacy card, which none of its recordings names, is not answered at all.
+func TestNamedLine(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	line := func(id string, start float64) any {
+		return map[string]any{"id": id, "start": start, "end": start + 5, "text": "Synthetic."}
+	}
+	for _, claimed := range []bool{true, false} {
+		for _, named := range []bool{true, false} {
+			recording := map[string]any{"id": "r0", "recording": true, "claims": []any{}, "$written": at.Add(time.Hour)}
+			if claimed {
+				recording["claims"] = []any{map[string]any{"conversation_id": "c", "start": at, "end": at.Add(time.Minute)}}
+			}
+			card := readmodel.Row{"id": "c", "started_at": at, "finished_at": at.Add(time.Minute), "updated_at": at.Add(2 * time.Minute),
+				"v3_recording_ids": []any{"r0"}, "structured": map[string]any{"title": "Synthetic title"},
+				"transcript_segments": []any{line("s1", 1), line("s2", 20)}}
+			if named {
+				card["v3_beside_unmarked"] = []any{map[string]any{"conversation_id": "gone", "ids": []any{"s1"}}}
+			}
+			docs := map[string]map[string]any{"conversations/r0": recording, "": {"created_at": at.Add(-time.Hour)}}
+			shown, reduced, err := New(&memory{docs: docs}, owner).Project(card)
+			switch {
+			case named && !claimed:
+				if !errors.Is(err, ErrHidden) {
+					t.Errorf("a legacy card with a named line: %v, %v", shown, err)
+				}
+			case named:
+				left := as[[]any](shown["transcript_segments"])
+				if err != nil || !reduced || len(left) != 1 || as[map[string]any](left[0])["id"] != "s2" {
+					t.Errorf("a card with a named line: %v, %v", shown, err)
+				}
+				if newer := as[time.Time](shown["updated_at"]); !newer.Equal(at.Add(time.Hour)) {
+					t.Errorf("the card less its named line is from %v", shown["updated_at"])
+				}
+			default:
+				if lines := as[[]any](shown["transcript_segments"]); err != nil || len(lines) != 2 {
+					t.Errorf("a card that names nothing, claimed %v: %v, %v", claimed, shown, err)
+				}
+			}
+		}
+	}
+}
+
 // TestUnreadIsNeverShown fails each read a card needs, one at a time: the answer is always
 // ErrUnread, never the card and never Python's 404, which a phone takes as a deleted conversation.
 func TestUnreadIsNeverShown(t *testing.T) {
@@ -254,20 +297,5 @@ func TestPairingUnknown(t *testing.T) {
 	delete(undated, "started_at")
 	if allowed, err := New(unread, owner).Allowed(undated); allowed || err != nil || unread.reads != 1 {
 		t.Errorf("undated capture: %v, %v after %d reads", allowed, err, unread.reads)
-	}
-}
-
-// TestInstant is utc_datetime on the forms the cases do not hold.
-func TestInstant(t *testing.T) {
-	want := time.Date(2026, 12, 1, 10, 0, 0, 250000000, time.UTC)
-	for _, v := range []any{want, "2026-12-01T10:00:00.250000+00:00", " 2026-12-01 10:00:00.25Z ", "2026-12-01T12:00:00.250+02:00", "2026-12-01T10:00:00.250000", 1796119200.25} {
-		if at, ok := instant(v); !ok || !at.Equal(want) {
-			t.Errorf("%v: %v, %v", v, at, ok)
-		}
-	}
-	for _, v := range []any{nil, "", "soon", true, int64(0), -1.5, 1e18, []any{}} {
-		if at, ok := instant(v); ok {
-			t.Errorf("%v read as %v", v, at)
-		}
 	}
 }

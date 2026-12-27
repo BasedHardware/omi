@@ -17,7 +17,7 @@ printed patch itself behind the map fingerprint.
   python3 wave_plan.py guard URLMAP.json MANIFEST.yaml   # gcp_backend.yml apid-install/rollback
   python3 wave_plan.py convert URLMAP.json > CONVERTED.json
   python3 wave_plan.py diff URLMAP.json CONVERTED.json [--apid APID_ROUTES.json --python PYTHON_ROUTES.json]
-  python3 wave_plan.py restore SAVED.json LIVE.json > ROLLBACK.json
+  python3 wave_plan.py restore SAVED.json LIVE.json [--apid-manifest MANIFEST.yaml] > ROLLBACK.json
 
 The api.omi.me matcher runs on path rules today and on method-aware route rules after the
 one-time conversion (urlmap.py; ruling 2026-12-14T23:12Z). Every command reads either mode. On
@@ -525,7 +525,7 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
         problems += apid_install_drift(w, apid_manifest)
         if name in ('sync-upload', 'developer-cards'):
             check_upload_install(apid_manifest, cards=name == 'developer-cards')
-        check_deletion_marks(apid_manifest, {route_key(r) for r in w['routes']})
+        check_deletion_marks(apid_manifest, w['routes'])
         if problems:
             raise ValueError(f'wave {name}: the serving backend differs from what Go assumes:\n  ' + '\n  '.join(problems))
     boosted = sorted({r['boostedRateLimit'] for r in w['routes'] if 'boostedRateLimit' in r})
@@ -598,24 +598,36 @@ def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None) -> 
     if {'synchttp-upload', 'developer-cards'} & routed:
         check_upload_install(manifest, cards='developer-cards' in routed)
     # A graduated route has no other backend, so it cannot hold a rollback up.
-    check_deletion_marks(manifest, {route_key(r) for n, w in WAVES.items() if current_weight(snapshot, n)
-                                    for r in w['routes'] if not r.get('graduated')})
+    check_deletion_marks(manifest, routed_words(snapshot))
     return {'routed': sorted(routed), 'allowlist': allowlist}
 
 
 # The routes that answer with the words of a stored conversation. A deletion marks lines on the conversation beside it
 # (`v3_beside_unmarked`, backend/database/conversation_disclosure.py), and a reader that does not know the field shows them.
 CARD_ROUTES = frozenset({
-    'GET /v1/conversations/{conversation_id}', 'GET /v1/dev/user/conversations', 'GET /v1/review/changes',
+    'GET /v1/conversations', 'GET /v1/conversations/{conversation_id}', 'GET /v1/dev/user/conversations', 'GET /v1/review/changes',
     'POST /v1/mcp', 'POST /v1/mcp/sse',
 })
 
 
-def check_deletion_marks(manifest: str | None, routes: set[str]) -> None:
+# Asked for these alone, the list answers with recordings in progress, which are no conversations yet
+# (internal/adapters/conversationviews rowvisible.go).
+CAPTURES_ONLY = ('GET /v1/conversations', {'name': 'statuses', 'exactMatch': 'in_progress'})
+
+
+def routed_words(snapshot: dict) -> list[dict]:
+    """The routes that this map sends to apid and that Python could answer too."""
+    return [r for n, w in WAVES.items() if current_weight(snapshot, n) for r in w['routes'] if not r.get('graduated')]
+
+
+def check_deletion_marks(manifest: str | None, routes: list[dict]) -> None:
     """No route sends an owner's deleted lines: its reader in the installed apid must leave them out."""
     import yaml
 
-    if not (served := CARD_ROUTES & routes):
+    captures, only = CAPTURES_ONLY
+    served = CARD_ROUTES & {route_key(r) for r in routes
+                            if route_key(r) != captures or only not in r.get('queryParameterMatches', [])}
+    if not served:
         return
     if not manifest:
         raise ValueError(f'{sorted(served)} answer with conversations: pass --apid-manifest with the installed release')
@@ -698,12 +710,12 @@ def convert(snapshot: dict) -> dict:
     return out
 
 
-def restore(saved: dict, live: dict) -> dict:
+def restore(saved: dict, live: dict, apid_manifest: str | None = None) -> dict:
     """The rollback map: the live map with only the api.omi.me path matcher and api.omi.me tests
     put back from the saved pre-conversion map. Everything else, other hosts' changes since the
     conversion included, stays as it is live. Keeps the live fingerprint, so the PUT is fenced.
     Refuses unless the same hosts select that matcher in both maps, and if the saved matcher would
-    send a graduated route back to Python."""
+    send a graduated route back to Python, or a conversation to an apid that would show deleted lines."""
     if saved.get('name') != live.get('name'):
         raise ValueError('the saved map is for another URL map')
     name = canary._matcher(saved)['name']
@@ -726,6 +738,7 @@ def restore(saved: dict, live: dict) -> dict:
     if lost:
         raise ValueError(f'the saved map sends graduated routes back to Python in {lost}, which no longer '
                          'serves them (README, Graduated routes)')
+    check_deletion_marks(apid_manifest, routed_words(out))
     return out
 
 
@@ -1038,6 +1051,8 @@ def main(argv: list[str]) -> int:
     o = sub.add_parser('restore')
     o.add_argument('saved', type=Path)
     o.add_argument('live', type=Path)
+    o.add_argument('--apid-manifest', type=Path, metavar='MANIFEST.yaml',
+                   help='the installed release; needed when the saved map sends conversations to apid')
     x = sub.add_parser('drift', help='check every wave routed above 0 against the serving backend; exit 1 on drift')
     x.add_argument('snapshot', type=Path)
     x.add_argument('--backend-env', type=Path, required=True, metavar='ENV.json',
@@ -1073,7 +1088,8 @@ def main(argv: list[str]) -> int:
         elif args.command == 'current':
             result = {'wave': args.wave, 'weight': current_weight(json.loads(args.snapshot.read_text()), args.wave)}
         elif args.command == 'restore':
-            result = restore(json.loads(args.saved.read_text()), json.loads(args.live.read_text()))
+            result = restore(json.loads(args.saved.read_text()), json.loads(args.live.read_text()),
+                             args.apid_manifest.read_text() if args.apid_manifest else None)
         elif args.command == 'convert':
             result = convert(json.loads(args.snapshot.read_text()))
         elif args.command == 'guard':

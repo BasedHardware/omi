@@ -118,7 +118,11 @@ func TestJournalHidesOldChangesOfAConversationBesideADeletion(t *testing.T) {
 		"nobody knows when it was cleaned": {func(b *besideJournal) { delete(b.card, "v3_cleaned_at") }, none},
 		"a line is named": {func(b *besideJournal) {
 			b.card["v3_beside_unmarked"] = []any{map[string]any{"conversation_id": "gone", "ids": []any{"s"}}}
-		}, newChanges},
+		}, none},
+		"a time is named": {func(b *besideJournal) { b.card["v3_beside_unmarked"] = []any{b.span("gone", 3, 9)} }, none},
+		"a time is named as text": {func(b *besideJournal) {
+			b.card["v3_beside_unmarked"] = []any{map[string]any{"start": b.said(3).Format(time.RFC3339), "end": b.said(9).Format(time.RFC3339)}}
+		}, none},
 		"a line is named and the rest not cleaned": {func(b *besideJournal) {
 			b.card = map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{"s"}}}}
 		}, none},
@@ -187,7 +191,30 @@ func TestJournalHidesOldChangesOfAConversationBesideADeletion(t *testing.T) {
 		"its recordings are merged into each other": {func(b *besideJournal) {
 			b.card["v3_clean_of_deletions"] = nil
 			b.rec = map[string]any{"sync_merged_into": "rec"}
-		}, allChanges},
+		}, none},
+		"its recording is stored no longer": {func(b *besideJournal) {
+			b.card["v3_clean_of_deletions"] = nil
+			b.card["v3_recording_ids"] = []any{"first", "lost"}
+			b.rec = map[string]any{"sync_merged_into": "lost"}
+		}, newChanges},
+		"which recordings it has cannot be read":    {func(b *besideJournal) { b.card["v3_recording_ids"] = "rec" }, none},
+		"a recording of it has no name":             {func(b *besideJournal) { b.card["v3_recording_ids"] = []any{7} }, newChanges},
+		"its recording was deleted":                 {func(b *besideJournal) { b.rec["deleted"] = true }, none},
+		"the sound of its recording was erased":     {func(b *besideJournal) { b.rec["v3_audio_erased"] = true }, none},
+		"the sound of its recording is to go":       {func(b *besideJournal) { b.rec["v3_audio_purge_pending"] = true }, none},
+		"its recording handed its conversations on": {func(b *besideJournal) { b.rec["v3_claims_transferred_to"] = "other" }, none},
+		"the claims cannot be read":                 {func(b *besideJournal) { b.rec["claims"] = "x" }, none},
+		"nobody knows whose claim it is": {func(b *besideJournal) {
+			b.rec["claims"] = []any{b.span("kept", 0, 60), map[string]any{"start": b.said(60), "end": b.said(90)}}
+		}, none},
+		"its times are text": {func(b *besideJournal) {
+			b.card["v3_cleaned_at"] = b.deleted.Add(time.Minute).Format(time.RFC3339)
+			b.card["started_at"], b.card["finished_at"] = b.said(0).Format(time.RFC3339), b.said(60).Format(time.RFC3339)
+			b.marker["deleted_at"] = b.deleted.Format(time.RFC3339)
+			b.rec["deleted_spans"] = []any{map[string]any{
+				"conversation_id": "gone", "start": b.said(60).Format(time.RFC3339), "end": b.said(90).Format(time.RFC3339),
+			}}
+		}, newChanges},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := openBesideJournal(t)
@@ -212,12 +239,15 @@ func TestJournalWaitsForTheComparison(t *testing.T) {
 		unchecked any
 		want      []string
 	}{
-		"with all beside it":  {map[string]any{"recordings": []any{"rec"}}, none},
-		"with this one":       {map[string]any{"left": []any{"other", "kept"}}, none},
-		"it will never be":    {map[string]any{"left": []any{}, "blind": []any{"kept"}}, none},
-		"with another":        {map[string]any{"left": []any{"other"}, "blind": []any{"third"}}, newChanges},
-		"with none":           {map[string]any{"left": []any{}}, newChanges},
-		"that cannot be read": {"x", newChanges},
+		"with all beside it":     {map[string]any{"recordings": []any{"rec"}}, none},
+		"with this one":          {map[string]any{"left": []any{"other", "kept"}}, none},
+		"it will never be":       {map[string]any{"left": []any{}, "blind": []any{"kept"}}, none},
+		"with another":           {map[string]any{"left": []any{"other"}, "blind": []any{"third"}}, newChanges},
+		"with none":              {map[string]any{"left": []any{}}, newChanges},
+		"that cannot be read":    {"x", none},
+		"with nobody knows whom": {map[string]any{"left": "x"}, none},
+		"what it cannot be compared with cannot be read": {map[string]any{"left": []any{}, "blind": "x"}, none},
+		"with nothing at all":                            {map[string]any{}, newChanges},
 	} {
 		for _, clean := range []bool{false, true} {
 			t.Run(name, func(t *testing.T) {
@@ -234,6 +264,88 @@ func TestJournalWaitsForTheComparison(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Another device can have heard the same words. Then only the marker of the deletion names its conversation.
+func TestJournalWaitsForTheComparisonWithAnotherDevice(t *testing.T) {
+	none := []string{}
+	merge := func(field string) map[string]any {
+		return map[string]any{"merge_metadata": map[string]any{field: []any{"first-half"}}}
+	}
+	for name, tc := range map[string]struct {
+		card, check, marker map[string]any
+		want                []string
+	}{
+		"it is named":                        {check: map[string]any{"left": []any{"kept"}}, want: none},
+		"it will never be compared":          {check: map[string]any{"left": []any{}, "blind": []any{"kept"}}, want: none},
+		"another is named":                   {check: map[string]any{"left": []any{"other"}}, want: allChanges},
+		"one that was synced into it":        {card: map[string]any{"sync_merged_from": []any{"first-half"}}, check: map[string]any{"left": []any{"first-half"}}, want: none},
+		"one that was merged into it":        {card: map[string]any{"external_data": merge("source_conversation_ids")}, check: map[string]any{"left": []any{"first-half"}}, want: none},
+		"one from a merge before":            {card: map[string]any{"external_data": merge("earlier_source_ids")}, check: map[string]any{"left": []any{"first-half"}}, want: none},
+		"one that joined it":                 {card: map[string]any{"external_data": merge("joined_source_ids")}, check: map[string]any{"left": []any{"first-half"}}, want: none},
+		"none is named yet":                  {check: map[string]any{"start": -30, "end": 5}, want: none},
+		"its last line ends in it":           {check: map[string]any{"start": -300, "end": -100}, want: none},
+		"its last line ended before":         {check: map[string]any{"start": -300, "end": -100, "last_said": -90}, want: allChanges},
+		"it lies long before":                {check: map[string]any{"start": -300, "end": -121}, want: allChanges},
+		"it began in the last line":          {check: map[string]any{"start": 179, "end": 300}, want: none},
+		"it began after":                     {check: map[string]any{"start": 181, "end": 300}, want: allChanges},
+		"when it was said is not known":      {check: map[string]any{"end": 5}, want: none},
+		"a merge took it, nobody deleted it": {check: map[string]any{"left": []any{"kept"}}, marker: map[string]any{"sync_merged_into": "kept"}, want: allChanges},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := openBesideJournal(t)
+			b.card["v3_clean_of_deletions"] = nil
+			maps.Copy(b.card, tc.card)
+			delete(b.rec, "deleted_spans")
+			check := map[string]any{"recordings": []any{"another"}, "until": b.deleted}
+			for field, value := range tc.check {
+				if second, ok := value.(int); ok {
+					value = b.said(second)
+				}
+				check[field] = value
+			}
+			marker := map[string]any{"deleted_at": b.deleted, "v3_beside_unchecked": check}
+			maps.Copy(marker, tc.marker)
+			b.seed(t, "users/"+journalOwner+"/deleted_conversations/elsewhere", marker)
+			b.write(t)
+			if got, _ := b.shown(t); !slices.Equal(got, tc.want) {
+				t.Errorf("shown = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A change shows the words of a task, and of a memory it rewrote or merged, as they were. Those words came from a
+// conversation that the change does not name.
+func TestJournalHidesOldTasksAndMemoriesOfAConversationBesideADeletion(t *testing.T) {
+	b := openBesideJournal(t)
+	owner := "users/" + journalOwner
+	b.seed(t, owner+"/conversations/apart", map[string]any{"title": "x"})
+	b.seed(t, owner+"/action_items/kept", map[string]any{"conversation_id": "kept"})
+	b.seed(t, owner+"/action_items/apart", map[string]any{"conversation_id": "apart"})
+	b.write(t)
+	for name, at := range map[string]time.Time{"old": b.deleted.Add(-24 * time.Hour), "new": b.deleted.Add(48 * time.Hour)} {
+		change := func(kind string, rest map[string]any) {
+			row := map[string]any{"change": map[string]any{
+				"change_id": name + "-" + kind, "kind": "other", "title": "Edit", "undone": false, "created_at": at.Format(time.RFC3339), "refs": []any{},
+			}}
+			maps.Copy(row, rest)
+			b.row(t, journalOwner, name+"-"+kind, at, seal(t, row))
+		}
+		for _, id := range []string{"kept", "apart"} {
+			change("task-"+id, map[string]any{"edits": []any{map[string]any{"collection": "action_items", "document_id": id}}})
+			change("rewrite-"+id, map[string]any{"before": closedMemory("one", "Words", id)})
+		}
+		change("merge", map[string]any{"before": []any{closedMemory("one", "Words", "apart"), closedMemory("two", "Words", "kept")}})
+		change("both", map[string]any{"before": closedMemory("one", "Words", "kept", "apart")})
+	}
+	want := []string{
+		"new-both", "new-label", "new-line", "new-merge", "new-rewrite-apart", "new-rewrite-kept", "new-task-apart", "new-task-kept", "new-title",
+		"old-both", "old-rewrite-apart", "old-task-apart",
+	}
+	if got, _ := b.shown(t); !slices.Equal(got, want) {
+		t.Errorf("shown = %v, want %v", got, want)
 	}
 }
 

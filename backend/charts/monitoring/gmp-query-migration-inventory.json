@@ -4556,6 +4556,96 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "histogram_quantile(0.5, sum by (le) (increase(omi_go_batch_capture_to_text_seconds_bucket{arrival=\"on_time\"}[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_go_batch_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_go_batch_capture_to_text_seconds_bucket{arrival=\"on_time\"}[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_go_batch_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_go_batch_capture_to_text_seconds_bucket{arrival=~\"late|backlog\"}[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_go_batch_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/2/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_batch_pipeline_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/3/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_batch_pipeline_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/4/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "max by (stock) (label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d])))))), \"stock\", \" / \", \"machine\", \"state\") or label_replace(max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"conversation-finalization|audio-merge\"}), \"stock\", \"Cloud Tasks / $1\", \"queue_id\", \"(.*)\") or label_replace(max(listen_finalization_jobs{status=\"queued\"} and on(pod) ((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_jobs{status=\"queued\"}) == scalar(max((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_jobs{status=\"queued\"}))))), \"stock\", \"Finalization jobs (queued)\", \"\", \"\"))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [
@@ -7826,7 +7916,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 509
+    "query_consumers": 514
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

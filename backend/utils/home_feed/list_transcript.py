@@ -7,6 +7,7 @@ from math import isfinite
 import os
 from typing import Any
 
+from database.conversation_disclosure import UNMARKED
 from database.home_feed_fields import LIST_TRANSCRIPT as FIELD, LIST_TRANSCRIPT_SOURCE_VERSION as SOURCE_VERSION
 from utils.home_feed.projection import reveal_display, seal_display
 from utils.home_feed.card_content import SCHEMA
@@ -117,6 +118,7 @@ def evidence(uid: str, row: Mapping[str, Any]) -> dict[str, bool | int | str] | 
         or row.get('record_lane_owner')
         or row.get('record_transcription_empty')
         or row.get('v3_derived')
+        or row.get(UNMARKED)
     ):
         return None
     # Legacy clock hydration may derive recorded time from transcript segments.

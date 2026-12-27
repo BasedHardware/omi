@@ -12,7 +12,6 @@ from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import (
     CLEAN_OF,
-    UNMARKED,
     disclose,
     project_intervals,
     recorded_no_speech,
@@ -219,7 +218,7 @@ def _windows(
         raise ValueError
     for span in deleted:
         removed.append(_interval(span))
-        if isinstance(clean_of, list) and span.get('conversation_id') in clean_of:
+        if isinstance(clean_of, list) and _valid_id(gone := span.get('conversation_id')) and gone in clean_of:
             clean.append(removed[-1])
     mine: list[_Window] = []
     for claim in claims:
@@ -445,7 +444,8 @@ def _project(
         and len(result.row['transcript_segments']) == len(segments)
         and whole(_merged([*allowed, *clean], start, end))
     ):
-        view['structured'].update({k: v for k, v in (row.get('structured') or {}).items() if k in _NOTES})
+        stored = row.get('structured')
+        view['structured'].update({k: v for k, v in stored.items() if k in _NOTES} if isinstance(stored, dict) else {})
     return view
 
 
@@ -675,7 +675,7 @@ def read_card(
         ids_out, times_out = _unmarked(row)
         stored = row.get('transcript_segments')
         # Lines that were not read, or not decoded, could still hold a named one.
-        named = set(map(_line_id, stored)) & ids_out if isinstance(stored, list) else ids_out
+        named = ids_out & set(map(_line_id, stored)) if isinstance(stored, list) else ids_out
         deleted.extend(times_out)
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
@@ -732,20 +732,30 @@ def read_card(
 
 
 def without_named_lines(row: dict[str, Any]) -> dict[str, Any]:
-    """A stored row less the deleted lines it names. It reads nothing, so a list can ask for each of its rows."""
-    stored = row.get('transcript_segments')
-    if not row.get(UNMARKED) or not isinstance(stored, list):
-        return row
+    """A stored row less the deleted lines it names. It reads nothing, so a list can ask for each of its rows.
+
+    As on the card's own page, a deleted time that reaches the card takes its title and summary, also between two lines:
+    the words there could not be read. So do named lines when the row came without its lines.
+    """
     ids, times = _unmarked(row)
-    kept = [line for line in stored if _line_id(line) not in ids]
-    if times and _reaching({**row, 'transcript_segments': kept}, times)[1]:
+    if not ids and not times:
+        return row
+    lines = row.get('transcript_segments')
+    stored: list[Any] | None = lines if isinstance(lines, list) else None
+    kept = None if stored is None else [line for line in stored if _line_id(line) not in ids]
+    reached, said = _reaching({**row, 'transcript_segments': kept}, times)
+    if said and kept:
         shown = project_intervals({**row, 'transcript_segments': kept}, [dict(start=a, end=b) for a, b in times]).row
         kept = shown['transcript_segments'] if shown else []
-    if len(kept) == len(stored):
+    if not reached and (not ids if kept is None else kept == stored):
         return row
     # Every text about the whole card can retell them.
     rest = {key: value for key, value in row.items() if key not in ('apps_results', 'plugins_results')}
-    return {**rest, 'transcript_segments': kept, 'structured': {'title': '', 'overview': ''}}
+    return {
+        **rest,
+        **({} if kept is None else {'transcript_segments': kept}),
+        'structured': {'title': '', 'overview': ''},
+    }
 
 
 def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[Any], None]:

@@ -39,7 +39,7 @@ from datetime import datetime, timedelta, timezone
 from time import perf_counter_ns, time
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
-from database.conversation_disclosure import MARKS_BESIDE
+from database.conversation_disclosure import MARKS_BESIDE, UNMARKED
 from database import folders as folders_db
 from database import users as users_db
 from database.dream_dirty import after_write
@@ -3316,6 +3316,7 @@ def get_conversations_without_photos(
                 home_visibility_index.FIELD,
                 'notes_written_at',
                 'v3_notes_written',
+                UNMARKED,
                 *SETTLING_FIELDS,
                 *SUMMARY_DEBT_FIELDS,
                 *transcribing_hold.READ_FIELDS,

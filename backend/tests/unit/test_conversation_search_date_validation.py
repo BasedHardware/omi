@@ -323,6 +323,7 @@ conv.redact_conversations_for_list = MagicMock()
 # must preserve rows so this suite still exercises search/date/speaker behavior.
 conv.transcribing_hold.project = lambda row: row
 conv.v3_sync_repeats.as_served = lambda row: row
+conv.media_disclosure.without_named_lines = lambda row: row
 # `_get_valid_conversation_by_id` now 404s tombstones via is_soft_deleted. The
 # AutoMock stub is truthy, which would 404 every live fixture. Bind the real
 # predicate so live rows pass and deleted rows still 404.

@@ -14,6 +14,8 @@ import (
 // (docstore.ErrOwnerDeleting) and an erased account (apix.ErrAccountErased) itself, and
 // everything else with 500.
 var (
+	// ErrMarkersUnavailable means the owner source check could not be completed.
+	ErrMarkersUnavailable = errors.New("action items: source check unavailable")
 	// ErrSourceUnavailable means a new task cites a conversation that is missing, deleted
 	// or still recording.
 	ErrSourceUnavailable = errors.New("action items: task source conversation is unavailable")
@@ -125,8 +127,8 @@ type Share struct {
 
 // Reader reads the caller's action items. Every method runs behind the deletion fence.
 type Reader interface {
-	// Get returns one row as stored. An id that cannot name a document is absent.
-	Get(ctx context.Context, call apix.Call, id string) (fields rules.Fields, found bool, err error)
+	// Get optionally checks the source marker in the same snapshot as the task.
+	Get(ctx context.Context, call apix.Call, id string, checkSource bool) (rules.Fields, bool, error)
 	// GetMany returns the rows for ids in order; a nil entry is a row that does not exist.
 	GetMany(ctx context.Context, call apix.Call, ids []string) ([]rules.Fields, error)
 	List(ctx context.Context, call apix.Call, q ListQuery) (ListResult, error)

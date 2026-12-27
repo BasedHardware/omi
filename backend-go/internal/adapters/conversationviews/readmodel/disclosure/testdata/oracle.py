@@ -8,7 +8,7 @@ Run from backend/ (every value is invented; the secret is synthetic):
 
 Each case is one card over random recordings: claims, deleted intervals, merges, markers, locks,
 purges, untrusted clocks and broken fields, from a seeded generator. The store is in memory and
-applies the field mask. `then` is null where Python answers 404, {"whole": true} where it returns
+applies the field mask. WRITTEN is a document's own revision, which no mask returns. `then` is null where Python answers 404, {"whole": true} where it returns
 the stored card itself, else the reduced card. Datetimes are {"$t": RFC 3339}.
 """
 
@@ -24,12 +24,14 @@ from utils.conversations import media_disclosure
 
 UID = 'synthetic-uid-1'
 T0 = datetime(2026, 12, 1, 10, 0, 0, 250000, tzinfo=timezone.utc)
+WRITTEN = '$written'
 LENGTH = 60
 
 
 class Snap:
     def __init__(self, ref, data):
         self.reference, self.exists, self._data = ref, data is not None, data
+        self.update_time = (ref.store.get(ref._path) or {}).get(WRITTEN)
 
     def to_dict(self):
         return copy.deepcopy(self._data)
@@ -231,7 +233,8 @@ def beside(rng):
         removed.append((a, b))
         if rng.random() < 0.3:
             a2, b2 = rng.choice([(a, b), (50, 55)])
-            spans.append({'conversation_id': rng.choice(['gone', 'later', None]), 'start': at(a2), 'end': at(b2)})
+            other = rng.choice(['gone', 'later', None, '', 'a/b', 7])
+            spans.append({'conversation_id': other, 'start': at(a2), 'end': at(b2)})
             removed.append((a2, b2))
         claims = [claim(rng, 'c', w) for w in ((0, a), (b, LENGTH)) if w[0] < w[1] and rng.random() < 0.96]
         if rng.random() < 0.15:
@@ -255,8 +258,11 @@ def beside(rng):
     card = {
         'id': 'c', 'created_at': at(1), 'started_at': at(0), 'finished_at': at(LENGTH), 'status': 'completed',
         'source': 'omi', 'discarded': False, 'v3_derived': True, 'v3_recording_ids': ids, 'transcript_segments': kept,
-        'structured': rng.choice([notes, notes, notes, {'title': 'Synthetic title'}, {}, None]), 'tile_state': 'done',
-        CLEAN_OF: rng.choice([['gone'], ['gone'], ['gone', 'later'], ['gone', 'later'], ['later'], [], None, 'gone']),
+        'structured': rng.choice([*[notes] * 6, {'title': 'Synthetic title'}, {}, None, 'x', ['x'], 7]), 'tile_state': 'done',
+        CLEAN_OF: rng.choice([
+            *[['gone']] * 4, *[['gone', 'later']] * 4, ['later'], [], None, 'gone',
+            ['gone', None], ['gone', ''], ['gone', 'a/b'], ['gone', 7],
+        ]),
     }  # fmt: skip
     if rng.random() < 0.2:
         a, b = rng.choice([(0, 5), (25, 35), (70, 80)])
@@ -314,6 +320,11 @@ def main(count=200, seed=9191, out=None):
     makers = [scenario] * int(count) + [beside] * int(count)
     for make in makers:
         store, card = make(rng)
+        for path, doc in store.items():
+            if len(path) > 2 and rng.random() < 0.8:
+                doc[WRITTEN] = at(rng.choice([70, 80, 900]))
+        if rng.random() < 0.6:
+            card['updated_at'] = stamp(rng, rng.choice([65, 500]))
         given = {'/'.join(path[2:]): encode(doc) for path, doc in store.items()}
         cases.append({'store': given, 'card': encode(card), **answer(store, card)})
     path = out or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'oracle.json')

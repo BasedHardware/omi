@@ -131,6 +131,15 @@ func TestDetailServesNotesWrittenWithoutTheDeletedPart(t *testing.T) {
 			t.Errorf("unreadable mark %q: %s", query, body)
 		}
 	}
+	nameless := span(2*time.Second, 5*time.Second)
+	nameless["conversation_id"] = nil
+	set("rec", map[string]any{"deleted_spans": []any{nameless}})
+	set("card", map[string]any{"v3_beside_unmarked": nil, "v3_clean_of_deletions": []any{nil}})
+	for _, query := range []string{poll, ""} { // No card is clean of a deletion that has no id.
+		if body := f.detail("card", query).Body.String(); !strings.Contains(body, "kept first") || strings.Contains(body, "Synthetic") {
+			t.Errorf("deletion without an id %q: %s", query, body)
+		}
+	}
 }
 
 // The capture poll answers with recordings that are not a conversation yet. A deletion marks finished conversations, so

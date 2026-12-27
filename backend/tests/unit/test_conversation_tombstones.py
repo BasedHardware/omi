@@ -46,11 +46,34 @@ class Store:
     def collection(self, name):
         return Ref(self, name)
 
+    def collection_group(self, name):
+        if name != 'reviews':
+            raise NotImplementedError(name)
+        return NoReviews()
+
+    def document(self, path):
+        return Ref(self, path)
+
     def batch(self):
         return Batch()
 
     def get_all(self, refs, *, field_paths):
         return (ref.get(field_paths=field_paths) for ref in refs)
+
+
+class NoReviews:
+    """This store never holds a marketplace review."""
+
+    def where(self, *, filter):
+        assert filter.field_path == '__name__'
+        return self
+
+    def select(self, fields):
+        assert fields == []
+        return self
+
+    def stream(self):
+        return iter(())
 
 
 class Transaction:
