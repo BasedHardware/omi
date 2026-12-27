@@ -103,6 +103,7 @@ import 'package:omi/services/voice_playback/omi_voice_playback_service.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
+import 'package:omi/services/sockets/pure_socket.dart' show ListenProgress;
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
@@ -1738,6 +1739,7 @@ class CaptureController extends ChangeNotifier
     // the next session still respects the authorization rate limit.
     _liveRecovery.kickTimer?.cancel();
     _liveRecovery.kickTimer = null;
+    if (!sameCapture) _liveRecovery.recoveredSilentSocket = false;
     _sessionOwner?.replaceSession(identity);
   }
 
@@ -2307,6 +2309,8 @@ class CaptureController extends ChangeNotifier
       this,
       _CaptureSocketEventListener(controller: this, socket: socket, generation: socketEventGeneration),
     );
+
+    _watchListenProgress(socket, socketEventGeneration);
 
     // Notify the device connection that the socket reconnected after a network
     // outage so it can re-enable streaming if needed (e.g. Limitless pendant).
@@ -3548,6 +3552,7 @@ class CaptureController extends ChangeNotifier
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;
     _liveRecovery.kickTimer?.cancel();
+    _liveRecovery.listenWatch?.cancel();
     _lockedPark.close();
     _removeRingCustodyListeners();
     final coordinator = RecordingTransferCoordinator.instance;
@@ -4950,7 +4955,10 @@ class CaptureController extends ChangeNotifier
 
   @override
   void onSegmentReceived(List<TranscriptSegment> newSegments) {
-    if (newSegments.any((segment) => segment.text.trim().isNotEmpty)) _armUplinkSilence();
+    if (newSegments.any((segment) => segment.text.trim().isNotEmpty)) {
+      _liveRecovery.recoveredSilentSocket = false;
+      _armUplinkSilence();
+    }
     _processNewSegmentReceived(newSegments);
   }
 
