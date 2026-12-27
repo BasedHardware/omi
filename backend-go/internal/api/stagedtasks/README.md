@@ -12,27 +12,37 @@ units. `TestTaskProviderAdmission` checks the production exclusions and missing
 configuration. `TestTaskProviderBindings` exercises both POST handlers and work
 intents against loopback with the association index disabled.
 
-Both handlers run local dispatch and reminder delivery synchronously after
-the task commits, even if the client disconnects. Local dispatch has ten
-seconds to settle the outbox when no provider is configured. Even on local
-failure, the reminder has its own thirty seconds to read the current task
-and send. The sender independently fences its token read. The mobile client
-schedules the alarm from the data message. Python resends on explicit
-receipt replay. Go sends at most once per decision. A process exit or
-delivery failure can still leave the device without an update.
-`TestDisconnectAfterCommit` covers
-both handlers and `TestLocalFailureStillSendsReminder` covers recovery
-of a pending outbox row without a second push.
+Both handlers give the decision transaction ten seconds independent of the
+client connection. The server shutdown fence still applies. The decision
+stores a random attempt token, generation and task ID under
+`candidate_resolution_claims/{id}.pending_reminder`. Python treats the
+claim as a dictionary and checks its lease fields. The strict Candidate
+schema stays unchanged. A lost commit reply can be reconciled by token.
+Local dispatch has a separate ten seconds. Even on local failure, a handler
+has thirty seconds to consume the marker, read the current task and send.
+Consuming the marker and reading the task share a fenced transaction.
+The sender independently fences its token read.
+
+`TestDecisionReplyLost` covers a connected client and a disconnect while
+the reply is withheld, then retries each route. `TestInterruptedBeforeReminder`
+exits a subprocess immediately after commit. As in Python, promotion skips
+an already accepted task and an explicit accept retry can send the reminder.
+There is no automatic recovery. Unlike Python, Go skips subsequent replays.
+An exit or lost acknowledgment after marker consumption and before the
+provider call can still lose the send. Delivery to a device is best effort.
+`TestDisconnectAfterCommit` covers both handlers and
+`TestLocalFailureStillSendsReminder` covers recovery of a pending outbox
+row without a second push.
 `TestConcurrentAcceptCreatesOneTask` and `TestConcurrentPromoteCreatesOneTask`
 race two callers and check the stored task and send count.
 
 `TestTaskRemindersPython` compares method, path and canonical JSON digest per
 device, ignoring arrival order. The edits fixtures commit a second writer
-before local dispatch. Firestore reads (Go / Python) are 18 / 23
-for a due task, 19 / 24 for three devices, 20 / 24 for stale token cleanup,
-14 / 14 for completion, 28 / 34 for promotion with a deadline and 10 / 14
+before local dispatch. Firestore reads (Go / Python) are 17 / 23
+for a due task, 18 / 24 for three devices, 19 / 24 for stale token cleanup,
+13 / 14 for completion, 30 / 34 for promotion with a deadline and 9 / 14
 for explicit retry.
-Concurrent deletion costs 15 / 16 for acceptance and 25 / 27 for promotion.
+Concurrent deletion costs 14 / 16 for acceptance and 27 / 27 for promotion.
 
 Full mode currently requires a loopback Firestore emulator. Set
 `FCM_EMULATOR_HOST` to a loopback IP and port. Before any live selection,

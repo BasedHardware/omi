@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
@@ -77,21 +78,33 @@ func (p Promoter) accept(ctx context.Context, c apix.Call, gen int64, candidate 
 		if err := p.checkLinks(ctx, c, candidate); err != nil {
 			return "", err
 		}
-		finish := p.beginCandidateWrite(ctx, c.Tenant())
-		release := p.Items.Begin(ctx, c.Tenant())
-		var reminder bool
-		err := p.write(ctx, c, gen, func(w *promotionWrite) error {
+		if err := c.Err(); err != nil {
+			return "", err
+		}
+		commit, cancel := pg.Cleanup(ctx, 10*time.Second)
+		defer cancel()
+		finish := p.beginCandidateWrite(commit, c.Tenant())
+		release := p.Items.Begin(commit, c.Tenant())
+		attempt := versionToken()
+		var staged string
+		err := p.write(commit, apix.AccountingCall(commit, c), gen, func(w *promotionWrite) error {
 			var e error
 			taskID, e = w.resolve(id)
-			reminder = w.reminder
-			return e
+			if e != nil || !w.reminder || p.Sender == nil {
+				return e
+			}
+			staged = taskID
+			return w.markReminder(id, taskID, attempt)
 		})
-		release(ctx, err == nil)
+		if err != nil && staged != "" && p.committedReminder(ctx, c, gen, id, attempt) {
+			taskID, err = staged, nil
+		}
+		release(commit, err == nil)
 		finish()
 		if err != nil {
 			return "", err
 		}
-		if err = p.afterDecision(ctx, c, gen, id, taskID, true, reminder); err != nil {
+		if err = p.afterDecision(ctx, c, gen, id, taskID, true); err != nil {
 			return "", err
 		}
 	}
@@ -237,7 +250,11 @@ func (p Promoter) checkLinks(ctx context.Context, c apix.Call, d document) error
 		return nil
 	}
 	return p.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
-		err := links(d).check(tx)
+		err := links(d).check(func(parts ...string) (document, error) {
+			var row document
+			_, e := tx.Get(parts, &row)
+			return row, e
+		})
 		if _, ok := errors.AsType[stagedtasks.ResolutionConflictError](err); ok {
 			return &apix.Error{Status: 500, Reason: "promotion_failed", Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
 		}
