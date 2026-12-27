@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -139,6 +140,9 @@ type DetailRead struct {
 	StatusPoll        bool
 	Platform          string
 	AppVersion        string
+	// Opens is v3_unopened.opened_by: the read is a GUI open. A phone marks every open with
+	// X-Omi-Recording-Detail; without it, any client but iOS and Android opens.
+	Opens bool
 }
 
 const (
@@ -205,6 +209,10 @@ func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
 	}
 	query.TranscriptPreview = in.Header(previewHeader) == "1"
 	query.CanForwardDetail = in.CanForwardDetail
+	if in.HeaderValues == nil || len(in.HeaderValues(explicitOpenHeader)) == 0 {
+		platform := strings.ToLower(strings.TrimSpace(query.Platform))
+		query.Opens = !query.StatusPoll && platform != "ios" && platform != "android"
+	}
 	return query, nil
 }
 

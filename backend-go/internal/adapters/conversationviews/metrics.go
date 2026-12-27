@@ -24,7 +24,9 @@ type ReadMetrics struct {
 }
 
 // forwardedReasons are the refusals of a detail read or status poll that Python answers instead.
-func forwardedReasons() []string { return []string{reasonEnrichmentOwed, reasonPairingUnknown} }
+func forwardedReasons() []string {
+	return []string{reasonEnrichmentOwed, reasonPairingUnknown, reasonPaidLockHeal, reasonUnopenedOpen, reasonLiveRecapUnset}
+}
 
 // deferredReason reports the refusals a URL-map rule can keep off Go, by route: offset > 0
 // (pagefill's unsupported_shape), the phone app's first Home page (X-App-Platform ios or
@@ -55,7 +57,7 @@ func routeReasons() map[string][]string {
 			reasonAdmissionUnread, reasonTranscript, reasonRowprepRaises,
 		}, classifiedReasons()...),
 		routeDetail: append([]string{
-			reasonPendingAudioCard, reasonPendingAudioRead, reasonEnrichmentOwed, reasonPaidLockHeal, reasonLiveRecapUnset,
+			reasonPendingAudioCard, reasonPendingAudioRead, reasonEnrichmentOwed, reasonPaidLockHeal, reasonUnopenedOpen, reasonLiveRecapUnset,
 			reasonAdmissionUnread, reasonIDUnaddressable, reasonSubscription, reasonSubscriptionUnread,
 			reasonTranscript, reasonRowprepRaises, reasonDeletionUnread, reasonPairingUnknown,
 		}, classifiedReasons()...),

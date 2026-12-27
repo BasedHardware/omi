@@ -44,5 +44,5 @@ stored structs with `firestore` tags.
   `cmd/apid/mount_telemetry.go` registers on a registry of its own until then.
 - The PostHog sender for `ProductEvents`: `NewProductEvents(nil, …)` counts
   `not_configured`, which is what Python does without a key.
-- The maintenance notice rule: `NoNotices` until the flags unit exposes it
-  (`requests/omi-flags-port.md`).
+- The maintenance notice rule: apid reads it from the flag store (`cmd/apid/telemetry_notices.go`);
+  `NoNotices` is for a binary with no flag store.
