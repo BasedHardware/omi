@@ -49,6 +49,11 @@ class AudioChunkReadSession:
         # non-overlap are proven for each window. None retains legacy readers.
         self.verified_segment_ids: Optional[set[str]] = None
 
+    def move_to(self, conversation_id: str) -> None:
+        """Read another recording of the same card under the same budget and path-keyed cache."""
+        if conversation_id != self.conversation_id:
+            self.conversation_id, self._chunks = conversation_id, None
+
     def in_budget(self):
         if self.limit_hit or time.monotonic() >= self.deadline:
             self.reason = 'download_limit'

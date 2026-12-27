@@ -10,7 +10,7 @@ from tests.unit import test_speaker_learning_pool as pool
 from tests.unit.test_speaker_learning_pool import world  # noqa: F401
 from tests.unit.fixtures.audio_chunk_storage import memory_bucket  # noqa: F401
 from tests.unit import test_teaching_placement as tp
-from utils import speaker_identification as teaching, speaker_sample
+from utils import speaker_audio, speaker_identification as teaching, speaker_sample
 from utils.other import storage
 from utils.speaker_tag_prompts import service
 
@@ -143,7 +143,7 @@ def test_person_retry_resets_all_attempt_state_and_publishes_once(world, monkeyp
             return None
         return pool.pcm_for(10.0)
 
-    monkeypatch.setattr(teaching, 'legacy_speaker_clip_pcm', reader)
+    monkeypatch.setattr(speaker_audio, 'legacy_speaker_clip_pcm', reader)
     verified = []
 
     async def verify(wav, rate, text, **kwargs):

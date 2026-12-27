@@ -5,7 +5,8 @@ coverage. Teaching still applies its text-containment and dominant-speaker gates
 """
 
 import math
-from typing import Optional
+from dataclasses import dataclass
+from typing import Any, Mapping, Optional
 
 from utils.metrics import OMI_SPEAKER_CLIP_COVERAGE_TOTAL
 from utils.other import storage
@@ -19,6 +20,78 @@ from utils.other.audio_chunks import (
 MAX_SPEAKER_CLIP_SECONDS = 12.0
 MAX_SPEAKER_CLIP_BLOBS = MAX_SPEAKER_DOWNLOADS
 CLIP_CALLERS = ('teaching', 'owner_confirmation', 'preview', 'unknown')
+
+
+@dataclass(frozen=True)
+class SpeakerClipSource:
+    """Where a conversation's sound is stored, and the stretch of it (epoch seconds) that is the conversation's own."""
+
+    conversation_id: str
+    timestamps: list[float]
+    shift: float = 0.0  # Added to a wall-clock instant to get the chunk clock.
+    start: float = -math.inf
+    end: float = math.inf
+
+
+def speaker_clip_source(
+    uid: str, conversation: Mapping[str, Any], start: float, end: float
+) -> Optional[SpeakerClipSource]:
+    """Find the stored audio of ``[start, end)`` (epoch seconds) the way normal playback does.
+
+    A conversation cut from longer recordings keeps no chunks under its own id. Its files name the recording,
+    and only the pieces it owns may be read. Every other conversation owns its chunks.
+    """
+    files = [af for af in conversation.get('audio_files') or [] if isinstance(af, Mapping)]
+    if any(af.get('recording_id') for af in files):
+        from utils.conversations.v3.audio import clip_source  # imports this module
+
+        return clip_source(uid, dict(conversation), start, end)
+    timestamps = sorted({float(ts) for af in files for ts in af.get('chunk_timestamps') or []})
+    return SpeakerClipSource(conversation['id'], timestamps) if timestamps else None
+
+
+def speaker_clip_pcm(
+    uid: str,
+    conversation: Mapping[str, Any],
+    start: float,
+    end: float,
+    sample_rate: int = 16000,
+    *,
+    session: Optional[AudioChunkReadSession] = None,
+    caller: str = 'unknown',
+) -> Optional[bytes]:
+    """PCM16 for one wall-clock window of a conversation, or None when its own stored audio does not cover it."""
+    source = speaker_clip_source(uid, conversation, start, end)
+    if source is None:
+        OMI_SPEAKER_CLIP_COVERAGE_TOTAL.labels(
+            outcome='missing', reason='source_unavailable', caller=caller if caller in CLIP_CALLERS else 'unknown'
+        ).inc()
+        return None
+    return read_speaker_clip(uid, source, start, end, sample_rate, session=session, caller=caller)
+
+
+def read_speaker_clip(
+    uid: str,
+    source: SpeakerClipSource,
+    start: float,
+    end: float,
+    sample_rate: int = 16000,
+    *,
+    session: Optional[AudioChunkReadSession] = None,
+    caller: str = 'unknown',
+) -> Optional[bytes]:
+    if session is not None:
+        session.move_to(source.conversation_id)
+    return legacy_speaker_clip_pcm(
+        uid,
+        source.conversation_id,
+        start + source.shift,
+        end + source.shift,
+        sample_rate,
+        session=session,
+        timestamps=source.timestamps,
+        caller=caller,
+    )
 
 
 def legacy_speaker_clip_pcm(

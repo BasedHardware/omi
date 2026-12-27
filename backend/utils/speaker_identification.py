@@ -41,7 +41,7 @@ from utils.other.storage import (
     upload_person_speech_sample_from_bytes,
 )
 from utils.speaker_sample import verify_and_transcribe_sample, delete_sample_from_storage
-from utils.speaker_audio import legacy_speaker_clip_pcm
+from utils.speaker_audio import speaker_clip_pcm
 from utils.other.audio_chunks import AudioChunkReadSession
 from utils.speaker_tag_prompts.clips import v2_relevant_timestamps
 from utils.stt import server_text_send
@@ -924,11 +924,7 @@ async def extract_speaker_samples(
             outcome = 'no_audio'
             return outcome
 
-        # Collect all chunk timestamps from audio files
-        all_timestamps: List[Any] = []
-        for af in audio_files:
-            all_timestamps.extend(af.get('chunk_timestamps', []))
-        if not all_timestamps:
+        if not any(af.get('chunk_timestamps') for af in audio_files):
             outcome = 'no_chunks'
             return outcome
 
@@ -1037,14 +1033,13 @@ async def extract_speaker_samples(
                         continue
                     clip = await run_blocking(
                         sync_executor,
-                        legacy_speaker_clip_pcm,
+                        speaker_clip_pcm,
                         uid,
-                        conversation_id,
+                        {**conversation, 'id': conversation_id},
                         window[0],
                         window[1],
                         sample_rate,
                         session=read_session,
-                        timestamps=all_timestamps,
                         caller='teaching',
                     )
                     if clip is None:
