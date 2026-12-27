@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-phone-start.png",
+      "platform": "mobile-ios",
+      "description": "Ready with microphone authorization. Input stays off until Start Recording.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-phone-listening.png",
+      "platform": "mobile-ios",
+      "description": "Recording with the phone microphone.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-phone-save-or-discard.png",
+      "platform": "mobile-ios",
+      "description": "After stopping, choose Save or Discard.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-phone-save-retry.png",
+      "platform": "mobile-ios",
+      "description": "A failed save leaves the take available to retry or discard.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-phone-request-access.png",
+      "platform": "mobile-ios",
+      "description": "First request for microphone permission.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-phone-open-settings.png",
+      "platform": "mobile-ios",
+      "description": "Blocked microphone access with an Open Settings action.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
