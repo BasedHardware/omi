@@ -42397,7 +42397,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "(sum(increase(omi_session_inferred_deletion_refusals_total{job=\"prod-omi-workerd\"}[1h])) or vector(0)) + (max(omi_session_privacy_waiting_rows{job=\"prod-omi-workerd\",reason=\"restore\"}) or vector(0))",
+          "expr": "(sum(increase(omi_session_inferred_deletion_refusals_total{job=\"prod-omi-workerd\"}[1h])) or vector(0)) + (max(omi_session_privacy_waiting_rows{job=\"prod-omi-workerd\",reason=\"restore\"}) or vector(0)) + (max(max_over_time(omi_session_inferred_deletion_refusals_total{job=\"prod-omi-workerd\"}[1h]) unless present_over_time(omi_session_inferred_deletion_refusals_total{job=\"prod-omi-workerd\"}[1h] offset 1h)) or vector(0))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,

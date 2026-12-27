@@ -92,6 +92,10 @@ def test_an_inferred_deletion_alert_fires_on_the_first_case():
     }.items():
         part = next(p for p in expr(rule).split(' + ') if name in p)
         assert part.endswith('or vector(0))') and f'"{name}"' in (code / source).read_text()
+    # A new worker can already have refused a reply at its first scrape. increase() alone misses it.
+    series = 'omi_session_inferred_deletion_refusals_total{job="prod-omi-workerd"}'
+    first = f'max_over_time({series}[1h]) unless present_over_time({series}[1h] offset 1h)'
+    assert f'(max({first}) or vector(0))' in expr(rule)
     assert 'reason="restore"' in expr(rule)
     assert 'inferred_deletion_return.sql' in rule['annotations']['safe_next_action']
     assert (code / 'internal/adapters/sessionstore/inferred_deletion_return.sql').is_file()
