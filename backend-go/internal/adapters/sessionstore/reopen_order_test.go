@@ -76,14 +76,14 @@ func TestReuploadKeepsTheVendorResendLimit(t *testing.T) {
 		if err := b.upload(ctx, session.ExternalUpload, 100, 102); err != nil {
 			t.Fatal(err)
 		}
-		var state, reason string
+		var state, reason, route string
 		var canSendAgain bool
-		if err := b.pool.QueryRow(ctx, `SELECT state,COALESCE(metadata->>'vendor_resend',''),`+mayResend+`
- FROM (SELECT state,metadata,'modulate' AS route FROM session_chunks WHERE capture_start_s=100) c`).Scan(&state, &reason, &canSendAgain); err != nil {
+		if err := b.pool.QueryRow(ctx, `SELECT state,route,COALESCE(metadata->>'vendor_resend',''),`+mayResend+`
+ FROM session_chunks c WHERE capture_start_s=100`).Scan(&state, &route, &reason, &canSendAgain); err != nil {
 			t.Fatal(err)
 		}
-		if state != "pending" || reason != "unresolved" || canSendAgain {
-			t.Fatalf("state=%s resend=%q canSendAgain=%t", state, reason, canSendAgain)
+		if state != "pending" || route != "soniox" || reason != "unresolved" || canSendAgain {
+			t.Fatalf("state=%s route=%s resend=%q canSendAgain=%t", state, route, reason, canSendAgain)
 		}
 	})
 }

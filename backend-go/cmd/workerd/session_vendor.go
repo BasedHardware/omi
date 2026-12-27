@@ -261,7 +261,7 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	if err != nil && len(transcript.Utterances) == 0 {
 		var m session.Metadata
 		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil && m.VendorResend != session.ResendFinal {
-			return s.emptyHandover(ctx, a, held, transcript, speechSeconds)
+			return s.emptyHandover(ctx, a, held, transcript, speechSeconds, m.VendorResend == "")
 		}
 	}
 	if err != nil {
@@ -302,12 +302,12 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 // emptyHandover settles an empty reply for audio the GPU failed as Python
 // does: Modulate's gets one Soniox try, and Soniox's closes the chunk complete
 // with no words.
-func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64) error {
+func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64, firstSend bool) error {
 	c, token := held.Chunk, held.Reservation()
 	if transcript.Release != nil {
 		defer transcript.Release()
 	}
-	if c.Route == session.Modulate {
+	if c.Route == session.Modulate && firstSend {
 		moved, err := s.store.HandoverSoniox(ctx, a, c.Key, token)
 		if err == nil && !moved {
 			err = session.ErrLease

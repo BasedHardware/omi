@@ -332,3 +332,64 @@ func TestALastTryOfOtherAudioHasNoDeadline(t *testing.T) {
 		ended(f, session.Modulate)
 	})
 }
+
+// An empty Modulate reply has already spent one ordinary send. Losing
+// Soniox's last lease before authorization must not buy another Modulate call.
+func TestReuploadAfterEmptyModulateUsesOnlyRemainingSend(t *testing.T) {
+	f := newResendFixture(t)
+	clip := clipAt(handoverKeyStart)
+	f.mustSend(600, clip)
+	f.failGPU(new(6.0))
+	modulate, soniox := &countingVendor{}, &countingVendor{}
+	f.vendor(session.Modulate, modulate)
+	f.want(session.Pending, session.Soniox)
+	f.loseClaimsBeforeGrant(session.Soniox)
+	if f.vendor(session.Soniox, soniox) || !f.mustSend(600, clip).Inserted {
+		t.Fatal("expected a new upload after losing the last lease")
+	}
+	if f.one("SELECT count(*) FROM session_chunks WHERE route='gpu'") > 0 {
+		f.failGPU(new(6.0))
+	}
+	f.vendor(session.Modulate, modulate)
+	f.vendor(session.Soniox, soniox)
+	if modulate.sends != 1 || soniox.sends != 1 {
+		t.Fatalf("Modulate sent %d times, Soniox %d", modulate.sends, soniox.sends)
+	}
+	f.want(session.Complete, session.Soniox)
+}
+
+func (f *resendFixture) loseClaimsBeforeGrant(route session.Route) {
+	f.t.Helper()
+	for range sessionstore.DefaultMaxAttempts {
+		leases, err := f.gpu.claimVendor(f.t.Context(), route)
+		if err != nil || len(leases) != 1 {
+			f.t.Fatalf("vendor claim: %v %v", leases, err)
+		}
+		f.exec("UPDATE session_chunks SET lease_until=now()-interval '1 second' WHERE state='reserved'")
+	}
+}
+
+func TestReuploadPreservesDirectVendorSpans(t *testing.T) {
+	for _, pair := range [][2]session.Route{{session.Modulate, session.Soniox}, {session.Soniox, session.Modulate}} {
+		first, second := pair[0], pair[1]
+		t.Run(string(first), func(t *testing.T) {
+			f := newResendFixture(t)
+			clip := clipAt(handoverKeyStart)
+			f.mustSend(600, clip)
+			f.exec(`UPDATE session_chunks SET route='` + string(first) + `',metadata=metadata||'{"vendor_spans":[{"start":0,"end":6}]}'::jsonb`)
+			vendor := &countingVendor{}
+			f.fail(first, vendor)
+			f.want(session.Pending, second)
+			f.loseClaimsBeforeGrant(second)
+			if f.vendor(second, vendor) || !f.mustSend(600, clip).Inserted {
+				t.Fatal("expected a replacement copy")
+			}
+			f.want(session.Pending, second)
+			vendor.words = heardWords()
+			if !f.vendor(second, vendor) || vendor.sends != 2 {
+				t.Fatalf("got %d vendor calls", vendor.sends)
+			}
+			f.want(session.Complete, second)
+		})
+	}
+}

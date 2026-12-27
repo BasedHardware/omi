@@ -88,7 +88,7 @@ func (s *Store) HandoverSoniox(ctx context.Context, a queue.Admitting, key sessi
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET state='pending',route='soniox',attempts=0,reservation=NULL,reserved_at=NULL,
 			lease_until=NULL,authorized_at=NULL,ready_at=statement_timestamp()
 		FROM sessions s
-		WHERE c.route='modulate' AND c.authorized_at IS NOT NULL AND `+handedOver+` AND `+liveComputeReservation+` AND `+visibleSession+`
+		WHERE c.route='modulate' AND c.authorized_at IS NOT NULL AND `+mayResend+` AND `+handedOver+` AND `+liveComputeReservation+` AND `+visibleSession+`
 		RETURNING c.capture_end_s-c.capture_start_s`, a.Tenant(), key, token).Scan(&seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil

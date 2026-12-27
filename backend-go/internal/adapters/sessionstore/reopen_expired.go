@@ -97,9 +97,12 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 	return false, errors.Join(err, back)
 }
 
-// An upload may replace the copy, but cannot reset a vendor send already made.
-// Only the stored row can supply that evidence.
-const reopenKeys = "(" + bindingKeys + " || ARRAY['vendor_resend'])"
+// A paid empty Modulate reply moves a GPU chunk to Soniox without a
+// vendor_resend marker. In either case only the remaining vendor may run.
+// Keep its route and speech spans together, even if the new upload asks for GPU.
+const remainingVendor = "(" + resent + " OR (c.route='soniox' AND " + handedOver + "))"
+const reopenKeys = "(" + bindingKeys + " || ARRAY['vendor_resend'] || CASE WHEN " + remainingVendor +
+	" THEN ARRAY['gpu_handover','vendor_spans','vendor_skip'] ELSE ARRAY[]::text[] END)"
 
 // Only an expired repeat that passes the same checks as reopenExpiredSQL
 // can make its empty session visible for capture-gap binding.
@@ -111,12 +114,13 @@ const prepareEmptySQL = `UPDATE sessions SET ` + reopenEmptySQL + `
 	eligibleRepeat + `)`
 
 // reopenExpiredSQL starts an expired chunk again as its new upload describes it:
-// that upload's audio, route and metadata, and no trace of the earlier hold.
+// new audio and allowance, preserving any vendor send already made.
 // received_at stays, because deletions are compared with when the audio first came.
 // $7 says the stored copy is under a hold: it does not end with its age, so the new
 // attempt gets its full time.
 const reopenExpiredSQL = `WITH reopened AS (
-	UPDATE session_chunks c SET state='pending',route=$4,object_uri=$5,object_generation=$6,attempts=0,
+	UPDATE session_chunks c SET state='pending',route=CASE WHEN ` + remainingVendor + ` THEN c.route ELSE $4 END,
+		object_uri=$5,object_generation=$6,attempts=0,
 		settled_at=NULL,allowance_deadline=NULL,ready_at=statement_timestamp(),
 		metadata=(COALESCE($3::jsonb,'{}'::jsonb)-` + reopenKeys + `)||COALESCE((SELECT jsonb_object_agg(key,value)
 			FROM jsonb_each(c.metadata) WHERE key=ANY(` + reopenKeys + `)),'{}'::jsonb)
