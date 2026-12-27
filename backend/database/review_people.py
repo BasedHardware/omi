@@ -1,4 +1,4 @@
-"""Link a Review undo to the same two people across different edit identities."""
+"""Keep a Review undo tied to the two people even after a rename or another merge."""
 
 import json
 from itertools import product
@@ -6,18 +6,27 @@ from itertools import product
 from database import review_store as store
 from models.agent_refs import base_ref
 
+# Each pair has 19 known marker keys. Leave room for the ledger and journal
+# when an owner re-merges groups and clears the markers in one transaction.
+_MAX_PAIRS = 16
+
+
+class UnverifiedPair(store.ReviewConflict):
+    pass
+
+
+def _person(value):
+    return isinstance(value, str) and value.startswith('person:') and len(value) > len('person:') and '/' not in value
+
 
 def pair_for(edit, records):
     if getattr(edit, 'kind', None) != 'merge_people':
         return None
-    # Older offers can lack one of the source snapshots. Never infer identity from labels.
+    # Old offers can lack a source snapshot. Never infer identity from labels.
     pair = []
     for ref in (edit.target, edit.other):
         row = records.get(base_ref(ref)) if ref and isinstance(records, dict) else None
-        entity = row.get('entity_id') if isinstance(row, dict) else None
-        if not isinstance(entity, str) or not entity.startswith('person:'):
-            return ()
-        pair.append(entity)
+        pair.append(row.get('entity_id') if isinstance(row, dict) else None)
     return tuple(pair)
 
 
@@ -26,13 +35,11 @@ def _refs(entity):
 
 
 def keys(pair):
-    """Existing Dream key spellings and the original same-person Review key."""
-    if not pair or len(pair) != 2 or not all(value.startswith('person:') for value in pair):
+    """Canonical key first, then existing Dream and same-person Review spellings."""
+    if not isinstance(pair, (list, tuple)) or len(pair) != 2 or not all(map(_person, pair)) or pair[0] == pair[1]:
         return ()
     left, right = sorted(pair)
     result = []
-    # Store only the canonical pair key on Undo. Older edits could mix ref formats
-    # independently, so look up all known spellings in one bounded batch.
     for refs in product(_refs(left), _refs(right)):
         # Match tools.edit_key exactly, including the default JSON separators.
         digest = store.safe_id(json.dumps(sorted(refs)))
@@ -40,9 +47,46 @@ def keys(pair):
     return (*result, f'merge:{left}:{right}')
 
 
-def markers(uid, pair_keys, *, tx=None):
-    if not pair_keys:
+def _groups(uid, pair, tx, roots):
+    """Walk only the two current redirect trees. A child retains its own children."""
+    groups = [{pair[0]}, {pair[1]}]
+    frontier = {root: (side, None) for side, root in enumerate(pair)}
+    nodes = store.user(uid).collection('knowledge_nodes')
+    while frontier:
+        if roots is None:
+            refs = [nodes.document(key) for key in frontier]
+            rows = store.client().get_all(refs, transaction=tx, field_paths=['merged_entity_ids', 'redirect_entity_id'])
+            roots = {snap.id: snap.to_dict() or {} for snap in rows}
+        children = {}
+        for key, (side, parent) in frontier.items():
+            row = roots.get(key, {})
+            if parent is None and row.get('redirect_entity_id'):
+                raise UnverifiedPair('agent_person_already_merged')
+            if parent and row.get('redirect_entity_id') != parent:
+                raise UnverifiedPair('Person redirect changed')
+            members = row.get('merged_entity_ids', [])
+            if not isinstance(members, list):
+                raise UnverifiedPair('Invalid merged people')
+            for member in members:
+                if not _person(member) or member in groups[0] or member in groups[1]:
+                    raise UnverifiedPair('Invalid merged person')
+                groups[side].add(member)
+                if len(groups[0]) * len(groups[1]) > _MAX_PAIRS:
+                    raise UnverifiedPair('Too many people to verify in one merge')
+                children[member] = (side, key)
+        frontier = children
+        roots = None
+    return groups
+
+
+def markers(uid, pair, *, tx=None, roots=None):
+    if not keys(pair):
         return []
     collection = store.user(uid).collection('review_do_not_redo')
-    refs = [collection.document(store.safe_id(key)) for key in pair_keys]
-    return [row for row in store.client().get_all(refs, transaction=tx) if row.exists]
+    left, right = _groups(uid, pair, tx, roots)
+    refs = [collection.document(store.safe_id(key)) for link in product(left, right) for key in keys(link)]
+    result = []
+    for start in range(0, len(refs), 100):
+        rows = store.client().get_all(refs[start : start + 100], transaction=tx)
+        result.extend(row for row in rows if row.exists)
+    return result

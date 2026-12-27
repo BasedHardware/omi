@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
 
-from database import memory_ledger, review_changes, review_store, task_intelligence_control
+from database import memory_ledger, review_changes, review_people, review_store, task_intelligence_control
 from database.legal_holds import DestructiveOperationInProgress
 from models.agent_tools import HarnessEdit, Search, tool_schemas
 from tests.support.dream_firestore import DreamFirestore
@@ -233,9 +233,67 @@ def test_undo_blocks_verified_people_merge_after_rename_until_manual_merge(store
         assert dream_tools.apply_edit(UID, operation, seen) == 'suppressed'
     left = store.rows[('users', UID, 'knowledge_nodes', 'person:left')]
     assert 'redirect_entity_id' not in left
-    assert dream_tools.apply_edit(UID, reverse, seen, authority='user') == 'applied'
+    with review_store.user_request_authority('another-owner'), pytest.raises(review_store.ReviewConflict):
+        dream_tools.apply_edit(UID, reverse, seen, authority='user')
+    assert not review_changes.agent_change_allowed(UID, dream_tools.edit_key(edit), edit, seen)
+    with review_store.user_request_authority(UID):
+        assert dream_tools.apply_edit(UID, reverse, seen, authority='user') == 'applied'
     assert store.rows[('users', UID, 'knowledge_nodes', 'person:left')]['redirect_entity_id'] == 'person:right'
-    assert review_changes.agent_change_allowed(UID, dream_tools.edit_key(edit), edit, seen)
+    for key in review_people.keys(('person:left', 'person:right')):
+        assert ('users', UID, 'review_do_not_redo', review_store.safe_id(key)) not in store.rows
+
+
+@pytest.mark.parametrize('links', [[('c', 'left')], [('c', 'left'), ('d', 'c')], [('c', 'right'), ('d', 'left')]])
+def test_undo_follows_people_into_nested_groups_and_manual_merge_releases_them(store, links, monkeypatch):
+    seen = person_merge_records(store)
+    assert dream_tools.apply_edit(UID, person_merge(), seen) == 'applied'
+    [entry] = [
+        review_store.decode_doc(UID, row) for path, row in store.rows.items() if path[2:3] == ('review_changes',)
+    ]
+    review_changes.set_undone(UID, entry['change']['change_id'], True)
+    for key in ('c', 'd'):
+        store.rows[('users', UID, 'people', key)] = {
+            'name': key,
+            'id': key,
+            'type': 'person',
+            'entity_id': 'person:' + key,
+        }
+
+    def merge(left, right):
+        return person_merge().model_copy(update={'target': 'people/' + left, 'other': 'people/' + right})
+
+    for parent, child in links:
+        assert dream_tools.apply_edit(UID, merge(parent, child), records(store)) == 'applied'
+    root = links[-1][0]
+    other = 'c' if links[0][1] == 'right' else 'right'
+    seen = records(store)
+    for candidate in (merge(root, other), merge(other, root)):
+        assert dream_tools.apply_edit(UID, candidate, seen) == 'suppressed'
+    with monkeypatch.context() as admission:
+        admission.setattr(review_changes, 'agent_change_allowed', lambda *args: True)
+        with pytest.raises(review_store.ReviewConflict, match='undone'):
+            dream_tools.apply_edit(UID, merge(root, other), seen)
+    assert 'redirect_entity_id' not in store.rows.get(('users', UID, 'knowledge_nodes', 'person:' + other), {})
+    with review_store.user_request_authority(UID):
+        assert dream_tools.apply_edit(UID, merge(root, other), seen, authority='user') == 'applied'
+    for key in review_people.keys(('person:left', 'person:right')):
+        assert ('users', UID, 'review_do_not_redo', review_store.safe_id(key)) not in store.rows
+
+
+@pytest.mark.parametrize(
+    'pair', [None, {}, {1: 'a', 2: 'b'}, [None, 'person:y'], ('person:', 'person:y'), ('person:x', 'person:x')]
+)
+def test_empty_or_invalid_pair_does_not_create_an_undo_key(pair):
+    assert review_people.keys(pair) == ()
+
+
+def test_ambiguous_or_oversized_groups_never_admit_an_automatic_merge(store):
+    seen = person_merge_records(store)
+    edit = person_merge()
+    for members in (['person:left'], ['person:right'], ['person:missing'], ['person:' + str(i) for i in range(17)]):
+        store.rows[('users', UID, 'knowledge_nodes', 'person:left')] = {'merged_entity_ids': members}
+        with pytest.raises(review_people.UnverifiedPair):
+            review_changes.agent_change_allowed(UID, dream_tools.edit_key(edit), edit, seen)
 
 
 @pytest.mark.parametrize('prefix', ['agent:', 'dream:', 'merge:', 'mixed'])
@@ -314,7 +372,7 @@ def test_person_bootstrap_merge_undo_redo_and_visible_survivor(store):
     assert not review_changes.agent_change_allowed(UID, dream_tools.edit_key(operation), operation, seen)
     review_changes.set_undone(UID, change['change_id'], False)
     assert (store.rows[left], store.rows[right]) == after
-    assert review_changes.agent_change_allowed(UID, dream_tools.edit_key(operation), operation, seen)
+    assert review_changes.agent_change_allowed(UID, dream_tools.edit_key(operation))
 
 
 @pytest.mark.parametrize(

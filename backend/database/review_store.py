@@ -119,10 +119,14 @@ def enqueue_review_proposal(
         current = decode_doc(uid, ref.get(transaction=tx).to_dict()) or {}
         proposal = item.agent_proposal if isinstance(item, ReviewItemV2) else None
         operation = (proposal.operation or proposal.edit) if proposal else None
-        if operation and operation.kind == 'merge_people' and edit_key and source:
+        if operation and operation.kind == 'merge_people':
             from database.review_changes import agent_change_allowed
 
-            if not agent_change_allowed(uid, edit_key, operation, source.get('records'), tx=tx):
+            if (
+                not edit_key
+                or not source
+                or not agent_change_allowed(uid, edit_key, operation, source.get('records'), tx=tx)
+            ):
                 return 'suppressed'
         elif marker is not None and marker.get(transaction=tx).exists:
             return 'suppressed'
