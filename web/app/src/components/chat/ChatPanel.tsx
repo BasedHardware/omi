@@ -82,7 +82,7 @@ export function ChatPanel() {
   const [showClearDialog, setShowClearDialog] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<FilePreviewItem[]>([]);
-  const [isUploading, setIsUploading] = useState(false);
+  const isUploading = selectedFiles.some((item) => item.uploading);
   const [selectedApp, setSelectedApp] = useState<App | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -167,22 +167,22 @@ export function ChatPanel() {
     const filesToAdd = files.slice(0, availableSlots);
 
     // Create preview items
-    const newItems: FilePreviewItem[] = await Promise.all(
-      filesToAdd.map(async (file) => {
-        let preview: string | undefined;
-        if (file.type.startsWith('image/')) {
-          preview = URL.createObjectURL(file);
-        }
-        return { file, preview, uploading: true };
-      }),
-    );
+    const newItems: FilePreviewItem[] = filesToAdd.map((file) => ({
+      file,
+      preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+      uploading: true,
+    }));
 
     setSelectedFiles((prev) => [...prev, ...newItems]);
 
     // Upload files
-    setIsUploading(true);
     try {
       const uploadedFiles = await uploadChatFiles(filesToAdd);
+
+      // A missing id would leave a preview permanently uploading and impossible to remove.
+      if (filesToAdd.some((_, i) => !uploadedFiles[i]?.id)) {
+        throw new Error('Failed to upload files');
+      }
 
       // Update items with uploaded IDs
       setSelectedFiles((prev) =>
@@ -199,8 +199,6 @@ export function ChatPanel() {
       console.error('Failed to upload files:', err);
       // Remove failed uploads
       setSelectedFiles((prev) => prev.filter((item) => !filesToAdd.includes(item.file)));
-    } finally {
-      setIsUploading(false);
     }
 
     // Reset input
@@ -227,13 +225,9 @@ export function ChatPanel() {
     inputRef.current?.focus();
   };
 
+  const sendBlocked = isUploading || isLoading || isStreaming || budget.state !== null;
   const handleSend = async (text: string = input) => {
-    if (
-      (!text.trim() && !selectedFiles.some((item) => item.uploadedId)) ||
-      isLoading ||
-      isStreaming ||
-      budget.state !== null
-    )
+    if ((!text.trim() && !selectedFiles.some((item) => item.uploadedId)) || sendBlocked)
       return;
 
     // Get file IDs from uploaded files
@@ -285,11 +279,7 @@ export function ChatPanel() {
   };
 
   const canSend =
-    (input.trim() || selectedFiles.some((f) => f.uploadedId)) &&
-    !isLoading &&
-    !isStreaming &&
-    budget.state === null &&
-    !isUploading;
+    (input.trim() || selectedFiles.some((f) => f.uploadedId)) && !sendBlocked;
 
   return (
     <AnimatePresence>
@@ -385,7 +375,7 @@ export function ChatPanel() {
                       <button
                         key={i}
                         onClick={() => handleSend(prompt)}
-                        disabled={isLoading || isStreaming || budget.state !== null}
+                        disabled={sendBlocked}
                         className={cn(
                           'rounded-full px-3 py-1.5 text-sm',
                           'bg-bg-tertiary hover:bg-bg-quaternary',
