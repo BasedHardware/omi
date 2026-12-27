@@ -105,6 +105,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	store.Copies = objects
 	store.RegisterFinalTry(registry)
+	store.ObserveNoWords = noWordsLogger(logger, []byte(s.edgeKey))
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	sampler, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
 	if err != nil {

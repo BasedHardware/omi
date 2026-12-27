@@ -112,13 +112,13 @@ func (s *Store) FailVendor(ctx context.Context, a queue.Admitting, held Lease, c
 		if handed {
 			s.observeHandoverTo("soniox")
 		}
-		s.observeInterruptedChunks(held.Chunk.Route, cause, true, 1)
+		s.observeVendorFailure(held.Chunk, cause, true)
 		s.observeResent(settledAudio{held.Chunk.Route, held.Chunk.CaptureEnd - held.Chunk.CaptureStart, false}, paid)
 		return true, nil
 	}
 	changed, err := s.Settle(ctx, a, key, token, session.Result{Paid: paid, Failed: true, FailureReason: string(cause), VendorError: vendorError && cause != VendorNoWords})
 	if changed && err == nil {
-		s.observeInterruptedChunks(held.Chunk.Route, cause, false, 1)
+		s.observeVendorFailure(held.Chunk, cause, false)
 	}
 	return false, err
 }
@@ -194,6 +194,13 @@ func (s *Store) ExpireAuthorized(ctx context.Context, gpuAttempts int) error {
 		if !recovered || err != nil {
 			return err
 		}
+	}
+}
+
+func (s *Store) observeVendorFailure(chunk session.Chunk, cause VendorFailure, again bool) {
+	s.observeInterruptedChunks(chunk.Route, cause, again, 1)
+	if cause == VendorNoWords && s.ObserveNoWords != nil {
+		s.ObserveNoWords(chunk, again)
 	}
 }
 
