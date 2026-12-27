@@ -610,7 +610,7 @@ class CaptureController extends ChangeNotifier
   Duration? get customSttBufferingDuration => customSttBufferingFor(_socket?.socket);
   SttBufferingReason? get customSttBufferingReason => customSttBufferingReasonFor(_socket?.socket);
 
-  bool _isLoadingInProgressConversation = false;
+  final _transcriptReads = <int, _TranscriptRead>{};
 
   late final CaptureMetricsTracker _metrics = CaptureMetricsTracker(onNotify: notifyListeners);
 
@@ -4102,31 +4102,6 @@ class CaptureController extends ChangeNotifier
     }
   }
 
-  Future _loadInProgressConversation({bool Function()? stillCurrent}) async {
-    if (_inProgressConversationLoader != null) {
-      await _inProgressConversationLoader!();
-      return;
-    }
-    // Record the epoch at request start: a refresh whose request predates an
-    // exclusion acknowledgement may carry the old manual label, so its install
-    // must not retire that exclusion even though it lands later.
-    final requestEpoch = ++_snapshotEpoch;
-    final result = inProgressConversationFetchForTesting != null
-        ? await inProgressConversationFetchForTesting!()
-        : await getConversationsResult(statuses: [ConversationStatus.in_progress], limit: 1);
-    // A failed fetch is not an authoritative "no active conversation": the
-    // lossy wrapper used to convert transport/auth failure into an empty list,
-    // and installing null then cleared the live transcript, photos,
-    // suggestions and exclusions mid-capture. Skip the install instead and
-    // leave the current state standing.
-    if (!result.ok) return;
-    // The request may have straddled a stop/replace: installing a snapshot
-    // that landed after the session ended would mutate a later session's
-    // state, so the caller's session guard decides.
-    if (stillCurrent != null && !stillCurrent()) return;
-    applyInProgressConversation(result.items.isNotEmpty ? result.items.first : null, requestEpoch: requestEpoch);
-  }
-
   /// Hermetic test seam for the in-progress snapshot fetch
   /// ([getConversationsResult]): lets capture tests model authoritative
   /// snapshots and transport failures without the non-injectable
@@ -4159,6 +4134,7 @@ class CaptureController extends ChangeNotifier
   /// (hermetic scenario / test seam) and is treated as fresh.
   void applyInProgressConversation(ServerConversation? nextConversation, {int? requestEpoch}) {
     final isSameConversation = _conversation?.id == nextConversation?.id;
+    final read = isSameConversation || _conversation == null ? _transcriptReads[requestEpoch] : null;
     if (_conversation?.id != nextConversation?.id) {
       suggestionsBySegmentId.clear();
       _manualSpeakerDefaults.clear();
@@ -4183,8 +4159,8 @@ class CaptureController extends ChangeNotifier
     }
     _resumePendingFinish(nextConversation);
     if (_conversation != null) {
-      segments = List<TranscriptSegment>.of(_conversation!.transcriptSegments)
-        ..sort((a, b) => a.start.compareTo(b.start));
+      final live = segments;
+      segments = List<TranscriptSegment>.of(_conversation!.transcriptSegments);
       if (isSameConversation) {
         // A persisted positive label only retires the exclusion when it
         // carries whole-voice authority. The server's `excluded_speakers`
@@ -4216,8 +4192,11 @@ class CaptureController extends ChangeNotifier
             _excludedAtEpoch.remove(speakerId);
           }
         }
-        _dropExcludedLabels();
       }
+      // Decide exclusions from server receipts alone, then filter the merged result.
+      read?.merge(segments, live);
+      segments.sort((a, b) => a.start.compareTo(b.start));
+      if (isSameConversation) _dropExcludedLabels();
       // Merge server photos with locally-captured temp photos to avoid losing
       // photos that haven't been processed server-side yet.
       final serverPhotos = _conversation!.photos;
@@ -4808,12 +4787,14 @@ class CaptureController extends ChangeNotifier
       Logger.debug("Received ${translatedSegments.length} translated segments");
 
       // Update the segments with the translated ones
+      _trackTranscriptUpdates(translatedSegments, translation: true);
       retainManualLiveLabels(segments, translatedSegments, _manualSpeakerDefaults);
       var remainSegments = TranscriptSegment.updateSegments(segments, translatedSegments);
       if (remainSegments.isNotEmpty) {
         Logger.debug("Adding ${remainSegments.length} new translated segments");
       }
 
+      _dropExcludedLabels();
       _segmentsPhotosVersion++;
       notifyListeners();
     } catch (e) {
@@ -4824,6 +4805,12 @@ class CaptureController extends ChangeNotifier
   void _handleSegmentsDeletedEvent(SegmentsDeletedEvent event) {
     if (event.segmentIds.isEmpty) return;
 
+    for (final read in _transcriptReads.values) {
+      read.deleted.addAll(event.segmentIds);
+      for (final id in event.segmentIds) {
+        read.replaced.remove(id);
+      }
+    }
     segments.removeWhere((segment) => event.segmentIds.contains(segment.id));
     suggestionsBySegmentId.removeWhere((key, value) => event.segmentIds.contains(key));
     taggingSegmentIds.removeWhere((id) => event.segmentIds.contains(id));
