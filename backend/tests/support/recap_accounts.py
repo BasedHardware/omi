@@ -209,12 +209,12 @@ SENT = [
     'merged too many times to follow',
 ]
 # Where a marker doesn't say what became of the words, everybody else is told to try again.
-UNCLEAR = [
-    'its marker is broken',
-    'the marker of one that was merged into it is broken',
-    'its marker and its row name two places',
-    'merged by the server in a circle',
-]
+UNCLEAR = {
+    'its marker is broken': ['broken'],
+    'the marker of one that was merged into it is broken': ['broken'],
+    'its marker and its row name two places': ['two_places'],
+    'merged by the server in a circle': ['circle'],
+}
 # So many deletions that every source is looked up, instead of asking where these lead.
 MANY_DELETIONS = {f'deleted_conversations/unrelated-{n}': {} for n in range(20)}
 OWNER_PATHS = ('list', 'detail', 'search', 'create', 'chat')

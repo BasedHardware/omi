@@ -10,12 +10,14 @@ from database.conversation_markers import (
     MERGE_FIELDS,
     ConversationMarkersUnavailable,
     MarkerReadUnavailable,
+    UnclearMerge,
     as_deleted,
     merge_is_unclear,
     names_a_document,
 )
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from models.pre_pairing_quarantine import OPENED_FIELD, PAIRING_READ_FIELDS, is_pairing_pending
+from utils.observability import merge_markers
 
 # As in archive_links.resolve. What lies further away can't be shown.
 _MOST_STEPS = 32
@@ -51,6 +53,11 @@ _FIELDS = [
 
 class _Hidden(Exception):
     """One of the rows can't be shown, whatever the others say."""
+
+
+def _unclear(why: str) -> UnclearMerge:
+    merge_markers.UNCLEAR.labels(why=why).inc()
+    return UnclearMerge('Conversation visibility unavailable')
 
 
 def _listed(row: dict, path: tuple[str, ...]) -> list[str]:
@@ -168,8 +175,10 @@ class _Behind:
         """
         marker, redirect = self.markers[key], (self.rows[key] or {}).get('sync_merged_into')
         into = redirect if marker is None else marker.get('sync_merged_into')
-        if marker is not None and (merge_is_unclear(marker, key) or into and redirect and into != redirect):
-            raise MarkerReadUnavailable('Conversation visibility unavailable')
+        if marker is not None and merge_is_unclear(marker, key):
+            raise _unclear('broken')
+        if marker is not None and into and redirect and into != redirect:
+            raise _unclear('two_places')
         if into and not (isinstance(into, str) and names_a_document(into)):
             raise _Hidden
         return into or None
@@ -180,7 +189,7 @@ class _Behind:
         at: str | None = key
         while at:
             if at in seen and any(self.markers[step] is not None for step in seen):
-                raise MarkerReadUnavailable('Conversation visibility unavailable')
+                raise _unclear('circle')
             if at in seen or len(seen) == _MOST_STEPS:
                 raise _Hidden
             seen.add(at)

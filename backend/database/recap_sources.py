@@ -15,6 +15,7 @@ from database.conversation_markers import (
     BATCH_READ_SECONDS,
     MERGE_FIELDS,
     ConversationMarkersUnavailable,
+    UnclearMerge,
     as_deleted,
     deleted_ids,
 )
@@ -447,6 +448,8 @@ def hidden_conversations(uid: str, ids: set[str], *, client=None, budget=None, p
     keys = sorted(key for key in ids if names_a_document(key))
     try:
         return hidden(keys)
+    except UnclearMerge:
+        raise
     except ConversationMarkersUnavailable:
         return hidden(keys)
 

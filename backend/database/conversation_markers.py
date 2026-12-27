@@ -43,6 +43,10 @@ class MarkerReadUnavailable(ConversationMarkersUnavailable):
     """A deletion-marker lookup failed, as distinct from an unreadable source."""
 
 
+class UnclearMerge(MarkerReadUnavailable):
+    """A deletion marker doesn't say what became of the words. Asking again gives the same answer."""
+
+
 class PartialMarkerCheck(MarkerReadUnavailable):
     """Only IDs in fully checked batches have a known deletion status."""
 

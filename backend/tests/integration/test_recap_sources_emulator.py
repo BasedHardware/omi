@@ -52,6 +52,7 @@ from utils.conversations import media_disclosure
 from utils.daily_summary_validation import read_daily_summary_page
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import other as mcp
+from utils.observability import merge_markers
 from utils.other import notifications as recap_job
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
@@ -89,7 +90,10 @@ def test_every_path_leaves_out_what_came_from_a_gone_source(account, http, sent,
     link_opens = link == 200
     assert (link == 503) == (state in UNCLEAR)
     if state in UNCLEAR:
+        counted = lambda: sum(merge_markers.UNCLEAR.labels(why=why)._value.get() for why in UNCLEAR[state])
+        before = counted()
         nobody_else_gets_it(account, http)
+        assert counted() == before + 4  # once for each request
     can_share = http.patch('/v1/users/daily-summaries/recap/visibility?value=shared').status_code == 200
     assert can_share == (whole and link_opens)
     assert http.patch('/v1/users/daily-summaries/recap/visibility?value=private').status_code == 200
@@ -695,6 +699,20 @@ def test_what_a_page_costs_that_leaves_the_server(account, http, billed, deletio
     assert billed.reads <= 555
 
 
+def test_a_deletion_is_found_wherever_it_stands_in_a_long_list(account, http):
+    a_long_list(account, 0)
+    names = sorted(f'{day}-{n}' for day in range(1, 26) for n in range(10))
+    # Their rows are still there, so only the marker says it. Markers are counted for 30 at a time.
+    deleted = {names[0], names[30], names[-1]}
+    account.put({f'deleted_conversations/{name}': {} for name in deleted})
+
+    assert recap_sources.hidden_conversations(account.uid, set(names)) == deleted
+    page = http.get('/v1/dev/user/daily-summaries?limit=25').json()['summaries']
+    # Each recap has entries from one more conversation, so all 25 stay, without what was deleted.
+    assert len(page) == 25
+    assert {ref['id'] for recap in page for ref in recap['conversation_refs']} == set(names) - deleted
+
+
 def outage(monkeypatch, account, broken, *, how='fails', times=99):
     """The named reads fail from now on. Returns the calls that hit it."""
     hits = []
@@ -756,6 +774,7 @@ def nobody_else_gets_it(account, http):
     for path in ('/v1/dev/user/daily-summaries', '/v1/dev/user/daily-summaries/recap'):
         response = http.get(path)
         assert (response.status_code, 'Synthetic' in response.text) == (503, False), path
+        assert response.headers['Retry-After'] == '60'
     for days in ({'start_date': DAY, 'end_date': DAY}, {}):
         with pytest.raises(ToolExecutionError) as error:
             mcp.get_daily_summaries(account.uid, days)
