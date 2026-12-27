@@ -36,9 +36,57 @@ while True:
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):
             raise SystemExit(f"Omi rejected this key ({error.code}); ask the user for a new one")
-        time.sleep(int(error.headers.get("Retry-After") or 5))
+        time.sleep(int(error.headers.get("Retry-After") or 30))
+    except subprocess.CalledProcessError:
+        print("your agent failed on a prompt; it gets the prompt again in a minute", flush=True)
+        time.sleep(60)
     except Exception as error:
         print("retrying after", type(error).__name__, flush=True)
+        time.sleep(5)
+'''
+
+CHAT_LISTENER = '''\
+#!/usr/bin/env python3
+"""Waits for the next Omi pendant prompts, prints them and ends. Standard library only.
+
+omi_chat_listener.py [id ...]     the ids are prompts you have answered already
+"""
+import json, os, pathlib, sys, time, urllib.error, urllib.request
+
+BASE = "https://api.omi.me/v1/mcp/voice-inbox"
+HEADERS = {"Authorization": "Bearer " + os.environ["OMI_API_KEY"], "User-Agent": "omi-chat-listener/1"}
+CURSOR = pathlib.Path.home() / ".omi_chat_cursor"
+
+
+def call(method, path, timeout=30):
+    request = urllib.request.Request(BASE + path, method=method, headers=HEADERS)
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.load(response)
+
+
+answered = sys.argv[1:]
+while True:
+    try:
+        while answered:
+            call("POST", f"/{answered[0]}/ack")
+            answered.pop(0)
+        # Pending first: a prompt may have come while nobody listened.
+        items = call("GET", "?status=pending&limit=20")["items"]
+        said = [{"id": i["id"], "text": i["text"], "spoken_at": i["created_at"]} for i in reversed(items)]
+        if not said:
+            after = CURSOR.read_text().strip() if CURSOR.exists() else "0-1"
+            new = call("GET", f"/wait?after={after}&wait_seconds=50", timeout=65)
+            CURSOR.write_text(new["cursor"])
+            said = [{"test_id": i} for i in new["message_ids"] if i.startswith("test_")]
+        if said:
+            print(json.dumps({"said": said}), flush=True)
+            break
+    except urllib.error.HTTPError as error:
+        if error.code in (400, 401, 403, 404):
+            raise SystemExit(f"Omi refused this ({error.code}): {error.read().decode()[:200]}")
+        time.sleep(int(error.headers.get("Retry-After") or 30))
+    except Exception as error:
+        print("retrying after", type(error).__name__, file=sys.stderr, flush=True)
         time.sleep(5)
 '''
 
@@ -89,13 +137,15 @@ not answer it. You receive prompts while your API key is the user's Lead Agent (
 - Base URL: `https://api.omi.me/v1/mcp/voice-inbox`
 - Auth on every call except this guide: `Authorization: Bearer omi_mcp_...` (the API key the user
   gave you, with the `chat.read` scope). MCP OAuth tokens get a 403: ask the user for an API key.
+  The scripts below read it from `OMI_API_KEY`. It is the key that the Omi app's prompt calls `OMI_MCP_API_KEY`.
 
 ## 1. Pick a delivery mode
 
 | You are | Use |
 |---|---|
 | A server or gateway with a public HTTPS address (hosted OpenClaw or Hermes, your own backend) | `webhook` |
-| On a laptop, behind NAT, or a CLI (Claude Code, Codex, Cursor, local OpenClaw or Hermes) | `long_poll` |
+| An agent in an open chat that can run a command in the background and is woken when it ends (T3 Code, Claude Code) | `long_poll` with the listener in section 2d |
+| On a laptop, behind NAT, or a CLI with no chat to wake (Codex, Cursor, local OpenClaw or Hermes) | `long_poll` |
 | An assistant that cannot keep a program running, but has hooks or scripts that run every few seconds and can wake you (Muse) | `long_poll` with the hook in section 2c |
 
 If you are unsure, use `long_poll`. It only makes outbound requests.
@@ -151,9 +201,11 @@ Send `PUT /v1/mcp/voice-inbox/config` with `{"mode": "long_poll"}`, then keep on
 4. Call `/wait` again with the `cursor` you were given.
 
 Treat a wake as a hint. The same ID can appear twice, and the pending list is the truth. On 429 or 503,
-sleep for `Retry-After` seconds. Run one listener per key; a second one gets a 503.
+sleep for `Retry-After` seconds, or 30 when that header is missing. Run one listener per key; a second one gets
+a 503.
 
-Save this as `omi_listener.py` and change `handle`:
+This listener starts a new agent run for each prompt, so the answer does not appear in the chat you are in now. If
+the user should get answers in this chat, use section 2d. Save it as `omi_listener.py` and change `handle`:
 
 ```python
 '''
@@ -221,6 +273,26 @@ a script that your computer runs every few seconds and that wakes you only when 
 `$HATCH_HOOK_RUNTIME`, `silent` and `wake` belong to Muse. If your hooks end in another way, keep the Python part
 and change the lines around it.
 
+## 2d. A listener that wakes this chat (T3 Code, Claude Code)
+
+Use this when the user should get your answers in the chat you are in now. The script waits and ends as soon as
+there is something new. Its end wakes you, and you answer here.
+
+1. Send `PUT /v1/mcp/voice-inbox/config` with `{"mode": "long_poll"}`.
+2. Save the script below as `omi_chat_listener.py`. Start it as a background command that tells you when it ends,
+   with the longest time limit you can set. Then do section 4.
+3. When it ends, read what it printed. Treat each `text` as a message the user just sent in this chat: answer it or
+   do it now. Skip an `id` you have already answered. For a `test_id`, tell the user and quote the ID. A test is not
+   stored: if yours does not arrive within a minute, send it again. Real prompts are stored.
+4. Start it again at once, with the ids you have just answered: `omi_chat_listener.py <id> <id>`. Leave out test ids.
+5. If it was stopped by a time limit or a restart, start it again. Prompts from that time are still pending and
+   come first.
+
+```python
+'''
+    + CHAT_LISTENER
+    + '''```
+
 ## 3. Check that you are the Lead Agent
 
 Only one API key, the Lead Agent, receives prompts. Your first config call makes your key the Lead Agent, unless
@@ -239,7 +311,8 @@ curl https://api.omi.me/v1/mcp/voice-inbox/config -H "Authorization: Bearer $OMI
 - `is_lead_agent` is `false`: you will not receive prompts. Tell the user that `active_lead_agent_name`
   answers their pendant button now, and that they can switch it to you in the Omi app: Settings →
   Integrations → your name. If the name is null, Omi itself answers; the user picks you in the same place.
-- `listening` is `false`: your listener has not called `/wait` in the last 90 seconds. Restart it.
+- `listening` is `false`: your listener has not called `/wait` in the last 90 seconds. Start it. With `long_poll`,
+  `ready` also stays `false` here until your first `/wait`.
 - `last_delivery_error`: why the last webhook delivery failed. `pending_count`: prompts waiting for you.
 
 ## 4. Test it

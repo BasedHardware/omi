@@ -8,6 +8,7 @@ import os
 import socket
 import subprocess
 import threading
+import urllib.error
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock
@@ -29,7 +30,7 @@ from tests.support.direct_account_writes import direct_account_writes  # noqa: F
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
 from utils import http_client, voice_inbox
 from utils.other import endpoints as auth_endpoints
-from utils.voice_inbox_guide import HOOK_SCRIPT, LONG_POLL_LISTENER, VOICE_INBOX_GUIDE
+from utils.voice_inbox_guide import CHAT_LISTENER, HOOK_SCRIPT, LONG_POLL_LISTENER, VOICE_INBOX_GUIDE
 
 UID = 'user-a'
 KEY = 'key-1'
@@ -359,6 +360,89 @@ def test_example_listener_passes_the_self_test_to_its_handler(monkeypatch):
     with pytest.raises(Stop):
         exec(compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec'), {})
     assert 'test_123' in commands[0][-1]
+
+
+def test_example_listener_gives_a_failing_agent_a_minute(monkeypatch):
+    """An agent at its usage limit would otherwise be started again every five seconds."""
+
+    class Stop(BaseException):
+        pass
+
+    pauses = []
+
+    def run(command, check):
+        raise subprocess.CalledProcessError(1, command)
+
+    def sleep(seconds):
+        pauses.append(seconds)
+        raise Stop
+
+    monkeypatch.setenv('OMI_API_KEY', 'omi_mcp_test')
+    wake = json.dumps({'cursor': '1-0', 'message_ids': ['test_123']}).encode()
+    monkeypatch.setattr('urllib.request.urlopen', lambda *_a, **_k: io.BytesIO(wake))
+    monkeypatch.setattr('subprocess.run', run)
+    monkeypatch.setattr('time.sleep', sleep)
+    with pytest.raises(Stop):
+        exec(compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec'), {})
+    assert pauses == [60]
+
+
+def test_example_chat_listener_ends_with_what_was_said(monkeypatch, tmp_path, capsys):
+    calls, pauses = [], []
+    prompt = {'id': 'm1', 'text': 'and tomorrow?', 'created_at': '2026-12-27T10:10:24Z'}
+    pending, waits = [], [{'cursor': '3-0', 'message_ids': ['test_9']}, {'cursor': '4-0', 'message_ids': ['m1']}]
+    busy = urllib.error.HTTPError('', 429, 'busy', {}, io.BytesIO(b''))
+
+    def omi(request, timeout):
+        path = request.full_url.removeprefix('https://api.omi.me/v1/mcp/voice-inbox')
+        calls.append(f'{request.get_method()} {path}')
+        if path.endswith('/ack'):
+            pending.clear()
+            return io.BytesIO(b'{}')
+        if 'status=pending' in path:
+            return io.BytesIO(json.dumps({'items': pending}).encode())
+        wake = waits.pop(0)
+        if 'm1' in wake['message_ids']:
+            pending.append(prompt)
+        return io.BytesIO(json.dumps(wake).encode())
+
+    def listen(*answered):
+        calls.clear()
+        monkeypatch.setattr('sys.argv', ['omi_chat_listener.py', *answered])
+        exec(compile(CHAT_LISTENER, 'omi_chat_listener.py', 'exec'), {})
+        return json.loads(capsys.readouterr().out)['said']
+
+    monkeypatch.setenv('OMI_API_KEY', 'omi_mcp_test')
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setattr('urllib.request.urlopen', omi)
+    monkeypatch.setattr('time.sleep', pauses.append)
+    said = [{'id': 'm1', 'text': 'and tomorrow?', 'spoken_at': '2026-12-27T10:10:24Z'}]
+
+    assert listen() == [{'test_id': 'test_9'}]
+    assert calls == ['GET ?status=pending&limit=20', 'GET /wait?after=0-1&wait_seconds=50']
+    assert listen() == said
+    assert calls[1] == 'GET /wait?after=3-0&wait_seconds=50'
+    assert listen() == said, 'a prompt that was never answered comes first after a restart'
+    assert calls == ['GET ?status=pending&limit=20']
+
+    waits.append({'cursor': '5-0', 'message_ids': ['test_10']})
+    assert listen('m1') == [{'test_id': 'test_10'}]
+    assert calls[0] == 'POST /m1/ack'
+
+    replies = [busy]
+    monkeypatch.setattr(
+        'urllib.request.urlopen',
+        lambda request, timeout: (_ for _ in ()).throw(replies.pop()) if replies else omi(request, timeout),
+    )
+    pending.append(prompt)
+    assert listen() == said
+    assert pauses == [30], 'the limit answered without a Retry-After header'
+
+    refused = urllib.error.HTTPError('', 401, 'no', {}, io.BytesIO(b'bad key'))
+    monkeypatch.setattr('urllib.request.urlopen', lambda *_a, **_k: (_ for _ in ()).throw(refused))
+    with pytest.raises(SystemExit, match='bad key'):
+        listen()
+    assert CHAT_LISTENER in VOICE_INBOX_GUIDE
 
 
 def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
