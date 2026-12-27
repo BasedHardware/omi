@@ -6,12 +6,14 @@ from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import dependencies
+from tests.unit.fixtures.work_contracts import RequestClock, deadline_cases
 from database import conversations as conversations_db
 from database import recurring_voices as recurring_voices_db
 import routers.mcp as rest
@@ -24,13 +26,14 @@ MAX_QUERY = {'max_segments': 500, 'max_chars': 100000}
 
 
 class _StampRequestStart:
-    def __init__(self, app, seconds_ago):
+    def __init__(self, app, seconds_ago, now):
+        self.now = now
         self.app = app
         self.seconds_ago = seconds_ago
 
     async def __call__(self, scope, receive, send):
         if scope['type'] == 'http':
-            scope.setdefault('state', {})['omi_request_started_monotonic'] = time.monotonic() - self.seconds_ago
+            scope.setdefault('state', {})['omi_request_started_monotonic'] = self.now() - self.seconds_ago
         await self.app(scope, receive, send)
 
 
@@ -61,11 +64,11 @@ class _NeverFinishesExecutor:
 def client_factory(monkeypatch):
     clients = []
 
-    def build(*, seconds_ago, executor, budget_seconds=2.0, override_auth=True):
+    def build(*, seconds_ago, executor, budget_seconds=2.0, override_auth=True, now=time.monotonic):
         monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', str(budget_seconds))
         monkeypatch.setattr(rest, 'conversation_list_executor', executor)
         app = FastAPI()
-        app.add_middleware(_StampRequestStart, seconds_ago=seconds_ago)
+        app.add_middleware(_StampRequestStart, seconds_ago=seconds_ago, now=now)
         app.include_router(rest.router)
         if override_auth:
             app.dependency_overrides[rest.get_uid_with_mcp_conversations_detail_read] = lambda: UID
@@ -110,17 +113,21 @@ def test_spent_budget_returns_bounded_503_without_starting_detail(client_factory
     assert executor.calls == 0
 
 
-def test_detail_that_cannot_finish_returns_bounded_503(client_factory):
+def test_detail_that_cannot_finish_returns_bounded_503(client_factory, monkeypatch):
     executor = _NeverFinishesExecutor()
     client = client_factory(seconds_ago=0.5, executor=executor)
 
-    started = time.monotonic()
-    response = client.get('/v1/mcp/conversations/c1', params=MAX_QUERY)
-    elapsed = time.monotonic() - started
+    async def expire(future, timeout):
+        assert 0 < timeout <= 1.5
+        return await asyncio.wait_for(future, timeout=0)
 
-    _assert_bounded_503(response)
+    monkeypatch.setattr(
+        rest,
+        'asyncio',
+        SimpleNamespace(wait_for=expire, wrap_future=asyncio.wrap_future, TimeoutError=asyncio.TimeoutError),
+    )
+    _assert_bounded_503(client.get('/v1/mcp/conversations/c1', params=MAX_QUERY))
     assert executor.calls == 1
-    assert elapsed < 5.0
 
 
 def test_auth_wait_is_bounded_by_the_request_budget(client_factory, monkeypatch):
@@ -159,31 +166,39 @@ def test_nested_read_exhaustion_returns_bounded_503(client_factory, monkeypatch)
     _assert_bounded_503(client.get('/v1/mcp/conversations/c1'))
 
 
-@pytest.mark.parametrize('params', [{}, MAX_QUERY])
-def test_normal_detail_shares_one_budget_with_fetch_and_speaker_reads(client_factory, monkeypatch, params):
-    captured = {}
+@deadline_cases
+def test_detail_deadline(client_factory, monkeypatch, admission, queued, scan, remaining):
+    executor = _ImmediateExecutor()
+    clock = RequestClock(monkeypatch, executor, queued)
+    clock.now += admission
+    reads = []
 
-    def _fetch(uid, conversation_id, **kwargs):
-        captured['fetch_budget'] = kwargs['budget']
+    def fetch(uid, conversation_id, *, budget=None, **kwargs):
+        reads.append(budget)
+        assert budget.rpc_timeout() == 24 - admission - queued
+        clock.now += scan
         return _conversation()
 
-    def _name_speakers(uid, conversations, *, budget=None):
-        captured['speaker_budget'] = budget
+    def speakers(uid, conversations, *, budget=None):
+        assert budget is reads[0]
+        assert budget.remaining_seconds == remaining
+        clock.now += budget.rpc_timeout() - 1
 
-    monkeypatch.setattr(rest.mcp_conversation_handlers, 'fetch_conversation_for_detail', _fetch)
-    monkeypatch.setattr(rest, 'populate_speaker_names', _name_speakers)
-    executor = _ImmediateExecutor()
-    client = client_factory(seconds_ago=0.0, executor=executor)
+    monkeypatch.setattr(rest.mcp_conversation_handlers, 'fetch_conversation_for_detail', fetch)
+    monkeypatch.setattr(rest, 'populate_speaker_names', speakers)
+    client = client_factory(seconds_ago=admission, executor=executor, budget_seconds=24, now=clock.monotonic)
+    response = client.get('/v1/mcp/conversations/c1', params=MAX_QUERY if queued else {})
 
-    response = client.get('/v1/mcp/conversations/c1', params=params)
-
-    assert response.status_code == 200, response.text
-    assert response.json()['id'] == 'c1'
-    assert response.json()['truncated'] is False
-    assert 'X-Omi-List-Truncated' not in response.headers
-    assert executor.calls == 1
-    assert captured['fetch_budget'] is captured['speaker_budget']
-    assert captured['fetch_budget'].route == 'mcp_conversation_detail'
+    assert clock.dispatches == [100 + admission]
+    assert reads[0].route == 'mcp_conversation_detail'
+    if not remaining:
+        _assert_bounded_503(response)
+    else:
+        assert response.status_code == 200, response.text
+        assert response.json()['id'] == 'c1'
+        assert response.json()['truncated'] is False
+        assert 'X-Omi-List-Truncated' not in response.headers
+        assert clock.now == 123  # One second of read time plus the six-second response reserve.
 
 
 def test_shared_detail_fetch_activates_multipart_budget(monkeypatch):
