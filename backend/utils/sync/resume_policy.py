@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, field_validat
 from config.capture_retention import RETAINED_AT
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, has_duplicate_custody
 from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
-from database import late_rollover_reads, record_resume_reads
+from database import late_rollover_reads, record_repair_hold, record_resume_reads
 from database.batch_engine_pin import requires_python_byok
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 
@@ -125,13 +125,14 @@ def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> boo
     return result.startswith('allowed')
 
 
-def _sealed_end(card: dict) -> float | None:
+def _sealed_end(uid: str, cid: str, card: dict) -> float | None:
     """A provisional end or an old seal while another upload is pending cannot establish separation."""
     if (
         card.get('status') != 'completed'
         or card.get('record_audio_closed') is not True
         or 'record_sealed_at' not in card
         or RETAINED_AT in card
+        or record_repair_hold.suppress_transition(uid, cid)
         or any(card.get(key) for key in record_resume_reads.UNSETTLED_FIELDS)
     ):
         return None
@@ -145,7 +146,7 @@ def _sealed_end(card: dict) -> float | None:
         value = card[field]
         if isinstance(value, datetime) and value.tzinfo:
             value = value.timestamp()
-        if type(value) not in (int, float) or not isfinite(value) or value <= 0:
+        if (type(value) is not int and type(value) is not float) or not isfinite(value) or value <= 0:
             return None
         if field == 'record_sealed_at' and value < finish.timestamp():
             return None
@@ -178,7 +179,7 @@ def _isolated_interval(view: 'FirestoreTransaction', uid: str, first: str, row: 
     for cid, card in nearby:
         if cid == first:
             continue
-        latest = _sealed_end(card)
+        latest = _sealed_end(uid, cid, card)
         if latest is None or latest >= low.timestamp():
             return False
     markers = late_rollover_reads.deletions_since(
@@ -230,7 +231,7 @@ def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
     ):
         return 'refused'
     rows = authority['conversations']
-    if not body.conversation_id and _sealed_end(rows[first]) is None:
+    if not body.conversation_id and _sealed_end(uid, first, rows[first]) is None:
         raise LookupError('Recording seal unavailable')
     if not all(_eligible(rows[key], uid, key) for key in {first, cid}):
         return 'refused'

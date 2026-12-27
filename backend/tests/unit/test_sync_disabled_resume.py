@@ -286,11 +286,7 @@ def _at(seconds):
 
 def test_legacy_file_without_card_needs_a_completed_binding(check, client, rollover, interval_reads):
     first = rollover.rows[FIRST]
-    first.update(
-        started_at=datetime.fromtimestamp(100, timezone.utc), finished_at=datetime.fromtimestamp(200, timezone.utc)
-    )
-    first['created_at'] = first['started_at']
-    first['record_sealed_at'] = 201
+    first.update(created_at=_at(100), started_at=_at(100), finished_at=_at(200), record_sealed_at=201)
     body = {'recording_session_id': ORIGIN, **NO_REASON, 'audio_start_ms': 102000, 'audio_end_ms': 198000}
     for invalid in (None, True, '190000', 0, 102000):
         assert client.post(PATH, json={**body, 'audio_end_ms': invalid}).status_code == 422
@@ -315,10 +311,7 @@ def test_legacy_file_without_card_needs_a_completed_binding(check, client, rollo
 @pytest.mark.parametrize('later', ['live', 'deleted', 'missing', 'cut', 'locked', 'disabled'])
 def test_session_id_cannot_authorize_a_later_card(check, client, rollover, later, interval_reads):
     first = rollover.rows[FIRST]
-    first.update(
-        started_at=datetime.fromtimestamp(100, timezone.utc), finished_at=datetime.fromtimestamp(200, timezone.utc)
-    )
-    first.update(created_at=first['started_at'], record_sealed_at=201)
+    first.update(created_at=_at(100), started_at=_at(100), finished_at=_at(200), record_sealed_at=201)
     other = rollover.rows[ROW_PATH]
     other.update(
         started_at=datetime.fromtimestamp(200, timezone.utc), finished_at=datetime.fromtimestamp(300, timezone.utc)
@@ -468,6 +461,7 @@ def test_missing_lane_does_not_override_an_open_audio_flag(check, client, rollov
 @pytest.mark.parametrize(
     'patch',
     [
+        'repair_hold',
         {'record_upload_sessions': {'pending': {}}},
         {'record_upload_failed': True},
         {'record_audio_partial': True},
@@ -478,7 +472,7 @@ def test_missing_lane_does_not_override_an_open_audio_flag(check, client, rollov
         {},
     ],
 )
-def test_only_a_current_seal_can_authorize_a_retry(check, client, rollover, interval_reads, which, patch):
+def test_only_a_current_seal_can_authorize_a_retry(check, client, rollover, interval_reads, which, patch, monkeypatch):
     rollover.rows[FIRST].update(created_at=_at(100), started_at=_at(100), finished_at=_at(5000), record_sealed_at=5001)
     rollover.rows[ROW_PATH].update(
         created_at=_at(1000), started_at=_at(1000), finished_at=_at(1000), record_sealed_at=1100
@@ -486,7 +480,11 @@ def test_only_a_current_seal_can_authorize_a_retry(check, client, rollover, inte
     body = {'recording_session_id': ORIGIN, **NO_REASON, 'audio_start_ms': 2100000, 'audio_end_ms': 2200000}
     assert client.post(PATH, json=body).json() == {'allowed': True}
     row = rollover.rows[which]
-    if patch:
+    if patch == 'repair_hold':
+        monkeypatch.setenv('RECORD_REPAIR_HOLD_REVISION', 'test')
+        manifest = dict(version=1, revision='test', paths=['/'.join(which)])
+        monkeypatch.setenv('RECORD_REPAIR_HOLD_MANIFEST_JSON', json.dumps(manifest))
+    elif patch:
         row.update(patch)
     else:
         for key in ('record_lane_owner', 'record_audio_closed', 'record_sealed_at'):
