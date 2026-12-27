@@ -62,6 +62,7 @@ class _Listener implements IWalSyncListener {
 class _Session implements AuthTokenGateway {
   Completer<void>? signingOut; // Holds a sign-out right after it has happened.
   String? uid = _asked;
+  var signedIn = 1000;
   var switchedOff = false;
   var offline = false;
   @override
@@ -69,7 +70,8 @@ class _Session implements AuthTokenGateway {
   @override
   Future<RefreshedAuthToken?> forceRefresh() async => switchedOff || offline
       ? throw FirebaseAuthException(code: offline ? 'network-request-failed' : 'user-disabled')
-      : RefreshedAuthToken(token: _token(uid!), expirationTime: DateTime.now().add(const Duration(hours: 1)));
+      : RefreshedAuthToken(
+          token: _token(uid!, signedIn: signedIn), expirationTime: DateTime.now().add(const Duration(hours: 1)));
   @override
   Future<void> signOut() async {
     uid = null;
@@ -186,6 +188,7 @@ void main() {
 
   void signIn(String uid, {int signedIn = 1000}) {
     session.uid = SharedPreferencesUtil().uid = uid;
+    session.signedIn = signedIn;
     SharedPreferencesUtil().authToken = _token(uid, signedIn: signedIn);
     AuthService.instance.markAuthenticatedUser(uid);
   }
@@ -234,8 +237,9 @@ void main() {
         statusAsked.add(uid);
         final said = standing[uid];
         final wipeAt = date;
-        afterStatus?.call();
+        final then = afterStatus;
         afterStatus = null;
+        then?.call();
         final held = holdStatus;
         if (held != null) await held.future;
         if (said == null || onlyFirstQuestions && request.uri.hasQuery) response.statusCode = 503;
@@ -330,11 +334,16 @@ void main() {
     await tester.pump(const Duration(minutes: 11));
   }
 
-  Widget host(Widget child) => withUserState(
-      () => phone, ChangeNotifierProvider<AuthenticationProvider>.value(value: auth, child: deletionTestHost(child)));
+  void Function()? onCleared; // Once, in the middle of a clean-up.
+  Widget host(Widget child) => withUserState(() {
+        final now = onCleared;
+        onCleared = null;
+        now?.call();
+        return phone;
+      }, ChangeNotifierProvider<AuthenticationProvider>.value(value: auth, child: deletionTestHost(child)));
 
   late BuildContext page;
-  late String asked;
+  late AccountToDelete asked;
   late String token;
   var cleared = false;
 
@@ -933,6 +942,76 @@ void main() {
         expect(statusAsked.toSet(), {_asked});
       });
     }
+
+    check('the same account signs in again while the server is asked: the person chooses, nothing is erased',
+        (tester) async {
+      holdStatus = Completer<void>();
+      await ask(tester);
+      accept();
+      await until(tester, () => statusAsked.isNotEmpty);
+      signIn(_asked, signedIn: 2000);
+      holdStatus!.complete();
+      holdStatus = null;
+      await until(tester, () => cleared, tries: 900);
+      expect(cleared, isTrue);
+      await expectKept(tester);
+      await drive(tester, coldStart);
+      await openApp(tester);
+      await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+      expect(find.byType(RestoreAccount), findsOneWidget);
+      expect(finished, 0);
+      await expectKept(tester);
+    });
+
+    check('the same account signs in again right before a waiting deletion is finished: nothing is erased',
+        (tester) async {
+      standing[_asked] = 'pending';
+      await drive(tester, () => putOffDeletion(_asked, SharedPreferencesUtil().authToken, null));
+      var questions = 0;
+      void next() {
+        if (++questions < 2) {
+          afterStatus = next;
+        } else {
+          signIn(_asked, signedIn: 2000);
+        }
+      }
+
+      afterStatus = next;
+      await openApp(tester);
+      await until(tester, () => finished > 0);
+      expect(questions, 2);
+      await expectKept(tester);
+      // The app starts again, and that is all: now the person chooses.
+      standing[_asked] = 'pending_deletion';
+      await drive(tester, () => auth.checkAccountDeletion(refresh: true)); // As the sign-in does.
+      await openApp(tester);
+      await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+      expect(find.byType(RestoreAccount), findsOneWidget);
+      expect(finished, 0);
+      await expectKept(tester);
+    });
+
+    check('the same account signs in again during the clean-up: it stays signed in, and what it records is kept',
+        (tester) async {
+      onCleared = () => signIn(_asked, signedIn: 2000);
+      await ask(tester);
+      accept();
+      await until(tester, () => cleared, tries: 900);
+      expect(cleared, isTrue);
+      expect(onCleared, isNull);
+      await drive(tester, () async {
+        expectSync([session.uid, SharedPreferencesUtil().uid], [_asked, _asked]);
+        expectSync(await readDeletedAccountUids(), isEmpty);
+        await phone.rehydrateForCurrentUser();
+        await audio(200);
+        await phone.addExternalWal(Wal.fromJson(row(200, _asked)), admittedGeneration: phone.sessionGeneration);
+        for (var start = 0; start < 2; start++) {
+          await coldStart();
+          expectSync(await File('${dir.path}/${name(200)}').exists(), isTrue);
+          expectSync(phone.testWals.map((wal) => wal.fileBasename), [name(200)]);
+        }
+      });
+    });
 
     for (final (said, token) in [('pending', 'kept'), ('pending', 'gone'), ('cancelled', 'kept'), (null, 'kept')]) {
       check('"Erase my account now", the server says $said, the token is $token', (tester) async {

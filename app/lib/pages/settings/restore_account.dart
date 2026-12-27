@@ -4,6 +4,7 @@ import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/auth/put_off_deletion.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/auth/finish_account_deletion.dart';
@@ -53,30 +54,37 @@ class _RestoreAccountState extends State<RestoreAccount> {
       _busy = true;
       _restoring = restoring;
     });
+    AccountToDelete asked = (uid: '', signIn: 0);
+    // The page speaks only to the account that asked, and that one can be gone when the answer comes.
+    bool stillHere() => mounted && !accountToDeleteReplaced(asked);
     try {
-      final uid = accountToDelete();
+      asked = accountToDelete();
       final token = restoring ? '' : await tokenToDelete();
-      if (accountToDelete() != uid) return;
+      if (accountToDelete().uid != asked.uid) return;
+      asked = accountToDelete(); // Getting the token can be what makes this sign-in known.
       final result = restoring
           ? await (widget.restore ?? const AccountDeletionApi().restore)()
           : await (widget.finish ?? const AccountDeletionApi().finishDeleting)();
       if (!mounted) return;
       if (result case ApiSuccess<bool>(data: true)) {
         if (restoring) {
+          // An answer to an earlier sign-in must not end what the current one has asked for.
+          if (accountToDelete() != asked) return;
+          AuthService.instance.accountReturned(asked.uid);
           _left = true;
           widget.onRestored();
         } else {
-          await clearFinishedDeletion(context, uid, token: token);
-          if (mounted) {
+          await clearFinishedDeletion(context, asked, token: token);
+          if (stillHere()) {
             _left = true;
             widget.onFinished();
           }
         }
-      } else {
+      } else if (mounted && stillHere()) {
         OmiFeedback.error(context, restoring ? context.l10n.somethingWentWrong : context.l10n.deleteAccountFailed);
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && stillHere()) {
         OmiFeedback.error(context, restoring ? context.l10n.somethingWentWrong : context.l10n.deleteAccountFailed);
       }
     } finally {

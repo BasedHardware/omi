@@ -289,6 +289,14 @@ class AuthService {
   bool _sessionExpired = false;
   int _sessionGeneration = 0;
   String? _refreshUserUid;
+  final Map<String, int> _signIns = {};
+
+  /// How often [uid] has signed in or was restored since the app started. It only grows, so an answer that was asked for
+  /// before that is recognised, also after another sign-out.
+  int signInsOf(String uid) => _signIns[uid] ?? 0;
+
+  /// [uid] signed in, or its deletion was taken back while it stayed signed in.
+  void accountReturned(String uid) => _signIns[uid] = signInsOf(uid) + 1;
 
   Stream<AuthSessionExpiredEvent> get sessionExpiredEvents => _sessionExpiredController.stream;
 
@@ -488,11 +496,13 @@ class AuthService {
     if (_refreshUserUid == uid) return;
     final restoringSameAccount = _refreshUserUid == null && uid == SharedPreferencesUtil().uid;
     _refreshUserUid = uid;
+    if (uid != null) accountReturned(uid);
     _invalidateRefreshes(clearPhoneFirstAllowance: !restoringSameAccount);
   }
 
   void markAuthenticatedUser(String uid) {
     _refreshUserUid = uid;
+    accountReturned(uid);
     _sessionExpired = false;
     _invalidateRefreshes();
   }

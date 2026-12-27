@@ -91,9 +91,20 @@ List<String> savedBluetoothDeviceIds(SharedPreferencesUtil prefs) {
   }
 }
 
-/// The account a request to delete speaks for. Read it before the request: another one can be signed in when the answer
-/// comes.
-String accountToDelete() => AuthService.instance.firebaseUid ?? SharedPreferencesUtil().uid;
+/// The account a request to delete speaks for, and the sign-in that asked.
+typedef AccountToDelete = ({String uid, int signIn});
+
+/// Read it before the request: another account, or the same one again, can be signed in when the answer comes.
+AccountToDelete accountToDelete() {
+  final uid = AuthService.instance.firebaseUid ?? SharedPreferencesUtil().uid;
+  return (uid: uid, signIn: AuthService.instance.signInsOf(uid));
+}
+
+bool _returned(AccountToDelete asked) => AuthService.instance.signInsOf(asked.uid) != asked.signIn;
+
+/// Whether somebody else is signed in by now, or the account has signed in again or was restored.
+bool accountToDeleteReplaced(AccountToDelete asked) =>
+    _returned(asked) || accountReplaced(AuthService.instance, asked.uid);
 
 /// The token to ask about the account with when the request to delete it is answered. Like that request it renews one that
 /// is missing or about to expire.
@@ -111,40 +122,51 @@ Future<bool> hasRecordingsNotUploaded() async {
   return countOnPhoneRecordings(await phone.getAllWals(), SharedPreferencesUtil().uid) > 0;
 }
 
-/// Shared with the normal deletion flow: erase local audio only after the server accepts deletion. [uid] is
-/// [accountToDelete] from before the request.
+/// Shared with the normal deletion flow: erase local audio only after the server accepts deletion. [asked] is
+/// [accountToDelete] from before the request. If the account has signed in again or was restored since, the answer is out
+/// of date: the account check decides, and nothing is erased here.
 ///
 /// Erases only when the server says that the account of [token] (from before the request) is being deleted by the request
 /// that was answered with [wipeAt], or when the caller has just heard that ([confirmed]). Otherwise the deletion is put
 /// off (`deletion_answer.dart`).
-Future<void> clearFinishedDeletion(BuildContext context, String uid,
+Future<void> clearFinishedDeletion(BuildContext context, AccountToDelete asked,
     {String token = '',
     DateTime? wipeAt,
     bool confirmed = false,
     VoidCallback? onConfirmed,
     @visibleForTesting LocalWalSync? phone}) async {
+  if (_returned(asked)) return;
   if (!confirmed) {
     // First, so an app closed while the server is asked asks again.
-    if (!accountReplaced(AuthService.instance, uid)) await putOffDeletion(uid, token, wipeAt);
+    if (!accountToDeleteReplaced(asked)) await putOffDeletion(asked.uid, token, wipeAt);
     final stands = await deletionStands(token, wipeAt);
-    if (!stands) {
-      if (context.mounted && !accountReplaced(AuthService.instance, uid)) {
+    if (!stands || _returned(asked)) {
+      if (context.mounted && !accountToDeleteReplaced(asked)) {
         unawaited(context.read<AuthenticationProvider>().checkAccountDeletion(refresh: true));
       }
       return;
     }
   }
-  if (!accountReplaced(AuthService.instance, uid)) onConfirmed?.call();
+  if (!accountToDeleteReplaced(asked)) onConfirmed?.call();
   // It checks the context itself.
   // ignore: use_build_context_synchronously
-  await _clearFinishedDeletion(context, uid, phone);
+  await _clearFinishedDeletion(context, asked, phone);
+  // Back during the clean-up: what the account records from now on stays.
+  if (_returned(asked)) {
+    await saveDeletedAccountUids([
+      for (final other in await readDeletedAccountUids())
+        if (other != asked.uid) other
+    ]);
+  }
 }
 
 @visibleForTesting
 LocalWalSync? phoneForDeletionTesting;
 
-Future<void> _clearFinishedDeletion(BuildContext context, String uid, LocalWalSync? phoneOverride) async {
+Future<void> _clearFinishedDeletion(BuildContext context, AccountToDelete asked, LocalWalSync? phoneOverride) async {
+  final uid = asked.uid;
   final deleted = await readDeletedAccountUids();
+  if (_returned(asked)) return;
   final owners = withDeletedAccountUid(deleted, uid);
   LocalWalSync audio() =>
       phoneOverride ?? phoneForDeletionTesting ?? ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
@@ -162,14 +184,15 @@ Future<void> _clearFinishedDeletion(BuildContext context, String uid, LocalWalSy
   await clearDeletedAccountSession(
     authService: AuthService.instance,
     uid: uid,
+    isReplaced: () => accountToDeleteReplaced(asked),
     purgeAccountAudio: () async {
       // Remember accepted deletion before touching disk so a killed process retries on load.
       try {
-        if (uid.isNotEmpty) await saveDeletedAccountUids(owners);
+        if (uid.isNotEmpty && !_returned(asked)) await saveDeletedAccountUids(owners);
       } finally {
         await retirement;
-        await phone.purgeAccountWals(uid);
-        if (uid.isNotEmpty) {
+        if (!_returned(asked)) await phone.purgeAccountWals(uid);
+        if (uid.isNotEmpty && !_returned(asked)) {
           await PendantJournal.instance
               .erase(uid, pendingOnly: false, authorized: () => SharedPreferencesUtil().uid == uid);
         }
@@ -180,7 +203,11 @@ Future<void> _clearFinishedDeletion(BuildContext context, String uid, LocalWalSy
     },
     clearWal: WalFileManager.clearAll,
     clearPreferences: SharedPreferencesUtil().clear,
-    rememberDeletedAccount: uid.isEmpty ? null : () => saveDeletedAccountUids(owners),
+    rememberDeletedAccount: uid.isEmpty
+        ? null
+        : () async {
+            if (!_returned(asked)) await saveDeletedAccountUids(owners);
+          },
     forgetPairedDevices: (isCancelled) => forgetPairedDevicesForDeletedAccount(
       savedDeviceIds: savedDeviceIds,
       forgetDevice: (id, {isCancelled}) =>

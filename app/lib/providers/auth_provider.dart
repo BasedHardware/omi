@@ -109,6 +109,8 @@ class AuthenticationProvider extends BaseProvider {
       final changed = opensAccount(data) ? pending.remove(uid) : pending.add(uid);
       if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
       if (const {AccountStanding.active, AccountStanding.billingFailed}.contains(data.standing)) {
+        // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
+        if (changed) AuthService.instance.accountReturned(uid);
         await dropPutOffDeletion(uid);
       }
     }

@@ -153,14 +153,14 @@ void main() {
           ),
         );
         await tester.runAsync(() async {
-          final uid = accountToDelete();
-          expect(uid, _asked);
+          final asked = accountToDelete();
+          expect(asked.uid, _asked);
           if (late) {
             phone.clearUserData();
             signInNext();
             await phone.rehydrateForCurrentUser();
           }
-          await clearFinishedDeletion(screen, uid, confirmed: true, phone: phone);
+          await clearFinishedDeletion(screen, asked, confirmed: true, phone: phone);
 
           final prefs = SharedPreferencesUtil();
           expect([session.uid, prefs.uid, prefs.email], [_next, _next, 'next@sample.org']);
