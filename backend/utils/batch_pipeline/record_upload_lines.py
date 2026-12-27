@@ -36,8 +36,37 @@ def _times(line, count):
     return (start + (end - start) * (i + 0.5) / count for i in range(count))
 
 
-def uncovered(lines: list[dict], added: list[dict]) -> list[dict]:
-    """Return original phone lines with little word, timing or character evidence in the final transcript."""
+LANDED = 'record_landed_units'
+
+
+def landed_units(row: dict) -> set[str] | None:
+    """Every server unit whose lines this recording ever received, or None when that is not known.
+
+    A recording without a projection revision has had no landing. Later the list counts only while its revision is the
+    recording's own: a landing by older code raises one and not the other. A merge can bring another recording's lines.
+    """
+    if row.get('sync_merged_from'):
+        return None
+    if not row.get('record_projection_revision'):
+        return set()
+    landed = row.get(LANDED) or {}
+    return set(landed.get('scopes') or ()) if landed.get('revision') == row['record_projection_revision'] else None
+
+
+def _is_upload(line: dict, scope: str, landed: set[str] | None) -> bool:
+    if scope.startswith('sync:'):
+        return True
+    if not scope.startswith('final:batch:') or scope.startswith(('final:batch:conversation:', 'final:batch:silence:')):
+        return False
+    store = (line.get('provider_speaker') or {}).get('timing_store')
+    return store == 'sync' or (store != 'batch' and landed is not None and scope not in landed)
+
+
+def uncovered(lines: list[dict], added: list[dict], landed: set[str] | None) -> list[dict]:
+    """Return original phone lines with little word, timing or character evidence in the final transcript.
+
+    ``landed`` is ``landed_units`` of the recording: only a line proved to come from a phone file can stay.
+    """
     scopes = {s.get('speaker_id_scope') for s in added} - {None, ''}
     ids = {s.get('id') for s in added} - {None, ''}
     evidence = []
@@ -58,11 +87,7 @@ def uncovered(lines: list[dict], added: list[dict]) -> list[dict]:
         scope = (line.get('provider_speaker') or {}).get('scope') or line.get('speaker_id_scope') or ''
         if line.get('id') in ids or scope in scopes:
             continue
-        upload = scope.startswith('sync:') or (
-            scope.startswith('final:batch:')
-            and not scope.startswith(('final:batch:conversation:', 'final:batch:silence:'))
-        )
-        if not upload and (line.get('audio_source') or {}).get('type') != 'sync':
+        if not _is_upload(line, scope, landed):
             continue
         compared += 1
         words = _words(line)

@@ -10,7 +10,7 @@ from config.record_audio import restore_pending
 from config.server_batch import manual_end_marker_enabled
 from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
 from utils.batch_pipeline import empty_transcription
-from utils.batch_pipeline.record_upload_lines import uncovered
+from utils.batch_pipeline.record_upload_lines import LANDED, landed_units, uncovered
 from utils.conversations.final_pass_remap import remap_final_record
 from utils.conversations.fragment_visibility import is_automatic_discard
 from utils.conversations.summary_delivery import stamp_projection_debt
@@ -86,10 +86,11 @@ def replace_record(
         or _has_refs(current.get('structured'))
         or any(s.get('translations') or s.get('speaker_label_source') in {'manual', 'carried'} for s in covered)
     )
+    landed = landed_units(current)
     # After a person deleted a conversation, a phone line can bring that speech back on another clock, so none is kept.
     kept = []
     if covered and record_upload_words_enabled() and not current.get('deleted_spans'):
-        kept = uncovered(covered, new)
+        kept = uncovered(covered, new, landed)
     left_alone = {id(s) for s in kept}
     replaced = [s for s in covered if id(s) not in left_alone]
     if protected and kept and not replaced:
@@ -156,6 +157,9 @@ def replace_record(
         has_content=bool(segments),
         sync_live_target=True,
     )
+    if landed is not None:
+        landed |= {s['speaker_id_scope'] for s in incoming['transcript_segments'] if s.get('speaker_id_scope')}
+        result[LANDED] = {'revision': result['record_projection_revision'], 'scopes': sorted(landed)}
     # A no-pointer Finish can arrive after the admission worker read its snapshot.
     # The single-unit transcript commit can honor a window-targeted request.
     # Recording-only requests wait for the native whole-record ledger commit.

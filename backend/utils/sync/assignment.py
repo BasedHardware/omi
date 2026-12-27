@@ -447,7 +447,9 @@ def assign_in_transaction(
             # projection receipt: write only that, unless a commit was already refused.
             if target_id not in full_ids and not current.get('record_projection_revision'):
                 receipt = {
-                    key: result[key] for key in ('record_projection_revision', EMPTY_RECEIPT_FIELD) if key in result
+                    key: result[key]
+                    for key in ('record_projection_revision', LANDED, EMPTY_RECEIPT_FIELD)
+                    if key in result
                 }
                 transaction.update(collection.document(target_id), receipt)
                 current.update(receipt)

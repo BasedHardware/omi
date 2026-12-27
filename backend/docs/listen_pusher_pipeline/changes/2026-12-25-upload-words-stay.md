@@ -4,8 +4,12 @@ Python compares each phone-file line with nearby final speech on the recording c
 of its words and character sequences recur nearby and the final transcript is sparse during the line itself.
 Character density also helps with scripts without spaces. A replay replaces its own earlier output.
 
-Sync and batch piece scopes and sync audio marks identify candidates. Another batch unit can look like a
-phone file. A shared conversation scope alone is insufficient. The comparison uses only the stored lines and
+Only a line proved to come from a phone file can stay. `sync:` scopes and the `sync` timing store prove it. A
+`final:batch:` line looks the same whether a phone piece or a server unit wrote it, so each landing lists its unit on
+the recording in `record_landed_units`, with the projection revision. Before the first landing no server unit has
+written, and while the list has the recording's own revision it is complete: a batch line of any other unit is a phone
+line, also when its file arrived after a landing. With an older recording, a landing by other code or a merged
+recording the origin is unknown, and the line is replaced as before. The comparison uses only the stored lines and
 incoming transcript. Admission, Go publication, partial gap filling and storage are unchanged.
 
 Kept lines retain their citation IDs, and a named speaker or the owner stays named. In a recording without

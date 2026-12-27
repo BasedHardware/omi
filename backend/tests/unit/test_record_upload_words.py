@@ -234,6 +234,7 @@ def test_silent_landing_keeps_a_phone_line_and_the_verdict(real_projection, disc
     lane.client.rows[lane.target_key] = {
         **row,
         'record_projection_revision': 1,
+        'record_landed_units': {'revision': 1, 'scopes': [SERVER]},
         'transcript_segments': [phone, line(SOCKET, 4, 6, 'provisional')],
     }
     lane.assign()
@@ -255,8 +256,10 @@ def test_each_compared_line_counts_once_by_its_outcome():
     read = lambda: [LINES.labels(name)._value.get() for name in names] + [LANDINGS._value.get()]
     before = read()
     # The last line is the server's own: a second run is not a comparison.
-    assert uncovered([*phone, line(SERVER, 1, 4, 'old run')], server) == [phone[1]]
-    uncovered([line(SOCKET, 1, 4, 'live')], server)
+    assert uncovered([*phone, line(SERVER, 1, 4, 'old run')], server, set()) == [phone[1]]
+    uncovered([line(SOCKET, 1, 4, 'live')], server, set())
+    # Without proof that a batch line came from a phone file, it is not compared at all.
+    assert uncovered(phone, server, None) == []
     assert [b - a for a, b in zip(before, read())] == [1, 1, 1, 1, 1, 1]
 
 
@@ -295,3 +298,49 @@ def test_kept_line_without_a_name_adds_no_numbered_speaker(named):
             }
         assert len({s['speaker_id'] for s in row['transcript_segments']}) == 3
     assert seen[0] == seen[1] == seen[2]
+
+
+OTHER = 'final:batch:other-server-unit'
+
+
+@pytest.mark.parametrize('order', [('red', 'blue'), ('blue', 'red')])
+def test_text_of_an_earlier_server_unit_never_stays(order):
+    units = {
+        'red': [line(SERVER, 1, 4, 'the red one')],
+        'blue': [line(OTHER, 1, 4, 'a blue folder instead')],
+    }
+    row = recording(line(PHONE, 40, 44, 'only the phone heard this'))
+    for name in order:
+        row = land(row, units[name])
+    row = land(row, [line('final:batch:last', 10, 12, 'go')])
+    assert text(row) == ['go', 'only the phone heard this']
+    assert text(land(row, [])) == ['only the phone heard this']
+    assert row['record_landed_units']['scopes'] == sorted([SERVER, OTHER, 'final:batch:last'])
+
+
+def test_phone_file_that_arrives_after_a_landing_stays_at_the_next_one():
+    row = land(recording(), [line(SERVER, 1, 4, 'we both heard this')])
+    late = line(PHONE, 40, 44, 'bring the blue folder')
+    row['transcript_segments'].append(late)
+    assert text(land(row, [line(OTHER, 1, 4, 'we both heard this')])) == ['we both heard this', late['text']]
+
+
+@pytest.mark.parametrize(
+    'state',
+    [
+        {'record_projection_revision': 1},  # landed before the units were listed
+        {'record_projection_revision': 2, 'record_landed_units': {'revision': 1, 'scopes': []}},  # by older code since
+        {'sync_merged_from': ['another']},
+    ],
+)
+def test_batch_line_of_unknown_origin_is_replaced(state):
+    row = recording(line('sync:phone', 40, 44, 'bring the blue folder'), line(OTHER, 60, 64, 'who said this'), **state)
+    for _ in range(2):
+        row = land(row, [line(SERVER, 1, 4, 'we both heard this')])
+        assert text(row) == ['we both heard this', 'bring the blue folder']
+        assert row.get('record_landed_units') == state.get('record_landed_units')
+
+
+def test_line_marked_as_server_sound_is_replaced_even_at_the_first_landing():
+    marked = line(OTHER, 40, 44, 'server words', provider_speaker={'scope': OTHER, 'timing_store': 'batch'})
+    assert text(land(recording(marked), [line(SERVER, 1, 4, 'other speech')])) == ['other speech']
