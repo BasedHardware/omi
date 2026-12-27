@@ -25,6 +25,7 @@ activated. `commit` in `write.go` is the only place that order is written.
 | A task citing a missing, deleted or recording conversation is refused and nothing is written. | `TestCreateRefusesATaskWhoseSourceConversationIsNotVisible`, `TestBatchCreateWritesEveryItemOrNone` |
 | A delete screens and deletes a chunk atomically; over 499 ids are split into whole transactions. | `TestDeleteScreensAndDeletesAChunkInOneTransaction`, `TestDeleteSplitsALargeRequestIntoWholeTransactions`, `TestBatchDeleteRefusesALockedItemBeforeDeletingAnything` |
 | Rows are returned as stored; an id that cannot name a document is absent; another tenant sees nothing. | `TestGetAndGetManyReturnRowsAsStoredAndTreatAnUnnameableIDAsAbsent`, `TestAReadOrWriteForAnotherTenantIsRefused` |
+| Tasks with decimal integer strings for order and indentation stay on the list. | `TestListKeepsTasksWithDecimalStringOrder` |
 | The list ranks open before completed and dated before undated, finds rows with no `completed` field, drops soft-deleted rows. | `TestListRanksOpenBeforeCompletedAndDatedBeforeUndated`, `TestListReturnsNormalizedRows` |
 | Conversation and date filters; scans page past 500 documents. | `TestListFiltersByConversationAndByDateRange`, `TestListReadsABucketLargerThanOneScanPage` |
 | A list read stops at its document or time budget and says so. | `TestListStopsAtItsDocumentBudgetAndSaysSo` |
