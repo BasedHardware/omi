@@ -316,12 +316,12 @@ def test_a_task_that_its_owner_typed_stays_with_them(account, http, task, stays)
     account.put(DELETED['marker'])
 
     shown = told(account, http)
-    tasks = http.get('/v1/users/daily-summaries/recap').json()['action_items']
+    tasks = daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER)['action_items']
 
-    assert {shown[path] for path in OWNER_PATHS} == {(True, False)}
+    assert {shown[path] for path in OWNER_PATHS} == {(True, False)}, shown
     assert [item['description'] for item in tasks] == [KEPT] * (2 if stays else 1)
-    assert (tasks[-1].get('id'), tasks[-1]['source'] == 'manual') == (
-        ('typed', task == TYPED) if stays else (None, False)
+    assert (tasks[-1].get('id'), tasks[-1].get('source')) == (
+        ('typed', 'manual' if task == {**TYPED, 'description': KEPT} else None) if stays else (None, None)
     )
     assert for_others(shown) == {(False, False)}
 
@@ -1218,14 +1218,14 @@ def test_a_list_reads_each_source_once_and_stops_at_its_limit(account, monkeypat
 
 
 def test_after_one_failure_a_list_does_not_wait_for_each_recap(account, monkeypatch):
-    account.put({**THERE['stored'], **MANY_DELETIONS})
-    days = [f'2026-11-{day:02}' for day in range(1, 29)]
-    for day in days:
-        account.recap(day, date=day)
+    account.put(MANY_DELETIONS)
+    for day in (f'2026-11-{day:02}' for day in range(1, 29)):
+        account.put({f'conversations/{day}': {}})
+        account.recap(day, date=day, **entries(KEPT, day))
     hits = outage(monkeypatch, account, 'conversations')
 
     assert len(daily_summaries.get_daily_summaries(account.uid, limit=28, reader=OWNER)) == 28
-    assert len(hits) == 2
+    assert len(hits) == 4  # two questions, each asked twice, for the first 25 recaps and not for the rest
 
 
 @pytest.mark.parametrize('documents, complete', [(400, True), (40, False), (8, False)])

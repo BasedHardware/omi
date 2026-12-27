@@ -379,6 +379,10 @@ class ListReadBudget:
                 self._scan_cap_reached = True
         self.check()
 
+    def correct_scanned(self, unread: int) -> None:
+        """Take documents that were charged as a limit, and then not found, out of the metric. The limit stays."""
+        self.docs_scanned -= max(0, int(unread))
+
     def charge_scan_rows(self, documents: int) -> None:
         """Count billed point reads that returned no document snapshot."""
         if documents <= 0 or self._scan_cap is None:

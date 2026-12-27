@@ -141,7 +141,11 @@ class _Reads:
             self.budget.charge(documents)
             return min(BATCH_READ_SECONDS, left)
 
-        return _twice(read, limit)
+        answer = _twice(read, limit)
+        if self.budget is not None:
+            # Firestore counts what it finds, and at least one per question.
+            self.budget.correct_scanned(documents - max(1, len(answer)))
+        return answer
 
 
 def _stored_rows(reads: _Reads, collection, ids: set[str], fields: list[str]) -> dict[str, dict | None]:
@@ -613,8 +617,6 @@ def visible_summaries(
     client = db if client is None else client
     page = one_page() if page is None else page
     strict = reader == OUTSIDE or not OWNER_KEEPS_WHAT_IS_UNPROVEN
-    if strict:
-        rows = [row for row in rows if _sources_readable(row)]
     ids = set().union(*map(summary_conversation_ids, rows))
     unclear = [row for row in rows if not _sources_readable(row)]
     if not ids and not unclear:

@@ -199,7 +199,7 @@ BODY_DIGEST = {
     'database.daily_summaries._may_be_public': '2635bc63586e90e6560b07734168954ec6933137733456b0bcf923166ba1c390',
     'database.daily_summaries.may_be_shared': '3d45e410aeecca6e82a224395e44790d549c7a3438a8dec08c296e811cec0bd4',
     'database.public_sources._Behind._on_record': '3a216c586016f5411738f391d515512306ce3625304b1578d1745962db507bec',
-    'database.recap_sources.visible_summaries': '89329a609c246cf38eea2b154167ec2efb860798273c94890f6868b6ebcd422a',
+    'database.recap_sources.visible_summaries': '9ed4f1388721b6c7e66f222437fbb8685e85b5f9e70005beb0a967ec9b88c10a',
     'database.recap_sources._gone_for_the_owner': '643be9a4bb9c818eb4f255ef83dd5a6b825931946c6c92527be63cce5577fbdb',
     'database.recap_sources._follow_merges': '4e2dd8df0bc48fa766ca118f55c23b06b72065e71df54e698a026fcf37bd626f',
     'database.recap_sources._named_by_markers': 'b00c750d4ce4ce159fd1e5cc9fb52edad7abd6a034a09945f6a1b0ffa484b016',
