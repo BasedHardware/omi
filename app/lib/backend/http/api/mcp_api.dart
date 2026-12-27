@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'package:omi/backend/http/error_detail.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/schema/mcp_api_key.dart';
 import 'package:omi/backend/schema/connector_access.dart';
@@ -178,16 +179,7 @@ class McpApi {
       retries: 0,
     );
     if (response != null && response.statusCode == 200) return _leadAgent(response);
-    throw ButtonAgentException(_errorDetail(response?.body));
-  }
-
-  static String? _errorDetail(String? body) {
-    try {
-      final detail = (jsonDecode(body ?? '') as Map<String, dynamic>)['detail'];
-      return detail is String ? detail : null;
-    } catch (_) {
-      return null;
-    }
+    throw ButtonAgentException(response == null ? null : errorDetailMessage(response.body));
   }
 
   /// Stops sending the button to [agent]. The agent keeps what it can read.
