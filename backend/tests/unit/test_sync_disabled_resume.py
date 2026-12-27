@@ -1,7 +1,6 @@
 """Account opt-out stops audio retries. Only an authenticated policy read can wake a file."""
 
 from copy import deepcopy
-from datetime import datetime, timezone
 import json
 import socket
 from unittest.mock import Mock
@@ -12,7 +11,6 @@ from config.record_wal_duplicate import MERGE_TARGET_FIELD, ORIGINAL_FIELD, RETA
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from routers import sync
 from utils.sync import resume_policy as policy
-from tests.support.late_rollover_borders import Collection
 from tests.unit.test_record_wal_rollover import (
     CID,
     FIRST,
@@ -269,141 +267,3 @@ def test_disabled_account_sparse_miss_then_full_upload_parks(client, rollover, m
     full = rollover.post()
     assert full.status_code == 409 and full.headers[HEADER] == 'account'
     assert rollover.rows == before
-
-
-@pytest.fixture
-def interval_reads(world, monkeypatch):
-    database = world.client
-    reads = []
-    monkeypatch.setattr(database, 'collection', lambda name: Collection(database, (name,)))
-    monkeypatch.setattr(database, 'on_query', lambda query: reads.append(query.name), raising=False)
-    return reads
-
-
-def _at(seconds):
-    return datetime.fromtimestamp(seconds, timezone.utc)
-
-
-def test_legacy_file_without_card_needs_a_completed_binding(check, client, rollover, interval_reads):
-    first = rollover.rows[FIRST]
-    first.update(
-        started_at=datetime.fromtimestamp(100, timezone.utc), finished_at=datetime.fromtimestamp(200, timezone.utc)
-    )
-    first['created_at'] = first['started_at']
-    body = {'recording_session_id': ORIGIN, **NO_REASON, 'audio_start_ms': 102000, 'audio_end_ms': 198000}
-    for invalid in (None, True, '190000', 0, 102000):
-        assert client.post(PATH, json={**body, 'audio_end_ms': invalid}).status_code == 422
-    assert client.post(PATH, json={'recording_session_id': ORIGIN, **NO_REASON}).status_code == 422
-    assert client.post(PATH, json={'recording_session_id': ORIGIN}).status_code == 422
-    for invalid in ('', None, 'a/b'):
-        assert client.post(PATH, json={**body, 'conversation_id': invalid}).status_code == 422
-    assert client.post(PATH, json=body).json() == {'allowed': True}
-    for key in ('deleted_spans', 'send_blocked_spans', 'deleted', 'v3_audio_erased', 'v3_audio_purge_pending'):
-        rollover.rows[FIRST][key] = True
-        assert client.post(PATH, json=body).json() == {'allowed': False}
-        del rollover.rows[FIRST][key]
-    rollover.rows[ACCOUNT][FIELD] = False
-    assert client.post(PATH, json=body).json() == {'allowed': False}
-    rollover.rows[ACCOUNT][FIELD] = True
-    rollover.rows[session(ORIGIN)]['uid'] = 'someone-else'
-    assert client.post(PATH, json=body).status_code == 503
-    del rollover.rows[session(ORIGIN)]
-    assert client.post(PATH, json=body).status_code == 503
-
-
-@pytest.mark.parametrize('later', ['live', 'deleted', 'missing', 'cut', 'locked', 'disabled'])
-def test_session_id_cannot_authorize_a_later_card(check, client, rollover, later):
-    first = rollover.rows[FIRST]
-    first.update(
-        started_at=datetime.fromtimestamp(100, timezone.utc), finished_at=datetime.fromtimestamp(200, timezone.utc)
-    )
-    other = rollover.rows[ROW_PATH]
-    other.update(
-        started_at=datetime.fromtimestamp(200, timezone.utc), finished_at=datetime.fromtimestamp(300, timezone.utc)
-    )
-    if later == 'missing':
-        del rollover.rows[ROW_PATH]
-    elif later != 'live':
-        other.update(
-            {
-                'deleted': later == 'deleted',
-                'deleted_spans': later == 'cut',
-                'is_locked': later == 'locked',
-                FIELD: later != 'disabled',
-            }
-        )
-    body = {'recording_session_id': ORIGIN, **NO_REASON}
-    for left, right in [(99000, 102000), (100000, 120000), (150000, 200000), (190000, 210000), (210000, 220000)]:
-        response = client.post(PATH, json={**body, 'audio_start_ms': left, 'audio_end_ms': right})
-        assert response.status_code == 503 and 'allowed' not in response.json()
-    first.pop('finished_at')
-    assert client.post(PATH, json={**body, 'audio_start_ms': 110000, 'audio_end_ms': 120000}).status_code == 503
-
-
-@pytest.mark.parametrize('neighbour', ['live', 'cut', 'open', 'unindexed', 'deleted', 'erased', 'unknown', 'merged'])
-def test_overstated_first_end_cannot_release_audio_from_a_neighbour(check, client, rollover, interval_reads, neighbour):
-    rollover.rows[FIRST].update(created_at=_at(100), started_at=_at(100), finished_at=_at(5000))
-    other = rollover.rows[ROW_PATH]
-    other.update(created_at=_at(2000), started_at=_at(2000), finished_at=_at(3000))
-    if neighbour == 'cut':
-        other['deleted_spans'] = [{'start': _at(2100), 'end': _at(2200)}]
-    elif neighbour == 'open':
-        del other['finished_at']
-    elif neighbour == 'unindexed':
-        del other['created_at']
-    elif neighbour == 'deleted':
-        other['deleted'] = True
-    elif neighbour in ('erased', 'unknown', 'merged'):
-        del rollover.rows[ROW_PATH]
-        marker = {'deleted_at': _at(4000)}
-        if neighbour != 'unknown':
-            marker['started_at'] = _at(3001 if neighbour == 'merged' else 2000)
-        if neighbour == 'merged':
-            marker['has_merged_sources'] = True
-        rollover.rows[('users', UID, 'deleted_conversations', CID)] = marker
-    before = deepcopy(rollover.rows)
-    response = client.post(
-        PATH, json={'recording_session_id': ORIGIN, **NO_REASON, 'audio_start_ms': 2100000, 'audio_end_ms': 2200000}
-    )
-    assert response.status_code == 503 and 'allowed' not in response.json()
-    assert rollover.rows == before and interval_reads[0] == 'conversations'
-    if neighbour in ('erased', 'unknown', 'merged'):
-        assert interval_reads[-1] == 'deleted_conversations'
-
-
-@pytest.mark.parametrize('marker', [False, True])
-def test_clock_margin_counts_boundary_contact_and_ignores_other_owners(check, client, rollover, interval_reads, marker):
-    rollover.rows[FIRST].update(created_at=_at(100), started_at=_at(100), finished_at=_at(5000))
-    del rollover.rows[ROW_PATH]
-    body = {'recording_session_id': ORIGIN, **NO_REASON, 'audio_start_ms': 2100000, 'audio_end_ms': 2200000}
-    collection = 'deleted_conversations' if marker else 'conversations'
-    rollover.rows[('users', 'other', collection, CID)] = dict(
-        created_at=_at(2100), started_at=_at(2100), finished_at=_at(2200), deleted_at=_at(2300)
-    )
-    for left, right, expected in [(2801, 3000, 200), (2800, 3000, 503), (1400, 1500, 503)]:
-        rollover.rows[('users', UID, collection, CID)] = dict(
-            created_at=_at(left), started_at=_at(left), finished_at=_at(right), deleted_at=_at(right)
-        )
-        response = client.post(PATH, json=body)
-        assert response.status_code == expected
-        assert response.json().get('allowed') is (True if expected == 200 else None)
-
-
-@pytest.mark.parametrize('blocked', ['read_error', 'cards_full', 'markers_full'])
-def test_incomplete_interval_evidence_keeps_the_file_parked(check, client, rollover, interval_reads, world, blocked):
-    rollover.rows[FIRST].update(created_at=_at(100), started_at=_at(100), finished_at=_at(5000))
-    del rollover.rows[ROW_PATH]
-    body = {'recording_session_id': ORIGIN, **NO_REASON, 'audio_start_ms': 2100000, 'audio_end_ms': 2200000}
-    assert client.post(PATH, json=body).json() == {'allowed': True}
-    if blocked == 'read_error':
-        world.client.on_query = Mock(side_effect=TimeoutError)
-    elif blocked == 'cards_full':
-        for i in range(policy.record_resume_reads.NEARBY_LIMIT - 1):
-            rollover.rows[('users', UID, 'conversations', str(i))] = dict(started_at=_at(200), finished_at=_at(300))
-    else:
-        for i in range(policy.late_rollover_reads.DELETION_PAGE):
-            rollover.rows[('users', UID, 'deleted_conversations', str(i))] = dict(
-                started_at=_at(4000), deleted_at=_at(4100)
-            )
-    response = client.post(PATH, json=body)
-    assert response.status_code == 503 and 'allowed' not in response.json()

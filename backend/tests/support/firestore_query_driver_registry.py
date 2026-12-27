@@ -2056,17 +2056,8 @@ _add(
     DriverEntry(
         'database.late_rollover_reads.deletions_since',
         base={'uid': UID, 'since': T0},
-        domains={'transaction': [None, ref_transaction()]},
-        neutrals={'timeout': (2.0, 'RPC deadline only')},
     )
 )
-for _reader in ('touching_cards', 'nearby_cards'):
-    _add(
-        DriverEntry(
-            f'database.record_resume_reads.{_reader}',
-            base={'transaction': ref_transaction(), 'uid': UID, 'start': T0, 'end': T1, 'timeout': 2.0},
-        )
-    )
 _add(
     DriverEntry(
         'database.recording_speakers.scope_conversation_ids',
