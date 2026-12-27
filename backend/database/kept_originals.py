@@ -6,6 +6,7 @@ import logging
 import time
 from datetime import datetime, timezone
 
+from google.cloud import firestore
 from prometheus_client import Counter
 
 from database import archive_links, session_audio_purge_jobs as jobs
@@ -23,6 +24,7 @@ for _record in ('written', 'failed', 'unlisted'):
     KEPT.labels(_record)
 # Seconds between the attempts to record, while another delete of the same account is at work.
 _WAITS = (1, 3, 6)
+_CLOCKS = ('original_due', 'original_overdue_at', 'original_open', 'dispatched_at')
 
 
 def _named(metadata):
@@ -39,8 +41,9 @@ def _named(metadata):
 def _record_source(uid, conversation_id, merged_into):
     """The row a delete writes for an original it had to leave, and where the merge took the words.
 
-    It has no due time, so nothing erases by it. Two merges that took one source say no more where its words are: the
-    row then leads to itself."""
+    It has no due time, so nothing erases by it. A row that still had one, from a delete that waits for a link, loses
+    it: that look would not know of the merge. Two merges that took one source say no more where its words are: the row
+    then leads to itself."""
     client = get_firestore_client()
     job = hashlib.sha256(f'originals\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40]
     ref = client.collection(jobs.SESSION_AUDIO_COLLECTION).document(job)  # As in ``jobs.owe_originals``.
@@ -50,19 +53,19 @@ def _record_source(uid, conversation_id, merged_into):
             row = ref.get(transaction=tx, timeout=5).to_dict() or {}
             into = conversation_id if row.get('original_merged_into', merged_into) != merged_into else merged_into
             if row:
-                tx.update(ref, {'original_merged_into': into})
-                return False
+                stopped = dict.fromkeys(_CLOCKS, firestore.DELETE_FIELD)
+                tx.update(ref, {**stopped, 'last_outcome': 'shared', 'original_merged_into': into})
+                return () if row.get('last_outcome') == 'shared' else ('shared',)
             source = dict(
                 originals=True, original_owner=uid, original_id=conversation_id, armed_at=datetime.now(timezone.utc)
             )
             tx.set(ref, {**source, 'last_outcome': 'shared', 'original_merged_into': into})
-            return True
+            return 'opened', 'shared'
 
     for wait in (*_WAITS, None):
         try:
-            if run_in_transaction(client, write):
-                ORIGINAL_DECISIONS.labels('opened').inc()
-                ORIGINAL_DECISIONS.labels('shared').inc()
+            for decision in run_in_transaction(client, write):
+                ORIGINAL_DECISIONS.labels(decision).inc()
             return
         except DestructiveOperationInProgress:
             if wait is None:
@@ -86,5 +89,11 @@ def leave(bucket, uid, conversation_id, merged_into):
             _record_source(uid, conversation_id, merged_into)
         record = 'written'
     except Exception as error:
-        logger.warning('event=merge_original_kept record=%s error_type=%s', record, type(error).__name__)
+        logger.warning(
+            'event=merge_original_kept record=%s uid=%s conversation_id=%s error_type=%s',
+            record,
+            uid,
+            conversation_id,
+            type(error).__name__,
+        )
     KEPT.labels(record).inc(count)

@@ -6,9 +6,10 @@ audio to the merged conversation, the source's own files, holds and deletes by t
 
 For a source with originals `database/kept_originals.py` writes the `shared` record that a delete writes for an original
 it had to leave ([archive link cleanup](../sync-and-recovery.md#archive-link-cleanup)), and in `original_merged_into`
-where the merge took the words. The record has no due time, so nothing erases by it; a later delete by the owner reads
-it. A source that two different merges took leads to itself, which says that nobody knows.
+where the merge took the words. The record has no due time, so nothing erases by it. A record that a delete of the
+source had left open is settled the same way: its clocks go. A source that two different merges took leads to itself,
+which says that nobody knows.
 
-A record that cannot be written never stops the merge: the original stays all the same.
-`omi_sync_merge_originals_kept_total{record}` counts originals left as `written` or `failed`, and as `unlisted` the
-cleanups that could not list them. Look into any `failed` or `unlisted` by hand.
+A record that cannot be written never stops the merge. `omi_sync_merge_originals_kept_total{record}` counts the
+versions of originals as `written` or `failed`, and as `unlisted` the cleanups that could not list them. Look into any
+`failed` or `unlisted` by hand: the log line `event=merge_original_kept` names the source.

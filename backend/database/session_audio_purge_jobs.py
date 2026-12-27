@@ -170,6 +170,8 @@ def owe_originals(uid, cid, outcome):
             return False
         # Distinct payload and clocks: chunk-only consumers cannot retire this row.
         fields = dict(originals=True, original_owner=uid, original_id=cid, armed_at=now, last_outcome=outcome)
+        if 'original_merged_into' in previous:  # From ``kept_originals``: only this row still says it.
+            fields['original_merged_into'] = previous['original_merged_into']
         if outcome == 'open':
             fields.update(_original_schedule(now + timedelta(minutes=10)), original_open=now)
         tx.set(ref, fields)

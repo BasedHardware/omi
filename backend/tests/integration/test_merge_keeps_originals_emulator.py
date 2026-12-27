@@ -2,6 +2,7 @@
 
 import json
 import time
+from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
@@ -11,6 +12,7 @@ from database import archive_links as links, conversation_tombstones as tombston
 from database import session_audio_purge_jobs as jobs
 from tests.integration.test_audio_link_cleanup_emulator import original, records, register, setup, sweep  # noqa: F401
 from tests.integration.test_session_audio_purge_emulator import (  # noqa: F401 -- fixtures
+    _deliver,
     _pass,
     _store,
     bucket,
@@ -19,6 +21,7 @@ from tests.integration.test_session_audio_purge_emulator import (  # noqa: F401 
     purge_tasks,
     sent,
 )
+from utils.conversations import deletion_batch_purge
 from utils.conversations.deletion_batch_purge import deferred_batch_purges
 
 pytestmark = pytest.mark.integration
@@ -49,6 +52,10 @@ def left(plane):  # noqa: F811
     assert all(row['last_outcome'] == 'shared' and 'original_due' not in row for row in rows)
     assert all(row['original_owner'] == plane.uid for row in rows)
     return {row['original_id']: row['original_merged_into'] for row in rows}
+
+
+def decisions():
+    return [kept_originals.ORIGINAL_DECISIONS.labels(outcome)._value.get() for outcome in ('opened', 'shared')]
 
 
 def owner_deletes(plane, cid):  # noqa: F811
@@ -118,12 +125,13 @@ def test_the_owner_deletes_the_merged_conversation(plane, bucket, sent, merge, n
 
 
 def test_repeats_and_later_merges(plane, bucket, merge):  # noqa: F811
-    blob = original(plane, bucket, cid='a')
+    blob, decided = original(plane, bucket, cid='a'), decisions()
     merge.delete_merged_source(plane.uid, 'a', 'm')
     (first,) = [row.get().to_dict() for row in records(plane)]
     card(plane, 'a')  # The clean-up stopped before the row was gone, and runs again.
     merge.delete_merged_source(plane.uid, 'a', 'm')
     assert [row.get().to_dict() for row in records(plane)] == [first] and blob.exists()
+    assert decisions() == [count + 1 for count in decided]
     merge.delete_merged_source(plane.uid, 'm', 'n')  # The original does not name ``m``.
     assert left(plane) == {'a': 'm'}
     for _ in range(2):
@@ -132,15 +140,47 @@ def test_repeats_and_later_merges(plane, bucket, merge):  # noqa: F811
         assert left(plane) == {'a': 'a'} and blob.exists()  # Two merges took it, so the record says nothing.
 
 
-@pytest.mark.parametrize('outcome', ['shared', 'open'])
-def test_the_record_of_an_earlier_delete_only_learns_where_the_words_went(plane, bucket, merge, outcome):  # noqa: F811
+@pytest.mark.parametrize('outcome', ['shared', 'open', 'busy', 'held'])
+def test_the_record_of_an_earlier_delete_waits_no_more(plane, bucket, merge, outcome):  # noqa: F811
     blob = original(plane, bucket, cid='a')
-    jobs.owe_originals(plane.uid, 'a', outcome)
+    jobs.owe_originals(plane.uid, 'a', 'shared' if outcome == 'shared' else 'open')
     (ref,) = records(plane)
-    before = ref.get().to_dict()
+    ref.update({'last_outcome': outcome, 'dispatched_at': jobs._now()})
+    before, decided = ref.get().to_dict(), decisions()
     merge.delete_merged_source(plane.uid, 'a', 'm')
-    assert [row.id for row in records(plane)] == [ref.id] and blob.exists()
-    assert ref.get().to_dict() == {**before, 'original_merged_into': 'm'}
+    kept = {field: value for field, value in before.items() if field not in kept_originals._CLOCKS}
+    assert [row.id for row in records(plane)] == [ref.id] and blob.exists() and left(plane) == {'a': 'm'}
+    assert ref.get().to_dict() == {**kept, 'last_outcome': 'shared', 'original_merged_into': 'm'}
+    assert decisions() == [decided[0], decided[1] + (outcome != 'shared')]
+
+
+def test_a_later_delete_of_the_source_keeps_where_its_words_went(plane, bucket, merge):  # noqa: F811
+    blob = original(plane, bucket, cid='a')
+    register(plane, blob)
+    merge.delete_merged_source(plane.uid, 'a', 'm')
+    owner_deletes(plane, 'a')  # Its request was on the way. The link is not finished.
+    (row,) = [row.get().to_dict() for row in records(plane)]
+    assert row['last_outcome'] == 'open' and row['original_due'] and row['original_merged_into'] == 'm'
+
+
+@pytest.mark.parametrize('taken', [False, True], ids=['due', 'task on its way'])
+def test_a_look_that_a_delete_still_owed_erases_nothing(plane, bucket, sent, merge, taken):  # noqa: F811
+    """The owner deletes the source while its merge runs, and its link is not finished. The merge has its words."""
+    blob = original(plane, bucket, cid='a')
+    link = register(plane, blob)
+    owner_deletes(plane, 'a')
+    (ref,) = records(plane)
+    assert ref.get().to_dict()['last_outcome'] == 'open' and blob.exists()
+    link.delete()
+    ref.update({'original_due': jobs._now() - timedelta(seconds=1)})
+    if taken:
+        sent.clear()
+        deletion_batch_purge.reconcile_conversation_batch_purges()
+        assert ref.get().to_dict()['dispatched_at']
+    tasks = [task for task in sent if task.get('session_audio')] if taken else []
+    merge.delete_merged_source(plane.uid, 'a', 'm')
+    assert len(tasks) == taken and all('superseded' in _deliver(task)[1] for task in tasks)
+    assert _pass(sent) == [] and blob.exists() and left(plane) == {'a': 'm'}
 
 
 @pytest.mark.parametrize('error', [ServiceUnavailable('down'), RuntimeError('unknown')], ids=['down', 'unknown'])

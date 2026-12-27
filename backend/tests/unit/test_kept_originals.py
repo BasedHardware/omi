@@ -42,6 +42,7 @@ def test_what_names_the_source_is_counted_and_recorded_once(world):
     kept_originals.leave(world.bucket, 'u', 'a', 'm')
     world.record.assert_called_once_with('u', 'a', 'm')
     assert world.grown() == {'written': 4, 'failed': 0, 'unlisted': 0}
+    assert all(call.kwargs['versions'] is True for call in world.bucket.list_blobs.call_args_list)
 
 
 def test_nothing_that_names_it(world):
@@ -50,10 +51,11 @@ def test_nothing_that_names_it(world):
     assert not any(world.grown().values())
 
 
-def test_a_failed_record(world):
+def test_a_failed_record(world, caplog):
     world.record.side_effect = RuntimeError('unavailable')
     kept_originals.leave(world.bucket, 'u', 'a', 'm')
     assert world.grown() == {'written': 0, 'failed': 4, 'unlisted': 0}
+    assert 'record=failed uid=u conversation_id=a error_type=RuntimeError' in caplog.text
 
 
 def test_a_failed_listing(world):
