@@ -165,9 +165,7 @@ def get_folder_conversations(
                 projected = history.row(transcribing_hold.project(prepared))
                 valid_conversations.append(Conversation.model_validate(redact_conversation_for_list(projected)))
         except ValidationError as e:
-            invalid_fields = [err['loc'][0] for err in e.errors() if err.get('loc')]
-            logger.warning(f"Skipping invalid conversation in folder {folder_id} for uid {uid}: {invalid_fields}")
-            continue
+            transcript_omissions.record_invalid_row('folder', e)
     return valid_conversations
 
 

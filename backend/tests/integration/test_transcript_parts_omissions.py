@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+import dependencies
 from database import _client, transcript_multipart
 from dependencies import ApiKeyAuth
 from routers import conversations, developer, folders, mcp as rest, tools
@@ -27,6 +28,7 @@ def counts():
 def test_only_damaged_transcripts_count_once_at_each_reader(owner, mcp, monkeypatch, damage):  # noqa: F811
     client, uid, collection = owner
     monkeypatch.setattr(_client, '_customer_firestore_client', client)
+    monkeypatch.setattr(dependencies, 'check_api_key_rate_limit', lambda **kwargs: None)
     user = collection.parent
     user.set({'data_protection_level': 'standard', 'timezone': 'UTC'})
     now = datetime.now(timezone.utc)

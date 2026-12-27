@@ -73,6 +73,7 @@ from models.conversation_enums import (
 from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
 from models.structured import Structured
 from utils.conversations.render import populate_speaker_names, populate_folder_names
+from utils.conversations.list_rows import readable_list_transcript
 from models.transcript_segment import TranscriptSegment
 from dependencies import (
     ApiKeyAuth,
@@ -1718,7 +1719,11 @@ def get_conversations(
         )
 
         # Filter out locked conversations completely
-        unlocked_conversations = [conv for conv in conversations if not conv.get('is_locked', False)]
+        unlocked_conversations = [
+            conv
+            for conv in conversations
+            if not conv.get('is_locked', False) and readable_list_transcript(conv, 'developer')
+        ]
 
         unlocked_conversations = [transcribing_hold.project(row) for row in unlocked_conversations]
         for conv in unlocked_conversations:
@@ -1744,12 +1749,7 @@ def get_conversations(
             try:
                 valid_conversations.append(Conversation.model_validate(project_structured_defaults(conv)))
             except ValidationError as e:
-                invalid_fields = [err['loc'][0] for err in e.errors() if err.get('loc')]
-                logger.warning(
-                    f"Skipping invalid conversation doc {conv.get('id', 'unknown')} for uid {uid}: "
-                    f"missing/invalid fields {invalid_fields}"
-                )
-                continue
+                transcript_omissions.record_invalid_row('developer', e)
         status = 200
         returned_count = len(valid_conversations)
         return valid_conversations

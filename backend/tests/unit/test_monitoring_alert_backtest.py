@@ -337,3 +337,17 @@ def test_spoken_dates_reach_threshold_with_only_unpriced_attempts(tmp_path):
         )
     )
     subprocess.run([promtool, 'test', 'rules', str(fixture)], check=True, timeout=30)
+
+
+def test_unreadable_conversation_alert_fires_on_one_omission():
+    rule = b.rules()['omi-transcript-omissions']
+    assert not rule['isPaused'] and rule['for'] == '0s'
+    query = rule['data'][0]
+    assert query['datasourceUid'] == 'gmp-cloud-run'
+    metric = 'omi_journey_transcript_omissions_total'
+    expr = query['model']['expr']
+    assert f'increase({metric}[15m]) > 0' in expr
+    # Labeled counters appear on first use. A first positive sample has no prior zero to subtract.
+    assert f'({metric} > 0) unless {metric} offset 15m' in expr
+    assert b.evaluate(rule, {'A': {(): [0]}}) == {(): 0}
+    assert b.evaluate(rule, {'A': {(): [1]}}) == {(): 1}
