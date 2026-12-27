@@ -174,11 +174,10 @@ async def test_overlapping_go_pages_release_one_reservation_and_keep_original(ar
     current.to_dict.side_effect = lambda: dict(db.rows[key])
     snap.reference.get.side_effect = lambda **kw: ref.get(**kw) if 'transaction' in kw else current
     snap.reference.update.side_effect = lambda fields, **kw: db.rows[key].update(fields)
-    # The transaction fixture keys writes on the real document reference.
-    real_get = ref.get
-    ref.get = lambda **kw: real_get(**kw) if 'transaction' in kw else current
-    ref.update = snap.reference.update
-    snap.reference = ref
+    # The strict transaction fixture uses tuple paths, the scheduler uses strings.
+    settle = reservations.settle_go
+    tx_snap = SimpleNamespace(id=snap.id, reference=ref)
+    monkeypatch.setattr(reservations, 'settle_go', lambda uid, _, job, receipt: settle(uid, tx_snap, job, receipt))
     monkeypatch.setattr(reservations, 'get_firestore_client', lambda: db)
     monkeypatch.setattr(reservations.llm_usage, 'resolve_usage_plan_id', lambda *a, **kw: 'synthetic')
     debit = Mock(return_value={'seconds': 1})
