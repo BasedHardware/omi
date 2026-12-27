@@ -459,7 +459,7 @@ void main() {
       expect(frame.sourceClockEpoch, 2);
     });
 
-    test('Free up space and Delete everything remove cold rows and their files', () async {
+    test('Free up space protects cold originals and Delete everything removes their rows and files', () async {
       final rows = [
         for (var i = 0; i < 30; i++) _row(i),
         for (var i = 30; i < 35; i++) _row(i, status: WalStatus.outsideRecoveryWindow),
@@ -472,6 +472,11 @@ void main() {
       expect(cold.length, rows.length - 15);
 
       await sync.deleteAllSyncedWals(nowSeconds: DateTime.now().millisecondsSinceEpoch ~/ 1000);
+      for (final wal in rows) {
+        expect(stored(wal), isTrue, reason: wal.filePath);
+        expect(onDisk(wal), isTrue, reason: wal.filePath);
+      }
+      await sync.deleteAllSyncedWals(includeUnconfirmed: true);
       for (final wal in rows.where((w) => w.status == WalStatus.synced)) {
         expect(stored(wal), isFalse, reason: wal.filePath);
         expect(onDisk(wal), isFalse, reason: wal.filePath);

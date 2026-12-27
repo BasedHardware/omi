@@ -30,7 +30,6 @@ import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'widgets/sync_error_card.dart';
-import 'widgets/offline_sync_storage_sheet.dart';
 import 'local_storage_page.dart';
 import 'private_cloud_sync_page.dart';
 import 'synced_conversations_page.dart';
@@ -483,18 +482,7 @@ class _SyncPageState extends State<SyncPage> {
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(20)),
       child: Column(
         children: [
-          Builder(
-            builder: (context) {
-              return _buildSettingsItem(
-                icon: FontAwesomeIcons.mobile,
-                title: context.l10n.storeAudioOnPhone,
-                status: keepAudioOnPhoneValue(context.l10n),
-                onTap: () {
-                  routeToPage(context, const LocalStoragePage()).then((_) => setState(() {}));
-                },
-              );
-            },
-          ),
+          const ManageStorageRow(),
           Divider(height: 1, color: OmiColors.border, indent: 52),
           Consumer<UserProvider>(
             builder: (context, userProvider, child) {
@@ -526,34 +514,6 @@ class _SyncPageState extends State<SyncPage> {
       provider.cancelSync();
       OmiFeedback.info(context, context.l10n.syncCancelled);
     }
-  }
-
-  void _showManageStorageSheet(BuildContext context, SyncProvider provider) {
-    final amounts = provider.storageAmounts;
-    final deviceProvider = context.read<DeviceProvider>();
-    Future<void> clear(BuildContext sheetContext, StorageClearScope scope) async {
-      // The flow confirms, then reports its own verified result.
-      Navigator.of(sheetContext).pop(); // omi-ux-allow: pop-before-await -- closes the chooser
-      await runStorageClear(
-        context: context,
-        provider: provider,
-        scope: scope,
-        amounts: amounts,
-        firmwareVersion: deviceProvider.currentFirmwareVersion,
-      );
-    }
-
-    showOfflineSyncStorageSheet(
-      context: context,
-      builder: (sheetContext) => OfflineSyncStorageSheet(
-        amounts: amounts,
-        onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
-        onDeletePendingOnPhone: () => clear(sheetContext, StorageClearScope.notUploadedPhone),
-        onDeletePendingOnOmi: () => clear(sheetContext, StorageClearScope.notUploadedOmi),
-        onDeleteSavedBackups: () => clear(sheetContext, StorageClearScope.savedBackups),
-        onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
-      ),
-    );
   }
 
   void _handleSyncWals(BuildContext context, SyncProvider syncProvider) async {
@@ -887,7 +847,7 @@ class _SyncPageState extends State<SyncPage> {
                 label: context.l10n.manageStorage,
                 onPressed: () {
                   HapticFeedback.mediumImpact();
-                  _showManageStorageSheet(context, syncProvider);
+                  showManageStorageSheet(context);
                 },
               ),
               const SizedBox(width: OmiSpacing.xxs),

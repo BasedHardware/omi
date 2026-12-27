@@ -16,6 +16,13 @@ import 'package:omi/services/live_preview/vendor_live_words.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:flutter/widgets.dart';
 
+import 'package:omi/app_globals.dart';
+import 'package:omi/pages/home/widgets/phone_mic_sheet.dart' show showPhoneMicStorageStop;
+import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/services/capture/capture_controller.dart';
+import 'package:omi/services/notifications/notification_service.dart';
+import 'package:omi/utils/alerts/app_snackbar.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api/calendar_capture_telemetry.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -204,6 +211,26 @@ CaptureProvider composeProductionCaptureProvider({
     // An Omi phone call pauses a streaming pendant and gives it back when it ends.
     omiCallState: PhoneCallProvider.callStateListenable,
   );
+  if (Platform.isAndroid) {
+    const storageId = 17341;
+    provider.installMicStorageNotices(
+      present: (notice, background) async {
+        final locale = WidgetsBinding.instance.platformDispatcher.locale;
+        final l = globalNavigatorKey.currentContext?.l10n ??
+            lookupAppLocalizations(AppLocalizations.delegate.isSupported(locale) ? locale : const Locale('en'));
+        final message = micStorageMessage(notice, l);
+        final overlay = globalNavigatorKey.currentState?.overlay?.context;
+        if (background || overlay == null) {
+          await NotificationService.instance.showNotification(id: storageId, title: l.recording, body: message);
+        } else if (notice == MicStorageNotice.stopped) {
+          unawaited(showPhoneMicStorageStop(overlay));
+        } else {
+          AppSnackbar.showSnackbarError(message);
+        }
+      },
+      clear: () => NotificationService.instance.clearNotification(storageId),
+    );
+  }
   unawaited(_installMobileStandardBatch(provider));
   final livePreview = composeLivePreview();
   if (livePreview != null) provider.installLivePreview(livePreview);
@@ -230,6 +257,12 @@ CaptureProvider composeProductionCaptureProvider({
   }
   return provider;
 }
+
+String micStorageMessage(MicStorageNotice notice, AppLocalizations l) => switch (notice) {
+      MicStorageNotice.low => l.captureStorageAlmostFull,
+      MicStorageNotice.stopped => '${l.capturePhoneStorageFull}\n${l.recording} · ${l.off}',
+      MicStorageNotice.unconfirmed => l.phoneOnlySaveFailed,
+    };
 
 /// A pendant is streaming or the phone is recording, and capture is not paused.
 bool _captureActive(CaptureProvider provider) {

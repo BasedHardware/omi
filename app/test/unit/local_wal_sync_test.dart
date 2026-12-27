@@ -2168,7 +2168,7 @@ void main() {
       final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1);
       local.testWals = [wal];
 
-      await local.deleteAllSyncedWals();
+      await local.deleteAllSyncedWals(includeUnconfirmed: true);
 
       expect(
         local.testWals,
@@ -2191,7 +2191,7 @@ void main() {
       final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1);
       local.testWals = [wal];
 
-      await local.deleteAllSyncedWals();
+      await local.deleteAllSyncedWals(includeUnconfirmed: true);
 
       expect(local.testWals, contains(wal));
       expect(persisted, contains(wal));
@@ -2355,7 +2355,7 @@ void main() {
         },
       );
 
-      await local.deleteAllSyncedWals();
+      await local.deleteAllSyncedWals(includeUnconfirmed: true);
 
       expect(
         local.testWals,

@@ -121,13 +121,15 @@ void main() {
   late Directory tempDir;
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'owner'});
     await SharedPreferencesUtil.init();
     SyncRateLimiter.instance.clear();
     tempDir = await Directory.systemTemp.createTemp('storage_clear_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
-      (call) async => call.method == 'getApplicationDocumentsDirectory' ? tempDir.path : null,
+      (call) async => ['getApplicationDocumentsDirectory', 'getApplicationCacheDirectory'].contains(call.method)
+          ? tempDir.path
+          : null,
     );
     await WalFileManager.init();
   });
@@ -260,10 +262,10 @@ void main() {
     expect(amounts.savedBackupSeconds, 60);
     expect(amounts.savedBackupCount, 1);
     expect(amounts.phonePendingCount, 4);
-    expect(amounts.uploadedCount, 1, reason: 'a backup never reads as already uploaded');
+    expect(amounts.uploadedCount, 0, reason: 'neither a backup nor a synced original is disposable');
     expect(amounts.allCount, 6);
     expect(storageClearScopeOf(backup), StorageClearScope.savedBackups);
-    expect(storageClearTargets(provider.allWals, StorageClearScope.uploaded), [uploaded]);
+    expect(storageClearTargets(provider.allWals, StorageClearScope.uploaded, ownerUid: 'owner'), isEmpty);
 
     final pending = await provider.clearStorage(StorageClearScope.notUploadedPhone);
     expect(pending.complete, isTrue);
@@ -277,7 +279,7 @@ void main() {
     expect(syncs.transfersHeldForClear, isFalse);
   });
 
-  test('freeing space removes only uploaded copies and never stops the pendant read', () async {
+  test('freeing space leaves uploaded originals alone and never stops the pendant read', () async {
     if (!ringDrainRecoveryEnabled) return;
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
@@ -314,13 +316,13 @@ void main() {
     final outcome = await provider.clearStorage(StorageClearScope.uploaded);
 
     expect(outcome.complete, isTrue);
-    expect(outcome.deletedSeconds, 60);
+    expect(outcome.deletedSeconds, 0);
     expect(ring.isSyncing, isTrue, reason: 'nothing that is lost by deleting was touched');
     expect(provider.allWals, containsAll([ring.pending, waiting]));
-    expect(provider.allWals, isNot(contains(uploaded)));
+    expect(provider.allWals, contains(uploaded));
   });
 
-  test('Free up space counts and deletes only confirmed or expired copies, leaving transcript_only <60d', () async {
+  test('Free up space deletes only playback cache, then Delete everything removes all owned originals', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
     final serverConfirmed = Wal(
@@ -341,6 +343,8 @@ void main() {
       storage: WalStorage.disk,
       device: 'phone',
       playbackCopy: true,
+      filePath: 'omi_playback/extra.bin',
+      ownerUid: 'owner',
     );
     final transcriptOnlyRecent = Wal(
       timerStart: now - 3 * 86400,
@@ -375,36 +379,50 @@ void main() {
       audioEvidence: WalAudioEvidence.transcriptOnly,
     );
     phone.testWals = [serverConfirmed, playback, transcriptOnlyRecent, legacyUnproven, transcriptOnlyExpired];
+    for (final wal in phone.testWals) {
+      wal.filePath ??= 'audio_${wal.timerStart}.bin';
+      final file = File('${tempDir.path}/${wal.filePath}');
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes([1, 2, 3]);
+    }
     final syncs = WalSyncs(_Listener(), phoneSync: phone, ringSync: RingStorageSyncImpl(_Listener()));
     final provider = SyncProvider(walService: _Service(syncs), uploadGate: _offlineGate(), startBackgroundSync: false);
     addTearDown(provider.dispose);
     await provider.initialized;
 
-    expect(provider.storageAmounts.uploadedCount, 3);
-    expect(provider.storageAmounts.uploadedSeconds, 180);
+    expect(provider.storageAmounts.uploadedCount, 1);
+    expect(provider.storageAmounts.uploadedSeconds, 30);
     expect(provider.storageAmounts.allCount, 5);
     expect(provider.storageAmounts.allSeconds, 345);
 
     final freeUp = await provider.clearStorage(StorageClearScope.uploaded);
     expect(freeUp.complete, isTrue);
-    expect(freeUp.targetCount, 3);
-    expect(freeUp.targetSeconds, 180);
-    expect(freeUp.deletedSeconds, 180);
-    expect(provider.allWals, unorderedEquals([transcriptOnlyRecent, legacyUnproven]));
+    expect(freeUp.targetCount, 1);
+    expect(freeUp.targetSeconds, 30);
+    expect(freeUp.deletedSeconds, 30);
+    final originals = [serverConfirmed, transcriptOnlyRecent, legacyUnproven, transcriptOnlyExpired];
+    expect(provider.allWals, unorderedEquals(originals));
+    expect(await File('${tempDir.path}/${playback.filePath}').exists(), isFalse);
+    for (final row in originals) {
+      expect(await File('${tempDir.path}/${row.filePath}').readAsBytes(), [1, 2, 3]);
+    }
     expect(provider.storageAmounts.uploadedCount, 0);
     expect(provider.storageAmounts.uploadedSeconds, 0);
-    expect(provider.storageAmounts.allCount, 2);
-    expect(provider.storageAmounts.allSeconds, 165);
+    expect(provider.storageAmounts.allCount, 4);
+    expect(provider.storageAmounts.allSeconds, 315);
 
     final deleteAll = await provider.clearStorage(StorageClearScope.all);
     expect(deleteAll.complete, isTrue);
-    expect(deleteAll.targetCount, 2);
-    expect(deleteAll.deletedSeconds, 165);
+    expect(deleteAll.targetCount, 4);
+    expect(deleteAll.deletedSeconds, 315);
     expect(provider.allWals, isEmpty);
+    for (final row in originals) {
+      expect(await File('${tempDir.path}/${row.filePath}').exists(), isFalse);
+    }
   });
 
   test(
-    'SyncProvider shares phone clock and single nowSeconds snapshot across amounts, targets, delete, and verify',
+    'Crossing the 60-day cutoff cannot turn either original into a disposable copy',
     () async {
       // 200 days in the past relative to wall-clock DateTime.now(): only consistent ledger clock keeps it <60d.
       final baseNow = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 200 * 86400;
@@ -447,27 +465,78 @@ void main() {
       addTearDown(provider.dispose);
       await provider.initialized;
 
-      // Must use phone ledger's clock, so onBoundary (<60d at baseNow) is NOT marked uploaded.
-      expect(provider.storageAmounts.uploadedCount, 1);
-      expect(provider.storageAmounts.uploadedSeconds, 30);
+      // A completed upload and a transcript are both insufficient.
+      expect(provider.storageAmounts.uploadedCount, 0);
+      expect(provider.storageAmounts.uploadedSeconds, 0);
 
       final clearAtBoundary = await provider.clearStorage(StorageClearScope.uploaded);
       expect(clearAtBoundary.complete, isTrue);
-      expect(clearAtBoundary.targetCount, 1);
-      expect(clearAtBoundary.deletedSeconds, 30);
-      expect(provider.allWals, [onBoundary]);
+      expect(clearAtBoundary.targetCount, 0);
+      expect(clearAtBoundary.deletedSeconds, 0);
+      expect(provider.allWals, [onBoundary, confirmed]);
 
-      // Advance the ledger clock by 10 seconds across the 60d boundary: now onBoundary becomes eligible.
+      // Advancing the same test clock must not grant permission to erase bytes.
       clock = clock.add(const Duration(seconds: 10));
-      expect(provider.storageAmounts.uploadedCount, 1);
-      expect(provider.storageAmounts.uploadedSeconds, 60);
+      expect(provider.storageAmounts.uploadedCount, 0);
+      expect(provider.storageAmounts.uploadedSeconds, 0);
       final clearPastBoundary = await provider.clearStorage(StorageClearScope.uploaded);
       expect(clearPastBoundary.complete, isTrue);
-      expect(clearPastBoundary.targetCount, 1);
-      expect(clearPastBoundary.deletedSeconds, 60);
-      expect(provider.allWals, isEmpty);
+      expect(clearPastBoundary.targetCount, 0);
+      expect(clearPastBoundary.deletedSeconds, 0);
+      expect(provider.allWals, [onBoundary, confirmed]);
     },
   );
+
+  test('missing, mislabeled and shared files never report a successful hour freed', () async {
+    Wal row(int start, String path, {bool copy = true, String? owner = 'owner'}) => Wal(
+          timerStart: start,
+          codec: BleAudioCodec.opus,
+          seconds: 3600,
+          status: WalStatus.synced,
+          storage: WalStorage.disk,
+          device: 'omi',
+          playbackCopy: copy,
+          filePath: path,
+          ownerUid: owner,
+          audioEvidence: WalAudioEvidence.serverAudio,
+        );
+    final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
+    final missing = row(10, 'missing.bin', copy: false);
+    final mislabeled = row(20, 'real.bin');
+    final foreign = row(30, 'omi_playback/other.bin', owner: 'other');
+    final unknown = row(40, 'omi_playback/unknown.bin', owner: null);
+    final duplicate = row(50, 'omi_playback/shared.bin');
+    final ref = row(60, 'omi_playback/shared.bin', owner: 'other');
+    final sharedOriginal = row(70, 'also-shared.bin', copy: false);
+    final second = row(80, 'also-shared.bin', copy: false, owner: 'other');
+    final absentCache = row(90, 'omi_playback/missing.bin');
+    final existing = [mislabeled, foreign, unknown, duplicate, sharedOriginal];
+    for (final wal in existing) {
+      final file = File('${tempDir.path}/${wal.filePath}');
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes([7, 8, 9]);
+    }
+    phone.testWals = [missing, ...existing, absentCache];
+    phone.testForeignWals.addAll([ref, second]);
+    final syncs = WalSyncs(_Listener(), phoneSync: phone);
+    final provider = SyncProvider(walService: _Service(syncs), uploadGate: _offlineGate(), startBackgroundSync: false);
+    addTearDown(provider.dispose);
+    await provider.initialized;
+    final clear = await provider.clearStorage(StorageClearScope.uploaded);
+    expect(clear.deletedSeconds, 0);
+    expect(clear.complete, isFalse);
+    expect(provider.allWals, containsAll([missing, ...existing]));
+    for (final row in existing) {
+      expect(await File('${tempDir.path}/${row.filePath}').readAsBytes(), [7, 8, 9]);
+    }
+    final all = await provider.clearStorage(StorageClearScope.all);
+    expect(all.deletedSeconds, 3600, reason: 'only the owner’s mislabeled real.bin was physically deleted');
+    expect(await File('${tempDir.path}/real.bin').exists(), isFalse);
+    for (final row in [foreign, unknown, duplicate, sharedOriginal]) {
+      expect(await File('${tempDir.path}/${row.filePath}').readAsBytes(), [7, 8, 9]);
+    }
+    expect(provider.allWals, unorderedEquals([foreign, unknown]));
+  });
 
   test('an upload started outside the coordinator is waited for, and a clear never deletes it', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;

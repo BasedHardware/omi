@@ -26,6 +26,7 @@ import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/pages/home/widgets/battery_info_widget.dart';
 import 'package:omi/pages/home/widgets/device_glyph.dart';
 import 'package:omi/pages/home/widgets/phone_mic_sheet.dart';
+import 'package:omi/services/capture/capture_controller.dart' show MicrophoneStorageDenied;
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
@@ -85,6 +86,9 @@ class _FakeDevice extends ChangeNotifier implements DeviceProvider {
 
 /// Only what the sheet, the pill, the live row and Finish read; the real provider needs the capture stack.
 class _FakeCapture extends ChangeNotifier implements CaptureProvider {
+  @override
+  int get phoneMicIntent => 0;
+
   @override
   bool canStartPhoneMic = true;
   bool _starting = false;
@@ -279,9 +283,12 @@ void main() {
   /// Home's header as the app draws it (the device pill on the left), above the live row Home
   /// shows while the phone records. [paired] null is a user with no pendant.
   Future<void> pumpHeader(WidgetTester tester, _FakeCapture capture,
-      {BtDevice? paired, double height = 520, Brightness brightness = Brightness.dark}) async {
+      {BtDevice? paired,
+      Map<String, Object> prefs = const {},
+      double height = 520,
+      Brightness brightness = Brightness.dark}) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues(prefs);
     await SharedPreferencesUtil.init();
     tester.view.physicalSize = Size(393, height);
     tester.view.devicePixelRatio = 1;
@@ -653,6 +660,60 @@ void main() {
       await tester.pump();
       expect(record, findsNothing);
       expect(connect, findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('storage stop offers a fresh Start and rechecks available space', (tester) async {
+      final capture = _FakeCapture()..startError = const MicrophoneStorageDenied(unknown: false);
+      await pumpHeader(tester, capture, paired: omi, height: 620, prefs: {'uid': 'owner'});
+      final nav = Navigator.of(tester.element(pill));
+      final dialog = showPhoneMicStorageStop(nav.overlay!.context);
+      await tester.pumpAndSettle();
+      expect(find.text('Phone storage full'), findsOneWidget);
+      expect(find.text('Recording · Off'), findsOneWidget);
+      expect(capture.starts, 0);
+      await tester.tap(find.text('Start Recording'));
+      await tester.pumpAndSettle();
+      expect(capture.starts, 1);
+      expect(find.text("Couldn't start recording."), findsOneWidget);
+      expect(find.text('Manage Storage'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Manage Storage'))).pop(false);
+      await tester.pumpAndSettle();
+      await dialog;
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('double tapping the storage Start opens the microphone once', (tester) async {
+      final gate = Completer<void>();
+      final capture = _FakeCapture()..startGate = gate;
+      await pumpHeader(tester, capture, paired: omi, height: 620, prefs: {'uid': 'owner'});
+      final nav = Navigator.of(tester.element(pill));
+      final dialog = showPhoneMicStorageStop(nav.overlay!.context);
+      await tester.pumpAndSettle();
+      final point = tester.getCenter(find.text('Start Recording'));
+      await tester.tapAt(point);
+      await tester.tapAt(point);
+      await tester.pump();
+      expect(capture.starts, 1);
+      gate.complete();
+      await tester.pumpAndSettle();
+      await dialog;
+      expect(capture.starts, 1);
+      expect(find.byKey(const Key('phone_mic_recording_pill')), findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a stale storage dialog cannot start a different account', (tester) async {
+      final capture = _FakeCapture();
+      await pumpHeader(tester, capture, paired: omi, height: 620, prefs: {'uid': 'owner'});
+      final nav = Navigator.of(tester.element(pill));
+      final dialog = showPhoneMicStorageStop(nav.overlay!.context);
+      await tester.pumpAndSettle();
+      await SharedPreferencesUtil().saveString('uid', 'next');
+      await tester.tap(find.text('Start Recording'));
+      await tester.pumpAndSettle();
+      await dialog;
+      expect(capture.starts, 0);
       debugDefaultTargetPlatformOverride = null;
     });
 
