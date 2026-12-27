@@ -489,7 +489,13 @@ def test_only_bounded_sdk_call_can_trigger_temporary_mode(monkeypatch):
     client = Mock(return_value=(provider, TimeoutError))
     monkeypatch.setattr(renewal, 'bounded_stripe_client', client)
     monkeypatch.setattr(stripe, 'api_key', 'synthetic')
-    token = renewal.request_read_budget.set(SimpleNamespace(rpc_timeout=lambda: 1.5))
+    token = renewal.request_read_budget.set(SimpleNamespace(rpc_timeout=lambda: 0.4))
+    try:
+        assert renewal._probe(SID) == ('deferred', None)
+        client.assert_not_called()
+    finally:
+        renewal.request_read_budget.reset(token)
+    token = renewal.request_read_budget.set(SimpleNamespace(rpc_timeout=lambda: 4.0))
     try:
         for cause, retryable in [(PermissionError(), False), (ValueError(), False), (TimeoutError(), True)]:
             failure = stripe.APIConnectionError('read', should_retry=retryable)
@@ -497,7 +503,7 @@ def test_only_bounded_sdk_call_can_trigger_temporary_mode(monkeypatch):
             provider.subscriptions.retrieve.side_effect = failure
             outcome, _ = renewal._probe(SID)
             assert (outcome == 'temporary') == retryable
-            client.assert_called_with(1.5, 'synthetic')
+            client.assert_called_with(3, 'synthetic')
             provider.subscriptions.retrieve.assert_called_with(SID, params={'expand': ['latest_invoice.charge']})
     finally:
         renewal.request_read_budget.reset(token)
@@ -631,3 +637,43 @@ def test_unmatched_reversal_records_expiry_only_when_enabled(env):
     assert env.db.rows[key]['expires_at'].timestamp() == env.now + 7 * 86400
     asyncio.run(renewal.invoice_subscription(invoice(live()), SID))
     assert PROOF not in env.db.rows and not env.tasks
+
+
+@pytest.mark.parametrize('reversed_charge', [False, True])
+def test_recovered_stripe_still_on_original_paid_term(env, reversed_charge):
+    enroll(env)
+    assert wake(env)
+    old = live()
+    old['latest_invoice']['charge']['refunded'] = reversed_charge
+    env.provider.side_effect = None
+    env.provider.return_value = old
+    assert wake(env, 120)
+    if reversed_charge:
+        assert effective().plan == PlanType.basic
+        return
+    assert effective().plan == PlanType.plus
+    assert env.db.rows[PROOF]['failed_at'] == END
+    assert env.db.rows[PROOF]['due'] == END + 600
+    env.provider.side_effect = stripe.APIConnectionError('offline')
+    assert wake(env, 600)
+    assert effective().plan == PlanType.plus
+    env.now = END + policy.CAP
+    assert effective().plan == PlanType.basic
+
+
+@pytest.mark.parametrize('existing', [False, True])
+def test_exhausted_app_budget_never_starts_or_ends_an_allowance(env, existing):
+    enroll(env)
+    if existing:
+        assert wake(env)
+        env.now = END + 120
+    budget = SimpleNamespace(rpc_timeout=lambda: 0.4, check=lambda: None)
+    token = renewal.request_read_budget.set(budget)
+    try:
+        assert asyncio.run(renewal.reconcile(UID, SID, END))
+    finally:
+        renewal.request_read_budget.reset(token)
+    assert env.provider.call_count == int(existing)
+    assert env.db.rows[PROOF].get('failed_at') == (END if existing else None)
+    assert env.db.rows[PROOF]['due'] == env.now
+    assert effective().plan == (PlanType.plus if existing else PlanType.basic)

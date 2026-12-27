@@ -17,7 +17,8 @@ does not end an existing outage allowance or move its deadline. A late first che
 access. A qualifying Stripe read failure and a queued follow-up are still required to start it.
 During a queue timeout the worker returns 503 for retry. A subscription GET can still read a
 previously approved allowance with the same deadline and eligibility checks. A failed enqueue
-cannot start a new allowance. Access ends at paid end + 72 hours at the latest. The effective
+cannot start a new allowance. An app request with less than three seconds left
+defers the probe and cannot create an allowance. Access ends at paid end + 72 hours at the latest. The effective
 reader checks the live switch, deletion marker and binding each time. It keeps the same plan,
 price and usage counters.
 No grace date is stored as a billing date or sent to clients.
@@ -26,8 +27,13 @@ Only a contiguous renewal verified against the live charge advances the stored p
 invoice arriving during an outage links the new charge and invoice for revocation and returns 503
 for retry. A draft or open invoice awaiting its first attempt can preserve an existing allowance
 only for the same active subscription, customer, price and contiguous period. It cannot start
-access or advance a date. A declined payment, cancellation, refund or dispute ends provisional
-access. If the stop cannot be recorded the webhook returns 503.
+access or advance a date. The same applies when Stripe still shows the exact prior active
+period with its original paid, undisputed and unrefunded charge. A healthy first check showing a
+draft invoice or the old period closes the receipt without starting an outage allowance. A later
+outage cannot open that closed receipt. A declined payment, cancellation, refund or dispute ends
+provisional access. A delayed negative event may close a receipt after a successful retry. The
+ordinary paid plan still uses its real dates and can be restored by the normal refresh path.
+If the stop cannot be recorded the webhook returns 503.
 
 At the deadline the effective plan becomes Basic unless another entitlement applies. The last
 task does not poll past the cutoff. Reconnection alone does not restore access. A verified payment
@@ -41,6 +47,9 @@ Cancellation and past-due policies operate independently.
 - The independent data-plane rule is `ops_kill_switches/stripe_renewal_outage`. The existing billing
   evaluator requires `enabled: true`, optional `qa_uid_sha256s` and integer `percent` of 0, 10 or 100.
   `disabled: true` overrides all cohorts. Missing, unreadable or malformed rules deny access.
+- Configuring a service to use the queue and handler is part of activation. Once both
+  bindings are present, negative deliveries and cancellation requests consult Firestore even
+  when the cohort switch is off. Keep both settings unset before the rollout decision.
 - All participating services need the same `STRIPE_RENEWAL_TASKS_QUEUE` and
   `STRIPE_RENEWAL_TASKS_HANDLER_URL`. The latter is the HTTPS target and OIDC audience for
   `POST /v2/internal/stripe/renewal`. Use the existing Cloud Tasks project, location and

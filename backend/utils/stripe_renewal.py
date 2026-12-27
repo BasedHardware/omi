@@ -55,11 +55,9 @@ def _schedule(uid: str, sid: str, end: int, due: int) -> None:
 
 
 def _retrieve(sid: str):
-    budget = request_read_budget.get()
-    timeout = min(READ_SECONDS, budget.rpc_timeout()) if budget else READ_SECONDS
     if not stripe.api_key:
         raise stripe.AuthenticationError('No Stripe key')
-    client, _ = bounded_stripe_client(timeout, stripe.api_key)
+    client, _ = bounded_stripe_client(READ_SECONDS, stripe.api_key)
     return client.subscriptions.retrieve(sid, params={'expand': ['latest_invoice.charge']})
 
 
@@ -74,6 +72,10 @@ def _temporary(error: stripe.StripeError) -> bool:
 
 
 def _probe(sid: str):
+    budget = request_read_budget.get()
+    if budget is not None and budget.rpc_timeout() < READ_SECONDS:
+        # A short local deadline is not evidence of a Stripe outage.
+        return 'deferred', None
     # Only the subscription SDK call can attest to a provider outage. Never catch executor/Redis/DB errors here.
     try:
         live = _retrieve(sid)
@@ -202,12 +204,20 @@ async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> 
         return True
 
     outcome, live = await read_billing_stripe(_probe, sid)
+    if outcome == 'deferred':
+        if due is not None:
+            raise HTTPException(503, 'Renewal check deferred')
+        return True
     now = int(time.time())
     prior = state['period']
     pending = None
+    unchanged = False
     if type(state.get('failed_at')) is int and isinstance(live, Mapping):
         pending = policy.pending_renewal(uid, sid, live, prior, now)
-    if (outcome == 'temporary' or pending) and now < end + policy.CAP:
+        # A recovered provider may still report the previous cycle. Compare
+        # every paid field as of its last second, never as a new payment.
+        unchanged = live.get('current_period_end') == end and policy.verified_period(uid, sid, live, end - 1) == prior
+    if (outcome == 'temporary' or pending or unchanged) and now < end + policy.CAP:
         if not await read_billing_db(receipts.enabled, uid, retry_errors=True):
             return True
         next_due = next(end + offset for offset in policy.OFFSETS if end + offset > now)
@@ -240,7 +250,7 @@ async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> 
                 component='other',
                 from_mode='stripe_renewal',
                 to_mode='verified_period',
-                reason='unavailable' if not pending else 'other',
+                reason='unavailable' if outcome == 'temporary' else 'other',
                 outcome='degraded',
                 log=logger,
             )
