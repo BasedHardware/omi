@@ -52,8 +52,13 @@ def _shared(metadata, conversation_id):
         links = [] if raw is None else json.loads(raw)
         final = archive_links.final_ids(metadata)
     except (TypeError, ValueError):
+        links, final = None, frozenset()
+    if not isinstance(links, list) or any(not isinstance(link, str) for link in links):
+        from database.merged_sources import SOURCES
+
+        SOURCES.labels('kept', 'unreadable_links').inc()
         return True
-    named = [*links, *final, owner or conversation_id] if isinstance(links, list) else [None]
+    named = [*links, *final, owner or conversation_id]
     return any(name != conversation_id for name in named)
 
 

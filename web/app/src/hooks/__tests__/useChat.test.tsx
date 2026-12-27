@@ -41,11 +41,11 @@ beforeEach(() => {
 
 describe('useChat session ownership', () => {
   it('drops a history response that belongs to the previously selected session', async () => {
-    const first = deferred<ReturnType<typeof aiMessage>[]>();
-    const second = deferred<ReturnType<typeof aiMessage>[]>();
+    const first = deferred<Awaited<ReturnType<typeof getMessages>>>();
+    const second = deferred<Awaited<ReturnType<typeof getMessages>>>();
     vi.mocked(getMessages)
-      .mockReturnValueOnce(first.promise as never)
-      .mockReturnValueOnce(second.promise as never);
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
 
     const { result, rerender } = renderHook(
       ({ sessionId }: { sessionId: string }) => useChat({ chatSessionId: sessionId }),
@@ -62,9 +62,9 @@ describe('useChat session ownership', () => {
       void result.current.loadHistory();
       // The abandoned session answers last — the case where an unguarded
       // response overwrites the transcript of the session now on screen.
-      second.resolve([aiMessage('b1', 'from session B')]);
+      second.resolve({ items: [aiMessage('b1', 'from session B')], status: 'complete' });
       await Promise.resolve();
-      first.resolve([aiMessage('a1', 'from session A')]);
+      first.resolve({ items: [aiMessage('a1', 'from session A')], status: 'complete' });
       await Promise.resolve();
     });
 
@@ -72,9 +72,7 @@ describe('useChat session ownership', () => {
     expect(result.current.messages[0]?.text).toBe('from session B');
   });
 
-  it('drops stream chunks that arrive after the reader switched sessions', async () => {
-    vi.mocked(getMessages).mockResolvedValue([] as never);
-
+  it.each(['switch', 'clear'])('drops late stream chunks after %s', async (action) => {
     let emit: (chunk: {
       type: string;
       text: string;
@@ -98,7 +96,9 @@ describe('useChat session ownership', () => {
       void result.current.sendMessage('hello');
     });
 
-    rerender({ sessionId: 'sess-b' });
+    if (action === 'clear') await act(() => result.current.clearHistory());
+    else rerender({ sessionId: 'sess-b' });
+    expect(result.current.isStreaming).toBe(false);
 
     await act(async () => {
       emit({ type: 'data', text: 'late answer for A' });
@@ -242,7 +242,6 @@ describe('useChat session ownership', () => {
 
 describe('useChat sendMessage acceptance', () => {
   it('resolves true when the stream completes without an error chunk', async () => {
-    vi.mocked(getMessages).mockResolvedValue([] as never);
     vi.mocked(sendMessageStream).mockImplementation((async (
       _text: string,
       onChunk: (chunk: { type: string; text: string; message?: unknown }) => void,
@@ -261,7 +260,6 @@ describe('useChat sendMessage acceptance', () => {
   });
 
   it('resolves false on an error chunk and on a transport failure', async () => {
-    vi.mocked(getMessages).mockResolvedValue([] as never);
     vi.mocked(sendMessageStream).mockImplementation((async (
       _text: string,
       onChunk: (chunk: { type: string; text: string }) => void,
@@ -288,7 +286,6 @@ describe('useChat sendMessage acceptance', () => {
   });
 
   it('resolves false when nothing could be sent', async () => {
-    vi.mocked(getMessages).mockResolvedValue([] as never);
     const { result } = renderHook(() => useChat());
 
     let accepted: boolean | undefined;
@@ -297,4 +294,25 @@ describe('useChat sendMessage acceptance', () => {
     });
     expect(accepted).toBe(false);
   });
+});
+
+it('reconciles a sent turn on history retry without dropping an older identical question', async () => {
+  const human = { ...aiMessage('saved', 'Hello'), sender: 'human' as const };
+  const reply = aiMessage('answer', 'Hi back');
+  vi.mocked(getMessages)
+    .mockResolvedValueOnce({ items: [], status: 'unavailable' })
+    .mockResolvedValueOnce({
+      items: [reply, human, { ...human, id: 'older' }],
+      status: 'complete',
+    });
+  vi.mocked(sendMessageStream).mockImplementationOnce(async (_, emit) => {
+    emit({ type: 'done', text: '', message: reply });
+  });
+  const { result } = renderHook(() => useChat());
+  await act(() => result.current.loadHistory());
+  await act(async () => {
+    await result.current.sendMessage('Hello');
+  });
+  await act(() => result.current.loadHistory());
+  expect(result.current.messages.map((m) => m.id)).toEqual(['older', 'saved', 'answer']);
 });

@@ -973,6 +973,34 @@ def test_unfinished_response_audio_purge_stays_owed_and_the_runner_erases_it(pla
     assert len(attempts) == 2 and attempts[-1] == 'c1'
 
 
+def test_an_undecided_source_is_accepted_and_the_runner_finishes_the_delete(plane, cascade, monkeypatch):
+    finish = conversations.delete_conversation_and_frame_evidence
+    undecided = MagicMock(side_effect=conversation_tombstones.SourcesUndecided('c1'))
+    monkeypatch.setattr(conversations, 'delete_conversation_and_frame_evidence', undecided)
+    monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', undecided)
+    response = _accept_behind_peer(cascade)
+    assert response.status_code == 204 and response.headers['X-Omi-Delete-Outcome'] == 'accepted_deferred'
+    assert _hidden(plane, 'c1') and _erasure(plane, 'c1')['audio_purge_revision'] is None
+    _advance(plane, conversations.AUDIO_PURGE_REDRIVE_SECONDS)
+    with pytest.raises(conversation_tombstones.SourcesUndecided):
+        _drain_erasures(plane, cascade, passes=1)
+    assert _hidden(plane, 'c1') and _erasure(plane, 'c1')['last_outcome'] == 'failed'
+
+    monkeypatch.setattr(conversations, 'delete_conversation_and_frame_evidence', finish)
+    monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', MagicMock())
+    _advance(plane, 3600)
+    assert _drain_erasures(plane, cascade, passes=1)[0] == ['erased']
+    assert _conversation_path('c1') not in plane.docs and _erasure(plane, 'c1') is None
+
+
+def test_an_undecided_source_answers_503_where_no_runner_comes_back(plane, cascade, monkeypatch):
+    undecided = MagicMock(side_effect=conversation_tombstones.SourcesUndecided('c1'))
+    monkeypatch.setattr(conversations, 'delete_conversation_and_frame_evidence', undecided)
+    with TestClient(cascade.app) as client:
+        assert client.delete('/v1/conversations/c1').status_code == 503
+    assert _conversation_path('c1') in plane.docs and _tombstone(plane, 'c1')
+
+
 def test_delete_answers_503_when_the_audio_purge_cannot_be_owed(plane, cascade, monkeypatch):
     monkeypatch.setattr(
         conversation_tombstones, 'owe_audio_purge', MagicMock(side_effect=ValueError('transaction exhausted'))
@@ -1105,6 +1133,7 @@ def test_hold_between_request_and_response_audio_gates_leaves_release_follow_up(
     monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: 'canonical')
     delete_packs = MagicMock()
     delete_prefixes = MagicMock()
+    monkeypatch.setattr('database.merged_sources.claim', lambda uid, cid, listed, **_: list(dict.fromkeys(listed)))
     monkeypatch.setattr(storage.audio_packs, 'delete_conversation', delete_packs)
     monkeypatch.setattr(storage, 'delete_conversation_audio_files', delete_prefixes)
     monkeypatch.setattr(legal_holds, '_place_legal_hold_transaction', legal_holds._place_legal_hold_transaction.to_wrap)

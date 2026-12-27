@@ -6,6 +6,10 @@ from utils.conversations.v3 import policy
 
 
 def recent_speech(recordings, now):
+    return speech_finish(recordings, now, minimum_age=timedelta(hours=2)) is not None
+
+
+def speech_finish(recordings, now, *, minimum_age=None):
     for row in recordings.values():
         end = row.get('finished_at')
         if (
@@ -16,7 +20,8 @@ def recent_speech(recordings, now):
             and not row.get('deleted_spans')
             and isinstance(end, datetime)
             and end.tzinfo is not None
-            and timedelta(hours=2) < now - end <= timedelta(days=7)
+            and timedelta(0) <= now - end <= timedelta(days=7)
+            and (minimum_age is None or now - end > minimum_age)
             and any(
                 isinstance(segment, dict)
                 and isinstance(segment.get('text'), str)
@@ -24,8 +29,8 @@ def recent_speech(recordings, now):
                 for segment in row.get('transcript_segments') or ()
             )
         ):
-            return True
-    return False
+            return end
+    return None
 
 
 def rejected_kind(reason, commit, doc, indirect):
