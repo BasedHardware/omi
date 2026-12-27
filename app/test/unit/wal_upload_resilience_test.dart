@@ -13,6 +13,7 @@ import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/capture/capture_end.dart';
@@ -1446,6 +1447,47 @@ void main() {
       posts = [];
       answer = () => recordWait;
     });
+
+    for (final kind in ['confirmed', 'daily conflict', 'unexplained', 'group only', 'other owner', 'other file']) {
+      test('an older index without a refusal bit respects the saved file wait ($kind)', () async {
+        final row = await seed(ledger());
+        row
+          ..conversationId = 'linked'
+          ..ownerUid = kind == 'other owner' ? 'different' : 'record-wait-owner';
+        await WalFileManager.saveWals([row]);
+        final prefs = SharedPreferencesUtil();
+        final key = kind == 'group only'
+            ? RecordingWaitDeferrals.key(recordingGroup: 'copy-session')!
+            : RecordingWaitDeferrals.key(filePath: kind == 'other file' ? 'other.bin' : row.filePath)!;
+        final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+        if (kind == 'unexplained') {
+          // 1.0.619 kept no reason for a permanent park.
+          final hash = sha256.convert(utf8.encode(key)).toString();
+          await prefs.saveString(
+              recordingWaitsKey,
+              jsonEncode({
+                'owner': prefs.uid,
+                'waits': {
+                  hash: [-1, 30, now.millisecondsSinceEpoch]
+                },
+              }));
+        } else if (kind == 'daily conflict') {
+          await waits.defer({key}, null, park: true, allowDailyRetry: true);
+        } else {
+          await waits.parkRefusal(prefs.uid, {key});
+        }
+        final store = await SharedPreferences.getInstance();
+        Map<String, Object?> saved() => {for (final k in store.getKeys().where(isRecordingWaitsKey)) k: store.get(k)};
+        final before = saved();
+        expect(before, isNotEmpty);
+        final loaded = (await WalFileManager.loadWals()).single;
+        expect(loaded.refusedByServer, kind == 'confirmed' || kind == 'daily conflict');
+        expect(loaded.unresolvedFileWait, kind == 'unexplained');
+        expect(saved(), before);
+        expect(RecordingWaitDeferrals(DateTime.now, persist: true).isWaiting(key), isTrue);
+        expect(posts, isEmpty);
+      });
+    }
 
     test('the first three answers double from 30 minutes, the fourth waits six hours', () async {
       final sync = ledger();

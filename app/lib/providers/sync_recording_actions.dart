@@ -6,19 +6,24 @@ part of 'sync_provider.dart';
 /// or upload state afterwards is no longer covered by that confirmation.
 class RecordingDeleteTarget {
   RecordingDeleteTarget(this.wal)
-      : id = wal.id,
+      : account = SharedPreferencesUtil().uid,
+        session = SharedPreferencesUtil().accountSession,
+        id = wal.id,
         storage = wal.storage,
         status = wal.status,
         job = wal.jobId,
         owner = wal.ownerUid,
         path = wal.filePath;
   final Wal wal;
-  final String id;
+  final String id, account;
+  final int session;
   final WalStorage storage;
   final WalStatus status;
   final String? job, owner, path;
 
   bool get unchanged =>
+      account == SharedPreferencesUtil().uid &&
+      session == SharedPreferencesUtil().accountSession &&
       !wal.isSyncing &&
       wal.id == id &&
       wal.storage == storage &&
@@ -26,6 +31,11 @@ class RecordingDeleteTarget {
       wal.jobId == job &&
       wal.ownerUid == owner &&
       wal.filePath == path;
+
+  bool stillListedBy(SyncProvider provider) =>
+      unchanged &&
+      (provider.derivedWals.rowsForIds({id}).any((row) => identical(row, wal)) ||
+          provider.syncedHistory?.holds(wal) == true);
 }
 
 extension SyncRecordingActions on SyncProvider {
@@ -101,9 +111,7 @@ extension SyncRecordingActions on SyncProvider {
       if (!_isCurrent(generation)) return (complete: false, answers: const <SyncJobCancelResult>[]);
       final wal = target.wal;
       // A loaded history row lives only in SQLite; deleteWal reads it in and matches it there.
-      final listed =
-          derivedWals.rowsForIds({target.id}).any((w) => identical(w, wal)) || syncedHistory?.holds(wal) == true;
-      if (!target.unchanged || !listed) {
+      if (!target.stillListedBy(this)) {
         complete = false;
         continue;
       }

@@ -67,11 +67,12 @@ bool walIsSyncable(Wal wal) => switch (wal.syncDisplayState) {
 /// holds the audio, and it keeps the phone copy out until it can prove nothing is missing.
 /// So is a refused recording (409) whose sound the server confirmed it holds.
 bool walIsConversationCopy(Wal wal) =>
-    wal.status == WalStatus.miss &&
     !walIsOnDevice(wal) &&
-    ((wal.conversationId?.isNotEmpty ?? false) ||
-        wal.recordWaitCopy ||
-        (wal.refusedByServer && !wal.needsAudioProofForCleanup));
+    ((wal.status == WalStatus.uploadRejected && !wal.needsAudioProofForCleanup) ||
+        (wal.status == WalStatus.miss &&
+            ((wal.conversationId?.isNotEmpty ?? false) ||
+                wal.recordWaitCopy ||
+                (wal.refusedByServer && !wal.needsAudioProofForCleanup))));
 
 /// Uploaded recordings still waiting for the server's result ("Uploaded files awaiting results").
 /// A server-held recording ([Wal.serverHeld]) is not waiting for one.

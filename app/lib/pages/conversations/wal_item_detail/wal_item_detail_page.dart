@@ -585,6 +585,8 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
   }
 
   void _showDeleteDialog(BuildContext context) async {
+    final provider = context.read<SyncProvider>();
+    final target = RecordingDeleteTarget(widget.wal);
     final copy =
         walDeleteConfirmation(context.l10n, [widget.wal], notUploadedMessage: context.l10n.deleteRecordingConfirmation);
     final confirmed = await showOmiConfirm(
@@ -596,7 +598,12 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
     );
 
     if (confirmed && context.mounted) {
-      final result = await context.read<SyncProvider>().deleteWal(widget.wal);
+      if (!identical(context.read<SyncProvider>(), provider) ||
+          !identical(widget.wal, target.wal) ||
+          !target.stillListedBy(provider)) {
+        return;
+      }
+      final result = await provider.deleteWal(target.wal);
       if (!context.mounted) return;
       showWalServerDeleteNotice(context, result, context.l10n);
       omiPop(context);

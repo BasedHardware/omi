@@ -85,6 +85,7 @@ class WalListItem extends StatelessWidget {
       destructive: true,
     );
     if (!confirmed || !context.mounted) return;
+    if (!identical(context.read<SyncProvider>(), sync) || !selection.every((target) => target.unchanged)) return;
     final result = await sync.deleteRecordingFiles(selection, firmwareVersion: firmware);
     if (!feedback.mounted) return;
     for (final answer in result.answers) {
@@ -225,6 +226,7 @@ class WalListItem extends StatelessWidget {
     final uploadRefusal = state == WalSyncDisplayState.uploadRejected;
     if (!wal.onDeviceOnly &&
         !uploadRefusal &&
+        !wal.refusalAuthPaused &&
         (hasError || walRetryCanHelp(wal) || state == WalSyncDisplayState.retrying)) {
       return OmiButton.secondary(
         label: context.l10n.tryAgain,
@@ -653,7 +655,7 @@ class _SyncPageState extends State<SyncPage> {
     if (process) syncProvider.syncWalsAfterConfirmation();
   }
 
-  Widget _buildProcessCard(SyncProvider syncProvider) {
+  Widget _buildProcessCard(SyncProvider syncProvider, List<Wal> dueRefusals) {
     final l = context.l10n;
     final s = syncProvider.syncState;
 
@@ -666,7 +668,6 @@ class _SyncPageState extends State<SyncPage> {
     final pending = views.pendingMembers;
     if (!identical(_audio?.source, pending)) _audio = PendingAudio(pending);
     final audio = _audio!;
-    final dueRefusals = syncProvider.dueRefusals;
     // Upload completion depends on rows that have left pending, not byte progress.
     final key = (
       pending,
@@ -756,7 +757,7 @@ class _SyncPageState extends State<SyncPage> {
           ? '${l.syncSectionUploaded} · ${dur(audio.transcribingSeconds)}'
           : l.syncCardProcessing;
       subtitle = l.syncProcessingBackgroundHint;
-    } else if (syncProvider.needsAttentionWalsCount > 0) {
+    } else if (syncProvider.needsAttentionWalsCount > 0 && dueRefusals.isEmpty) {
       // Failed lists every one of these grouped recordings (Pending lists them too).
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_attention.count)}';
     } else if (audio.hasWaiting && pipeline.state == AudioPipelineState.notUploading) {
@@ -913,7 +914,10 @@ class _SyncPageState extends State<SyncPage> {
     final isPending = filter == WalStatusFilter.pending;
     final isCorrupted = filter == WalStatusFilter.corrupted;
     final sync = context.read<SyncProvider>();
-    final needsAttention = isPending && (sync.needsAttentionWalsCount > 0 || sync.terminallyFailedWalsCount > 0);
+    final needsAttention = isPending &&
+        (sync.needsAttentionWalsCount > 0 ||
+            sync.terminallyFailedWalsCount > 0 ||
+            sync.derivedWals.hasUnresolvedFileWait);
     return OmiEmptyState(
       glyph: FaIcon(
         (isPending && !needsAttention) || isCorrupted ? FontAwesomeIcons.circleCheck : FontAwesomeIcons.clockRotateLeft,
@@ -975,6 +979,7 @@ class _SyncPageState extends State<SyncPage> {
       builder: (context, syncProvider, child) {
         final views = syncProvider.derivedWals;
         _held.watch(views);
+        final dueRefusals = syncProvider.dueRefusals;
         final now = clock.now().millisecondsSinceEpoch ~/ 1000;
         _pending.update(views.legacyPending, now,
             visible: syncProvider.statusFilter == WalStatusFilter.pending, pending: true);
@@ -1013,11 +1018,11 @@ class _SyncPageState extends State<SyncPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const SizedBox(height: 16),
-                      _buildProcessCard(syncProvider),
+                      _buildProcessCard(syncProvider, dueRefusals),
                       AutoUploadOffLine(
                           wals: views.pendingMembers,
                           off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing),
-                          dueRefusals: syncProvider.dueRefusals),
+                          dueRefusals: dueRefusals),
                       PhoneRecordings(syncProvider),
                       const OnDeviceChargerWaitLine(),
                       const SizedBox(height: 16),

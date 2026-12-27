@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_history_summary.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
@@ -334,7 +335,24 @@ class WalFileManager {
     // outgoing account's. One transaction stamps them all, then the marker clears ([stampOwnerlessCold]).
     final pending = pendingOwnerStamp;
     if (pending.isNotEmpty) await stampOwnerlessCold(pending, everywhere: true);
-    return _withIndex(_loadWals);
+    final rows = await _withIndex(_loadWals);
+    final owner = SharedPreferencesUtil().uid;
+    if (owner.isEmpty) return rows;
+    final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+    for (final row in rows) {
+      // After stamping, an ownerless legacy row belongs to this account.
+      if ((row.ownerUid ?? owner) != owner ||
+          row.storage != WalStorage.disk ||
+          row.status != WalStatus.miss ||
+          row.onDeviceOnly ||
+          row.refusedByServer ||
+          !row.needsAudioProofForCleanup) {
+        continue;
+      }
+      final wait = waits.savedFileWait(row.filePath);
+      if (wait != null) row.restoreFileWait(refused: wait.refused);
+    }
+    return rows;
   }
 
   /// Custody must never mistake a replayed, unindexed journal for an index

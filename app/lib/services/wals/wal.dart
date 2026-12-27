@@ -277,6 +277,8 @@ class Wal implements CustodyIndexRow {
     // A row that returns to custody is no longer released by its transcript; the next release decides.
     if (value != WalStatus.synced && _audioEvidence == WalAudioEvidence.transcriptOnly) _audioEvidence = null;
     if (value != WalStatus.miss) {
+      _refusalAuthPaused = false;
+      _unresolvedFileWait = false;
       _refusedByServer = false;
       _recordWaitCopy = false;
       _recordWaitLongAnswers = 0;
@@ -801,6 +803,7 @@ class Wal implements CustodyIndexRow {
     if (_retryCount == value) return;
     _changing();
     _retryCount = value;
+    if (value < walMaxAutoRetries) _refusalAuthPaused = false;
     _changed();
   }
 
@@ -1016,6 +1019,18 @@ class Wal implements CustodyIndexRow {
   bool _refusedByServer;
   bool get refusedByServer => _refusedByServer;
 
+  // Display only. An ambiguous wait is never written back as a refusal.
+  bool _unresolvedFileWait = false;
+  bool get unresolvedFileWait => _unresolvedFileWait && needsAudioProofForCleanup;
+
+  void restoreFileWait({required bool refused}) {
+    if (refused && !recordWaitCopy) {
+      clearRecordWait(refused: true);
+    } else {
+      _unresolvedFileWait = true;
+    }
+  }
+
   /// How many of those answers in a row carried the server's longest hint. An answer
   /// with a shorter hint (a fresh check that can still pass) starts the count again.
   int _recordWaitLongAnswers;
@@ -1054,6 +1069,7 @@ class Wal implements CustodyIndexRow {
     refused = refused || _refusedByServer;
     if (refused == _refusedByServer && !_recordWaitCopy && _recordWaitLongAnswers == 0 && _recordWaitUntil == 0) return;
     _changing();
+    _unresolvedFileWait = false;
     _refusedByServer = refused;
     _recordWaitCopy = false;
     _recordWaitLongAnswers = 0;
@@ -1179,7 +1195,9 @@ class Wal implements CustodyIndexRow {
     if (status == WalStatus.corrupted) return WalSyncDisplayState.corrupted;
     if (status == WalStatus.outsideRecoveryWindow) return WalSyncDisplayState.outsideRecoveryWindow;
     if (status == WalStatus.unsupportedAudio) return WalSyncDisplayState.unsupportedAudio;
-    if (status == WalStatus.uploadRejected) return WalSyncDisplayState.uploadRejected;
+    if (status == WalStatus.uploadRejected) {
+      return needsAudioProofForCleanup ? WalSyncDisplayState.uploadRejected : WalSyncDisplayState.waiting;
+    }
     if (isSyncing) return WalSyncDisplayState.syncing;
     switch (status) {
       case WalStatus.uploaded:
@@ -1197,6 +1215,7 @@ class Wal implements CustodyIndexRow {
         return WalSyncDisplayState.uploadRejected;
       case WalStatus.miss:
         if (_refusedByServer && !onDeviceOnly) {
+          if (needsAudioProofForCleanup && retryCount >= walMaxAutoRetries) return WalSyncDisplayState.failed;
           return needsAudioProofForCleanup ? WalSyncDisplayState.uploadRejected : WalSyncDisplayState.waiting;
         }
         if (retryCount >= walMaxAutoRetries) return WalSyncDisplayState.failed;
@@ -1256,8 +1275,21 @@ class Wal implements CustodyIndexRow {
     syncSpeedKBps = null;
   }
 
+  // A subsequent 401/403 stops a refused file even after its daily wait
+  // expires. Only the existing recovery reset can re-arm it.
+  bool _refusalAuthPaused;
+  bool get refusalAuthPaused => _refusalAuthPaused;
+  void pauseForAuthentication(int nowSeconds) {
+    _changing();
+    _refusalAuthPaused = refusedByServer;
+    _retryCount = walMaxAutoRetries;
+    _lastRetryAt = nowSeconds;
+    _changed();
+  }
+
   /// Fresh budget for transient failures. Refusals use their separate clock.
   void prepareManualRetry() {
+    if (refusalAuthPaused) return;
     retryCount = 0;
     lastRetryAt = 0;
   }
@@ -1330,6 +1362,7 @@ class Wal implements CustodyIndexRow {
     bool keptForTranscriptRecovery = false,
     String? clockRun,
     bool refusedByServer = false,
+    bool refusalAuthPaused = false,
     bool recordWaitCopy = false,
     int recordWaitLongAnswers = 0,
     int recordWaitUntil = 0,
@@ -1401,6 +1434,7 @@ class Wal implements CustodyIndexRow {
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
         _refusedByServer = status == WalStatus.miss && refusedByServer,
+        _refusalAuthPaused = status == WalStatus.miss && refusalAuthPaused && retryCount >= walMaxAutoRetries,
         _recordWaitCopy = status == WalStatus.miss && recordWaitCopy,
         _recordWaitLongAnswers =
             status == WalStatus.miss && recordWaitCopy && recordWaitLongAnswers > 0 ? recordWaitLongAnswers : 0,
@@ -1494,6 +1528,7 @@ class Wal implements CustodyIndexRow {
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
       refusedByServer: json['refused_by_server'] == true,
+      refusalAuthPaused: json['refusal_auth_paused'] == true,
       recordWaitCopy: json['record_wait_copy'] == true,
       recordWaitLongAnswers: json['record_wait_long_answers'] is int ? json['record_wait_long_answers'] as int : 0,
       recordWaitUntil: json['record_wait_until'] is int ? json['record_wait_until'] as int : 0,
@@ -1585,6 +1620,7 @@ class Wal implements CustodyIndexRow {
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
       if (refusedByServer) 'refused_by_server': true,
+      if (refusalAuthPaused) 'refusal_auth_paused': true,
       if (recordWaitCopy) 'record_wait_copy': true,
       if (recordWaitLongAnswers > 0) 'record_wait_long_answers': recordWaitLongAnswers,
       if (recordWaitUntil > 0) 'record_wait_until': recordWaitUntil,
@@ -1675,6 +1711,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
     h = _mixFingerprint(h, refusedByServer ? 1 : 0);
+    h = _mixFingerprint(h, refusalAuthPaused ? 1 : 0);
     h = _mixFingerprint(h, recordWaitCopy ? 1 : 0);
     h = _mixFingerprint(h, recordWaitLongAnswers);
     h = _mixFingerprint(h, recordWaitUntil);

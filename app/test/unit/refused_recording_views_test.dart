@@ -22,6 +22,19 @@ Wal _wal(int start, {WalStatus status = WalStatus.miss}) => Wal(
     );
 
 void main() {
+  test('an unknown wait stops holding back the synced claim when the file succeeds or leaves', () {
+    final first = _wal(0)..restoreFileWait(refused: false);
+    final second = _wal(3600)..restoreFileWait(refused: false);
+    final views = WalDerivedViews([first, second]);
+    addTearDown(views.dispose);
+    expect(views.hasUnresolvedFileWait, isTrue);
+    first.status = WalStatus.uploaded;
+    views.refresh();
+    expect(views.hasUnresolvedFileWait, isTrue);
+    views.sync([first]);
+    expect(views.hasUnresolvedFileWait, isFalse);
+  });
+
   test('a refusal moves the row from Pending to Failed in place, without counting as attention', () {
     final wal = _wal(0), other = _wal(3600);
     final views = WalDerivedViews([wal, other]);

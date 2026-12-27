@@ -344,6 +344,8 @@ class WalDerivedViews {
   int _phoneCount = 0, _keptCount = 0, _reviewCount = 0, _backupCount = 0;
   int _phoneSeconds = 0, _keptSeconds = 0, _backupSeconds = 0, _linkedKeptSeconds = 0;
   bool get hasPhoneOnlyPending => _phoneCount > 0;
+  int _unresolvedWaits = 0;
+  bool get hasUnresolvedFileWait => _unresolvedWaits > 0;
   bool get hasPhoneKeptWaiting => _keptCount > 0;
   bool get hasReviewCandidates => _reviewCount > 0;
   int get phoneOnlyPendingSeconds => _phoneSeconds;
@@ -361,6 +363,7 @@ class WalDerivedViews {
   int get phoneBackupSeconds => _backupSeconds;
 
   void _countPhone(_ViewEntry entry, int delta) {
+    if (entry.unresolvedWait) _unresolvedWaits += delta;
     if (!entry.processing.isPhonePending) return;
     final seconds = max(0, entry.seconds) * delta;
     if (entry.processing == WalProcessing.phoneAllowance) {
@@ -685,6 +688,7 @@ class _ViewEntry {
   _ViewEntry._(Wal w, this.display, bool moving)
       : processing = w.processing,
         reviewable = w.canReviewPhoneAudio,
+        unresolvedWait = w.unresolvedFileWait,
         linkedKept = w.isLinkedAudioKept,
         id = w.id,
         status = w.status,
@@ -720,6 +724,7 @@ class _ViewEntry {
         ];
   final WalProcessing processing;
   final bool reviewable;
+  final bool unresolvedWait;
   final bool linkedKept;
   final String id;
   final WalStatus status;

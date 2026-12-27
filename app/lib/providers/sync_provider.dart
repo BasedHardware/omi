@@ -379,6 +379,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// only while Auto-Sync is on, so both Offline Sync screens offer Sync for them.
   List<Wal> get dueRefusals => derivedWals.listedFailed.where((wal) {
         if (!wal.refusedByServer || wal.isSyncing || !wal.canAttemptCloudUpload) return false;
+        if (wal.retryCount >= walMaxAutoRetries) return false;
         final group = recordingWaitGroupKey(wal);
         return !syncWalCoverageIsPaced(wal.filePath) &&
             !_uploadGate.isRecordingWaiting(filePath: wal.filePath) &&
@@ -1279,9 +1280,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// never blocks the Sync.
   Future<void> syncWalsAfterConfirmation() async {
     DrainedAudioCustody.confirmCloudSync();
-    for (final wal in dueRefusals) {
-      wal.prepareManualRetry();
-    }
+    // Sync respects the authentication stop. Only an explicit retry re-arms a spent budget.
     // A failed release is logged, not shown: the Sync below still runs and reports its own errors.
     await _walService
         .getSyncs()
@@ -1350,7 +1349,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       }
       return;
     }
-    if (wal.status == WalStatus.uploadRejected) return;
+    if (wal.status == WalStatus.uploadRejected || wal.refusalAuthPaused) return;
     final generation = _sessionGeneration;
     wal.prepareManualRetry();
     // UI Sync/Auto Sync still call syncWal for a single row, but must not

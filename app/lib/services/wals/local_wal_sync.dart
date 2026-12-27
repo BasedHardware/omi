@@ -5020,10 +5020,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         } else {
           for (final wal in batchWals) {
             if (authenticationFailed) {
-              // Do not repeat the same denied credentials. A deliberate retry
-              // or connectivity recovery can supply fresh authentication.
-              wal.retryCount = walMaxAutoRetries;
-              wal.lastRetryAt = _now().millisecondsSinceEpoch ~/ 1000;
+              wal.pauseForAuthentication(_now().millisecondsSinceEpoch ~/ 1000);
             }
             wal.isSyncing = false;
             wal.syncStartedAt = null;
@@ -5212,6 +5209,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // auto-upload budget a previous failure spent. It costs at most one extra
     // upload for a permanently refused recording: the reconciler spends the
     // whole budget again on the same verdict.
+    if (walToSync.refusalAuthPaused) return null;
     walToSync.prepareManualRetry();
 
     var resp = SyncLocalFilesResponse(
@@ -5446,8 +5444,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       );
       _noteUploadAnswer([walToSync], e);
       if (e.statusCode == 401 || e.statusCode == 403) {
-        walToSync.retryCount = walMaxAutoRetries;
-        walToSync.lastRetryAt = _now().millisecondsSinceEpoch ~/ 1000;
+        walToSync.pauseForAuthentication(_now().millisecondsSinceEpoch ~/ 1000);
       }
       walToSync.isSyncing = false;
       walToSync.syncStartedAt = null;

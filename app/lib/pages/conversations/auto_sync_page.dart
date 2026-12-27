@@ -107,6 +107,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         });
         _held.watch(syncProvider.derivedWals);
         final syncState = syncProvider.syncState;
+        final dueRefusals = syncProvider.dueRefusals;
         final history = syncProvider.syncedHistory;
         // An account whose recordings are all older history has no warm row.
         final hasAnyRecording = syncProvider.allWals.isNotEmpty || history?.hasRows == true;
@@ -140,11 +141,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                 sliver: SliverList(
                   delegate: SliverChildListDelegate.fixed([
                     const SizedBox(height: 8),
-                    _buildOverallStatusCard(syncProvider, syncState, ringFirmware: ringFirmware),
+                    _buildOverallStatusCard(syncProvider, syncState, dueRefusals, ringFirmware: ringFirmware),
                     AutoUploadOffLine(
                         wals: syncProvider.derivedWals.pendingWork,
                         off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing),
-                        dueRefusals: syncProvider.dueRefusals),
+                        dueRefusals: dueRefusals),
                     PhoneRecordings(syncProvider),
                     const OnDeviceChargerWaitLine(),
                     if (syncState.hasError && !rowShowsError && !refused) ...[
@@ -196,7 +197,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   /// Every amount on this card is audio length. File, upload-part and server-job
   /// counts used to leak through ("Processing 0/5914"); they are in Sync details now.
-  Widget _buildOverallStatusCard(SyncProvider p, SyncState s, {required bool ringFirmware}) {
+  Widget _buildOverallStatusCard(SyncProvider p, SyncState s, List<Wal> dueRefusals, {required bool ringFirmware}) {
     final l = context.l10n;
     String dur(int seconds) => OmiDuration.compact(seconds, l);
     final step = _runTracker.update(s, p.allWals, pendingWork: p.derivedWals.pendingWork);
@@ -213,7 +214,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     // Backup copies of conversations the server already has are not ready to sync and never headline
     // the card (ruling David 2026-12-14); only the sync details support export counts them.
     // A refusal that may be sent again is ready too.
-    final readyWals = [...waitingWals.where((w) => !walIsConversationCopy(w)), ...p.dueRefusals];
+    final readyWals = [...waitingWals.where((w) => !walIsConversationCopy(w)), ...dueRefusals];
     final pipeline = p.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
     final isActive = s.isSyncing || s.isFetchingConversations;
@@ -296,7 +297,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
       }
       if (isActive) action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
-    } else if (_pending.attentionCount > 0) {
+    } else if (_pending.attentionCount > 0 && dueRefusals.isEmpty) {
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_pending.attentionCount)}';
       // A deliberate retry re-arms spent budgets and retained request refusals.
       // Missing files and permanent audio/lookback verdicts stay excluded.
@@ -1042,6 +1043,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   /// and not a local-only recording.
   static bool walRetryCanHelpOrRetrying(Wal wal) =>
       !wal.onDeviceOnly &&
+      !wal.refusalAuthPaused &&
       wal.uploadRejectionReason != WalUploadRejection.tooLarge &&
       (isRetryableSyncState(wal.syncDisplayState) || wal.syncDisplayState == WalSyncDisplayState.retrying);
 
@@ -1060,8 +1062,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   Future<bool> _confirmDeleteWals(List<Wal> wals) async {
     final l = context.l10n;
     final syncProvider = context.read<SyncProvider>();
-    final selection = List<Wal>.of(wals);
-    final copy = walDeleteConfirmation(l, selection, notUploadedMessage: l.thisCannotBeUndone);
+    final selection = wals.map(RecordingDeleteTarget.new).toList();
+    final copy = walDeleteConfirmation(l, wals, notUploadedMessage: l.thisCannotBeUndone);
     final confirmed = await showOmiConfirm(
       context,
       title: copy.title,
@@ -1071,18 +1073,23 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       destructive: true,
     );
     if (!confirmed || !mounted) return false;
+    if (!identical(context.read<SyncProvider>(), syncProvider) ||
+        !selection.every((target) => target.stillListedBy(syncProvider))) {
+      return false;
+    }
     return _deleteWalsVerified(syncProvider, selection);
   }
 
   Future<void> _confirmDeleteWal(Wal wal) => _confirmDeleteWals([wal]);
 
-  Future<bool> _deleteWalsVerified(SyncProvider provider, List<Wal> wals) async {
+  Future<bool> _deleteWalsVerified(SyncProvider provider, List<RecordingDeleteTarget> wals) async {
     final firmware = context.read<DeviceProvider>().currentFirmwareVersion;
     var failed = false;
     final l10n = context.l10n;
-    for (final wal in wals) {
+    for (final target in wals) {
+      if (!target.stillListedBy(provider)) return false;
       try {
-        final serverCancel = await provider.deleteWal(wal);
+        final serverCancel = await provider.deleteWal(target.wal);
         if (mounted) showWalServerDeleteNotice(context, serverCancel, l10n);
       } catch (e) {
         failed = true;

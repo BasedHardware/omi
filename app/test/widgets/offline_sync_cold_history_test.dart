@@ -16,6 +16,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/synced_history_pager.dart';
 import 'package:omi/services/wals/storage_clear.dart';
@@ -37,6 +38,18 @@ class _EnvFields implements EnvFields {
 class _Sync extends InertSyncProvider {
   _Sync(this.wals);
   final List<Wal> wals;
+  @override
+  WalStatusFilter get statusFilter => WalStatusFilter.pending;
+  @override
+  Future<void> refreshWals() async {}
+  @override
+  List<Wal> get missingWals => const [];
+  @override
+  Wal? get failedWal => null;
+  @override
+  String? get syncError => null;
+  @override
+  bool get isLoadingWals => false;
   @override
   SyncState get syncState => const SyncState();
   @override
@@ -184,6 +197,21 @@ void main() {
     await settleRenderFrames(tester, frames: 10);
     return sync;
   }
+
+  testWidgets('attention and Failed retain separate cached history lists on rebuild', (tester) async {
+    final data = _history(3);
+    final sync = _Sync([data.first..status = WalStatus.corrupted, data[1]..status = WalStatus.uploadRejected]);
+    final pager = SyncedHistoryPager(sync.notifyListeners)..observe(_Cold([data.last]));
+    sync.syncedHistory = pager;
+    await pager.loadMore();
+    await pumpRenderApp(tester, const SyncPage(), providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)]);
+    final failed = sync.derivedWals.listedFailed;
+    final cached = pager.merge(failed, walListedFailed);
+    expect(cached, isNot(same(failed)));
+    sync.notifyListeners();
+    await tester.pump();
+    expect(pager.merge(failed, walListedFailed), same(cached));
+  });
 
   for (final brightness in Brightness.values) {
     testWidgets('Synced list is pixel-identical with history in SQLite (${brightness.name})', (tester) async {

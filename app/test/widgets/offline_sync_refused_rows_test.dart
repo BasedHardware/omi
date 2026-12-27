@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/sync_job_cancel.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/models/sync_state.dart';
@@ -28,6 +29,13 @@ class _Sync extends InertSyncProvider {
   final List<Wal> wals;
   final List<Wal> due;
   final Wal? failed;
+  final deleted = <Wal>[];
+  @override
+  Future<SyncJobCancelResult?> deleteWal(Wal wal) async {
+    deleted.add(wal);
+    return null;
+  }
+
   int syncs = 0;
   @override
   List<Wal> get dueRefusals => due;
@@ -154,9 +162,65 @@ void main() {
       expect(find.text('Delete'), findsNothing);
     });
 
+    for (final change in ['account', 'new job']) {
+      testWidgets('$name stops Delete when the recording changes ($change)', (tester) async {
+        final row = _kept(0);
+        final sync = _Sync([row]);
+        await pumpSync(tester, page(), sync);
+        if (classic) {
+          await tester.tap(find.textContaining('Failed'));
+          await settleRenderFrames(tester, frames: 10);
+        }
+        await tester.drag(find.byType(Dismissible), const Offset(-400, 0));
+        await settleRenderFrames(tester, frames: 40);
+        expect(find.text('This cannot be undone.'), findsOneWidget);
+        if (change == 'account') {
+          SharedPreferencesUtil().uid = 'other';
+        } else {
+          row
+            ..status = WalStatus.uploaded
+            ..jobId = 'next';
+        }
+        await tester.tap(find.text('Delete').last);
+        await settleRenderFrames(tester, frames: 40);
+        expect(sync.deleted, isEmpty);
+      });
+    }
+
+    testWidgets('$name makes no success claim for a linked file with an unexplained wait', (tester) async {
+      final row = _row(0, WalStatus.miss, {'conversation_id': 'conv'})..restoreFileWait(refused: false);
+      await pump(tester, page(), [row]);
+      expect(find.text('All recordings synced'), findsNothing);
+      expect(find.text('All caught up'), findsNothing);
+      expect(find.text('Rejected by server'), findsNothing);
+    });
+
+    testWidgets('$name keeps Sync available alongside damaged audio', (tester) async {
+      await SharedPreferencesUtil().saveBool('autoSyncOfflineRecordings', false);
+      final row = _kept(0, conversation: null);
+      final sync = _Sync([row, _row(3, WalStatus.corrupted)], due: [row]);
+      await pumpSync(tester, page(), sync);
+      expect(find.textContaining('Automatic upload is off'), findsOneWidget);
+      await tester.tap(find.text('Sync'));
+      await settleRenderFrames(tester, frames: 5);
+      expect(sync.syncs, 1);
+    });
+
     testWidgets('$name hides a refused recording only when the server confirmed its copy', (tester) async {
-      await pump(tester, page(), [_kept(0, conversation: null, confirmed: true), _kept(3, confirmed: true)]);
+      await pump(tester, page(), [
+        _kept(0, conversation: null, confirmed: true),
+        _kept(3, confirmed: true),
+        for (final code in [400, 413])
+          _row(code - 394, WalStatus.uploadRejected, {
+            'upload_rejection_status_code': code,
+            'upload_rejection_reason': code == 400 ? 'server_refused' : 'too_large',
+            'audio_evidence': 'server_audio',
+            'custody_sha256': 'a' * 64,
+          }),
+      ]);
       await captureRenderFrame(tester, 'refused-$name-confirmed');
+      expect(find.text('Too large'), findsNothing);
+      expect(find.text('Delete'), findsNothing);
       expect(find.text('All recordings synced'), findsOneWidget);
       expect(find.text('Rejected by server'), findsNothing);
       if (classic) {

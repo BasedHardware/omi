@@ -601,22 +601,22 @@ bounded reason and status. `SyncProvider.refusalSummary` exposes count, seconds,
 reported count and `userActionCanHelp=false`; refused rows do not enter user
 attention or offer Retry. Original audio remains in the full inventory.
 
-Both Offline Sync screens list every refused recording with its reason, and neither says "All
-recordings synced" while one is there. A 409 that leaves the file on the phone
-(`SyncUploadHttpException.keepsAudioOnPhone`) keeps the row `miss`, so the row remembers it
-(`Wal.refusedByServer`, saved as `refused_by_server`) and displays as `uploadRejected`, also when it
-is a backup copy of a saved conversation. Once `server_audio` with `custody_sha256` proves the
-server holds the sound, it is an ordinary backup copy and leaves the lists; unknown stays listed. A
-refusal proves nothing about other copies: the server can archive a file before it answers 409, and
-the Omi may still hold what it sent. So no delete text says that this is the only copy. A record
-wait, an acceptance or a status change clears `refusedByServer`; a later 5xx does not. The three-tab
-screen shows refusals under Failed (`WalDerivedViews.listedFailed`), without counting them as
-attention. The gate alone decides when the file is offered again, and `SyncProvider.hasTransferWork`
-keeps such a row waking the automatic passes. Rows refused before this field existed get it with
-their next answer. Once the gate would take a 409 file again (`SyncProvider.dueRefusals`), both
-screens offer Sync for it, because no automatic pass sends it while Auto-Sync is off. A park is
-never offered. Files refused in different ways never share a row (`groupRecordingBlocks`,
-`groupOfflineRecordings`).
+Both Offline Sync screens list recordings refused with 400, 409 or 413 until the server confirms
+the audio with `server_audio` and `custody_sha256`. A 409 that leaves the file on the phone keeps the
+row `miss`. The row remembers the refusal in `refused_by_server`, even for a linked backup copy.
+A record wait, acceptance or change of status clears that flag. A later 5xx does not.
+Older rows can recover the refusal from the signed-in owner's saved file wait. An ambiguous
+wait suppresses both success messages without assigning a reason. Reading never releases a wait.
+
+The three-tab screen lists refusals under Failed. A refusal alone does not count as needing
+attention. Files refused for different reasons have separate rows. Delete covers only the files,
+owners, states and jobs shown at confirmation. The server may keep the original after a 409,
+and the Omi may still have a copy. No delete message claims either copy was removed.
+
+`SyncProvider.hasTransferWork` keeps automatic passes awake for refusals. Both screens offer
+Sync when the gate permits another attempt, including when Auto-Sync is off. A subsequent 401
+or 403 stops that file until the existing startup or connectivity recovery resets the budget.
+Neither Sync nor Retry clears that stop.
 Guard: `test/unit/refused_recording_views_test.dart`, `test/widgets/offline_sync_refused_rows_test.dart`.
 
 The Catching up dates cover the latest contiguous pending run on one local day.

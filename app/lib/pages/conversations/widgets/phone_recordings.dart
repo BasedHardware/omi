@@ -26,6 +26,7 @@ String idleSyncTitle(SyncProvider sync, AppLocalizations l, {HeldOnPhone? held})
   if (heldSeconds != null) return heldOnPhoneTitle(heldSeconds, l);
   return sync.hasPhoneOnlyPending ||
           sync.derivedWals.hasPhoneKeptWaiting ||
+          sync.derivedWals.hasUnresolvedFileWait ||
           sync.terminallyFailedWalsCount > 0 ||
           sync.uploadedWals.any((w) => w.serverHeld)
       ? l.syncCardNoNewRecordings

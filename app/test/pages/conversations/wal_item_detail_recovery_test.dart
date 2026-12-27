@@ -6,6 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/backend/http/api/sync_job_cancel.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversations/wal_item_detail/wal_item_detail_page.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -17,6 +20,13 @@ class _Sync extends ChangeNotifier implements SyncProvider {
   final requests = <Completer<List<double>?>>[];
   final played = <Wal>[];
   final shared = <Wal>[];
+  final deleted = <Wal>[];
+  @override
+  Future<SyncJobCancelResult?> deleteWal(Wal wal) async {
+    deleted.add(wal);
+    return null;
+  }
+
   final transferDone = Completer<void>();
   Wal? transferring;
   @override
@@ -119,6 +129,32 @@ class _Review extends Fake implements PhoneRecordingReview {
 }
 
 void main() {
+  testWidgets('detail Delete does not cancel a job started while the dialog is open', (tester) async {
+    SharedPreferences.setMockInitialValues({'uid': 'owner'});
+    await SharedPreferencesUtil.init();
+    final row = Wal(
+        timerStart: 1700000000,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.miss,
+        storage: WalStorage.disk,
+        device: 'omi',
+        refusedByServer: true);
+    final sync = await _open(tester, wal: row);
+    sync.requests.single.complete([0.1, 0.4]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.more_horiz));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Delete').last);
+    await tester.pumpAndSettle();
+    row
+      ..status = WalStatus.uploaded
+      ..jobId = 'next';
+    await tester.tap(find.text('Delete').last);
+    await tester.pumpAndSettle();
+    expect(sync.deleted, isEmpty);
+  });
+
   testWidgets('an eligible on-device recording can be sent on its own after listening', (tester) async {
     final wal = Wal(
       timerStart: 1700000000,

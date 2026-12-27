@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/sync_upload_batch.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/transcription_allowance.dart';
@@ -84,6 +86,7 @@ void main() {
   Object? uploadFailure;
   late Duration ahead;
   late SyncUploadGate gate;
+  late RecordingWaitDeferrals waits;
   late LocalWalSyncImpl localSync;
   late _LocalSyncs stores;
   SyncProvider? provider;
@@ -108,7 +111,7 @@ void main() {
     ahead = Duration.zero;
     gate = SyncUploadGate(
       limiter: SyncRateLimiter.instance,
-      recordingWaits: RecordingWaitDeferrals(() => DateTime.now().add(ahead)),
+      recordingWaits: waits = RecordingWaitDeferrals(() => DateTime.now().add(ahead)),
       uploader: (files,
           {onUploadProgress,
           conversationId,
@@ -184,12 +187,78 @@ void main() {
 
       ahead = const Duration(hours: 25);
       expect(syncProvider.dueRefusals, sentAgain ? [wal] : isEmpty);
-      wal.retryCount = walMaxAutoRetries;
       uploadFailure = null;
       await syncProvider.syncWalsAfterConfirmation();
       expect(uploads, hasLength(sentAgain ? 2 : 1));
       expect(wal.status, sentAgain ? WalStatus.uploaded : WalStatus.miss);
       expect(syncProvider.dueRefusals, isEmpty);
+    });
+  }
+
+  for (final status in [401, 403]) {
+    test('Sync respects a $status stop after a conflict while sending new audio', () async {
+      SharedPreferencesUtil().uid = 'owner';
+      SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final row = await diskWal('conflict.bin', timerStart: now - 1800);
+      final sync = await start([row]);
+      uploadFailure = SyncUploadHttpException.refused(http.Response('{"code":"record_capture_conflict"}', 409));
+      await sync.syncWal(row);
+      ahead = const Duration(hours: 25);
+      expect(sync.dueRefusals, [row]);
+      uploadFailure = SyncUploadHttpException(status, 'sign in');
+      await sync.syncWalsAfterConfirmation();
+      expect(row.retryCount, walMaxAutoRetries);
+      expect(sync.needsAttentionWalsCount, 1);
+      expect(sync.dueRefusals, isEmpty);
+
+      expect(sync.retryableAttentionWals, isEmpty);
+      final reloaded = (await WalFileManager.loadWals()).single;
+      reloaded.prepareManualRetry();
+      expect(reloaded.retryCount, walMaxAutoRetries);
+      await sync.retryNeedsAttentionWals();
+      await sync.syncWal(row);
+      expect(uploads, hasLength(2));
+      final fresh = await diskWal('fresh.bin', timerStart: now - 600);
+      localSync.testWals = [row, fresh];
+      await sync.refreshWals();
+      uploadFailure = null;
+      await sync.syncWalsAfterConfirmation();
+      expect(uploads, [
+        ['conflict.bin'],
+        ['conflict.bin'],
+        ['fresh.bin']
+      ]);
+      expect(row.retryCount, walMaxAutoRetries);
+    });
+  }
+
+  for (final guard in ['group wait', 'coverage pacing', 'user hold']) {
+    test('a $guard alone stops a refused file from becoming due', () async {
+      final prefs = SharedPreferencesUtil()..uid = 'owner-$guard';
+      final row = (await diskWal('held.bin', timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 900))
+        ..recordingSessionId = 'recording'
+        ..clearRecordWait(refused: true);
+      if (guard == 'coverage pacing') {
+        final coverage = WalCoverageWaits(DateTime.now, (key) => prefs.getString(key), prefs.saveString);
+        await coverage.remember(
+            prefs.uid,
+            [
+              {'name': row.filePath!, 'sha256': 'a' * 64}
+            ],
+            'bundle',
+            null,
+            1800);
+      }
+      final sync = await start([row]);
+      expect(sync.derivedWals.listedFailed, [row]);
+      if (guard != 'coverage pacing') expect(sync.dueRefusals, [row]);
+      if (guard == 'group wait') {
+        await waits.defer({RecordingWaitDeferrals.key(recordingGroup: recordingWaitGroupKey(row))!}, 1800);
+      }
+      if (guard == 'user hold') row.holdForUser = true;
+      expect(gate.isRecordingWaiting(filePath: row.filePath), isFalse);
+      expect(sync.dueRefusals, isEmpty);
     });
   }
 
