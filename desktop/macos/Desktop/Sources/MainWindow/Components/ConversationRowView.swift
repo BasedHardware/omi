@@ -221,7 +221,9 @@ struct ConversationRowView: View {
   private func copyTranscript() async {
     var source = conversation
     if source.transcriptPresenceState == .omittedFromResponse {
-      source = await appState.loadConversationDetail(source)
+      var isUnavailable = false
+      source = await appState.loadConversationDetail(source, onUnavailable: { isUnavailable = true })
+      guard !isUnavailable else { return OmiToastCenter.shared.conversationUnavailable() }
     }
     guard source.transcriptPresenceState != .lockedOrRedacted else {
       OmiToastCenter.shared.confirm("This transcript is locked")
