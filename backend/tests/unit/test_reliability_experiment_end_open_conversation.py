@@ -496,7 +496,8 @@ def test_a_mark_stamped_a_few_seconds_after_the_end_is_the_same_end():
 # once and the late speech joins the ended conversation afterwards. Every other End keeps main's wait.
 
 
-def test_an_end_with_its_owner_cut_does_not_wait_for_its_own_transcript():
+@pytest.mark.parametrize('offset', [0, 3])
+def test_an_end_with_its_owner_cut_does_not_wait_for_its_own_transcript(offset):
     from tests.unit.test_conversations_v3_finish_late_predecessor import T0, finish, recording as sealed
 
     def scene():
@@ -512,7 +513,7 @@ def test_an_end_with_its_owner_cut_does_not_wait_for_its_own_transcript():
     assert not group['manual_end'] and 'finish_held_until' in group, 'main alone: the cut waits'
 
     fragment, ended = scene()
-    pressed = ended['finished_at'] + timedelta(seconds=3)
+    pressed = ended['finished_at'] + timedelta(seconds=offset)
     (group,) = outline.stretches([fragment, ended], now, continuity=True, manual_cuts=[pressed])
     assert group['manual_end'] and group['locked'] and 'finish_held_until' not in group
     assert outline.HOLD_UNTIL not in ended and outline.HOLD_UNTIL not in fragment

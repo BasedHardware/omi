@@ -315,9 +315,12 @@ SCHEMA_GROUPS = {
     'api_keys': {
         'output': DEFAULT_OUTPUT_DIR / 'api_keys_wire.g.dart',
         'schemas': (
+            'ButtonAgentSetup',
             'ConnectorAccess',
             'DevApiKey',
             'DevApiKeyCreated',
+            'HostedAgent',
+            'LeadAgentResponse',
             'McpApiKey',
             'McpApiKeyCreated',
             'VoiceInboxStatus',

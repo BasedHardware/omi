@@ -58,6 +58,7 @@ TAXONOMY = {
     'BatchPrivacyBlocked': 'privacy: hold (HOLD_REASONS) | privacy_deleted | raise',
     'ProjectionReplay': 'replay (receipt is progress; resume obligations)',
     'ProjectionPredecessorPending': 'predecessor wait (ordered chain, observable)',
+    'ProjectedOutputDeleted': 'blocked wait, parked discovery skips an unchanged refusal',
     'ProjectionBlocked': 'blocked wait (claim busy / evidence / fences; observable, not dispositioned)',
     # #28140: the planned output is a deleted conversation, every input is live. Blocked wait until
     # 24 h after commit, then the walk parks the head (quarantine_held) once the deletion is rechecked.

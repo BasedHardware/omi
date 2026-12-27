@@ -149,6 +149,9 @@
 {"method": "HEAD", "path": "/.well-known/oauth-protected-resource/v1/mcp", "python": "served", "records": null}
 {"method": "HEAD", "path": "/.well-known/oauth-protected-resource/v1/mcp/sse", "python": "served", "records": null}
 {"method": "GET", "path": "/v3/memories/review-queue/{review_id}", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v3/memories/ledger-history", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v3/memories", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/memory/search", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/phone/numbers/{phone_number_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/phone/numbers", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/phone/numbers/verify", "python": "served", "records": "get_current_user_uid"}

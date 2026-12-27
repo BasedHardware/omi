@@ -119,7 +119,7 @@ class TranscriptionService: @unchecked Sendable {
   private let channels = 1  // Always mono for Python backend streaming
   private let streamingMode: StreamingMode
   private let contextKeywords: [String]
-  private let clientConversationId: String?
+  let clientConversationId: String?
   private let conversationRole: MeetingConversationBoundaryPolicy.Role
 
   /// Python backend base URL for transcription endpoints.
@@ -170,6 +170,7 @@ class TranscriptionService: @unchecked Sendable {
   }
 
   // Reconnection (internal for @testable import)
+  var socketOpenedAt: SuspendingClock.Instant?
   var reconnectAttempts = 0
   let maxReconnectAttempts = 10
   private var reconnectTask: Task<Void, Never>?
@@ -330,7 +331,7 @@ class TranscriptionService: @unchecked Sendable {
     self.onError = onError
     self.onConnected = onConnected
     self.onDisconnected = onDisconnected
-    self.shouldReconnect = true
+    audioBufferLock.withLock { shouldReconnect = true }
     self.reconnectAttempts = 0
 
     connect()
@@ -404,8 +405,7 @@ class TranscriptionService: @unchecked Sendable {
     audioBufferLock.lock()
     defer { audioBufferLock.unlock() }
     guard !isConnected else { return }
-    RealtimeOmniService.appendBoundedAudio(
-      data, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
+    deferAudioLocked(data)
   }
 
   /// Tell the live listen session why this recording is being closed before the
@@ -527,8 +527,14 @@ class TranscriptionService: @unchecked Sendable {
     audioBuffer = Data()
     for chunk in [partial, data] where !chunk.isEmpty {
       let expectedBytes = pendingAudioBytes + chunk.count
-      RealtimeOmniService.appendBoundedAudio(
-        chunk, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
+      // A rotation flattens the entire outage into one Data. A mixer catching up
+      // after a stall can also deliver seconds at once. Evict in 100 ms units.
+      for start in stride(from: chunk.startIndex, to: chunk.endIndex, by: audioBufferSize) {
+        let end = min(start + audioBufferSize, chunk.endIndex)
+        let piece = chunk.count <= audioBufferSize ? chunk : chunk.subdata(in: start..<end)
+        RealtimeOmniService.appendBoundedAudio(
+          piece, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
+      }
       let dropped = expectedBytes - pendingAudioBytes
       if dropped > 0 {
         if pendingAudioTruncatedBytes == 0 {
@@ -965,8 +971,11 @@ class TranscriptionService: @unchecked Sendable {
 
   func handleWebSocketOpen() {
     guard !isConnected, accountIsCurrent() else { return }
+    // Preserve the backoff across short connections, but an open socket earns
+    // another retry. Only consecutive failures to open can exhaust the budget.
+    reconnectAttempts = min(reconnectAttempts, maxReconnectAttempts - 1)
+    socketOpenedAt = .now
     openAndFlushPendingAudio()
-    reconnectAttempts = 0
     lastDataReceivedAt = Date()
     log("TranscriptionService: WebSocket opened (handshake complete)")
     startWatchdog()
@@ -1013,6 +1022,11 @@ class TranscriptionService: @unchecked Sendable {
   func handleDisconnection() {
     guard accountIsCurrent(), isConnected else { return }
 
+    // A stable connection resets the backoff completely.
+    if let socketOpenedAt, socketOpenedAt.duration(to: .now) >= .seconds(120) {
+      reconnectAttempts = 0
+    }
+    socketOpenedAt = nil
     isConnected = false
     Task { @MainActor [weak self] in self?.detachClientState() }
     watchdogTask?.cancel()
