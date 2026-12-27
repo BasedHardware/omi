@@ -609,12 +609,14 @@ def test_the_mail_says_nothing_of_a_conversation_that_still_stores_a_deleted_lin
 
 def test_the_mail_has_the_conversation_as_its_shared_page_shows_it(monkeypatch):
     """A cut card whose notes were written again without the deleted piece keeps them, less the rest of the row."""
-    shown = {'id': CONV_ID, 'structured': {'title': 'Written again', 'overview': 'Clean'}, 'visibility': 'private'}
+    shown = {'id': CONV_ID, 'structured': {'title': 'Written again', 'overview': 'Clean'}, 'visibility': 'shared'}
     mailed = []
     monkeypatch.setattr(
         conversations_router.media_disclosure,
         'read_card',
-        lambda uid, cid, row, owner: conversations_router.media_disclosure.CardRead(None if owner else shown, cut=True),
+        lambda uid, cid, row, owner: conversations_router.media_disclosure.CardRead(
+            None if owner else {**shown, 'visibility': row['visibility']}, cut=True
+        ),
     )
     monkeypatch.setattr(conversations_router.share_email, 'send_summary_email', lambda **kw: mailed.append(kw))
     response = _client().post(f'/v1/conversations/{CONV_ID}/share-email', json={'recipient_emails': ['sarah@acme.com']})

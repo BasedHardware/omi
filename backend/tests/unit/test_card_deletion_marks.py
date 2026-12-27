@@ -22,7 +22,7 @@ from tests.unit.test_history_gate_surfaces import (  # noqa: F401
     text,
     world,
 )
-from tests.unit.test_integration_deleted_pieces import SPEECH, _add, _at, _claim, _source
+from tests.unit.test_integration_deleted_pieces import SPEECH, _add, _at, _claim, _merge, _source
 from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
 from utils.conversations import media_disclosure
 from utils.other.list_budget import ListReadBudget
@@ -339,6 +339,35 @@ def test_a_page_of_a_card_without_recordings_in_an_account_without_deletions(sto
     del row['v3_recording_ids']
     (card,) = media_disclosure.visible_cards(UID, [row], owner=owner)
     assert _ids(card) == ['a'] and 'every line' not in str(card)
+
+
+def _plain(store, **fields):
+    """A card without recordings that stores a line it names."""
+    known = dict(external_data={}, sync_merged_from=[], starred=True, updated_at=_at(20))
+    row = _stored(store, _mark(ids=['c']), **(known | fields))
+    del row['v3_recording_ids']
+    return row
+
+
+@pytest.mark.parametrize('owner', [True, False])
+@pytest.mark.parametrize('merged', [{}, _merge('first')])
+def test_the_page_of_a_card_without_recordings_replaces_the_copy_a_client_holds(store, merged, owner):
+    """Less a line it keeps its date and its star. Without a date a client would keep the whole card."""
+    read = media_disclosure.read_card(UID, 'card', _plain(store, external_data=merged), owner=owner)
+    assert _ids(read.view) == ['a'] and read.cut and read.holds_deleted
+    assert read.view['updated_at'] == _at(20) and read.view['starred'] is True
+
+
+@pytest.mark.parametrize('owner', [True, False])
+def test_only_the_owners_list_dates_a_card_without_recordings_less_a_line(store, owner):
+    (card,) = media_disclosure.visible_cards(UID, [_plain(store)], owner=owner)
+    assert _ids(card) == ['a'] and ('updated_at' in card) is owner
+
+
+def test_the_owner_reads_a_merged_card_without_recordings_without_a_look_at_its_sources(store, monkeypatch):
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', None)
+    read = media_disclosure.read_card(UID, 'card', _plain(store, external_data=_merge('first')), owner=True)
+    assert _ids(read.view) == ['a']
 
 
 def test_the_owners_list_asks_for_the_lines_of_such_a_card_too(store):
