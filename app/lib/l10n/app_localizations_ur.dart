@@ -9221,6 +9221,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'موجودہ پلان پر لاگو کریں';
 
   @override
+  String get monthlyProCodeOnly => 'یہ کوڈ Omi Pro کے ماہانہ پلان کے لیے ہے۔';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

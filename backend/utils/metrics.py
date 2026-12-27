@@ -184,6 +184,11 @@ PUSHER_SESSION_DEGRADED = Gauge(
     'Number of sessions currently in degraded mode (pusher unavailable)',
 )
 
+OMI_JOURNEY_TRANSCRIPT_OMISSIONS_TOTAL = Counter(
+    'omi_journey_transcript_omissions_total',
+    'Conversation rows or search quotes omitted because a stored row or transcript could not be read',
+    ['site', 'reason'],
+)
 OMI_JOURNEY_ACCEPTED_TOTAL = Counter(
     'omi_journey_accepted_total',
     'Accepted real-traffic product journeys by closed journey name',
