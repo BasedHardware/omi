@@ -237,7 +237,7 @@ def test_repeating_shop_term_without_trial_is_fixed_at_redemption(coupon_id, exp
     assert kept(later, PAID, refunded=True) == expected
 
 
-@pytest.mark.parametrize('delay,end_month', [(0, 4), (5, 4), (59 * 60, 4), (3600, 4), (3601, 5), (DAY, 5)])
+@pytest.mark.parametrize('delay,end_month', [(0, 4), (5, 4), (60, 4), (61, 5), (600, 5), (3600, 5), (DAY, 5)])
 def test_signup_grace_is_bounded_by_the_window_from_subscription_start(delay, end_month):
     start = utc(2030, 3, 10, 12)
     sub = _sub(
@@ -323,7 +323,7 @@ def test_repeating_shop_grace_is_bounded_by_the_window_and_the_months_sold(coupo
         boundary = cancel_grace._add_months(start, 1)
         for redeemed in (start, start + 1, boundary - 1, boundary):
             shop = {**_repeating(coupon_id), 'start': redeemed}
-            at_signup = redeemed <= start + 3600
+            at_signup = redeemed <= start + 60
             term = cancel_grace._add_months(start, months if at_signup else months + 1)
             for late in (False, True):
                 limit = cancel_grace._add_months(term, int(late))

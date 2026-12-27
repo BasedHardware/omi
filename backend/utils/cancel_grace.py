@@ -139,8 +139,9 @@ def _term_end(stripe_sub: Mapping, invoice: object, refunded: Optional[Callable[
         if trial_is_term:
             return trial_end
         if coupon_id in REPEATING_SHOP_MONTHS and anchor > start:
-            # Stripe can timestamp a signup discount slightly after the subscription starts.
-            if signup and anchor <= signup + 3600:
+            # Stripe can timestamp a signup discount slightly after the subscription starts. Keep this short: whoever
+            # pays by card and then redeems a code minutes later has bought both months.
+            if signup and anchor <= signup + 60:
                 ends.append(_add_months(start, months))
                 continue
             in_period = (
