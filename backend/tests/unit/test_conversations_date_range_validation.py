@@ -103,6 +103,8 @@ def conv():
         # database chain
         "database._client": AutoMockModule("database._client"),
         "database.conversations": AutoMockModule("database.conversations"),
+        "database.conversation_visibility_counts": AutoMockModule("database.conversation_visibility_counts"),
+        "database.processing_attention": AutoMockModule("database.processing_attention"),
         "database.action_items": AutoMockModule("database.action_items"),
         "database.memories": AutoMockModule("database.memories"),
         "database.redis_db": AutoMockModule("database.redis_db"),

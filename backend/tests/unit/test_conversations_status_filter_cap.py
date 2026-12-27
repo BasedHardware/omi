@@ -74,6 +74,7 @@ class _FirestoreLikeDB:
 @pytest.fixture
 def db(monkeypatch):
     conv._count_cache.clear()
+    monkeypatch.setattr(conv.conversation_visibility_counts, "count_revision", lambda uid: None)
     fake = _FirestoreLikeDB()
     monkeypatch.setattr(conv, "conversations_db", fake)
     monkeypatch.setattr(conv, "redact_conversations_for_list", lambda conversations: None)

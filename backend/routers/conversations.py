@@ -38,6 +38,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index, speaker_assignment_access
+from database import conversation_visibility_counts
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import disclose
 from database.conversation_merge_policy import source_has_merge_receipt
@@ -2162,9 +2163,24 @@ def _read_conversations_count(read, uid: str, **filters) -> int:
     if os.getenv('CONVERSATION_COUNT_COALESCE_ENABLED', 'on').strip().lower() in {'off', 'false', '0'}:
         return read(uid, **filters)
 
-    # Key the exact database arguments, including derived visibility switches.
+    # A request after DELETE must neither hit an old total nor join a scan started before the commit.
+    try:
+        revision = conversation_visibility_counts.count_revision(uid)
+    except Exception:
+        record_fallback(
+            component='firestore_read',
+            from_mode='count_cache',
+            to_mode='direct_count',
+            reason='dependency_unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        revision = None
+    if revision is None:
+        return read(uid, **filters)
+
     # Only the integer is shared. The response echoes each caller's source order.
-    key = (uid, frozenset((k, frozenset(v) if isinstance(v, list) else v) for k, v in filters.items()))
+    key = (uid, revision, frozenset((k, frozenset(v) if isinstance(v, list) else v) for k, v in filters.items()))
     with _count_lock:
         cached = _count_cache.get(key)
         if cached is not None:

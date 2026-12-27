@@ -171,7 +171,7 @@ def conversations_db():
     # Load the pure policy/registry before the fixture closes the utils import path.
     import config.dream_agent  # noqa: F401
     from utils.conversations import summary_delivery, lifecycle_clocks, home_titles, transcribing_hold, llm_input_dedupe
-    from utils.conversations import end_checkpoint_receipt, terminal_settled, media_disclosure
+    from utils.conversations import end_checkpoint_receipt, terminal_settled, media_disclosure, home_step
     from utils.conversations import v3 as conversations_v3_package
     from utils.conversations.v3 import metrics as conversations_v3_metrics
     from utils import summary_quality
@@ -286,6 +286,7 @@ def conversations_db():
         "utils.conversations.terminal_settled": terminal_settled,
         "utils.conversations.media_disclosure": media_disclosure,
         "utils.conversations.home_titles": home_titles,
+        "utils.conversations.home_step": home_step,
         # database.conversations stamps v3 summary-latency receipts; keep the real pure metrics module.
         "utils.conversations.v3": conversations_v3_package,
         "utils.conversations.v3.metrics": conversations_v3_metrics,
