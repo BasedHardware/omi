@@ -223,7 +223,7 @@ OMI_CAPTURE_EVIDENCE_ENVELOPES_TOTAL = Counter(
 )
 OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL = Counter(
     'omi_from_segments_text_checks_total',
-    'Uploads of a recording text checked for words its owner deleted or corrected, by outcome; reason names an unclear one',
+    'Uploads of a recording text checked for words its owner deleted or corrected, by outcome; reason explains an unclear or refused one',
     ['outcome', 'reason'],
 )
 

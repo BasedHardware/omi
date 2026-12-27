@@ -4,21 +4,24 @@ import asyncio
 import copy
 import threading
 from collections import Counter
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+import zlib
 
 import fakeredis
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 from google.cloud import firestore
 import pytest
 from redis.exceptions import RedisError
 
 import database.conversations as conversations_db
-from database import conversation_tombstones, legal_holds, redis_db
+from database import conversation_tombstones, legal_holds, recording_text_replay, redis_db
 from database.recording_text_replay import RemovedSpeech, require_untouched
+from database.transcript_pointer import MultipartTranscriptUnreadable, TranscriptPointerFetchError
 import routers.developer as developer
 from models.conversation_enums import ConversationStatus
 from utils.batch_pipeline import realtime_webhooks
@@ -42,6 +45,8 @@ HOLD_ERRORS = {
     'unreadable': legal_holds.LegalHoldAuthorityUnavailable('down'),
 }
 
+WITHOUT_AN_END = 'a request must not wait for this read without an end'
+
 
 class Ref:
     def __init__(self, path, store=None):
@@ -53,6 +58,7 @@ class Ref:
     document = collection
 
     def get(self, *, field_paths=None, transaction=None, timeout=None):
+        assert timeout or '/recording_sessions/' not in self.path, WITHOUT_AN_END
         return next(self.store.get_all([self], field_paths=field_paths, transaction=transaction))
 
     def where(self, *, filter):
@@ -74,6 +80,10 @@ class Query:
         return self
 
     def stream(self, *, transaction, timeout):
+        assert timeout, WITHOUT_AN_END
+        if self.collection.store.slow == self.collection.path.split('/')[2]:
+            raise DeadlineExceeded('slow')
+
         def value(row):
             for name in self.condition.field_path.split('.'):
                 row = (row or {}).get(name)
@@ -95,6 +105,7 @@ class Store(Ref):
         self.tapped = True  # A person started the delete that wrote the markers.
         self.unavailable = None
         self.unreadable = False
+        self.slow = None  # The collection whose query runs out of time.
         self.before_create = lambda: None
         self.before_trim = lambda: None
         self.after_admit = lambda conversation_id: None
@@ -111,6 +122,7 @@ class Store(Ref):
         if self.unreadable:
             raise ServiceUnavailable('down')
         assert len(refs) <= 100
+        assert timeout or field_paths != recording_text_replay._FIELDS, WITHOUT_AN_END
         for ref in refs:
             rows, key = self.table(ref.path), ref.path.split('/')[-1]
             row = rows.get(key)
@@ -568,8 +580,36 @@ def test_words_removed_where_the_server_went_on_with_the_recording_never_return(
     store.tombstones = {'later-1': mark} if mark else {}
     store.sessions = {'session-1': session}
 
+    refused, elsewhere = _checks('refused', 'continued'), _checks('refused')
+
     assert all(_not_stored(client.post(PATH, json=_both())) for _ in range(2))
     assert _uploads(store) == []
+    assert (_checks('refused', 'continued'), _checks('refused')) == (refused + 2, elsewhere)
+
+
+@pytest.mark.parametrize('inline', [True, False], ids=['inline', 'durable'])
+@pytest.mark.parametrize('when', ['choosing', 'storing'])
+@pytest.mark.parametrize('slow', ['conversations', conversation_tombstones.COLLECTION])
+def test_a_slow_search_for_later_conversations_asks_for_a_retry(store, client, request, inline, when, slow):
+    """The client keeps its text and comes back. Never a refusal, and nothing is stored without the answer."""
+    if inline:
+        request.getfixturevalue('byok')
+        developer.process_conversation.side_effect = lambda _uid, _language, conversation, **_kwargs: conversation
+    if when == 'choosing':
+        store.slow = slow
+    else:
+        store.before_create = lambda: setattr(store, 'slow', slow)
+    unreadable = _checks('unclear', 'unreadable')
+
+    answer = client.post(PATH, json=_both())
+
+    assert (answer.status_code, bool(answer.headers['Retry-After'])) == (503, True)
+    assert (_uploads(store), store.jobs) == ([], [])
+    assert _checks('unclear', 'unreadable') == unreadable + 1
+    store.slow, store.before_create = None, lambda: None
+    store.after_admit = lambda _conversation_id: store.finish()
+    assert client.post(PATH, json=_both()).status_code == 200
+    assert len(_uploads(store)[0]['transcript_segments']) == 2
 
 
 @pytest.mark.parametrize('when', ['between', 'before_the_retry'])
@@ -1158,6 +1198,44 @@ def test_a_mark_that_cannot_be_read_keeps_the_conversation_whole_and_is_counted(
     assert (_checks('left_alone', 'marks'), other_counts()) == (counted + 1, others)
     assert _finished(store, client).json()['status'] == 'completed'
     assert _words(store.rows[before['id']]) == ['opening', 'ending']
+
+
+@pytest.mark.parametrize(
+    ('error', 'counted'),
+    [
+        (ValueError('damaged'), 1),
+        (zlib.error('damaged'), 1),
+        (MultipartTranscriptUnreadable('a part is gone'), 1),
+        (ServiceUnavailable('later'), 0),
+        (TranscriptPointerFetchError('later'), 0),
+        (HTTPException(status_code=404), 0),
+    ],
+    ids=['value', 'packed', 'part', 'database', 'object', 'answer'],
+)
+def test_a_stored_text_that_nobody_can_open_is_counted(store, client, monkeypatch, error, counted):
+    _stored_without_a_job(store, client)
+    before = _checks('left_alone', 'unreadable')
+    monkeypatch.setattr(developer.conversations_db, 'get_conversation', MagicMock(side_effect=error))
+
+    with suppress(type(error)):
+        client.post(PATH, json=_both())
+
+    assert (_checks('left_alone', 'unreadable') - before, store.jobs) == (counted, [])
+
+
+@pytest.mark.parametrize('touch', [{'user_title': 'Mine'}, {'processing_admitted_at': AT}], ids=['edited', 'started'])
+def test_words_that_a_conversation_kept_go_when_its_owner_deletes_it(store, client, touch):
+    """It kept words that they deleted in another conversation. Deleting this one takes them along for good."""
+    before = _stored_without_a_job(store, client)
+    store.rows[before['id']].update(touch)
+    store.rows['session-1'] = copy.deepcopy(CUT)
+    client.post(PATH, json=_both())
+    assert _finished(store, client).json()['status'] == 'completed'
+    assert _words(store.rows.pop(before['id'])) == ['opening', 'ending']
+    store.tombstones[before['id']] = {}
+
+    assert [client.post(PATH, json=_both()).json()['status'] for _ in range(2)] == ['deleted', 'deleted']
+    assert _uploads(store) == []
 
 
 @pytest.mark.parametrize(

@@ -129,6 +129,7 @@ from utils.conversations import history_gate, media_disclosure, transcribing_hol
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import (
     confirm_stored,
+    counted_if_damaged,
     deleted_or_merged,
     remove_deleted_upload_or_retry,
     store_text,
@@ -2310,12 +2311,13 @@ def _ingest_conversation_from_segments(
         if gone is not None:
             logger.info('from_segments_tombstoned_reject')
             return gone
-        existing_conversation = read_product_conversation(
-            conversations_db.get_conversation,
-            uid,
-            conversation_id,
-            read_site=FirestoreReadSite.DEVELOPER_FROM_SEGMENTS_IDEMPOTENCY,
-        )
+        with counted_if_damaged(conversation_id):
+            existing_conversation = read_product_conversation(
+                conversations_db.get_conversation,
+                uid,
+                conversation_id,
+                read_site=FirestoreReadSite.DEVELOPER_FROM_SEGMENTS_IDEMPOTENCY,
+            )
         if existing_conversation:
             metadata = existing_conversation.get('external_data') or {}
             # A durable job owns its row however old the claim is; only an abandoned

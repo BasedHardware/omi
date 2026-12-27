@@ -9,6 +9,7 @@ import os
 import threading
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
+import zlib
 
 from fastapi import HTTPException
 from google.cloud import firestore
@@ -20,6 +21,7 @@ from database.recording_text_replay import RecordingTextRefused, removed_speech
 from models.agent_edit import HarnessEdit
 from utils.agent_capabilities import tools
 from utils.conversations import deleted_upload, lifecycle
+from utils.metrics import OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL
 from utils.speaker_assignment_teaching import commit_manual_assignment
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -323,6 +325,43 @@ def test_a_part_its_owner_cut_out_of_this_very_conversation_stays_cut(user, quie
     row, same = retry(user)
 
     assert same is row and stored(user) == cut
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+def test_a_text_with_damaged_corrections_is_counted_and_its_owner_can_delete_it(user, quiet, level):
+    assert upload(user, status='in_progress', data_protection_level=level)
+    damaged = conversations_db._protect_json_value([{'type': 'title'}], user.id, level)[:-4]
+    fields = {'user_corrections': damaged, 'user_corrections_compressed': True}
+    user.collection('conversations').document('upload').update(fields)
+    counter = OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='left_alone', reason='unreadable')
+    before = counter._value.get()
+
+    with pytest.raises((ValueError, zlib.error)), deleted_upload.counted_if_damaged('upload'):
+        conversations_db.get_conversation(user.id, 'upload')
+
+    assert counter._value.get() == before + 1
+    conversations_db.delete_conversation(user.id, 'upload')
+    assert stored(user) is None
+
+
+@pytest.mark.parametrize('kept_by', ['title', 'word', 'start'])
+def test_words_that_a_conversation_kept_go_when_its_owner_deletes_it(user, quiet, kept_by):
+    """It kept words that they deleted in another conversation. Deleting this one takes them along for good."""
+    assert upload(user, status='in_progress')
+    if kept_by == 'start':
+        user.collection('conversations').document('upload').update({'processing_admitted_at': START})
+    else:
+        by_hand(user, kept_by)
+    delete_card(user)
+    row, same = retry(user)
+    assert same is row and 'opening' in words(user)
+
+    conversation_tombstones.accept_deletion(user.id, 'upload')
+    conversations_db.delete_conversation(user.id, 'upload')
+
+    assert stored(user) is None
+    assert [deleted_upload.deleted_or_merged(user.id, 'upload', 'recording') for _ in range(2)] == ['deleted'] * 2
+    assert stored(user) is None
 
 
 @pytest.mark.parametrize('change', CHANGES)

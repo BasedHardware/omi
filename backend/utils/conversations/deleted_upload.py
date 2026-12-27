@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 import logging
 from typing import Any, Literal, NoReturn, TypeVar
+import zlib
 
 from fastapi import HTTPException
 from google.cloud import firestore
@@ -30,6 +31,7 @@ from database.recording_text_replay import (
     corrected_by_owner,
     removed_speech,
 )
+from database.transcript_pointer import MultipartTranscriptUnreadable
 from utils.batch_pipeline.missing_target_placement_guard import user_edited
 from utils.conversations.media_disclosure import READ_ERRORS
 from utils.llm.gateway_error_contract import retryable_processing_response
@@ -136,8 +138,10 @@ def _checked(conversation_id: str) -> Iterator[None]:
     """A refusal and a doubt store nothing, and a failed read asks for a retry."""
     try:
         yield
-    except RecordingTextRefused:
-        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='refused', reason='none').inc()
+    except RecordingTextRefused as refusal:
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(
+            outcome='refused', reason=reason_label(ReasonFamily.RECORDING_TEXT, refusal.reason, RecordingTextReason)
+        ).inc()
         _not_stored('refused', conversation_id)
     except RecordingTextUnclear as doubt:
         OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(
@@ -149,6 +153,21 @@ def _checked(conversation_id: str) -> Iterator[None]:
     except READ_ERRORS as error:
         OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='unclear', reason='unreadable').inc()
         raise retryable_processing_response('from_segments_text_unreadable') from error
+
+
+@contextmanager
+def counted_if_damaged(conversation_id: str) -> Iterator[None]:
+    """Count a stored row that can't be decoded, for example its list of corrections. Nobody can open it, so a
+    retry fails, and words that its owner deleted since stay in it until they delete it. A read that failed only
+    this time, such as of a transcript object, is not counted."""
+    try:
+        yield
+    except (ValueError, zlib.error, MultipartTranscriptUnreadable):
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='left_alone', reason='unreadable').inc()
+        logger.warning(
+            'from_segments_text_left_alone reason=unreadable upload=%s', hash_log_identifier(conversation_id)
+        )
+        raise
 
 
 def untouched_passages(uid: str, conversation_id: str, recording_id: str, passages: list[Passage]) -> list[Passage]:
