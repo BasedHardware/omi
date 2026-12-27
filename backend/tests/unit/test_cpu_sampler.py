@@ -1,36 +1,73 @@
+"""Verify CPU sampler lifetime, privacy boundaries and independent accounting."""
+
+import gc
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 
 from utils import cpu_sampler as cpu
 
+pytestmark = pytest.mark.skipif(sys.platform != 'linux', reason='Linux thread clocks')
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch):
+    monkeypatch.setattr(cpu, '_started', False)
+    monkeypatch.setenv('OMI_CPU_SAMPLER', '1')
+    monkeypatch.setenv('OMI_CPU_SAMPLER_FRACTION', '1')
+
 
 def test_disabled(monkeypatch):
-    app = Mock()
-    monkeypatch.delenv('OMI_CPU_SAMPLER', raising=False)
+    def series():
+        return [s for m in REGISTRY.collect() if m.name.startswith('omi_cpu_') for s in m.samples]
+
+    before = series()
+    app = FastAPI()
+    worker = Mock()
+    monkeypatch.setattr(cpu.threading, 'Thread', worker)
+    monkeypatch.delenv('OMI_CPU_SAMPLER')
     cpu.start_cpu_sampler(app)
     monkeypatch.setenv('OMI_CPU_SAMPLER', '1')
-    monkeypatch.setattr(sys, 'platform', 'darwin')
+    monkeypatch.setenv('OMI_CPU_SAMPLER_FRACTION', '0')
     cpu.start_cpu_sampler(app)
-    assert not app.mock_calls
+    monkeypatch.setenv('OMI_CPU_SAMPLER_FRACTION', '1')
+    cpu.start_cpu_sampler(app)
+    worker.assert_not_called()
+    assert series() == before
+
+
+def test_shutdown(monkeypatch):
+    app = FastAPI()
+    worker = Mock()
+    monkeypatch.setattr(cpu.threading, 'Thread', worker)
+    cpu.start_cpu_sampler(app)
+    assert worker.call_args.kwargs['daemon']
+    app.router.on_shutdown[-1]()
+    assert worker.call_args.kwargs['target'].__self__.stop.is_set()
+    worker.return_value.join.assert_not_called()
+    cpu.start_cpu_sampler(app)
+    assert worker.call_count == 1
 
 
 def test_fail_open():
     counter = Mock()
     counter.inc.side_effect = RuntimeError
-    assert cpu._timed(lambda: 42, counter)() == 42
+    run = cpu._Run()
+    assert run.timed(lambda: 42, counter)() == 42
     with pytest.raises(ZeroDivisionError):
-        cpu._timed(lambda: 1 / 0, counter)()
+        run.timed(lambda: 1 / 0, counter)()
 
 
-@pytest.mark.skipif(sys.platform != 'linux', reason='procfs')
-def test_routes(monkeypatch):
+@pytest.mark.parametrize('timeout', [True, False])
+def test_stop_and_routes(monkeypatch, timeout):
     app = FastAPI()
 
     @app.get('/v1/conversations/{conversation_id}')
@@ -45,16 +82,46 @@ def test_routes(monkeypatch):
     async def coroutine():
         return True
 
-    monkeypatch.setenv('OMI_CPU_SAMPLER', '1')
+    run = cpu._Run()
     counter = Mock()
     monkeypatch.setattr(cpu, '_ROUTE', counter)
-    cpu.start_cpu_sampler(app)
+    monkeypatch.setattr(cpu, '_LIMIT', 0 if timeout else 3600)
+    # Synthetic process clock keeps the timeout case far below the overhead limit.
+    monkeypatch.setattr(cpu, 'time', Mock(wraps=time, process_time_ns=Mock(side_effect=[0, 1, 10**12])))
+    if not timeout:
+        run.extra_ns = 11 * 10**9
     with TestClient(app) as client:
-        assert client.get('/v1/conversations/private').json() == 'private'
-        assert client.get('/unknown/private').json() == 'private'
-        assert client.get('/async').json()
-    assert [c.args for c in counter.labels.call_args_list] == [('detail',), ('other',)]
+
+        def tick(delay):
+            if wait.call_count > 1:
+                return True
+            assert client.get('/v1/conversations/private').json() == 'private'
+            assert client.get('/unknown/private').json() == 'private'
+            assert client.get('/async').json()
+            return False
+
+        wait = Mock(side_effect=tick)
+        monkeypatch.setattr(run.stop, 'wait', wait)
+        run.run(app)
+        assert wait.call_count == 1
+        assert run.stop.is_set() and run.on_gc not in gc.callbacks
+        assert app.routes[-3].dependant.call is detail
+    assert [c.args for c in counter.labels.call_args_list] == [('/v1/conversations/{conversation_id}',), ('other',)]
     assert counter.labels.return_value.inc.call_count == 2
+
+
+def test_stack_labels():
+    for module, name, expected in [
+        ('utils.encryption', 'decrypt', 'encryption'),
+        ('gzip', 'write', 'compression'),
+        ('json.encoder', 'encode', 'json'),
+        ('pydantic.main', '__init__', 'model_validation'),
+        ('google.cloud.firestore_v1._helpers', 'decode_value', 'database_decode'),
+        ('unknown', 'private', 'other'),
+    ]:
+        frame = SimpleNamespace(f_globals={'__name__': module}, f_code=SimpleNamespace(co_name=name), f_back=None)
+        assert cpu._stack(frame) == (expected, 'other')
+    assert cpu._pool(2, 1, SimpleNamespace(name='private_42')) == 'other'
 
 
 def burn(seconds):
@@ -63,26 +130,33 @@ def burn(seconds):
         sum(range(1000))
 
 
-@pytest.mark.skipif(sys.platform != 'linux', reason='procfs')
 def test_mixed_cpu():
-    def totals():
-        return {s.labels['pool']: s.value for m in cpu._GROUP.collect() for s in m.samples if s.name.endswith('_total')}
+    def totals(metric, label):
+        return {s.labels[label]: s.value for m in metric.collect() for s in m.samples if s.name.endswith('_total')}
 
     with ThreadPoolExecutor(1, thread_name_prefix='db') as db, ThreadPoolExecutor(
         1, thread_name_prefix='unknown'
     ) as other:
-        loop = threading.get_native_id()
-        before = totals()
-        previous = cpu._sample(None, loop)
+        run = cpu._Run()
+        pools = totals(cpu._POOL, 'pool')
+        groups = totals(cpu._GROUP, 'group')
+        previous = cpu._sample(None, run.loop, run.collections)
         start = time.process_time()
-        first = db.submit(burn, 0.15)
-        second = other.submit(burn, 0.15)
-        burn(0.15)
-        first.result()
-        second.result()
-        cpu._sample(previous, loop)
+        gc.callbacks.append(run.on_gc)
+        try:
+            first = db.submit(burn, 0.15)
+            second = other.submit(burn, 0.15)
+            burn(0.15)
+            gc.collect(0)
+            first.result()
+            second.result()
+            cpu._sample(previous, run.loop, run.collections)
+        finally:
+            gc.callbacks.remove(run.on_gc)
         elapsed = time.process_time() - start
-        delta = {k: v - before.get(k, 0) for k, v in totals().items()}
+        delta = {k: v - groups.get(k, 0) for k, v in totals(cpu._GROUP, 'group').items()}
+        after = totals(cpu._POOL, 'pool')
         print(delta, elapsed)
-        assert all(delta[k] > 0.12 for k in ('db', 'event_loop', 'other'))
+        assert all(after[k] - pools.get(k, 0) > 0.12 for k in ('db', 'event_loop', 'other'))
+        assert delta['gc'] > 0
         assert sum(delta.values()) == pytest.approx(elapsed, rel=0.05)
