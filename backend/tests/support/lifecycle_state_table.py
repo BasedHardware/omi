@@ -150,7 +150,7 @@ PATCH_CONTRACTS = {
             ),
             (
                 Writer('utils/conversations/recorded_time.py', 'conversation_span'),
-                'fc65ea6d28331e9fdb075178b84bca85d3d47a28aecf4155d0d11f314e6cab92',
+                'd2afabae08b26a36559b0b168645d3e881c1790a8ee080832d4211b42beb4af2',
             ),
             (
                 Writer('models/recorded_span.py', 'RecordedSpan'),

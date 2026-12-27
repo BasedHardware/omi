@@ -131,10 +131,11 @@ def conversation_span(row: Any):
     placed = recorded_span(origin, segments)
     if origin is None:
         return None
+    evidence = row.get('capture_evidence')
     live = bool(
         row.get('sync_live_target')
         or row.get('audio_timeline')
-        or (row.get('capture_evidence') or {}).get('origin') == 'live'
+        or (evidence if isinstance(evidence, Mapping) else {}).get('origin') == 'live'
         or getattr(row.get('status'), 'value', row.get('status')) == 'in_progress'
     )
     proven_ends = [
