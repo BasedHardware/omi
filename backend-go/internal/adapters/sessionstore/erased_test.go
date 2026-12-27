@@ -33,7 +33,7 @@ func TestAFinalTryOfADeletedRecordingEndsOnce(t *testing.T) {
 					t.Fatalf("authorize = %t, %v", ok, err)
 				}
 				if _, err := b.pool.Exec(ctx, `UPDATE sessions SET deleted_at=now();
-					UPDATE session_chunks SET metadata=metadata||'{"vendor_resend":"second_error"}'`); err != nil {
+					UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"vendor_resend":"second_error"}'`); err != nil {
 					t.Fatal(err)
 				}
 				if err := answer(ctx, b, held); err != nil && !errors.Is(err, session.ErrDeleted) {
