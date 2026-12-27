@@ -1190,6 +1190,11 @@ def _persona_gate_zone(uid: str):
         return None
 
 
+def _prompt_is_refreshed(persona: Dict[str, Any]) -> bool:
+    """Only the description waits when the owner typed the prompt or it came from posts."""
+    return omi_writes_prompt(persona) or 'description' not in (persona.get('persona_rebuild') or [])
+
+
 def update_personas_async(uid: str):
     if not generated_compute_allowed(uid, 'persona_clone', allow_byok=False):
         return
@@ -1207,7 +1212,10 @@ def update_personas_async(uid: str):
 
         async def _batch():
             # Read once, before anything is generated: a failed read then costs no generation and not the day.
-            private = any(persona.get('private_sources') != 'public_only' for persona in personas)
+            private = any(
+                persona.get('private_sources') != 'public_only' and _prompt_is_refreshed(persona)
+                for persona in personas
+            )
             try:
                 recent = await _recent_conversations(uid) if private else None
             except ConversationMarkersUnavailable:
@@ -1329,8 +1337,7 @@ async def update_persona_prompt(persona: Dict[str, Any], *, recent: Optional[Lis
     describe = 'description' in (persona.get('persona_rebuild') or [])
     fields: Dict[str, Any] = {'updated_at': datetime.now(timezone.utc)}
     posts_missing = False
-    # Only the description waits when the owner typed the prompt or it came from posts.
-    if omi_writes_prompt(persona) or not describe:
+    if _prompt_is_refreshed(persona):
         fields['persona_prompt'], posts_missing = await _refreshed_prompt(persona, recent)
     if describe:
         fields['description'] = await run_blocking(

@@ -214,6 +214,25 @@ def test_a_persona_of_public_facts_reads_no_conversation(condensed, unreadable, 
     assert _refresh(monkeypatch, {'id': 'open', **PUBLIC}) == ['set', 'open']
 
 
+OWN_PROMPT = {'id': 'own', 'persona_prompt': 'typed by its owner'}
+
+
+def test_a_persona_that_waits_only_for_its_description_reads_no_conversation(condensed, unreadable, monkeypatch):
+    assert _refresh(monkeypatch, {**OWN_PROMPT, 'persona_rebuild': ['description']}) == ['set', 'own']
+
+
+@pytest.mark.parametrize(
+    'persona',
+    [
+        OWN_PROMPT,
+        {**OWN_PROMPT, 'persona_rebuild': ['persona_prompt', 'description']},
+        {**OWN_PROMPT, 'persona_rebuild': ['description'], 'connected_accounts': ['omi']},
+    ],
+)
+def test_a_persona_whose_prompt_is_made_too_reads_them(condensed, unreadable, monkeypatch, persona):
+    assert _refresh(monkeypatch, persona) == ['set', 'clear']
+
+
 @pytest.mark.parametrize('error', [RuntimeError(), ConversationMarkersUnavailable()])
 def test_a_refresh_that_failed_after_the_read_waits_for_tomorrow(condensed, monkeypatch, error):
     assert _refresh(monkeypatch, FIRST, update=error) == ['set', 'first']

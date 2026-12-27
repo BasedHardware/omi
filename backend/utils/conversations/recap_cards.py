@@ -51,6 +51,6 @@ def whole_ids(uid: str, ids: List[str], may_read: Callable[[Dict[str, Any]], boo
     budget = read_budget()
     with ask_again_if_unread():
         rows = conversations_db.get_conversations_by_id_without_photos(
-            uid, ids, include_discarded=True, read_budget=budget
+            uid, ids, include_discarded=True, read_budget=budget, markers_asked_later=True
         )
     return {str(card['id']) for card in uncut(app_cards(uid, [row for row in rows if may_read(row)], budget))}

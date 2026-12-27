@@ -34,7 +34,15 @@ _TAKEN_BACK = (
 )
 
 # How a conversation is stored, not what was said in it. One that nothing was taken from keeps its sender's form.
-_FORM = ('recorded_start', 'recorded_end', 'arrival_at', 'clock', 'transcript_segments_compressed')
+_FORM = (
+    'recorded_start',
+    'recorded_end',
+    'arrival_at',
+    'clock',
+    'transcript_segments_compressed',
+    'updated_at',
+    'data_protection_level',
+)
 
 
 def read_budget() -> ListReadBudget:
@@ -109,4 +117,7 @@ def as_sent(
         raise ConversationMarkersUnavailable('Conversation unreadable') from error
     if cards[0] is not row:
         return sent
-    return sent.model_copy(update={field: getattr(conversation, field) for field in _FORM})
+    form = {field: getattr(conversation, field) for field in _FORM}
+    # The old copy of the app results is made with the object, so its sender may hold it without the later ones.
+    form['plugins_results'] = [result for result in sent.plugins_results if result in conversation.plugins_results]
+    return sent.model_copy(update=form)
