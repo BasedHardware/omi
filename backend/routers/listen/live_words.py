@@ -328,29 +328,28 @@ class LiveWordsSession:
                 self.stop('server_text_off')
                 break
             now = time.monotonic()
-            if self.fallback_mode:
-                if not display_only_live_words_fallback_enabled():
-                    self.stop('disabled')
+            if self.fallback_mode and not display_only_live_words_fallback_enabled():
+                self.stop('disabled')
+                break
+            if self.provider_opened_at is not None and now - self.provider_opened_at >= 10:
+                self._meter(now)
+            if self.provider_seconds > self._daily_budget_charged:
+                await self._charge_daily_budget()
+                if self.stop_reason is not None:
                     break
-                if self.provider_opened_at is not None and now - self.provider_opened_at >= 10:
-                    self._meter(now)
-                if self.provider_seconds > self._daily_budget_charged:
-                    await self._charge_daily_budget()
-                    if self.stop_reason is not None:
-                        break
             if now - self.last_audio_at >= IDLE_SECONDS:
                 self.stop('idle')
                 break
             if self.socket is not None and live_stt_socket_is_dead(self.socket):
                 self._provider_lost()
-                if self.fallback_mode and self.provider_seconds > self._daily_budget_charged:
+                if self.provider_seconds > self._daily_budget_charged:
                     await self._charge_daily_budget()
                     if self.stop_reason is not None:
                         break
             elif self.socket is not None and now - self.last_audio_at >= PROVIDER_IDLE_SECONDS:
                 # Quiet: give the provider stream back and keep the phone's connection.
                 self._retire_provider('provider_idle')
-                if self.fallback_mode and self.provider_seconds > self._daily_budget_charged:
+                if self.provider_seconds > self._daily_budget_charged:
                     await self._charge_daily_budget()
                     if self.stop_reason is not None:
                         break
@@ -486,8 +485,6 @@ class LiveWordsSession:
             DISPLAY_ONLY_CONNECTED.inc(seconds)
 
     async def _charge_daily_budget(self) -> None:
-        if not self.fallback_mode:
-            return
         if self.provider_seconds >= FALLBACK_DAILY_MAX_SECONDS:
             self.stop('daily_limit')
         delta = self.provider_seconds - self._daily_budget_charged
@@ -782,24 +779,22 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
 
     try:
         async with asyncio.timeout_at(started + SLOT_TTL_SECONDS - SLOT_CLOSE_MARGIN_SECONDS) as deadline:
-            initial_daily_charged = 0.0
-            if fallback_mode:
-                try:
-                    async with asyncio.timeout(3):
-                        reserved = await redis.eval(
-                            _DAILY_BUDGET_ADMIT,
-                            1,
-                            _fallback_daily_key(uid),
-                            str(FALLBACK_DAILY_MAX_SECONDS),
-                            str(FALLBACK_CONNECT_RESERVE_SECONDS),
-                            str(FALLBACK_DAILY_TTL_SECONDS),
-                        )
-                except Exception as error:
-                    logger.warning('live words daily budget admission failed type=%s', type(error).__name__)
-                    raise WebSocketException(code=1013, reason='Live words unavailable') from error
-                if float(reserved) < 0:
-                    raise WebSocketException(code=1008, reason='Daily limit reached')
-                initial_daily_charged = float(FALLBACK_CONNECT_RESERVE_SECONDS)
+            try:
+                async with asyncio.timeout(3):
+                    reserved = await redis.eval(
+                        _DAILY_BUDGET_ADMIT,
+                        1,
+                        _fallback_daily_key(uid),
+                        str(FALLBACK_DAILY_MAX_SECONDS),
+                        str(FALLBACK_CONNECT_RESERVE_SECONDS),
+                        str(FALLBACK_DAILY_TTL_SECONDS),
+                    )
+            except Exception as error:
+                logger.warning('live words daily budget admission failed type=%s', type(error).__name__)
+                raise WebSocketException(code=1013, reason='Live words unavailable') from error
+            if float(reserved) < 0:
+                raise WebSocketException(code=1008, reason='Daily limit reached')
+            initial_daily_charged = float(FALLBACK_CONNECT_RESERVE_SECONDS)
             try:
                 await websocket.accept()
             except RuntimeError as error:
