@@ -593,12 +593,7 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         if edit := (given.get('env') or {}).get('PARITY_TASK_EDIT'):
             from .task_edits import install
 
-            install(edit, unit == 'work-intents')
-
-        if any(row['lane'] == 'workstream.index' for row in stub.rows):
-            from tests.port_task_index import install_task_index
-
-            install_task_index(stub.url)
+            install(edit)
 
         if any(row['lane'] == 'reminder.fcm' for row in stub.rows):
             from firebase_admin import _http_client, messaging

@@ -2,7 +2,6 @@ package apidreplay
 
 import (
 	"context"
-	"strings"
 	"testing"
 )
 
@@ -34,26 +33,9 @@ func editAfterCommit(t *testing.T, e env, items invalidator) invalidator {
 	}
 	return concurrentEdit{items, func(uid string) {
 		id := e.Variables["PARITY_TASK_ID"]
-		if id == "" {
-			id = "a"
-		}
-		name := e.emulator.documents + "/users/" + uid + "/"
-		if strings.HasPrefix(edit, "stream-") {
-			name += "workstreams/w"
-		} else {
-			name += "action_items/" + id
-		}
+		name := e.emulator.documents + "/users/" + uid + "/action_items/" + id
 		fields := map[string]any{}
 		switch edit {
-		case "stream-delete":
-			e.emulator.call(t, ":commit", map[string]any{"writes": []any{map[string]string{"delete": name}}})
-			return
-		case "stream-invalid":
-			fields["unexpected"] = map[string]bool{"booleanValue": true}
-		case "stream-close":
-			fields["status"] = map[string]string{"stringValue": "completed"}
-		case "stream-edit":
-			fields["current_state_summary"] = map[string]string{"stringValue": "Edited"}
 		case "delete":
 			fields["deleted"] = map[string]bool{"booleanValue": true}
 		case "complete":

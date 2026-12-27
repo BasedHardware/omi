@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
@@ -22,9 +23,8 @@ type itemInvalidator interface {
 // Promoter coordinates Candidate and action-item commits with their cache fences.
 type Promoter struct {
 	*ResolutionStore
-	Items        itemInvalidator
-	RefreshIndex func(context.Context, apix.Call, string, int64)
-	Sender       interface {
+	Items  itemInvalidator
+	Sender interface {
 		Reminder(ctx context.Context, uid, taskID, description, due string) error
 	}
 	EmptyTTL          time.Duration
@@ -205,7 +205,14 @@ func (p Promoter) promoteSelected(ctx context.Context, c apix.Call, gen int64, i
 	if candidate["status"] != "accepted" && candidate["status"] != "pending" {
 		return nil, failure(404, "Staged task not found or already closed")
 	}
-	task, err := p.accept(ctx, c, gen, candidate)
+	taskID, err := p.accept(ctx, c, gen, candidate)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := pg.Cleanup(ctx, 10*time.Second)
+	defer cancel()
+	c = apix.AccountingCall(ctx, c)
+	task, err := p.readPromoted(ctx, c, taskID, stringField(candidate, "candidate_id"))
 	if err != nil {
 		return nil, err
 	}
@@ -241,12 +248,31 @@ func (p Promoter) retire(ctx context.Context, c apix.Call, ids ...string) error 
 	})
 }
 
+// A committed decision owns both effects until the handler returns. Rebind
+// the call as well as the context so docstore keeps the shutdown fence but
+// ignores a disconnect. Local failure must not spend the reminder's budget.
+func (p Promoter) afterDecision(ctx context.Context, c apix.Call, gen int64, id, taskID string, create, fresh bool) error {
+	var localErr error
+	if create {
+		local, cancel := pg.Cleanup(ctx, 10*time.Second)
+		localErr = p.finishLocal(local, apix.AccountingCall(local, c), gen, id)
+		cancel()
+	}
+	if !fresh || p.Sender == nil || taskID == "" {
+		return localErr
+	}
+	push, cancel := pg.Cleanup(ctx, 30*time.Second)
+	defer cancel()
+	pushErr := p.sendReminder(push, apix.AccountingCall(push, c), taskID)
+	if localErr != nil {
+		return localErr
+	}
+	return pushErr
+}
+
 // Read the current deadline after dispatch. The sender independently
 // fences the token lookup before authorizing delivery.
-func (p Promoter) sendReminder(ctx context.Context, c apix.Call, id string, fresh bool) error {
-	if !fresh || p.Sender == nil || id == "" {
-		return nil
-	}
+func (p Promoter) sendReminder(ctx context.Context, c apix.Call, id string) error {
 	var task document
 	found, err := p.docs.ReadGuarded(ctx, c, c.Tenant(), "action_items", id, &task)
 	if err != nil || !found || rules.Fields(task).Hidden() || rules.Fields(task).Deleted() {

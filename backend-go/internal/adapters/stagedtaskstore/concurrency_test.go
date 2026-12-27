@@ -2,6 +2,7 @@ package stagedtaskstore
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -96,7 +97,13 @@ func TestConcurrentPromoteCreatesOneTask(t *testing.T) {
 
 type reminderCount struct{ atomic.Int32 }
 
-func (c *reminderCount) Reminder(context.Context, string, string, string, string) error {
+func (c *reminderCount) Reminder(ctx context.Context, _, _, _, _ string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("unbounded reminder")
+	}
 	c.Add(1)
 	return nil
 }

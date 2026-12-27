@@ -1,40 +1,22 @@
-"""Replay a second writer after the receipt commit, before dispatch or refresh."""
+"""Replay a second writer after the receipt commit, before dispatch."""
 
 from datetime import datetime, timezone
 
 
-def install(edit: str, intent: bool) -> None:
+def install(edit: str) -> None:
     from database._client import db
-    from routers import workstreams
     from utils.task_intelligence import candidate_service
 
-    module, name = (
-        (workstreams, 'refresh_workstream_association_index')
-        if intent
-        else (candidate_service, '_dispatch_task_integration')
-    )
-    original = getattr(module, name)
+    original = candidate_service._dispatch_task_integration
 
     def after_commit(uid, *args, **kwargs):
-        user = db.collection('users').document(uid)
-        if edit.startswith('stream-'):
-            ref = user.collection('workstreams').document(args[0])
-            if edit == 'stream-delete':
-                ref.delete()
-            elif edit == 'stream-invalid':
-                ref.update({'unexpected': True})
-            elif edit == 'stream-close':
-                ref.update({'status': 'completed'})
-            else:
-                ref.update({'current_state_summary': 'Edited'})
+        ref = db.collection('users').document(uid).collection('action_items').document(args[1])
+        if edit == 'delete':
+            ref.update({'deleted': True})
+        elif edit == 'complete':
+            ref.update({'completed': True, 'status': 'completed'})
         else:
-            ref = user.collection('action_items').document('a' if intent else args[1])
-            if edit == 'delete':
-                ref.update({'deleted': True})
-            elif edit == 'complete':
-                ref.update({'completed': True, 'status': 'completed'})
-            else:
-                ref.update({'description': 'Edited', 'due_at': datetime(2027, 1, 1, tzinfo=timezone.utc)})
+            ref.update({'description': 'Edited', 'due_at': datetime(2027, 1, 1, tzinfo=timezone.utc)})
         return original(uid, *args, **kwargs)
 
-    setattr(module, name, after_commit)
+    candidate_service._dispatch_task_integration = after_commit

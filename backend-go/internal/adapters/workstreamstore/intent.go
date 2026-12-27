@@ -14,7 +14,6 @@ import (
 // Intents holds the action-item cache fence across the entire receipt transaction.
 type Intents struct {
 	*Store
-	Index *AssociationIndex
 	Items interface {
 		Begin(context.Context, string) func(context.Context, bool)
 	}
@@ -34,18 +33,22 @@ func (s Intents) ResolveIntent(ctx context.Context, call apix.Call, in workstrea
 	if err != nil {
 		return workstreams.IntentReceipt{}, err
 	}
-	hash, err := intentHash(in)
+	fields := map[string]any{"title": in.Title, "objective": in.Objective}
+	if in.TaskID != "" {
+		fields["origin"], fields["task_id"] = "task", in.TaskID
+	} else {
+		fields["origin"], fields["goal_id"], fields["anchor_task_description"] = "goal", in.GoalID, in.Anchor
+	}
+	hash, err := mutationHash(fields)
 	if err != nil {
 		return workstreams.IntentReceipt{}, err
 	}
 	now := s.clock.Now().UTC().Truncate(time.Microsecond)
 	var result workstreams.IntentReceipt
 	changed := false
-	var fresh bool
 	release := s.Items.Begin(ctx, owner)
 	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		changed = false
-		fresh = false
 		if e := checkGeneration(tx, owner, in.Generation); e != nil {
 			return e
 		}
@@ -71,14 +74,9 @@ func (s Intents) ResolveIntent(ctx context.Context, call apix.Call, in workstrea
 		if e != nil {
 			return e
 		}
-		fresh = true
 		return tx.Create(ref, intentReceipt{result, hash})
 	})
 	release(ctx, err == nil && changed)
-	if err == nil && fresh {
-		// A derived index failure never changes the committed receipt.
-		s.RefreshIndex(ctx, call, result.StreamID, in.Generation)
-	}
 	return result, err
 }
 
@@ -260,8 +258,7 @@ func (w *intentWrite) validateLink(task, row map[string]any, linked bool) error 
 		return workstreams.ErrWorkflowConflict
 	}
 	if row != nil {
-		_, err := decodeWorkstream(row)
-		if err != nil {
+		if _, err := decodeWorkstream(row); err != nil {
 			return err
 		}
 		if row["goal_id"] != task["goal_id"] {
@@ -269,14 +266,4 @@ func (w *intentWrite) validateLink(task, row map[string]any, linked bool) error 
 		}
 	}
 	return nil
-}
-
-func intentHash(in workstreams.Intent) (string, error) {
-	fields := map[string]any{"title": in.Title, "objective": in.Objective}
-	if in.TaskID != "" {
-		fields["origin"], fields["task_id"] = "task", in.TaskID
-	} else {
-		fields["origin"], fields["goal_id"], fields["anchor_task_description"] = "goal", in.GoalID, in.Anchor
-	}
-	return mutationHash(fields)
 }

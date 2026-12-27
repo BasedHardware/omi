@@ -70,12 +70,12 @@ func (p Promoter) writeCurrent(ctx context.Context, c apix.Call, fn func(*promot
 
 const outbox = "candidate_integration_outbox"
 
-func (p Promoter) accept(ctx context.Context, c apix.Call, gen int64, candidate document) (document, error) {
+func (p Promoter) accept(ctx context.Context, c apix.Call, gen int64, candidate document) (string, error) {
 	id := stringField(candidate, "candidate_id")
 	taskID := stringField(candidate, "result_task_id")
 	if candidate["status"] == "pending" {
 		if err := p.checkLinks(ctx, c, candidate); err != nil {
-			return nil, err
+			return "", err
 		}
 		finish := p.beginCandidateWrite(ctx, c.Tenant())
 		release := p.Items.Begin(ctx, c.Tenant())
@@ -89,18 +89,19 @@ func (p Promoter) accept(ctx context.Context, c apix.Call, gen int64, candidate 
 		release(ctx, err == nil)
 		finish()
 		if err != nil {
-			return nil, err
+			return "", err
 		}
-		if err = p.finishLocal(ctx, c, gen, id); err != nil {
-			return nil, err
-		}
-		if err = p.sendReminder(ctx, c, taskID, reminder); err != nil {
-			return nil, err
+		if err = p.afterDecision(ctx, c, gen, id, taskID, true, reminder); err != nil {
+			return "", err
 		}
 	}
 	if taskID == "" {
-		return nil, failure(409, "Accepted staged Candidate has no task")
+		return "", failure(409, "Accepted staged Candidate has no task")
 	}
+	return taskID, nil
+}
+
+func (p Promoter) readPromoted(ctx context.Context, c apix.Call, taskID, id string) (document, error) {
 	var task document
 	err := p.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		found, e := tx.Get([]string{"action_items", taskID}, &task)

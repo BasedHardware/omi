@@ -3,37 +3,28 @@ package main
 import (
 	"context"
 	"errors"
-
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
-	"time"
 
-	"golang.org/x/oauth2"
 	"google.golang.org/api/option"
 	htransport "google.golang.org/api/transport/http"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdfcm"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/stagedtaskstore"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/workstreamstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 func (b *batch) acceptCandidate() (apix.Unit, error) {
+	if err := b.requireTaskIndexOff(); err != nil {
+		return apix.Unit{}, err
+	}
 	p, err := b.reminderPromoter()
 	if err != nil {
 		return apix.Unit{}, err
-	}
-	s, err := b.indexedIntents()
-	if err != nil {
-		return apix.Unit{}, err
-	}
-	if s.Index != nil {
-		p.RefreshIndex = s.RefreshIndex
 	}
 	return apix.Unit{Name: "candidate-accept", Reasons: stagedtasks.CreateUnit(p).Reasons, Routes: []apix.Route{stagedtasks.AcceptanceRoute(p)}}, nil
 }
@@ -84,52 +75,14 @@ func (b *batch) reminderPromoter() (stagedtaskstore.Promoter, error) {
 	return p, err
 }
 
-func embeddingClient(token string) *http.Client {
-	return &http.Client{CheckRedirect: noTaskRedirect, Transport: &oauth2.Transport{Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})}}
-}
-
-func (b *batch) indexedIntents() (workstreamstore.Intents, error) {
-	s := workstreamstore.Intents{Store: workstreamstore.New(b.docs, clock.System{}, nil)}
+func (b *batch) requireTaskIndexOff() error {
 	if b.mode == 0 {
-		return s, nil
+		return nil // Route declaration only.
 	}
-
-	get := func(name string) string { return strings.TrimSpace(os.Getenv(name)) }
-	switch strings.ToLower(get("OMI_PINECONE_ENABLED")) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("OMI_PINECONE_ENABLED"))) {
 	case "false", "off", "0", "no":
-		return s, nil
-	case "true", "on", "1", "yes":
+		return nil
 	default:
-		return s, errors.New("task index requires explicit OMI_PINECONE_ENABLED")
+		return errors.New("task routes require OMI_PINECONE_ENABLED=false")
 	}
-	if b.primary.Emulator == "" {
-		return s, errors.New("task index requires emulation until the gateway supports partition operations")
-	}
-	if get("PINECONE_INDEX_NAME") == "" {
-		return s, errors.New("task index requires PINECONE_INDEX_NAME")
-	}
-	token := get("OMI_LLM_GATEWAY_SERVICE_TOKEN")
-	if token == "" {
-		return s, errors.New("task index requires OMI_LLM_GATEWAY_SERVICE_TOKEN")
-	}
-	target := strings.TrimSuffix(get("OMI_LLM_GATEWAY_URL"), "/")
-	u, err := url.Parse(target)
-	if err != nil || u.Scheme != "http" || !loopback(u.Host, false) || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return s, errors.New("OMI_LLM_GATEWAY_URL requires an HTTP loopback origin with port")
-	}
-	// The parity service exposes all three wire formats at one origin.
-	a := &workstreamstore.AssociationIndex{
-		IndexURL: target, IndexName: get("PINECONE_INDEX_NAME"), APIKey: token,
-		Pinecone: &http.Client{Timeout: 30 * time.Second, CheckRedirect: noTaskRedirect},
-		Direct:   embeddingClient(token), DirectURL: target,
-		NewOwnerFamilies: get("PINECONE_NEW_OWNER_PARTITION_FAMILIES"), NewOwnerCutoff: get("PINECONE_NEW_OWNER_CUTOFF_ISO"),
-	}
-	a.Direct.Timeout = 600 * time.Second
-	switch strings.ToLower(get("OMI_LLM_GATEWAY_FEATURE_MODE")) {
-	case "gateway", "true", "1", "yes":
-		a.GatewayURL = target
-		a.Gateway = embeddingClient(token)
-	}
-	s.Index = a
-	return s, nil
 }

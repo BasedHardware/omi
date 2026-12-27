@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -21,27 +20,13 @@ import (
 func taskProviderEnv(t *testing.T, origin string) {
 	t.Helper()
 	t.Setenv("FCM_EMULATOR_HOST", strings.TrimPrefix(origin, "http://"))
-	t.Setenv("OMI_PINECONE_ENABLED", "true")
-	t.Setenv("PINECONE_INDEX_NAME", "demo-index")
-	t.Setenv("OMI_LLM_GATEWAY_FEATURE_MODE", "gateway")
-	t.Setenv("OMI_LLM_GATEWAY_URL", origin)
-	t.Setenv("OMI_LLM_GATEWAY_SERVICE_TOKEN", "test-gateway")
+	t.Setenv("OMI_PINECONE_ENABLED", "false")
 }
 
 func TestTaskProviderAdmission(t *testing.T) {
 	taskProviderEnv(t, "http://127.0.0.1:1")
 	reg := registeredUnits()
 	b := &batch{mode: ModeFull, primary: docstore.Config{Project: "demo-tasks", Emulator: "127.0.0.1:1"}, docs: docstoretest.Open(t).Store, redis: redistest.Open(t, os.Getenv)}
-	t.Run("origin", func(t *testing.T) {
-		t.Setenv("OMI_LLM_GATEWAY_URL", "http://example.invalid:1234")
-		if _, err := b.indexedIntents(); err == nil {
-			t.Fatal("accepted remote origin")
-		}
-	})
-	live := &batch{mode: ModeFull, docs: b.docs}
-	if _, err := live.indexedIntents(); err == nil {
-		t.Fatal("accepted live index")
-	}
 	values, err := os.ReadFile("../../deploy/apid/values-prod.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +57,15 @@ func TestTaskProviderAdmission(t *testing.T) {
 			required = append(required, "FCM_EMULATOR_HOST")
 		}
 		if name != "staged-promote" {
-			required = append(required, "OMI_PINECONE_ENABLED", "PINECONE_INDEX_NAME", "OMI_LLM_GATEWAY_URL", "OMI_LLM_GATEWAY_SERVICE_TOKEN")
+			required = append(required, "OMI_PINECONE_ENABLED")
+			t.Run(name+"/index-enabled", func(t *testing.T) {
+				for _, value := range []string{"true", "1", " ON ", "yes"} {
+					t.Setenv("OMI_PINECONE_ENABLED", value)
+					if _, e := units[0].bind(b); e == nil || !strings.Contains(e.Error(), "OMI_PINECONE_ENABLED") {
+						t.Fatalf("index enabled with %q: %v", value, e)
+					}
+				}
+			})
 		}
 		for _, key := range required {
 			t.Run(name+"/"+key, func(t *testing.T) {
@@ -86,58 +79,19 @@ func TestTaskProviderAdmission(t *testing.T) {
 }
 
 func TestTaskProviderBindings(t *testing.T) {
-	for _, mode := range []string{"gateway", "direct", "off"} {
-		t.Run(mode, func(t *testing.T) { checkTaskBindings(t, mode) })
-	}
-}
-
-func checkTaskBindings(t *testing.T, mode string) {
-	t.Helper()
-	var sends, embeds, writes atomic.Int32
+	var sends atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		var body string
-		switch r.URL.Path {
-		case "/v1/projects/demo-tasks/messages:send":
-			sends.Add(1)
-			body = `{"name":"sent"}`
-		case "/v1/embeddings":
-			if r.Header.Get("Authorization") != "Bearer test-gateway" {
-				t.Error("gateway authentication")
-			}
-			var request struct {
-				Model string `json:"model"`
-			}
-			want := "text-embedding-3-large"
-			if mode == "gateway" {
-				want = "omi:auto:openai-embeddings"
-			}
-			if json.NewDecoder(r.Body).Decode(&request) != nil || request.Model != want {
-				t.Error("unexpected embedding model")
-			}
-			embeds.Add(1)
-			body = `{"data":[{"embedding":[0.25]}]}`
-		case "/vectors/upsert":
-			if r.Header.Get("Api-Key") != "test-gateway" {
-				t.Error("index authentication")
-			}
-			writes.Add(1)
-			body = `{"upsertedCount":1}`
-		default:
+		if r.URL.Path != "/v1/projects/demo-tasks/messages:send" {
 			t.Error("unexpected provider path")
 		}
-		if _, err := fmt.Fprint(w, body); err != nil {
+		sends.Add(1)
+		if _, err := fmt.Fprint(w, `{"name":"sent"}`); err != nil {
 			t.Error(err)
 		}
 	}))
 	defer server.Close()
 	taskProviderEnv(t, server.URL)
-	t.Setenv("OMI_LLM_GATEWAY_FEATURE_MODE", mode)
-	var calls int32 = 1
-	if mode == "off" {
-		t.Setenv("OMI_PINECONE_ENABLED", "false")
-		calls = 0
-	}
 	bench := docstoretest.Open(t)
 	b := &batch{mode: ModeFull, primary: docstore.Config{Project: "demo-tasks", Emulator: "127.0.0.1:1"}, docs: bench.Store, redis: redistest.Open(t, os.Getenv)}
 	uid := redistest.Unique(t, "uid-test-bind-")
@@ -185,7 +139,7 @@ func checkTaskBindings(t *testing.T, mode string) {
 			t.Fatalf("%s: %d %s", tc.unit, w.Code, w.Body.String())
 		}
 	}
-	if sends.Load() != 2 || embeds.Load() != calls || writes.Load() != calls {
-		t.Fatalf("sends=%d embeds=%d writes=%d", sends.Load(), embeds.Load(), writes.Load())
+	if sends.Load() != 2 {
+		t.Fatalf("sends=%d, want 2", sends.Load())
 	}
 }

@@ -111,16 +111,8 @@ func (p Promoter) AcceptCandidate(ctx context.Context, c apix.Call, gen int64, i
 	if err != nil {
 		return nil, err
 	}
-	fresh := receipt["newly_resolved"] == true
-	if stream && fresh && p.RefreshIndex != nil {
-		p.RefreshIndex(ctx, c, stringField(receipt, "workstream_id"), gen)
-	}
-	if d["proposed_action"] == "create" {
-		if err = p.finishLocal(ctx, c, gen, id); err != nil {
-			return nil, err
-		}
-	}
-	if err = p.sendReminder(ctx, c, stringField(receipt, "task_id"), fresh); err != nil {
+	taskID := stringField(receipt, "task_id")
+	if err = p.afterDecision(ctx, c, gen, id, taskID, d["proposed_action"] == "create", receipt["newly_resolved"] == true); err != nil {
 		return nil, err
 	}
 	return receipt, nil

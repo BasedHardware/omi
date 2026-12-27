@@ -53,12 +53,8 @@ func mutationHash(fields map[string]any) (string, error) {
 	if err := encoder.Encode(fields); err != nil {
 		return "", err
 	}
-	return asciiDigest(raw.Bytes())
-}
-
-func asciiDigest(encoded []byte) (string, error) {
 	var ascii bytes.Buffer
-	for _, r := range string(bytes.TrimSuffix(encoded, []byte("\n"))) {
+	for _, r := range string(bytes.TrimSuffix(raw.Bytes(), []byte("\n"))) {
 		switch {
 		case r >= 32 && r < 127:
 			ascii.WriteRune(r)
