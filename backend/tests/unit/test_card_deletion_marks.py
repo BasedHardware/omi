@@ -416,6 +416,17 @@ def test_a_deleted_time_between_the_lines_takes_the_notes_of_a_card_that_ends_be
     assert _ids(shown) == ['a', 'c'] and 'every line' not in str(shown)
 
 
+@pytest.mark.parametrize('lines, away, shown', [(LINES, 50, LINES), (LINES, 2, []), ([], 50, [])])
+def test_the_lines_tell_of_a_card_that_ends_before_it_starts(store, lines, away, shown):
+    """Its own clock says nothing. A time that was deleted elsewhere in its recording takes nothing that it says."""
+    row = _stored(store, None, lines=lines, external_data={}, sync_merged_from=[])
+    row.update(started_at=_at(0), finished_at=_at(-5))
+    store._rows['source']['deleted_spans'] = [_claim('gone', away, away + 1)]
+    cards = media_disclosure.visible_cards(UID, [row], owner=True)
+    assert [line for card in cards for line in card['transcript_segments']] == shown
+    assert ('every line' in str(cards)) is bool(shown)
+
+
 def test_a_line_that_only_touches_a_deleted_time_is_not_of_it(store):
     row = _stored(store, None)
     store._rows['source']['deleted_spans'] = [_claim('gone', 1, 2)]

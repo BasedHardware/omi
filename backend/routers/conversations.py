@@ -4607,7 +4607,7 @@ def get_conversation_analytics(conversation_id: str, uid: str = Depends(auth.get
     (resolved to their name), and any remaining diarization speakers.
     """
     conversation_data = _get_valid_conversation_by_id(uid, conversation_id)
-    conversation = deserialize_conversation(conversation_data)
+    conversation = deserialize_conversation(media_disclosure.without_named_lines(conversation_data))
     person_ids = conversation.get_person_ids()
     people = users_db.get_people_by_ids(uid, person_ids) if person_ids else []
     names = {p['id']: p.get('name', '') for p in people}

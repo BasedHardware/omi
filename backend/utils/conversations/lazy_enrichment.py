@@ -17,6 +17,7 @@ from database.conversation_markers import deleted_ids
 from models.memory_contracts import MemoryExtractionError
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from utils.conversations.factory import deserialize_conversation
+from utils.conversations.media_disclosure import text_is_whole
 from utils.conversations.silent_redrive import is_silent_redrive
 from utils.observability.fallback import record_fallback
 
@@ -216,6 +217,8 @@ def enrich_settled(
         # Even past the quiet deadline, full processing must settle this revision
         # before tasks/memories may consume it (including while budget-paused).
         raise processing_hold.ProcessingDeferred('sync_hold', time.time() + 120)
+    if not text_is_whole(uid, conversation_id, row):
+        return
     conversation = deserialize_conversation(row)
     progress = _Progress(uid, conversation_id, conversation, row)
     if eager_revision is not None:

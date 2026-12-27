@@ -326,6 +326,34 @@ func TestAWordWhereTheCardEndsAndADeletedTimeBegins(t *testing.T) {
 	}
 }
 
+// TestACardThatEndsBeforeItStarts is an old card without a claim. Its own clock says nothing, so its lines tell whether a
+// time that was deleted in its recording reaches it.
+func TestACardThatEndsBeforeItStarts(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	line := map[string]any{"id": "line", "start": 1.0, "end": 6.0, "text": "Synthetic."}
+	for _, c := range []struct {
+		name  string
+		lines []any
+		away  time.Duration
+		shown bool
+	}{
+		{"deleted elsewhere", []any{line}, 50 * time.Second, true},
+		{"deleted at its line", []any{line}, 5 * time.Second, false},
+		{"nothing tells", []any{}, 50 * time.Second, false},
+	} {
+		gone := map[string]any{"conversation_id": "gone", "start": at.Add(c.away), "end": at.Add(c.away + time.Second)}
+		docs := map[string]map[string]any{"": {"created_at": at.Add(-time.Hour)},
+			"conversations/r0": {"id": "r0", "recording": true, "claims": []any{}, "deleted_spans": []any{gone}}}
+		card := readmodel.Row{"id": "c", "started_at": at, "finished_at": at.Add(-5 * time.Second), "updated_at": at,
+			"structured": map[string]any{"title": "Synthetic title"}, "v3_recording_ids": []any{"r0"}, "transcript_segments": c.lines}
+		shown, _, err := New(&memory{docs: docs}, owner).Project(card)
+		whole := err == nil && len(as[[]any](shown["transcript_segments"])) == 1 && as[map[string]any](shown["structured"])["title"] == "Synthetic title"
+		if whole != c.shown || !c.shown && !errors.Is(err, ErrHidden) {
+			t.Errorf("%s: %v, %v", c.name, shown, err)
+		}
+	}
+}
+
 // TestUnreadIsNeverShown fails each read a card needs, one at a time: the answer is always
 // ErrUnread, never the card and never Python's 404, which a phone takes as a deleted conversation.
 func TestUnreadIsNeverShown(t *testing.T) {

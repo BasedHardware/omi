@@ -11,6 +11,7 @@ from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
 
+from utils.conversations import media_disclosure  # noqa: E402
 from utils.conversations.v3 import memory, pass_budget  # noqa: E402
 from utils.llm import background_flex  # noqa: E402
 
@@ -218,7 +219,7 @@ def test_no_memory_is_made_from_a_line_the_owner_deleted_beside_it(budgets, name
 def test_memories_wait_while_nobody_can_tell_what_stays(budgets, monkeypatch):
     """A line that stays can seem deleted for a moment. The attempt fails, so the stage runs again."""
     unsure = SimpleNamespace(holds_deleted=True, releasing=True)
-    monkeypatch.setattr(memory, 'read_card', lambda *_a, **_k: unsure)
-    with pytest.raises(memory.CardUnreadable):
+    monkeypatch.setattr(media_disclosure, 'read_card', lambda *_a, **_k: unsure)
+    with pytest.raises(media_disclosure.CardUnreadable):
         memory._extract('u', 'c', _row(datetime.now(timezone.utc)))
     assert budgets == []

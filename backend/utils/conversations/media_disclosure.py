@@ -295,8 +295,8 @@ def _reaching(
 ) -> tuple[list[_Window], bool]:
     """The windows that reach this card, and whether one reaches a line of it or it has no lines.
 
-    A line can run past the end of its card. A card that ends before it starts says nothing about its time.
-    ``marked``: the times that the card itself names.
+    A line can run past the end of its card. A card that ends before it starts says nothing about its time, so there its
+    lines tell, unless it has none or names the time itself. ``marked``: the times that it names.
     """
     if not windows:
         return [], False
@@ -304,7 +304,8 @@ def _reaching(
     lines = [_placed(line) if start is not None else None for line in _lines(row) or []]
     found, holds = [], False
     for a, b in windows:
-        inside = start is None or end is None or start > end or (a < end and b > start)
+        backwards = start is not None and end is not None and start > end and (not lines or (a, b) in (marked or []))
+        inside = start is None or end is None or backwards or (a < end and b > start)
         left, right = ((at - (start or at)).total_seconds() for at in (a, b))
         on_line = any(line[0] < right and line[1] > left if line else inside for line in lines)
         # Nobody can tell on which side of an edge a word at a single instant was said. Where the card only ends at a
@@ -880,6 +881,15 @@ def _marked_now(uid: str, cid: str, row: dict[str, Any]) -> dict[str, Any]:
     ref = client.collection('users').document(uid).collection('conversations').document(cid)
     stored = next((doc.to_dict() or {} for doc in client.get_all([ref], field_paths=MARKS_BESIDE) if doc.exists), row)
     return {**row, **{key: stored.get(key) for key in MARKS_BESIDE}}
+
+
+def text_is_whole(uid: str, cid: str, row: dict[str, Any]) -> bool:
+    """Whether a model may read this row. False: it can hold what was deleted, and the summary made without that owes
+    the same work again. Raises CardUnreadable when that is not known yet."""
+    card = read_card(uid, cid, row, owner=True)
+    if card.holds_deleted and card.releasing:
+        raise CardUnreadable  # A line that stays can seem deleted until then. The next attempt looks again.
+    return not card.holds_deleted
 
 
 def refuse_deleted_row(uid: str, cid: str, row: dict[str, Any], now: dict[str, Any]) -> None:

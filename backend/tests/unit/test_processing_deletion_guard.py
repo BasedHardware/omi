@@ -2,6 +2,7 @@
 
 import ast
 from datetime import timedelta
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,25 +24,30 @@ BACKEND = Path(__file__).parents[2]
 NEW = {'routers/developer.py': 3, 'routers/integration.py': 1}
 
 
-def _calls():
-    for folder in ('routers', 'utils', 'services', 'jobs', 'database'):
-        for path in sorted((BACKEND / folder).rglob('*.py')):
-            text = path.read_text()
-            if not any(f'process_conversation{end}' in text for end in '(,)'):
-                continue  # To parse every file takes seconds.
-            for node in ast.walk(ast.parse(text)):
-                if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'process_conversation':
-                    yield path.relative_to(BACKEND).as_posix(), node
-                # run_blocking(executor, process_conversation, ...)
-                elif isinstance(node, ast.Call) and any(
-                    getattr(a, 'id', None) == 'process_conversation' for a in node.args
-                ):
-                    yield path.relative_to(BACKEND).as_posix(), node
+@cache
+def _sources():
+    folders = (BACKEND / name for name in ('routers', 'utils', 'services', 'jobs', 'database'))
+    return {
+        path.relative_to(BACKEND).as_posix(): path.read_bytes()
+        for folder in folders
+        for path in sorted(folder.rglob('*.py'))
+    }
+
+
+def _calls(*names):
+    """Where one of these is called, or handed to another thread: run_blocking(executor, process_conversation, ...)."""
+    for path, text in _sources().items():
+        if not any(name.encode() in text for name in names):
+            continue  # To parse every file takes seconds.
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Call):
+                named = [getattr(part, 'id', None) for part in (node.func, *node.args)]
+                yield from ((path, name, node) for name in names if name in named)
 
 
 def test_every_path_asks_before_the_model_and_before_the_save():
     unasked, asked = {}, {}
-    for path, call in _calls():
+    for path, _, call in _calls('process_conversation'):
         given = {keyword.arg for keyword in call.keywords} & {'stored_row', 'before_persist'}
         found = asked if given else unasked
         found.setdefault(path, []).append(given)
@@ -62,6 +68,34 @@ def test_every_path_asks_before_the_model_and_before_the_save():
         'utils/conversations/merge_conversations.py',
         'utils/conversations/v3/service.py',
     }
+
+
+# What else gives the text of a stored conversation to a model, and the file that asks first whether it is whole.
+STEPS = {
+    'extract_memories': {'utils/conversations/finalizer.py', 'utils/conversations/v3/memory.py'},
+    'replay_finalization_tasks': {'utils/conversations/finalizer.py'},
+    'apply_settled_enrichment': {'utils/conversations/lazy_enrichment.py'},
+    'get_structured': {'utils/conversations/late_meeting_notes.py'},
+    'ask_jev': {'utils/conversations/smart_merge.py'},
+    'generate_title': {'utils/sync/minimal_redrive.py'},
+}
+# These run inside process_conversation, or read what the assistant was already shown, or no conversation.
+INSIDE = {
+    'utils/conversations/process_conversation.py',
+    'utils/conversations/historical_minimum.py',
+    'utils/conversations/relevance_jev.py',
+    'utils/agent_capabilities/verifiers.py',
+    'utils/llm/screen_task_gate.py',
+}
+
+
+def test_every_other_step_that_gives_a_conversation_to_a_model_asks_first():
+    found = {}
+    for path, step, _ in _calls(*STEPS):
+        if path not in INSIDE:
+            assert b'text_is_whole(' in _sources()[path] or b'text_is_whole,' in _sources()[path], (path, step)
+            found.setdefault(step, set()).add(path)
+    assert found == STEPS
 
 
 @pytest.mark.parametrize('trigger', list(ProcessingTrigger))

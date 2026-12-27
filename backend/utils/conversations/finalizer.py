@@ -48,6 +48,7 @@ from utils.conversations import speaker_budget
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.duplicate_capture import link_duplicate_captures
 from utils.conversations.location import async_resolve_geolocation
+from utils.conversations.media_disclosure import text_is_whole
 from utils.conversations.processing_trigger import is_recovery_trigger
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.selfheal_pilot_accounting import cost_row_scope
@@ -847,7 +848,11 @@ async def _finalize_admitted_conversation(
                 after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), derived_effects[0])
-        elif not lazy_effects and not getattr(conversation, 'discarded', False):
+        elif (
+            not lazy_effects
+            and not getattr(conversation, 'discarded', False)
+            and await run_blocking(db_executor, text_is_whole, uid, conversation_id, conversation_data)
+        ):
             # A finalization job owns a durable lease. Keep canonical memory
             # extraction inside that lease so a temporary fail-closed gate
             # leaves the job retryable instead of dropping the source.

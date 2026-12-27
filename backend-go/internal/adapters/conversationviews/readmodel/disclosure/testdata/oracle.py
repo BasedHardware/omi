@@ -296,6 +296,9 @@ def beside(rng):
         for rid in card['v3_recording_ids']:  # no recording names it: an older card, or one the claims have not reached
             source = store[('users', UID, 'conversations', rid)]
             source['claims'] = [claim for claim in source['claims'] if claim.get('conversation_id') != 'c']
+        if rng.random() < 0.6:  # and it ends before it starts, so only its lines tell where it was
+            a, b = rng.choice([(LENGTH, 0), (10, 5), (30, 0)])
+            card.update(started_at=at(a), finished_at=at(b))
     return store, card
 
 

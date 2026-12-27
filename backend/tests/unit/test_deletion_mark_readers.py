@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 from fastapi import HTTPException
 import pytest
 
-from database import conversations_v3_context, conversations_v3_live, processing_attention, summary_ready_push
+from database import chat, conversations_v3_context, conversations_v3_live, processing_attention, summary_ready_push
 from database.conversation_disclosure import CLEANED_AT, UNMARKED
 from routers import conversations as app_routes
 from routers import folders, users
@@ -27,14 +27,16 @@ from tests.unit.test_history_gate_surfaces import (  # noqa: F401
     refused,
     world,
 )
-from utils import ai_profile_refresh, entity_pages, recording_speakers, review
+from utils import ai_profile_refresh, entity_pages, recording_speakers, review, speaker_voice_matches
 from utils.agent_capabilities import reads
 from utils.conversations import historical_summary, meeting_context_pack
 from utils.conversations.meeting_participants import MeetingRoster, RosterEntry
 from utils.conversations.v3 import end_answer, finish, summary
-from utils.llm import goals
+from utils.llm import fair_use_classifier, goals
 from utils.open_loops import daily
 from utils.other import notifications, recap_window
+from utils.speaker_tag_prompts import service as speaker_prompts
+from utils.wrapped import generate_2025
 
 AT = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
 NAMED = [dict(conversation_id='gone', ids=['s1'])]
@@ -225,11 +227,64 @@ def _summary_ready(world):
     return summary_ready_push._early_conversation('new', world.one(UID, 'new'))
 
 
+def _cited_in_chat(world):
+    docs = [SimpleNamespace(id='new', exists=True, to_dict=lambda: world.one(UID, 'new'))]
+    world.patch(chat, db=SimpleNamespace(get_all=lambda _refs: docs))
+    messages = [{'memories_id': ['new']}]
+    chat._attach_conversations(MagicMock(), messages, ['new'])
+    message = {'id': 'm', 'text': 'x', 'created_at': AT, 'sender': 'ai', 'type': 'text'}
+    return chat.Message(**message, memories=messages[0]['memories']).memories  # What the app is given.
+
+
+def _speaker_question(world):
+    asked = {'save_other_voice_profiles': False, 'speaker_tag_prompts_enabled': True}
+    world.patch(speaker_prompts.voice_profiles_db, get_tag_prompt_state=lambda _uid: {})
+    world.patch(speaker_prompts.voice_profiles_db, get_voice_profile_context=lambda _uid: (asked, True))
+    world.patch(speaker_prompts.users_db, get_people=lambda _uid: [])
+    world.patch(speaker_prompts, named_speaker_prompts_allowed=lambda _uid: False, PROMPT_WINDOW=timedelta(days=9))
+    world.patch(speaker_prompts, current_ids=_seen_rows)
+    with pytest.raises(_Seen) as seen:
+        speaker_prompts.get_prompts(UID, owner_excerpt=False)
+    return seen.value
+
+
+def _lines_beside_a_speaker_question(world):
+    prompt = MagicMock(conversation_id='new', segment_ids=['s1'], candidates=[], excerpt='x', id='p')
+    world.patch(review, ReviewItem=lambda **fields: fields, SpeakerItem=lambda **fields: fields['context'])
+    return review._speaker_item(UID, prompt)
+
+
+def _voice_matches(world):
+    return speaker_voice_matches._recent_conversations(UID, datetime.now(timezone.utc))
+
+
+def _analytics(world):
+    world.patch(app_routes, _get_valid_conversation_by_id=world.one)
+    world.patch(app_routes, build_conversation_analytics=lambda conversation, _names: str(conversation))
+    return app_routes.get_conversation_analytics('new', uid=UID)
+
+
+def _fair_use(world):
+    return fair_use_classifier._prepare_conversation_summaries(UID)
+
+
+def _year_in_review(world):
+    world.patch(generate_2025, _update_progress=lambda *_a: None, YEAR_2025_START=AT - timedelta(days=900))
+    world.patch(generate_2025, generated_compute_allowed=lambda *_a, **_k: True)
+    seen = []
+    world.patch(generate_2025, deserialize_conversations=lambda rows: seen.append(str(rows)) or _seen_rows(UID, rows))
+    world.patch(generate_2025.wrapped_db, update_wrapped_status=lambda *_a, **_k: None)
+    generate_2025.generate_wrapped_2025(UID)
+    return seen[0]
+
+
 READERS = [
     _agent_preview, _agent_record, _summary_stream, _recap, _recap_again, _day_recap, _recap_now,
     _recap_of_a_day_again, _next_question, _goal_advice,
     _goal_advice_from_recent, _speaker_picker, _profile, _open_loops,
     _prior_meeting, _outline_titles, _attention, _entity_page, _review_task, _summary_ready,
+    _cited_in_chat, _speaker_question, _lines_beside_a_speaker_question, _voice_matches, _analytics, _fair_use,
+    _year_in_review,
 ]  # fmt: skip
 
 

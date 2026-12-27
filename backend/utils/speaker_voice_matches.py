@@ -15,6 +15,7 @@ from database import users as users_db
 from database import voice_profiles as voice_profiles_db
 from models.speaker_labels import VoiceMatch, VoiceMatchesResponse
 from models.transcript_segment import legacy_conversation_segment_id
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.speaker_resolution import decode_cache
 from utils.executors import db_executor, run_blocking, storage_executor
 from utils.manual_speaker_assignments import manual_rejected_speakers
@@ -66,7 +67,7 @@ def _recent_conversations(uid: str, now: datetime) -> list[dict]:
     # started_at window and newest-first order to its bounded result here.
     eligible = [
         conversation
-        for conversation in conversations[:MAX_CONVERSATIONS]
+        for conversation in map(without_named_lines, conversations[:MAX_CONVERSATIONS])
         if not conversation.get('deleted')
         and not conversation.get('discarded')
         and not conversation.get('is_locked')

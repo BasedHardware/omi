@@ -9,6 +9,7 @@ import pytest
 from google.api_core.exceptions import FailedPrecondition, NotFound
 
 from database import conversations as conversations_db
+from database.conversation_disclosure import UNMARKED
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     ConversationEffectSource,
@@ -219,6 +220,15 @@ def test_a_deleted_conversation_is_not_read_again(world, monkeypatch, eager, whe
     calls = world.paid, world.app_calls, world.tasks.call_count, len(world.writes)
     assert world.run(**eager) is None
     assert (world.paid, world.app_calls, world.tasks.call_count, len(world.writes)) == calls
+
+
+@BOTH
+def test_a_line_deleted_beside_the_conversation_is_read_by_nothing(world, eager):
+    world.touch(**{UNMARKED: [{'conversation_id': 'gone', 'ids': ['s']}]})
+    assert world.run(**eager) is None
+    assert not world.paid and not world.app_calls and not world.tasks.call_count and not world.writes
+    world.touch(**{UNMARKED: None})  # The summary written without the line owes the work again.
+    assert world.run(**eager) is None and world.paid == 1
 
 
 @BOTH

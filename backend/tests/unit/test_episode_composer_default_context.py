@@ -13,6 +13,7 @@ from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.auth.credentials import AnonymousCredentials
 from google.cloud.firestore_v1 import Client, DocumentReference, DocumentSnapshot, Query
 
+from database.conversation_disclosure import UNMARKED
 from utils import encryption
 from utils.summary_context import composer_default_context as context
 from utils.summary_context import composer_default_context_io as sources
@@ -330,6 +331,19 @@ def test_prior_uses_manual_overrides_and_never_fetches_transcript_pointer(store)
     result = sources.prior(UID, MEMBERS, ['p1'], budget(), firestore_client=client)
     assert len(result) == 1 and result[0]['conversation_id'] == 'prior'
     assert all(kind == 'query' for kind, _ in calls)
+
+
+@pytest.mark.parametrize('named, used', [(None, True), ([{'conversation_id': 'gone', 'ids': ['s']}], False)])
+def test_prior_passes_over_a_conversation_that_names_a_deleted_line(store, named, used):
+    """Only its title and summary are read, and those can still tell of the line."""
+    client, rows, _ = store
+    rows[path('conversations', 'prior')] = {
+        'started_at': AT - timedelta(days=1),
+        'manual_speaker_assignments': {'speakers': {'1': {'person_id': 'p1', 'is_user': False}}},
+        'structured': {'title': 'Prior'},
+        UNMARKED: named,
+    }
+    assert bool(sources.prior(UID, MEMBERS, ['p1'], budget(), firestore_client=client)) is used
 
 
 def test_unrelated_closed_and_deleted_actions_are_excluded(store):
