@@ -23,7 +23,7 @@ func TestConfirmedDeletionWhileOwnerBusyInvalidatesReturn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", f.uid); err != nil {
 		t.Fatal(err)
 	}

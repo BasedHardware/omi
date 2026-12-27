@@ -114,7 +114,7 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 			deleted, wait, err = s.verify(ctx, tx, e, uid, conversation)
 			// Only the check holding this row can establish that an operator may return it.
 			// Writing restore after commit could overwrite a newer deletion verdict.
-			if err == nil && wait == errRestore {
+			if err == nil && errors.Is(wait, errRestore) {
 				_, err = tx.Exec(ctx, waitPurgeSQL(), string(WaitRestore), uid, conversation)
 				wait = nil
 			}
