@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  copyTasksToClipboard,
   exportTasksToCSV,
   exportTasksToJSON,
   exportTasksToMarkdown,
@@ -66,4 +67,20 @@ describe('exportTasksToJSON', () => {
 
     expect(JSON.parse(exportTasksToJSON(tasks))).toEqual(tasks);
   });
+});
+
+it('keeps all-day dates in CSV, Markdown and clipboard text', async () => {
+  const tasks = [
+    task({ due_at: null, due: { kind: 'date', date: '2027-01-15', timezone: 'UTC' } }),
+  ];
+  const writeText = vi.fn();
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  try {
+    await copyTasksToClipboard(tasks);
+    expect.soft(exportTasksToCSV(tasks)).toContain(',2027-01-15,');
+    expect.soft(exportTasksToMarkdown(tasks)).toContain('(due: 2027-01-15)');
+    expect(writeText).toHaveBeenCalledWith('Ship the thing - Due: 2027-01-15');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
