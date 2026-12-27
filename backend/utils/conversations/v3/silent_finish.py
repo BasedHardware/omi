@@ -86,17 +86,18 @@ def rows_for_sources(uid, recordings, existing, planned):
                 'home_hidden': False,
                 'home_hidden_reason': 'manual_end',
                 'kind': 'conversation',
+                'structured': (
+                    {'title': TRANSCRIPT_UNAVAILABLE_TITLE, 'overview': TRANSCRIPT_UNAVAILABLE_OVERVIEW}
+                    if unavailable
+                    else {'title': NO_SPEECH_TITLE}
+                ),
                 **(
                     {
-                        'structured': {
-                            'title': TRANSCRIPT_UNAVAILABLE_TITLE,
-                            'overview': TRANSCRIPT_UNAVAILABLE_OVERVIEW,
-                        },
                         'v3_transcript_unavailable': True,
                         'v3_transcript_unavailable_revision': source['record_upload_revision'],
                     }
                     if unavailable
-                    else {'structured': {'title': NO_SPEECH_TITLE}}
+                    else {}
                 ),
                 'transcript_segments': [],
                 'recording_pieces': pieces,
