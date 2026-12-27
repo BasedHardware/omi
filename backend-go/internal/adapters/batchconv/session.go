@@ -15,7 +15,10 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-const sessionBinding = "sync_batch_session_id"
+const (
+	sessionBinding  = "sync_batch_session_id"
+	sessionRevision = "sync_batch_session_revision"
+)
 
 // SessionWriter publishes session conversations with document and privacy fences.
 type SessionWriter struct {
@@ -116,7 +119,7 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		}
 		if live != "" && !outsideNative(fields, row) {
 			target = session.Conversation{ID: live, Live: true, Protection: value[string](fields, "data_protection_level")}
-			return s.bindLive(tx, path, row, live)
+			return s.bindLive(tx, path, row, live, fields)
 		}
 		return s.createSessionPlaceholder(tx, path, user, row, fields, &target)
 	})
@@ -224,7 +227,7 @@ func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row sessio
 		},
 		Orders: []docstore.ScanOrder{{Field: "started_at", Descending: true}},
 		Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
-			"record_lane_owner", "record_audio_closed", "is_locked", "data_protection_level", sessionBinding}}
+			"record_lane_owner", "record_audio_closed", "is_locked", "data_protection_level", sessionBinding, sessionRevision}}
 	var id string
 	var fields map[string]any
 	reads := 0
