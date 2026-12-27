@@ -187,8 +187,9 @@ Existing deletion seams to preserve and exercise are:
   driver or PG failure raises into retry. Keep target configuration and PG
   reachability in every deletion executor until all retained copies retire.
 - `DualStore.purge_owner_now`: reconciles owner-linked and owner-keyed rows
-  plus shared scheduler/pull-claim/GPU state under the purge barrier. Its
-  second scan covers only an old copier that finishes within its bounded
+  plus shared scheduler and pull-claim state under the purge barrier. It
+  deletes retained GPU reservations from PostgreSQL in bounded chunks, leaving
+  the legacy Firestore rows untouched. Its second scan covers only an old copier that finishes within its bounded
   settle window. It does not prove arbitrary old binaries cannot recreate data.
 
 `tests/integration/test_jobstore_purge_postgres.py` exercises account and

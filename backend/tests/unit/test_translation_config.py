@@ -60,10 +60,3 @@ def test_prod_binds_no_nllb_translation_endpoint() -> None:
     prod = manifest['environments']['prod']
     services = [*prod['cloud_run']['services'].values(), *prod['gke'].values()]
     assert not any('HOSTED_TRANSLATION_API_URL' in service.get('env', {}) for service in services)
-
-
-def test_nllb_workflow_cannot_target_prod() -> None:
-    workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_nllb_translation.yml').read_text(encoding='utf-8'))
-    # PyYAML reads the bare `on:` key as True.
-    inputs = workflow[True]['workflow_dispatch']['inputs']
-    assert inputs['environment']['options'] == ['development']

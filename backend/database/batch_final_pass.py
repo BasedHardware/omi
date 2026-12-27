@@ -1,24 +1,54 @@
 """Read-only, privacy-fenced references for enrichment's batch final pass."""
 
 import hashlib
+import time
 from datetime import datetime, timezone
 from typing import NoReturn
 
+from google.api_core.exceptions import InternalServerError, ResourceExhausted, ServiceUnavailable
+
+from config.batch_conversation_speakers import v3_sources_enabled
 from config.policy import ProjectionPolicy
 from database._client import get_firestore_client
 from utils.batch_pipeline.contracts import WorkItem, ProjectionBinding
 from utils.conversations.final_pass_errors import REFERENCE_REASONS
 
 SOURCE_FENCE_FIELDS = ('claims', 'deleted_spans', 'deleted', 'is_locked')
+SOURCE_FENCE_RETRY_SECONDS = 0.1
 
 
-def source_recording_fence(uid, recording_id, *, firestore_client=None):
+def source_recording_fence(uid, recording_id, *, firestore_client=None, transaction=None):
     """The fields that bound a v3 row's hold on one of its source recordings (claims, deleted spans, deleted,
     locked), read without decoding the transcript. None when the recording is gone."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(recording_id)
-    snapshot = ref.get(field_paths=list(SOURCE_FENCE_FIELDS))
+    snapshot = ref.get(field_paths=list(SOURCE_FENCE_FIELDS), transaction=transaction)
     return (snapshot.to_dict() or {}) if snapshot.exists else None
+
+
+def source_recording_fences(uid, recording_ids, *, timeout, firestore_client=None) -> dict:
+    """``source_recording_fence`` of several recordings in one bounded read. A recording that is gone has no entry.
+
+    One passing server error is read again inside the same ``timeout``. The SDK's own retry is off: it also retries
+    a spent timeout, for up to minutes, which would outlast the caller's limit.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    recordings = client.collection('users').document(uid).collection('conversations')
+    refs = [recordings.document(recording_id) for recording_id in recording_ids]
+    started = time.monotonic()
+
+    def read(seconds):
+        snapshots = client.get_all(refs, field_paths=list(SOURCE_FENCE_FIELDS), timeout=seconds, retry=None)
+        return {snapshot.id: snapshot.to_dict() or {} for snapshot in snapshots if snapshot.exists}
+
+    try:
+        return read(timeout)
+    except (InternalServerError, ResourceExhausted, ServiceUnavailable):
+        left = timeout - (time.monotonic() - started) - SOURCE_FENCE_RETRY_SECONDS
+        if left <= 0:
+            raise
+    time.sleep(SOURCE_FENCE_RETRY_SECONDS)
+    return read(left)
 
 
 class ReferenceUnavailable(ValueError):
@@ -30,6 +60,23 @@ class ReferenceUnavailable(ValueError):
         self.outcome = outcome
         self.reason = reason or outcome
         super().__init__(self.reason)
+
+
+def receipt_sources(conversation) -> tuple[str, ...]:
+    """Recordings a conversations-v3 row was built from: their projection receipts are this row's (empty when
+    ``BATCH_FINAL_PASS_V3_SOURCES_ENABLED`` is false)."""
+    if not v3_sources_enabled():
+        return ()
+    return tuple(sorted({str(rid) for rid in (getattr(conversation, 'v3_recording_ids', None) or []) if rid}))
+
+
+def source_epoch(value) -> float:
+    if isinstance(value, datetime):
+        return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).timestamp()
+    if isinstance(value, (int, float)):
+        return float(value)
+    parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp()
 
 
 def receipt_owners(conversation_id, source_ids=()) -> frozenset:
@@ -92,6 +139,11 @@ def load_reference(store, uid, unit, conversation_id, *, read_budget=None, sourc
                 unavailable('uri_mismatch')
             key = hashlib.sha256(f"{unit}\0{reference.split('#')[0]}".encode()).hexdigest()
             metadata = tx.get('artifacts', key)
+            if not metadata and result.get('expires_at'):
+                # Completion armed retention (``expires_at`` on the result), and cleanup deletes the
+                # object and then its receipt 24 h later (SCA-8001): the same expiry a cleaned receipt
+                # reported before, not missing coverage.
+                raise ReferenceUnavailable('skipped_expired', 'artifact_cleaned')
             if not metadata:
                 unavailable('artifact_row_missing')
             for matches, reason in (

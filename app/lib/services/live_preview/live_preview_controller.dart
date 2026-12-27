@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
@@ -176,6 +177,17 @@ class LivePreviewController extends ChangeNotifier {
   /// Packets decoded per event-loop turn before yielding.
   final int maxPacketsPerTurn;
 
+  bool get engineUnavailable => _start != null && !_start!.running;
+  bool _vendorFallbackActive = false;
+  bool get vendorFallbackActive => _vendorFallbackActive;
+
+  void enableVendorFallback() {
+    if (_phase != LivePreviewPhase.unavailable || !engineUnavailable) return;
+    _vendorFallbackActive = true;
+    _phase = LivePreviewPhase.streaming;
+    notifyListeners();
+  }
+
   LivePreviewPhase _phase = LivePreviewPhase.inactive;
   LivePreviewPhase get phase => _phase;
   bool get admitted => _phase != LivePreviewPhase.inactive;
@@ -256,6 +268,11 @@ class LivePreviewController extends ChangeNotifier {
   /// the same priority the screens use: what the phone was showing for the conversation being ended.
   List<LivePreviewLine> wordsUntil(DateTime endedAt) =>
       List.unmodifiable(LiveWordsCut.within(_mergedLines(), from: _cutAt, before: endedAt));
+
+  /// The same stretch as [wordsUntil], from the streaming recogniser alone: the words the End request
+  /// carries (`live_tail`). The phone's own recogniser's words stay on the screen and go nowhere.
+  List<LivePreviewLine> vendorWordsUntil(DateTime endedAt) =>
+      List.unmodifiable(LiveWordsCut.within(_vendorLines, from: _cutAt, before: endedAt));
 
   /// A conversation was ended at [endedAt] (the instant the End request carries): from now on [lines]
   /// holds only words spoken at or after it, split per word.
@@ -357,11 +374,13 @@ class LivePreviewController extends ChangeNotifier {
   /// Whether this client may declare `local_preview=enabled` (kill switch).
   Future<bool> requestAllowed() => _requestAllowed();
 
-  // Why the recogniser runs: the server's grant ([admit]), or, under reliability experiment
-  // `vendor_recognizer_on_opened_app`, capture being active with the app in front ([setFrontCapture]).
-  // It stops when neither holds. Without the experiment only the grant is ever set.
+  // Why the recogniser runs: the server's grant ([admit]); under reliability experiment
+  // `vendor_recognizer_on_opened_app`, capture being active with the app in front ([setFrontCapture]);
+  // or a screen showing live words of its own ([setScreenCapture], onboarding's first conversation).
+  // It stops when none holds. Without the experiment or such a screen only the grant is ever set.
   bool _grantAdmitted = false;
   bool _frontAdmitted = false;
+  bool _screenAdmitted = false;
 
   /// The recogniser runs (also) because capture is active and the app is in front.
   bool get frontAdmitted => _frontAdmitted;
@@ -375,7 +394,20 @@ class LivePreviewController extends ChangeNotifier {
     liveWordsLog?.call('own_recogniser_front', {'active': active, 'granted': _grantAdmitted, 'phase': _phase.name});
     if (active) {
       if (_phase == LivePreviewPhase.inactive) _begin(language);
-    } else if (!_grantAdmitted) {
+    } else if (!_grantAdmitted && !_screenAdmitted) {
+      _end();
+    }
+  }
+
+  /// A screen that shows live words of its own (onboarding's first conversation) is listening, or no
+  /// longer. Starts the recogniser without the server's grant, display only: audio routing and the
+  /// `local_preview` declaration are not touched, and the server's transcript stays the record.
+  void setScreenCapture(bool active, {required String language}) {
+    if (_screenAdmitted == active) return;
+    _screenAdmitted = active;
+    if (active) {
+      if (_phase == LivePreviewPhase.inactive) _begin(language);
+    } else if (!_grantAdmitted && !_frontAdmitted) {
       _end();
     }
   }
@@ -383,11 +415,44 @@ class LivePreviewController extends ChangeNotifier {
   /// The server admitted this socket session. Starts (or keeps) the engine.
   void admit({required String language}) {
     _grantAdmitted = true;
-    if (_phase != LivePreviewPhase.inactive) return;
-    _begin(language);
+    // The foreground vendor lane may have skipped Apple's probe for auto language.
+    final retryAutomatic = _phase == LivePreviewPhase.unavailable &&
+        _start?.reason == LivePreviewReason.localeUnsupported &&
+        _canResolveAutomaticOnIOS(language);
+    if (_phase == LivePreviewPhase.inactive || retryAutomatic) _begin(language);
+  }
+
+  // Whether someone can see the preview. In the background the recogniser is stopped: it is display only,
+  // and decoding a locked phone's audio costs more CPU than capture itself.
+  bool _visible = true;
+  AppLifecycleListener? _lifecycle;
+
+  /// Follow the app's lifecycle with [setVisible] until [dispose]. A start in the background has no
+  /// lifecycle state yet, and that is not visible.
+  void followLifecycle() {
+    _lifecycle ??= AppLifecycleListener(onStateChange: _onLifecycle);
+    _onLifecycle(WidgetsBinding.instance.lifecycleState);
+  }
+
+  void _onLifecycle(AppLifecycleState? state) =>
+      setVisible(state == AppLifecycleState.resumed || state == AppLifecycleState.inactive);
+
+  /// Stops the recogniser while the preview cannot be seen and starts it again when it can. The admission,
+  /// the lines and the End cuts stay. The new run gets its own audio clock, so the first words after an
+  /// hour in the background are not timed an hour early.
+  void setVisible(bool visible) {
+    if (_visible == visible) return;
+    _visible = visible;
+    if (_vendorFallbackActive || _phase == LivePreviewPhase.inactive || _phase == LivePreviewPhase.unavailable) return;
+    final generation = ++_generation;
+    _stopEngine();
+    _phase = LivePreviewPhase.starting;
+    notifyListeners();
+    _startEngine(generation);
   }
 
   void _begin(String language) {
+    _vendorFallbackActive = false;
     final generation = ++_generation;
     _language = language;
     _failedEngines.clear();
@@ -405,12 +470,19 @@ class LivePreviewController extends ChangeNotifier {
   /// the next engine is allowed; a second failure is the no-engine state.
   final Set<LivePreviewEngineKind> _failedEngines = {};
 
+  bool _canResolveAutomaticOnIOS(String language) =>
+      platform == LivePreviewPlatform.ios && OwnDraftLanguage.isAutomatic(language);
+
   void _startEngine(int generation) {
+    if (!_visible) return; // [setVisible] starts it.
     _serial = _serial.then((_) async {
       if (generation != _generation) return;
       // Reliability experiment live_words_cascade: no draft from the phone's recogniser for a language
       // it cannot do; the session is the same calm no-engine state an unsupported locale gives.
-      final start = ownDraftAllowed(_language)
+      // An admitted iOS batch preview has no vendor draft. Let Apple resolve
+      // the phone language and installed fallback for an automatic request.
+      final resolveAutomatic = _grantAdmitted && _canResolveAutomaticOnIOS(_language);
+      final start = (resolveAutomatic || ownDraftAllowed(_language))
           ? await _engine.start(_language, exclude: Set.of(_failedEngines))
           : const LivePreviewStart.none(LivePreviewReason.localeUnsupported);
       if (generation != _generation) {
@@ -453,9 +525,10 @@ class LivePreviewController extends ChangeNotifier {
   /// Admission ended (socket closed, server revoked, reconnecting). Lines are
   /// kept so a quick re-admission within the same capture continues them.
   void revoke() {
+    _vendorFallbackActive = false;
     _grantAdmitted = false;
     // Capture in front keeps the recogniser (reliability experiment vendor_recognizer_on_opened_app).
-    if (_frontAdmitted) return;
+    if (_frontAdmitted || _screenAdmitted) return;
     _end();
   }
 
@@ -467,12 +540,18 @@ class LivePreviewController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The same capture goes on under a new session. Capture still reads as recording, so a screen that
+  /// shows live words would never ask again: it keeps its recogniser and lines.
+  void rollCapture() => _screenAdmitted ? revoke() : endCapture();
+
   /// The capture ended (stop, account change, dispose): the record replaces the
   /// preview through the conversation list's normal refresh, so drop it all.
   void endCapture() {
+    _vendorFallbackActive = false;
     final hadState = _phase != LivePreviewPhase.inactive || _lines.isNotEmpty || _vendorLines.isNotEmpty;
     _grantAdmitted = false;
     _frontAdmitted = false;
+    _screenAdmitted = false;
     _generation++;
     _phase = LivePreviewPhase.inactive;
     _stopEngine();
@@ -530,9 +609,14 @@ class LivePreviewController extends ChangeNotifier {
   /// The packet is copied; capture's own bytes are never touched.
   void onPendantPacket(List<int> packet, BleAudioCodec codec) {
     if (!_feeding || packet.length <= 3) return;
+    onCaptureFrame(packet.sublist(3), codec);
+  }
+
+  void onCaptureFrame(List<int> payload, BleAudioCodec codec) {
+    if (!_feeding || payload.isEmpty) return;
     final isOpus = codec.isOpusSupported();
     if (!isOpus && codec != BleAudioCodec.pcm16) return;
-    _enqueue(_PreviewAudio(Uint8List.fromList(packet.sublist(3)), opus: isOpus, receivedAt: _now()));
+    _enqueue(_PreviewAudio(Uint8List.fromList(payload), opus: isOpus, receivedAt: _now()));
   }
 
   /// Phone-mic tap: PCM16 16 kHz mono.
@@ -966,6 +1050,7 @@ class LivePreviewController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     endCapture();
     notes.dispose();
     super.dispose();

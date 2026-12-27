@@ -16,6 +16,7 @@ import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/fully_charged_alert_gate.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/services/services.dart';
 
 class _ChargingTransport implements DeviceTransport {
@@ -251,6 +252,40 @@ void main() {
 
     transport.batteryNotifications.add([80]);
     expect(provider.settingsBatteryLevel, 80);
+  });
+
+  testWidgets('the low-battery alert fires below 20%, or below the tuned percent', (tester) async {
+    final transport = _ChargingTransport()..value = [0];
+    final provider = _provider(transport, []);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    addTearDown(() async {
+      await SharedPreferencesUtil().remove('uid');
+      await SharedPreferencesUtil().remove(RetentionTuning.cacheKey);
+      RetentionTuning.resetForTesting();
+    });
+    provider.connectedDevice = _device();
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    await provider.initiateBleBatteryListener();
+    await tester.pump();
+
+    transport.batteryNotifications.add([40]);
+    transport.batteryNotifications.add([20]);
+    expect(provider.hasLowBatteryAlertedForTesting, isFalse);
+    transport.batteryNotifications.add([19]);
+    expect(provider.hasLowBatteryAlertedForTesting, isTrue);
+
+    await SharedPreferencesUtil().saveString('uid', 'owner');
+    RetentionTuning.resetForTesting();
+    RetentionTuning.apply({'low_battery_percent': 10}, report: (_) {});
+    transport.batteryNotifications.add([40]);
+    expect(provider.hasLowBatteryAlertedForTesting, isFalse);
+    transport.batteryNotifications.add([12]);
+    expect(provider.hasLowBatteryAlertedForTesting, isFalse);
+    transport.batteryNotifications.add([9]);
+    expect(provider.hasLowBatteryAlertedForTesting, isTrue);
   });
 
   testWidgets('charging again drops an in-flight check and restarts the settle wait', (tester) async {
@@ -534,7 +569,8 @@ void _batteryDisplayGuardTests() {
     await tester.pump(const Duration(minutes: 1));
   });
 
-  testWidgets('a flat near-empty reading turns into a stuck reading after ten minutes', (tester) async {
+  testWidgets('a near-empty reading is hidden at once and turns into a stuck reading after ten minutes',
+      (tester) async {
     final transport = _ChargingTransport()..value = [0];
     final clock = _Clock();
     final provider = guarded(transport, clock);
@@ -546,7 +582,9 @@ void _batteryDisplayGuardTests() {
     await provider.initiateChargingStatusListener();
     await provider.initiateBleBatteryListener();
     transport.batteryNotifications.add([1]);
-    expect(provider.displayBatteryLevel, 1);
+    expect(provider.displayBatteryLevel, -1, reason: 'a near-empty reading waits for a fall on this connection');
+    expect(provider.batteryHideReason, BatteryHideReason.unconfirmed);
+    expect(provider.batteryReadingStuck, isFalse, reason: 'no restart advice before it has stayed flat');
 
     var notified = 0;
     provider.addListener(() => notified++);
@@ -555,7 +593,7 @@ void _batteryDisplayGuardTests() {
     expect(provider.displayBatteryLevel, -1);
     expect(provider.batteryHideReason, BatteryHideReason.flat);
     expect(provider.batteryReadingStuck, isTrue);
-    expect(notified, greaterThan(0), reason: 'the UI wakes when the reading turns stale');
+    expect(notified, greaterThan(0), reason: 'the UI wakes for the restart hint although the number stays hidden');
 
     transport.batteryNotifications.add([93]);
     expect(provider.displayBatteryLevel, 93);
@@ -608,7 +646,7 @@ void _batteryDisplayGuardTests() {
     expect(provider.hasLowBatteryAlertedForTesting, isFalse);
   });
 
-  testWidgets('a near-empty reading defers the low-battery alert until it falls', (tester) async {
+  testWidgets('a near-empty reading stays hidden and defers the low-battery alert until it falls', (tester) async {
     final transport = _ChargingTransport()..value = [0];
     final clock = _Clock();
     final provider = guarded(transport, clock);
@@ -620,9 +658,10 @@ void _batteryDisplayGuardTests() {
     await provider.initiateChargingStatusListener();
     await provider.initiateBleBatteryListener();
     transport.batteryNotifications.add([4]);
-    expect(provider.displayBatteryLevel, 4);
+    expect(provider.displayBatteryLevel, -1);
     expect(provider.hasLowBatteryAlertedForTesting, isFalse, reason: 'it may still turn out stuck');
     transport.batteryNotifications.add([3]);
+    expect(provider.displayBatteryLevel, 3);
     expect(provider.hasLowBatteryAlertedForTesting, isTrue);
     transport.batteryNotifications.add([15]);
     await tester.pump(const Duration(minutes: 11));

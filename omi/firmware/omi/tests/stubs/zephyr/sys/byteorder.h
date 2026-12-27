@@ -38,5 +38,16 @@ static inline uint64_t sys_get_be64(const uint8_t src[8])
     }
     return v;
 }
+static inline void sys_put_le32(uint32_t val, uint8_t dst[4])
+{
+    dst[0] = (uint8_t) val;
+    dst[1] = (uint8_t) (val >> 8);
+    dst[2] = (uint8_t) (val >> 16);
+    dst[3] = (uint8_t) (val >> 24);
+}
+static inline uint32_t sys_get_le32(const uint8_t src[4])
+{
+    return ((uint32_t) src[3] << 24) | ((uint32_t) src[2] << 16) | ((uint32_t) src[1] << 8) | src[0];
+}
 
 #endif

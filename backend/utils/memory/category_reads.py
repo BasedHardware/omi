@@ -4,6 +4,7 @@ from typing import Any, Callable
 
 from fastapi import HTTPException
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 
@@ -40,6 +41,10 @@ def read_category_window(
     except ListReadBudgetExhausted as exc:
         if budget is not None:
             budget.mark_exhausted(exc.reason)
+    except ConversationMarkersUnavailable:
+        if budget is None or budget.route != 'developer-memories' or len(matched) <= offset:
+            raise
+        budget.mark_partial()
     if not exhausted and len(matched) < target and budget is not None and not budget.truncated:
         budget.mark_exhausted('documents')
     return matched[max(0, offset) : target]

@@ -141,6 +141,7 @@ class Endpointer:
         if self._in_speech and self._pending.size:
             self._utterance.append(self._pending)
         self._position += self._pending.size
+        self._pre_roll.clear()
         self._pending = np.zeros(0, dtype=np.float32)
         return self._close()
 
@@ -406,13 +407,23 @@ def build_app(
         active["streams"] += 1
         endpointer = Endpointer(vad_factory())
         finalize = False
+        dropped_before_flush = 0
         pending: asyncio.Queue[Utterance | None] = asyncio.Queue()
 
-        async def decode() -> None:
+        async def decode(
+            queue: asyncio.Queue[Utterance | None],
+            previous: "asyncio.Task[None] | None" = None,
+            dropped: int = 0,
+        ) -> None:
             # Beside the reader, never inside it: aiohttp answers the client's keepalive ping only
             # from receive(), so a reader that waited on the model stopped answering, and the
             # backend closed the socket (1006, keepalive ping timeout) while a sync backlog decoded.
-            while (utterance := await pending.get()) is not None:
+            if previous is not None:
+                await previous
+                if websocket.closed:
+                    return
+                await websocket.send_json({"type": "flush_failed" if dropped else "flushed"})
+            while (utterance := await queue.get()) is not None:
                 segment = await _live_segment(transcriber, live_executor, utterance)
                 if websocket.closed:
                     return  # nobody can receive the rest; stop holding live priority on the model
@@ -423,13 +434,11 @@ def build_app(
                 except ConnectionResetError:
                     return
 
-        decoder = asyncio.create_task(decode())
+        decoder = asyncio.create_task(decode(pending))
 
         def decoder_ended(task: "asyncio.Task[None]") -> None:
             if not task.cancelled() and task.exception() is not None:
-                logger.error(
-                    "harness_local_stt event=decode_failed exception_type=%s", type(task.exception()).__name__
-                )
+                logger.error("harness_local_stt event=decode_failed exception_type=%s", type(task.exception()).__name__)
 
         decoder.add_done_callback(decoder_ended)
         logger.info("harness_local_stt event=stream_open sample_rate=%d", sample_rate)
@@ -440,7 +449,17 @@ def build_app(
                     if decoder.done():
                         break  # the decoder died (logged): stop buffering audio nobody will decode
                     for utterance in endpointer.feed(resample(pcm16_to_float(message.data), sample_rate)):
-                        enqueue_live(pending, utterance)
+                        dropped_before_flush += enqueue_live(pending, utterance)
+                elif message.type == WSMsgType.TEXT and message.data == "flush":
+                    # Drain the existing FIFO, including the current partial utterance. Keep
+                    # the endpointer's sample clock across the cut on this connection.
+                    for utterance in endpointer.flush():
+                        pending.put_nowait(utterance)
+                    pending.put_nowait(None)
+                    pending = asyncio.Queue()
+                    decoder = asyncio.create_task(decode(pending, decoder, dropped_before_flush))
+                    dropped_before_flush = 0
+                    decoder.add_done_callback(decoder_ended)
                 elif message.type == WSMsgType.TEXT and message.data == "finalize":
                     finalize = True
                     break
@@ -457,6 +476,7 @@ def build_app(
         finally:
             if not decoder.done():
                 decoder.cancel()  # the client left: nobody reads what is still queued
+                await asyncio.gather(decoder, return_exceptions=True)
             active["streams"] -= 1
             logger.info("harness_local_stt event=stream_closed finalize=%s", finalize)
         return websocket

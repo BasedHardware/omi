@@ -9,6 +9,7 @@ import pytest
 
 from database import action_items as items
 from database import action_item_dedup as dedup
+from database.pinecone_provider_errors import ActionItemQueryThrottled
 from testing.import_isolation import load_module_fresh, stub_modules
 
 NOW = datetime(2026, 11, 3, tzinfo=timezone.utc)
@@ -56,16 +57,14 @@ class Query:
         ][: self.cap]
         self.reads.append((self.field, len(matches)))
         return [
-            SimpleNamespace(to_dict=lambda row=row: {k: v for k, v in row.items() if k in self.fields})
-            for row in matches
+            SimpleNamespace(id=str(i), to_dict=lambda row=row: {k: v for k, v in row.items() if k in self.fields})
+            for i, row in enumerate(matches)
         ]
 
 
 def probe(rows, excluded=None):
     reads = []
-    result = dedup.may_have_recent_dedup_candidates(
-        'owner', CUTOFF, excluded or set(), firestore_client=Query(rows, reads)
-    )
+    result = dedup.probe_recent_dedup_ids('owner', CUTOFF, excluded or set(), firestore_client=Query(rows, reads))
     return result, reads
 
 
@@ -82,7 +81,7 @@ def probe(rows, excluded=None):
 )
 def test_no_eligible_items_proves_empty(rows):
     result, reads = probe(rows)
-    assert result is False
+    assert result == []
     assert len(reads) == 2
 
 
@@ -101,18 +100,18 @@ def test_no_eligible_items_proves_empty(rows):
     ],
 )
 def test_recent_open_and_legacy_rows_keep_pinecone(row):
-    assert probe([row])[0] is True
+    assert probe([row])[0] == ['0']
 
 
 def test_excluded_conversations_and_merge_sources():
     rows = [{'created_at': NOW, 'conversation_id': cid} for cid in ('current', 'source')]
-    assert probe(rows, {'current', 'source'})[0] is False
-    assert probe(rows + [{'created_at': NOW, 'conversation_id': 'other'}], {'current', 'source'})[0] is True
+    assert probe(rows, {'current', 'source'})[0] == []
+    assert probe(rows + [{'created_at': NOW, 'conversation_id': 'other'}], {'current', 'source'})[0] == ['0', '1', '2']
 
 
 def test_scan_exhaustion_is_inconclusive_and_bounded():
     result, reads = probe([{'completed': True, 'updated_at': NOW} for _ in range(100)])
-    assert result is True
+    assert result == [str(i) for i in range(8)]
     assert reads == [('updated_at', 8)]
 
 
@@ -138,7 +137,7 @@ def flow(context, monkeypatch):
 
 def test_empty_pool_skips_pinecone_and_hydration(flow, monkeypatch):
     context, pinecone, hydrate = flow
-    monkeypatch.setattr(context, 'may_have_recent_dedup_candidates', lambda *a: False)
+    monkeypatch.setattr(context, 'probe_recent_dedup_ids', lambda *a: [])
     assert context.fetch_dedup_candidates_for_query('owner', 'query') == []
     pinecone.assert_not_called()
     hydrate.assert_not_called()
@@ -146,7 +145,7 @@ def test_empty_pool_skips_pinecone_and_hydration(flow, monkeypatch):
 
 def test_nonempty_pool_keeps_existing_query_and_order(flow, monkeypatch):
     context, pinecone, hydrate = flow
-    monkeypatch.setattr(context, 'may_have_recent_dedup_candidates', lambda *a: True)
+    monkeypatch.setattr(context, 'probe_recent_dedup_ids', lambda *a: ['task'])
     result = context.fetch_dedup_candidates_for_query('owner', 'query')
     assert result == hydrate.return_value
     pinecone.assert_called_once_with('owner', 'query', threshold=0.6, limit=10)
@@ -154,7 +153,7 @@ def test_nonempty_pool_keeps_existing_query_and_order(flow, monkeypatch):
 
 def test_probe_error_retains_pinecone(flow, monkeypatch):
     context, pinecone, hydrate = flow
-    monkeypatch.setattr(context, 'may_have_recent_dedup_candidates', Mock(side_effect=RuntimeError('unavailable')))
+    monkeypatch.setattr(context, 'probe_recent_dedup_ids', Mock(side_effect=RuntimeError('unavailable')))
     fallback = Mock()
     monkeypatch.setattr(context, 'record_fallback', fallback)
     assert context.fetch_dedup_candidates_for_query('owner', 'query') == hydrate.return_value
@@ -164,8 +163,8 @@ def test_probe_error_retains_pinecone(flow, monkeypatch):
 
 def test_exclusions_reach_probe_and_hydrated_filter(flow, monkeypatch):
     context, _, hydrate = flow
-    check = Mock(return_value=True)
-    monkeypatch.setattr(context, 'may_have_recent_dedup_candidates', check)
+    check = Mock(return_value=['task'])
+    monkeypatch.setattr(context, 'probe_recent_dedup_ids', check)
     conversation = SimpleNamespace(
         id='current', external_data={'merge_metadata': {'source_conversation_ids': ['source']}}
     )
@@ -178,7 +177,118 @@ def test_exclusions_reach_probe_and_hydrated_filter(flow, monkeypatch):
 def test_blank_query_reads_nothing(flow, monkeypatch):
     context, pinecone, _ = flow
     check = Mock()
-    monkeypatch.setattr(context, 'may_have_recent_dedup_candidates', check)
+    monkeypatch.setattr(context, 'probe_recent_dedup_ids', check)
     assert context.fetch_dedup_candidates_for_query('owner', '  ') == []
     check.assert_not_called()
     pinecone.assert_not_called()
+
+
+def test_throttle_uses_one_fresh_owner_batch_and_only_mentioned_open_tasks(flow, monkeypatch):
+    context, pinecone, hydrate = flow
+    pinecone.side_effect = ActionItemQueryThrottled
+    fallback = Mock()
+    monkeypatch.setattr(context, 'record_fallback', fallback)
+    now = datetime.now(timezone.utc)
+    rows = [
+        {'created_at': now, 'description': 'Buy milk', **extra}
+        for extra in (
+            {'conversation_id': 'current'},
+            {'conversation_id': 'source'},
+            {'completed': True},
+            {'deleted': True},
+            {'is_locked': True},
+            {'updated_at': now - timedelta(days=8)},
+            {'description': 'Buy mil'},
+            {'created_at': now.isoformat()},
+        )
+    ]
+    client = Mock()
+    tasks = client.collection.return_value.document.return_value.collection.return_value
+    tasks.document.side_effect = lambda key: key
+    tasks.order_by.side_effect = Query(rows, []).order_by
+    client.get_all.return_value = [SimpleNamespace(exists=True, to_dict=lambda row=row: row) for row in rows]
+    monkeypatch.setattr(dedup, 'get_firestore_client', lambda: client)
+    conversation = SimpleNamespace(
+        id='current', external_data={'merge_metadata': {'source_conversation_ids': ['source']}}
+    )
+
+    assert context.fetch_dedup_candidates_for_query('owner', 'Please buy MILK.', conversation) == [
+        {'description': 'Buy milk'}
+    ]
+    pinecone.assert_called_once()
+    hydrate.assert_not_called()
+    client.collection.return_value.document.assert_called_with('owner')
+    client.get_all.assert_called_once()
+    args, kwargs = client.get_all.call_args
+    assert args[0] == [str(i) for i in range(8)]
+    assert kwargs['timeout'] == 1 and kwargs['retry'] is dedup.FIRESTORE_NO_RETRY
+    assert {
+        'description',
+        'deleted',
+        'is_locked',
+        'conversation_id',
+        'completed',
+        'status',
+        'updated_at',
+        'created_at',
+    } == set(kwargs['field_paths'])
+    fallback.assert_called_once_with(
+        component='conversation_notes',
+        from_mode='pinecone',
+        to_mode='dedup_probe',
+        reason='provider_429',
+        outcome='degraded',
+    )
+
+
+@pytest.mark.parametrize(
+    'rows',
+    [
+        [],
+        [{'description': 'Buy flowers'}],
+        [{'description': 'milk'}],
+        [{'description': 'Buy milk', 'status': 'cancelled'}],
+        [{'description': 'Buy milk', 'status': 'superseded'}],
+        TimeoutError(),
+    ],
+)
+def test_throttle_without_relevant_context_fails_open_once(flow, monkeypatch, rows):
+    context, pinecone, hydrate = flow
+    pinecone.side_effect = ActionItemQueryThrottled
+    monkeypatch.setattr(context, 'probe_recent_dedup_ids', lambda *a: ['task'])
+    read = (
+        Mock(side_effect=rows)
+        if isinstance(rows, Exception)
+        else Mock(return_value=[dict(row, created_at=datetime.now(timezone.utc)) for row in rows])
+    )
+    monkeypatch.setattr(context, 'read_dedup_probe_items', read)
+    fallback = Mock()
+    monkeypatch.setattr(context, 'record_fallback', fallback)
+    assert context.fetch_dedup_candidates_for_query('owner', 'Buy milk') == []
+    pinecone.assert_called_once()
+    hydrate.assert_not_called()
+    read.assert_called_once_with('owner', ['task'])
+    assert fallback.call_args.kwargs['to_mode'] == 'none'
+
+
+def test_empty_vector_result_does_not_expand_into_recent_tasks(flow, monkeypatch):
+    context, pinecone, hydrate = flow
+    pinecone.return_value = []
+    monkeypatch.setattr(context, 'probe_recent_dedup_ids', lambda *a: ['task'])
+    read = Mock()
+    monkeypatch.setattr(context, 'read_dedup_probe_items', read)
+    assert context.fetch_dedup_candidates_for_query('owner', 'Buy milk') == []
+    read.assert_not_called()
+    hydrate.assert_not_called()
+
+
+def test_failed_probe_and_throttle_do_not_scan_or_retry(flow, monkeypatch):
+    context, pinecone, hydrate = flow
+    monkeypatch.setattr(context, 'probe_recent_dedup_ids', Mock(side_effect=TimeoutError()))
+    client = Mock()
+    monkeypatch.setattr(dedup, 'get_firestore_client', client)
+    pinecone.side_effect = ActionItemQueryThrottled
+    assert context.fetch_dedup_candidates_for_query('owner', 'Buy milk') == []
+    pinecone.assert_called_once()
+    client.assert_not_called()
+    hydrate.assert_not_called()

@@ -118,8 +118,8 @@ def test_fixture_reproduces_the_pinned_pool():
     # window pins the fleet near its ceiling, which is what the live pool did
     # once the chain metric was served.
     series = _load()
-    # Pin the historical bounds too: today's lower ceiling cannot reproduce
-    # the original near-16 pin, and this witness must keep detecting that bug.
+    # Pin the historical bounds too: the production floor and ceiling (6/12) are not
+    # the 4/16 the bug ran under, and this witness must keep detecting that bug.
     config = dict(_config(), ready_target=16, chain_target=0.5, down_stab=1800, min_replicas=4, max_replicas=16)
     trace = _replay(series, _metrics(config, 'chain_2m_both_scrape_jobs'), config)
     assert len(trace) >= 180
@@ -151,9 +151,31 @@ def test_fleet_held_at_the_live_size_sheds_to_the_floor():
     config = _config()
     series = _load()
     trace = _replay(series, _metrics(config, _served_chain_column()), config, start=12)
-    assert next(i for i, replicas in enumerate(trace) if replicas <= config['min_replicas'] + 1) <= 60
+    # One worker in the first minute, then one per DOWN_PERIOD (70 minutes from 12 to 4 at floor 3).
+    shed = (12 - config['min_replicas'] - 2) * DOWN_PERIOD // STEP_SECONDS
+    assert next(i for i, replicas in enumerate(trace) if replicas <= config['min_replicas'] + 1) <= max(60, shed)
     assert config['min_replicas'] in trace
     assert trace[-1] <= config['min_replicas'] + 2
+
+
+def test_fleet_at_the_ceiling_sheds_to_the_floor_one_worker_per_ten_minutes():
+    # The test above starts at 12, the live size on that day. Start at the
+    # ceiling of 24 too (a target of 2026-12-01): on this quiet window nothing holds the
+    # extra workers, and the fleet gives one back every DOWN_PERIOD until it is on the floor.
+    # This replay starts with no retained recommendations; a live HPA first waits out its
+    # 1800 s stabilization window, so a real return to the floor takes up to 30 minutes longer.
+    # The ceiling is pinned here so that a ceiling rollback in the values leaves this reading in place.
+    config = dict(_config(), max_replicas=24)
+    series = _load()
+    trace = _replay(series, _metrics(config, _served_chain_column()), config, start=config['max_replicas'])
+    # The first worker goes in the first minute, then one per DOWN_PERIOD. From 24 to the
+    # floor of 3 takes 200 minutes, longer than the 3h window, so pin every step of the way.
+    expected = [
+        max(config['min_replicas'], config['max_replicas'] - 1 - minute * STEP_SECONDS // DOWN_PERIOD)
+        for minute in range(len(trace))
+    ]
+    assert trace == expected
+    assert trace[-1] <= config['min_replicas'] + 3
 
 
 def _step_load(ready_target, chain_window, config, minutes=90, step_at=10, base=1.1, high=5.8):
@@ -202,8 +224,15 @@ def test_current_bounds_absorb_the_measured_step_within_thirty_minutes():
     window = int(re.search(r'(\d+)m$', _served_chain_column().replace('_per_pod', '')).group(1))
     worst, caught = _step_load(config['ready_target'], window, config)
     before_worst, _ = _step_load(16, 2, dict(config, chain_target=0.5))
-    # Preserve the queue-wait comparison under the approved 4/8 bounds and verify
-    # the current bounds against the 30m target, not the historical 4/16 claim.
+    # Verify the current bounds against the 30m target, not the historical 4/16 claim.
     # This synthetic capacity model is not proof of deployed delivery latency.
-    assert worst <= before_worst + 1, (worst, before_worst)
+    # Floor 3 (SCA-5987, 2026-12-19) is the accepted cost of the step from the
+    # overnight floor: worst modelled wait 6.5 min (floor 6: 0.4, floor 4: 3.4),
+    # caught up in 12 min. The live falsifier is off-peak ready_to_text p95 up
+    # more than 30 s; rollback is floor 6. The signal shape still keeps within a
+    # minute of the old 2m chain signal from a floor of 4 or more.
+    assert worst <= 7, (worst, before_worst)
+    floor4 = dict(config, min_replicas=4)
+    worst4, _ = _step_load(config['ready_target'], window, floor4)
+    assert worst4 <= _step_load(16, 2, dict(floor4, chain_target=0.5))[0] + 1
     assert caught is not None and caught <= 30, caught

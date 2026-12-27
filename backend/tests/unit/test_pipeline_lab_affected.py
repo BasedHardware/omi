@@ -64,7 +64,7 @@ def test_self_check_fails_on_a_root_without_a_file(monkeypatch):
     [
         ('backend/utils/llm/goals.py', 'discard', 'closure'),  # product code the chain reaches
         ('backend/utils/conversations/process_conversation.py', 'discard', 'closure'),
-        ('backend/utils/sync/pipeline.py', 'transcribe', 'closure'),  # the sync lane's product scope
+        ('backend/utils/sync/legacy_segment_core.py', 'transcribe', 'closure'),  # the sync lane's product scope
         ('backend/utils/stt/local_vad.py', 'ingest', 'closure'),  # timeline VAD
         ('backend/testing/pipeline_lab/lanes/sync.py', 'transcribe', 'closure'),
         ('backend/testing/pipeline_lab/timeline/build.py', 'ingest', 'closure'),
@@ -109,6 +109,8 @@ AUDIO_SCENARIOS = [
     'speaker_owner_absent',
     'speaker_owner_and_person_finish',
     'speaker_partial_final_pass_keeps_voices',
+    'stt_route_declared_unsupported_language_gpu_refused',
+    'stt_route_declared_unsupported_language_vendor',
 ]
 SPEAKER_SCENARIOS = [
     'speaker_owner_absent',
@@ -135,7 +137,7 @@ SPEAKER_SCENARIOS = [
         ('backend/testing/pipeline_lab/scenario/audio.py', AUDIO_SCENARIOS, 'audio_file'),
         (
             'backend/testing/pipeline_lab/scenario/fixtures/audio/synthetic_two_voices.wav',
-            AUDIO_SCENARIOS[:1],
+            [name for name in AUDIO_SCENARIOS if name not in SPEAKER_SCENARIOS],
             'names it',
         ),
         ('backend/diarizer/batch_pipeline.py', AUDIO_SCENARIOS, 'measured'),  # the batch lane, audio only

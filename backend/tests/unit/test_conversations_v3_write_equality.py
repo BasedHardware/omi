@@ -15,6 +15,7 @@ from google.cloud import firestore
 
 from config.conversations_v3 import skip_unchanged_writes_enabled
 from database import conversations_v3_write_equality as equality
+from database import firestore_write_equality
 from utils.conversations import speaker_grouping_storage as grouping
 from utils.conversations.v3 import metrics
 from utils.encryption import encrypt
@@ -46,6 +47,22 @@ from utils.home_feed.projection import SCHEMA, reveal_display
 )
 def test_storage_value_equality(before, after, equal):
     assert equality.same_value(before, after) is equal
+
+
+@pytest.mark.parametrize(
+    ('left', 'right'),
+    [(1, True), (-0.0, 0.0), (2**64, 2**64), (float('nan'), float('nan')), ('\ud800', '\ud800')],
+)
+def test_compressed_nested_transcript_uses_firestore_literal_semantics(left, right):
+    def transcript(value):
+        return [{'text': 'line', 'extra': {'nested': [value]}}]
+
+    def blob(value):
+        return zlib.compress(json.dumps(transcript(value)).encode())
+
+    assert equality._same_transcript('synthetic', blob(left), blob(right)) == equality.same_value(
+        transcript(left), transcript(right)
+    )
 
 
 def test_missing_fields_and_transforms_are_not_equal_patches():
@@ -84,6 +101,26 @@ def test_projected_storage_compares_protected_content_without_losing_real_change
     assert not equality.same_conversation(uid, {**before, 'obsolete': None}, after)
     assert not equality.same_conversation(uid, before, {**after, 'data_protection_level': 'private'})
     assert not equality.same_conversation(uid, before, {**after, 'transcript_segments': {'path': 'different-pointer'}})
+
+
+def test_compact_list_evidence_skips_when_only_the_ciphertext_changes():
+    uid = 'synthetic'
+    payload = {'schema': SCHEMA, 'has_owner_speech': True, 'preview_prefix': None, 'duration_seconds': 4}
+
+    def sealed(body):
+        return encrypt(json.dumps(body, ensure_ascii=False, separators=(',', ':')), uid)
+
+    stored = {
+        'status': 'completed',
+        'home_list_transcript': sealed(payload),
+        'home_list_transcript_source_version': uuid4().hex,
+        'home_source_version': uuid4().hex,
+    }
+    planned = {'status': 'completed', 'home_list_transcript': sealed(payload)}
+    assert equality.same_conversation(uid, stored, planned)
+    changed = {**payload, 'duration_seconds': 5}
+    assert not equality.same_conversation(uid, stored, {'status': 'completed', 'home_list_transcript': sealed(changed)})
+    assert not equality.same_conversation(uid, stored, {'status': 'completed'})
 
 
 def test_sync_scrape_keeps_projection_histograms():
@@ -155,7 +192,7 @@ def test_unavailable_codec_counts_writes_and_reports_the_fallback_once():
     before = metrics.EQUALITY_UNAVAILABLE._value.get()
     with (
         patch.object(equality, '_fallback_reported', False),
-        patch.object(equality, 'encode_value', None),
+        patch.object(firestore_write_equality, 'encode_value', None),
         patch.object(equality, 'record_fallback') as fallback,
     ):
         assert not equality.same_value(1, 1)

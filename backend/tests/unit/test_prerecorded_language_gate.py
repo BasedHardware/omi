@@ -1,4 +1,4 @@
-"""Self-hosted language gate: shadow beside the vendor probe, cohort enforcement, safe fallback."""
+"""Self-hosted language gate: shadow beside the vendor probe, confident skip, safe fallback."""
 
 from io import BytesIO
 import logging
@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from config.prerecorded_language import language_gate_percent, self_lid_confidence_floor
+from config.prerecorded_language import self_lid_confidence_floor
 from utils.stt import batch_language as lid
 from utils.stt import language_gate as gate
 from utils.stt import pre_recorded as stt
@@ -91,7 +91,6 @@ def defaults(monkeypatch):
         'STT_PRERECORDED_LANGUAGE_GUARD_ENABLED',
         'STT_PRERECORDED_SHORT_LID_GUARD_ENABLED',
         'STT_PRERECORDED_LANGUAGE_GATE_SHADOW',
-        'STT_PRERECORDED_LANGUAGE_GATE_PERCENT',
         'STT_PRERECORDED_LANGUAGE_GATE_CONFIDENT_SKIP',
     ):
         monkeypatch.delenv(name, raising=False)
@@ -150,47 +149,17 @@ def test_dangerous_shadow_disagreement_is_logged_without_content(monkeypatch, ca
     assert 'vendor_language=ja' in caplog.text
 
 
-def test_arabic_canary_vendor_english_permission_is_refused_when_enforced(monkeypatch, tmp_path):
-    """Staging canary 10-22 05:29Z: Modulate called 6 s Arabic `en` at 0.9258 and selected Parakeet."""
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
-    wire = Wire(monkeypatch, vendor=('en', 0.9258145093917847), self_gate=gate_body('ar', 0.0003, 5.536, 0.9963))
-    path = tmp_path / 'arabic.wav'
-    path.write_bytes(wav(5.536))
-    assert lid.resolve_file('multi', path, selector=stt.get_prerecorded_service, cohort_key='uid-1')[0] == 'modulate'
-    assert wire.vendor_calls == []
-
-
-def test_enforced_supported_audio_goes_to_parakeet_without_the_vendor_probe(monkeypatch):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
-    wire = Wire(monkeypatch, vendor=('ja', 0.99), self_gate=gate_body('en', 0.996))
-    parakeet = Mock()
-    monkeypatch.setattr(stt, 'ParakeetPrerecordedProvider', lambda: parakeet)
-    multilingual = Mock(side_effect=AssertionError('supported speech must stay on Parakeet'))
-    monkeypatch.setattr(stt, 'ModulatePrerecordedProvider', multilingual)
-    assert stt.prerecorded_from_bytes(wav(), language='multi') is parakeet.transcribe_bytes.return_value
-    assert wire.vendor_calls == [] and len(wire.gate_calls) == 1
-
-
-@pytest.mark.parametrize('failure', [503, 500, httpx.ReadTimeout('slow'), 'malformed'])
-def test_enforced_gate_failure_falls_back_to_the_vendor_probe(monkeypatch, failure):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
-    if failure == 'malformed':
-        wire = Wire(monkeypatch, vendor=('ja', 0.99), self_gate={'route': 'parakeet'})
-    else:
-        wire = Wire(monkeypatch, vendor=('ja', 0.99), self_status=failure)
-    before = gate.ENFORCED.labels('prerecorded', 'vendor_fallback', 'und')._value.get()
-    decision = lid.resolve_language('multi', wav())
-    assert decision.evidence == 'audio_lid' and decision.language == 'ja' and not decision.parakeet_safe
-    assert len(wire.vendor_calls) == 1
-    assert gate.ENFORCED.labels('prerecorded', 'vendor_fallback', 'und')._value.get() == before + 1
+def self_verdict(audio, surface='batch'):
+    probe, seconds = lid.probe_wav(audio)
+    return lid._self_verdict(probe, seconds, surface)
 
 
 def test_service_route_is_not_trusted_over_the_backend_threshold(monkeypatch):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
     body = gate_body('en', 0.85)
     body['route'] = 'parakeet'
     Wire(monkeypatch, self_gate=body)
-    assert not lid.resolve_language('multi', wav()).parakeet_safe
+    verdict = self_verdict(wav())
+    assert not verdict.parakeet and not lid._self_decision(verdict).parakeet_safe
 
 
 @pytest.mark.parametrize(
@@ -210,9 +179,8 @@ def test_service_route_is_not_trusted_over_the_backend_threshold(monkeypatch):
     ],
 )
 def test_self_gate_threshold_by_measured_seconds(monkeypatch, seconds, p_supported, safe):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
     Wire(monkeypatch, self_gate=gate_body('en', p_supported, seconds))
-    assert lid.resolve_language('multi', wav(seconds)).parakeet_safe is safe
+    assert lid._self_decision(self_verdict(wav(seconds))).parakeet_safe is safe
 
 
 def test_unsupported_top_language_is_never_parakeet_even_with_high_p_supported():
@@ -221,24 +189,14 @@ def test_unsupported_top_language_is_never_parakeet_even_with_high_p_supported()
     assert not lid.LanguageDecision('pt', 0.97, 'self_lid', None).parakeet_safe
 
 
-def test_batch_intake_enforces_the_existing_percent_cohort(monkeypatch):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
-    wire = Wire(monkeypatch, vendor=('ja', 0.99), self_gate=gate_body('en', 0.99))
-    decision = lid.resolve_language('multi', wav(), surface='batch')
-    assert decision.evidence == 'self_lid' and decision.parakeet_safe
-    assert wire.vendor_calls == [] and len(wire.gate_calls) == 1
-
-
-def test_batch_intake_keeps_zero_percent_as_shadow_only(monkeypatch):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '0')
+def test_batch_intake_is_shadow_only(monkeypatch):
     wire = Wire(monkeypatch, vendor=('en', 0.99), self_gate=gate_body('ar', 0.0))
     decision = lid.resolve_language('multi', wav(), surface='batch')
     assert decision.evidence == 'audio_lid'
     assert len(wire.vendor_calls) == 1 and len(wire.gate_calls) == 1
 
 
-def test_pair_only_qualifier_ignores_enforcement_and_compares_identical_bounded_audio(monkeypatch):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
+def test_pair_only_qualifier_compares_identical_bounded_audio(monkeypatch):
     wire = Wire(monkeypatch, self_gate=gate_body('en', 0.99, 30))
     requests = []
     post = wire.post
@@ -263,85 +221,33 @@ def test_pair_only_qualifier_rechecks_permission_before_vendor(monkeypatch):
     assert len(wire.gate_calls) == 1 and wire.vendor_calls == []
 
 
-@pytest.mark.parametrize('enrolled', [True, False])
-def test_batch_percent_uses_one_owner_cohort_across_different_audio(monkeypatch, enrolled):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '5')
-    owner = next(f'uid-{i}' for i in range(1000) if gate.enforced_for(f'uid-{i}', b'') is enrolled)
-    Wire(monkeypatch, vendor=('ja', 0.99), self_gate=gate_body('en', 0.99))
-    for sample_value in range(1, 16):
-        audio = wav(sample_value=sample_value)
-        decision = lid.resolve_language('multi', audio, surface='batch', cohort_key=owner)
-        assert decision.evidence == ('self_lid' if enrolled else 'audio_lid')
-
-
 @pytest.mark.parametrize('language', ['en\n', ' en', 'en ', 'en_uk', '-en', 'en-', 'en--us', '12', 'e1', 'éé'])
-def test_malformed_self_language_falls_back_to_vendor(monkeypatch, language):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
+def test_malformed_self_language_is_no_verdict(monkeypatch, language):
     wire = Wire(monkeypatch, vendor=('ja', 0.99), self_gate=gate_body(language, 0.99))
-    decision = lid.resolve_language('multi', wav(), surface='batch', cohort_key='synthetic-owner')
-    assert decision.evidence == 'audio_lid' and decision.language == 'ja'
-    assert len(wire.gate_calls) == 1 and len(wire.vendor_calls) == 1
+    assert self_verdict(wav()) is None
+    assert len(wire.gate_calls) == 1
 
 
 def test_batch_short_floor_uses_the_local_probe_duration(monkeypatch):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
     # The service rounds its duration across the six-second boundary. Intake's
     # measured 5.99 seconds must still require the short 0.985 floor.
-    wire = Wire(monkeypatch, self_gate=gate_body('en', 0.98, 6.0))
-    decision = lid.resolve_language('multi', wav(5.99), surface='batch')
-    assert decision.evidence == 'self_lid' and not decision.parakeet_safe
-    assert wire.vendor_calls == []
+    Wire(monkeypatch, self_gate=gate_body('en', 0.98, 6.0))
+    verdict = self_verdict(wav(5.99))
+    assert verdict.audio_seconds < 6 and not lid._self_decision(verdict).parakeet_safe
 
 
 @pytest.mark.parametrize('reported_seconds', [True, float('nan'), 6.2, 0.5])
-def test_invalid_self_gate_duration_falls_back_to_vendor(monkeypatch, reported_seconds):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
+def test_invalid_self_gate_duration_is_no_verdict(monkeypatch, reported_seconds):
     wire = Wire(monkeypatch, vendor=('ja', 0.99), self_gate=gate_body('en', 0.99, reported_seconds))
-    decision = lid.resolve_language('multi', wav(), surface='batch')
-    assert decision.evidence == 'audio_lid' and decision.language == 'ja'
-    assert len(wire.gate_calls) == 1 and len(wire.vendor_calls) == 1
-
-
-def test_unsupported_self_gate_result_does_not_call_vendor_lid(monkeypatch):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
-    wire = Wire(monkeypatch, vendor=('en', 0.99), self_gate=gate_body('ar', 0.0))
-    decision = lid.resolve_language('multi', wav(), surface='batch')
-    assert decision.evidence == 'self_lid' and decision.language == 'ar'
-    assert not decision.parakeet_safe and wire.vendor_calls == []
-
-
-def test_batch_unknown_self_gate_result_does_not_use_vendor_lid(monkeypatch):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
-    wire = Wire(monkeypatch, vendor=('en', 0.99), self_gate=gate_body('und', 0.0))
-    decision = lid.resolve_language('multi', wav(), surface='batch')
-    assert decision.evidence == 'self_lid' and decision.language == 'und'
-    assert not decision.parakeet_safe and wire.vendor_calls == []
+    assert self_verdict(wav()) is None
+    assert len(wire.gate_calls) == 1
 
 
 def test_batch_unavailable_self_gate_falls_back_to_vendor(monkeypatch):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
     wire = Wire(monkeypatch, vendor=('ja', 0.99), self_status=503)
     decision = lid.resolve_language('multi', wav(), surface='batch')
     assert decision.evidence == 'audio_lid' and decision.language == 'ja'
     assert len(wire.gate_calls) == 1 and len(wire.vendor_calls) == 1
-
-
-@pytest.mark.parametrize('raw,value', [(None, 0), ('0', 0), ('5', 5), ('25', 25), ('100', 100), ('150', 100),
-                                       ('-3', 0), ('5%', 0), ('', 0), ('typo', 0)])  # fmt: skip
-def test_percent_parsing_never_widens_on_malformed_values(monkeypatch, raw, value):
-    if raw is not None:
-        monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', raw)
-    assert language_gate_percent() == value
-
-
-def test_uid_cohort_is_stable_and_proportional(monkeypatch):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '25')
-    probe = wav(1)
-    picks = [gate.enforced_for(f'uid-{i}', probe) for i in range(4000)]
-    assert 0.22 < sum(picks) / len(picks) < 0.28
-    assert picks == [gate.enforced_for(f'uid-{i}', b'other audio') for i in range(4000)]
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '0')
-    assert not any(gate.enforced_for(f'uid-{i}', probe) for i in range(200))
 
 
 def test_gate_probe_is_bounded_to_30_seconds(monkeypatch):
@@ -361,7 +267,6 @@ def test_gate_probe_is_bounded_to_30_seconds(monkeypatch):
 
 def test_no_parakeet_url_is_unavailable_not_a_verdict(monkeypatch):
     monkeypatch.delenv('HOSTED_PARAKEET_API_URL')
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
     wire = Wire(monkeypatch, vendor=('en', 0.99))
     assert lid.resolve_language('multi', wav()).evidence == 'audio_lid'
     assert wire.gate_calls == []
@@ -390,7 +295,7 @@ def test_unsupported_top_language_skips_the_vendor_probe_onto_the_multilingual_r
     before = skip_count('multilingual')
     path = tmp_path / 'ja.wav'
     path.write_bytes(wav())
-    assert lid.resolve_file('multi', path, selector=stt.get_prerecorded_service, cohort_key='uid-1')[0] == 'modulate'
+    assert lid.resolve_file('multi', path, selector=stt.get_prerecorded_service)[0] == 'modulate'
     assert wire.vendor_calls == []
     assert skip_count('multilingual') == before + 1
 
@@ -487,14 +392,6 @@ def test_audit_sample_is_a_stable_share_of_audio(monkeypatch):
     picks = [lid._confident_skip_audited(f'audio-{i}'.encode()) for i in range(4000)]
     assert 0.035 < sum(picks) / len(picks) < 0.065
     assert picks == [lid._confident_skip_audited(f'audio-{i}'.encode()) for i in range(4000)]
-
-
-def test_enforced_cohort_is_unchanged_by_the_skip(monkeypatch):
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
-    wire = Wire(monkeypatch, vendor=('ja', 0.99), self_gate=gate_body('en', 0.996))
-    before = skip_count('parakeet')
-    assert lid.resolve_language('multi', wav(), confident_skip=True).evidence == 'self_lid'
-    assert wire.vendor_calls == [] and skip_count('parakeet') == before
 
 
 @pytest.mark.parametrize('fleet_off', ['true', 'false'])

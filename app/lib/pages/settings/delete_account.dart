@@ -9,6 +9,7 @@ import 'package:omi/core/app_shell.dart';
 import 'package:omi/pages/settings/data_export.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
 import 'package:omi/services/account_deletion_data.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:provider/provider.dart';
 
@@ -21,7 +22,10 @@ import 'package:omi/utils/other/temp.dart';
 /// Account deletion: reason → feedback → typed confirmation. Each step is its own route, so the
 /// iOS edge swipe and system back step back one step. This widget is step 1 and owns the flow.
 class DeleteAccount extends StatefulWidget {
-  const DeleteAccount({super.key, this.loadPendingData, this.pauseRecording});
+  const DeleteAccount({super.key, this.loadPendingData, this.pauseRecording, this.overSuperwall = false});
+
+  /// Opened from a paywall that may embed a Superwall view: every step stays above it ([routeOverSuperwall]).
+  final bool overSuperwall;
 
   final Future<void> Function()? pauseRecording;
 
@@ -34,7 +38,9 @@ class DeleteAccount extends StatefulWidget {
 
 /// What the reader has entered so far, shared by the three steps.
 class _DeleteAccountFlow {
-  _DeleteAccountFlow({this.loadPendingData, this.pauseRecording});
+  _DeleteAccountFlow({this.loadPendingData, this.pauseRecording, this.overSuperwall = false});
+
+  final bool overSuperwall;
 
   final Future<void> Function()? pauseRecording;
 
@@ -49,6 +55,9 @@ class _DeleteAccountFlow {
 
   String? get detailsText => details.text.trim().isNotEmpty ? details.text.trim() : null;
 
+  Future<void> open(BuildContext context, Widget step) =>
+      overSuperwall ? routeOverSuperwall(context, step) : routeToPage(context, step);
+
   void dispose() {
     details.dispose();
     confirm.dispose();
@@ -56,7 +65,11 @@ class _DeleteAccountFlow {
 }
 
 class _DeleteAccountState extends State<DeleteAccount> {
-  late final _flow = _DeleteAccountFlow(loadPendingData: widget.loadPendingData, pauseRecording: widget.pauseRecording);
+  late final _flow = _DeleteAccountFlow(
+    loadPendingData: widget.loadPendingData,
+    pauseRecording: widget.pauseRecording,
+    overSuperwall: widget.overSuperwall,
+  );
 
   static const _reasons = [
     _Reason('privacy_concerns', FontAwesomeIcons.shield),
@@ -135,7 +148,7 @@ class _DeleteAccountState extends State<DeleteAccount> {
             ? null
             : () {
                 PlatformManager.instance.analytics.deleteAccountReasonSelected(reason: reason);
-                routeToPage(
+                _flow.open(
                   context,
                   _flow.offersPause ? _DeletePauseInsteadStep(flow: _flow) : _DeleteFeedbackStep(flow: _flow),
                 );
@@ -168,9 +181,9 @@ class _DeletePauseInsteadStepState extends State<_DeletePauseInsteadStep> {
         await flow.pauseRecording!();
       } else {
         final capture = context.read<CaptureProvider>();
-        await capture.pauseCapture();
+        await capture.pauseCapture(source: CaptureMuteSource.deleteAccount);
         // Also persist the device off toggle when no source is currently live.
-        await capture.pauseDeviceRecording();
+        await capture.pauseDeviceRecording(source: CaptureMuteSource.deleteAccount);
       }
       if (!mounted) return;
       OmiFeedback.confirm(context, context.l10n.deletePauseConfirmation);
@@ -238,7 +251,7 @@ class _DeletePauseInsteadStepState extends State<_DeletePauseInsteadStep> {
             key: const Key('delete_continue_deleting'),
             label: context.l10n.continueDeletingButton,
             expand: true,
-            onPressed: _pausing ? null : () => routeToPage(context, _DeleteFeedbackStep(flow: flow)),
+            onPressed: _pausing ? null : () => flow.open(context, _DeleteFeedbackStep(flow: flow)),
           ),
         ],
       ),
@@ -253,7 +266,7 @@ class _DeleteFeedbackStep extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    void next() => routeToPage(context, _DeleteConfirmStep(flow: flow));
+    void next() => flow.open(context, _DeleteConfirmStep(flow: flow));
     return LeaveFlowStepScaffold(
       step: flow.offersPause ? 2 : 1,
       stepCount: flow.stepCount,
@@ -324,27 +337,36 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
     FocusScope.of(context).unfocus();
     setState(() => _isDeleting = true);
     final details = _flow.detailsText;
+    final page = context;
+    AccountToDelete asked = (uid: '', signIn: 0);
+    // The page speaks only to the account that asked, and that one can be gone when the answer comes.
+    bool stillHere() => mounted && !accountToDeleteReplaced(asked);
 
     try {
+      asked = accountToDelete();
       final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details);
-      if (!mounted) return;
       if (!ok) {
+        if (!mounted || !stillHere()) return;
         OmiFeedback.error(context, context.l10n.deleteAccountFailed);
         setState(() => _isDeleting = false);
         return;
       }
-      PlatformManager.instance.analytics.deleteAccountConfirmed();
-      PlatformManager.instance.analytics.deleteAccountFeedbackSubmitted(
-        reason: _flow.reason ?? 'unspecified',
-        details: details,
-      );
-      PlatformManager.instance.analytics.deleteUser();
+      if (stillHere()) {
+        PlatformManager.instance.analytics.deleteAccountConfirmed();
+        PlatformManager.instance.analytics.deleteAccountFeedbackSubmitted(
+          reason: _flow.reason ?? 'unspecified',
+          details: details,
+        );
+        PlatformManager.instance.analytics.deleteUser();
+      }
       _flow.exit.finished = true;
-      await clearFinishedDeletion(context);
-      if (!mounted) return;
+      // An accepted deletion is finished on the phone, also when the page is gone. It checks the context itself.
+      // ignore: use_build_context_synchronously
+      await clearFinishedDeletion(page, asked);
+      if (!mounted || !stillHere()) return;
       routeToPage(context, const AppShell(), replace: true);
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || !stillHere()) return;
       OmiFeedback.error(context, context.l10n.deleteAccountFailed);
       setState(() => _isDeleting = false);
     }

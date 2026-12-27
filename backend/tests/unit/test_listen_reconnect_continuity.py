@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from database import listen_continuations
+from database.conversation_markers import ConversationMarkersUnavailable
 from models.calendar_context import CalendarMeetingContext
 from models.conversation import Conversation
 from models.structured import Structured
@@ -17,7 +18,7 @@ from models.transcript_segment import TranscriptSegment
 from routers.listen import conversations as controller_module
 from routers.listen.conversations import LiveConversationController
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils.conversations import process_conversation as pc
+from utils.conversations import live_continuation, process_conversation as pc
 
 
 @pytest.fixture
@@ -123,7 +124,7 @@ class CaptureHarness:
         if name == 'set_in_progress_conversation_id':
             self.pointer = args[1]
             return None
-        if name == 'retrieve_in_progress_conversation':
+        if name == 'conversation_to_resume':
             return deepcopy(self.rows.get(self.pointer or ''))
         if name == 'resolve_live_continuation':
             return fn(*args, **kwargs)
@@ -260,6 +261,53 @@ async def test_legacy_reconnect_already_reuses_empty_stub_within_window(monkeypa
     await reconnect.prepare()
     assert reconnect.host.state.current_conversation_id == cid
     assert harness.creates == 1
+
+
+@pytest.mark.anyio
+async def test_speech_after_a_delete_starts_its_own_conversation_and_later_reconnects_stay_there(monkeypatch):
+    harness = CaptureHarness(monkeypatch)
+    first = harness.connect()
+    await first.prepare()
+    cid = first.host.state.current_conversation_id
+    before = deepcopy(harness.rows[cid])
+    # The user's delete got as far as its marker: the row still says it is being recorded.
+    harness.store.rows[('users', 'u', 'deleted_conversations', cid)] = {'id': cid}
+
+    ids = []
+    for _ in range(2):
+        harness.now += timedelta(seconds=35)
+        again = harness.connect()
+        await again.prepare()
+        ids.append(again.host.state.current_conversation_id)
+
+    assert cid not in ids and ids[0] == ids[1]
+    assert harness.creates == 2 and harness.rows[cid] == before
+    assert not harness.deleted  # the delete that is under way owns that row
+
+
+def _in_progress(monkeypatch, markers):
+    row = {'id': 'recording', 'status': 'in_progress'}
+    monkeypatch.setattr(pc.redis_db, 'get_in_progress_conversation_id', lambda _uid: 'recording')
+    monkeypatch.setattr(pc.conversations_db, 'get_conversation', lambda *_a, **_k: row)
+    monkeypatch.setattr(pc, 'deleted_ids', markers)
+    return row
+
+
+def test_a_socket_without_its_own_id_continues_only_a_recording_the_user_kept(monkeypatch):
+    row = _in_progress(monkeypatch, lambda *_: set())
+    assert live_continuation.conversation_to_resume('u') is row
+    _in_progress(monkeypatch, lambda _uid, ids: set(ids))
+    assert live_continuation.conversation_to_resume('u') is None
+
+
+def test_an_unreadable_marker_starts_a_new_conversation_but_end_does_not_say_there_is_nothing(monkeypatch):
+    _in_progress(monkeypatch, Mock(side_effect=ConversationMarkersUnavailable('synthetic')))
+    noted = Mock()
+    monkeypatch.setattr(live_continuation, 'record_fallback', noted)
+    assert live_continuation.conversation_to_resume('u') is None
+    assert noted.call_count == 1
+    with pytest.raises(ConversationMarkersUnavailable):
+        pc.retrieve_in_progress_conversation('u')
 
 
 @pytest.mark.anyio
@@ -838,3 +886,27 @@ def test_reconnect_window_cache_defers_writes_until_candidate_reads(monkeypatch)
         store.rows[('users', 'u', 'conversations', 'old')]['external_data']['calendar_meeting_context']['start_time']
         == now
     )
+
+
+@pytest.mark.anyio
+async def test_a_rollover_that_adopts_another_generation_keeps_its_bound_loser(monkeypatch):
+    harness = CaptureHarness(monkeypatch)
+    controller = harness.connect()
+    await controller.prepare()
+    winner = controller.host.state.current_conversation_id
+    refused = []
+
+    def refuse(uid, cid, sid):
+        refused.append(cid)
+        return False
+
+    refuse.__name__ = 'delete_empty'
+    monkeypatch.setattr(controller_module.lifecycle_service, 'delete_empty_recording_conversation', refuse)
+    adopted = {'conversation_id': winner, 'recording_session_id': controller.host.recording_session_id}
+    # The first lookup finds nothing; the proposal then loses to the winner.
+    monkeypatch.setattr(controller, '_continuation', AsyncMock(side_effect=[None, adopted]))
+    monkeypatch.setattr(controller, '_resume_continuation', AsyncMock(return_value=True))
+    await controller.create_new_in_progress_conversation(rollover=True)
+    (loser,) = refused
+    assert loser != winner
+    assert harness.rows[loser]['status'] == 'in_progress'

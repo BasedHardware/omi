@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from functools import wraps
 import hashlib
 import hmac
@@ -22,7 +23,7 @@ except ImportError:  # pragma: no cover - local unit tests mock Firestore.
     _firestore_transactional = None
 
 from database._client import data_plane_db as db
-from database.firestore_transaction_retry import transaction_with_safe_rollback
+from database.firestore_transaction_retry import run_with_transaction_contention_retry, transaction_with_safe_rollback
 from database.dream_effect_fence import assert_active as assert_dream_effect_active
 from database.required_intake_fence import assert_current as assert_required_intake_sources_current
 from database.conversation_effect_fence import ConversationEffectSource, require_active_account
@@ -496,25 +497,31 @@ def apply_long_term_patch_firestore(
     snapshots for control state, operation state, or evidence/source state.
     """
     require_canonical_intake_enabled()
-    transaction = (
-        transaction_with_safe_rollback(db_client.transaction(max_attempts=1))
-        if single_transaction_attempt
-        else db_client.transaction()
-    )
-    return _apply_long_term_patch_firestore_transaction(
-        transaction,
-        db_client,
-        uid,
-        operation_id,
-        patch_payload,
-        proposed_operation,
-        proposed_evidence,
-        review_resolution,
-        required_source_item,
-        ledger_reopen_receipt,
-        allow_ledger_migration,
-        _direct_user_authority is _DIRECT_USER_WRITE_AUTHORITY,
-        effect_source,
+
+    def apply(transaction: Any) -> ApplyResult:
+        return _apply_long_term_patch_firestore_transaction(
+            transaction,
+            db_client,
+            uid,
+            operation_id,
+            patch_payload,
+            proposed_operation,
+            proposed_evidence,
+            review_resolution,
+            required_source_item,
+            ledger_reopen_receipt,
+            allow_ledger_migration,
+            _direct_user_authority is _DIRECT_USER_WRITE_AUTHORITY,
+            effect_source,
+        )
+
+    if single_transaction_attempt:
+        return apply(transaction_with_safe_rollback(db_client.transaction(max_attempts=1)))
+    # The SDK retries Aborted only from commit. Two applies for one account can
+    # also lose the lock wait on a read inside the body, which needs a fresh
+    # transaction; the operation journal keeps the replay idempotent.
+    return run_with_transaction_contention_retry(
+        db_client.transaction, apply, operation_name="memory_apply_long_term_patch"
     )
 
 
@@ -919,7 +926,7 @@ def _privacy_tombstoned_memory_item(
     )
 
 
-@transactional
+@track_queue_transaction(transactional)
 def _tombstone_memory_items_firestore_transaction(
     transaction: Any,
     db_client: Any,
@@ -1445,6 +1452,21 @@ def _replacement_mutation_count(
     return count
 
 
+def privacy_epoch_commit_id(*, uid: str, control: MemoryControlState, deletion_gate_token: str) -> str:
+    """Next commit id under a held deletion gate, never derived from the erased content."""
+    return (
+        "commit_"
+        + deterministic_contract_id(
+            "memory-privacy-epoch",
+            {
+                "uid": uid,
+                "deletion_gate_token": deletion_gate_token,
+                "commit_sequence": control.commit_sequence + 1,
+            },
+        )[:32]
+    )
+
+
 def _empty_replacement_commit_id(
     *,
     uid: str,
@@ -1464,17 +1486,7 @@ def _empty_replacement_commit_id(
     retry forever.
     """
     if deletion_gate_token is not None:
-        return (
-            "commit_"
-            + deterministic_contract_id(
-                "memory-privacy-epoch",
-                {
-                    "uid": uid,
-                    "deletion_gate_token": deletion_gate_token,
-                    "commit_sequence": bumped_control.commit_sequence + 1,
-                },
-            )[:32]
-        )
+        return privacy_epoch_commit_id(uid=uid, control=bumped_control, deletion_gate_token=deletion_gate_token)
     if require_deletion_gate:
         raise ConversationSourceReplacementConflict(
             f"empty replacement requires privacy gate authority uid={uid} conversation_id={conversation_id}"
@@ -1482,7 +1494,7 @@ def _empty_replacement_commit_id(
     return bumped_control.next_commit_id(replacement_operation.operation_id)
 
 
-@transactional
+@track_queue_transaction(transactional)
 def _replace_conversation_source_firestore_transaction(
     transaction: Any,
     db_client: Any,
@@ -2009,47 +2021,7 @@ def _replace_conversation_source_firestore_transaction(
     )
 
 
-def atomic_bump_source_generation(uid: str, *, db_client: Any) -> MemoryControlState:
-    """Atomically advance canonical apply ``source_generation`` (Q7 reprocess)."""
-    transaction = db_client.transaction()
-    return _atomic_bump_source_generation_transaction(transaction, db_client, uid)
-
-
-@transactional
-def _atomic_bump_source_generation_transaction(
-    transaction: Any,
-    db_client: Any,
-    uid: str,
-) -> MemoryControlState:
-    now = datetime.now(timezone.utc)
-    collections = MemoryCollections(uid=uid)
-    control_ref = db_client.document(collections.memory_apply_control_state)
-    snapshot = control_ref.get(transaction=transaction)
-    if not getattr(snapshot, "exists", False):
-        control = MemoryControlState(
-            uid=uid,
-            head_commit_id="head0",
-            account_generation=1,
-            source_generation=1,
-            updated_at=now,
-        )
-    else:
-        control = parse_snapshot_strict(MemoryControlState, snapshot, payload_from_snapshot=_typed_doc)
-    try:
-        require_writer_admitted(control, MemoryWriterClass.compatibility)
-    except WriterAdmissionError as exc:
-        raise MemoryFirestoreApplyError(str(exc)) from exc
-    bumped = control.model_copy(
-        update={
-            "source_generation": control.source_generation + 1,
-            "updated_at": now,
-        }
-    )
-    transaction.set(control_ref, firestore_data(bumped))
-    return bumped
-
-
-@transactional
+@track_queue_transaction(transactional)
 def _apply_long_term_patch_firestore_transaction(
     transaction: Any,
     db_client: Any,
@@ -2700,6 +2672,7 @@ def write_apply_result(
             )
             review_ref = db_client.document(f"{collections.memory_review_queue}/{review_item['review_id']}")
             transaction.set(review_ref, firestore_data(review_item))
+    stage_queue_rows(transaction, 'memory_outbox', 'in', len(result.outbox_events))
     for event in result.outbox_events:
         event_ref = db_client.document(f"{collections.memory_outbox}/{event.event_id}")
         transaction.set(event_ref, firestore_data(event))
@@ -2883,7 +2856,6 @@ __all__ = [
     "MissingMemoryDocument",
     "MemoryFirestoreApplyError",
     "apply_long_term_patch_firestore",
-    "atomic_bump_source_generation",
     "cleanup_expired_memory_deletion_receipts",
     "privacy_deletion_receipt_id",
     "replace_conversation_source_firestore",

@@ -14,6 +14,13 @@ export default async function uploadThumbnails(
   console.log('📸 [uploadThumbnails] Uploading thumbnails...');
 
   for (const thumbnailUrl of thumbnailUrls) {
+    // The create-app form sends images read from local files as data: URLs.
+    // This is a server action, so fetching anything else would let a caller
+    // make the server request arbitrary (including internal) URLs.
+    if (typeof thumbnailUrl !== 'string' || !thumbnailUrl.startsWith('data:image/')) {
+      console.warn('⚠️ [uploadThumbnails] Skipping non-image data URL');
+      continue;
+    }
     try {
       const response = await fetch(thumbnailUrl);
       const blob = await response.blob();

@@ -1,4 +1,9 @@
-"""Bounded, identifier-free sketches of already-read follow-up discovery pages.
+"""Bounded, identifier-free sketches of already-read projection discovery pages.
+
+Modes: ``legacy``/``due`` are follow-up discovery pages. ``sweep_rows``,
+``sweep_owners`` and ``sweep_requested`` are the sweep's page rows, the
+distinct owners on each page, and the owners the sweep handed to the drain
+(SCA-6814 shadow sizing of one fleet-wide discoverer).
 
 No database IO or discovery decisions. A sketch is per scrape target, not an
 exact process/row census. Epochs are encoded in register values so multiprocess
@@ -19,7 +24,7 @@ from database.jobstore.dual_store import DualStore
 WINDOW_SECONDS = 600
 REGISTERS = 64
 NAMESPACES = frozenset({'batch_pipeline_dev', 'batch_pipeline_prod'})
-MODES = frozenset({'legacy', 'due'})
+MODES = frozenset({'legacy', 'due', 'sweep_rows', 'sweep_owners', 'sweep_requested'})
 PREFIX = 'omi_batch_pipeline_projection_overlap'
 
 
@@ -48,7 +53,7 @@ class OverlapObserver:
     def __init__(self, *, registry=REGISTRY, clock=time.time):
         self.clock = clock
         self.lock = threading.Lock()
-        # Four bounded namespace/mode scopes, two parity slots each. No row IDs retained.
+        # Bounded namespace/mode scopes (NAMESPACES x MODES), two parity slots each. No row IDs retained.
         self.windows: dict[tuple[str, str, int], tuple[int, list[int]]] = {}
         labels = ['data_namespace', 'mode']
         self.registers = Gauge(
@@ -60,13 +65,13 @@ class OverlapObserver:
         )
         self.visits = Counter(
             f'{PREFIX}_visits_total',
-            'Rows already read by periodic follow-up discovery, repeats included',
+            'Rows (or owners, by mode) already read by projection discovery, repeats included',
             labels,
             registry=registry,
         )
         self.pages = Counter(
             f'{PREFIX}_pages_total',
-            'Successful observed follow-up discovery pages, including empty pages',
+            'Successful observations, including empty ones: one per discovery page; sweep_requested once per sweep pass',
             labels,
             registry=registry,
         )
@@ -137,14 +142,22 @@ def observe_page(namespace: str, rows: list[str], mode: str) -> None:
                 pass
 
 
-def observer_for_store(store):
-    """Observe direct Firestore or its known mirror-only wrapper; exclude index/PG discovery."""
+def observed_namespace(store, *, mirror: bool = True) -> str | None:
+    """Namespace of direct Firestore or (``mirror``) its known mirror-only wrapper; None for index/PG or when off."""
     if not projection_overlap_diagnostics_enabled():
         return None
     if isinstance(store, FirestoreStore):
-        return lambda rows, mode: observe_page(store.namespace, rows, mode)
+        return store.namespace
     # DualStore delegates all serving reads to its primary. IndexStore does not
     # subclass it and is deliberately excluded: its discovery may come from PG.
-    if type(store) is DualStore and isinstance(store.primary, FirestoreStore):
-        return lambda rows, mode: observe_page(store.primary.namespace, rows, mode)
+    if mirror and type(store) is DualStore and isinstance(store.primary, FirestoreStore):
+        return store.primary.namespace
     return None
+
+
+def observer_for_store(store):
+    """Observe direct Firestore or its known mirror-only wrapper; exclude index/PG discovery."""
+    namespace = observed_namespace(store)
+    if namespace is None:
+        return None
+    return lambda rows, mode: observe_page(namespace, rows, mode)

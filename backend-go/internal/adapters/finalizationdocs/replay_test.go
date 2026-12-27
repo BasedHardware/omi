@@ -9,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func setSyncRevision(t *testing.T, bench docstoretest.Bench, revision int64) {
@@ -34,13 +35,13 @@ func TestF35SyncRevisionQuietBoundaryAndRedispatchLimit(t *testing.T) {
 		if job["dispatch_generation"] != i+1 || job["worker_claim_count"] != int64(0) {
 			t.Fatalf("unexpected redispatch accounting: %v", job)
 		}
-		if err := store.Begin(t.Context(), g, claim); !errors.Is(err, queue.ErrLease) {
+		if _, err := store.Begin(t.Context(), g, claim); !errors.Is(err, queue.ErrLease) {
 			t.Fatalf("stale claim: %v", err)
 		}
 		claim.Epoch++
 		due := start.Add(time.Duration(i) * 30 * time.Second)
 		store.Clock = clock.Fixed{T: due.Add(-time.Microsecond)}
-		if err := store.Begin(t.Context(), g, claim); !errors.Is(err, errSyncWait) {
+		if _, err := store.Begin(t.Context(), g, claim); !errors.Is(err, errSyncWait) {
 			t.Fatalf("early claim: %v", err)
 		}
 		store.Clock = clock.Fixed{T: due}
@@ -94,7 +95,7 @@ func TestF35ManualRedrivePreservesGrantAndRejectsPriorEpoch(t *testing.T) {
 	job := read(t, bench, path)
 	job["attempt_count"], job["worker_claim_count"], job["task_retry_count"] = int64(5), int64(5), int64(4)
 	put(t, bench, path, job)
-	a := queue.AdmittingForTest(t, claim.Intent.Ref.Owner)
+	a := queuetest.Admitting(t, claim.Intent.Ref.Owner)
 	for range 2 {
 		if redriveErr := store.PrepareRedrive(t.Context(), a, claim.Intent, claim.Epoch, 1); redriveErr != nil {
 			t.Fatal(redriveErr)
@@ -105,7 +106,7 @@ func TestF35ManualRedrivePreservesGrantAndRejectsPriorEpoch(t *testing.T) {
 		job["attempt_count"] != int64(0) || job["worker_claim_count"] != int64(0) || job["task_retry_count"] != int64(0) {
 		t.Fatalf("incorrect redrive state: %v", job)
 	}
-	if earlier := store.Begin(t.Context(), g, claim); !errors.Is(earlier, queue.ErrLease) {
+	if _, earlier := store.Begin(t.Context(), g, claim); !errors.Is(earlier, queue.ErrLease) {
 		t.Fatalf("old epoch reclaimed redrive: %v", earlier)
 	}
 	claim.Epoch++

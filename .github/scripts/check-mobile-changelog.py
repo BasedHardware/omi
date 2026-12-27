@@ -23,6 +23,8 @@ EXEMPT_APP_PATHS = {
     "app/scripts/mobile_daily_train_test.py",
     "app/scripts/mobile_play_build_number.py",
     "app/scripts/mobile_play_build_number_test.py",
+    "app/scripts/mobile_release_health.py",
+    "app/scripts/mobile_release_health_test.py",
     "app/scripts/mobile_release_identity.py",
     "app/scripts/mobile_release_identity_test.py",
     "app/scripts/mobile_store_promote.py",

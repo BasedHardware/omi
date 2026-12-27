@@ -9,6 +9,13 @@ class AppLocalizationsLv extends AppLocalizations {
   AppLocalizationsLv([String locale = 'lv']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Kopīgot ierakstīšanas uzticamības pārskatus';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Nosūtiet ierakstīšanas laiku, augšupielādes statusu un ierīces stāvokli Omi atbalstam, lai palīdzētu izmeklēt pazudušus ierakstus. Pārskatos nav audio vai transkripciju.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sesija ir beigusies — pierakstieties vēlreiz.';
 
   @override
@@ -27,7 +34,12 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deleteConversationTitle => 'Dzēst sarunu?';
 
   @override
-  String get deleteConversationMessage => 'Tas arī izdzēsīs saistītās atmiņas, uzdevumus un audio failus.';
+  String get conversationDeleteCloudWarning =>
+      'Mākoņa kopijas tiks dzēstas no jūsu konta un visām sinhronizētajām ierīcēm. Kad beigsies darbības atsaukšanas laiks, dzēšana būs neatgriezeniska.';
+
+  @override
+  String get deleteConversationMessage =>
+      'Tiks dzēsti arī saistītie uzdevumi, audioieraksti un atmiņas. Jūsu rakstītās vai rediģētās atmiņas tiks saglabātas.';
 
   @override
   String get confirm => 'Apstiprināt';
@@ -218,6 +230,36 @@ class AppLocalizationsLv extends AppLocalizations {
   String get tapSyncToStart => 'Piespiediet Sinhronizēt, lai sāktu';
 
   @override
+  String get pendantStopQuestionTitle => 'Kāpēc pārtraucāt nēsāt savu kulonu?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Neērti nēsāt';
+
+  @override
+  String get pendantStopReasonHabit => 'Aizmirsu, vai arī ieradums tā arī neizveidojās';
+
+  @override
+  String get pendantStopReasonCharging => 'Uzlāde ir apgrūtinoša';
+
+  @override
+  String get pendantStopReasonValue => 'Nepietiekami noderīgs';
+
+  @override
+  String get pendantStopReasonDevice => 'Ierīces problēma';
+
+  @override
+  String get pendantStopReasonOther => 'Cits';
+
+  @override
+  String get pendantStopOptionalNote => 'Pievienot piezīmi (neobligāti)';
+
+  @override
+  String get pendantStopSendNote => 'Nosūtīt piezīmi';
+
+  @override
+  String get pendantStopQuestionThanks => 'Paldies, ka dalījāties ar savu atsauksmi';
+
+  @override
   String get pendantNotConnected => 'Kulons nav savienots. Savienojiet, lai sinhronizētu.';
 
   @override
@@ -255,7 +297,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Tas apvienos $count sarunas vienā. Viss saturs tiks apvienots un ģenerēts no jauna.';
+    return 'Tas apvienos $count sarunas vienā. Sākotnējās sarunas tiks dzēstas, un tās nevarēs atjaunot.';
   }
 
   @override
@@ -441,7 +483,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get integrations => 'Integrācijas';
 
   @override
-  String get feedbackBug => 'Atsauksmes / Kļūda';
+  String get suggestFeature => 'Ieteikt funkciju';
 
   @override
   String get helpCenter => 'Palīdzības centrs';
@@ -922,16 +964,6 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used no $limit vārdiem izmantots šomēnes';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used no $limit ieskatiem iegūts šomēnes';
-  }
-
-  @override
   String get visibility => 'Redzamība';
 
   @override
@@ -944,10 +976,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get showShortConversationsDesc => 'Attēlot sarunas, kas ir īsākas par slieksni';
 
   @override
-  String get showDiscardedConversations => 'Rādīt atmestas sarunas';
+  String get showDiscardedConversations => 'Rādīt filtrētas sarunas';
 
   @override
-  String get showDiscardedConversationsDesc => 'Iekļaut sarunas, kas atzīmētas kā atmestas';
+  String get showDiscardedConversationsDesc => 'Iekļaut filtrētas un fona trokšņa sarunas sākuma ekrānā';
 
   @override
   String get shortConversationThreshold => 'Īsās sarunas slieksnis';
@@ -1427,9 +1459,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Omi ir bezmaksas. Transkribēšanas pakalpojumu sniedzējam maksājat tieši.';
-
-  @override
-  String get freeMinutesMonth => '300 bezmaksas minūtes/mēnesī iekļautas. Neierobežots ar ';
 
   @override
   String get omiUnlimited => 'Omi Neierobežots';
@@ -3212,6 +3241,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get public => 'Publiska';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Šī transkripcija ir sasniegusi labojumu limitu. Jūsu izmaiņas netika saglabātas.';
+
+  @override
   String get failedToSaveCheckConnection => 'Neizdevās saglabāt. Lūdzu, pārbaudiet savienojumu.';
 
   @override
@@ -3327,10 +3360,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get recordAudioConversations => 'Ierakstīt audio sarunas';
-
-  @override
-  String get microphoneAccessDescription =>
-      'Omi nepieciešama mikrofona piekļuve, lai ierakstītu jūsu sarunas un nodrošinātu transkripcijas.';
 
   @override
   String get screenRecording => 'Ekrāna ierakstīšana';
@@ -3583,9 +3612,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get reconnecting => 'Notiek atkārtota savienošana…';
-
-  @override
-  String get recordingPaused => 'Ieraksts apturēts';
 
   @override
   String get recordingActive => 'Ieraksts aktīvs';
@@ -4567,9 +4593,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Nav konfigurēta specifiska datu piekļuve.';
 
   @override
-  String get basicPlanDescription => '300 premium minūtes + neierobežots ierīcē';
-
-  @override
   String get minutes => 'minūtes';
 
   @override
@@ -4694,17 +4717,14 @@ class AppLocalizationsLv extends AppLocalizations {
   String get enable => 'Iespējot';
 
   @override
-  String get storeAudioOnPhone => 'Glabāt audio tālrunī';
+  String get storeAudioOnPhone => 'Saglabāt audio tālrunī';
 
   @override
   String get on => 'Ieslēgts';
 
   @override
   String get storeAudioDescription =>
-      'Saglabājiet visus audio ierakstus lokāli savā tālrunī. Kad ir atspējots, tiek saglabāti tikai neveiksmīgie augšupielādēšanas gadījumi, lai ietaupītu vietu.';
-
-  @override
-  String get enableLocalStorage => 'Iespējot lokālo krātuvi';
+      'Nesenās sarunas tālrunī var atskaņot uzreiz. Omi saglabā pēdējo 7 dienu ierakstus (līdz 2 GB) un vienmēr patur vēl neaugšupielādēto audio. Izvēlieties “Vienmēr”, lai saglabātu visu.';
 
   @override
   String get cloudStorageEnabled => 'Mākoņkrātuve iespējota';
@@ -5843,10 +5863,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get cloudProvider => 'Mākoņa nodrošinātājs';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium minūtes mēnesī. Neierobežotai bezmaksas transkripcijai izvēlieties “Ierīcē”.';
-
-  @override
   String get viewUsage => 'Skatīt lietojumu';
 
   @override
@@ -5923,10 +5939,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Akumulatora izlāde ievērojami palielināsies.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium minūtes mēnesī. Neierobežotai bezmaksas transkripcijai izvēlieties “Ierīcē”. ';
 
   @override
   String get audioProcessedLocally =>
@@ -6980,9 +6992,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get searchTranscriptOrSummary => 'Meklēt transkripcijā vai kopsavilkumā';
 
   @override
-  String get myGoal => 'Mans mērķis';
-
-  @override
   String get appNotAvailable => 'Hmm! Izskatās, ka meklētā lietotne nav pieejama.';
 
   @override
@@ -7657,6 +7666,9 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Šim savienojumam ir jāpierakstās vēlreiz.';
+
+  @override
   String get mcpConnectionFailed => 'Neizdevās savienoties ar MCP serveri';
 
   @override
@@ -7729,7 +7741,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingTitleOmi => 'Ieslēdziet Omi';
 
   @override
-  String get pairingDescOmi => 'Nospiediet un turiet ierīci, līdz tā vibrē, lai to ieslēgtu.';
+  String get pairingDescOmi =>
+      'Spiediet pogu, līdz Omi novibrē. Sarkana gaisma nozīmē, ka ierīce ir ieslēgta un gatava savienošanai pārī.';
 
   @override
   String get pairingTitleOmiDevkit => 'Ieslēdziet Omi DevKit savienošanas režīmā';
@@ -8399,22 +8412,24 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Jūsu bezmaksas izmēģinājums ilgst līdz $date. Līdz tam jūs neko nemaksājat.';
+  }
+
+  @override
+  String get keepMyTrial => 'Paturēt izmēģinājumu';
+
+  @override
   String get ifYouCancel => 'Ja atcelsiet:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Norēķinu perioda beigās vairs nebūs neierobežotas piekļuves.';
+  String get cancelConsequenceNoAccess => 'Mākoņa transkripcija ir ierobežota līdz bezmaksas plāna mēneša stundām.';
 
   @override
-  String get cancelConsequenceBattery => '7x lielāks baterijas patēriņš (apstrāde ierīcē)';
+  String get cancelConsequenceBattery => 'Pēc bezmaksas mākoņa stundām varat veikt transkripciju atbalstītā tālrunī.';
 
   @override
-  String get cancelConsequenceQuality => '30% zemāka transkripcijas kvalitāte (modeļi ierīcē)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekunžu apstrādes aizkave (modeļi ierīcē)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nevar identificēt runātājus.';
+  String get cancelConsequenceSpeakers => 'Nevar atpazīt citus cilvēkus pēc balss.';
 
   @override
   String get confirmAndCancel => 'Apstiprināt un atcelt';
@@ -9066,10 +9081,21 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncStatusWaiting => 'Gaida sinhronizāciju';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automātiskā augšupielāde izslēgta';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automātiskā augšupielāde ir izslēgta, jo izmantojat savu transkripcijas pakalpojumu. “Sinhronizēt” nosūta šos ierakstus uz Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automātiskā augšupielāde ir izslēgta, jo “Automātiska sinhronizācija” ir izslēgta. “Sinhronizēt” nosūta šos ierakstus uz Omi.';
+
+  @override
   String get syncStatusRetrying => 'Neizdevās apstrādāt — mēģina vēlreiz';
 
   @override
-  String get syncStatusFailed => 'Neizdevās — pieskarieties Mēģināt vēlreiz';
+  String get syncStatusFailed => 'Augšupielāde neizdevās';
 
   @override
   String get syncStatusFileUnavailable => 'Fails nav pieejams';
@@ -9191,8 +9217,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinhronizācija īslaicīgi apturēta — tā atsāksies automātiski';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omi serveri ir noslogoti — jūsu ieraksti tiks sinhronizēti, tiklīdz atbrīvosies jauda';
+  String get syncCardBackendBusy => 'Augšupielādes pagaidām ir pauzētas';
+
+  @override
+  String get syncCardPausedOnPhone => 'Jūsu audio ir saglabāts šajā tālrunī.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nevar noteikt pašreizējo programmaparatūras versiju';
@@ -9314,18 +9342,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deviceTutorial => 'Kā lietot Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Runā savā Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Pasaki dažus vārdus un vēro, kā tie parādās reāllaikā';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Lieliski!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Sāc runāt…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Uzdod Omi jautājumu';
 
   @override
@@ -9366,13 +9382,36 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Izslēdzas…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Pēc iestatīšanas divreiz nospied Omi pogu, lai sāktu ierakstu.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Vienmēr ieslēgts';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi ieraksta automātiski.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Neizdevās apstiprināt ieraksta statusu. Pārbaudiet savienojumu un mēģiniet vēlreiz.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kad Omi jāveic ieraksts?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Pēc vajadzības';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Kad tālrunis ir pievienots, divreiz nospiediet Omi pogu, lai sāktu vai pauzētu ierakstu.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Pielāgo dubultpieskārienu';
 
   @override
   String get deviceOnboardingEndConversation => 'Beigt sarunu';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Saglabā un beidz pašreizējo sarunu';
+  String get deviceOnboardingEndConversationDesc => 'Saglabā šo sarunu un sāk jaunu';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Izslēgt / ieslēgt skaņu';
@@ -9402,11 +9441,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Iepazīsti savu Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Izmēģiniet tiešraides transkribēšanu, jautājuma uzdošanu un divkāršā pieskiciena saīsni.';
+  String get deviceOnboardingIntroSubtitle => 'Īsa praktiska pamācība.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Apmēram 1 minūte';
+  String get deviceOnboardingIntroDuration => 'Apmēram 2 minūtes';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -9791,7 +9829,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Izslēdziet, lai neapstrādāts audio netiktu sūtīts uz Omi. Transkripcijas un mākoņfunkcijām nepieciešamie dati joprojām var tikt sūtīti uz Omi.';
+      'Izslēdzot šo opciju, kopā ar pakalpojumu sniedzēja transkripciju vairs netiks sūtīta audio kopija reāllaikā. Balss jautājumi un citas funkcijas joprojām var sūtīt audio uz Omi.';
 
   @override
   String get findDevice => 'Atrast';
@@ -9944,91 +9982,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get memoryGraph => 'Atmiņu grafs';
 
   @override
-  String guidedVoiceExperience(String part) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'unavailable': 'Voice transcription is unavailable right now. Type your answer instead.',
-        'type': 'Type Your Answer Instead',
-        'typing': 'Your answer',
-        'heard': 'Here\'s what I heard',
-        'transcribing': 'Got it, transcribing…',
-        'confirm': 'Use This Answer',
-        'answer': 'Save Answer',
-        'retry': 'Try Speaking Again',
-        'title': 'Here\'s what I\'ll remember',
-        'question': 'What should I focus on this week?',
-        'fallback': 'I’ll use these to help you.',
-        'thinking': 'Thinking about your answers…',
-        'failed': 'We couldn\'t transcribe that answer. You can type it instead or try speaking again.',
-        'engine': 'The microphone couldn\'t start. Try again or type your answer instead.',
-        'retryTranscription': 'Retry transcription',
-        'namePrompt': 'My name is ___, and I usually ___.',
-        'other': '',
-      },
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String voiceIntroduction(String part) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'title': 'Let Omi get to know you',
-        'intro':
-            'Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.',
-        'hint': 'Say the whole sentence and finish it in your own words.',
-        'name': 'My name is ___, and I spend most of my time ___.',
-        'work': 'Right now, I am working on ___.',
-        'enjoy': 'Outside of that, I really enjoy ___.',
-        'food': 'My favorite food is ___.',
-        'remember': 'Something I would like help remembering is ___.',
-        'day': 'A good day for me includes ___.',
-        'another': 'Try Another Prompt',
-        'start': 'Start Speaking',
-        'skipPrompt': 'Skip Question',
-        'captured': 'Voice sample captured',
-        'silence': 'Take your time. Speak toward your phone microphone.',
-        'audio': 'Audio detected',
-        'review': 'Here is what I heard',
-        'reviewHint': 'Uncheck anything you don\'t want saved.',
-        'saveVoice': 'Save Voice Profile',
-        'savingVoice': 'Saving your voice profile…',
-        'savedVoice': 'Voice profile saved',
-        'voiceLater': 'Set Up My Voice Later',
-        'keep': 'Save Selected Answers',
-        'without': 'Continue Without Saving Answers',
-        'savedMemories': 'Your memories are saved',
-        'short': 'We need a little more audio. Add one more sentence; your earlier answers are safe.',
-        'addSample': 'Add Another Sentence',
-        'uploadError': 'Your voice profile could not be saved. Retry with the same recording, or set it up later.',
-        'memoryError': 'Some answers could not be saved. Saved items are safe; retry to save the rest.',
-        'transcriptionError': 'We could not transcribe that answer. Try again, keep speaking, or skip this question.',
-        'noMemories': 'You can tell Omi more about yourself whenever you like.',
-        'voiceOnlyHint': 'You can skip any personal prompt and talk about something else.',
-        'goalPrompt': 'Right now my number one goal is to ___.',
-        'savedGoal': 'Your goal is saved',
-        'goalError':
-            'Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.',
-        'goalLong': 'Shorten your goal to 500 characters or fewer, then try again.',
-        'voiceUnavailable':
-            'Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.',
-        'saveFinish': 'Save and Finish',
-        'retryRemaining': 'Retry Remaining',
-        'saveHint': 'Saves your voice profile and checked answers.',
-        'savedAll': 'Your introduction is saved.',
-        'continueSaved': 'Continue With What Is Saved',
-        'reviewAnswers': 'Review Answers',
-        'originalGoal': 'Use Original Wording',
-        'savingAnswers': 'Saving your answers…',
-        'other': '',
-      },
-    );
-    return '$_temp0';
-  }
-
-  @override
   String voiceRecognitionStatus(String status) {
     String _temp0 = intl.Intl.selectLogic(
       status,
@@ -10105,7 +10058,8 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Tiks izdzēstas arī to atmiņas, uzdevumi un audio faili.';
+  String get deleteConversationsMessage =>
+      'Tiks dzēsti arī saistītie uzdevumi, audioieraksti un atmiņas. Jūsu rakstītās vai rediģētās atmiņas tiks saglabātas.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -10271,6 +10225,17 @@ class AppLocalizationsLv extends AppLocalizations {
       locale: localeName,
       other: 'Uzdevumi: $count',
       one: '1 uzdevums',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nepabeigtie uzdevumi: $count',
+      one: 'Jums ir 1 nepabeigts uzdevums',
     );
     return '$_temp0';
   }
@@ -11056,11 +11021,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get speakerTagPromptPlayClip => 'Atskaņot fragmentu';
-
-  @override
-  String speakerTagPromptProgress(int current, int total) {
-    return '$current no $total';
-  }
 
   @override
   String get speakerTagPromptSaveVoicesTitle => 'Atcerēties to cilvēku balsis, kurus nosaucat';
@@ -11871,12 +11831,6 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Atlasīt cilvēkus';
-
-  @override
-  String get cleanUpEllipsis => 'Sakopt…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -12072,6 +12026,19 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String siriShortcutsSearchHint(String searchPhrase) {
     return ' Varat arī teikt „$searchPhrase for what I did today“.';
+  }
+
+  @override
+  String get updateOmi => 'Atjaunināt Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version versija ir gatava';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version ir gatavs';
   }
 
   @override
@@ -12666,7 +12633,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Piegājienu vēl nav';
 
   @override
-  String get dreamReportEmptyBody => 'Dream aptuveni reizi stundā pārskata, kas jūsu kontā ir mainījies.';
+  String get dreamReportEmptyBody =>
+      'Dream fonā veic etapu, kad uzkrājas jauna aktivitāte, vai arī katru reizi, kad piespiežat „Izpildīt tagad“.';
 
   @override
   String get dreamReportScheduled => 'Pēc grafika';
@@ -13184,7 +13152,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Man ir Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13341,10 +13309,13 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Ierakstiet savus tālruņa zvanus ar Omi';
+
+  @override
   String get paywallTrialHeadline => 'Lūk, kā darbojas jūsu bezmaksas izmēģinājums.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited kopsavilkumi, saglabāti uz visiem laikiem';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited kopsavilkumi, vienmēr atvērti ar Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13372,7 +13343,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Runātāju vārdi, noteikti automātiski';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited jautājumi, katrā sarunā';
+  String get paywallTrialSlideAskTitle => '1000 jautājumu mēnesī par visām sarunām';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Uzrakstiet pēcpārrunu e-pastu no šīs sanāksmes.';
@@ -13415,18 +13386,16 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Jaunākie AI modeļi';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialProofLabel => 'Ko saka cilvēki';
+
+  @override
+  String get paywallTrialFeatureAsk => '1000 jautājumu Omi mēnesī';
 
   @override
   String get paywallTrialBilledMonthly => 'Rēķins katru mēnesi';
 
   @override
   String get paywallTrialBilledYearly => 'Rēķins katru gadu';
-
-  @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Ietaupiet $amount';
-  }
 
   @override
   String paywallTrialCta(String price) {
@@ -13460,9 +13429,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get connectAnAgent => 'Pievienot aģentu';
-
-  @override
-  String get connectAnAgentSubtitle => 'Iegūstiet iestatīšanas uzvedni Claude, ChatGPT, Codex vai jebkuram aģentam';
 
   @override
   String syncCardSyncingAmount(String amount) {
@@ -13506,13 +13472,13 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Gaida šajā tālrunī';
 
   @override
-  String get syncDetailsTranscribing => 'Augšupielādēts, gaida serveri';
+  String get syncDetailsTranscribing => 'Transkribē';
 
   @override
   String get syncDetailsAudioFiles => 'Audio faili';
 
   @override
-  String get syncDetailsServerJobs => 'Servera uzdevumi (pabeigti / kopā)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Augšupielādētie faili, kas gaida rezultātus';
 
   @override
   String get syncDetailsCopy => 'Kopēt informāciju atbalstam';
@@ -13623,22 +13589,41 @@ class AppLocalizationsLv extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Pieskarieties savam Omi, lai savienotu.';
 
   @override
+  String get waitingRoomTitle => 'Lai sāktu, jums vajag Omi';
+
+  @override
+  String get waitingRoomBody => 'Tas ir mazs kulons, ko nēsājat. Tas pārvērš jūsu sarunas kopsavilkumos un uzdevumos.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Jūsu Omi ir ceļā';
+
+  @override
+  String get waitingRoomOrderedBody =>
+      'Kad tas pienāk, atgriezieties šeit un savienojiet to. Tas aizņem apmēram minūti.';
+
+  @override
+  String get waitingRoomArrived => 'Mans Omi ir klāt';
+
+  @override
+  String get waitingRoomStepOrdered => 'Pasūtīts';
+
+  @override
+  String get waitingRoomTrackOrder => 'Izsekot pasūtījumu';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Pierakstieties ar e-pastu, ar kuru pasūtījāt';
+
+  @override
   String get onboardingNoOmiYet => 'Vēl nav Omi?';
 
   @override
-  String get onboardingOmiNotOrdered => 'Vēl neesmu pasūtījis';
+  String get onboardingOmiNotOrdered => 'Vēl nav pasūtīts';
 
   @override
-  String get onboardingOmiOrdered => 'Esmu to pasūtījis';
+  String get onboardingOmiOrdered => 'Jau pasūtīts';
 
   @override
   String get onboardingPermissionTapToFix => 'Pieskarieties, lai labotu';
-
-  @override
-  String get homePendingTitle => 'Sarunas ceļā';
-
-  @override
-  String get homePendingCatchingUp => 'Apstrādājam iepriekšējo audio';
 
   @override
   String get onTheWayTitle => 'Ceļā';
@@ -13705,29 +13690,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get activityAttentionSemantics => 'Aktivitāte, pieprasa uzmanību';
 
   @override
-  String get connectAgentHeadline => 'Izmantojiet savu Omi atmiņu ChatGPT un savos MI aģentos';
-
-  @override
-  String get connectAgentIntro =>
-      'Savienojiet vienreiz. Pēc tam jautājiet tiem par savām sarunām, atmiņām un uzdevumiem.';
-
-  @override
-  String get connectAgentOneTap => 'Ar vienu pieskārienu';
-
-  @override
-  String get connectAgentComputerAgents => 'Aģenti ar savu datoru';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Nokopējiet vienu uzvedni. Omi izveido atslēgu tikai šim aģentam un droši to nosūta.';
-
-  @override
-  String get connectAgentOtherAgent => 'Cits aģents';
-
-  @override
-  String get connectAgentKeyActive => 'Atslēga aktīva';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Pēdējo reizi izmantota $time';
   }
@@ -13745,26 +13707,13 @@ class AppLocalizationsLv extends AppLocalizations {
   String get connectChatGptTitle => 'Savienot ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Aizņem apmēram 30 sekundes. Jūs to apstiprināt ChatGPT, un tas darbojas gan tālrunī, gan datorā.';
-
-  @override
   String get connectChatGptStepOpen => 'Mēs atveram Omi ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT atveras uzreiz Omi lietotnes lapā.';
 
   @override
   String get connectChatGptStepApprove => 'Pieskarieties “Savienot” un pēc tam pierakstieties Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Izmantojiet to pašu kontu, ko izmantojat šeit.';
-
-  @override
   String get connectChatGptStepReturn => 'Atgriezieties Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Mēs savienojumu pārbaudām automātiski.';
 
   @override
   String get openChatGpt => 'Atvērt ChatGPT';
@@ -13802,24 +13751,9 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Ielīmējiet vienu uzvedni. $name pats iestata Omi savā datorā.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => 'Ielīmējiet vienu uzvedni. Jūsu aģents pats iestata Omi savā datorā.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Atslēga “$name” izveidota';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Uzvednē ir vienreizēja saite, nevis pati atslēga. Tā atveras vienu reizi un zaudē derīgumu pēc 1 stundas. Atslēgu šeit varat atsaukt jebkurā laikā.';
-
-  @override
-  String get connectAgentPreparing => 'Veido atslēgu un drošu saiti…';
 
   @override
   String get connectAgentPrepareFailed => 'Neizdevās izveidot atslēgu. Pārbaudiet savienojumu un mēģiniet vēlreiz.';
@@ -13828,16 +13762,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get copyPrompt => 'Kopēt uzvedni';
 
   @override
-  String get connectAgentNewLink => 'Saite beigusies? Izveidojiet jaunu';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name ir savienots';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name ir Omi atslēga. Atsauciet to, lai pārtrauktu piekļuvi. Atkal savienot varat jebkurā laikā.';
   }
 
   @override
@@ -13851,41 +13777,10 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Jautāt par šo sarunu';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Atver ChatGPT ar jau sagatavotu jautājumu. Tas atrod sarunu caur Omi, tāpēc atšifrējums nav jāielīmē.';
-
-  @override
-  String get askYourQuestion => 'Jūsu jautājums';
-
-  @override
-  String get askSuggestFollowUp => 'Sagatavo turpinājuma e-pasta melnrakstu, balstoties uz šo sarunu.';
-
-  @override
-  String get askSuggestCommitments => 'Ko es apsolīju šajā sarunā?';
-
-  @override
-  String get askSuggestDoc => 'Pārvērt šo sarunu īsā dokumentā.';
-
-  @override
-  String get askInChatGpt => 'Jautāt ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Kopēt jebkurai lietotnei';
-
-  @override
-  String get askConnectChatGptFirst => 'Vienreiz savienojiet ChatGPT, lai varētu jautāt par savām sarunām.';
-
-  @override
   String get reconnect => 'Savienot vēlreiz';
 
   @override
   String get chatGptNeedsReconnect => 'Nepieciešama plašāka piekļuve. Savienojiet vēlreiz, lai labotu.';
-
-  @override
-  String get connectAgentWaiting => 'Gaida, kamēr aģents izmantos savu atslēgu';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -13983,6 +13878,16 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get summaryFailedTitle => 'Neizdevās apkopot';
+
+  @override
+  String get summaryProviderQuota => 'Papildiniet sava MI pakalpojumu sniedzēja konta atlikumu vai pārbaudiet kvotu.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Jūsu MI pakalpojumu sniedzējs ierobežo pieprasījumu biežumu. Mēģiniet vēlreiz vēlāk.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Iestatījumos atjauniniet sava MI pakalpojumu sniedzēja API atslēgu.';
 
   @override
   String get summaryFailedBody => 'Apkopojot šo sarunu, radās kļūda.';
@@ -14283,16 +14188,6 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Esat sasniedzis šī mēneša limitu. Jūsu ieraksti ir saglabāti un tiks transkribēti pēc limita atiestatīšanas $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Jaunie ieraksti tiks transkribēti šajā tālrunī. Gaidošie ieraksti tiks transkribēti pēc limita atiestatīšanas $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Ieraksts, $time';
   }
@@ -14314,18 +14209,8 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkribē pēc limita atiestatīšanas $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration gaida';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transkribē pēc limita atiestatīšanas $date';
   }
 
   @override
@@ -14351,25 +14236,16 @@ class AppLocalizationsLv extends AppLocalizations {
   String get processingPaused => 'Apstrāde apturēta. Sasniegts šī mēneša limits.';
 
   @override
-  String get processingStored =>
-      'Jūsu ieraksti un atšifrējumi ir saglabāti. Gaidošie ieraksti gaidīs, līdz izvēlēsieties tos apstrādāt.';
+  String get processingStored => 'Jūsu ieraksti saglabāti vēlākai apstrādei.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration gaida · Apstrāde tagad izmantos aptuveni $percent% no mēneša limita';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Aptuveni $hours stundas apstrādes · $percent% no šī mēneša limita.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% no šī mēneša laika.';
   }
 
   @override
   String get processingNewestFirst =>
       'Vispirms apstrādāsim jaunākos ierakstus līdz pieejamajam limitam. Pārējie turpinās gaidīt.';
-
-  @override
-  String get processingAction => 'Apstrādāt gaidošos ierakstus';
 
   @override
   String get processingProgress => 'Notiek gaidošo ierakstu apstrāde…';
@@ -14533,12 +14409,15 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Jums $days dienas bez maksas';
+    return 'Izmēģiniet Omi Pro bez maksas $days dienas';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dienas Omi Pro uz mūsu rēķina. Atgādināsim pirms maksas. Atceliet jebkurā brīdī.';
+  String get trialUpsellCardNote => 'Lai sāktu, pievienojiet karti. Šodien jūs neko nemaksājat.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Pēc $days dienām sāksies maksas plāns par zemāk norādīto cenu, ja vien neatcelsiet iepriekš. Atcelt var sadaļā “Iestatījumi > Plāns un lietojums”.';
   }
 
   @override
@@ -14612,12 +14491,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncRejectionTooLarge => 'Pārāk liels';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration telefonā';
-  }
-
-  @override
-  String get syncCardUploadsPaused => 'Augšupielādes īsu brīdi ir pauzētas — tās automātiski atsāksies';
+  String get syncCardUploadsPaused => 'Augšupielādes īsu brīdi ir pauzētas. Tās automātiski atsāksies.';
 
   @override
   String episodeContinues(Object title) {
@@ -14648,12 +14522,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Ieslēgt tiešraides tekstu';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'ceļā';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'kad būsiet tiešsaistē';
 
   @override
   String get onTheWayUploadsByItself =>
@@ -14811,6 +14679,16 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Gada: $monthly/mēn. pirmajā gadā';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Rēķins reizi gadā: pirmais gads $price, pēc tam $yearly gadā';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Tas pats plāns, maksa reizi gadā';
 
   @override
@@ -14822,10 +14700,23 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Pirmais gads';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mēn., $price gadā';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Maksājams šodien';
 
   @override
   String get yearlySwitchRenews => 'Atjaunojas';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date par $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Ietver kredītu par atlikušo šī mēneša daļu.';
@@ -14995,11 +14886,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Droši ieraksta';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '$duration tiek apstrādāts';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Informācija atbalsta komandai';
@@ -15410,6 +15296,27 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Jūsu gada maksājums $yearly neizdevās. $date vai vēlāk mēs pārcelsim jūs uz mēneša plānu par $monthly mēnesī. Atjauniniet karti, lai paliktu pie gada plāna, vai atceliet šeit: $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Tagad jums ir mēneša plāns';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date tika iekasēti $price, un plāns atjaunojas katru mēnesi. Atceliet šeit: $settings. Lai saņemtu atmaksu, rakstiet uz $email.';
+  }
+
+  @override
+  String get trialChargeDeclinedMessage => 'Jūsu Omi plāns nesākās. Atjauniniet karti, lai to ieslēgtu.';
+
+  @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Atjauniniet karti, lai saglabātu $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Atjauniniet karti, lai atgūtu $plan';
   }
@@ -15475,12 +15382,28 @@ class AppLocalizationsLv extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Esat izmantojis šī mēneša $minutes minūtes';
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString bezmaksas minūtēm',
+      one: '$limitString bezmaksas minūtes',
+    );
+    return 'Izmantotas $usedString no $_temp0';
   }
 
   @override
-  String get freeCapBody => 'Omi joprojām ieraksta. Izvēlieties, kā turpināt transkribēšanu.';
+  String freeMinutesResets(String date) {
+    return 'Atjaunojas $date';
+  }
+
+  @override
+  String get freeCapBody => 'Bezmaksas transkribēšana mākonī ir apturēta.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15493,6 +15416,12 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkribē jūsu gaidošos ierakstus';
+
+  @override
+  String get planChoiceRowTitle => 'Izvēlieties, kā turpināt transkribēšanu';
+
+  @override
+  String get planChoiceRowSubtitle => 'Omi Pro vai šajā tālrunī';
 
   @override
   String get freeCapPhoneSubtitle => 'Bez maksas. Paliek ieslēgts, līdz pārslēdzat atpakaļ.';
@@ -15571,6 +15500,9 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Augšupielādes gaida serverī';
+
+  @override
+  String get syncSectionUploaded => 'Augšupielādēts';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Jūsu audio ir droši jūsu ierīcē vai tālrunī';
@@ -15750,6 +15682,20 @@ class AppLocalizationsLv extends AppLocalizations {
   String get playPurchasePending => 'Maksājums gaida. Omi Pro sāksies, tiklīdz Google Play to apstiprinās.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Jūsu Omi Pro ir citā kontā. Pierakstieties ar pirkumam izmantoto kontu vai sazinieties ar atbalsta dienestu.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Neizdevās pārbaudīt pirkumu. Mēģiniet vēlreiz vai sazinieties ar atbalsta dienestu.';
+
+  @override
+  String get playRestoreSwitch => 'Mainīt kontu';
+
+  @override
+  String get playRestoreSupport => 'Sazināties ar atbalstu';
+
+  @override
   String get playPurchaseOtherAccount => 'Šis Google Play pirkums pieder citam Omi kontam.';
 
   @override
@@ -15767,6 +15713,12 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Pasūtījums veikts. Apstiprinājumu meklējiet e-pastā.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Izmantot priekšapmaksas kodu';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Šeit var izmantot tikai pilnībā iepriekš apmaksātus kodus.';
 
   @override
   String get prepaidCodeEntry => 'Vai jums ir kods?';
@@ -15823,20 +15775,25 @@ class AppLocalizationsLv extends AppLocalizations {
       'Daži ieraksti vēl atrodas jūsu ierīcē. Ļaujiet tiem pabeigt sinhronizēšanu ar tālruni, pēc tam sāciet atjaunināšanu.';
 
   @override
+  String get deleteFromServerTitle => 'Dzēst visur?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Šis ieraksts ir augšupielādēts, bet vēl nav transkribēts. Dzēšot to, neatgriezeniski tiek izdzēsta arī kopija Omi serveros, tāpēc tas nekad netiks transkribēts. Šo darbību nevar atsaukt.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Jau transkribēts. Lai to noņemtu, izdzēsiet tā sarunu.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Šī ieraksta apstrāde turpināsies. Kad saruna parādīsies, to varēsi dzēst.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Dzēšot šeit, tiek noņemta kopija no tālruņa. Jau transkribēto ierakstu sarunas saglabājas.';
+
+  @override
   String get batteryRestartToRefresh => 'Restartējiet Omi, lai atsvaidzinātu';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Tiks apstrādāti $date, kad atjaunosies jūsu minūtes';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Vai jauniniet plānu, lai tos apstrādātu uzreiz';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Apstrādās $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Nospiediet un turiet rindu, lai nosauktu runātāju.';
@@ -15863,17 +15820,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get storageNotUploadedTitle => 'Vēl nav augšupielādēts';
 
   @override
-  String get storageOnThisPhone => 'Šajā tālrunī';
-
-  @override
-  String get storageOnYourOmi => 'Jūsu Omi ierīcē';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Šajā tālrunī $phone · Jūsu Omi ierīcē $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Dzēšot, šis audio tiks zaudēts uz visiem laikiem.';
 
   @override
@@ -15886,11 +15832,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => 'Noņem šī tālruņa jau transkribētā audio kopiju. Jūsu sarunas paliek.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Dzēst $duration audio?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -15939,25 +15880,247 @@ class AppLocalizationsLv extends AppLocalizations {
   String get storageClearFailed => 'Nevarēja izdzēst. Mēģiniet vēlreiz.';
 
   @override
-  String get syncDetailsBeingChecked => 'No ierakstītajām sarunām, notiek pārbaude';
+  String get syncDetailsBeingChecked => 'Saglabāto sarunu dublējumkopijas';
 
   @override
-  String get deviceCheckingCopies => 'Pārbauda';
+  String get consentPromisesTitle => 'Jūsu sarunas paliek jūsu ziņā';
 
   @override
-  String get deviceCheckingCopiesCaption => 'ierakstītas sarunas';
+  String get consentPromiseEncrypted => 'Šifrēti pārsūtīšanas un glabāšanas laikā.';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration tiek pārbaudītas';
+  String get consentPromiseOpenSource => 'Omi ir atvērtā pirmkoda lietotne, tāpēc ikviens var pārbaudīt, ko tā dara.';
+
+  @override
+  String get consentPromiseDeleteAnytime => 'Jebkurā laikā varat dzēst jebkuru sarunu vai visus savus datus.';
+
+  @override
+  String get consentPromiseNoTraining => 'Mūsu MI partneri neizmanto jūsu sarunas savu modeļu apmācībai.';
+
+  @override
+  String get permissionPrimingBlocked => 'Tas ir izslēgts iestatījumos. Lai to izmantotu, ieslēdziet to tur.';
+
+  @override
+  String get permissionPrimingNotificationsTitle => 'Saņemiet atgādinājumus, tiklīdz tie ir gatavi';
+
+  @override
+  String get permissionPrimingNotificationsBody =>
+      'Omi sūta sarunu kopsavilkumus, uzdevumu atgādinājumus un atbildes no jūsu lietotnēm. To jebkurā laikā varat mainīt iestatījumos.';
+
+  @override
+  String get permissionPrimingNotificationsCta => 'Atļaut paziņojumus';
+
+  @override
+  String get permissionPrimingNotificationsSample => 'Jūsu saruna ar Samu: 3 turpmākas darbības, ko nosūtīt';
+
+  @override
+  String get permissionPrimingLocationTitle => 'Atcerieties, kur viss notika';
+
+  @override
+  String get permissionPrimingLocationBody =>
+      'Omi atzīmē, kur notika katra saruna, lai vēlāk to varētu atrast pēc vietas. To jebkurā laikā varat mainīt iestatījumos.';
+
+  @override
+  String get permissionPrimingLocationCta => 'Atļaut atrašanās vietu';
+
+  @override
+  String get permissionPrimingLocationSample => 'Kafija ar Samu · Pilsētas centrs';
+
+  @override
+  String get permissionPrimingBackgroundTitle => 'Ļaujiet Omi darboties fonā';
+
+  @override
+  String get pairingHavingTrouble => 'Vai radušās problēmas?';
+
+  @override
+  String get pairingHoldCloseTitle => 'Turiet Omi tālruņa tuvumā';
+
+  @override
+  String get pairingLookingForOmi => 'Meklē jūsu Omi…';
+
+  @override
+  String get pairingConnecting => 'Savienojas…';
+
+  @override
+  String get pairingConnected => 'Savienots';
+
+  @override
+  String get pairingClosedCheckLight => 'Nav gaismas? Vienreiz nospiediet pogu, lai to ieslēgtu.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Joprojām nav gaismas? Uzlādējiet to dažas minūtes.';
+
+  @override
+  String get pairingClosedCheckNear => 'Turiet ierīci blakus tālrunim un mēģiniet vēlreiz.';
+
+  @override
+  String get pairingPickerClosed => 'Savienošanas logs tika aizvērts.';
+
+  @override
+  String get pairingReadyTitle => 'Jūsu Omi ir gatavs';
+
+  @override
+  String get firstMemoryListeningDevice => 'Klausās caur jūsu Omi';
+
+  @override
+  String get firstMemoryListeningPhone => 'Klausās caur jūsu tālruni';
+
+  @override
+  String get firstMemoryMicrophoneNeeded => 'Lai jūs dzirdētu, Omi ir nepieciešama piekļuve mikrofonam.';
+
+  @override
+  String get firstMemoryAllowMicrophone => 'Atļaut mikrofonu';
+
+  @override
+  String get firstMemoryCouldNotStart => 'Omi neizdevās sākt klausīties. Pagaidām varat šo izlaist.';
+
+  @override
+  String get firstMemoryFreeTalkTitle => 'Pastāstiet Omi par savu nedēļu';
+
+  @override
+  String get firstMemoryFreeTalkDevice => 'Vienkārši runājiet. Jūsu Omi jau klausās, pogas nav jāspiež.';
+
+  @override
+  String get firstMemoryFreeTalkPhone => 'Vienkārši runājiet. Pagaidām Omi klausās caur jūsu tālruni.';
+
+  @override
+  String get firstMemoryFreeTalkHints =>
+      'Piemēram, ar ko nodarbojaties, ko darāt brīvajā laikā vai ko šonedēļ satiksiet.';
+
+  @override
+  String get firstMemoryTranscriptPlaceholder => 'Jūsu vārdi parādīsies šeit, kamēr runāsiet.';
+
+  @override
+  String get pairingAddDevice => 'Pievienot ierīci';
+
+  @override
+  String get pairingAddDeviceHint => 'Ieslēdziet ierīci, turiet to tālruņa tuvumā un pieskarieties “Pievienot ierīci”.';
+
+  @override
+  String get pairingLookingForDevice => 'Meklē jūsu ierīci…';
+
+  @override
+  String get pairingConnectFailed =>
+      'Neizdevās izveidot savienojumu. Pārbaudiet, vai indikators ir sarkans un ierīce atrodas blakus tālrunim, vai izvēlieties citu ierīci.';
+
+  @override
+  String get pairingPickerUnavailable => 'Neizdevās atvērt savienošanas logu. Pēc brīža mēģiniet vēlreiz.';
+
+  @override
+  String get pairingSetupFailed => 'Iestatīšanu neizdevās pabeigt. Turiet ierīci tālruņa tuvumā un mēģiniet vēlreiz.';
+
+  @override
+  String get deviceOnboardingSkipStep => 'Izlaist šo darbību';
+
+  @override
+  String get voiceProfileNotesOnTheWay => 'Jūsu piezīmes jau ceļā uz sākumlapu';
+
+  @override
+  String get voiceProfileRecordingInProgress =>
+      'Omi pašlaik ieraksta sarunu. Atveriet to sadaļas Sākums augšdaļā un pieskarieties „Beigt sarunu”, pēc tam atgriezieties, lai mācītu Omi savu balsi.';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return 'Pāriet $seconds sekundes atpakaļ';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'Notiek pārbaude';
+  String playbackSkipForward(String seconds) {
+    return 'Pāriet $seconds sekundes uz priekšu';
+  }
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Sarunu kopijas, kas jums jau ir. Tās paliek šajā telefonā, līdz serveris apstiprina, ka nekas nepietrūkst, pēc tam notīrās pašas.';
+  String speakerTalkTime(String duration) {
+    return 'Runāšanas laiks $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return 'Atskaņot fragmentu no $time';
+  }
+
+  @override
+  String get speakerClipStop => 'Apturēt fragmentu';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Mainīt ātrumu uz $speed';
+  }
+
+  @override
+  String get deviceCatchUpFromOmi => 'no jūsu Omi';
+
+  @override
+  String get deviceNotUploading => 'Netiek augšupielādēts';
+
+  @override
+  String get deviceSafeOnPhone => 'drošībā šajā tālrunī';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return 'Augšupielādē $duration';
+  }
+
+  @override
+  String get onTheWayMovingFromOmi =>
+      'Audio tiek pārsūtīts no jūsu Omi uz šo tālruni. Sarunas tiek papildinātas, kad audio pienāk.';
+
+  @override
+  String get uploadsNotGoingThrough => 'Neizdodas augšupielādēt';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ieraksti ir drošībā šajā tālrunī. Skaits: $count. Omi automātiski mēģina vēlreiz.',
+      one: '1 ieraksts ir drošībā šajā tālrunī. Omi automātiski mēģina vēlreiz.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Neizdevās augšupielādēt';
+
+  @override
+  String get localAudioKeepRecent => 'Pēdējās 7 dienas';
+
+  @override
+  String get localAudioKeepAlways => 'Vienmēr';
+
+  @override
+  String get localAudioKeepRecentSubtitle => 'Nesenās sarunas var atskaņot uzreiz. Līdz 2 GB.';
+
+  @override
+  String get localAudioKeepAlwaysSubtitle => 'Visi ieraksti paliek šajā tālrunī.';
+
+  @override
+  String get syncCardNoNewRecordings => 'Nav jaunu ierakstu, ko sinhronizēt';
+
+  @override
+  String get deviceAlsoCatchingUp => 'arī tiek pārsūtīts no jūsu Omi';
+
+  @override
+  String localAudioKeepDays(int days) {
+    return '$days dienas';
+  }
+
+  @override
+  String get localAudioKeepUntilDeleted => 'Līdz izdzēšanai';
+
+  @override
+  String get localAudioKeepCurrentSubtitle =>
+      'Pašreizējais iestatījums. Izvēlieties kādu no tālāk norādītajām opcijām, lai to mainītu.';
+
+  @override
+  String get localAudioKeepRecentConfirmTitle => 'Saglabāt tikai pēdējās 7 dienas?';
+
+  @override
+  String get localAudioKeepRecentConfirmMessage =>
+      'Audio, kas ir vecāks par 7 dienām, tiks noņemts no šī tālruņa. Sarunas paliks, un arī Omi mākonī saglabātais audio paliks tur.';
+
+  @override
+  String get localAudioKeepRecentConfirmAction => 'Noņemt vecāko audio';
 
   @override
   String homeLockedTitle(int count) {
@@ -15974,7 +16137,40 @@ class AppLocalizationsLv extends AppLocalizations {
   String get homeLockedSubtitle => 'Uzglabātas drošībā · atbloķēt lasīšanai';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Uzglabātas drošībā, līdz tiek atjaunots jūsu limits';
+  String get homeLockedSubtitleNoPlans => 'Droši saglabāts · apstrāde apturēta';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Vecākas piezīmes: $count',
+      one: '1 vecāka piezīme',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Vecāka par 30 dienām · nav dzēsta';
+
+  @override
+  String get olderNotesTitle => 'Vecākas par 30 dienām';
+
+  @override
+  String get olderNotesPlan => 'Bezmaksas plāns rāda pēdējo 30 dienu piezīmes. Pro atkal parāda vecākās.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Vecākām piezīmēm būs vajadzīgs Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Sākuma datums: $date. No šīs dienas bezmaksas plāns rāda pēdējo $days dienu piezīmes. Vecākās piezīmes tiek paslēptas, nevis dzēstas. Pro atkal parāda tās visas. Visu jebkurā laikā varat eksportēt iestatījumos, sadaļā “$page”.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Nekas nav dzēsts. Visu varat eksportēt iestatījumos, sadaļā “$page”.';
+  }
 
   @override
   String get homeTakingLonger => 'Aizņem vairāk laika nekā parasti';
@@ -16012,4 +16208,2239 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Pārbaudīt manu Omi';
+
+  @override
+  String get firstMemoryKeepTalking => 'Turpiniet runāt…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Balss atpazīta';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/mēn.';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Ietaupiet $percent%';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Saglabāts. Sākta jauna saruna.';
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Izslēgt / ieslēgt skaņu';
+
+  @override
+  String get pairingWakeStepPress => 'Spiediet pogu, līdz Omi novibrē.';
+
+  @override
+  String get pairingWakeStepLight =>
+      'Meklējiet sarkanu gaismu — tā var degt nepārtraukti vai mirgot. Sarkana gaisma nozīmē, ka ierīce ir ieslēgta un gatava savienošanai pārī. Jau deg sarkanā krāsā? Viss gatavs.';
+
+  @override
+  String get pairingWakeStepClose => 'Turiet to blakus tālrunim un pieskarieties Turpināt.';
+
+  @override
+  String get pairingChooseDifferentDevice => 'Izvēlēties citu ierīci';
+
+  @override
+  String get pairingStillConnecting =>
+      'Joprojām savienojas… Pārbaudiet, vai indikators ir sarkans un ierīce atrodas tieši blakus tālrunim.';
+
+  @override
+  String get pairingSwitchingDevice => 'Tiek pārtraukts savienojums ar šo ierīci…';
+
+  @override
+  String get pairingHelpTitle => 'Palīdzība savienošanai pārī';
+
+  @override
+  String get pairingHelpLightTitle => 'Ko nozīmē indikators';
+
+  @override
+  String get pairingHelpLightRed => 'Sarkans: ieslēgts un gatavs savienošanai pārī';
+
+  @override
+  String get pairingHelpLightBlinking => 'Mirgo sarkanā krāsā: ieslēgts un gaida, līdz tālrunis iestatīs pulksteni';
+
+  @override
+  String get pairingHelpLightBlue => 'Zils: savienots ar tālruni';
+
+  @override
+  String get pairingHelpLightOff =>
+      'Indikators nedeg: ierīce ir izslēgta vai akumulators ir tukšs. Uzlādējiet dažas minūtes.';
+
+  @override
+  String get pairingHelpPowerTitle => 'Ieslēgšana un izslēgšana';
+
+  @override
+  String get pairingHelpTurnOn => 'Ieslēgšana: spiediet pogu, līdz Omi novibrē.';
+
+  @override
+  String get pairingHelpTurnOff => 'Izslēgšana: turiet pogu nospiestu 3 sekundes.';
+
+  @override
+  String get pairingHelpWaitAfterOff => 'Tikko izslēdzāt? Pirms atkal ieslēgt, uzgaidiet dažas sekundes.';
+
+  @override
+  String get pairingHelpStillTitle => 'Joprojām neizdodas izveidot savienojumu?';
+
+  @override
+  String get pairingHelpKeepClose => 'Ieslēdziet Bluetooth un turiet Omi tieši blakus tālrunim.';
+
+  @override
+  String get pairingHelpRestart => 'Izslēdziet un atkal ieslēdziet Omi, pēc tam mēģiniet vēlreiz.';
+
+  @override
+  String get pairingHelpOtherDevices => 'Izmantojat citu ierīci? Skatiet visas atbalstītās ierīces';
+
+  @override
+  String get connectAgentChatApps => 'Tērzēšanas lietotnes';
+
+  @override
+  String get connectClaudeTitle => 'Savienot Claude';
+
+  @override
+  String get connectClaudeStepCopy => 'Nokopēsim Omi servera saiti';
+
+  @override
+  String get connectClaudeStepAdd => 'Ielīmējiet to pielāgotā savienotājā';
+
+  @override
+  String get connectClaudeStepApprove => 'Pieskarieties pie “Pievienot”, tad “Savienot” un pierakstieties Omi';
+
+  @override
+  String get connectClaudeOpen => 'Kopēt saiti un atvērt Claude';
+
+  @override
+  String get disconnectClaude => 'Atvienot Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Atvienot Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude vairs nevarēs lasīt jūsu Omi atmiņas, sarunas vai uzdevumus.';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Ja Claude pieprasa OAuth klienta ID, ievadiet $clientId un atstājiet klienta noslēpumu tukšu.';
+  }
+
+  @override
+  String get connectAiPromptGearHint =>
+      'Jebkurā laikā savienojiet ChatGPT, Claude vai savus aģentus sadaļā Iestatījumi.';
+
+  @override
+  String get recapNotifyTitle => 'Jūsu dienas kopsavilkums ir gatavs';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi apkopo jūsu dienu: svarīgākos notikumus, lēmumus un uzdevumus. Ieslēdziet paziņojumus, lai saņemtu katru kopsavilkumu, tiklīdz tas ir gatavs.';
+
+  @override
+  String get recapNotifyAllow => 'Ieslēgt paziņojumus';
+
+  @override
+  String get livePreviewLiveTextReason => 'Vērojiet, kā jūsu vārdi parādās, kamēr runājat.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ja sāksiet šodien, pirmais maksājums ap $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Dzēst no šī telefona';
+
+  @override
+  String get storageDeleteFromOmi => 'Dzēst no jūsu Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Dzēst $duration no šī telefona?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Dzēst $duration no jūsu Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Jūsu ierīces';
+
+  @override
+  String get pairingYourDevicesHint => 'Pieskarieties ierīcei, kuru vēlaties savienot.';
+
+  @override
+  String get pairingDeviceNearby => 'Tuvumā';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nav tuvumā';
+
+  @override
+  String get pairingDeviceChecking => 'Pārbauda…';
+
+  @override
+  String get pairingDeviceCurrent => 'Pašreizējā ierīce';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Neizdevās izveidot savienojumu';
+
+  @override
+  String get pairingDeviceOptions => 'Ierīces opcijas';
+
+  @override
+  String get pairingRemoveDevice => 'Noņemt no Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Neizdevās noņemt šo ierīci. Mēģiniet vēlreiz vai noņemiet to sadaļā Iestatījumi > Omi > Piederumi.';
+
+  @override
+  String get pairingPairNewDevice => 'Savienot pārī jaunu ierīci';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Šajā tālrunī jau iestatītās ierīces ir norādītas augstāk esošajā sarakstā un neparādīsies, kad savienosiet jaunu ierīci pārī. Nav sarakstā? Ieslēdziet to, turiet to netālu no sava telefona un pēc tam savienojiet pārī.';
+
+  @override
+  String get voiceSetupTitle => 'Iemāciet Omi atpazīt balsis';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total pabeigti';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Balss atpazīšana ir ieslēgta';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi atpazīst balsis: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Jūsu balss';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi pazīst jūsu balsi';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Lai Omi nekad nesajauktu jūs ar kādu citu';
+
+  @override
+  String get voiceSetupCloudAudio => 'Audio mākonī';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Ieraksti tiek saglabāti, lai Omi varētu no tiem mācīties';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi mācās katru balsi no saglabātajiem ierakstiem';
+
+  @override
+  String get voiceSetupRemember => 'Atcerēties nosaukto cilvēku balsis';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi saglabā īsu katra jūsu nosauktā cilvēka balss paraugu';
+
+  @override
+  String get voiceSetupRememberTodo => 'Kad nosaucat kādu cilvēku, Omi saglabā īsu viņa balss paraugu';
+
+  @override
+  String get voiceSetupTurnOn => 'Ieslēgt';
+
+  @override
+  String get voiceSetupTeach => 'Mācīt Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Ieslēdziet, lai nākamreiz Omi atpazītu $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Audio mākonī ir izslēgts';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi mācās balsis no saglabātajiem ierakstiem. Ieslēdziet audio mākonī, lai Omi varētu atpazīt $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Balss nav saglabāta';
+
+  @override
+  String get personVoiceSection => 'Balss';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi atpazīst $name balsi';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi mācās $name balsi…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Balss parauga vēl nav';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Atzīmējiet $name sarunā, un Omi saglabās īsu viņa balss paraugu.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Vajadzēs vēl aptuveni $seconds s skaidras runas no $name.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi ir vajadzīgs arī $name balss paraugs. Vispirms pabeidziet balss iestatīšanu sadaļā “Cilvēki”.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi ir vajadzīgs arī $name balss paraugs. Atzīmējiet šo cilvēku sarunā.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Neizdevās izdzēst visus: izdzēsti $deleted/$total. Mēģiniet vēlreiz, lai izdzēstu pārējos.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi pašlaik ieraksta sarunu. Beidziet to, un Omi to saglabās kā parasti, pēc tam klausīsies jūsu balsi.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Beigt sarunu un mācīt';
+
+  @override
+  String get voiceProfileOmiPaused => 'Jūsu Omi ir pauzēts. Atsāciet ierakstu, lai iemācītu Omi savu balsi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Neizdevās atsākt ierakstu. Mēģiniet vēlreiz.';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Neizdevās beigt sarunu. Mēģiniet vēlreiz.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Sarunā norādiet personas vārdu, un Omi iemācīsies atpazīt šīs personas balsi';
+
+  @override
+  String get storageOnThisPhone => 'Šajā tālrunī';
+
+  @override
+  String get storageOnYourOmi => 'Jūsu Omi ierīcē';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Šajā tālrunī $phone · Jūsu Omi ierīcē $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Dzēst $duration audio?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration tālrunī';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Omi paturēja šo jūsu tālrunī. Kamēr tālrunis uzlādējas, tas transkribē šo ierakstu bez maksas.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Transkribēšana šajā tālrunī…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Sagatavo transkribēšanu tālrunī';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Izveidojiet savienojumu ar Wi-Fi, lai iestatītu transkribēšanu tālrunī';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Šis tālrunis nevar transkribēt ierīcē. Jauniniet uz Omi Pro, lai transkribētu mākonī.';
+
+  @override
+  String get processOnPhoneNow => 'Transkribēt šajā tālrunī';
+
+  @override
+  String get useThisMonthsMinutes => 'Izmantot šī mēneša minūtes';
+
+  @override
+  String get phoneKeptUploadStarted => 'Augšupielāde, izmantojot šī mēneša minūtes';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return 'Gaida $duration';
+  }
+
+  @override
+  String get heldAudioWaitingTitle => 'Gaida apstrādi';
+
+  @override
+  String get heldAudioWaitingStatus => 'Gaida apstrādi';
+
+  @override
+  String get heldAudioKeptNotice => 'Saglabāts jūsu tālrunī. Mūsu serveri to glabā 60 dienas.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Jauniniet, lai apstrādātu tūlīt';
+
+  @override
+  String get cloudHeldAudioBody =>
+      'Apstrādājot tagad, tiek izmantotas šī mēneša minūtes, sākot ar jaunākajiem ierakstiem.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Apstrāde';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Apstrādā $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Apstrādā $processed. $left neietilpa šī mēneša minūtēs.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Šajā mēnesī minūtes ir beigušās';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nav ierakstu, kas gaidītu apstrādi';
+
+  @override
+  String get onDeviceChargingOnly => 'Lejupielādēt tikai uzlādes laikā';
+
+  @override
+  String get onDeviceModelChoice => 'Modelis';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Katrs modelis atbalsta citas valodas. Tiks lejupielādēts tikai jūsu izmantotais modelis.';
+
+  @override
+  String get onDeviceModelAuto => 'Automātiski';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automātiski ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Izvēlas modeli atbilstoši transkripcijas valodai. Jūs izmantojat $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 Eiropas valodas, tostarp angļu, spāņu, franču, vācu, itāļu, portugāļu, poļu, holandiešu, krievu un ukraiņu.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Ķīniešu, kantoniešu, japāņu, korejiešu un angļu valoda.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Gandrīz 100 valodas. Izmantojiet šo modeli, ja pārējie neatbalsta jūsu valodu.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Gandrīz 100 valodas. Mazāks un ātrāks, bet mazāk precīzs.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Šajā tālrunī ir mazāk nekā 6 GB atmiņas, tāpēc lielāko modeļu vietā tiek izmantots Whisper base.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Pārslēgt runas modeli?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Pašreizējais modelis tiks dzēsts no šī tālruņa, un tiks lejupielādēts $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Pārslēgt';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Lai atjauninātu, novietojiet Omi uz lādētāja. Akumulatora rādījums var būt novecojis.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Vēl savienojas · turiet to blakus tālrunim';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Pieskarieties, lai mēģinātu vēlreiz';
+
+  @override
+  String get pairingStopConnecting => 'Pārtraukt savienošanu';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nav tuvumā ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Ierakstīts';
+
+  @override
+  String get recapRecordedExplainer => 'Šī kopsavilkuma sarunās ierakstītā runa.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekrāna laiks';
+
+  @override
+  String get recapScreenTimeExplainer => 'No „Omi for Mac“. Pauzes, kas pārsniedz 5 minūtes, netiek ieskaitītas.';
+
+  @override
+  String get recapNoMemories => 'Šajā kopsavilkumā nav jaunu atmiņu.';
+
+  @override
+  String get recapNoTasks => 'Šajā kopsavilkumā nav jaunu uzdevumu.';
+
+  @override
+  String get newOwnerOfferTitle => 'Pirms dodaties prom';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Saņemiet Omi Pro pirmo gadu par vienreizēju cenu jaunajiem īpašniekiem.';
+
+  @override
+  String get newOwnerOfferPeriod => 'pirmajā gadā';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Pēc tam $regular/gadā. Atcelt jebkurā laikā.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Piedāvājums beidzas $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Izmantot piedāvājumu';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Šodien tiek iekasēts maksājums $price. Atjaunojas par $regular/gadā, ja vien neatcelsiet sadaļā “Iestatījumi > Plāns un lietojums”.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro pirmais gads par $price līdz $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Jauno īpašnieku cenas pēdējā diena';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro pirmā gada cena $price ir spēkā līdz $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Pievienot aģentu';
+
+  @override
+  String get connectAgentAddTitle => 'Pievienot aģentu';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, mans palīgs…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Ievadiet aģenta nosaukumu.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Izmantojiet $max rakstzīmes vai mazāk.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Izmantojiet nosaukumu bez „(Omi app)“.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Aģents ar nosaukumu $name jau ir pievienots. Tā vietā atveriet to no saraksta.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Atslēga nokopēta. Ielīmējiet to tikai aģienta noslēpumu seifā, pēc tam notīriet starpliktuvi.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Kopēt pašu atslēgu?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Ikviens, kam ir šī atslēga, var lasīt jūsu Omi atmiņas un sarunas, līdz jūs to atsaucat. Ielīmējiet to tikai $name noslēpumu seifā, nekad tērzēšanā.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopēt atslēgu';
+
+  @override
+  String get connectAgentKeyWhat => 'Atslēga';
+
+  @override
+  String get connectAgentYourAgents => 'Citi aģenti';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Atvienot $name?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'Ielīmējiet uzvedni Muse';
+
+  @override
+  String get connectMuseStepClientId => 'Ievadiet Omi klienta ID';
+
+  @override
+  String get connectMuseStepApprove => 'Atveriet saiti un pierakstieties Omi';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopēt klienta ID';
+
+  @override
+  String get connectMuseClientIdWhat => 'Klienta ID';
+
+  @override
+  String get homeAgentCardTitle => 'Savienojiet jau izmantotos AI rīkus ar Omi';
+
+  @override
+  String get onboardingAiToolsTitle => 'Kuru MI lietojat?';
+
+  @override
+  String get onboardingAiToolsOther => 'Citi';
+
+  @override
+  String get connectAgentAgents => 'Aģenti';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Gaida savienojumu';
+
+  @override
+  String get connectAgentLinkOnce => 'Saite darbojas tikai vienu reizi un beidzas pēc 1 stundas.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Jauna saite';
+
+  @override
+  String get onboardingAiToolsNone => 'Neizmantoju AI rīkus';
+
+  @override
+  String get onboardingAiToolsPick => 'Izvēlieties vienu, lai to savienotu ar Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Nav savienots';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Nav savienots kopš $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nav tuvumā';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Paturiet to tuvāk vai pārbaudiet, vai tas ir uzlādēts';
+
+  @override
+  String get yourDaysTitle => 'Jūsu dienas';
+
+  @override
+  String get yourDaysPreviousWeek => 'Iepriekšējā nedēļa';
+
+  @override
+  String get yourDaysNextWeek => 'Nākamā nedēļa';
+
+  @override
+  String get yourDaysPreviousMonth => 'Iepriekšējais mēnesis';
+
+  @override
+  String get yourDaysNextMonth => 'Nākamais mēnesis';
+
+  @override
+  String get yourDaysLoadFailed => 'Nevarēja ielādēt jūsu dienas';
+
+  @override
+  String get yourDaysCountsPartial => 'Šajos skaitļos varētu trūkt dažas sarunas';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Jautāt par šo nedēļu';
+
+  @override
+  String get yourDaysTodaySoFar => 'Šodien līdz šim';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'kopsavilkums šovakar plkst. $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Vēl nav kopsavilkuma';
+
+  @override
+  String get yourDaysWriteRecap => 'Rakstīt kopsavilkumu';
+
+  @override
+  String get yourDaysWriting => 'Raksta…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Nekas nav ierakstīts';
+
+  @override
+  String get yourDaysLight => 'Maz';
+
+  @override
+  String get yourDaysBusy => 'Daudz';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count dienas',
+      one: '1 diena',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Apkopot šīs dienas';
+
+  @override
+  String get yourDaysAsk => 'Jautāt par tām';
+
+  @override
+  String get yourDaysSeeConversations => 'Skatīt sarunas';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Apkopo manas dienas ($range): kas notika, ko es izlēmu un kas vēl nav pabeigts.';
+  }
+
+  @override
+  String get activityLogTitle => 'Aktivitātes žurnāls';
+
+  @override
+  String get activityLogChangesTitle => 'Omi veiktās izmaiņas';
+
+  @override
+  String get activityLogHistoryTitle => 'Apstrādes vēsture';
+
+  @override
+  String get activityLogHistoryEmpty => 'Nav ko rādīt';
+
+  @override
+  String get activityLogAllChanges => 'Visas izmaiņas';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Sakārtotas $count personas',
+      one: 'Sakārtota 1 persona',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atjauninātas $count atmiņas',
+      one: 'Atjaunināta 1 atmiņa',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atjaunināti $count uzdevumi',
+      one: 'Atjaunināts 1 uzdevums',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Izlabotas $count rakstības kļūdas',
+      one: 'Izlabota 1 rakstības kļūda',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atjauninātas $count sarunas',
+      one: 'Atjaunināta 1 saruna',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Veiktas $count izmaiņas',
+      one: 'Veikta 1 izmaiņa',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Ieraksts · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream sakārtoja $count personas',
+      one: 'Dream sakārtoja 1 personu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream veica $count izmaiņas',
+      one: 'Dream veica 1 izmaiņu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ieraksti tikai šajā tālrunī',
+      one: '1 ieraksts tikai šajā tālrunī',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Nosūtīt līdz $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Pieskarieties, lai mēģinātu vēlreiz';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Ierakstīšana pauzēta';
+
+  @override
+  String get phoneOnlySheetTitle => 'Tikai šajā tālrunī';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi var transkribēt līdz 60 dienas vecu audio.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atlikušas $count dienas',
+      one: 'Atlikusi 1 diena',
+      zero: 'Pēdējā diena',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Transkribēt visus';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Transkribēt abus';
+
+  @override
+  String get phoneOnlyRemindLater => 'Atgādināt pēc 3 dienām';
+
+  @override
+  String get phoneOnlySaveAudio => 'Saglabāt audio';
+
+  @override
+  String get phoneOnlySaveAll => 'Saglabāt visu';
+
+  @override
+  String get phoneOnlySaveFailed => 'Neizdevās saglabāt audio.';
+
+  @override
+  String get phoneOnlyTooOld => 'Pārāk vecs transkribēšanai';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Apkopojiet šo nedēļu';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Apkopojiet šīs dienas';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'vēl +$count',
+      one: 'vēl +1',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get connectAgentIntroTitle => 'Savienojiet Omi ar saviem MI aģentiem';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'Piešķiriet savam MI atmiņu';
+
+  @override
+  String get onboardingAgentExample1 => 'Prija lūdza Halvorsena rēķinu līdz ceturtdienai. Sagatavot?';
+
+  @override
+  String get onboardingAgentExample2 => 'Markuss grib apspriest cenas otrdien plkst. 10. Sūtīt uzaicinājumu?';
+
+  @override
+  String get onboardingAgentExample3 => 'Dana saka, ka līguma pagarināšanai jāuzlabo ievadprocess. Sagatavot atbildi?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena teica, ka izbraukums pārcelts uz Ešvilu. Pārrezervēt viesnīcu?';
+
+  @override
+  String get onboardingAgentExample5 => 'Džūnam pirms sarunas ar Acme vajag drošības anketu. Sākt to aizpildīt?';
+
+  @override
+  String get onboardingAgentExample6 => 'Valde grib klientu aizplūšanas datus, nevis ieņēmumus. Pārtaisīt pārskatu?';
+
+  @override
+  String get onboardingAgentExample7 => 'Toms pārcēla divsarunu uz trešdienu. Līdz tam viņš grib plāna uzmetumu.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kendži līdz 14. datumam grib atlasīt 5 kandidātus intervijām. Atlasīt?';
+
+  @override
+  String get onboardingAgentExample9 => 'Solījāt Benam pēc zvana atbildēt par pilotprojekta cenu. Sagatavot atbildi?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosas komandai līdz pirmdienas apspriedei vajag rakstisku migrācijas plānu.';
+
+  @override
+  String get onboardingAgentExample11 => 'Miai sestdien ir dzimšanas diena. Viņa minēja zilu jaku. Sameklēt?';
+
+  @override
+  String get onboardingAgentExample12 => 'Vecmāmiņai jūnijā paliks 90. Atgādināt piezvanīt tajā nedēļā?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonass dzimšanas dienā grib sarkana robota komplektu. Sameklēt?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko uzstājas ceturtdien plkst. 18. Pārcelt jūsu zvanu?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravi māsa ciemosies piektdien. Piedāvāt vakariņu idejas četrām personām?';
+
+  @override
+  String get onboardingAgentExample16 => 'Jūsu jubileja ir 14. datumā, un Marena grib plašu atskaņotāju.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana lūdza jūsu maizes ierauga recepti. Nosūtīt?';
+
+  @override
+  String get onboardingAgentExample18 => 'Mammai aprīlī paliks 60. Sākt plānot braucienu uz Kioto?';
+
+  @override
+  String get onboardingAgentExample19 => 'Solījāt Nurai Īda svētku bildes. Nosūtīt tagad?';
+
+  @override
+  String get onboardingAgentExample20 => 'Devs ielido piektdien 9.40. Solījāt viņu sagaidīt. Ielikt kalendārā?';
+
+  @override
+  String get onboardingAgentExample21 => 'Santehniķis nāks otrdien no 8 līdz 12. Rezervēt rītu?';
+
+  @override
+  String get onboardingAgentExample22 => 'Mehāniķis teica, ka bremžu maiņa līdz martam maksās 640 \$. Atgādināt?';
+
+  @override
+  String get onboardingAgentExample23 => 'Okaforas kundze teica, ka ekskursijas anketa jāiesniedz pirmdien. Atgādināt?';
+
+  @override
+  String get onboardingAgentExample24 => 'No 1. februāra īre būs 1 850 \$. Pārbaudīt paziņojuma datumu?';
+
+  @override
+  String get onboardingAgentExample25 => 'Teicāt, ka beigušās olas un auzu piens. Pievienot abus sarakstam?';
+
+  @override
+  String get onboardingAgentExample26 => 'Jūsu pases derīgums beidzas maijā. Sākt pases atjaunošanu?';
+
+  @override
+  String get onboardingAgentExample27 => 'Klavierstundas būs ceturtdienās 16.15. Mainīt Maijas savākšanas laiku?';
+
+  @override
+  String get onboardingAgentExample28 => 'Veterinārārsts teica, ka Biskvīts jāpotē 3. martā. Pieteikt vizīti?';
+
+  @override
+  String get onboardingAgentExample29 => 'Atļauju birojs piektdien slēdzas plkst. 16. Iet ceturtdien?';
+
+  @override
+  String get onboardingAgentExample30 => 'Grāmatvedis gaida čekus līdz 31. janvārim. Izveidot mapi?';
+
+  @override
+  String get onboardingAgentExample31 => 'Minējāt, ka gribat apgūt portugāļu valodu. Ieplānot 10 minūtes dienā?';
+
+  @override
+  String get onboardingAgentExample32 => 'Teicāt, ka 5. ielā ir labākā ramena vieta pilsētā. Saglabāju.';
+
+  @override
+  String get onboardingAgentExample33 => 'Šonedēļ trīsreiz minējāt maratonu. Sagatavot treniņu plānu?';
+
+  @override
+  String get onboardingAgentExample34 => 'Trīs cilvēki ieteica vienu grāmatu par Kioto. Tā ir jūsu lasāmsarakstā.';
+
+  @override
+  String get onboardingAgentExample35 => 'Solījāt atzvanīt tētim. Atvēlēt 20 minūtes svētdien?';
+
+  @override
+  String get onboardingAgentExample36 => 'Saglabāju jūsu ideju no mājupceļa – maza bibliotēka vestibilā.';
+
+  @override
+  String get onboardingAgentExample37 => 'Ceturtdien gribat pajautāt Maijai par darbu. Sagatavot piezīmes?';
+
+  @override
+  String get onboardingAgentExample38 => 'Lekcijas kopsavilkumā ir 3 galvenās domas un jūsu jautājums. Parādīt?';
+
+  @override
+  String get onboardingAgentExample39 => 'Vakariņās teicāt, ka Lisabonā bijāt 2019., nevis 2018. gadā. Pārbaudīt?';
+
+  @override
+  String get onboardingAgentExample40 => 'Pastaigā solījāt Dženai nosūtīt recepti. Nosūtīt tagad?';
+
+  @override
+  String get onboardingAgentExample41 => 'Meita trīsreiz jautāja par Mēnesi. Sagatavot bērnam saprotamu atbildi?';
+
+  @override
+  String get onboardingAgentExample42 => 'Meistaru nosaucāt par „to puisi ar busiņu”. Atrast viņa numuru?';
+
+  @override
+  String get onboardingAgentExample43 => 'Gaitenī teicāt „ceturtdien atgriezīsimies pie budžeta”. Ielikt kalendārā?';
+
+  @override
+  String get onboardingAgentExample44 => 'Sestdien plānojāt skriet 5 km. Vēl spēkā? Atgādināt plkst. 6.30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Anai teicāt, ka brauciens uz Berlīni atcelts. Atcelt viesnīcas rezervāciju?';
+
+  @override
+  String get onboardingAgentExample46 => 'Taizemiešu restorāns slēdzas 22.00. Ir 21.40. Piezvanīt pirms došanās?';
+
+  @override
+  String get onboardingAgentExample47 => 'Teicāt, ka baziliks vīst. Atgādināt aplaistīt?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Runājiet kā parasti. Kopsavilkums parādās dažas minūtes pēc tam, kad beidzat.';
+
+  @override
+  String get homeSampleConversationTitle => 'Jūsu pirmā diena ar Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Paraugs';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Zobārstniecībai jāpārceļ jūsu ceturtdienas zobu tīrīšana. Viņi piedāvāja piektdienu plkst. 10 un paturēs laiku, ja atzvanīsiet līdz trešdienai.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Līdz trešdienai piezvanīt uz zobārstniecību un apstiprināt piektdienu plkst. 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Labdien, zvanām no zobārstniecības. Mums jāpārceļ jūsu ceturtdienas zobu tīrīšana.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Piektdiena varētu derēt. Pārbaudīšu un atzvanīšu.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Sagatavo $doneString no $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Saglabāti: $savedString no $totalString failiem. Neizdevās nolasīt: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Nepietiek brīvas vietas. Lai saglabātu šo audio, nepieciešami aptuveni $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ieraksti, kurus nevar sasaistīt ar jūsu kontu: $count',
+      one: 'Ierakstu nevar sasaistīt ar jūsu kontu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Tie var būt no cita konta, kas izmantots šajā tālrunī.',
+      one: 'Tas var būt no cita konta, kas izmantots šajā tālrunī.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyDownloadAll => 'Lejupielādēt visu';
+
+  @override
+  String get captureCheckSttKey => 'Pārbaudiet API atslēgu';
+
+  @override
+  String get captureSttAudioRefused => 'Daļa audio netranskribēta';
+
+  @override
+  String get capturePhoneWarm => 'Tālrunis sakarsts, pauzē';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Saņemiet vēl $days dienas bez maksas. Jūsu izmēģinājums tagad ilgst līdz $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Saņemt vēl $days dienas bez maksas';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Gatavs. Jūsu bezmaksas izmēģinājums tagad ilgst līdz $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mēn. pirmajā gadā';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mēn. nākamajā gadā';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Maksa reizi gadā: $amount $date, pēc tam $renewal gadā. Šodien nekas netiek iekasēts.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Jūsu plāns tiek mainīts uz gada plānu. Maksa reizi gadā: $amount $date, pēc tam $renewal gadā. Šodien nekas netiek iekasēts.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Palikt par $price/mēn.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Gatavs. $amount jums tiks iekasēti $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount tiks iekasēts $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Tas ir $price/mēn. gada laikā, pēc tam $renewal gadā. Šodien nekas netiek iekasēts.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Jūsu plāns tiek mainīts uz gada plānu. Tas ir $price/mēn. gada laikā, pēc tam $renewal gadā. Šodien nekas netiek iekasēts.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Paturēt manu plānu';
+
+  @override
+  String get deviceCalendarTitle => 'Ierīces kalendārs';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sinhronizējiet šīs ierīces kalendārus sanāksmju piezīmēm un tērzēšanai.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Piekļuve kalendāram ir izslēgta. Ieslēdziet to Iestatījumos.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Šajā ierīcē nav kalendāru.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Šajā ierīcē';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendārs sinhronizēts';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Bez bezmaksas izmēģinājuma';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, maksa tiek iekasēta šodien';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Lūk, ko jūs iegūstat ar Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Jūsu audio ir saglabāts šajā tālrunī. Omi turpinās mēģināt to augšupielādēt automātiski.';
+
+  @override
+  String get syncBackupChecking => 'Omi pārbauda, vai serveris ir saņēmis visu tiešraidē ierakstīto audio.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Tas izdzēsīs visus $count šī ieraksta audio failus.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration šajā telefonā bez apstiprinātas transkripcijas';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Pārskatīt ierakstus';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Vai nosūtīt $duration ierakstus no šī telefona uz Omi transkribēšanai? Tiks izmantotas mākoņa minūtes.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Nosūtīt uz mākoni';
+
+  @override
+  String get syncKeepOnPhone => 'Paturēt telefonā';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Šie ieraksti pašlaik nav pieejami mākoņa transkribēšanai. Lūdzu, mēģiniet vēlreiz vēlāk.';
+
+  @override
+  String get checkingRecording => 'Notiek ieraksta pārbaude…';
+
+  @override
+  String get noFailedRecordings => 'Nav neveiksmīgu ierakstu';
+
+  @override
+  String get reprocessShort => 'Pārstrādāt';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count avoti',
+      one: '1 avots',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekti';
+
+  @override
+  String get taskProjectUnknown => 'Projekts nav pieejams';
+
+  @override
+  String get taskProjectNew => 'Jauns projekts';
+
+  @override
+  String get taskProjectRename => 'Pārsaukt projektu';
+
+  @override
+  String get taskProjectArchive => 'Arhivēt projektu';
+
+  @override
+  String get taskProjectRestore => 'Atjaunot projektu';
+
+  @override
+  String get taskProjectAnchor => 'Izvēlieties nepiešķirtu uzdevumu, lai sāktu šo projektu.';
+
+  @override
+  String get taskProjectName => 'Projekta nosaukums';
+
+  @override
+  String get taskProjectMove => 'Pārvietot uz projektu';
+
+  @override
+  String get taskProjectError => 'Neizdevās atjaunināt projektu. Mēģiniet vēlreiz.';
+
+  @override
+  String get taskProjectLoadError => 'Neizdevās ielādēt projektus.';
+
+  @override
+  String get taskProjectPartial =>
+      'Dažus uzdevumus neizdevās pārvietot. Pārbaudiet, vai projektam un uzdevumiem ir tas pats mērķis.';
+
+  @override
+  String get taskProjectArchived => 'Arhivēts';
+
+  @override
+  String get taskProjectMismatch => 'Izvēlieties atvērtu projektu ar to pašu mērķi.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Pievienots projektam $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Neizdevās izveidot jaunu projektu. Iespējams, šim uzdevumam jau ir projekts.';
+
+  @override
+  String get projectCreateAction => 'Izveidot projektu';
+
+  @override
+  String get projectFirstTask => 'Pirmais uzdevums';
+
+  @override
+  String get projectChooseTask => 'Izvēlēties esošu uzdevumu';
+
+  @override
+  String get projectNoProjects => 'Vēl nav projektu';
+
+  @override
+  String get projectEmptyHint => 'Grupējiet saistītos uzdevumus projektā, lai tie būtu kopā.';
+
+  @override
+  String get projectAlreadyExists => 'Projekts ar šādu nosaukumu jau pastāv.';
+
+  @override
+  String get projectArchivedHint => 'Pirms uzdevumu pievienošanas atjaunojiet šo projektu.';
+
+  @override
+  String get projectSavedTaskRetry => 'Uzdevums saglabāts. Mēģiniet vēlreiz, lai pabeigtu projekta izveidi.';
+
+  @override
+  String get projectUseTask => 'Izmantot šo uzdevumu';
+
+  @override
+  String get projectChooseTitle => 'Izvēlēties uzdevumu';
+
+  @override
+  String get projectCreatedFeedback => 'Projekts izveidots';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekts';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Gaida augšupielādi';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Tikai ierīcē';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream sakārto jūsu kontu fonā. Tas izlabo rakstīšanas kļūdas un nepareizi sadzirdētos vārdus jūsu sarunās, apvieno dublējumus un pārvērš to, par ko jūs runājat, atmiņās un ieteiktajos uzdevumos.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Katra izpilde ir viens etaps: viena pārbaude par to, kas jūsu kontā mainījās kopš iepriekšējās reizes. Jebkuru Dream veikto izmaiņu varat atsaukt sadaļā „Pēdējās izmaiņas“.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Jūsu uzdevumi tiek sinhronizēti ar jūsu Google Tasks kontu. Google Tasks saglabā termiņa datumu, bet ne laiku, tāpēc Omi paša atgādinājumi jūs tomēr brīdinās jūsu iestatītajā laikā.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Ieraksti ierīcē';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Izvēlieties ierakstus, ko transkribēt mākonī. Nekas netiks nosūtīts, kamēr neapstiprināsit.';
+
+  @override
+  String get phoneRecordingsSearch => 'Meklēt pēc dienas vai laika';
+
+  @override
+  String get phoneRecordingFromOmi => 'No Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atlasīti $count ieraksti',
+      one: 'Atlasīts 1 ieraksts',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Sūtīt $duration uz mākoni';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Sūtīt $count ierakstus uz mākoni?',
+      one: 'Sūtīt 1 ierakstu uz mākoni?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Saglabāto sarunu dublējumi';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Jūsu sarunas jau ir saglabātas. Izdzēšot šīs tālruņa kopijas, tiks atbrīvota vieta, bet īsos posmus, ko izlaida ierīces transkribēšana, atjaunot nevarēs.';
+
+  @override
+  String get storageDeleteBackups => 'Dzēst dublējumus no šī tālruņa';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Dzēst $duration sarunu dublējumu?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Saglabātās sarunas paliek. Īsos posmus, ko izlaida ierīces transkribēšana, pēc tam no šīm kopijām atjaunot nevarēs. Kamēr tie tiek dzēsti, sinhronizācija tiek apturēta.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Tiek izdzēsti arī $duration saglabāto sarunu dublējumu. Īsos posmus, ko izlaida ierīces transkribēšana, vēlāk atjaunot nevarēs.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Savienojumu vēsture nav pieejama';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee audio atslēga';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee programmaparatūra 0.6.1 un jaunāka šifrē audio. Omi to atšifrē šajā tālrunī ar jūsu aproces atslēgu. Aproce, kurai jau ir atslēga, jaunu nepieņems, tāpēc Omi ir vajadzīga atslēga, ko tā jau izmanto. Iegūstiet to ar savu Bee pieteikšanos vai ielīmējiet, ja tā jums ir. Atslēga jāiegūst tikai vienreiz, pēc tam tā tiek izmantota atkārtoti.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Šai aprocei nav saglabāta atslēga';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Saglabāts: pilns Bee atslēgas marķieris';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Saglabāts: 16 baitu audio atslēga';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Pēdējais savienojums: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Iegūt atslēgu ar Bee pieteikšanos';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi veic tos pašus pieprasījumus, ko Bee lietotne. Ielīmējiet sesijas marķieri (x-bee-token galveni no Bee lietotnes pieprasījuma) un atkopšanas frāzi vai x-bee-proof un x-bee-secret vērtības no tā paša pieprasījuma. Tās tiek sūtītas tikai uz Bee serveriem un netiek saglabātas. Tiek glabāta tikai iegūtā atslēga, šī tālruņa drošajā krātuvē.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Vispirms savienojiet aproci, lai Omi varētu nolasīt tās ierīces ID.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Sesijas marķieris (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Atkopšanas frāze';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Vai arī atkopšanas frāzes vietā:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Pierādījums (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Noslēpums (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Iegūt atslēgu';
+
+  @override
+  String get beeAudioKeyFetching => 'Iegūst...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Ielīmējiet atslēgu, kas jums jau ir';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Ielīmējiet 16 baitu audio atslēgu vai pilnu 108 baitu Bee atslēgas marķieri hex vai base64 formātā. Der arī viss atslēgas instalēšanas kadrs, sākuma 18 C0 tiek noņemts automātiski.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Atslēga vai atslēgas marķieris';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Tika gaidīta 16 baitu atslēga vai 108 baitu Bee atslēgas marķieris hex vai base64 formātā.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Šis atslēgas marķieris tika izsniegts citai aprocei.';
+
+  @override
+  String get beeAudioKeySave => 'Saglabāt atslēgu';
+
+  @override
+  String get beeAudioKeyReplace => 'Aizstāt atslēgu';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopēt atslēgu';
+
+  @override
+  String get beeAudioKeyRemove => 'Noņemt atslēgu';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Vai noņemt Bee audio atslēgu?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi nevarēs atšifrēt šīs aproces audio, kamēr atkal nepievienosiet atslēgu. Atslēga aprocē nemainās. Ja vēlaties atslēgu paturēt, vispirms to nokopējiet.';
+
+  @override
+  String get beeAudioKeySaved => 'Atslēga saglabāta. Lai to izmantotu, atvienojiet aproci un savienojiet to vēlreiz.';
+
+  @override
+  String get beeAudioKeyCopied => 'Atslēga nokopēta. Glabājiet to privātā vietā.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Neizdevās saglabāt atslēgu.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Neizdevās iegūt atslēgu. Mēģiniet vēlreiz.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee nepieņēma sesijas marķieri. Nokopējiet jaunu un mēģiniet vēlreiz.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee neatgrieza atkopšanas atslēgu šim kontam.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Atkopšanas frāze nesakrita. Pārbaudiet vārdus un mēģiniet vēlreiz.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee nepieņēma pierādījumu un noslēpumu.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee atbildē nebija atslēgas marķiera šai aprocei.';
+
+  @override
+  String get beeFetchNetwork => 'Neizdevās sasniegt Bee serverus. Pārbaudiet savienojumu un mēģiniet vēlreiz.';
+
+  @override
+  String get beeFetchServerError => 'Bee serveris atgrieza kļūdu. Mēģiniet vēlreiz vēlāk.';
+
+  @override
+  String get beeEncryptionReady => 'Šifrētais audio darbojas.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Atslēga iestatīta. Gaida audio no aproces, lai to apstiprinātu.';
+
+  @override
+  String get beeEncryptionOpus => 'Aproce sūta Opus audio, ko Omi no Bee vēl nedekodē.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Aproce neatbildēja uz drošā ID pieprasījumu.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Aprocei jau ir atslēga. Iegūstiet vai ielīmējiet to šeit, pēc tam savienojiet vēlreiz.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Aprocei vēl nav atslēgas, un tai ir vajadzīgs pilns 108 baitu Bee atslēgas marķieris. Iegūstiet to ar Bee pieteikšanos.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Aproce neatbildēja uz atslēgas instalēšanu.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Aproce noraidīja atslēgas marķieri.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Aproce nenosūtīja sesijas nonce.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Audio pienāk, bet netiek atšifrēts. Saglabātā atslēga, visticamāk, nav šīs aproces.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Šifrētā audio iestatīšana neizdevās. Savienojiet vēlreiz, lai mēģinātu atkārtoti.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Jūsu $name darbojas ar programmaparatūru v$version, kas šifrē audio.\n\nOmi to var dekodēt, kad tai ir aproces audio atslēga: atveriet Ierīces iestatījumi, pieskarieties Bee audio atslēga, iegūstiet atslēgu ar Bee pieteikšanos vai ielīmējiet jau esošu atslēgu, pēc tam savienojiet vēlreiz.\n\nKamēr atslēga nav pievienota, audio ierakstīšana ar šo programmaparatūru nedarbosies.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Vai kopēt atslēgu?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Ikviens, kam ir šī atslēga, var atšifrēt jūsu aproces audio, un citas lietotnes var nolasīt starpliktuvi. Nekavējoties ielīmējiet to privātā vietā. Omi notīra starpliktuvi pēc 1 minūtes.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktīvs plāns nav atrasts. Vai jūsu pirkums ietver Pro? Pārbaudiet pasūtījuma e-pastu, lai atrastu saiti vai kodu.';
+
+  @override
+  String get restoreEnterCode => 'Ievadīt kodu';
+
+  @override
+  String get shopifyClaimUsed => 'Šis piedāvājums jau ir izmantots.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Jums jau ir aktīvs plāns.';
+
+  @override
+  String get shopifyClaimRevoked => 'Šis piedāvājums vairs nav pieejams.';
+
+  @override
+  String get shopifyClaimInvalid => 'Šī saite nav derīga. Oriģinālo saiti meklējiet pasūtījuma e-pastā.';
+
+  @override
+  String get shopifyClaimFailed => 'Neizdevās izmantot Omi Pro. Lūdzu, mēģiniet vēlreiz.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro ir aktīvs līdz $date.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Mēs atradām jūsu Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Atjaunošana netika pabeigta';
+
+  @override
+  String get summaryReadingTranscript => 'Lasa transkripciju…';
+
+  @override
+  String get summaryGeneratingTitle => 'Ģenerē nosaukumu…';
+
+  @override
+  String get summarySafeToLeave => 'Darbojas fonā · varat droši pamest lapu';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkripcija gatava';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Nosaukums un uzdevumi';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'Jūsu bezmaksas plāns transkribē jūsu tālrunī. Jauniniet, lai transkribētu mākonī.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Katrs klikšķis pārvērš vienu ierakstu par transkripciju bez kopsavilkuma, izmantojot šā mēneša minūtes.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Šis audio pieder saglabātām sarunām, tāpēc tālrunis nevar to transkribēt. Jauniniet uz Omi Pro, lai transkribētu mākonī.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Kamēr tālrunis uzlādējas, tas bez maksas transkribē $freeAmount. Atlikusī daļa ($linkedAmount) pieder saglabātām sarunām, un tai nepieciešams Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Turpināt šajā tālrunī';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Mākoņa transkripcija beidzas $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Mākoņa transkripcija līdz $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Saglabājiet momentānas mākoņa transkripcijas ar Omi Pro. Pretējā gadījumā Omi pārslēdzas uz neierobežotu bezmaksas transkripciju ierīcē — automātiski naktī, kamēr tālrunis uzlādējas, vai jebkurā laikā pēc pieprasījuma (izmanto akumulatoru).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Šis tālrunis nevar transkribēt ierīcē. Jauniniet uz Omi Pro, lai turpinātu transkribēt pēc $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Kāpēc šis tālrunis nevar transkribēt';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Lai novērstu avārijas, Android 17 ierīcēs bezsaistes transkripcija ir īslaicīgi apturēta. Jūsu ieraksti paliek droši jūsu tālrunī — vai jauniniet uz Omi Pro, lai iegūtu momentānu mākoņa transkripciju.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Transkripcijai ierīcē ir nepieciešams atbalstīts 64 bitu tālruņa procesors. Jūsu ieraksti paliek droši jūsu tālrunī — vai jauniniet uz Omi Pro, lai iegūtu momentānu mākoņa transkripciju.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Transkripcija ierīcē šim tālrunim vai valodai vēl nav pieejama. Jūsu ieraksti paliek droši jūsu tālrunī — vai jauniniet uz Omi Pro, lai iegūtu momentānu mākoņa transkripciju.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Kāpēc jūsu tālrunis nevar transkribēt šo';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Šis audio ir papildu runa sarunām, kas jau saglabātas mākonī. Tā transcribēšana tālrunī izveidotu dublētas sarunas. Jauniniet uz Omi Pro, lai to automātiski apvienotu ar jūsu saglabātajām sarunām.';
+
+  @override
+  String get phoneHelpHowTitle => 'Kā darbojas transkripcija tālrunī';
+
+  @override
+  String get phoneHelpChargingTitle => 'Bez maksas naktī uzlādes laikā';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi automātiski transcribē paturētos ierakstus, kamēr tālrunis pievienots barošanas avotam (balss modeļa lejupielādei vienreiz nepieciešams Wi-Fi).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Jebkurā laikā pēc pieprasījuma';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Pieskarieties $button, lai apstrādātu nekavējoties (izmanto akumulatoru).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Momentāni ar Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Jauniniet, lai iegūtu reāllaika mākoņa transkripcijas un runātāju etiķetes, negaidot tālruņa uzlādi.';
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name vēl nav iestatīta balss. Nokopējiet šo uzvedni un ielīmējiet to $name, lai tas var atbildēt uz jūsu piekariņa pogu.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopēt balss iestatīšanas uzvedni';
+
+  @override
+  String get leadAgentStatusListening => 'Vadošais · Klausās';
+
+  @override
+  String get leadAgentStatusWebhook => 'Vadošais · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Vadošais · Rindā bezsaistē';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Balss gatava';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Nosūtīts: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Nosūtīts: $name · Piegādāts';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Nosūtīts: $name · Rindā';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Vai ļaut jūsu personai izmantot privātos datus?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Vai publicēt savu personu?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '„$name“ ir publiska. Cilvēki, kas ar to čato, var mācīties no visa, ko tā izmanto.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Pašlaik tas var ietvert jūsu privātās atmiņas un nesenās sarunas.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Kad „$name“ būs publiska, cilvēki, kas ar to čato, varēs mācīties no visa, ko tā izmanto. Izvēlieties, ko tā izmantos.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Izmantot tikai publiskos datus';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Tikai atmiņas, kas atzīmētas kā publiskas, un jūsu savienotie X ieraksti. Omi attiecīgi pārraksta jūsu personu un tās aprakstu.';
+
+  @override
+  String get personaSourcesAllow => 'Atļaut privātos datus';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Tāpat jūsu privātās atmiņas un nesenās sarunas. Citi cilvēki var uzzināt, kas tajās ir.';
+
+  @override
+  String get personaSourcesLater =>
+      'Līdz brīdim, kamēr izvēlaties, nekas nemainās. Atbildēt vai to mainīt varat Iestatījumos, sadaļā Dati un privātums.';
+
+  @override
+  String get personaSourcesChangeLater => 'To vēlāk varat mainīt Iestatījumos, sadaļā Dati un privātums.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saglabāts. Omi pārraksta jūsu personu.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saglabāts. Jūsu persona var izmantot privātos datus.';
+
+  @override
+  String get personaSourcesSetting => 'Publiskā persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'Ko cilvēki var uzzināt no jūsu personas';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Izmanto tikai publiskās atmiņas un X ierakstus';
+
+  @override
+  String get personaSourcesStateAllowed => 'Var izmantot privātās atmiņas un sarunas';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Vēl nav izvēlēts. Var izmantot nesenās sarunas';
+
+  @override
+  String get freshNoOmiGetOne => 'Nav Omi? Iegādājieties';
+
+  @override
+  String get freshKickerPrivacy => 'Privātums';
+
+  @override
+  String get freshDataEncrypted => 'Šifrēts';
+
+  @override
+  String get freshDataEncryptedDetail => 'Pārsūtot un glabājot';
+
+  @override
+  String get freshDataOpenSource => 'Atvērtais kods';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Ikviens var pārbaudīt, ko tas dara';
+
+  @override
+  String get freshDataDelete => 'Dzēsiet jebkurā laikā';
+
+  @override
+  String get freshDataDeleteDetail => 'Jebkuru sarunu vai visus savus datus';
+
+  @override
+  String get freshKickerImportant => 'Svarīgi';
+
+  @override
+  String get freshPermissionsTitle => 'Ieslēdziet paziņojumus un atrašanās vietu';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Jūsu iPhone jautās par katru atsevišķi.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Tālrunis jautās par katru atsevišķi.';
+
+  @override
+  String get freshSampleNotification => 'Saruna ar Sam: 3 turpmākie darbi';
+
+  @override
+  String get freshSamplePlace => 'Kafija ar Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Pilsētas centrs · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Paziņojumi ir izslēgti';
+
+  @override
+  String get freshNotificationsOffBody => 'Jūs neuzzināsiet, kad kopsavilkums vai uzdevums ir gatavs.';
+
+  @override
+  String get freshLocationOffTitle => 'Atrašanās vieta ir izslēgta';
+
+  @override
+  String get freshLocationOffBody => 'Pie sarunām nebūs redzams, kur tās notika.';
+
+  @override
+  String get freshTurnOnInSettings => 'Ieslēgt iestatījumos';
+
+  @override
+  String get freshContinueWithout => 'Turpināt bez atļaujas';
+
+  @override
+  String get freshMoreLanguages => 'Citas valodas';
+
+  @override
+  String get freshRedLightReady => 'Sarkana gaisma nozīmē, ka var savienot.';
+
+  @override
+  String get freshKickerTour => 'Ievads';
+
+  @override
+  String get freshTourBody => 'Īsa praktiska pamācība. Apmēram 2 minūtes.';
+
+  @override
+  String get freshKickerAsk => 'Jautājumi';
+
+  @override
+  String get freshAskTitle => 'Omi var atbildēt uz jūsu jautājumiem';
+
+  @override
+  String get freshOneShortPress => 'Viens īss spiediens';
+
+  @override
+  String get freshAskOutLoud => 'Skaļi jautājiet jebko';
+
+  @override
+  String get freshPressAgain => 'Beigās nospiediet pogu vēlreiz';
+
+  @override
+  String get freshVoiceOffDetail => 'Atbildes paliek ekrānā';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Privāti, tikai jūsu ausīs';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Tālruņa skaļrunis, ja nav austiņu';
+
+  @override
+  String get freshKickerPower => 'Barošana';
+
+  @override
+  String get freshTurnOffTitle => 'Iemācīsimies izslēgt Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Gaisma nodziest, un Omi izslēdzas';
+
+  @override
+  String get freshTurnOnTitle => 'Iemācīsimies ieslēgt Omi';
+
+  @override
+  String get freshTurnOnPress => 'Nospiediet pogu vienu reizi';
+
+  @override
+  String get freshTurnOnDetail => 'Omi novibrē un atkal sāk ierakstīt';
+
+  @override
+  String get freshLightBlue => 'Zila';
+
+  @override
+  String get freshLightRed => 'Sarkana';
+
+  @override
+  String get freshLightNone => 'Nedeg';
+
+  @override
+  String get freshLightReady => 'Gatavs savienošanai';
+
+  @override
+  String get freshDoubleTapTitle => 'Izvēlieties, ko dara dubultpieskāriens';
+
+  @override
+  String get freshMuteDetail => 'Apturiet ierakstīšanu, kad vēlaties privātumu';
+
+  @override
+  String get freshEndDetail => 'Saglabāt un sākt jaunu';
+
+  @override
+  String get freshStarDetail => 'Atzīmēt kā svarīgu';
+
+  @override
+  String get freshAskSummary => 'Nospiediet, runājiet, nospiediet vēlreiz';
+
+  @override
+  String get freshVoiceAnswers => 'Balss atbildes';
+
+  @override
+  String get freshHoldButton => 'Turiet pogu nospiestu';
+
+  @override
+  String get freshReplay => 'Šo pamācību jebkurā laikā var atkārtot iestatījumos.';
+
+  @override
+  String get freshKickerFirstRecording => 'Pirmais ieraksts';
+
+  @override
+  String get freshWorkTitle => 'Ar ko jūs nodarbojaties?';
+
+  @override
+  String get freshWorkFounder => 'Dibinātājs';
+
+  @override
+  String get freshWorkManager => 'Vadītājs';
+
+  @override
+  String get freshWorkEngineer => 'Inženieris';
+
+  @override
+  String get freshWhyTitle => 'Kāpēc Omi?';
+
+  @override
+  String get freshChooseAny => 'Var izvēlēties vairākus';
+
+  @override
+  String get freshWhyMeetings => 'Sapulces';
+
+  @override
+  String get freshWhyStudying => 'Mācības';
+
+  @override
+  String get freshKickerOneQuestion => 'Viens jautājums';
+
+  @override
+  String get freshKickerAiTools => 'AI rīki';
+
+  @override
+  String get freshAiToolsTitle => 'Dodiet savam AI dzirdi';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Savienot $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Gandrīz gatavs';
+
+  @override
+  String get freshUseOnMac => 'Lietojiet Omi savā Mac';
+
+  @override
+  String get freshWhileYouWait => 'Kamēr gaidāt';
+
+  @override
+  String get freshTrialReminder => 'Mēs atgādināsim, pirms beigsies izmēģinājuma periods.';
+
+  @override
+  String get doubleTapAskOmi => 'Jautāt Omi (viens pieskāriens izslēgts)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Kopsavilkums ir mainījies, tāpēc jūsu labojums netika saglabāts. Divreiz pieskarieties kopsavilkumam, lai redzētu savu tekstu.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Jūsu izvēle ir saglabāta, bet $appName vēl nesaņem jūsu uzdevumus.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName neapstiprināja, ka atjaunināšana ir pabeigta. Brīdi uzgaidiet un mēģiniet vēlreiz, lai pārbaudītu versiju.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi joprojām ir pauzēts';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Šis tālruņa numurs izskatās nepareizs. Pārbaudiet to vai pievienojiet valsts kodu.';
+
+  @override
+  String get planChangedNowMessage => 'Jūsu jaunais plāns ir aktīvs.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Jūsu bezmaksas izmēģinājums turpinās. Jaunais plāns sāksies, kad tas beigsies.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Izmaiņa ieplānota! Jūsu gada plāns turpinās līdz norēķinu perioda beigām, pēc tam automātiski pāries uz mēneša plānu.';
+
+  @override
+  String get transcriptLineChanged => 'Šī rinda mainījās, kamēr jūs to rediģējāt. Atveriet to vēlreiz, lai izlabotu.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Jūsu lietotne ir gatava, bet tās ikona neizdevās. Nosūtiet savu uzvedni vēlreiz, lai atkārtotu tikai ikonas izveidi.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Neizdevās transkribēt';
+
+  @override
+  String get tasksLoadFailed => 'Neizdevās ielādēt jūsu uzdevumus.';
+
+  @override
+  String get couldNotLoadTask => 'Neizdevās ielādēt šo uzdevumu';
+
+  @override
+  String get homeLockedProcess => 'Pieskarieties, lai apstrādātu';
+
+  @override
+  String get processingLimitReached => 'Sasniegts mēneša limits';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Apstrādāt $count ierakstus?',
+      one: 'Apstrādāt $count ierakstu?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Apmēram $count minūtes',
+      one: 'Apmēram $count minūti',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Apmēram $hours stundas',
+      one: 'Apmēram $hours stundu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Gaida skaņu';
+
+  @override
+  String get pendantButtonTitle => 'Piekariņa poga';
+
+  @override
+  String get pendantButtonOmi => 'Omi (noklusējums)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Atbild uz jūsu piekariņa pogu';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Tiešsaistē · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Tiešsaistē · Klausās';
+
+  @override
+  String get pendantButtonQueuing => 'Gatavs · Rinda bezsaistē';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Nepieciešama balss iestatīšana';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Iestatīt aģentu balss izmantošanai…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Pieskarieties aģentam šajā sarakstā, lai to savienotu vai nokopētu tā balss iestatīšanas uzvedni.';
+
+  @override
+  String get pendantButtonSendTest => 'Sūtīt testu';
+
+  @override
+  String get pendantButtonTestDelivered => 'Nogādāts';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Nogādāts $latencyMs ms laikā';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Balss iesūtne vēl nav konfigurēta';
+
+  @override
+  String get pendantButtonTestNotListening => 'Aģents pašlaik neklausa';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Wake pakalpojums nav pieejams — mēģiniet vēlreiz';
+
+  @override
+  String get pendantButtonTestTimeout => 'Taimauts, gaidot webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL noraidīts';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook atgrieza $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Pārāk daudz testu. Uzgaidiet minūti un mēģiniet vēlreiz.';
+
+  @override
+  String get pendantButtonTestFailed => 'Neizdevās nosūtīt testu. Mēģiniet vēlreiz.';
+
+  @override
+  String get updatePaymentMethod => 'Atjaunināt maksājuma metodi';
 }

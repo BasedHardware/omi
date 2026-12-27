@@ -69,7 +69,7 @@ def delivery(strict, monkeypatch):
         return []
 
     monkeypatch.setattr(created, 'trigger_external_integrations', trigger)
-    monkeypatch.setattr(created, 'enqueue', lambda uid, at=None: wakes.append(at))
+    monkeypatch.setattr(created, 'enqueue', lambda uid, at=None, **_: wakes.append(at))
     return SimpleNamespace(sent=sent, wakes=wakes, failures=failures)
 
 
@@ -91,6 +91,7 @@ def test_notes_settle_arms_one_delivery_for_a_visible_completed_row(strict):
         {'status': 'processing'},
         {'v3_created_delivered_at': AT},
         {'data_protection_level': 'private'},
+        {'processing_tier': 'historical'},
     ],
 )
 def test_notes_settle_never_arms_hidden_suppressed_or_delivered_rows(strict, updates):
@@ -441,7 +442,7 @@ def _visible_rebuild(monkeypatch, prior):
         }
 
     monkeypatch.setattr(service.planner, 'build', build)
-    monkeypatch.setattr(service.planner, 'late_rewrite', lambda **kw: False)
+    monkeypatch.setattr(service.late_absorb, 'late_rewrite', lambda **kw: False)
     monkeypatch.setattr(service.visibility, 'hydrate_recognition', lambda *a: None)
 
 
@@ -470,6 +471,7 @@ def _prior(**updates):
         ({'home_hidden': False}, False),
         ({'v3_notes_written': False}, False),
         ({'v3_created_delivered_at': AT}, False),
+        ({'v3_created_withheld': True}, False),
     ],
 )
 async def test_hidden_window_with_notes_owes_delivery_when_it_first_shows(builder, monkeypatch, updates, owed):
@@ -493,7 +495,7 @@ def test_explicit_retry_settle_wakes_the_owner_to_deliver(monkeypatch):
     settles = []
     monkeypatch.setattr(processing.writers, 'settle_processing', lambda *a, **kw: settles.append(kw) or True)
     wakes = []
-    monkeypatch.setattr(processing, 'enqueue', lambda uid, at=None: wakes.append((uid, at)))
+    monkeypatch.setattr(processing, 'enqueue', lambda uid, at=None, **_: wakes.append((uid, at)))
     conversation = SimpleNamespace(
         id='c',
         is_locked=False,
@@ -592,6 +594,21 @@ def test_on_open_notes_arm_a_completed_visible_row(strict, monkeypatch):
     assert writers.store_summary('synthetic', 'c', token, 1, {'title': 'Plan'}, AT, firestore_client=strict) is False
 
 
+def test_notes_written_on_open_keep_the_users_own_summary(strict, monkeypatch):
+    monkeypatch.setattr(
+        writers.conversations, '_prepare_conversation_for_write', lambda row, *a, **kw: {**row}, raising=False
+    )
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    shown = []
+    for own in ('My words.', None):
+        strict.rows[C] = derived(structured={}, user_overview=own)
+        notes = {'title': 'Plan', 'overview': 'Generated', 'sections': [{'heading': 'New', 'body_markdown': 'Text'}]}
+        writers.store_summary('synthetic', 'c', token, 1, notes, AT, firestore_client=strict)
+        saved = strict.rows[C]['structured']
+        shown.append((saved['overview'], len(saved['sections'])))
+    assert shown == [('My words.', 0), ('Generated', 1)]
+
+
 @pytest.mark.asyncio
 async def test_a_row_that_turned_private_after_its_claim_is_never_sent(strict, delivery, monkeypatch):
     strict.rows[C] = derived()
@@ -622,7 +639,7 @@ async def test_a_retry_wake_that_cannot_be_scheduled_fails_the_task(strict, deli
     settle(strict)
     delivery.failures.append(ExternalIntegrationFanoutError('1 durable integration deliveries failed'))
 
-    def unavailable(uid, at=None):
+    def unavailable(uid, at=None, **_):
         raise RuntimeError('conversations_v3_task_target_unconfigured')
 
     monkeypatch.setattr(created, 'enqueue', unavailable)
@@ -678,3 +695,119 @@ def test_recording_finish_counts_first_settlement_of_its_derived_window(strict, 
         strict.rows[path]['v3_process_pending'] = True
     counter.labels.assert_called_once_with('settled')
     counter.labels.return_value.inc.assert_called_once_with()
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_finish_to_visible_companion_carries_both_experiment_arms(strict, monkeypatch, enabled):
+    from config import reliability_experiments
+
+    monkeypatch.setenv(reliability_experiments.ENV, 'fast_end_feedback' if enabled else '')
+    requested = datetime.now(timezone.utc) - timedelta(seconds=42)
+    strict.rows[C] = derived(
+        manual_end=True, v3_process_pending=True, **{FINISH_STAMP_FIELD: {'at': requested, 'path': 'tail'}}
+    )
+    legacy = _finish_latency(monkeypatch)
+    by_arm = Mock()
+    monkeypatch.setattr(writers.metrics, 'FINISH_TO_VISIBLE_BY_ARM', by_arm)
+    settle(strict, notes=False)
+    assert [args for args, _ in by_arm.labels.call_args_list] == [
+        ('tail', 'fast_end_feedback', 'on' if enabled else 'off'),
+        ('tail', 'manual_end_landing_wake', 'off'),
+    ]
+    assert by_arm.labels.return_value.observe.call_args_list == [legacy.labels.return_value.observe.call_args] * 2
+
+
+def test_first_on_open_notes_observe_both_clocks_once_after_commit(strict, monkeypatch):
+    from config.conversations_v3 import SPEECH_LANDED_FIELD
+
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(writers.conversations, '_prepare_conversation_for_write', lambda row, *a, **kw: {**row})
+    strict.rows[C] = derived(tile_state='failed', v3_process_failed=True, finished_at=AT, **{SPEECH_LANDED_FIELD: AT})
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    events = []
+
+    def observe(name):
+        assert strict.rows[C]['tile_state'] == 'done'
+        assert strict.rows[C]['v3_notes_written']
+        events.append(name)
+
+    monkeypatch.setattr(writers.metrics, 'observe_server_to_summary', lambda *_: observe('stored'))
+    monkeypatch.setattr(writers.metrics, 'observe_end_to_done', lambda _, path: observe(path))
+    for _ in range(2):
+        writers.store_summary(
+            'synthetic', 'c', token, 1, {'title': 'Plan', 'overview': 'Details'}, AT, firestore_client=strict
+        )
+    assert events == ['stored', 'on_open']
+
+
+@pytest.mark.asyncio
+async def test_quiet_repair_drops_pending_app_retry_and_rewrite(strict, delivery):
+    strict.rows[C] = derived(v3_quiet_repair=True, v3_created_pending=True, v3_notes_written=True)
+    assert await created.deliver('synthetic') == 0
+    assert not settle(strict)
+    assert await created.deliver('synthetic') == 0
+    assert not delivery.sent
+
+
+@pytest.mark.parametrize('quiet, notes', [(True, True), (True, False), (False, True)])
+def test_only_a_quiet_repair_with_notes_owes_its_memories(strict, quiet, notes):
+    strict.rows[C] = derived(v3_process_pending=True, **({'v3_quiet_repair': True} if quiet else {}))
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    writers.settle_processing('synthetic', 'c', token, 1, AT, notes=notes, content_hash='h1', firestore_client=strict)
+    armed = {key: strict.rows[C].get(key) for key in writers.memory_patch('h1')}
+    assert (armed == writers.memory_patch('h1')) is (quiet and notes)
+    assert strict.rows[C]['v3_process_pending'] is False and not (quiet and strict.rows[C].get('v3_created_pending'))
+
+
+@pytest.mark.parametrize('quiet, wakes', [(True, 1), (False, 0)])
+def test_a_settled_quiet_repair_wakes_the_memory_stage(monkeypatch, quiet, wakes):
+    from utils.conversations import process_conversation as processor
+    from utils.conversations.v3 import summary_wake
+
+    def notes(uid, language, conversation, **kw):
+        kw['persistence_observer'](True)
+        return SimpleNamespace(status='completed', structured=None)
+
+    order = []
+    monkeypatch.setattr(writers, 'begin_processing', lambda *a, **kw: True)
+    monkeypatch.setattr(writers, 'settle_processing', lambda *a, **kw: order.append('settle'))
+    monkeypatch.setattr(summary_wake, 'publish', lambda *a: None)
+    monkeypatch.setattr(service, 'process_conversation', notes, raising=False)
+    monkeypatch.setattr(processor, 'process_conversation', notes)
+
+    def wake(uid):
+        order.append('wake')
+        raise RuntimeError  # The redrive sweep finds the mark, so a lost wake must not fail the settled pass.
+
+    monkeypatch.setattr(service, 'enqueue_memory', wake)
+    row = derived(
+        id='w',
+        kind='conversation',
+        language='en',
+        started_at=AT - timedelta(minutes=5),
+        created_at=AT - timedelta(minutes=5),
+        finished_at=AT,
+        transcript_segments=[
+            dict(text='word ' * 60, start=0.0, end=50.0, speaker='SPEAKER_00', speaker_id=0, is_user=True)
+        ],
+        v3_quiet_repair=quiet,
+    )
+    service._process('u', row, 'token')
+    assert order == ['settle'] + ['wake'] * wakes
+
+
+def test_failed_transcription_retry_runs_from_stored_words_without_live_audio(strict):
+    row = derived(v3_process_failed=True, v3_process_failure_reason='transcription', tile_state='failed')
+    strict.rows[C] = dict(row)
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    assert writers.begin_processing('synthetic', row, token, force=True, firestore_client=strict)
+    assert not strict.rows[C]['v3_process_failed']
+    writers.settle_processing('synthetic', 'c', token, 1, AT, notes=True, firestore_client=strict)
+    assert strict.rows[C]['v3_notes_written'] and strict.rows[C]['tile_state'] == 'done'
+
+
+def test_worker_that_read_before_repair_cannot_begin_even_on_retry(strict):
+    row = derived()
+    strict.rows[C] = dict(row, v3_quiet_repair=True)
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    assert not writers.begin_processing('synthetic', row, token, force=True, firestore_client=strict)

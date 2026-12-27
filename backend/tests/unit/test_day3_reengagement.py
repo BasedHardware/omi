@@ -16,6 +16,7 @@ import pytest
 import utils.email.day3_reengagement as day3_reengagement
 from models.conversation_enums import ConversationStatus
 import utils.email.lifecycle as lifecycle
+from tests.unit.fixtures.deletion_marks import DeletionMarks
 from tests.unit.fixtures.generic_firestore_fake import FakeFirestore
 from utils.experiments import TREATMENT, existing_assignment
 from utils.product_telemetry import set_product_telemetry_client_for_tests
@@ -30,6 +31,11 @@ class _FakePosthog:
 
     def capture(self, **event):
         self.events.append(event)
+
+
+@pytest.fixture(autouse=True)
+def _marks(monkeypatch):
+    return DeletionMarks(monkeypatch)
 
 
 @pytest.fixture(autouse=True)
@@ -540,6 +546,39 @@ def test_eligible_treatment_candidate_is_sent_with_working_unsubscribe(_resend):
     assert 'List-Unsubscribe' in payload['headers']
     assert 'Robin' in payload['html']
     assert '3' in payload['html']
+
+
+def test_a_marked_candidate_gets_no_email_until_the_mark_is_cleared(_resend, _marks):
+    db = FakeFirestore(docs={'users/uid-asked': {}, 'users/uid-other': {}})
+
+    def run():
+        return day3_reengagement.run_day3_reengagement(
+            candidates=[_eligible_facts('uid-asked'), _eligible_facts('uid-other')],
+            now=NOW,
+            authority=day3_reengagement.Day3Authority(enabled=True),
+            display_name_for=lambda uid: None,
+            firestore_client=db,
+            treatment_share=1.0,
+        )
+
+    def mailed():
+        return [call['json']['to'] for call in _resend.calls]
+
+    before = dict(db.docs)
+    _marks.readable = False
+    with pytest.raises(RuntimeError, match='marks could not be read'):
+        run()  # The job is tried again, with everyone still to enroll.
+    assert mailed() == [] and db.docs == before
+    _marks.readable, _marks.uids = True, {'uid-asked'}
+    summary = run()
+    assert (summary.sent, summary.considered) == (1, 2) and _marks.loads == 2
+    assert 'uid-other@example.com' in str(mailed()) and 'uid-asked' not in str(mailed())
+    # Not enrolled in the experiment either.
+    assert existing_assignment(day3_reengagement.EXPERIMENT_ID, 'uid-other', firestore_client=db)
+    assert not [path for path in db.docs if 'uid-asked' in path and path != 'users/uid-asked']
+    _marks.uids = set()
+    run()
+    assert 'uid-asked@example.com' in str(mailed())
 
 
 def test_control_arm_candidate_is_enrolled_and_never_sent(_resend):

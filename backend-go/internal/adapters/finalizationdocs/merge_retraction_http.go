@@ -3,6 +3,7 @@ package finalizationdocs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 
@@ -57,7 +58,13 @@ func (r HTTPMergeRetraction) Retract(ctx context.Context, a queue.Admitting, cla
 		Body:   mergeRetractionRequest{Job: claim.ID, Generation: claim.Generation, Epoch: claim.Epoch, SourceIndex: index},
 		Out:    &response,
 	})
-	if fault != nil || response.Status != "retracted" {
+	if fault != nil {
+		if cause := fault.Cause(); errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+			return cause
+		}
+		return fmt.Errorf("%w: %s", errMergeRetraction, fault.String())
+	}
+	if response.Status != "retracted" {
 		return errMergeRetraction
 	}
 	return a.Err()

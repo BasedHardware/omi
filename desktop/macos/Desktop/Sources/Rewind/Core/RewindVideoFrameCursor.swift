@@ -113,26 +113,36 @@ final class RewindVideoFrameCursor: @unchecked Sendable {
   func frame(at frameOffset: Int) throws -> CGImage? {
     guard frameOffset >= nextOffset else { return nil }
 
-    while let sampleBuffer = output.copyNextSampleBuffer() {
-      defer { CMSampleBufferInvalidate(sampleBuffer) }
-      let current = nextOffset
-      nextOffset += 1
-      guard current == frameOffset else { continue }
+    // One autorelease pool per sample: a seek can skip ~20 full BGRA frames, and without a pool
+    // each skipped decoder buffer and CIImage scratch lives until the cooperative thread drains.
+    decode: while true {
+      let step: FrameStep = try autoreleasepool {
+        guard let sampleBuffer = output.copyNextSampleBuffer() else { return .end }
+        defer { CMSampleBufferInvalidate(sampleBuffer) }
+        let current = nextOffset
+        nextOffset += 1
+        guard current == frameOffset else { return .skipped }
 
-      guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-        throw RewindError.storageError("AVFoundation sample had no image buffer")
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+          throw RewindError.storageError("AVFoundation sample had no image buffer")
+        }
+        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+        let rect = CGRect(
+          x: 0,
+          y: 0,
+          width: CVPixelBufferGetWidth(pixelBuffer),
+          height: CVPixelBufferGetHeight(pixelBuffer)
+        )
+        guard let cgImage = renderContext.createCGImage(ciImage, from: rect) else {
+          throw RewindError.storageError("AVFoundation failed to render decoded frame")
+        }
+        return .frame(cgImage)
       }
-      let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-      let rect = CGRect(
-        x: 0,
-        y: 0,
-        width: CVPixelBufferGetWidth(pixelBuffer),
-        height: CVPixelBufferGetHeight(pixelBuffer)
-      )
-      guard let cgImage = renderContext.createCGImage(ciImage, from: rect) else {
-        throw RewindError.storageError("AVFoundation failed to render decoded frame")
+      switch step {
+      case .frame(let cgImage): return cgImage
+      case .skipped: continue
+      case .end: break decode
       }
-      return cgImage
     }
 
     isFinished = true
@@ -141,6 +151,12 @@ final class RewindVideoFrameCursor: @unchecked Sendable {
       throw RewindError.storageError("AVFoundation reader failed: \(message)")
     }
     return nil
+  }
+
+  private enum FrameStep {
+    case frame(CGImage)
+    case skipped
+    case end
   }
 
   func cancel() {

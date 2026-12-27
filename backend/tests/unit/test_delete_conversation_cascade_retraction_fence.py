@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import pathlib
 import re
+from database.legal_holds import DestructiveOperationInProgress
+from utils.other.account_gate_app import account_busy_response
 
 ROUTER = pathlib.Path(__file__).resolve().parents[2] / "routers" / "conversations.py"
 
@@ -81,30 +83,9 @@ def test_exhausted_replacement_conflict_maps_to_retryable_503_before_any_delete(
 
 
 def test_gate_contention_maps_to_409_with_retry_after():
-    """Static checker: importing routers.conversations is too heavy for unit isolation.
+    """Concurrent account-gated deletes used to escape as 500; the app boundary answers 409."""
+    error = account_busy_response('DELETE', '/v1/conversations/{conversation_id}', DestructiveOperationInProgress('x'))
 
-    Concurrent account-gated deletes used to escape as 500. The retract path
-    must map contention and unavailable authority to the shared 409 helper — same
-    structural-regex approach as the 503 test above, so a regression that maps
-    it to anything else (500/503) or moves the mapping to an unrelated handler
-    fails this guard.
-    """
-    body = _delete_conversation_source()
-    # Import-isolated catch: the router catches RuntimeError and name-checks for
-    # DestructiveOperationInProgress (see the except block), because importing
-    # the real exception class breaks stubbed router imports.
-    mapped = re.search(
-        r"except RuntimeError as error:\s*\n"
-        r"\s+#.*\n"
-        r'\s+if type\(error\)\.__name__ not in \{[^}]*"DestructiveGateTakeover"[^}]*\}:\s*\n'
-        r"\s+raise\s*\n"
-        r"\s+raise account_gate_busy_http_exception\(\) from error",
-        body,
-    )
-    assert mapped, (
-        "the retract path must catch the gate-contention RuntimeError and raise "
-        "account_gate_busy_http_exception (409 + Retry-After), not let it escape as 500"
-    )
-    assert (
-        "delete_conversation_screen_frames" in body[mapped.end() :]
-    ), "screen-frame deletion must stay after the gate-contention mapping in the delete flow"
+    assert error.status_code == 409
+    assert error.detail == 'account_gate_busy'
+    assert error.headers['Retry-After'] == '2'

@@ -34,7 +34,7 @@ def test_clamp_review_score(raw, expected):
 def test_set_app_review_clamps_out_of_range_score(monkeypatch):
     captured = {}
     monkeypatch.setattr(apps_mod, "set_app_review_in_db", lambda app_id, uid, review: captured.update(review=review))
-    monkeypatch.setattr(apps_mod, "set_app_review_cache", lambda app_id, uid, review: None)
+    monkeypatch.setattr(apps_mod, "set_app_review_cache", lambda app_id, uid, review: 1)
 
     result = set_app_review("app1", "uid1", {"score": 1e6, "review": "great"})
 
@@ -45,7 +45,7 @@ def test_set_app_review_clamps_out_of_range_score(monkeypatch):
 def test_set_app_review_clamps_negative_score(monkeypatch):
     captured = {}
     monkeypatch.setattr(apps_mod, "set_app_review_in_db", lambda app_id, uid, review: captured.update(review=review))
-    monkeypatch.setattr(apps_mod, "set_app_review_cache", lambda app_id, uid, review: None)
+    monkeypatch.setattr(apps_mod, "set_app_review_cache", lambda app_id, uid, review: 1)
 
     set_app_review("app1", "uid1", {"score": -3})
 
@@ -70,6 +70,7 @@ def _search_with_reviews(monkeypatch, reviews):
 
     app_dict = _search_app_dict()
     monkeypatch.setattr(routers_apps, 'search_apps_db', lambda **kw: [dict(app_dict)])
+    monkeypatch.setattr(routers_apps, 'current_public_apps', lambda hits, uid: hits)
     monkeypatch.setattr(routers_apps, 'get_enabled_apps', lambda uid: set())
     monkeypatch.setattr(routers_apps, 'get_apps_installs_count', lambda ids: {})
     monkeypatch.setattr(routers_apps, 'get_apps_reviews', lambda ids: {'a1': reviews})

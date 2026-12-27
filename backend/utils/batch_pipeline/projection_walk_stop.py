@@ -23,6 +23,8 @@ WALK_STOPS = frozenset(
         'hold_not_landed',
         'not_advanced',
         'owe_error',
+        # A targeted wake found no projector or the owner-chain switch off (Serving._walk_settled).
+        'chain_off',
         # Drain-turn level (projection_drain.OwnerDrains.run).
         'turn_deadline',
         'error',

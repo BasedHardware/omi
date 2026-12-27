@@ -12,4 +12,12 @@ nodeSelector:
 autoscaling:
   maxReplicas: 17
 warmFallback:
+  routeThroughService: false
+  # Temporary rollout-only fallback; the steady production overlay disables it.
+  enabled: true
   maxTotalReplicas: 18
+  nodeSelector:
+    service: diarizer-batch
+    env: prod
+    cloud.google.com/gke-nodepool: diarizer-batch-pool
+    cloud.google.com/gke-provisioning: standard

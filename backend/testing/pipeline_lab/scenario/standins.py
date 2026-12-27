@@ -19,6 +19,7 @@ CAPTURE_CLOSE = 'capture_close'
 ADMISSION = 'record_admission'
 PROJECTION = 'batch_projection'
 SYNC = 'sync_intake'
+MEMORY_FAULT = 'memory_fault'
 OUTLINE = 'outline_model'
 SPEAKERS = 'speakers'
 
@@ -113,9 +114,36 @@ def stand_in_notes(result: Mapping[str, Any]) -> list[dict[str, Any]]:
                 'the /v2/sync-local-files intake and its batch job did not run. Its segments were '
                 f'{_words_from(sources, lane="sync")}.'
             )
+        elif name == MEMORY_FAULT:
+            text = (
+                "A run of the product's memory extraction was made to raise before it did anything (the scenario's "
+                'faults.memory_extraction), standing in for a failed memory store write; the product code that '
+                'would fail that way did not run.'
+            )
         else:
             text = ''
         out.append({'name': name, 'count': count, 'text': text})
+    queues = result.get('queues') or {}
+    filler = sum(int(row.get('filler') or 0) for row in queues.values())
+    if filler:
+        out.append(
+            {
+                'name': 'queue_filler',
+                'count': filler,
+                'text': "Synthetic tasks held Cloud Tasks queue slots for a scripted time (the scenario's "
+                "queues.filler), standing in for other owners' work in the same queue; they ran no product code.",
+            }
+        )
+    failed = sum(int(rule.get('served') or 0) for rule in result.get('llm_failures') or [])
+    if failed:
+        out.append(
+            {
+                'name': 'model_failures',
+                'count': failed,
+                'text': "The fake gateway answered scripted requests with an error status (the scenario's llm.fail) "
+                'instead of a reply.',
+            }
+        )
     if result.get('speakers'):
         out.append({'name': SPEAKERS, 'count': None, 'text': speaker_note(result['speakers'])})
     out.append(
@@ -123,7 +151,8 @@ def stand_in_notes(result: Mapping[str, Any]) -> list[dict[str, Any]]:
             'name': OUTLINE,
             'count': None,
             'text': "The outline and every other LLM answer came from the lab's fake gateway (one conversation "
-            'per stretch; a new one at "switching topics"); no model ran.',
+            'per stretch; a new one at each scripted topic marker; a background one at the scripted background '
+            'marker); no model ran.',
         }
     )
     return out

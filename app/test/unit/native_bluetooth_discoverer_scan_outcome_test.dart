@@ -1,14 +1,27 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/discovery/native_bluetooth_discoverer.dart';
+import 'package:omi/services/devices/models.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
 const _prefix = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('classifies short-ID and renamed pendants by the audio service UUID', () {
+    for (final name in ['Omi', 'Omi BEEF', 'My Pendant']) {
+      final peripheral = BlePeripheral(uuid: 'pendant', name: name, rssi: -55, serviceUuids: [omiServiceUuid]);
+      expect(NativeBluetoothDiscoverer.isSupportedPeripheral(peripheral), isTrue);
+      final device = NativeBluetoothDiscoverer.peripheralToDevice(peripheral);
+      expect(device.type, DeviceType.omi);
+      expect(device.name, name);
+    }
+  });
+
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
   late String adapterState;
@@ -53,6 +66,21 @@ void main() {
     expect(NativeBluetoothDiscoverer.scanSequence, before + 1);
     expect(NativeBluetoothDiscoverer.lastScan.outcome, DeviceScanEmptyDiagnosisScanOutcome.completed);
     expect(NativeBluetoothDiscoverer.lastScan.peripheralsSeen, 3);
+  });
+
+  test('a reset Bee advertising its service with no name still surfaces for pairing', () async {
+    // A freshly reset Bee advertises its 16-bit service id (d5c4) with no local
+    // name. A name-only admission gate dropped it before it could be classified,
+    // so it never showed up to pair. It is admitted by service now.
+    advertised = [
+      BlePeripheral(uuid: 'bee-reset', name: '', rssi: -50, serviceUuids: ['d5c4']),
+      peripheral('Headphones'),
+    ];
+
+    final result = await NativeBluetoothDiscoverer().discover(timeout: 1);
+
+    expect(result.devices.length, 1);
+    expect(result.devices.single.type, DeviceType.bee);
   });
 
   test('a scan in flight reports unfinished with no peripheral count', () async {

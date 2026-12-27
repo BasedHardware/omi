@@ -20,6 +20,8 @@ import time
 from typing import Any, TypeGuard
 from uuid import uuid4
 
+from utils.observability.queue_flow_transaction import track_queue_transaction
+from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 
 from database.batch_pipeline_projection_protocol import normalized_binding
@@ -200,11 +202,16 @@ class ProjectionReleaseStore:
         operator: bool = False,
         expected_job=None,
         expected_entry=None,
+        placeable: Callable[..., bool] | None = None,
     ) -> bool:
-        """Reset one held unit to pending iff its record target was restored."""
+        """Reset one held unit to pending iff its record target was restored.
+
+        ``placeable(transaction, job, entry, binding)`` replaces that question for the missing-target release command
+        (``scripts/missing_target_release.py``): its unit's target never existed. Such a call resets the unit or
+        changes nothing: no expiry, no ghost settle."""
         released_owner: list[str] = []
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def commit(transaction):
             job = self.store.ref('jobs', segment_id).get(transaction=transaction).to_dict() or {}
             entry = self.store.ref('results', segment_id).get(transaction=transaction).to_dict() or {}
@@ -221,6 +228,7 @@ class ProjectionReleaseStore:
             # may already have expired this row and reset its attempt count.
             if (
                 dead_before is None
+                and placeable is None
                 and not (terminal_input and operator)
                 and entry.get('held_expired_at') is not None
                 and projection_restorable_cap_expiry_enabled()
@@ -276,6 +284,8 @@ class ProjectionReleaseStore:
                     and not any(part.get('state') == 'quarantined' for part in entry['projection_parts'].values())
                 )
             ):
+                if placeable is not None:
+                    return False
                 # Sibling to the real-held gate: a completed receipt with a
                 # legacy held hint owes discovery, not expiry or reassignment.
                 classification = ghost_class(entry, job, binding, segment_id, now)
@@ -306,6 +316,7 @@ class ProjectionReleaseStore:
                                 ),
                             },
                         )
+                        flow.stage_projection(transaction, entry, 'ready')
                         return ('ghost_settled', bucket, invalid_cohort)
                     return (classification, bucket)
                 # Ready receipts blocked only by recovery/age fences still owe
@@ -341,8 +352,10 @@ class ProjectionReleaseStore:
                 expired_at = entry.get('held_expired_at')
                 if not expired or not finite_timestamp(expired_at) or expired_at >= dead_before:
                     return False
-            restorable = self._target_restorable(transaction, binding)
-            if not restorable:
+            if placeable is not None:
+                if not placeable(transaction, job, entry, binding):
+                    return False
+            elif not self._target_restorable(transaction, binding):
                 if self._expire_assignment(transaction, segment_id, entry, now, expired, attempts) == 'expired':
                     return 'expired'
                 return False
@@ -382,6 +395,8 @@ class ProjectionReleaseStore:
                     for index, part in entry['projection_parts'].items()
                     if part.get('state') != 'quarantined'
                 }
+            flow.stage_projection(transaction, entry, 'pending')
+            flow.stage_job(transaction, job, {**job, 'recovery_state': None})
             transaction.update(self.store.ref('results', segment_id), reset)
             transaction.update(
                 self.store.ref('jobs', segment_id),

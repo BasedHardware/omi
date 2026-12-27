@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -18,6 +19,7 @@ import 'package:omi/pages/conversation_detail/widgets/conversation_detail_tabs.d
 import 'package:omi/pages/conversations/capture_state_labels.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
+import 'package:omi/pages/episodes/live_preview_setup_row.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/episodes/episode_content.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
@@ -31,6 +33,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_end_button.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
@@ -39,7 +42,6 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/utils/live_start_anchor.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/capture_sources.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart';
 import 'package:omi/widgets/footer_glass.dart';
@@ -78,7 +80,14 @@ typedef _LegacyShell = ({
 /// Summary and Transcript, Pause and End on glass) over the phone's own live lines. Once the server
 /// lists the conversation in progress, as Home's live row would show it, the page becomes that
 /// conversation's page in place, on Transcript, with no navigation; it stays that page from then on.
-class LiveEpisodePage extends StatefulWidget {
+class LiveEpisodePage extends StatefulWidget implements OmiPanePage {
+  /// It becomes the conversation's page in place, on the same provider.
+  @override
+  Object get paneGroup => ConversationDetailPage.group;
+
+  @override
+  Object? get paneKey => topConversationId;
+
   const LiveEpisodePage({
     super.key,
     this.topConversationId,
@@ -109,6 +118,29 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
   /// v3: Home stops re-reading the conversation in progress while this page covers it, so the page
   /// re-reads it itself; its title lands here when the server names it.
   Timer? _v3Refresh;
+  Timer? _fallbackRefresh;
+  AppLifecycleListener? _fallbackLifecycle;
+  bool _fallbackActive = false;
+
+  // The capture poll stops after the first segment. Fetch later batch finals while this page is visible.
+  void _syncFallbackRefresh() {
+    if (!_fallbackActive || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      _fallbackRefresh?.cancel();
+      _fallbackRefresh = null;
+    } else if (_fallbackRefresh == null && !_released) {
+      scheduleMicrotask(_refreshFinals);
+      _fallbackRefresh = Timer.periodic(const Duration(seconds: 15), (_) => _refreshFinals());
+    }
+  }
+
+  void _refreshFinals() {
+    if (_released || !mounted || !_fallbackActive) return;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    unawaited(context.read<CaptureProvider>().refreshInProgressConversations());
+  }
 
   /// Experimental design: the server's conversation this page has become. Never cleared: the
   /// conversation page follows its own conversation from here, as when opened from Home's row.
@@ -140,6 +172,8 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     _released = true;
     _tick?.cancel();
     _v3Refresh?.cancel();
+    _fallbackRefresh?.cancel();
+    _fallbackLifecycle?.dispose();
     _episodes?.unwatch();
     ListenClientState.instance.capturePageClosed();
   }
@@ -151,6 +185,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     final transcriptFirst = widget.initialTab == LiveEpisodeTab.transcript || ExperimentalDesign.enabled;
     _tabs = TabController(length: 2, vsync: this, initialIndex: transcriptFirst ? 1 : 0);
     ListenClientState.instance.capturePageOpened();
+    _fallbackLifecycle = AppLifecycleListener(onStateChange: (_) => _syncFallbackRefresh());
     _episodes = context.read<EpisodeProvider?>();
     _episodes?.watch();
     // The running length and "updated N min ago" move on their own.
@@ -162,7 +197,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     final v3 = context.read<ConversationsV3Provider?>();
     if (v3 != null) {
       _v3Refresh = Timer.periodic(const Duration(seconds: 15), (_) {
-        if (!mounted || !v3.v3 || ModalRoute.of(context)?.isCurrent == false) return;
+        if (!mounted || !v3.v3 || !OmiPanes.isVisible(context)) return;
         final lifecycle = WidgetsBinding.instance.lifecycleState;
         if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
         unawaited(v3.refresh());
@@ -185,13 +220,10 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     setState(() => _mutePending = true);
     try {
       OmiHaptics.medium();
-      final phone = provider.liveCaptureSource == 'phone';
       if (provider.isPaused) {
-        await provider.resumeCapture();
-        if (phone && !provider.isPaused) PlatformManager.instance.analytics.phoneMicRecordingStarted();
+        await provider.resumeCapture(source: CaptureMuteSource.livePage);
       } else {
-        await provider.pauseCapture();
-        if (phone) PlatformManager.instance.analytics.phoneMicRecordingStopped();
+        await provider.pauseCapture(source: CaptureMuteSource.livePage);
       }
     } catch (_) {
       if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
@@ -356,19 +388,19 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     });
   }
 
-  // Home can open this page while the phone recorder is active but is still establishing
-  // coordinator ownership, before either the capture source or its transcript is available.
   static bool _hasCapture(CaptureProvider capture) =>
-      capture.liveCaptureSource != null ||
-      EpisodePresentation.streamingSource(capture) != null ||
-      capture.segments.isNotEmpty ||
-      capture.photos.isNotEmpty;
+      capture.liveCaptureSource != null || capture.segments.isNotEmpty || capture.photos.isNotEmpty;
 
   // One group for the page's frosted controls, top bar and footer: one read of the page for all.
   @override
   Widget build(BuildContext context) => FooterGlassGroup(child: _page(context));
 
   Widget _page(BuildContext context) {
+    final fallback = context.select<CaptureProvider, bool>((c) => c.livePreview?.vendorFallbackActive == true);
+    if (_fallbackActive != fallback) {
+      _fallbackActive = fallback;
+      _syncFallbackRefresh();
+    }
     final design = ExperimentalDesign.of(context);
     if (_handedOver == null && design && !_finishing && _held == null) {
       final live = context.select<ConversationsV3Provider?, ServerConversation?>(shownLive);
@@ -449,6 +481,13 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     return _episodePage(context, episodes, listening, hasCapture, canPause);
   }
 
+  Widget _previewSetupRow(BuildContext context) {
+    if (!Platform.isIOS || _handedOver != null) return const SizedBox.shrink();
+    final active =
+        !_finishing && _held == null && context.select<CaptureProvider, bool>((c) => c.livePreviewNeedsSetup);
+    return LivePreviewSetupRow(active: active);
+  }
+
   // --------------------------------------------------------------------------- episodes off
 
   Widget _legacyPage(BuildContext context, _LegacyShell shell) {
@@ -461,7 +500,6 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         bufferingFor: shell.bufferingFor,
         sourceLabel: switch (shell.source) {
           null => null,
-          'phone' => context.l10n.captureSourcePhoneMic,
           final source => CaptureSources.label(context, source),
         },
       ),
@@ -469,6 +507,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const _V3LiveTitle(),
+          _previewSetupRow(context),
           Expanded(
             child: LiveTranscriptView(
               topConversationId: widget.topConversationId,
@@ -597,7 +636,12 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                   children: [
                     const _V3LiveTitle(padded: false),
                     const SizedBox(height: 14),
-                    _liveTag(context),
+                    if (paused)
+                      ConversationDetailChip.liveStatus(context,
+                          key: const Key('live_conversation_shell_live_tag'), paused: true)
+                    else
+                      _liveTag(context),
+                    _previewSetupRow(context),
                   ],
                 ),
               ),
@@ -732,19 +776,8 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     );
   }
 
-  Widget _liveTagChip(BuildContext context, String length) {
-    final l10n = context.l10n;
-    final label = [l10n.live, if (length.isNotEmpty) length].join(' · ');
-    return Semantics(
-      label: label,
-      excludeSemantics: true,
-      child: ConversationDetailChip(
-        key: const Key('live_conversation_shell_live_tag'),
-        icon: const OmiBreathingDot(),
-        label: label,
-      ),
-    );
-  }
+  Widget _liveTagChip(BuildContext context, String length) => ConversationDetailChip.liveStatus(context,
+      key: const Key('live_conversation_shell_live_tag'), paused: false, length: length);
 
   // --------------------------------------------------------------------------- episodes on
 
@@ -790,7 +823,13 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                 // title would otherwise leave the tab content a sliver of the screen.
                 MediaQuery.withClampedTextScaling(
                   maxScaleFactor: 2,
-                  child: _header(context, episode, now, listening: listening),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _header(context, episode, now, listening: listening),
+                      _previewSetupRow(context),
+                    ],
+                  ),
                 ),
                 ConversationDetailTabs(controller: _tabs, onTap: (_) {}, showVisibility: false),
               ],
@@ -807,9 +846,6 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                   now: now,
                   unavailable: episodes.notesUnavailable(
                     captureStart: context.select<CaptureProvider, DateTime?>((c) => c.liveCaptureStartedAt),
-                    captureId: context.select<CaptureProvider, String?>(
-                      (c) => c.liveCaptureSource == 'phone' ? c.activeRecordingId : null,
-                    ),
                   ),
                   // The admitted preview session, when this capture has one: its on-device notes
                   // (So far) hang off it.
@@ -874,7 +910,15 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
             episode?.startedAt ?? now.subtract(EpisodePresentation.elapsed(null, provider, now, anchor: anchor));
         // Named from the transcript's own speaker resolution, so the header and the lines agree.
         final participants = _participantsMemo(provider, people);
-        final title = (episode?.title ?? '').trim().isEmpty ? l10n.episodeListeningNow : episode!.title;
+        final state = context.select<CaptureProvider, CaptureDisplayState>(EpisodePresentation.displayState);
+        final fallback = switch (state) {
+          CaptureDisplayState.paused ||
+          CaptureDisplayState.pausePending ||
+          CaptureDisplayState.resumePending =>
+            l10n.conversationTab,
+          _ => l10n.episodeListeningNow,
+        };
+        final title = (episode?.title ?? '').trim().isEmpty ? fallback : episode!.title;
         final namesOthers = participants.length > (provider.segments.any((s) => s.isUser) ? 1 : 0);
         final meta = OmiType.subhead.copyWith(color: OmiColors.textSecondary);
         final names = namesOthers ? participants.join(', ') : '';
@@ -888,33 +932,32 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
               const SizedBox(height: OmiSpacing.xs),
               // One calm line, "Listening · 1h 36m · since 9:21 AM", ellipsized rather than wrapped.
               CaptureStateAnnouncement(
-                message: listening
-                    ? l10n.episodeListeningNow
-                    : captureStateLabel(l10n, EpisodePresentation.displayState(provider)),
+                message: listening ? l10n.episodeListeningNow : captureStateLabel(l10n, state),
                 child: Row(
                   children: [
                     Flexible(
-                      child: LiveEpisodeClock(
-                        clock: context.read<EpisodeProvider>().now,
-                        builder: (context, time) {
-                          final length = EpisodePresentation.runningLength(
-                            EpisodePresentation.elapsed(episode, provider, time, anchor: anchor),
-                            l10n,
-                          );
-                          return Text(
-                            listening
-                                ? '${l10n.listening} · $length'
-                                : captureStateLabel(l10n, EpisodePresentation.displayState(provider)),
-                            key: const Key('live_episode_status'),
-                            semanticsLabel: listening
-                                ? (episode == null ? l10n.episodeCaptureFor : l10n.episodeLiveFor)(length)
-                                : null,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: meta.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-                          );
-                        },
-                      ),
+                      child: listening
+                          ? LiveEpisodeClock(
+                              clock: context.read<EpisodeProvider>().now,
+                              builder: (context, time) {
+                                final length = EpisodePresentation.runningLength(
+                                    EpisodePresentation.elapsed(episode, provider, time, anchor: anchor), l10n);
+                                return Text(
+                                  '${l10n.listening} · $length',
+                                  key: const Key('live_episode_status'),
+                                  semanticsLabel:
+                                      (episode == null ? l10n.episodeCaptureFor : l10n.episodeLiveFor)(length),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: meta.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                                );
+                              },
+                            )
+                          : Text(captureStateLabel(l10n, state),
+                              key: const Key('live_episode_status'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: meta),
                     ),
                     if (rest.isNotEmpty) ...[
                       const SizedBox(width: 4),
@@ -955,7 +998,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
 
   Future<void> _resume(CaptureProvider provider) async {
     try {
-      await provider.resumeCapture();
+      await provider.resumeCapture(source: CaptureMuteSource.livePage);
     } catch (_) {
       if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
     }
@@ -1145,11 +1188,12 @@ class _V3LiveTitle extends StatelessWidget {
       return (p?.v3 ?? false, live == null ? '' : presentableConversationTitle(live));
     });
     if (!v3) return const SizedBox.shrink();
+    final paused = context.select<CaptureProvider, bool>(LiveConversationPauseButton.readerPaused);
     return Padding(
       key: const Key('live_page_v3_title'),
       padding: padded ? const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8) : EdgeInsets.zero,
       child: Text(
-        title.isEmpty ? context.l10n.listening : title,
+        title.isEmpty ? (paused ? context.l10n.conversationTab : context.l10n.listening) : title,
         // In the conversation layout "Listening" stands in for a title, in the ink the conversation
         // page gives its empty title field, so the word does not change colour at the hand-over.
         style: OmiType.title1.copyWith(

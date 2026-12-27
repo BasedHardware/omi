@@ -82,9 +82,12 @@ final ExternalHapticRateLimiter _defaultExternalHapticRateLimiter = ExternalHapt
 Future<ExternalHapticTriggerResult> runExternalHapticTrigger(
   Uri uri, {
   required String deviceId,
+  required bool trusted,
   ExternalHapticRateLimiter? rateLimiter,
   required ExternalHapticPlayer playHaptic,
 }) async {
+  // An untrusted link is not a haptic command at all: it fails closed before touching the device.
+  if (!trusted) return ExternalHapticTriggerResult.notHandled;
   final trigger = ExternalHapticTrigger.tryParse(uri);
   if (trigger == null) return ExternalHapticTriggerResult.notHandled;
   if (deviceId.isEmpty) return ExternalHapticTriggerResult.noPairedDevice;

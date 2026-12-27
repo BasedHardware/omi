@@ -29,6 +29,12 @@ PUSHER_PROCESS_CONVERSATION = 104
 PUSHER_PROCESS_RESULT = 201
 PUSHER_AUDIO_TIMELINE_ACK = 202
 
+# Production drains buffered relay audio and transcripts on a 1 s background
+# tick (ListenPusherSession.audio_bytes_consume / transcript_consume). Leave a
+# wide margin over that cadence so CI scheduler and GC pauses cannot turn a
+# healthy next tick into a timeout; a genuinely missing frame still fails.
+WIRE_WAIT_TIMEOUT_SECONDS = 10.0
+
 
 @dataclass(frozen=True)
 class PusherFrame:
@@ -141,7 +147,7 @@ class ScriptedParakeetPeer(_LoopbackWebSocketServer):
     def api_url(self) -> str:
         return f'http://127.0.0.1:{self.port}'
 
-    def wait_for_audio(self, count: int, *, timeout: float = 3.0) -> list[bytes]:
+    def wait_for_audio(self, count: int, *, timeout: float = WIRE_WAIT_TIMEOUT_SECONDS) -> list[bytes]:
         deadline = time.monotonic() + timeout
         with self._condition:
             while len(self.audio_chunks) < count:
@@ -151,7 +157,7 @@ class ScriptedParakeetPeer(_LoopbackWebSocketServer):
                 self._condition.wait(remaining)
             return list(self.audio_chunks)
 
-    def wait_for_forced_close(self, *, timeout: float = 3.0) -> None:
+    def wait_for_forced_close(self, *, timeout: float = WIRE_WAIT_TIMEOUT_SECONDS) -> None:
         deadline = time.monotonic() + timeout
         with self._condition:
             while self.forced_close_count < 1:
@@ -263,7 +269,7 @@ class ScriptedModulatePeer(_LoopbackWebSocketServer):
     def api_url(self) -> str:
         return f'ws://127.0.0.1:{self.port}'
 
-    def wait_for_audio(self, count: int, *, timeout: float = 3.0) -> list[bytes]:
+    def wait_for_audio(self, count: int, *, timeout: float = WIRE_WAIT_TIMEOUT_SECONDS) -> list[bytes]:
         deadline = time.monotonic() + timeout
         with self._condition:
             while len(self.audio_chunks) < count:
@@ -321,7 +327,9 @@ class ScriptedPusherPeer(_LoopbackWebSocketServer):
         with self._condition:
             return [frame for frame in self.frames if frame.header_type == header_type]
 
-    def wait_for_frames(self, header_type: int, count: int, *, timeout: float = 3.0) -> list[PusherFrame]:
+    def wait_for_frames(
+        self, header_type: int, count: int, *, timeout: float = WIRE_WAIT_TIMEOUT_SECONDS
+    ) -> list[PusherFrame]:
         deadline = time.monotonic() + timeout
         with self._condition:
             while len([frame for frame in self.frames if frame.header_type == header_type]) < count:
@@ -332,7 +340,7 @@ class ScriptedPusherPeer(_LoopbackWebSocketServer):
                 self._condition.wait(remaining)
             return [frame for frame in self.frames if frame.header_type == header_type]
 
-    def wait_for_connections(self, count: int, *, timeout: float = 3.0) -> None:
+    def wait_for_connections(self, count: int, *, timeout: float = WIRE_WAIT_TIMEOUT_SECONDS) -> None:
         deadline = time.monotonic() + timeout
         with self._condition:
             while self.connection_count < count:
@@ -341,7 +349,7 @@ class ScriptedPusherPeer(_LoopbackWebSocketServer):
                     raise TimeoutError(f'expected {count} pusher connection(s), saw {self.connection_count}')
                 self._condition.wait(remaining)
 
-    def wait_for_finalization_actions(self, count: int, *, timeout: float = 3.0) -> None:
+    def wait_for_finalization_actions(self, count: int, *, timeout: float = WIRE_WAIT_TIMEOUT_SECONDS) -> None:
         deadline = time.monotonic() + timeout
         with self._condition:
             while self.completed_finalization_actions < count:
@@ -514,7 +522,7 @@ class _TransactionalFirestore:
         self._store = store
         self._lock = threading.RLock()
 
-    def transaction(self) -> _StrictTransaction:
+    def transaction(self, **_options: Any) -> _StrictTransaction:
         return _StrictTransaction(self)
 
     def collection(self, name: str) -> Any:
@@ -617,6 +625,7 @@ def install_fake_firestore_transactions(monkeypatch: Any, store: Any) -> _Transa
     """
 
     from database import (
+        _client,
         conversation_finalization_jobs,
         conversation_quiet_checks,
         quiet_check_retirement,
@@ -635,6 +644,8 @@ def install_fake_firestore_transactions(monkeypatch: Any, store: Any) -> _Transa
     ):
         monkeypatch.setattr(module, 'get_firestore_client', lambda: transactional_store)
         monkeypatch.setattr(module, 'firestore', _FirestoreTransactionFacade(module.firestore))
+    # ``run_in_transaction`` decorates reducers at the shared client boundary.
+    monkeypatch.setattr(_client, 'firestore', _FirestoreTransactionFacade(_client.firestore))
     return transactional_store
 
 

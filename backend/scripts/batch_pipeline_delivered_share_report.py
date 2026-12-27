@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 
+from database.operator_firestore import operator_firestore_database
 from database.batch_pipeline_delivered_share import COHORT_SECONDS, PAGE_LIMIT, TARGET_SECONDS, delivered_share_page
 from utils.batch_pipeline.delivered_share import (
     BASELINE_FACTOR,
@@ -151,7 +152,7 @@ def backfill(args) -> int:
     (start, end), baseline_window = _windows(args)
     from google.cloud import firestore
 
-    client = firestore.Client(project=args.project)
+    client = firestore.Client(project=args.project, database=operator_firestore_database(args.project))
     namespace = f'batch_pipeline_{args.stage}'
     counted: dict = {}
     truncated_windows = 0

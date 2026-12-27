@@ -73,6 +73,21 @@ void main() {
     expect(provider.hasStatusError(IntegrationApp.gmail), isFalse);
   });
 
+  test('an integration the server cannot connect yet is unavailable until the server says otherwise', () async {
+    var offered = false;
+    final provider = IntegrationProvider(
+        fetchStatus: (key) async => IntegrationResponse.fromJson(
+            {'app_key': key, 'connected': false, if (key == 'gmail' && !offered) 'available': false}),
+        persistPref: (_, __) async {});
+    addTearDown(provider.dispose);
+    await provider.loadFromBackend();
+    expect(provider.isAppAvailable(IntegrationApp.gmail), isFalse);
+    expect(provider.isAppAvailable(IntegrationApp.googleCalendar), isTrue);
+    offered = true;
+    await provider.loadFromBackend(forceRefresh: true);
+    expect(provider.isAppAvailable(IntegrationApp.gmail), isTrue);
+  });
+
   test('task read failures preserve verified grants and recover on retry', () async {
     TaskIntegrationsResponse? response = TaskIntegrationsResponse(integrations: {
       'todoist': {'app_key': 'todoist', 'connected': true}

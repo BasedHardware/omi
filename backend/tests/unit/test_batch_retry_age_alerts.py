@@ -18,20 +18,19 @@ RETRY_AGE = 'omi-batch-retry-age-over-24h'
 RETRY_CAP = 'omi-capture-retry-cap-shadow-7d'
 NEW = {
     RETRY_AGE: (
+        'prometheus',
         'max(omi_batch_pipeline_retry_age_seconds{namespace="prod-omi-backend"})',
         '$A > 86400',
         '10m',
     ),
     RETRY_CAP: (
-        'sum(increase(omi_capture_retry_cap_total{outcome="would_quarantine"}[7d]))',
+        'gmp-cloud-run',
+        'sum(increase(omi_capture_retry_cap_total{project_id="based-hardware",cluster=~"prod-omi-gke|__run__",'
+        'job=~"prod-omi-batch-pipeline-worker(-.*)?|omi-cloud-run-application-metrics",outcome="would_quarantine"}[7d]))',
         '$A > 0',
         '1h',
     ),
 }
-
-
-def _query(rule):
-    return next(d['model']['expr'] for d in rule['data'] if d['datasourceUid'] == 'prometheus')
 
 
 def _expression(rule):
@@ -45,9 +44,12 @@ def test_both_rules_are_in_the_split_source_and_the_combined_export():
 
 
 def test_expressions_and_thresholds_are_exactly_as_scoped():
-    for uid, (expr, expression, pending) in NEW.items():
+    for uid, (datasource, expr, expression, pending) in NEW.items():
         rule = SOURCE[uid]
-        assert _query(rule) == expr, uid
+        query = next(d for d in rule['data'] if d['refId'] == 'A')
+        assert query['datasourceUid'] == datasource, uid
+        assert query['model']['datasource']['uid'] == datasource, uid
+        assert query['model']['expr'] == expr, uid
         assert _expression(rule) == expression, uid
         assert rule['for'] == pending, uid
 

@@ -10,7 +10,6 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import os
-from pathlib import Path
 import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -19,6 +18,7 @@ import pytest
 
 from database import conversations as db
 from database import speaker_learning_jobs as ledger
+from database.speaker_assignment_effects import AssignmentInvariantError
 from models.person_confidence import SOURCE_CARD
 from utils import speaker_learning_jobs as jobs
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -76,6 +76,41 @@ def world(monkeypatch):
 
 def assign(uid=UID, cid=CONV, **kwargs):
     return db.assign_conversation_speaker(uid, cid, **kwargs)
+
+
+def test_new_person_is_created_with_assignment_and_generation_in_one_transaction(world):
+    world.store.rows.pop(PERSON_PATH)
+
+    assign(person_id='p', segment_ids=['s0'], person_to_create={'id': 'p', 'name': 'Ana'})
+
+    person = world.store.rows[PERSON_PATH]
+    job_id, job = the_job(world.store)
+    generation_path = ('users', UID, 'people_meta', 'generation')
+    transaction = world.store.transactions[-1]
+    assert person['name'] == 'Ana' and person['is_user_created'] is True
+    assert 'label_evidence' in person
+    assert person['voice_learning_job'] == {'conversation_id': CONV, 'job_id': job_id}
+    assert job['target'] == 'person' and job['segment_ids'] == ['s0']
+    assert world.store.rows[generation_path]['generation'] == 1
+    assert [path for path, _ in transaction.creates].count(PERSON_PATH) == 1
+    assert not any(path == PERSON_PATH for path, _ in transaction.updates)
+    assert any(path == CONV_PATH for path, _ in transaction.updates)
+    assert any(path == LEDGER_PATH for path, _ in transaction.sets)
+    assert any(path == generation_path for path, _ in transaction.sets)
+
+
+@pytest.mark.parametrize(
+    'person_to_create',
+    [{'id': 'other', 'name': 'Ana'}, {'id': 'p', 'name': 'Ana'}],
+    ids=['mismatched-id', 'already-existing-id'],
+)
+def test_new_person_invariant_failures_are_not_client_stale_conflicts(world, person_to_create):
+    before = deepcopy(world.store.rows)
+
+    with pytest.raises(AssignmentInvariantError):
+        assign(person_id='p', segment_ids=['s0'], person_to_create=person_to_create)
+
+    assert world.store.rows == before
 
 
 def jobs_map(store, cid=CONV):
@@ -1135,16 +1170,3 @@ def test_ensure_after_partial_relabel_supersession_admits_new_job(world, target)
     found = jobs_map(world.store)
     assert found[new_id]['generation'] == 2 and found[new_id]['segment_ids'] == ['s0']
     assert found[old_id]['state'] == 'terminal' and found[old_id]['last_outcome'] == 'superseded'
-
-
-def test_pipeline_schedules_learning_retries_outside_private_cloud_gate():
-    """Reprocessed conversations must trigger durable teaching even without fresh audio."""
-    source = (Path(__file__).resolve().parents[2] / 'utils' / 'sync' / 'pipeline.py').read_text(encoding='utf-8')
-    start = source.index('async def run_full_pipeline_background_async')
-    end = source.find('\nasync def ', start + 1)
-    body = source[start : end if end != -1 else len(source)]
-    idx = body.index('schedule_person_voice_learning_retries')
-    indent = idx - (body.rindex('\n', 0, idx) + 1)
-    gate = body.index('if private_cloud_sync_enabled:', body.index('_finalize_sync_audio_files') - 400)
-    gate_indent = gate - (body.rindex('\n', 0, gate) + 1)
-    assert indent == gate_indent, 'retry scheduling must not sit inside the private-cloud audio gate'

@@ -273,6 +273,7 @@ def test_real_transcription_restores_the_offset_of_the_first_word(monkeypatch):
         'encoding': 'linear16',
         'channels': 1,
         'language': 'en',
+        'language_hint': None,
         'size': 8,
     }
     # postprocess_words starts its clock at the first word; the unit clock starts at its audio.
@@ -581,7 +582,7 @@ def _admit(monkeypatch, current, units, *, fast='written', promoted=True, member
         calls['promote'] += 1
         return promoted
 
-    def changed(uid, cid, *, manual_end=False):
+    def changed(uid, cid, *, manual_end=False, **_):
         assert manual_end is True
         calls['cut'] += 1
 
@@ -939,3 +940,16 @@ def test_cloud_run_sync_scrapes_fast_finish_skips():
         assert samples and all(re.fullmatch(rule['regex'], s.name) for s in samples)
     reasons = {s.labels['reason'] for f in fast_finish.SKIPPED.collect() for s in f.samples}
     assert reasons == set(fast_finish.SKIP_REASONS)
+
+
+@pytest.mark.parametrize('native_stop,reason', [(True, 'native_manual_stop'), (False, 'manual_end_marker_off')])
+def test_admitted_manual_end_counts_early_fast_finish_skip(monkeypatch, native_stop, reason):
+    from config import server_batch
+    from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
+
+    monkeypatch.setattr(server_batch, 'manual_end_marker_enabled', lambda: False)
+    current = {**row(), 'recording': True, 'v3_manual_end_requested': True, NATIVE_MANUAL_STOP: native_stop}
+    meter = fast_finish.SKIPPED.labels(reason)
+    before = meter._value.get()
+    asyncio.run(live._manual_finish_admitted(_Store(current), UID, 'cid', current, [UNIT], object(), b'k'))
+    assert meter._value.get() == before + 1

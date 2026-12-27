@@ -34,12 +34,18 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from .retention_contract import floor_violations, load as load_retention_contract
+else:
+    from retention_contract import floor_violations, load as load_retention_contract
+
 CHUNKS_PREFIX = "chunks/"
 ALLOWED_ACTIONS = {"Delete", "SetStorageClass"}
 ALLOWED_SOURCE_CLASSES = {"STANDARD", "MULTI_REGIONAL"}
 NONCURRENT_CONDITION_KEYS = ("daysSinceNoncurrentTime", "noncurrentTimeBefore", "numNewerVersions")
 
 PROD_BUCKET = "omi-private-cloud-sync"
+REGIONAL_BUCKET = "omi-audio-derived-uc1"
 PROD_COLDLINE_RULE: dict[str, Any] = {
     "action": {"type": "SetStorageClass", "storageClass": "COLDLINE"},
     "condition": {
@@ -62,6 +68,16 @@ LEGACY_DELETE_RULES: tuple[dict[str, Any], ...] = (
     {"action": {"type": "Delete"}, "condition": {"age": 3, "matchesPrefix": ["merged/"]}},
     {"action": {"type": "Delete"}, "condition": {"age": 30, "matchesPrefix": ["playback/"]}},
 )
+
+
+REGIONAL_COLDLINE_RULE = {
+    **PROD_COLDLINE_SIZE_RULE,
+    "condition": {**PROD_COLDLINE_SIZE_RULE["condition"], "matchesStorageClass": ["STANDARD"]},
+}
+REGIONAL_RULES = [
+    *LEGACY_DELETE_RULES,
+    REGIONAL_COLDLINE_RULE,
+]
 
 
 def _rules(document: Mapping[str, Any] | None) -> list[Any]:
@@ -90,6 +106,11 @@ def validate_desired_document(document: Mapping[str, Any]) -> list[str]:
     lifecycle = document.get("lifecycle")
     if not isinstance(lifecycle, Mapping) or not isinstance(lifecycle.get("rule"), list):
         errors.append("desired document must contain lifecycle.rule as a list")
+        return errors
+
+    if bucket == REGIONAL_BUCKET:
+        if project != "based-hardware" or lifecycle["rule"] not in (REGIONAL_RULES, []):
+            errors.append("regional lifecycle must be the approved derived policy or its empty rollback")
         return errors
 
     set_class_rules = 0
@@ -184,11 +205,34 @@ def validate_against_live(
         errors.append(f"live bucket name {live_name!r} does not match desired bucket {bucket!r}")
     versioning = live.get("versioning")
     enabled = versioning.get("enabled") if isinstance(versioning, Mapping) else None
-    if enabled is not True:
+    if bucket == REGIONAL_BUCKET:
+        retention_contract = load_retention_contract()
+        if floor_violations(retention_contract, bucket, desired.get("lifecycle")):
+            errors.append("regional lifecycle conflicts with the accepted staging retention floor")
+        soft_delete = live.get("softDeletePolicy")
+        retention = soft_delete.get("retentionDurationSeconds") if isinstance(soft_delete, Mapping) else None
+        location = str(live.get("location") or "").lower()
+        if live_name != REGIONAL_BUCKET or location != "us-central1":
+            errors.append("regional preflight requires the us-central1 derived bucket")
+        ceiling = retention_contract["buckets"][bucket]["ceiling"]["soft_delete_seconds_max"]
+        try:
+            seconds = int(str(retention))
+        except ValueError:
+            seconds = None
+        if seconds is None or seconds < 0 or seconds > int(ceiling):
+            errors.append(f"regional preflight requires an explicit soft-delete duration of at most {ceiling} seconds")
+    elif enabled is not True:
         errors.append("live bucket versioning must be enabled; it is the only undo for a mass-delete bug")
 
     desired_rules = _rules(desired)
     live_rules = _rules(live)
+    if bucket == REGIONAL_BUCKET:
+        # The JSON API can encode int64 fields as decimal strings.
+        string_size_rule = {
+            **REGIONAL_COLDLINE_RULE,
+            "condition": {**REGIONAL_COLDLINE_RULE["condition"], "sizeAboveBytes": str(PROD_SIZE_FLOOR)},
+        }
+        live_rules = [REGIONAL_COLDLINE_RULE if rule == string_size_rule else rule for rule in live_rules]
     if bucket == PROD_BUCKET:
         # The JSON API can encode int64 fields as decimal strings.
         string_size_rule = {

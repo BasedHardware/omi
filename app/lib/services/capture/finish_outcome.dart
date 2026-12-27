@@ -80,6 +80,9 @@ enum FinishFailure {
   /// Offline, a timeout or a server error: no answer, nothing processed.
   noAnswer,
 
+  /// The microphone stopped before all accepted audio could be confirmed durable.
+  custodyUnconfirmed,
+
   /// Something in the app threw.
   exception,
 }

@@ -21,10 +21,12 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import finops_config  # noqa: E402
+
 RATE_CARD = HERE.parent.parent / "config" / "rate_card_v2.json"
 # Date of the commit that introduced the v2 modulate entry (f6a358902db).
 RATE_CARD_AS_OF = "2026-10-18"
-REST_PRICES = HERE / "modulate_prices.json"
+REST_PRICES: pathlib.Path | None = None
 REST_QUERIES = {
     "d_modulate_rest_audio_seconds": "prometheus",
     "d_gmp_modulate_rest_audio_seconds": "gmp-cloud-run",
@@ -57,10 +59,11 @@ def price_from_card(card: dict) -> dict:
 
 
 def rest_prices() -> dict:
-    """Load committed batch prices with the same positive-micros contract as the card."""
+    """Load batch prices from the private FinOps config bundle (positive-micros contract, as the card)."""
     try:
-        prices = json.loads(REST_PRICES.read_text())
-    except (OSError, ValueError):
+        target = REST_PRICES if REST_PRICES is not None else finops_config.resolve("modulate_prices.json")
+        prices = json.loads(target.read_text())
+    except (finops_config.ConfigError, OSError, ValueError):
         raise ModelledError("rest_prices_unavailable") from None
     if not isinstance(prices, dict):
         raise ModelledError("rest_prices_invalid")

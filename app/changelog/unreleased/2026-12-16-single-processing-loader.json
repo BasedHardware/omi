@@ -1,0 +1,3 @@
+{
+  "change": "Simplified the conversation processing screen to a single steady progress indicator showing the current transcription or summary step."
+}

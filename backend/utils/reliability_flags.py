@@ -33,6 +33,12 @@ _lock = Lock()
 _answers: OrderedDict[tuple[str, str], tuple[bool, float]] = OrderedDict()
 # Accounts whose rules a worker thread is learning now: one task per account, whatever the key asked for.
 _refreshing: set[str] = set()
+# key -> (admits every account, monotonic time learned, the rule's payload while it does), and the keys a
+# worker thread is learning now.
+_everyone: dict[str, tuple[bool, float, str | None]] = {}
+_everyone_refreshing: set[str] = set()
+_active: dict[str, tuple[bool, float]] = {}
+_active_refreshing: set[str] = set()
 
 
 def _now() -> float:
@@ -94,16 +100,98 @@ def admits(key: str, uid: str) -> bool:
     return known is not None and known[0]
 
 
-async def warm(uid: str) -> None:
-    """Learn every rule for the account on a worker thread, unless all of them were learned recently."""
+async def warm(uid: str, key: str | None = None) -> None:
+    """Learn the requested rule (or all rules) on a worker thread when the cached answer is stale."""
     now = _now()
     with _lock:
         fresh = all(
-            (known := _answers.get((key, uid))) is not None and now - known[1] < REFRESH_SECONDS
-            for key in reliability_experiments.EXPERIMENTS
+            (known := _answers.get((name, uid))) is not None and now - known[1] < REFRESH_SECONDS
+            for name in ((key,) if key is not None else reliability_experiments.EXPERIMENTS)
         )
-    if not fresh:
+    if fresh:
+        return
+    if key is None:
         await executors.run_blocking(executors.get_rollout_executor(), _learn_all, uid)
+    else:
+        await executors.run_blocking(executors.get_rollout_executor(), _learn, key, uid)
+
+
+def _learn_everyone(key: str) -> tuple[bool, str | None]:
+    try:
+        rule = omi_flags.snapshot().rules.get(key)
+        admitted = rule is not None and omi_flags.admits_everyone(rule)
+        payload = rule.payload if rule is not None and admitted else None
+    except Exception as error:
+        logger.warning('event=reliability_flag outcome=read_failed exception_type=%s', type(error).__name__)
+        admitted, payload = False, None
+    with _lock:
+        _everyone[key] = (admitted, _now(), payload)
+        _everyone_refreshing.discard(key)
+    return admitted, payload
+
+
+def _everyone_answer(key: str) -> tuple[bool, str | None]:
+    if not _on_event_loop():
+        return _learn_everyone(key)
+    with _lock:
+        known = _everyone.get(key)
+        stale = known is None or _now() - known[1] >= REFRESH_SECONDS
+        refresh = stale and key not in _everyone_refreshing
+        if refresh:
+            _everyone_refreshing.add(key)
+    if refresh:
+        try:
+            executors.get_rollout_executor().submit(contextvars.copy_context().run, _learn_everyone, key)
+        except Exception:
+            with _lock:
+                _everyone_refreshing.discard(key)
+    return (known[0], known[2]) if known is not None else (False, None)
+
+
+def everyone(key: str) -> bool:
+    """Whether rule ``key`` admits every account. Like ``admits``: read directly on a thread, and on an
+    event loop answered from what was last learned while a worker thread learns it again."""
+    return _everyone_answer(key)[0]
+
+
+def everyone_payload(key: str) -> str | None:
+    """The payload (JSON text) of rule ``key`` while it admits every account, else None: the same read
+    as ``everyone``, so it never blocks an event loop and a rule that is off carries nothing."""
+    return _everyone_answer(key)[1]
+
+
+def _learn_active(key: str) -> bool:
+    try:
+        rule = omi_flags.snapshot().rules.get(key)
+        active = rule is not None and rule.active
+    except Exception as error:
+        logger.warning('event=reliability_flag outcome=read_failed exception_type=%s', type(error).__name__)
+        active = False
+    with _lock:
+        _active[key] = (active, _now())
+        _active_refreshing.discard(key)
+    return active
+
+
+def rule_active(key: str) -> bool:
+    """Whether ``key`` has an active rule at any percentage, whoever it admits. Like ``everyone``: read
+    directly on a thread, and on an event loop answered from what was last learned while a worker thread
+    learns it again."""
+    if not _on_event_loop():
+        return _learn_active(key)
+    with _lock:
+        known = _active.get(key)
+        stale = known is None or _now() - known[1] >= REFRESH_SECONDS
+        refresh = stale and key not in _active_refreshing
+        if refresh:
+            _active_refreshing.add(key)
+    if refresh:
+        try:
+            executors.get_rollout_executor().submit(contextvars.copy_context().run, _learn_active, key)
+        except Exception:
+            with _lock:
+                _active_refreshing.discard(key)
+    return known is not None and known[0]
 
 
 def reset() -> None:
@@ -111,7 +199,13 @@ def reset() -> None:
     with _lock:
         _answers.clear()
         _refreshing.clear()
+        _everyone.clear()
+        _everyone_refreshing.clear()
+        _active.clear()
+        _active_refreshing.clear()
 
 
 def configure() -> None:
-    reliability_experiments.configure_resolver(admits, warm)
+    reliability_experiments.configure_resolver(
+        admits, warm, rule_warmer=warm, everyone=everyone, rule_active=rule_active, everyone_payload=everyone_payload
+    )

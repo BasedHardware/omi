@@ -10,6 +10,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection
 
+from utils.observability.demand_cohort import telemetry_call
 from config.stt_provider_policy import (
     LANGUAGE_EQUIVALENCE,
     canonical_language,
@@ -229,13 +230,13 @@ class LiveLanguageObservations:
         self.constraints.add(constraint)
         LANGUAGE_CONSTRAINT.labels(provider, constraint, self.profile.primary_group, self.profile.arm).inc()
 
-    def _record(self, provider: str, result: tuple[str, str | None]) -> None:
+    def _record(self, provider: str, result: tuple[str, str | None], *, vote: bool = True) -> None:
         conformance, code = result
         code = canonical_language(code) if code else None
         self.counts[conformance] += 1
         if conformance == 'out_of_profile' and code:
             self.out_codes[code] += 1
-        if code:
+        if code and vote:
             self.language_counts[code] += 1
         OUTPUT_LANGUAGE_SEGMENTS.labels(
             provider, self.profile.primary_group, self.profile.arm, conformance, self.profile.source
@@ -247,12 +248,9 @@ class LiveLanguageObservations:
         code = canonical_language(language if isinstance(language, str) else None)
         language = code if re.fullmatch(r'[a-z]{2,3}', code) else None
         text = str(segment.get('text') or '')[:MAX_DETECTION_CHARS]
-        if (
-            language
-            or (not self.profile.expected and not self.profile.learning_enabled)
-            or sum(c.isalpha() for c in text) < MIN_LETTERS
-        ):
-            self._record(provider, classify_output(text, self.profile, language))
+        eligible = sum(c.isalpha() for c in text) >= MIN_LETTERS
+        if language or (not self.profile.expected and not self.profile.learning_enabled) or not eligible:
+            self._record(provider, classify_output(text, self.profile, language), vote=eligible)
             return
         if len(self.pending) >= MAX_PENDING_DETECTIONS:
             self._record(provider, ('undetermined', None))
@@ -332,6 +330,7 @@ def observe_live_segments(host: Any, segments: list[dict[str, Any]], provider: s
 
 
 def record_live_connection(host: Any, provider: str) -> None:
+    telemetry_call(host, 'recording_stt', 'connected', provider)
     observations = getattr(host, 'language_observations', None)
     if isinstance(observations, LiveLanguageObservations):
         try:

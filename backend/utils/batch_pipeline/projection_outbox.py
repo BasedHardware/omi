@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 SCAN_INTERVAL = 5.0
 COVERAGE_SECONDS = 30.0
 MAX_SCAN_LAG = 60.0
+RECENT_DUE_SECONDS = 300.0  # Also covers expiry and takeover of the 60s scan lease.
+OLDEST_POLLS_PER_RECENT = 3
 MAX_PENDING = 200
 ATTEMPT_SECONDS = 150.0  # Leave time to settle before the durable claim expires.
 OUTCOMES = Counter(
@@ -42,6 +44,9 @@ class ProjectionOutbox:
         self.followups = ProjectionFollowups(projector)
         self.coverage_until = 0.0
         self.check_after = 0.0
+        self.scan_token: str | None = None
+        self.saturated_old_polls = 0
+        self.recent_after: float | None = None
         projector.outbox_coverage = self.has_coverage
 
     def wake(self, entry: dict) -> None:
@@ -67,13 +72,26 @@ class ProjectionOutbox:
         if not projection_outbox_enabled() or not self.leader.acquire():
             return []
         guard = self.leader.guard()
-        page = self.store.projection_outbox_page(self.clock(), limit)
+        if guard.token != self.scan_token:
+            self.scan_token = guard.token
+            self.saturated_old_polls = 0
+            self.recent_after = None
+        now = self.clock()
+        limit = max(1, min(limit, MAX_PENDING))
+        recent_after = self.recent_after
+        if recent_after is None:
+            page = self.store.projection_outbox_page(now, limit)
+        else:
+            # Consume this turn even if the query or lease confirmation fails.
+            # Returning to oldest work must never depend on finding a recent row.
+            self.recent_after = None
+            page = self.store.projection_outbox_page(now, limit, due_after=max(recent_after, now - RECENT_DUE_SECONDS))
 
         def confirm(tx):
             guard.check(tx)
             lease = tx.get(TABLE, PROJECTION_OUTBOX_SCAN)
             now = self.clock()
-            healthy = not page or now - page[0].due_at <= MAX_SCAN_LAG
+            healthy = recent_after is None and (not page or now - page[0].due_at <= MAX_SCAN_LAG)
             current = lease.get('projection_scan_ready_until', 0.0)
             if (healthy and current <= now + SCAN_INTERVAL) or (not healthy and current > now):
                 lease['projection_scan_ready_until'] = now + COVERAGE_SECONDS if healthy else 0.0
@@ -82,6 +100,13 @@ class ProjectionOutbox:
         # The immutable token must still own this page after the query returns.
         # Accepted keys become normal deliveries and can finish across failover.
         self.store.run(confirm)
+        # Discovery is serial per coordinator; a replacement leader starts from the oldest.
+        if recent_after is None:
+            saturated = len(page) == limit and now - page[-1].due_at > MAX_SCAN_LAG
+            self.saturated_old_polls = self.saturated_old_polls + 1 if saturated else 0
+            if self.saturated_old_polls >= OLDEST_POLLS_PER_RECENT:
+                self.recent_after = page[-1].due_at
+                self.saturated_old_polls = 0
         return page
 
     def has_coverage(self) -> bool:

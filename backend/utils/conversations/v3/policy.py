@@ -4,17 +4,31 @@ from collections.abc import Mapping
 import math
 from datetime import datetime, timedelta, timezone
 
+from config import historical_tier
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
+from utils.conversations.v3 import OWNER_DELETED
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
+from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.summary_quality import content_units
 
 # Listen seals a live v3 recording at a pause this long (config/conversations_v3.py rotation_seconds).
 ROTATION_PAUSE_SECONDS = 1.5
 LIVE_SUMMARY_FIELD = 'v3_live_summary'
 LIVE_TITLE_STATE = 'v3_live_title_state'
+# Reliability experiment end_open_conversation: True on a user-ended conversation the builder wrote from
+# its End's live words alone (utils/conversations/v3/end_record.py), until its first stored speech lands.
+END_RECORD = 'v3_end_record'
+# With it: the instant of that End's last live word, kept until stored speech has reached it. The landing
+# that reaches it owes the row one summary pass on the whole stored transcript (end_record.caught_up).
+END_WORDS_UNTIL = 'v3_end_words_until'
+# Only capture times from the bounded live tail. Remove them when every expected speech interval lands.
+END_WORD_TIMES = 'v3_end_word_times'
 # Stamped on a recording that rotation sealed: the listen hard cap in force, in seconds.
 ROTATION_CAP_FIELD = 'v3_rotation_cap_seconds'
+SETTLE_UNTIL_FIELD = 'v3_settle_until'
 NATIVE_MANUAL_STOP = 'v3_native_manual_stop'
 NATIVE_MANUAL_INPUT_REVISION = 'v3_native_manual_input_revision'
 NATIVE_MANUAL_READY = 'v3_native_manual_ready_revision'
@@ -44,6 +58,17 @@ NATIVE_MANUAL_SOURCE_FIELDS = (
 )
 # How long a sealed recording's pending transcript keeps the previous stretch open.
 TRANSCRIPT_WAIT = timedelta(minutes=15)
+# How long an older device-sync stretch held while its speech settles (``outline._settle_older``, allowlisted owners)
+# waits after the latest landing of its own sources: the next file of the talk can wait minutes for batch transcription
+# (production 2026-12-01: 5 min 4 s). Only when the hold starts or ends moves; never its boundaries.
+SETTLE_OLDER_SYNC_WINDOW = timedelta(minutes=10)
+
+
+def settle_older_wait(lock_delay):
+    """The wait after a held older sync stretch's latest landing: the sync window, never shorter than ``lock_delay``."""
+    return max(lock_delay, SETTLE_OLDER_SYNC_WINDOW)
+
+
 # Listen seals a recording for quiet no sooner than CONTINUE_GAP_SECONDS (the shortest conversation timeout)
 # after its last speech. A seal sooner after the last line cut live speech, such as a socket reconnect, and the
 # next capture from the same device opening that soon may carry the rest. 30 s of margin for the clocks.
@@ -55,9 +80,33 @@ CAPTURE_SKEW = timedelta(seconds=10)
 FINISH_WAIT = timedelta(minutes=5)
 
 
+def outline_recovery_target(row):
+    return (
+        row.get('v3_derived')
+        and row.get('status') == 'completed'
+        and row.get('v3_process_failure_reason') == 'outline'
+        and not is_pre_pairing_quarantined(row)
+        and not any(row.get(key) for key in ('discarded', 'deleted', 'is_locked'))
+    )
+
+
+def needs_open_reconcile(row, *, promote_llm=False):
+    return (
+        row.get('v3_derived')
+        and not is_pre_pairing_quarantined(row)
+        and (
+            row.get('status') == 'in_progress'
+            or row.get('v3_unlocked')
+            or (row.get('v3_process_failure_reason') == 'outline' and promote_llm)
+        )
+    )
+
+
 def live_title_candidate(row):
     return (
         row.get('v3_derived') is True
+        and not historical_tier.is_historical(row)
+        and not is_pre_pairing_quarantined(row)
         and row.get('status') == 'in_progress'
         and row.get('tile_state') == 'live'
         and row.get('data_protection_level') not in {'private', 'e2ee'}
@@ -232,23 +281,33 @@ def created_eligible(row):
     """A visible, completed, notes-bearing derived row owes one conversation-created delivery.
 
     Mirrors the legacy suppressions: discarded, locked, recordings, free-tier terminal minimums
-    (terminal_no_derived_effects) and silent backfill never fan out; hidden rows wait for visibility.
+    (terminal_no_derived_effects), historical-tier rows and silent backfill never fan out; hidden rows wait for
+    visibility.
     """
     return bool(
         row
         and row.get('v3_derived')
         and row.get('v3_notes_written')
+        # Notes written from live words alone (end_open_conversation, end_record) wait for the stored transcript.
+        and not row.get(END_RECORD)
         and not row.get('recording')
         and not row.get('deleted')
         and not row.get('discarded')
         and not row.get('is_locked')
         and not row.get('home_hidden')
+        # A conversation under the Home word minimum never fanned out; listed on Home
+        # (CONVERSATIONS_V3_HOME_LIST_SHORT) it still does not.
+        and row.get('home_hidden_reason') not in BELOW_MINIMUM_REASONS
         and not row.get('backfilled')
         and not row.get('terminal_no_derived_effects')
+        and not is_pre_pairing_quarantined(row)
+        and not historical_tier.is_historical(row)
         and row.get('data_protection_level') != 'private'
         and not row.get('v3_process_failed')
         and row.get('status') == 'completed'
+        and not row.get('v3_quiet_repair')
         and not row.get('v3_created_delivered_at')
+        and not row.get('v3_created_withheld')
     )
 
 
@@ -258,11 +317,15 @@ def builder_eligible(row):
         row
         and row.get('recording')
         and not row.get('deleted')
+        and not row.get(OWNER_DELETED)
         and not row.get('discarded')
         and not row.get('sync_merged_into')
         and row.get('data_protection_level') != 'private'
         and row.get('started_at')
         and not row.get('_v3_unreadable')
+        # A size-held recording none of whose lines a claim owns (conversations_v3.freeze_size_held) has nothing
+        # to plan; left in, its emptied transcript would read as one that has not landed yet.
+        and not (row.get('_v3_size_held') and not row.get('transcript_segments'))
     )
 
 
@@ -365,6 +428,27 @@ def successor_hold_until(row, now, live_wait, landed):
     if now >= until or (status != 'in_progress' and landed()):
         return None
     return until
+
+
+def memory_eligible(row):
+    """A derived row whose summary pass left memory extraction owed still takes it.
+
+    The pass decided that memories are due for the content; this re-checks only what can change between
+    that pass and the extraction (the same row states the summary pass itself refuses to process).
+    """
+    return bool(
+        row
+        and row.get('v3_derived')
+        and not row.get('deleted')
+        and not row.get('is_locked')
+        and not row.get('discarded')
+        and not row.get('v3_process_failed')
+    )
+
+
+def awaiting_end_transcript(row):
+    """Check an End record whose transcript has already been decoded."""
+    return bool(row.get(END_RECORD) and not content_units(row.get('transcript_segments')))
 
 
 def processing_due(row, now):

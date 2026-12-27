@@ -3,26 +3,37 @@
 import hashlib
 from dataclasses import dataclass
 import math
+from config import batch_pipeline_ambient as ambient, batch_idle_backlog
+
 import logging
 import random
 from threading import Lock
 import uuid
 from time import monotonic, time as wall_time
 
+from database.batch_pipeline_staging import (
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
+from database.batch_engine_pin import require_python_admission
+from utils.observability.queue_flow import record_queue_rows
 from database.batch_pipeline_store import Store, Transaction, pull_operation
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.batch_pipeline_recovery_fence import RecoveryFence
+from database.batch_pipeline_recovery_fence import RecoveryFence, RetainedCapture, check_record_retention
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from config.batch_pipeline import (
     FRESH_CAPTURE_LAG_SECONDS,
     SCHEDULER_SHARDS,
     control_candidate_fanout,
+    fresh_gpu_priority_enabled,
     pull_busy_borrow_enabled,
     pull_multi_lease_enabled,
     scheduler_control_key,
     shard_spread_enabled,
     skip_unchanged_control_write_enabled,
 )
+from config.record_latency import recent_record_end
 from config.policy import resolve_batch_policy
 from config.batch_pipeline_packing import sample_rate as packing_sample_rate
 from config import batch_pipeline_protected_share as protected_share
@@ -30,27 +41,45 @@ from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_en
 from database.batch_pipeline_policy import stage_in_transaction, record_policy_observations, check_unit_privacy
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
 from utils.batch_pipeline.contracts import LeasedWork, Priority, WorkItem, WorkResult, PoolCapacity, attach_held_vad
+from utils.batch_pipeline.queue_transaction import (
+    PullTransaction as _OwnWrites,
+    job_privacy_conversation_ids,
+    probe_queue_head,
+    unlink_ready_in_transaction as unlink_ready_in_transaction,
+)
 from utils.batch_pipeline.capacity import within_unit_ceiling
+from utils.batch_pipeline import deleted_head
 from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.packing_counterfactual import job_observation, sampled as packing_sampled
 from utils.batch_pipeline.control import activate, consume_frontier_hint, field, migrate_legacy, read_control
 from utils.batch_pipeline.errors import error_site_field, validate_worker_failure
-from utils.batch_pipeline.held_terminal import retained_digest_changed_held
+from utils.batch_pipeline.held_terminal import refused_for_good
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from utils.batch_pipeline.retry_policy import quarantine_job, expire_lease, observe_recovery
 from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_enabled, held_redrive_counter_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
+from database.batch_pipeline_legacy_period import legacy_period, stamped_period
 from database.batch_pipeline_recovery_discovery import RecoveryCaller, RecoveryQuery
+from database.guarded_scan import GuardedScan
 
 QUANTUM_SECONDS = 30.0
 LEASE_SECONDS = 120.0
 RETRY_BACKOFF_CAP_SECONDS = 600
 MAX_ACTIVE_OWNERS = 1024
 MAX_VISITS = 128
+# Offer one unreserved turn after a maximum-size batch of FRESH leases.
+FRESH_BURST = 32
 # The walk visits another queue only below this many buffered writes (flush
 # refuses 450); a stop commits the rotations so far and the next pull resumes.
 PULL_WRITE_HEADROOM = 300
+BACKLOG_PULL_LIMIT = 8
 HEAD_OWNER_BUDGET = 64
 CONTENTION_BACKOFF_CAP_SECONDS = 30.0
+# Recovery scans (SCA-7909): a due row whose recovery raises or is refused never blocks the rows behind
+# it. Retry rows are paged past and resumed after on the next pass; lease discovery is a bounded hint
+# list, so its rows are guarded one by one.
+RETRY_RECOVERY_SCAN = GuardedScan('batch_retry_recovery', page_size=100, max_pages=2)
+LEASE_RECOVERY_SCAN = GuardedScan('batch_lease_recovery', page_size=100, max_pages=1)
 PULL_CLAIM_SECONDS = 30.0
 logger = logging.getLogger(__name__)
 
@@ -76,7 +105,37 @@ def owner_key(owner_id: str) -> str:
     return hashlib.sha256(owner_id.encode()).hexdigest()
 
 
-def _append(tx: Transaction, control: dict, job: dict) -> None:
+def idle_deep_enabled() -> bool:
+    return ambient.idle_only() and fresh_gpu_priority_enabled()
+
+
+def _keep_fresh(job: dict) -> bool:
+    return job.get('fresh_capture') is True and job['priority'] == Priority.FRESH and fresh_gpu_priority_enabled()
+
+
+def _recent_admitted_record(job: dict) -> bool:
+    # A recording that ended recently was admitted on time even when its capture is old.
+    enqueued_at = job.get('enqueued_at')
+    if isinstance(enqueued_at, bool) or not isinstance(enqueued_at, (int, float)):
+        return False
+    return recent_record_end(job.get('record_finished_at'), enqueued_at)
+
+
+def _append(tx: Transaction, control: dict, job: dict, *, admitting: bool = False) -> None:
+    if (
+        not _recent_admitted_record(job)
+        and not job.get('idle_backlog')
+        and ambient.late(job)
+        and fresh_gpu_priority_enabled()
+    ):
+        if job['priority'] != Priority.DEEP:
+            job.setdefault('admitted_priority', job['priority'])
+            job['priority'] = int(Priority.DEEP)
+    elif not admitting and job.get('admitted_priority', 0) > job['priority']:
+        # A genuine fresh promotion survives retries, holds and restarts.
+        # Other promotions still cover only the first wait.
+        if not _keep_fresh(job):
+            job['priority'] = job['admitted_priority']
     queue_key = f"{job['priority']}_{job['owner_key']}"
     queue = tx.get('queues', queue_key) or {'head': '', 'tail': '', 'deficit': 0.0, 'continuing': False}
     ring = control['rings'][str(job['priority'])]
@@ -107,91 +166,8 @@ def _append(tx: Transaction, control: dict, job: dict) -> None:
         tx.put('control', control_key, control)
 
 
-def _pool_allows(job: dict, max_seconds: float, shared_gpu: bool) -> bool:
-    return within_unit_ceiling(job['duration_seconds'], max_seconds) and not (
-        shared_gpu and job.get('unit_kind', 'conversation') != 'capture_span'
-    )
-
-
-def _park_reason(job: dict, max_seconds: float, shared_gpu: bool) -> str:
-    """Bounded label for a head this pull cannot lease; privacy is labeled by the caller."""
-    if not within_unit_ceiling(job['duration_seconds'], max_seconds):
-        return 'pool_duration'
-    if shared_gpu and job.get('unit_kind', 'conversation') != 'capture_span':
-        return 'pool_unit_kind'
-    return 'shared_live_policy'
-
-
-class _OwnWrites:
-    """A pull transaction whose index queries see the jobs it already wrote.
-
-    Firestore and Postgres transactions buffer writes until commit, and their
-    index queries read the snapshot. Once one transaction leases or splices
-    several units, a later query must not return those units as still ready.
-    """
-
-    def __init__(self, tx: Transaction):
-        self._tx, self._jobs, self._written = tx, set(), set()
-
-    def __getattr__(self, name):
-        return getattr(self._tx, name)  # Store-specific helpers pass through unchanged.
-
-    def get(self, table: str, key: str) -> dict:
-        return self._tx.get(table, key)
-
-    def get_existing(self, table: str, key: str) -> dict | None:
-        return self._tx.get_existing(table, key)
-
-    def put(self, table: str, key: str, value: dict) -> None:
-        if table == 'jobs':
-            self._jobs.add(key)
-        self._written.add((table, key))
-        self._tx.put(table, key, value)
-
-    def buffered_writes(self) -> int:
-        return len(self._written)
-
-    def patch(self, table: str, key: str, fields: dict) -> None:
-        self._tx.patch(table, key, fields)
-
-    def _own(self, job: dict | None) -> dict | None:
-        return self._tx.get('jobs', job['segment_id']) if job and job['segment_id'] in self._jobs else job
-
-    def first_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.first_pending(owner_key))
-
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return [own for job in self._tx.pending_page(owner_key, limit) if (own := self._own(job)) is not None]
-
-    def first_ready_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.first_ready_pending(owner_key))
-
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.fresh_first_pending(owner_key))
-
-    def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.fresh_first_ready_pending(owner_key))
-
-    def ready_predecessor(self, owner_key: str, priority: int, segment_id: str) -> dict | None:
-        return self._own(self._tx.ready_predecessor(owner_key, priority, segment_id))
-
-    def protected_ready(self, owner_key: str, priority: int, now: float, *, after=None) -> list[dict]:
-        rows = []
-        for job in self._tx.protected_ready(owner_key, priority, now, after=after):
-            current = self._own(job)
-            if current is not None:
-                rows.append(current)
-        return rows
-
-    def service_frontier(self, priority: int) -> float:
-        return self._tx.service_frontier(priority)
-
-    def check_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
-        return self._tx.check_privacy(uid, conversation_ids, expected_generation)
-
-    def probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
-        probe = getattr(self._tx, '_probe_write_privacy', self._tx.check_privacy)
-        return probe(uid, conversation_ids, expected_generation)
+def _pool_allows(job: dict, max_seconds: float) -> bool:
+    return within_unit_ceiling(job['duration_seconds'], max_seconds)
 
 
 def _prefer_merge_head(
@@ -203,7 +179,6 @@ def _prefer_merge_head(
     *,
     now: float,
     max_seconds: float,
-    shared_gpu: bool,
     candidates=None,
 ) -> dict:
     """Promote an indexed capture head with O(1) queries, independent of FIFO depth.
@@ -226,7 +201,7 @@ def _prefer_merge_head(
         head['segment_id'] == job['segment_id']
         or head['state'] != 'ready'
         or head['priority'] != job['priority']
-        or not _pool_allows(head, max_seconds, shared_gpu)
+        or not _pool_allows(head, max_seconds)
     ):
         return job
     previous = tx.ready_predecessor(job['owner_key'], job['priority'], head['segment_id'])
@@ -235,14 +210,12 @@ def _prefer_merge_head(
         return job
     try:
         for linked in (previous, head):
-            tx.check_privacy(
-                linked['owner_id'],
-                (linked['conversation_id'],) if linked.get('conversation_id') else (),
-                linked.get('privacy_generation'),
-            )
+            tx.check_privacy(linked['owner_id'], job_privacy_conversation_ids(linked), linked.get('privacy_generation'))
+        if not stage_in_transaction(
+            tx, head, 'scheduler', observations=observations, candidates=candidates
+        ).head_priority:
+            return job
     except BatchPrivacyBlocked:
-        return job
-    if not stage_in_transaction(tx, head, 'scheduler', observations=observations, candidates=candidates).head_priority:
         return job
     previous['next'] = head['next']
     tx.put('jobs', previous['segment_id'], previous)
@@ -254,11 +227,35 @@ def _prefer_merge_head(
     return head
 
 
+def stage_ready_lease(tx: Transaction, queue_key: str, queue: dict, job: dict, now: float) -> str:
+    """Buffer the ready-to-leased transition after the caller selects and checks the job."""
+    token = uuid.uuid4().hex
+    if (
+        (job.get('projection_binding') or {}).get('native_record')
+        and job['attempt'] == 0
+        and not job.get('admission_refusals')
+    ):
+        job.setdefault('record_first_leased_at', wall_time())
+    job.update(
+        state='leased',
+        token=token,
+        attempt=job['attempt'] + 1,
+        lease_until=now + LEASE_SECONDS,
+    )
+    if not job.get('requires_compute_admission') and not cap_dispatch_enabled(job['owner_id'], 'batch'):
+        # The pump dispatches this lease without admission, so it
+        # is a real commitment: a parked hold must not hide it.
+        job.pop('last_policy_hold', None)
+    tx.put('queues', queue_key, queue)
+    tx.put('jobs', job['segment_id'], job)
+    return token
+
+
 def owns_lease(job: dict, token: str, now: float) -> bool:
     return job.get('state') == 'leased' and job.get('token') == token and job['lease_until'] > now
 
 
-def _prefer_protected(tx, queue, job, budget, now, max_seconds, shared_gpu):
+def _prefer_protected(tx, queue, job, budget, now, max_seconds):
     """One indexed page per owner visit, sharing the original FIFO and DRR credit.
 
     Old workers see a valid ordinary queue at every commit. A failed splice
@@ -273,7 +270,7 @@ def _prefer_protected(tx, queue, job, budget, now, max_seconds, shared_gpu):
     queue['protected_after'] = None
     for candidate in page:
         queue['protected_after'] = [candidate['capture_at'], candidate['segment_id']]
-        if not protected_share.eligible(candidate, now) or not _pool_allows(candidate, max_seconds, shared_gpu):
+        if not protected_share.eligible(candidate, now) or not _pool_allows(candidate, max_seconds):
             continue
         try:
             check_unit_privacy(tx, candidate)
@@ -313,7 +310,7 @@ def _defer(job: dict, now: float, reason: str) -> None:
 
 
 def stored_identity(job: dict) -> dict:
-    """The job as admitted: a demoted row compares against its admission priority."""
+    """The job as admitted: a demoted or promoted row compares against its admission priority."""
     if 'admitted_priority' not in job:
         return job
     return {**job, 'priority': job['admitted_priority']}
@@ -327,7 +324,7 @@ def requeue_due_retry(tx: Transaction, job: dict, now: float, *, priority: int |
         return None
     if allowance_hold.enabled() and allowance_hold.park(tx, job, now):
         return 'allowance_parked'
-    if priority is not None and int(priority) > job['priority']:
+    if priority is not None and int(priority) > job['priority'] and not _keep_fresh(job):
         job.setdefault('admitted_priority', job['priority'])
         job['priority'] = int(priority)
     control = read_control(tx, scheduler_control_key(job['owner_key']))
@@ -343,22 +340,22 @@ class Scheduler:
         store: Store,
         *,
         metrics: QueueMetrics | None = None,
-        pool: str = 'batch',
         worker_id: str = '',
         recovery_caller: RecoveryCaller = RecoveryCaller.UNKNOWN,
     ):
-        if pool not in {'batch', 'live'}:
-            raise ValueError('pool must be batch or live')
         self.store = store
         self.recovery_caller = recovery_caller
         self.metrics = metrics
-        self.pool = pool
+        # The shared-live GPU pull is retired; the dedicated batch pool is the
+        # only queue this scheduler serves.
+        self.pool = 'batch'
         self.worker_id = worker_id or uuid.uuid4().hex
         self._contention_failures = 0
         self._contention_backoff_until = 0.0
         self._contention_generation = 0
         self._contention_lock = Lock()
         self._share_lock = Lock()
+        self._fresh_leases = 0
         self._share_turn = 0
         self._residual_turn = 0
         self._protected_priority_turn = 0
@@ -369,8 +366,26 @@ class Scheduler:
 
     @staticmethod
     def enqueue_in_transaction(
-        tx: Transaction, item: WorkItem, now: float, *, policy=None, park_allowance: bool = False
+        tx: Transaction,
+        item: WorkItem,
+        now: float,
+        *,
+        policy=None,
+        park_allowance: bool = False,
+        service_priority=None,
+        reserved_recording: bool = False,
+        recording_end: float | None = None,
+        deliberate_finish: bool = False,
+        silence_result: WorkResult | None = None,
     ) -> bool:
+        if item.priority == Priority.BACKLOG or service_priority == Priority.BACKLOG:
+            raise ValueError('only held audio may enter the idle backlog')
+        if silence_result is not None and (
+            item.requires_compute_admission
+            or silence_result.segment_id != item.segment_id
+            or silence_result.outcome != 'silence'
+        ):
+            raise ValueError('intake result must be a fenced zero-compute silence result')
         if getattr(item, 'source_alias_of', None):
             raise ValueError('source aliases cannot enter paid queues')
         if item.shadow:
@@ -397,6 +412,7 @@ class Scheduler:
         policy = policy or resolve_batch_policy(item.owner_id)
         key = owner_key(item.owner_id)
         owner = tx.get('owners', key)
+        require_python_admission(owner, reserved_recording=reserved_recording)
         watermark = owner.get('watermark')
         job = {
             # Unstamped work keeps the legacy document shape; readers default to None.
@@ -422,17 +438,29 @@ class Scheduler:
             # Merge class only: fresh rows commit ahead of the owner's catch-up backlog.
             'fresh_capture': now - item.capture_at - item.duration_seconds <= FRESH_CAPTURE_LAG_SECONDS,
         }
-        parked = (
+        if recording_end is not None:
+            job['record_finished_at'] = recording_end
+        if deliberate_finish:
+            job['deliberate_finish'] = True
+        sync_input_age_deleted(job)
+        if silence_result is not None:
+            job.update(state='result_ready', result=silence_result.to_dict(), ready_at=now)
+            job.pop('compute_decision')
+            job['intake_vad_speech_seconds'] = 0.0
+            tx.put('jobs', item.segment_id, job)
+        elif not (
             park_allowance
             and not previous
             and item.requires_compute_admission
             and policy.stt_route == 'parakeet'
             and policy.provider_reason != 'byok'
             and allowance_hold.park(tx, job, now, at_intake=True)
-        )
-        if not parked:
+        ):
+            if service_priority is not None and int(service_priority) < int(item.priority):
+                # Served ahead of its class; identity, spending and enrichment keep the admitted one.
+                job.update(admitted_priority=int(item.priority), priority=int(service_priority))
             control = read_control(tx, scheduler_control_key(key))
-            _append(tx, control, job)
+            _append(tx, control, job, admitting=True)
             tx.put('jobs', item.segment_id, job)
         # Admission and merge serialize through this fence even for different classes.
         owner['revision'] = owner.get('revision', 0) + 1
@@ -453,44 +481,54 @@ class Scheduler:
             if self._contention_backoff_until > monotonic():
                 return []
             contention_generation = self._contention_generation
-        if self.pool == 'live' and (capacity is None or not capacity.shared_with_live):
-            return []
-        if self.pool == 'batch' and capacity is not None and capacity.shared_with_live:
-            return []
-        # No snapshot is the dedicated-batch worker contract only. Shared live
-        # callers must supply a fresh exclusive-admission snapshot every pull.
+        # No snapshot is the dedicated-batch worker contract only.
         allow_backfill, max_seconds, backfill_budget = True, 7200.0, limit
         if capacity is not None:
-            slots, allow_backfill, max_seconds = capacity.limits(now, shared_live_enabled=True)
+            slots, allow_backfill, max_seconds = capacity.limits(now)
             limit = min(limit, slots)
             backfill_budget = max(0, slots - capacity.reserved_fresh_slots)
         result = []
         contention_deferred = False
-        shared_gpu_id = capacity.gpu_id if capacity is not None and capacity.shared_with_live else None
         # One shard transaction may lease several units from the ring it has
         # already read; the kill switch restores one lease per transaction.
-        multi = pull_multi_lease_enabled() and shared_gpu_id is None
-        # Only a dedicated-batch lane may borrow past claimed fresh shards; a
-        # shared live GPU takes one short item and stays strictly fresh-first.
-        borrow = borrow_when_fresh_busy and shared_gpu_id is None and pull_busy_borrow_enabled()
-        protected = protected_share.enabled() and shared_gpu_id is None
+        multi = pull_multi_lease_enabled()
+        borrow = borrow_when_fresh_busy and pull_busy_borrow_enabled()
+        # Protected share can put a day-old DEEP row ahead of RECENT work.
+        # In idle-only mode both foreground classes must clear first.
+        idle_deep = idle_deep_enabled()
+        protected = not idle_deep and protected_share.enabled()
+        bound_fresh = idle_deep or protected
         discovery_budget = [protected_share.READY_OWNER_BUDGET, 0, protected_share.READY_OWNER_BUDGET]
         service_plan = {}
+        can_offer = bound_fresh and allow_backfill
         while len(result) < limit:
             remaining = limit - len(result) if multi else 1
+            # Claim the turn once across concurrent pump lanes. A miss returns
+            # the slot to FRESH immediately. Skipping FRESH cannot prove
+            # idleness, so neither idle DEEP nor BACKLOG may take the turn.
+            fresh_limit = remaining
+            if can_offer and backfill_budget > 0:
+                with self._share_lock:
+                    fresh_limit = min(remaining, FRESH_BURST - self._fresh_leases)
+                    if not fresh_limit:
+                        self._fresh_leases = 0
+                        can_offer = False  # At most one extra probe per pull, even on a miss.
+            backfill_turn = fresh_limit == 0
             try:
                 leases = self._pull_one(
                     now,
                     allow_backfill=allow_backfill and backfill_budget > 0,
                     max_seconds=max_seconds,
-                    shared_gpu_id=shared_gpu_id,
-                    max_fresh=remaining,
-                    max_backfill=min(remaining, backfill_budget),
+                    max_fresh=fresh_limit,
+                    max_backfill=1 if backfill_turn else min(remaining, backfill_budget),
                     borrow_when_fresh_busy=borrow,
                     protected=protected,
                     discovery_budget=discovery_budget,
-                    service_plan=service_plan,
-                    service_slots=min(backfill_budget, limit - len(result)),
+                    service_plan={} if backfill_turn else service_plan,
+                    backlog_ok=not backfill_turn and not result and batch_idle_backlog.enabled(),
+                    deep_idle=idle_deep,
+                    deep_ok=not backfill_turn and (not result or result[0].item.priority == Priority.DEEP),
+                    service_slots=1 if backfill_turn else min(backfill_budget, limit - len(result)),
                 )
             except Exception as error:
                 if isinstance(error, FirestoreContentionExhausted):
@@ -530,11 +568,19 @@ class Scheduler:
                 )
                 break
             if not leases:
+                if backfill_turn:
+                    continue
                 break
             result.extend(leases)
+            if bound_fresh:
+                with self._share_lock:
+                    if leases[0].item.priority == Priority.FRESH:
+                        self._fresh_leases = min(FRESH_BURST, self._fresh_leases + len(leases))
+                    else:
+                        self._fresh_leases = 0
+            if leases[0].item.priority == Priority.BACKLOG:
+                break
             backfill_budget -= sum(lease.item.priority != Priority.FRESH for lease in leases)
-            if capacity is not None and capacity.shared_with_live:
-                break  # One non-preemptible short item, never a mixed long batch.
         if not contention_deferred:
             with self._contention_lock:
                 if self._contention_generation == contention_generation:
@@ -548,9 +594,8 @@ class Scheduler:
         return result
 
     def _service_phases(self, protected, plan, slots):
-        # Build the bounded pull-cycle quotas only after FRESH and its busy
-        # fence. Batch within a quota so protection does not serialize every
-        # residual lease into a separate claim/transaction.
+        # Allocate quotas lazily, only when a non-fresh opportunity exists.
+        # Batch within a quota to avoid one transaction per residual lease.
         yield Priority.FRESH, False
         if not protected:
             yield Priority.RECENT, False
@@ -602,7 +647,6 @@ class Scheduler:
         *,
         allow_backfill: bool,
         max_seconds: float,
-        shared_gpu_id: str | None = None,
         max_fresh: int = 1,
         max_backfill: int = 1,
         borrow_when_fresh_busy: bool = False,
@@ -610,20 +654,32 @@ class Scheduler:
         discovery_budget: list[int] | None = None,
         service_plan: dict | None = None,
         service_slots=0,
+        backlog_ok=False,
+        deep_idle=False,
+        deep_ok=True,
     ) -> list[LeasedWork]:
         if discovery_budget is None:
             discovery_budget = [0, 0, 0]
         if service_plan is None:
             service_plan = {}
-        for priority, protected_phase in self._service_phases(protected, service_plan, service_slots or max_backfill):
+        from itertools import chain
+
+        phases = self._service_phases(protected, service_plan, service_slots or max_backfill)
+        higher_busy = False
+        for priority, protected_phase in chain(phases, [(Priority.BACKLOG, False)] if backlog_ok else []):
+            idle = priority == Priority.BACKLOG or (deep_idle and priority == Priority.DEEP)
+            if idle and (higher_busy or not deep_ok):
+                return []
             if priority != Priority.FRESH and not allow_backfill:
                 break
             max_leases = max_fresh if priority == Priority.FRESH else max_backfill
             service_key = 'protected' if protected_phase else priority
-            if protected and priority != Priority.FRESH:
+            if priority == Priority.BACKLOG:
+                max_leases = min(max_leases, BACKLOG_PULL_LIMIT)
+            if protected and priority in (Priority.RECENT, Priority.DEEP):
                 max_leases = min(max_leases, service_plan['quota'][service_key])
             if max_leases < 1:
-                break
+                continue
             spread = shard_spread_enabled()
             excluded = set()
             busy = False
@@ -669,16 +725,15 @@ class Scheduler:
                         shard,
                         priority,
                         max_seconds,
-                        shared_gpu_id,
                         max_leases,
                         protected_phase=protected_phase,
                         discovery_budget=discovery_budget,
                         service=('protected' if protected_phase else priority.name.lower()) if protected else None,
                     )
                 else:
-                    receipts, eligible = self._pull_shard(now, shard, priority, max_seconds, shared_gpu_id, max_leases)
+                    receipts, eligible = self._pull_shard(now, shard, priority, max_seconds, max_leases)
                 if receipts:
-                    if protected and priority != Priority.FRESH:
+                    if protected and priority in (Priority.RECENT, Priority.DEEP):
                         service_plan['quota'][service_key] -= len(receipts)
                     for _, enqueued_at, relet in receipts:
                         if self.metrics:
@@ -692,9 +747,8 @@ class Scheduler:
                             except Exception:
                                 pass  # Metrics cannot turn an issued lease into a failed pull.
                     return [lease for lease, _, _ in receipts]
-                if eligible == 'reserved':
-                    return []
                 if eligible == 'busy':
+                    higher_busy = True
                     excluded.add(shard)
                     busy = True
                     continue
@@ -728,7 +782,6 @@ class Scheduler:
         shard,
         priority,
         max_seconds,
-        shared_gpu_id,
         max_leases=1,
         *,
         protected_phase=False,
@@ -763,10 +816,6 @@ class Scheduler:
                 # Buffered release commits atomically with the pull. Reading
                 # this fence also invalidates a paused holder after takeover.
                 tx.put('pull_claims', shard, {'token': '', 'expires_at': 0.0})
-            gpu_key = owner_key(shared_gpu_id) if shared_gpu_id is not None else ''
-            gpu = tx.get('gpus', gpu_key) if gpu_key else {}
-            if gpu.get('token'):
-                return None, 'reserved', observations
             control = read_control(tx, shard)
             consume_frontier_hint(tx, control, int(priority), current_time())
             ring = control['rings'][str(int(priority))]
@@ -802,9 +851,7 @@ class Scheduler:
                     ring.pop(0)  # A completed purge may have removed this queue.
                     continue
                 if protected_phase and queue_key not in eligible_queues and queue_key not in blocked:
-                    selected = _prefer_protected(
-                        tx, queue, job, protected_budget, current_time(), max_seconds, bool(gpu_key)
-                    )
+                    selected = _prefer_protected(tx, queue, job, protected_budget, current_time(), max_seconds)
                     tx.put('queues', queue_key, queue)
                     if selected is None:
                         blocked.add(queue_key)
@@ -813,19 +860,16 @@ class Scheduler:
                 job.setdefault('unit_kind', 'conversation')
                 if queue_key not in eligible_queues and queue_key not in blocked:
                     try:
-                        tx.probe_write_privacy(
-                            job['owner_id'],
-                            (job['conversation_id'],) if job.get('conversation_id') else (),
-                            job.get('privacy_generation'),
-                        )
-                    except BatchPrivacyBlocked:
-                        blocked.add(queue_key)
-                        observations.append(('parked_privacy', None))
-                    else:
+                        probe_queue_head(tx, job)
                         privacy_checked_segment = job['segment_id']
                         policy = stage_in_transaction(
                             tx, job, 'scheduler', observations=observations, candidates=candidates
                         )
+                    except BatchPrivacyBlocked as error:
+                        blocked.add(queue_key)
+                        observations.append(('parked_privacy', None))
+                        deleted_head.note(observations, error, job, queue)
+                    else:
                         if policy.head_priority and not protected_phase:
                             job = _prefer_merge_head(
                                 tx,
@@ -835,23 +879,36 @@ class Scheduler:
                                 observations,
                                 now=now,
                                 max_seconds=max_seconds,
-                                shared_gpu=bool(gpu_key),
                                 candidates=candidates,
                             )
                         job.setdefault('unit_kind', 'conversation')
                         park = None
                         try:
                             if job['segment_id'] != privacy_checked_segment:
-                                tx.probe_write_privacy(
-                                    job['owner_id'],
-                                    (job['conversation_id'],) if job.get('conversation_id') else (),
-                                    job.get('privacy_generation'),
-                                )
-                            policy = stage_in_transaction(tx, job, 'scheduler', candidates=candidates)
-                            allowed = _pool_allows(job, max_seconds, bool(gpu_key)) and (
-                                not gpu_key or policy.shared_live
-                            )
-                        except BatchPrivacyBlocked:
+                                probe_queue_head(tx, job)
+                            # Legacy leases can dispatch without a compute RPC.
+                            if not job.get('requires_compute_admission'):
+                                check_record_retention(tx, job)
+                            stage_in_transaction(tx, job, 'scheduler', candidates=candidates)
+                            # Move pre-rollout ready stock on its first visit, under
+                            # the same privacy fence, without consuming a lease.
+                            if (
+                                priority < Priority.DEEP
+                                and not _recent_admitted_record(job)
+                                and not job.get('idle_backlog')
+                                and ambient.late(job)
+                                and fresh_gpu_priority_enabled()
+                            ):
+                                queue['head'] = job['next']
+                                if not queue['head']:
+                                    queue.update(tail='', deficit=0.0, continuing=False)
+                                    ring.pop(0)
+                                tx.put('queues', queue_key, queue)
+                                _append(tx, control, job)
+                                tx.put('jobs', job['segment_id'], job)
+                                continue
+                            allowed = _pool_allows(job, max_seconds)
+                        except (BatchPrivacyBlocked, RetainedCapture):
                             allowed, park = False, 'privacy'
                         if allowed:
                             if protected_phase:
@@ -861,7 +918,7 @@ class Scheduler:
                         else:
                             blocked.add(queue_key)
                             # Parking is otherwise silent: the owner's whole FIFO waits behind this head.
-                            park = park or _park_reason(job, max_seconds, bool(gpu_key))
+                            park = park or 'pool_duration'
                             observations.append((f'parked_{park}', None))
                 if queue_key in blocked:
                     ring.append(ring.pop(0))
@@ -898,37 +955,12 @@ class Scheduler:
                 if not queue['head']:
                     queue.update(tail='', deficit=0.0, continuing=False)
                     ring.pop(0)
-                token = uuid.uuid4().hex
-                if (
-                    (job.get('projection_binding') or {}).get('native_record')
-                    and job['attempt'] == 0
-                    and not job.get('admission_refusals')
-                ):
-                    job.setdefault('record_first_leased_at', wall_time())
                 cohort_age = (
                     lease_clock - protected_share.capture_end(job)
                     if service is not None and protected_share.eligible(job, lease_clock)
                     else None
                 )
-                job.update(
-                    state='leased',
-                    token=token,
-                    attempt=job['attempt'] + 1,
-                    lease_until=now + LEASE_SECONDS,
-                    shared_gpu_key=gpu_key,
-                )
-                if not job.get('requires_compute_admission') and not cap_dispatch_enabled(job['owner_id'], 'batch'):
-                    # The pump dispatches this lease without admission, so it
-                    # is a real commitment: a parked hold must not hide it.
-                    job.pop('last_policy_hold', None)
-                if gpu_key:
-                    tx.put(
-                        'gpus',
-                        gpu_key,
-                        {'token': token, 'segment_id': job['segment_id'], 'lease_until': job['lease_until']},
-                    )
-                tx.put('queues', queue_key, queue)
-                tx.put('jobs', job['segment_id'], job)
+                token = stage_ready_lease(tx, queue_key, queue, job, now)
                 control[field(int(priority), 'service')] += cost / owner_count
                 item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
                 # defer() refunds the attempt, so an admission-deferred re-lease
@@ -964,6 +996,7 @@ class Scheduler:
             if protected_phase:
                 discovery_budget[1] += sum(budget[1] for budget in attempt_budgets)
         receipts, eligible, observations = outcome[:3]
+        observations = deleted_head.retire(self.store, observations, now, priority, self.metrics)
         if protected_phase and len(outcome) == 4:
             used, _ = outcome[3]
             discovery_budget[0] = used
@@ -1004,20 +1037,15 @@ class Scheduler:
             job = tx.get('jobs', segment_id)
             if not owns_lease(job, token, now):
                 return False
-            gpu_key = job.get('shared_gpu_key')
-            gpu = tx.get('gpus', gpu_key) if gpu_key else {}
-            if gpu_key and gpu.get('token') != token:
-                return False
             job['lease_until'] = max(job['lease_until'], now + LEASE_SECONDS)
-            if gpu_key:
-                gpu['lease_until'] = job['lease_until']
-                tx.put('gpus', gpu_key, gpu)
             tx.put('jobs', segment_id, job)
             return True
 
         return self.store.run(commit)
 
     def complete(self, result: WorkResult, token: str, now: float) -> bool:
+        retirement = bool(result.result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job = tx.get('jobs', result.segment_id)
             if job.get('state') in {'result_ready', 'committed'}:
@@ -1026,6 +1054,7 @@ class Scheduler:
                 return False, False, 0, {}
             if job.get('requires_compute_admission') and job.get('compute_admission_token') != token:
                 return False, False, 0, {}
+            retire_attached_result(tx, job, result.segment_id, result.result_uri, enabled=retirement)
             packing = job_observation(job)
             job.update(state='result_ready', result=result.to_dict(), ready_at=now)
             job.pop('retry_started_at', None)
@@ -1034,7 +1063,9 @@ class Scheduler:
             tx.put('jobs', result.segment_id, job)
             return True, True, job['duration_seconds'], packing
 
-        accepted, changed, seconds, packing = self.store.run(commit)
+        accepted, changed, seconds, packing = run_result_attach(
+            self.store.run, commit, result.result_uri, enabled=retirement
+        )
         if changed and self.metrics:
             self.metrics.record('completed')
             try:
@@ -1097,6 +1128,7 @@ class Scheduler:
             if state == 'quarantined':
                 record_correctness('failed', seconds=seconds)
             else:
+                record_queue_rows('batch_jobs', 'noop')
                 try:
                     logger.info('event=batch_retry reason=worker_failed outcome=deferred attempt=%d', attempt)
                 except Exception:
@@ -1214,81 +1246,187 @@ class Scheduler:
         recovered = 0
         candidates, observations = {}, []
         protected = protected_share.enabled()
+        offered: set[str] = set()
 
-        def recover_page(segments, discovery=None):
+        def recover_one(segment_id: str, state: str, protected_ids: set, discovery=None) -> bool:
+            """True when the row left its due scan: recovered, or quarantined behind the privacy fence."""
             nonlocal recovered
-            for segment_id in segments:
+            offered.add(segment_id)
 
-                def commit(tx: Transaction):
-                    observations.clear()
-                    job = tx.get('jobs', segment_id)
-                    if state == 'leased' and job.get('state') == 'leased' and job['lease_until'] <= now:
-                        outcome = expire_lease(
-                            tx,
-                            job,
-                            now,
-                            stage_policy=stage_in_transaction,
-                            candidates=candidates,
-                            observations=observations,
-                            defer=_defer,
-                        )
-                    elif state == 'retry' and job.get('state') == 'retry' and job['available_at'] <= now:
-                        if segment_id in protected_ids and not protected_share.eligible(job, now):
-                            return None
-                        return (requeue_due_retry(tx, job, now), 0, None)
-                    else:
+            def commit(tx: Transaction):
+                observations.clear()
+                job = tx.get('jobs', segment_id)
+                if state == 'leased' and job.get('state') == 'leased' and job['lease_until'] <= now:
+                    outcome = expire_lease(
+                        tx,
+                        job,
+                        now,
+                        stage_policy=stage_in_transaction,
+                        candidates=candidates,
+                        observations=observations,
+                        defer=_defer,
+                    )
+                elif state == 'retry' and job.get('state') == 'retry' and job['available_at'] <= now:
+                    if segment_id in protected_ids and not protected_share.eligible(job, now):
                         return None
-                    tx.put('jobs', segment_id, job)
-                    return outcome
+                    return (requeue_due_retry(tx, job, now), 0, None)
+                else:
+                    return None
+                tx.put('jobs', segment_id, job)
+                return outcome
 
-                try:
-                    outcome = self.store.run(commit)
-                    record_policy_observations(observations)
-                except BatchPrivacyBlocked:
-                    self.store.quarantine_fenced(segment_id, now)
-                    if discovery is not None:
-                        discovery.candidate(False)
-                    continue
+            try:
+                outcome = self.store.run(commit)
+                record_policy_observations(observations)
+            except BatchPrivacyBlocked:
+                # The fence-exempt path: the row leaves the due scan without an ordinary job write.
                 if discovery is not None:
-                    discovery.candidate(bool(outcome))
-                if outcome:
-                    recovered += 1
-                    observe_recovery(outcome, self.metrics)
+                    discovery.candidate(False)
+                return bool(self.store.quarantine_fenced(segment_id, now))
+            except Exception:
+                # Discovery needs feedback for every hinted row, or the whole recovery call fails on exit.
+                if discovery is not None:
+                    discovery.candidate(False)
+                raise
+            if discovery is not None:
+                discovery.candidate(bool(outcome))
+            if outcome:
+                recovered += 1
+                observe_recovery(outcome, self.metrics)
+                return True
+            return False
+
+        def recover_hinted(segments, discovery=None):
+            # Discovery hints are already bounded and rotate on their own; guard each row.
+            LEASE_RECOVERY_SCAN.run_rows(
+                segments, lambda segment_id: recover_one(segment_id, 'leased', set(), discovery)
+            )
+
+        def recover_due(state: str, size: int, protected_ids: set) -> int:
+            """The oldest due rows of ``state``; rows that stay never block the rows behind them."""
+            page = getattr(self.store, 'due_page', None)
+            scan = LEASE_RECOVERY_SCAN if state == 'leased' else RETRY_RECOVERY_SCAN
+            if page is None:  # A store without a cursor (tests, legacy adapters): one guarded page.
+                return scan.run_rows(
+                    self.store.due(state, now, size), lambda segment_id: recover_one(segment_id, state, protected_ids)
+                ).read
+            return scan.run(
+                lambda after, limit: page(state, now, limit, after),
+                lambda row: recover_one(row[0], state, protected_ids),
+                key=lambda row: (row[1], row[0]),
+                # The protected retry share fetches fewer ordinary rows (75 of 100): a full short page is
+                # not the end of the due rows.
+                page_size=min(size, scan.page_size),
+            ).read
 
         for state in ('leased', 'retry'):
-            protected_ids = set()
             if state == 'leased':
-                recover_page(query.discover(), query)
+                recover_hinted(query.discover(), query)
                 if query.needs_primary():
-                    recover_page(query.primary('hint_ineligible'), query)
+                    recover_hinted(query.primary('hint_ineligible'), query)
             elif protected:
                 size = max(1, min(limit, protected_share.RETRY_PAGE_SIZE))
-                reserved = max(1, size * protected_share.share_percent() // 100)
-                # Preserve at least one oldest-due discovery, even for limit=1.
-                ordinary = self.store.due(state, now, max(1, size - reserved))
+                reserved = max(1, size * protected_share.retry_reserve_percent() // 100)
                 with self._share_lock:
                     page = self.store.protected_retries(now, reserved, after=self._protected_retry_after)
                     self._protected_retry_after = [page[-1]['capture_at'], page[-1]['segment_id']] if page else None
                 protected_ids = {row['segment_id'] for row in page if protected_share.eligible(row, now)}
-                segments = list(dict.fromkeys([*ordinary, *sorted(protected_ids)]))
+                # Preserve at least one oldest-due discovery, even for limit=1.
+                ordinary = recover_due(state, max(1, size - reserved), protected_ids)
                 if self.metrics:
                     try:
-                        self.metrics.record_discovery('retry', max(1, len(ordinary)) + max(1, len(page)))
+                        self.metrics.record_discovery('retry', max(1, ordinary) + max(1, len(page)))
                     except Exception:
                         pass
-                recover_page(segments)
+                RETRY_RECOVERY_SCAN.run_rows(
+                    sorted(protected_ids - offered), lambda segment_id: recover_one(segment_id, state, protected_ids)
+                )
             else:
-                recover_page(self.store.due(state, now, limit))
+                recover_due(state, limit, set())
         return recovered
 
     @staticmethod
-    def release_allowance_in_transaction(tx: Transaction, job: dict, now: float) -> None:
+    def release_allowance_in_transaction(tx: Transaction, job: dict, now: float, *, idle=False) -> None:
         """Capture-ordered owner release rejoins DRR; current admission is still mandatory."""
+        if not idle and job.pop('idle_backlog', None):
+            job['priority'] = job['admitted_priority']
         allowance_hold.restore_retry(job, now)
+        if not idle and job['priority'] < Priority.DEEP and (stamped_period(job) or legacy_period(job)):
+            job.setdefault('admitted_priority', job['priority'])
+            job['priority'] = int(Priority.DEEP)
         job.update(state='ready', compute_decision={'outcome': 'unattempted'})
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         _append(tx, control, job)
         tx.put('jobs', job['segment_id'], job)
+
+    @staticmethod
+    def release_backlog_in_transaction(tx, job, now, *, promote=False):
+        if job.get('state') != allowance_hold.STATE:
+            return False
+        marker = job.get('idle_backlog') or {}
+        capture = batch_idle_backlog.trustworthy_capture(job, now)
+        if capture is None:
+            if not promote:
+                return False
+            # Preserve the corrupt original for diagnosis; WorkItem requires a
+            # finite clock. Mark receipt-clock geometry as untrusted for projection.
+            if batch_idle_backlog.promotion_reason(job, now) == 'invalid_clocks':
+                marker['invalid_clocks'] = True
+            if 'invalid_capture_at' not in job:
+                job['invalid_capture_at'] = job.get('capture_at')
+                job.update(capture_at=now, capture_time_trust='untrusted')
+            period = batch_idle_backlog.capture_period(batch_idle_backlog.capture_cutoff(now + 600) - 1)
+        elif capture < batch_idle_backlog.capture_cutoff(now):
+            period = batch_idle_backlog.capture_period(capture)
+        else:
+            return False
+        releases = marker.get('releases', 0)
+        if releases >= 3 and not promote:
+            return False
+        key = job['owner_key']
+        row = tx.get(allowance_hold.OWNERS, key)
+        if not row.get('held_count'):
+            return False
+        enqueued_at = job.get('enqueued_at')
+        if type(enqueued_at) not in (float, int) or not math.isfinite(enqueued_at) or enqueued_at <= 0:
+            job['enqueued_at'] = capture or now
+        job.setdefault('admitted_priority', job['priority'])
+        job.update(
+            priority=int(Priority.DEEP if promote else Priority.BACKLOG),
+            idle_backlog=dict(marker, period=marker.get('period', period), released_at=now, releases=releases + 1),
+        )
+        row['held_count'] -= 1
+        row['active'] = row['held_count'] > 0
+        Scheduler.release_allowance_in_transaction(tx, job, now, idle=True)
+        tx.put(allowance_hold.OWNERS, key, row)
+        return True
+
+    @staticmethod
+    def reclaim_backlog_in_transaction(tx, job, now):
+        if not (job.get('state') == 'ready' and job.get('priority') == Priority.BACKLOG and job.get('idle_backlog')):
+            return False
+        if not unlink_ready_in_transaction(tx, job):
+            return False
+        job.pop('idle_backlog')
+        job.update(priority=job['admitted_priority'], available_at=now)
+        control = read_control(tx, scheduler_control_key(job['owner_key']))
+        _append(tx, control, job)
+        tx.put('jobs', job['segment_id'], job)
+        return True
+
+    @staticmethod
+    def promote_backlog_in_transaction(tx, job, now):
+        if job.get('state') == allowance_hold.STATE:
+            return Scheduler.release_backlog_in_transaction(tx, job, now, promote=True)
+        if not (job.get('state') == 'ready' and job.get('priority') == Priority.BACKLOG and job.get('idle_backlog')):
+            return False
+        if not unlink_ready_in_transaction(tx, job):
+            return False
+        job.update(priority=int(Priority.DEEP), available_at=now)
+        control = read_control(tx, scheduler_control_key(job['owner_key']))
+        _append(tx, control, job)
+        tx.put('jobs', job['segment_id'], job)
+        return True
 
     @staticmethod
     def restore_audio_in_transaction(tx: Transaction, job: dict, now: float) -> None:
@@ -1312,6 +1450,7 @@ class Scheduler:
             raise ValueError('verified missing-input repair required')
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         job.update(state='ready', available_at=now, merge_pending=True, token='', lease_until=0.0)
+        sync_input_age_deleted(job)
         _append(tx, control, job)
         tx.put('jobs', job['segment_id'], job)
 
@@ -1323,7 +1462,8 @@ class Scheduler:
             and job.get('state') == 'dead'
             and job.get('dead_letter_reason') in {'held_expired', 'input_expiring'}
         )
-        state_ok = job.get('state') == 'quarantined' or held_dead
+        parked = allow_dead and job.get('state') == 'quarantine_parked' and job.get('recovery_state') == 'parked'
+        state_ok = job.get('state') == 'quarantined' or held_dead or parked
         lease_until = job.get('lease_until', 0)
         if (
             not state_ok
@@ -1331,7 +1471,7 @@ class Scheduler:
             # Provider-STT units do not belong to the GPU DRR ring. Their
             # vendor-attempt custody needs its own sanctioned re-drive path.
             or (job.get('stt_route') or {}).get('stt_route') == 'provider'
-            or job.get('recovery_state') not in {'held', 'failed_held'}
+            or (not parked and job.get('recovery_state') not in {'held', 'failed_held'})
             or job.get('result')
             # Expiry retains the legacy dead re-drive contract. Also accept
             # earlier held-expired rows written with merge_pending=False.
@@ -1367,6 +1507,14 @@ class Scheduler:
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         owner = tx.get('owners', job['owner_key'])
         owner['revision'] = owner.get('revision', 0) + 1
+        if job.get('state') == 'quarantine_parked':
+            from utils.batch_pipeline.input_retention import age_deleted, staged_enqueue, TERMINAL_SECONDS
+
+            staged = staged_enqueue(job)
+            if staged is None or (age_deleted(job) and now - staged >= TERMINAL_SECONDS):
+                return None
+            job.pop('quarantine_parked_at', None)
+            job.pop('recovery_state', None)
         job.update(state='ready', available_at=now, merge_pending=True, token='', lease_until=0.0, held_requeued_at=now)
         spent = account_held_redrive(job, now) if account else False
         _append(tx, control, job)
@@ -1390,9 +1538,9 @@ class Scheduler:
             if checked is None:
                 return None
             job, _ = checked(tx, job['segment_id'])
-            if not operator and retained_digest_changed_held(job):
-                # A repeatedly disagreeing pinned source can never satisfy its
-                # manifest; automatic intake redrive must not spend a requeue.
+            if not operator and refused_for_good(job):
+                # Deleted audio, or a source that can never satisfy its
+                # manifest: automatic intake redrive must not spend a requeue.
                 return None
             return Scheduler.requeue_quarantined_in_transaction(tx, job, now)
         control = read_control(tx, scheduler_control_key(job['owner_key']))
@@ -1420,28 +1568,6 @@ class Scheduler:
 
             record_transition('held_redrive_budget_spent')
         return bool(outcome)
-
-    def acknowledge_gpu_idle(self, gpu_id: str, token: str) -> bool:
-        """Only the hardware admission owner may call this after GPU quiescence.
-
-        Complete/fail/lease expiry never proves non-preemptible inference stopped.
-        An orphaned shared reservation stays closed until that owner verifies idle.
-        """
-        if not gpu_id or len(gpu_id) > 128 or not token:
-            raise ValueError('bounded GPU identity and current reservation token required')
-
-        def commit(tx):
-            key = owner_key(gpu_id)
-            gpu = tx.get('gpus', key)
-            if not gpu.get('token'):
-                return gpu.get('released_token') == token
-            if gpu['token'] != token:
-                return False
-            gpu.update(token='', lease_until=0.0, released_token=token)
-            tx.put('gpus', key, gpu)
-            return True
-
-        return self.store.run(commit)
 
 
 def held_redrives(job: dict) -> int:

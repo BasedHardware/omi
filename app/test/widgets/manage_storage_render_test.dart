@@ -53,7 +53,8 @@ const _amounts = StorageAmounts(
   uploadedCount: 26589,
   phonePendingSeconds: 71 * 3600,
   devicePendingSeconds: 11 * 3600,
-  pendingCount: 4937,
+  phonePendingCount: 4936,
+  devicePendingCount: 1,
   allCount: 31526,
   allSeconds: 522 * 3600,
 );
@@ -129,7 +130,9 @@ void main() {
           builder: (context) => OfflineSyncStorageSheet(
             amounts: _amounts,
             onFreeUpSpace: () {},
-            onDeletePending: () {},
+            onDeletePendingOnPhone: () {},
+            onDeletePendingOnOmi: () {},
+            onDeleteSavedBackups: () {},
             onDeleteAll: () {},
             // As on the Auto Sync page.
             footer: OmiSettingsRow.toggle(
@@ -148,20 +151,62 @@ void main() {
         brightness: brightness,
       );
       expect(find.text('440h'), findsOneWidget);
-      expect(find.text('On this phone 71h · On your Omi 11h'), findsOneWidget);
+      expect(find.text('Delete from this phone'), findsOneWidget);
+      expect(find.text('71h'), findsOneWidget);
+      expect(find.text('Delete from your Omi'), findsOneWidget);
+      expect(find.text('11h'), findsOneWidget);
       await writeFrame(tester, slug);
       debugDefaultTargetPlatformOverride = null;
     });
   }
 
-  testWidgets('deleting not-uploaded audio confirms the hours and that sync pauses', (tester) async {
+  testWidgets('saved conversation backups are their own row, apart from Not uploaded yet', (tester) async {
+    // The report that prompted it: 2 h never transcribed, 36 h of copies of saved conversations.
+    const amounts = StorageAmounts(
+      uploadedSeconds: 0,
+      uploadedCount: 0,
+      phonePendingSeconds: 2 * 3600,
+      devicePendingSeconds: 0,
+      phonePendingCount: 120,
+      devicePendingCount: 0,
+      allCount: 15120,
+      allSeconds: 38 * 3600,
+      savedBackupSeconds: 36 * 3600,
+      savedBackupCount: 15000,
+    );
+    final deleted = <String>[];
+    await pumpSheet(
+      tester,
+      OfflineSyncStorageSheet(
+        amounts: amounts,
+        onFreeUpSpace: () => deleted.add('uploaded'),
+        onDeletePendingOnPhone: () => deleted.add('notUploadedPhone'),
+        onDeletePendingOnOmi: () => deleted.add('notUploadedOmi'),
+        onDeleteSavedBackups: () => deleted.add('savedBackups'),
+        onDeleteAll: () => deleted.add('all'),
+      ),
+      title: 'Manage Storage',
+      surface: () => OmiColors.surface0,
+      padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xl),
+    );
+    expect(find.text('Saved conversation backups'), findsOneWidget);
+    expect(find.text('36h'), findsNWidgets(2));
+    expect(find.text('2h'), findsNWidgets(2), reason: 'Not uploaded yet counts only the 2 h never transcribed');
+    expect(find.text('Free up space'), findsNothing, reason: 'backups never read as already uploaded');
+    await writeFrame(tester, '003-mobile-ios-manage-storage-saved-backups');
+    await tester.tap(find.text('Delete backups from this phone'));
+    expect(deleted, ['savedBackups']);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('deleting not-uploaded phone audio confirms its hours and that sync pauses', (tester) async {
     await pumpSheet(tester, const SizedBox(height: 200));
     final context = tester.element(find.byType(SizedBox).last);
     final l = AppLocalizations.of(context);
     showDialog<void>(
       context: context,
       builder: (_) => OmiAlertDialog(
-        title: l.storageDeletePendingTitle(OmiDuration.compact(_amounts.pendingSeconds, l)),
+        title: l.storageDeletePhoneTitle(OmiDuration.compact(_amounts.phonePendingSeconds, l)),
         message: l.storageDeletePendingMessage,
         actions: [
           OmiDialogAction(label: l.cancel, onPressed: () {}, isDefault: true),
@@ -170,7 +215,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Delete 82h of audio?'), findsOneWidget);
+    expect(find.text('Delete 71h from this phone?'), findsOneWidget);
     await writeFrame(tester, '002-mobile-ios-delete-pending-confirm');
     debugDefaultTargetPlatformOverride = null;
   });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, render, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 // The Hub drives the app's ONE chat engine — asserted here by checking that a submit
@@ -146,8 +146,26 @@ describe('HomeHub — stage machine', () => {
     fireEvent.change(askBar(), { target: { value: 'hello omi' } })
     fireEvent.keyDown(askBar(), { key: 'Enter' })
 
-    expect(chat.send).toHaveBeenCalledWith('hello omi')
+    expect(chat.send).toHaveBeenCalledWith('hello omi', expect.anything())
     expect(mode()).toBe('chat')
+  })
+
+  it('puts a refused message back, but never over newer text', () => {
+    renderHub()
+    const refuse = (): void => chat.send.mock.lastCall![1].onRefused()
+    const type = (value: string): void => {
+      fireEvent.change(askBar(), { target: { value } })
+    }
+    type('a long question')
+    fireEvent.keyDown(askBar(), { key: 'Enter' })
+    expect(askBar()).toHaveProperty('value', '')
+    act(refuse)
+    expect(askBar()).toHaveProperty('value', 'a long question')
+
+    fireEvent.keyDown(askBar(), { key: 'Enter' })
+    type('something newer')
+    act(refuse)
+    expect(askBar()).toHaveProperty('value', 'something newer')
   })
 
   it('sends the suggestion text when a suggestion is tapped', () => {
@@ -155,7 +173,10 @@ describe('HomeHub — stage machine', () => {
     const suggestion = screen.getByText('What did I spend my time on this week?')
     fireEvent.click(suggestion)
 
-    expect(chat.send).toHaveBeenCalledWith('What did I spend my time on this week?')
+    expect(chat.send).toHaveBeenCalledWith(
+      'What did I spend my time on this week?',
+      expect.anything()
+    )
     expect(mode()).toBe('chat')
   })
 

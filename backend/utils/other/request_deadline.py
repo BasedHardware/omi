@@ -1,15 +1,11 @@
-"""A request-scoped wall-clock deadline for the synchronous from-segments ingest.
+"""A request-scoped wall-clock deadline for a synchronous request.
 
-The route bounds auth, intake and its processing wait with one deadline.
-Enrichment uses the remaining budget in inline mode. Continued processing can
-run with its own budget after the HTTP waiter returns a retryable error.
-Other callers leave the deadline unset.
+A route that sets it bounds its own waits with it; other callers leave it unset.
 
 The deadline is a contextvar, so it reaches the synchronous auth dependency and
-the handler through context copies. The inline notes loop and the async
-continuation both inherit the processing deadline. It is stored as one
-absolute monotonic instant, so every step derives its own relative timeout from
-the same deadline instead of restarting a fresh budget.
+the handler through context copies, and the notes loop inherits it. It is stored
+as one absolute monotonic instant, so every step derives its own relative timeout
+from the same deadline instead of restarting a fresh budget.
 """
 
 from __future__ import annotations
@@ -18,12 +14,8 @@ import asyncio
 import contextvars
 import time
 from concurrent.futures import Future, TimeoutError as FuturesTimeoutError
-from typing import Any, AsyncIterator, Callable, Coroutine, TypeVar
+from typing import Any, Callable, Coroutine, TypeVar
 
-# The client's own HTTP pool gives up at 30 s per attempt; answering a retryable
-# error before that is what makes the retry useful. Leave headroom for response
-# serialization and the middleware.
-FROM_SEGMENTS_REQUEST_BUDGET_SECONDS = 25.0
 # A user reprocess runs the whole summary pipeline synchronously, and the mobile
 # client's own request pool gives up at 180 s (``reprocessRequestTimeout`` in
 # app/lib/backend/http/api/conversations.dart). Answer the typed retryable error
@@ -134,8 +126,8 @@ def capped_deadline_seconds(deadline_seconds: float) -> float:
 def call_within_request_deadline(fn: Callable[..., T], *args: object, **kwargs: object) -> T:
     """Run *fn* and wait at most the remaining request budget for it.
 
-    Only the from-segments route sets a budget; every other caller runs *fn*
-    inline, so this is a no-op for the rest of the app. A synchronous call
+    A caller with no budget runs *fn* inline, so this is a no-op for the rest of
+    the app. A synchronous call
     cannot be interrupted, so a call that outlives the budget is abandoned in
     the dedicated pool and the caller answers the retryable 503; the call itself
     stays bounded by its provider's own deadline. The context is copied so the
@@ -149,13 +141,16 @@ def call_within_request_deadline(fn: Callable[..., T], *args: object, **kwargs: 
 
     # Imported lazily: this module is imported by the notes policy, which must
     # not pull the executor/metrics graph in at import time.
-    from utils.executors import ExecutorSaturatedError, auth_deadline_executor
+    from utils.executors import ExecutorSaturatedError, auth_deadline_executor, bind_privacy_worker
 
     context = contextvars.copy_context()
+    worker = bind_privacy_worker(context)
     try:
         future = auth_deadline_executor.submit(context.run, fn, *args, **kwargs)
     except ExecutorSaturatedError as error:
         raise RequestDeadlineExceeded('auth deadline pool saturated') from error
+    if worker is not None:
+        worker.track(future)  # an abandoned call keeps the privacy permit's drain count (SCA-3508)
     try:
         return future.result(timeout=remaining)
     except FuturesTimeoutError as error:
@@ -165,17 +160,3 @@ def call_within_request_deadline(fn: Callable[..., T], *args: object, **kwargs: 
             raise
         future.cancel()
         raise RequestDeadlineExceeded('request budget spent while the call was in flight') from error
-
-
-async def from_segments_request_deadline() -> AsyncIterator[None]:
-    """Set the from-segments budget before the auth dependency resolves.
-
-    Declared first in the route signature so FastAPI resolves it before
-    ``with_rate_limit(get_current_user_uid, ...)``; the contextvar then reaches
-    that dependency's threadpool copy.
-    """
-    token = set_request_deadline(FROM_SEGMENTS_REQUEST_BUDGET_SECONDS)
-    try:
-        yield
-    finally:
-        reset_request_deadline(token)

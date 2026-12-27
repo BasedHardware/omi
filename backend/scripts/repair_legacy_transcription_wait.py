@@ -18,6 +18,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from database.operator_firestore import operator_firestore_database
 from database.transcription_wait_repair import observe_legacy_queue
 
 
@@ -37,7 +38,7 @@ def main():
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
     uid = guard.owner_uid('/Volumes/Ephemeral/owner-lab/spkfix-1104/uid.txt')
-    client = firestore.Client(project='based-hardware')
+    client = firestore.Client(project='based-hardware', database=operator_firestore_database('based-hardware'))
     # date -u owns operator timestamps, including the one written by --apply.
     now = int(subprocess.check_output(['date', '-u', '+%s'], text=True).strip())
     since = datetime.fromtimestamp(now, timezone.utc) - timedelta(days=args.days)

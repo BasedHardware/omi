@@ -5,7 +5,7 @@ import logging
 from functools import partial
 from typing import Any, Callable, List, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 import database.conversations as conversations_db
 import database.daily_summaries as daily_summaries_db
@@ -18,6 +18,7 @@ from utils.executors import db_executor, run_blocking
 from utils.log_sanitizer import sanitize
 from utils.observability.fallback import record_fallback
 from utils.other import endpoints as auth
+from utils.other.list_budget import list_read_budget_for_request
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,9 @@ def _list_folders(uid: str) -> List[FolderEntity]:
 
 
 @router.get('/v1/search/overview', tags=['search'], response_model=SearchOverviewResponse)
-async def get_search_overview(uid: str = Depends(auth.get_current_user_uid)) -> SearchOverviewResponse:
+async def get_search_overview(
+    request: Request, uid: str = Depends(auth.get_current_user_uid)
+) -> SearchOverviewResponse:
     """
     Counts for the global-search tiles shown before the user types.
 
@@ -80,10 +83,24 @@ async def get_search_overview(uid: str = Depends(auth.get_current_user_uid)) -> 
     - `places`: conversations with a geolocation, discarded ones included (an
       exact non-discarded filter would need an undeclared composite index).
     """
+    budget = list_read_budget_for_request(request, route='/v1/search/overview')
     folders = await run_blocking(db_executor, _list_folders, uid)
 
-    def count(field: str, fn: Callable[..., int], *args: Any, **kwargs: Any):
-        return run_blocking(db_executor, _count_or_none, uid, field, partial(fn, uid, *args, **kwargs))
+    async def count(field: str, fn: Callable[..., int], *args: Any, **kwargs: Any) -> Optional[int]:
+        try:
+            return await asyncio.wait_for(
+                run_blocking(db_executor, _count_or_none, uid, field, partial(fn, uid, *args, **kwargs)),
+                timeout=budget.remaining_seconds,
+            )
+        except asyncio.TimeoutError:
+            record_fallback(
+                component='firestore_read',
+                from_mode='count',
+                to_mode='none',
+                reason='timeout',
+                outcome='degraded',
+            )
+            return None
 
     starred, recaps, memories, people, places, *per_folder = await asyncio.gather(
         count('starred', conversations_db.get_conversations_count, starred=True),

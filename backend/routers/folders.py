@@ -1,13 +1,15 @@
 from utils.conversations.layer import read_product as read_product_conversation
 import logging
 
-from utils.conversations import transcribing_hold
+from utils.observability import transcript_omissions
+from utils.conversations import history_gate, transcribing_hold
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional
 from pydantic import ValidationError
 
 import database.folders as folders_db
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.ports.folders import FolderUpdate
 import database.conversations as conversations_db
 from models.folder import (
@@ -21,7 +23,7 @@ from models.folder import (
     BulkMoveConversationsResponse,
 )
 from models.conversation import Conversation, ConversationMutationResponse
-from utils.conversations.render import redact_conversations_for_list
+from utils.conversations.render import redact_conversation_for_list
 from utils.other import endpoints as auth
 
 logger = logging.getLogger(__name__)
@@ -71,15 +73,6 @@ def create_folder(request: CreateFolderRequest, uid: str = Depends(auth.get_curr
         color=request.color,
         icon=request.icon,
     )
-    return folder.model_dump(exclude_unset=True)
-
-
-@router.get('/v1/folders/{folder_id}', response_model=Folder, tags=['folders'])
-def get_folder(folder_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Get a specific folder by ID."""
-    folder = folders_db.get_folder(uid, folder_id)
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
     return folder.model_dump(exclude_unset=True)
 
 
@@ -142,6 +135,7 @@ def reorder_folders(request: ReorderFoldersRequest, uid: str = Depends(auth.get_
 
 
 @router.get('/v1/folders/{folder_id}/conversations', response_model=List[Conversation], tags=['folders'])
+@transcript_omissions.reader('folder')
 def get_folder_conversations(
     folder_id: str,
     limit: int = Query(100, ge=1, le=1000),
@@ -154,17 +148,22 @@ def get_folder_conversations(
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
 
-    conversations = folders_db.get_conversations_in_folder(
-        uid, folder_id, limit=limit, offset=offset, include_discarded=include_discarded
-    )
-    conversations = [transcribing_hold.project(row) for row in conversations]
-    redact_conversations_for_list(conversations)
+    try:
+        conversations = folders_db.get_conversations_in_folder(
+            uid, folder_id, limit=limit, offset=offset, include_discarded=include_discarded
+        )
+    except ConversationMarkersUnavailable as error:
+        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
     # Validate each record individually so one malformed/legacy conversation doesn't fail the whole list
     # with a 500.
     valid_conversations: List[Conversation] = []
+    history = history_gate.HistoryGate(uid)
     for conv in conversations:
         try:
-            valid_conversations.append(Conversation.model_validate(conv))
+            prepared = conversations_db.prepare_listed_conversation(conv, uid, defer_home_title=True)
+            if prepared is not None:
+                projected = history.row(transcribing_hold.project(prepared))
+                valid_conversations.append(Conversation.model_validate(redact_conversation_for_list(projected)))
         except ValidationError as e:
             invalid_fields = [err['loc'][0] for err in e.errors() if err.get('loc')]
             logger.warning(f"Skipping invalid conversation in folder {folder_id} for uid {uid}: {invalid_fields}")
@@ -184,6 +183,7 @@ def move_conversation_to_folder(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, conversation)
 
     if request.folder_id:
         folder = folders_db.get_folder(uid, request.folder_id)
@@ -213,12 +213,15 @@ def bulk_move_conversations(
         raise HTTPException(status_code=404, detail="Folder not found")
 
     # Validate none of the conversations are locked or deleted
+    history = history_gate.HistoryGate(uid)
     for conv_id in request.conversation_ids:
         conv = read_product_conversation(conversations_db.get_conversation, uid, conv_id)
         if not conv or conv.get('deleted', False):
             raise HTTPException(status_code=404, detail=f"Conversation {conv_id} not found")
         if conv.get('is_locked', False):
             raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+        if history.hides(conv):
+            raise history_gate.locked_error()
 
     moved = folders_db.bulk_move_conversations_to_folder(uid, request.conversation_ids, folder_id)
     return {"status": "ok", "moved_count": moved}

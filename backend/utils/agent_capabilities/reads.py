@@ -7,21 +7,16 @@ import zlib
 from typing import Any
 
 from fastapi import HTTPException
-from database import conversations, action_items, users, candidates
+from database import conversation_markers, conversations, action_items, users, candidates, transcript_multipart
 from utils.entity_pages import _facts, resolve_entity  # pyright: ignore[reportPrivateUsage]
 from utils.memory.canonical_memory_adapter import read_canonical_memory_item, memory_item_to_memorydb
 from utils.memory.memory_service import MemoryService
 from models.product_memory import MemoryAccessPolicy, MemoryTier, MemoryItemStatus
 from models.memory_evidence import SourceState
 from utils.memory.canonical_visibility_filter import filter_canonical_default_visible_items
-from utils import dream_required_intake
 from database.task_intelligence_control import get_task_workflow_control
 from utils.agent_capabilities.errors import AgentRecordUnavailable
-
-
-def read_required_intake_candidate(uid, ref, context):
-    return dream_required_intake.read_candidate(uid, ref.split('/', 1)[1], context)
-
+from utils.other.list_budget import ListReadBudgetExhausted
 
 READ_COLLECTIONS = {
     'conversations',
@@ -52,6 +47,9 @@ _CONVERSATION_PREVIEW_FIELDS = (
     'has_photos',
     'sync_relevance_user_kept',
     'relevance_decision',
+    'home_hidden',
+    'home_hidden_reason',
+    'pre_pairing_quarantined',
 )
 
 
@@ -80,8 +78,21 @@ def search_hydration_unavailable(error):
     return not unavailable_is_transient(error)
 
 
-def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_available=False, budget=None):
-    """One owner-scoped record, at most one document read.
+def _marked(uid, key, raw, checked, budget=None):
+    ids = [item for item in conversation_markers.marker_ids(key, raw.get('id')) if item not in checked]
+    try:
+        return bool(ids and conversation_markers.deleted_ids(uid, ids, budget=budget, batch_get=True))
+    except conversation_markers.ConversationMarkersUnavailable as error:
+        if budget is None or not error.budget_or_timeout:
+            raise
+        # A list with a request budget returns the rows it already has.
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline') from error
+
+
+@transcript_multipart.bounded_read_attempt
+def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_available=False, budget=None, _checked=()):
+    """One owner-scoped record. Multipart conversation speech may also read its child documents.
 
     With a request ``budget`` the read runs at its per-RPC timeout with no
     retry and is charged to it, so a blocked read stops the caller's sequence
@@ -104,14 +115,17 @@ def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_avail
             if require_available and conversations.is_visible_conversation(raw, include_discarded=True):
                 raise AgentRecordUnavailable('Dream conversation temporarily hidden')
             return None
+        if _marked(uid, key, raw, _checked, budget):
+            return None
         if raw.get('is_locked'):
             raise HTTPException(423, 'Dream record locked')
         try:
-            conversations.decode_transcript_segments_verified(
-                uid,
-                copy.deepcopy(raw.get('transcript_segments') or []),
-                bool(raw.get('transcript_segments_compressed')),
-            )
+            with transcript_multipart.use_document_budget(budget):
+                conversations.decode_transcript_segments_verified(
+                    uid,
+                    copy.deepcopy(raw.get('transcript_segments') or []),
+                    bool(raw.get('transcript_segments_compressed')),
+                )
             privacy_kwargs: dict[str, Any] = {'read_budget': budget} if budget is not None else {}
             row = conversations.prepare_conversation_for_read(raw, uid, **privacy_kwargs)
             if row is None or not isinstance(row.get('transcript_segments', []), list):
@@ -208,7 +222,7 @@ def _read_memory_record(uid, key, *, require_available=False, budget=None):
     return row.model_dump(mode='python')
 
 
-def preview_record(uid, ref, *, need_speakers=False):
+def preview_record(uid, ref, *, need_speakers=False, _checked=()):
     """Bounded search hydration. Full records stay on `read_record`."""
     collection, separator, key = ref.partition('/')
     if not need_speakers and separator and key and '/' not in key and collection == 'conversations':
@@ -216,6 +230,8 @@ def preview_record(uid, ref, *, need_speakers=False):
             conversations.get_conversation_raw_snapshot, uid, key, field_paths=list(_CONVERSATION_PREVIEW_FIELDS)
         )
         if not raw or not conversations.is_visible_conversation(raw) or raw.get('is_locked'):
+            return None
+        if _marked(uid, key, raw, _checked):
             return None
         stored = raw.get('structured')
         structured = stored if isinstance(stored, dict) else {}
@@ -229,7 +245,7 @@ def preview_record(uid, ref, *, need_speakers=False):
                 'user_title': user_title or None,
                 'structured': {'title': title, 'overview': overview},
             }
-    return read_record(uid, ref)
+    return read_record(uid, ref, _checked=_checked)
 
 
 def read_entity_record(uid, entity_id):

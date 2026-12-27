@@ -1,13 +1,11 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vector_math/vector_math_64.dart' as v;
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/memories/widgets/memory_graph_page.dart';
-import 'package:omi/pages/onboarding/knowledge_graph_step.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 Future<Map<String, dynamic>> _sampleFiveNodeGraph() async => {
@@ -53,7 +51,7 @@ void main() {
 
       await tester.pumpWidget(
         _app(
-          const Scaffold(
+          Scaffold(
             body: SizedBox(
               width: 360,
               height: 500,
@@ -64,6 +62,17 @@ void main() {
                 showShareButton: false,
                 initialZoom: 0.72,
                 fitToBounds: true,
+                // Fixed start positions so this layout always overflows the
+                // 360x500 viewport. The product spreads nodes from an unseeded
+                // Random, and its 200-tick settle then decides the bounds; with
+                // that draw the graph sometimes sits inside the viewport at
+                // 0.72, the fit clamps, and "scaled down" could not be observed.
+                initialPositions: {
+                  '2': v.Vector3(400, 0, 0),
+                  '3': v.Vector3(-400, 0, 0),
+                  '4': v.Vector3(0, 400, 0),
+                  '5': v.Vector3(0, -400, 0),
+                },
                 loadGraph: _sampleFiveNodeGraph,
               ),
             ),
@@ -76,23 +85,6 @@ void main() {
       expect(state, isNotNull);
       expect(state.hasFittedBounds, isTrue);
       expect(state.zoom, lessThan(0.72));
-    });
-
-    testWidgets('OnboardingKnowledgeGraphStep configures MemoryGraphPage with fitToBounds', (tester) async {
-      await tester.pumpWidget(
-        _app(
-          Scaffold(
-            body: OnboardingKnowledgeGraphStep(
-              onContinue: () {},
-            ),
-          ),
-        ),
-      );
-
-      final graphPage = tester.widget<MemoryGraphPage>(find.byType(MemoryGraphPage));
-      expect(graphPage.fitToBounds, isTrue);
-      expect(graphPage.embedded, isTrue);
-      expect(graphPage.initialZoom, 0.72);
     });
   });
 }

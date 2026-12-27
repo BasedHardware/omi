@@ -20,6 +20,7 @@ from typing import Any
 from google.cloud import firestore
 
 from database._client import get_firestore_client
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from utils.conversations.recovery import TERMINAL_NO_DERIVED_EFFECTS_FIELD
 from utils.conversations import terminal_settled
 
@@ -146,18 +147,19 @@ def close_no_speech(
         raise NoSpeechConflict('unbound_plan')
     client = firestore_client or get_firestore_client()
     transaction = client.transaction()
-    firestore.transactional(_close_txn)(
-        transaction,
-        client,
-        uid,
-        cid,
-        expected_revision,
-        run_id,
-        speech_seconds,
-        audio_seconds,
-        datetime.now(timezone.utc),
-        expected_privacy_generation,
-    )
+    with bump_conversation_epoch(uid, cid, writer=EpochWriter.TERMINAL_REPAIR):
+        firestore.transactional(_close_txn)(
+            transaction,
+            client,
+            uid,
+            cid,
+            expected_revision,
+            run_id,
+            speech_seconds,
+            audio_seconds,
+            datetime.now(timezone.utc),
+            expected_privacy_generation,
+        )
     # No post-commit IO: the existing quiet evaluator retires terminal owners
     # idempotently. Keeping its state intact also preserves a live undo.
     results = getattr(transaction, 'write_results', None) or ()

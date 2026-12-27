@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import logging
 from datetime import datetime, tzinfo
 from typing import Any, Dict, List, Optional, Sequence, Set, cast
@@ -29,6 +30,7 @@ from utils.model_text import (
     untrusted_block,
 )
 
+from utils.other.list_budget import ListReadBudget
 from utils.speakers.display import display_participants, developer_speaker_names
 
 logger = logging.getLogger(__name__)
@@ -77,11 +79,17 @@ def format_local_date(dt: datetime, display_tz: tzinfo) -> str:
 # ---------------------------------------------------------------------------
 
 
-def populate_speaker_names(uid: str, conversations: List[Dict[str, Any]], *, preserve_api_values: bool = False) -> None:
+def populate_speaker_names(
+    uid: str,
+    conversations: List[Dict[str, Any]],
+    *,
+    preserve_api_values: bool = False,
+    budget: Optional[ListReadBudget] = None,
+) -> None:
     """Add speaker_name to transcript segments based on person_id mappings.
 
     Mutates conversation dicts in-place. Works with both single conversations
-    (pass as [conv]) and lists.
+    (pass as [conv]) and lists. A list budget bounds person batch reads.
     """
     user_name = get_user_name(uid, use_default=False) or ('User' if preserve_api_values else 'You')
 
@@ -94,7 +102,8 @@ def populate_speaker_names(uid: str, conversations: List[Dict[str, Any]], *, pre
 
     people_map: Dict[str, str] = {}
     if all_person_ids:
-        people_data = users_db.get_people_by_ids(uid, list(all_person_ids))
+        budget_options = {'budget': budget} if budget is not None else {}
+        people_data = users_db.get_people_by_ids(uid, list(all_person_ids), **budget_options)
         people_map = {str(p['id']): str(p['name']) for p in people_data}
 
     for conv in conversations:
@@ -154,12 +163,26 @@ def _strip_match_scores(conv: Dict[str, Any]) -> Dict[str, Any]:
     resolution = conv.get('speaker_resolution')
     if isinstance(resolution, dict):
         resolution.pop('input_membership_sha256', None)
+        resolution.pop('owner_profile_compared', None)
     for segment in conv.get('transcript_segments') or []:
         if isinstance(segment, dict):
             segment.pop('speaker_match_scores', None)
             segment.pop('speaker_word_seconds', None)
             strip_grouping_internal_fields(segment)
     return conv
+
+
+# A parenthesis of nothing but UUIDs, and not the address of a Markdown link.
+_UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+_ID_PARENTHESIS_RE = re.compile(rf'(?<!\])[ \t]?\((?P<ids>{_UUID}(?:[ \t,;]+{_UUID})*)\)', re.I)
+
+
+def _transcript_ids(conversation: dict[str, Any]) -> set[str]:
+    return {
+        segment['id']
+        for segment in conversation.get('transcript_segments') or []
+        if isinstance(segment, dict) and isinstance(segment.get('id'), str) and segment['id']
+    }
 
 
 def present_generated_note_sections(conversation: dict[str, Any]) -> dict[str, Any]:
@@ -176,11 +199,7 @@ def present_generated_note_sections(conversation: dict[str, Any]) -> dict[str, A
     # Generic renderers are also imported by callers outside the notes pipeline.
     from utils.llm.meeting_notes_validation import repair_note_citations
 
-    transcript_ids = {
-        segment['id']
-        for segment in conversation.get('transcript_segments') or []
-        if isinstance(segment, dict) and isinstance(segment.get('id'), str) and segment['id']
-    }
+    transcript_ids = _transcript_ids(conversation)
     projected_sections = []
     changed = False
     for section in sections:
@@ -208,6 +227,27 @@ def present_generated_note_sections(conversation: dict[str, Any]) -> dict[str, A
         projected['overview'] = render_sections_markdown(projected_sections)
     logger.info('event=conversation_note_uuid_citation_repaired surface=detail')
     return {**conversation, 'structured': projected}
+
+
+def present_shared_note(conversation: dict[str, Any]) -> dict[str, Any]:
+    """The note as other people read it: the detail view, and an edited overview without citations.
+
+    An edited overview is the owner's own text, so only a parenthesis that holds nothing but
+    transcript IDs of this conversation is taken out. `source_segment_ids` keeps its references.
+    """
+    conversation = present_generated_note_sections(conversation)
+    structured = conversation.get('structured')
+    overview = structured.get('overview') if isinstance(structured, dict) else None
+    if not isinstance(structured, dict) or not isinstance(overview, str):
+        return conversation
+
+    known = _transcript_ids(conversation)
+    clean = _ID_PARENTHESIS_RE.sub(
+        lambda match: '' if known.issuperset(re.split(r'[ \t,;]+', match['ids'])) else match[0], overview
+    )
+    if clean == overview:
+        return conversation
+    return {**conversation, 'structured': {**structured, 'overview': clean}}
 
 
 def redact_legacy_live_recap_sections(conv: Dict[str, Any]) -> None:
@@ -284,6 +324,7 @@ def redact_conversation_for_integration(conv: Dict[str, Any]) -> Dict[str, Any]:
     redact_legacy_live_recap_sections(conv)
     _strip_match_scores(conv)
     conv.pop('geolocation', None)
+    conv.pop('idle_backlog', None)
     # Server-computed capture badge stays on app views, outside the integration contract.
     conv.pop('capture_coverage', None)
     # Per-recording allowance/processing evidence is for the authenticated app views.

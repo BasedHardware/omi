@@ -2,10 +2,29 @@
 
 import httpx
 
-from .publisher import REDIS
+from .publisher import QUEUE_ROUTES, REDIS
 
 BARK_ENDPOINT = 'https://api.day.app/push'
 REDIS_PANEL = 'https://monitor.omi.me/d/omi-resilience-fallbacks?viewPanel=2'
+
+
+# Fixed server-owned destinations and content. Webhook annotations cannot
+# change the page recipient, message, or URL.
+PAGES = {
+    (REDIS.route_id, REDIS.recipient, REDIS.channel): (
+        'Serving Redis degraded',
+        'Check the serving-network Redis probe and cache-write failures.',
+        REDIS_PANEL,
+    ),
+    **{
+        (route.route_id, route.recipient, route.channel): (
+            'Omi queue deadline' if uid.endswith('deadline') else 'Omi queue stopped draining',
+            f'{queue}: check the queue and its consumer.',
+            'https://monitor.omi.me/alerting/grafana/' + uid + '/view',
+        )
+        for (uid, queue), route in QUEUE_ROUTES.items()
+    },
+}
 
 
 class Bark:
@@ -14,17 +33,18 @@ class Bark:
         self.client = client
 
     def send(self, route, recipient, channel):
-        if (route, recipient, channel) != (REDIS.route_id, REDIS.recipient, REDIS.channel):
+        page = PAGES.get((route, recipient, channel))
+        if page is None:
             return 'failed', 'destination_unconfigured'
         body = {
             'device_key': self.device_key,
-            'title': 'Serving Redis degraded',
-            'body': 'Check the serving-network Redis probe and cache-write failures.',
+            'title': page[0],
+            'body': page[1],
             'group': 'page-wake',
             'level': 'critical',
             'volume': '5',
             'call': '1',
-            'url': REDIS_PANEL,
+            'url': page[2],
         }
         try:
             response = self.client.post(BARK_ENDPOINT, json=body, timeout=5, follow_redirects=False)

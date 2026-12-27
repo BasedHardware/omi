@@ -38,10 +38,10 @@ def test_shadow_uses_prefetched_manifest_without_downloading(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_serving_trim_tracks_generated_and_retired_paths(monkeypatch):
-    from utils.sync import wal_audio_coverage
+    from utils.capture import frame_maps
 
     monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
-    monkeypatch.setattr(wal_audio_coverage, 'build_sync_source_frame_maps', lambda *a: {})
+    monkeypatch.setattr(frame_maps, 'build_sync_source_frame_maps', lambda *a: {})
     monkeypatch.setattr(sync_coverage, 'trim_maps', lambda *a, **kw: (['derived'], {}, {'derived'}))
 
     async def blocking(pool, fn, *args, **kw):

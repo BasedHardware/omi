@@ -5,17 +5,24 @@ import json
 import threading
 import time
 from bisect import bisect_right
+from collections import Counter
 from datetime import datetime
+from itertools import chain
 from google.api_core.exceptions import NotFound, PreconditionFailed
+from config.record_wal_storage import canonical_regional_bucket, raw_live_regional_bucket
+from database.raw_live_routes import receipt_for_path
+from utils.other.raw_live_source import receipt_bucket, regional_objects
 from database.audio_timeline import chunk_span, span_valid
 
 from utils import encryption
 from config.refactor_modes import default_on
-from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, ReadMemo, avoided
+from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, ReadMemo, admission_reuse_enabled, avoided, discovery_fields
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.other.raw_audio import WAL_FORMAT, decode_capture, decode_capture_frames
 from utils.other.audio_frame_table import (
     FRAME_SCHEMA,
+    FRAME_TABLE_REFUSALS,
+    broken_pack_refusal,
     committed_frames,
     entries,
     gapped_frames,
@@ -38,6 +45,10 @@ from utils.other.audio_raw_read_metrics import (
     exclude,
 )
 from config.refactor_modes import inventory_manifest_body_cache_enabled, raw_live_gapped_packs_enabled
+from config.record_drain import RAW_CAPTURE_NO_MANIFEST, UNCOVERED_RAW_INVALID
+
+# A ``skipped`` reason: readable raw audio left out only because other audio has the same time.
+COVERED_BY_TIME = 'covered_by_time'
 
 _index_lock = threading.Lock()
 _indexes: dict[tuple, tuple[float, list]] = {}
@@ -75,7 +86,8 @@ def _custody_manifests(bucket, uid: str, conversation_id: str, *, deadline=None,
     prefix = f'audio-outbox/{uid}/{conversation_id}/'
     owner_prefix = f'audio-outbox/{uid}/'
     manifests = {}
-    for index, blob in enumerate(bucket.list_blobs(prefix=prefix, timeout=io_timeout(deadline, timeout), retry=None)):
+    listing = bucket.list_blobs(prefix=prefix, timeout=io_timeout(deadline, timeout), retry=None, **discovery_fields())
+    for index, blob in enumerate(listing):
         if index >= max_count or (deadline is not None and time.monotonic() >= deadline):
             raise TimeoutError('raw capture manifest index budget exhausted')
         if (blob.metadata or {}).get('format') != 'audio-custody-manifest-v1':
@@ -101,56 +113,87 @@ def list_packs(
     reuse_manifest_bodies=False,
     source_metadata=False,
     memo: ReadMemo | None = None,
+    refusals: list | None = None,
+    skipped: list | None = None,
 ):
+    """``refusals``: a pack ``strict`` would raise on is appended (span or None) and skipped instead,
+    so the caller can raise only when that pack is needed for uncovered coverage.
+    ``skipped``: every pack left out, whatever the reason, for a caller about to delete the originals."""
     key = (getattr(bucket, 'name', ''), uid, conversation_id)
+    strict_cache = strict or refusals is not None
     with _index_lock:
         cached = _indexes.get(key)
-        if not source_metadata and not fresh and not strict and cached and cached[0] > time.monotonic():
+        if not source_metadata and not fresh and not strict_cache and cached and cached[0] > time.monotonic():
             return cached[1]
     packs = []
     gapped_enabled = raw_live_gapped_packs_enabled()
-    reuse_manifest_bodies = (
-        reuse_manifest_bodies
-        and not fresh
-        and not strict
-        and deadline is None
-        and inventory_manifest_body_cache_enabled()
-    )
     manifests = None
-    if fresh or strict or deadline is not None:
+    if fresh or strict_cache or deadline is not None:
         memo = None
-    for index, blob in enumerate(
-        bucket.list_blobs(
-            prefix=f'raw-live/{uid}/{conversation_id}/', timeout=io_timeout(deadline, timeout), retry=None
+    # Only this call's own exhausted _custody_manifests LIST can supply
+    # the unique live version. Never substitute a remembered manifest key.
+    reuse_manifest_bodies = inventory_manifest_body_cache_enabled() and (
+        (memo is None and default_on('PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED'))
+        or (reuse_manifest_bodies and not fresh and not strict and deadline is None)
+    )
+    regional = canonical_regional_bucket()
+    legacy = (
+        ()
+        if regional and getattr(bucket, 'name', None) == regional
+        else bucket.list_blobs(
+            prefix=f'raw-live/{uid}/{conversation_id}/',
+            timeout=io_timeout(deadline, timeout),
+            retry=None,
+            **discovery_fields(),
         )
-    ):
+    )
+    routed = regional_objects(bucket, uid, conversation_id, deadline=deadline, timeout=timeout, limit=max_count)
+    for index, (source_bucket, blob, receipt) in enumerate(chain(((bucket, blob, None) for blob in legacy), routed)):
         if index >= max_count or (deadline is not None and time.monotonic() >= deadline):
             raise TimeoutError('raw capture index budget exhausted')
         metadata = blob.metadata or {}
+
+        def skip(reason, metadata=metadata, blob=blob, source_bucket=source_bucket):
+            exclude(reason)
+            if skipped is not None:
+                skipped.append(
+                    {
+                        'reason': reason,
+                        'start': metadata.get('capture_start'),
+                        'end': metadata.get('capture_end'),
+                        'sample_rate': metadata.get('sample_rate'),
+                        'pcm_sha256': metadata.get('pcm_sha256'),
+                        'path': blob.name,
+                        'generation': getattr(blob, 'generation', None),
+                        'bucket': source_bucket.name,
+                    }
+                )
+
         if metadata.get('clock_source') == 'arrival_estimate':
             # Legacy pusher clocks cannot position independent raw packs on a
             # capture timeline. Keep them recoverable by immutable receipt;
             # ordinary playback uses the legacy continuous PCM projection.
-            exclude('arrival_clock')
+            skip('arrival_clock')
             continue
+        start = end = None
         try:
             start, end = float(metadata['capture_start']), float(metadata['capture_end'])
             framed = metadata.get('frame_schema') == FRAME_SCHEMA
             gapped = not framed and int(metadata['gap_count']) != 0
             if gapped and not gapped_enabled:
-                exclude('disabled')
+                skip('disabled')
                 continue
             if not span_valid(start, end):
-                exclude('bounds')
+                skip('bounds')
                 continue
             if int(metadata['channels']) != 1:
-                exclude('channels')
+                skip('channels')
                 continue
             if metadata['codec'] not in {'opus', 'flac', 'pcm16', 'pcm8'}:
-                exclude('codec')
+                skip('codec')
                 continue
             if metadata.get('source_layout', 'mono') != 'mono':
-                exclude('layout')
+                skip('layout')
                 continue
             source = {
                 'timestamp': start,
@@ -162,16 +205,29 @@ def list_packs(
                 'generation': getattr(blob, 'generation', None),
                 'pcm_sha256': metadata.get('pcm_sha256'),
             }
+            if skipped is not None:
+                source['capture_codec'] = metadata['codec']
+                source['capture_session'] = metadata.get('capture_session_id') or blob.name
+                source['capture_rate'] = metadata.get('sample_rate')
             if source_metadata:
                 source.update(
                     metadata=dict(metadata),
                     metageneration=getattr(blob, 'metageneration', None),
                     source_metadata_reuse=True,
+                    storage_class=getattr(blob, 'storage_class', None),
                 )
             created = getattr(blob, 'time_created', None)
             if isinstance(created, datetime):
                 source['raw_created_at'] = created.timestamp()
-            if framed:
+            if receipt is not None:
+                source['bucket'] = source_bucket.name
+                frames, rate = receipt_frames(
+                    source_bucket, uid, receipt, deadline=deadline, memo=memo, unframed=not framed
+                )
+                packs.extend(entries(frames, rate, source, allow_empty=not framed))
+                if len(packs) > max_count:
+                    raise TimeoutError('raw capture index budget exhausted')
+            elif framed:
                 frames, rate = committed_frames(bucket, blob, uid, deadline=deadline, memo=memo)
                 if sum(frame['gap_before'] for frame in frames) != int(metadata['gap_count']):
                     raise CoverageMismatch('capture gap count differs from frame table')
@@ -190,9 +246,12 @@ def list_packs(
                     )
                 manifest = manifests.get(media_name(blob.name, uid))
                 if manifest is None:
-                    exclude('ambiguous_manifest' if media_name(blob.name, uid) in manifests else 'missing_manifest')
+                    code = 'ambiguous_manifest' if media_name(blob.name, uid) in manifests else 'missing_manifest'
+                    skip(code)
                     if strict:
-                        raise ValueError('raw capture has no unique custody manifest')
+                        raise ValueError(RAW_CAPTURE_NO_MANIFEST)
+                    if refusals is not None:
+                        refusals.append(_refusal(start, end, RAW_CAPTURE_NO_MANIFEST, code))
                     continue
                 frames, rate = unframed_frames(
                     bucket,
@@ -205,25 +264,130 @@ def list_packs(
                     memo=memo,
                     expected_gap_count=int(metadata['gap_count']),
                 )
+                # Only a fresh, complete inventory establishes a unique address.
+                # Retained admission rechecks both versions before using it.
+                if (
+                    fresh
+                    and source_metadata
+                    and reuse_manifest_bodies
+                    and admission_reuse_enabled()
+                    and type(manifest.generation) is int
+                    and manifest.generation > 0
+                    and type(getattr(manifest, 'metageneration', None)) is int
+                    and manifest.metageneration > 0
+                ):
+                    source['admission_manifest'] = (manifest.name, manifest.generation, manifest.metageneration)
                 remember_gapped_manifest(memo, bucket, blob, uid, manifest)
                 packs.extend(entries(frames, rate, source, allow_empty=True))
                 if len(packs) > max_count:
                     raise TimeoutError('raw capture index budget exhausted')
             else:
                 packs.append(source)
-        except (KeyError, ValueError, TypeError, NotFound):
-            exclude('invalid')
+        except (KeyError, ValueError, TypeError, NotFound) as error:
+            skip('invalid')
             if strict:
                 raise
+            if refusals is not None:
+                code = FRAME_TABLE_REFUSALS.get(str(error))
+                refusals.append(_refusal(start, end, UNCOVERED_RAW_INVALID, code, broken=broken_pack_refusal(error)))
             continue
     result = sorted(packs, key=lambda item: item['timestamp'])
-    if source_metadata:
+    if source_metadata or skipped is not None:
         return result
     with _index_lock:
         if len(_indexes) >= _MAX_INDEXES:
             _indexes.pop(next(iter(_indexes)))
         _indexes[key] = (time.monotonic() + _INDEX_TTL, result)
     return result
+
+
+def _refusal(start, end, reason, code=None, broken=None):
+    """``code``: why the pack's frames cannot be placed. None: anything else, which ``broken`` names."""
+    # A pack without valid capture bounds was never a placeable source in any
+    # listing mode, so it cannot leave a hole in the units: stay tolerant.
+    if start is None or end is None or not span_valid(start, end):
+        return None
+    span = {'start': start, 'samples': round((end - start) * 16000), 'sample_rate': 16000}
+    return {'timestamp': start, 'raw_end': end, 'span': span, 'reason': reason, 'code': code, 'broken': broken}
+
+
+def raise_uncovered_refusals(refusals, chunks, gaps=None):
+    """Strict admission: a skipped pack refuses only when encoded chunks leave part of it uncovered.
+
+    ``gaps``: receives those parts of a pack whose frames cannot be placed, instead of the refusal.
+    """
+    for refusal in refusals:
+        uncovered = uncovered_raw_packs([refusal], chunks) if refusal is not None else []
+        if not uncovered:
+            continue
+        if gaps is None or refusal['code'] is None:
+            error = ValueError(refusal['reason'])
+            setattr(error, 'refusal_code', refusal['code'] or refusal['broken'])
+            raise error
+        gaps.extend(uncovered)
+
+
+def _separate_merge_captures(packs, chunks, skipped):
+    """Keep a capture together when a spanless projection splits it differently.
+
+    One chunk start can hide just one run of a gapped pack. Copying the rest independently
+    would duplicate them in the result. With a second, arrival-clock recording, even whole
+    packs can fall between chunk starts. Require proof for those in the same session too.
+    """
+    stamps = [chunk['timestamp'] for chunk in chunks if not chunk_span(chunk)]
+    if not stamps:
+        return packs
+    by_session = any(item['reason'] == 'arrival_clock' for item in skipped)
+    key = 'capture_session' if by_session else 'path'
+    affected = {pack[key] for pack in packs if any(pack['timestamp'] <= t < pack['raw_end'] for t in stamps)}
+    # Entries are in capture order. The final native offset includes every frame, even
+    # when measured chunks already cover some runs and the merge only checks the others.
+    frame_samples = {
+        pack['path']: pack['raw_capture_offset_samples'] + pack['raw_capture_samples']
+        for pack in packs
+        if 'raw_capture_samples' in pack
+    }
+    remaining = []
+    for pack in packs:
+        if pack[key] in affected:
+            skipped.append(
+                {
+                    'reason': 'unmeasured_chunk',
+                    'start': pack['timestamp'],
+                    'end': pack['raw_end'],
+                    'run': pack,
+                    'frame_samples': frame_samples.get(pack['path']),
+                }
+            )
+        else:
+            remaining.append(pack)
+    return remaining
+
+
+def _covered_by_time(packs, raw_chunks):
+    """One entry for each pack that isn't listed whole. Other audio has its time, which doesn't prove the same sound."""
+
+    def listed(items):
+        samples = Counter()
+        for item in items:
+            samples[item.get('bucket'), item['path']] += item['span']['samples']
+        return samples
+
+    stored, visible = listed(packs), listed(raw_chunks)
+    first = {}
+    for pack in packs:
+        first.setdefault((pack.get('bucket'), pack['path']), pack)
+    return [
+        {
+            'reason': COVERED_BY_TIME,
+            'start': pack['timestamp'],
+            'end': pack['raw_end'],
+            'seconds': (stored[key] - visible[key]) / 16000,
+            'run': pack,
+        }
+        for key, pack in first.items()
+        if visible[key] < stored[key]
+    ]
 
 
 def raw_chunks_for_listing(
@@ -241,10 +405,17 @@ def raw_chunks_for_listing(
     list_raw=list_packs,
     source_metadata=False,
     memo=None,
+    on_archive_error=None,
+    strict_raw=False,
+    skipped=None,
+    raw_gaps=None,
 ):
     """Playback may fall back; independent replay proof requires a fresh complete inventory."""
     if not enabled:
         return []
+    # Including every raw pack needs every pack; otherwise only an uncovered refusal does.
+    refusals = [] if strict_raw and not include_raw else None
+    strict = {'strict': True} if strict_raw and include_raw else {'refusals': refusals} if strict_raw else {}
     try:
         packs = (
             list_raw(
@@ -256,17 +427,27 @@ def raw_chunks_for_listing(
                 timeout=timeout or 10,
                 max_count=max_count or 10000,
                 **({'source_metadata': True} if source_metadata else {}),
+                **({'skipped': skipped} if skipped is not None else {}),
+                **strict,
             )
             if include_raw or require_archive
-            else list_raw(bucket, uid, conversation_id, **({'memo': memo} if memo is not None else {}))
+            else list_raw(bucket, uid, conversation_id, **({'memo': memo} if memo is not None else {}), **strict)
         )
+        if skipped is not None and not include_raw:
+            packs = _separate_merge_captures(packs, chunks, skipped)
         raw_chunks = packs if include_raw else uncovered_raw_packs(packs, chunks)
+        if skipped is not None and not include_raw:
+            skipped.extend(_covered_by_time(packs, raw_chunks))
+        if refusals:
+            raise_uncovered_refusals(refusals, chunks, raw_gaps)
         if max_count is not None and len(chunks) + len(raw_chunks) > max_count:
             raise TimeoutError('speaker audio listing budget exhausted')
         return raw_chunks
     except Exception:
         if require_archive or include_raw:
             raise
+        if on_archive_error is not None:
+            on_archive_error()
         log_failure('other')
         return []
 
@@ -289,20 +470,46 @@ def _read_pack(
 ) -> bytes:
     download_kwargs = {'timeout': 10, 'retry': None, **(download_kwargs or {})}
     generation = download_kwargs.get('if_generation_match')
+    regional = canonical_regional_bucket()
+    if raw_live_regional_bucket() or (regional and bucket.name == regional):
+        timeout = download_kwargs.get('timeout')
+        timeout = 10 if timeout is None else timeout
+        deadline = time.monotonic() + timeout
+        receipt = receipt_for_path(uid, path, timeout=timeout)
+        if receipt is not None:
+            if receipt['path'] != path:
+                raise ValueError('regional raw-live media path mismatch')
+            bucket = receipt_bucket(bucket, receipt['bucket'])
+            if generation and int(generation) != int(receipt['generation']):
+                raise ValueError('regional raw-live media generation mismatch')
+            generation = int(receipt['generation'])
+            download_kwargs = {**download_kwargs, 'if_generation_match': generation, 'timeout': io_timeout(deadline)}
+        elif bucket.name == regional:
+            raise ValueError('regional raw-live media has no committed route')
+    else:
+        receipt = None
     blob = bucket.blob(path, generation=int(generation)) if generation else bucket.blob(path)
     try:
-        return _decode_pack(bucket, blob, uid, download_kwargs, sample_rate, frames=frames, memo=memo)
+        return _decode_pack(bucket, blob, uid, download_kwargs, sample_rate, frames=frames, memo=memo, receipt=receipt)
     except Exception as error:
         record(error_result(error), (blob.metadata or {}).get('codec'))
         raise
 
 
-def _decode_pack(bucket, blob, uid: str, download_kwargs, sample_rate: int, *, frames=None, memo=None) -> bytes:
+def _decode_pack(
+    bucket, blob, uid: str, download_kwargs, sample_rate: int, *, frames=None, memo=None, receipt=None
+) -> bytes:
     deadline = time.monotonic() + download_kwargs.get('timeout', 10)
     blob.reload(**(download_kwargs or {}))
     metadata = blob.metadata or {}
     supplied_frames = frames is not None
-    if supplied_frames:
+    if receipt is not None and metadata.get('sha256') != receipt['sha256']:
+        raise ChecksumMismatch('regional raw-live media digest mismatch')
+    if receipt is not None and not supplied_frames:
+        unframed = metadata.get('frame_schema') != FRAME_SCHEMA
+        frames, rate = receipt_frames(bucket, uid, receipt, deadline=deadline, memo=memo, unframed=unframed)
+        expected = resampled_samples(sum(int(frame['samples']) for frame in frames), rate, sample_rate) * 2
+    elif supplied_frames:
         rate = int(metadata['sample_rate'])
         expected = resampled_samples(validate_frames(frames, rate, allow_empty=True), rate, sample_rate) * 2
     elif metadata.get('frame_schema') == FRAME_SCHEMA:
@@ -341,7 +548,9 @@ def _decode_pack(bucket, blob, uid: str, download_kwargs, sample_rate: int, *, f
         REPLACEMENT_CALLS.labels('pack_memo', 'payload').inc()
         pinned = download_kwargs.get('if_generation_match')
         fresh_blob = bucket.blob(blob.name, generation=int(pinned)) if pinned else bucket.blob(blob.name)
-        return _decode_pack(bucket, fresh_blob, uid, {**download_kwargs, 'timeout': io_timeout(deadline)}, sample_rate)
+        return _decode_pack(
+            bucket, fresh_blob, uid, {**download_kwargs, 'timeout': io_timeout(deadline)}, sample_rate, receipt=receipt
+        )
     encoded_size = len(raw)
     if metadata.get('encrypted') == 'true':
         try:
@@ -415,7 +624,12 @@ def pcm_for_projection(bucket, uid: str, metadata: dict, sample_rate: int, *, me
         raise
     # The shared raw read boundary records decode failures with its loaded codec.
     pcm = _read_pack(
-        bucket, receipt['path'], uid, {'if_generation_match': int(receipt['generation'])}, sample_rate, memo=memo
+        receipt_bucket(bucket, receipt['bucket']),
+        receipt['path'],
+        uid,
+        {'if_generation_match': int(receipt['generation'])},
+        sample_rate,
+        memo=memo,
     )
     if hashlib.sha256(pcm).hexdigest() != receipt['pcm_sha256'] or receipt['pcm_sha256'] != metadata.get('pcm_sha256'):
         record('identity_mismatch')

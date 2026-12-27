@@ -21,10 +21,12 @@ import 'package:omi/pages/conversation_detail/conversation_live_guard.dart';
 import 'package:omi/pages/conversations/conversation_actions.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
 import 'package:clock/clock.dart';
-import 'package:omi/pages/conversations/home/home_model.dart' show conversationStepOverdue, homeTileState;
+import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState, isUnnamedUnfinishedRecording;
+import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_swipe_delete.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/on_device/on_device_provenance_section.dart';
@@ -35,21 +37,22 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversation_task_presence_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show ConversationUntitledRenderedSurface;
 import 'package:omi/utils/conversations/capture_groups.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
+import 'package:omi/widgets/ambient_motion.dart';
 import 'package:omi/widgets/capture_sources.dart';
 import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
 
 /// The row title for a conversation (hub audit #21): its title, else its transcript text (legacy
-/// rows the server left untitled), a recording date/time when neither exists, and
-/// "Discarded · 12s" for a discarded one (its words go in [conversationSnippet]).
-String conversationRowTitle(BuildContext context, ServerConversation conversation) {
+/// rows the server left untitled), a recording date/time when neither exists, start and length
+/// ("6:02 AM · 14m") for an unfinished one, and "Discarded · 12s" for a discarded one (its words go
+/// in [conversationSnippet]).
+String conversationRowTitle(BuildContext context, ServerConversation conversation, {bool paused = false}) {
   final l10n = context.l10n;
   if (conversation.isTranscriptionAllowanceHeld &&
       (conversation.structured.title.trim().isEmpty || TranscriptionPendingConversations.replacesTitle(conversation))) {
@@ -60,10 +63,12 @@ String conversationRowTitle(BuildContext context, ServerConversation conversatio
   if (conversation.homeStep == 'failed' &&
       !conversation.isAdmittedForTranscription &&
       !conversation.isTranscriptionAllowanceHeld) {
-    if (!TranscriptionPendingConversations.contains(conversation.id)) {
+    if (!TranscriptionPendingConversations.shows(conversation)) {
       return l10n.summaryTemplateFailedTitle(l10n.omiAppName);
     }
-    if (TranscriptionPendingConversations.replacesTitle(conversation)) return l10n.summaryTranscriptionPendingTitle;
+    if (TranscriptionPendingConversations.replacesTitle(conversation)) {
+      return TranscriptionPendingConversations.title(l10n, conversation);
+    }
   }
   // A noise clip revealed from Home's fold reads like any row, not as "Discarded".
   if (conversation.discarded && !conversation.isFoldedNoise) {
@@ -71,19 +76,29 @@ String conversationRowTitle(BuildContext context, ServerConversation conversatio
     if (seconds <= 0) return l10n.discardedConversation;
     return l10n.discardedConversationTitle(OmiDuration.compact(seconds, l10n));
   }
-  if (awaitsLiveTitle(conversation, title: conversation.structured.title.decodeString)) return l10n.listening;
+  final title = conversation.structured.title.decodeString;
+  if (awaitsLiveTitle(conversation, title: title)) return paused ? l10n.conversationTab : l10n.listening;
+  // Titled by when it started and how long it is; its status line says the step.
+  if (isUnnamedUnfinishedRecording(conversation, title: title)) {
+    if (title.trim().isEmpty) {
+      UntitledConversationTelemetry.report(conversation, ConversationUntitledRenderedSurface.list);
+    }
+    return unfinishedRecordingTitle(conversation, l10n, OmiDateFormat.of(context));
+  }
   return conversationDisplayTitle(
     conversation,
     l10n,
     surface: ConversationUntitledRenderedSurface.list,
     dates: OmiDateFormat.of(context),
-    title: conversation.structured.title.decodeString,
+    title: title,
   );
 }
 
 /// A plain-text preview of what was said: the transcript words without timestamps or speaker
 /// prefixes, newest last, trimmed to [maxChars] at a word boundary.
 String conversationSnippet(ServerConversation conversation, {int maxChars = 160}) {
+  final compact = conversation.homeListTranscriptEvidence?.previewPrefix;
+  if (!conversation.transcriptSegmentsLoaded && compact != null) return _trimSnippet(compact, maxChars);
   // Only collect the visible prefix plus one character to decide whether it
   // needs an ellipsis. Hydrated/retained conversations can have hours of text;
   // joining all of it for each scrolling row makes a short preview O(history).
@@ -96,7 +111,10 @@ String conversationSnippet(ServerConversation conversation, {int maxChars = 160}
     if (remaining > 0) prefix.write(words.length > remaining ? words.substring(0, remaining) : words);
     if (prefix.length > maxChars) break;
   }
-  final text = prefix.toString();
+  return _trimSnippet(prefix.toString(), maxChars);
+}
+
+String _trimSnippet(String text, int maxChars) {
   if (text.length <= maxChars) return text;
   final cut = text.substring(0, maxChars);
   final space = cut.lastIndexOf(' ');
@@ -122,6 +140,7 @@ class ConversationListItem extends StatefulWidget {
   /// Closed episode projection, drawn by the same conversation row widget.
   final Episode? homeEpisode;
   final bool openEpisodeFromSearch;
+  final bool fromHomeLiveSlot;
 
   /// A filtered server page already proves canonical membership.
   final bool? hasLinkedTasks;
@@ -137,6 +156,7 @@ class ConversationListItem extends StatefulWidget {
     this.embedded = false,
     this.homeEpisode,
     this.openEpisodeFromSearch = true,
+    this.fromHomeLiveSlot = false,
     this.hasLinkedTasks,
   });
 
@@ -147,8 +167,31 @@ class ConversationListItem extends StatefulWidget {
 class _ConversationListItemState extends State<ConversationListItem> {
   Timer? _conversationNewStatusResetTimer;
   bool isNew = false;
-  bool _reprocessing = false;
   bool _hasLinkedTasks = false;
+  ({String id, DateTime end, int ageMs})? _cachedPassage;
+
+  void _observeCachedPassage() {
+    if (!widget.fromHomeLiveSlot) return;
+    final c = widget.conversation;
+    final start = c.startedAt;
+    final end = c.finishedAt;
+    final last = c.transcriptSegments.lastOrNull;
+    if (c.isLocked ||
+        start == null ||
+        end == null ||
+        last == null ||
+        last.id.isEmpty ||
+        !last.end.isFinite ||
+        last.end <= last.start ||
+        last.text.trim().isEmpty ||
+        (last.end - end.difference(start).inMicroseconds / Duration.microsecondsPerSecond).abs() > 0.05) {
+      _cachedPassage = null;
+      return;
+    }
+    if (_cachedPassage?.id == last.id && _cachedPassage?.end == end) return;
+    final age = clock.now().difference(end).inMilliseconds;
+    _cachedPassage = age < 0 ? null : (id: last.id, end: end, ageMs: age);
+  }
 
   int _visualSignature(ServerConversation conversation) => Object.hashAll([
         conversation.structured.title,
@@ -164,6 +207,8 @@ class _ConversationListItemState extends State<ConversationListItem> {
         conversation.finishedAt,
         conversation.photos.length,
         conversation.transcriptSegments.length,
+        conversation.homeListTranscriptEvidence?.previewPrefix,
+        conversation.homeListTranscriptEvidence?.durationSeconds,
         conversation.captureGroup?.id,
         conversation.captureGroup?.revision,
         conversation.summaryRetryable,
@@ -178,27 +223,48 @@ class _ConversationListItemState extends State<ConversationListItem> {
   @override
   void initState() {
     super.initState();
+    _observeCachedPassage();
     _offerAtCapIfLocked();
     TranscriptionPendingConversations.ids.addListener(_onPendingChanged);
   }
 
   bool _pendingShown = false;
+  OmiPanesController? _panes;
+  bool _openBeside = false;
+
+  void _onPanesChanged() {
+    final open = _panes?.isKeyBeside(widget.conversation.id) ?? false;
+    if (open != _openBeside && mounted) setState(() => _openBeside = open);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final panes = OmiPanes.controllerOf(context);
+    if (!identical(panes, _panes)) {
+      _panes?.removeListener(_onPanesChanged);
+      _panes = panes?..addListener(_onPanesChanged);
+    }
+    _openBeside = _panes?.isKeyBeside(widget.conversation.id) ?? false;
+  }
 
   /// Title and retry area follow the not-transcribed set, including marks made on other surfaces.
   void _onPendingChanged() {
-    final pending = TranscriptionPendingConversations.contains(widget.conversation.id);
+    final pending = TranscriptionPendingConversations.shows(widget.conversation);
     if (pending != _pendingShown && mounted) setState(() {});
   }
 
   @override
   void didUpdateWidget(covariant ConversationListItem oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _observeCachedPassage();
+    _openBeside = _panes?.isKeyBeside(widget.conversation.id) ?? false;
     if (!oldWidget.conversation.isLocked) _offerAtCapIfLocked();
   }
 
   /// The free allowance locked a conversation the reader can see: the cap offer, once.
   void _offerAtCapIfLocked() {
-    if (!widget.conversation.isLocked) return;
+    if (!widget.conversation.isLocked || widget.conversation.isOlderThanPlan) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.conversation.isLocked || ModalRoute.of(context)?.isCurrent == false) return;
       ValueMomentPaywall.offer(PaywallMoment.freeCap,
@@ -208,40 +274,15 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   @override
   void dispose() {
+    _panes?.removeListener(_onPanesChanged);
     TranscriptionPendingConversations.ids.removeListener(_onPendingChanged);
     _conversationNewStatusResetTimer?.cancel();
     super.dispose();
   }
 
-  Future<void> _onReprocess() async {
-    if (_reprocessing || widget.conversation.id == '0') return;
-    setState(() => _reprocessing = true);
-    try {
-      final reprocess = widget.reprocess ?? reProcessConversationServer;
-      final result = await reprocess(widget.conversation.id);
-      if (!mounted) return;
-      switch (result) {
-        case ReprocessSuccess(:final conversation):
-          context.read<ConversationProvider>().applyConversationReprocessResult(conversation);
-        // Not an error: the row shows the server's waiting state, or the not-transcribed status.
-        case ReprocessTranscriptionPending(conversation: final waiting?):
-          context.read<ConversationProvider>().applyConversationReprocessResult(waiting);
-        case ReprocessTranscriptionPending():
-          TranscriptionPendingConversations.mark(widget.conversation.id);
-        default:
-          AppSnackbar.showSnackbarError(context.l10n.somethingWentWrong);
-      }
-    } catch (_) {
-      if (!mounted) return;
-      AppSnackbar.showSnackbarError(context.l10n.somethingWentWrong);
-    } finally {
-      if (mounted) setState(() => _reprocessing = false);
-    }
-  }
-
-  /// A row the server said is still awaiting transcription gets a plain waiting status and no retry.
+  /// A row the server said is not transcribed gets its plain status and no retry.
   Widget _buildTranscriptionPending(BuildContext context) => Text(
-        context.l10n.summaryTranscriptionPendingTitle,
+        TranscriptionPendingConversations.title(context.l10n, widget.conversation),
         key: const Key('conversation_transcription_pending_indicator'),
         style: HomeRowShell.subtitleStyle,
         maxLines: 2,
@@ -249,6 +290,10 @@ class _ConversationListItemState extends State<ConversationListItem> {
       );
 
   Future<void> _open(BuildContext context, ConversationProvider provider) async {
+    if (widget.conversation.isOlderThanPlan) {
+      unawaited(showOlderNotesInfo(context));
+      return;
+    }
     if (widget.conversation.isLocked) {
       if (!context.read<UsageProvider>().showSubscriptionUI) return;
       openHeldAudioPlans(context);
@@ -272,6 +317,8 @@ class _ConversationListItemState extends State<ConversationListItem> {
     // after its first frame. Notifying that provider before pushing the
     // route delayed visible navigation and rebuilt listeners behind it.
     final startingTitle = widget.conversation.structured.title;
+    // Freeze the target at the tap. Later polls can advance the live row while detail loads.
+    final homeSpeechEnd = widget.fromHomeLiveSlot ? widget.conversation.finishedAt : null;
 
     final searchQuery = provider.previousQuery;
     final hoursSinceConversation = DateTime.now().difference(widget.conversation.createdAt).inHours;
@@ -311,6 +358,8 @@ class _ConversationListItemState extends State<ConversationListItem> {
       context,
       ConversationDetailPage(
         conversation: widget.conversation,
+        homeSpeechEnd: homeSpeechEnd,
+        cachedHomePassage: _cachedPassage,
         isFromOnboarding: widget.isFromOnboarding,
         // Search matches explicitly open Transcript. Other rows
         // let detail choose Transcript for retained fragments that
@@ -326,7 +375,11 @@ class _ConversationListItemState extends State<ConversationListItem> {
       if (result is Map && result['deleted'] == true) return;
       bool stillExists = provider.conversations.any((c) => c.id == widget.conversation.id);
       if (stillExists) {
-        String newTitle = context.read<ConversationDetailProvider>().conversation.structured.title;
+        // The detail provider is shared: by now it may hold the conversation of the next row tapped,
+        // whose title is not this one's.
+        final open = context.read<ConversationDetailProvider>().conversationOrNull;
+        if (open == null || open.id != widget.conversation.id) return;
+        final newTitle = open.structured.title;
         if (startingTitle != newTitle) {
           widget.conversation.structured.title = newTitle;
           provider.upsertConversation(widget.conversation);
@@ -374,7 +427,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
         provider.enterSelectionMode();
         provider.toggleConversationSelection(conversation.id);
       case ConversationRowAction.delete:
-        if (!await confirmConversationDelete(context) || !context.mounted) return;
+        if (!await confirmConversationDelete(context, conversation) || !context.mounted) return;
         PlatformManager.instance.analytics.conversationSwipedToDelete(conversation);
         await deleteConversationsWithUndo(context, [conversation]);
     }
@@ -382,7 +435,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   @override
   Widget build(BuildContext context) {
-    _pendingShown = TranscriptionPendingConversations.contains(widget.conversation.id);
+    _pendingShown = TranscriptionPendingConversations.shows(widget.conversation);
     bool? linked = widget.hasLinkedTasks;
     if (!widget.conversation.isLocked && linked == null) {
       context.read<ConversationTaskPresenceProvider?>()?.request(widget.conversation.id);
@@ -408,6 +461,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
       });
     }
 
+    final openBeside = _openBeside;
     return RepaintBoundary(
       child: Selector<ConversationProvider,
           ({int visualSignature, bool isSelectionMode, bool isSelected, bool isMerging, bool isEligible})>(
@@ -463,7 +517,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
                     duration: const Duration(milliseconds: 200),
                     opacity: (isSelectionMode && !isEligible) ? 0.6 : 1.0,
                     child: Semantics(
-                      selected: isSelectionMode ? isSelected : null,
+                      selected: isSelectionMode ? isSelected : (openBeside ? true : null),
                       child: HomeSwipeDelete(
                         enabled: !isSelectionMode && !isMerging && !_isLive && widget.homeEpisode == null,
                         // One delete path (D5): confirm unless opted out, then Undo. The confirm
@@ -474,7 +528,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
                             ConversationActionAction.delete,
                             ConversationActionSurface.rowSwipe,
                           );
-                          return confirmConversationDelete(context, anchor: anchor);
+                          return confirmConversationDelete(context, widget.conversation, anchor: anchor);
                         },
                         onDeleted: () {
                           final conversation = widget.conversation;
@@ -488,7 +542,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
                             duration: const Duration(milliseconds: 200),
                             width: double.maxFinite,
                             decoration: BoxDecoration(
-                              color: isSelected
+                              color: isSelected || (openBeside && !isSelectionMode)
                                   ? OmiColors.surface3
                                   : (isSelectionMode && !isEligible)
                                       ? OmiColors.surface2
@@ -534,8 +588,10 @@ class _ConversationListItemState extends State<ConversationListItem> {
       child: _buildMobileLayout(context),
     );
     if (!widget.conversation.isLocked) return content;
+    final older = widget.conversation.isOlderThanPlan;
     return OmiLockedPreview(
-      label: context.l10n.upgrade,
+      label: older ? context.l10n.olderNotesTitle : context.l10n.upgrade,
+      icon: older ? Icons.lock_outline_rounded : Icons.hourglass_empty,
       onPressed: onTap,
       child: content,
     );
@@ -590,16 +646,11 @@ class _ConversationListItemState extends State<ConversationListItem> {
   }
 
   Widget _buildMobileLayout(BuildContext context) {
+    final paused = homeTileState(widget.conversation) == ConversationTileState.live &&
+        LiveConversationPauseButton.pausedFor(context, widget.conversation);
     final discarded = widget.conversation.discarded && !widget.conversation.isFoldedNoise;
     final discardedSnippet =
         discarded || widget.conversation.processingDeferred ? conversationSnippet(widget.conversation) : '';
-    // A failed summary the server can redo: "Summary failed" is the row's status, and Try Again sits
-    // where every other Home row puts its action.
-    final failedRetry = !_pendingShown &&
-        !widget.conversation.isTranscriptionAllowanceHeld &&
-        !widget.conversation.isAdmittedForTranscription &&
-        (widget.conversation.showsSummaryRetry || isFailedConversation(widget.conversation)) &&
-        !TranscriptionPendingConversations.replacesTitle(widget.conversation);
     // A row with only its title and status lines up with every other Home row (HomeRowShell): one
     // tap target tall, centred. Extra lines (a snippet, a waiting note) keep the tile at the top.
     final compact = discardedSnippet.isEmpty &&
@@ -617,14 +668,14 @@ class _ConversationListItemState extends State<ConversationListItem> {
               child: Row(
                 crossAxisAlignment: compact ? CrossAxisAlignment.center : CrossAxisAlignment.start,
                 children: [
-                  if (!discarded) ConversationStateTile(conversation: widget.conversation),
+                  if (!discarded) ConversationStateTile(conversation: widget.conversation, paused: paused),
                   if (!discarded) const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          conversationRowTitle(context, widget.conversation),
+                          conversationRowTitle(context, widget.conversation, paused: paused),
                           style: Theme.of(context).textTheme.titleMedium,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -639,16 +690,9 @@ class _ConversationListItemState extends State<ConversationListItem> {
                           ),
                         ],
                         const SizedBox(height: 3),
-                        if (failedRetry)
-                          Text(
-                            context.l10n.conversationSummaryFailed,
-                            key: const Key('conversation_summary_failed_indicator'),
-                            style: HomeRowShell.subtitleStyle.copyWith(color: OmiColors.danger),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          )
-                        else
-                          _buildMetaOrStatus(context),
+                        // A failed summary is not a problem on the row (David, 2026-12-06): it reads like any
+                        // finished conversation, and Try Again is in Activity log, which lights the gear's dot.
+                        _buildMetaOrStatus(context, paused: paused),
                         if (widget.conversation.processingDeferred &&
                             widget.conversation.homeStep != 'failed' &&
                             !widget.conversation.isTranscriptionAllowanceHeld)
@@ -690,21 +734,6 @@ class _ConversationListItemState extends State<ConversationListItem> {
                       ],
                     ),
                   ),
-                  if (failedRetry) ...[
-                    const SizedBox(width: 8),
-                    Align(
-                      heightFactor: 1,
-                      child: GestureDetector(
-                        onTap: () {}, // absorb so the card's open-on-tap does not fire
-                        child: HomeRowAction(
-                          key: const Key('conversation_summary_retry_button'),
-                          label: context.l10n.retry,
-                          busy: _reprocessing,
-                          onPressed: _reprocessing ? null : _onReprocess,
-                        ),
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -738,23 +767,37 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   /// A v3 row that is not done shows one quiet line where its time goes: "Listening · 11m",
   /// "Transcribing…" or "Writing summary…". It cross-fades in place as the conversation moves on.
-  Widget _buildMetaOrStatus(BuildContext context) {
+  Widget _buildMetaOrStatus(BuildContext context, {required bool paused}) {
     final state = homeTileState(widget.conversation);
     final l10n = context.l10n;
     // One subtitle style for every Home row and state, so a row never changes size as it moves on.
     final style = HomeRowShell.subtitleStyle;
     if (widget.conversation.isTranscriptionAllowanceHeld) {
-      return Text(l10n.waitingForTranscriptionAllowance, style: style, maxLines: 1);
+      return Text(l10n.heldAudioWaitingStatus, style: style, maxLines: 1);
     }
     final Widget child = switch (state) {
-      // Speech so far, through the same duration authority as the meta row and the detail page
-      // (#25725): counting from the start to now would grow it through silence.
       ConversationTileState.live => Builder(
           key: const ValueKey('conversation_row_status_live'),
           builder: (context) {
+            if (paused) {
+              return Text(LiveConversationPauseButton.pendingIn(context) ? l10n.waitingForDevice : l10n.paused,
+                  key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
+            }
             Widget line(BuildContext context, String duration) {
-              // Keyed like the meta row's live length: the row's one live length, found the same way.
-              // An untitled live row already reads "Listening" as its title: the line under it says Live.
+              final conversation = widget.conversation;
+              if (widget.fromHomeLiveSlot && !conversation.isLocked) {
+                final latest = conversation.transcriptSegments.reversed
+                    .map((segment) => segment.text.trim())
+                    .where((text) => text.isNotEmpty)
+                    .firstOrNull;
+                if (latest != null) {
+                  return Text([if (duration.isNotEmpty) duration, latest].join(' · '),
+                      key: const Key('conversation_row_live_length'),
+                      style: style,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis);
+                }
+              }
               if (awaitsLiveTitle(widget.conversation, title: widget.conversation.structured.title.decodeString)) {
                 return Text([l10n.live, if (duration.isNotEmpty) duration].join(' · '),
                     key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
@@ -763,20 +806,19 @@ class _ConversationListItemState extends State<ConversationListItem> {
                   key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
             }
 
-            // The experimental layout keeps the live duration ticking while the row stays mounted.
-            final startedAt = widget.conversation.startedAt;
-            if (ExperimentalDesign.of(context) && startedAt != null) {
-              return LiveRunningLength(startedAt: startedAt, builder: line);
+            if (widget.fromHomeLiveSlot || ExperimentalDesign.of(context)) {
+              return LiveRunningLength.forConversation(
+                context,
+                conversation: widget.conversation,
+                builder: (context, length) =>
+                    line(context, length.isEmpty ? _getConversationDuration(context) : length),
+              );
             }
             return line(context, _getConversationDuration(context));
           }),
-      // Past its deadline a step stops claiming all is well (HomeDeadlines).
-      ConversationTileState.transcribing ||
-      ConversationTileState.writing when conversationStepOverdue(widget.conversation, clock.now()) =>
-        Text(l10n.homeTakingLonger,
-            key: const ValueKey('conversation_row_status_overdue'),
-            style: style.copyWith(color: OmiColors.warning),
-            maxLines: 1),
+      // Home never warns about a step that is still running: a slow step has nothing for the reader
+      // to do, and a rewrite of a conversation that already has notes is not late (David, 2026-12-02).
+      // A step that fails leaves Home for Activity, with Try Again.
       ConversationTileState.transcribing => Text(l10n.homeStepTranscribing,
           key: const ValueKey('conversation_row_status_transcribing'), style: style, maxLines: 1),
       ConversationTileState.writing => Text(l10n.writingSummaryStatus,
@@ -793,85 +835,47 @@ class _ConversationListItemState extends State<ConversationListItem> {
   }
 }
 
-class ConversationNewStatusIndicator extends StatefulWidget {
+class ConversationNewStatusIndicator extends StatelessWidget {
   final String text;
 
   const ConversationNewStatusIndicator({super.key, required this.text});
 
   @override
-  State<ConversationNewStatusIndicator> createState() => _ConversationNewStatusIndicatorState();
-}
-
-class _ConversationNewStatusIndicatorState extends State<ConversationNewStatusIndicator>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _opacityAnim;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 1000), // Blink every half second
-      vsync: this,
-    )..repeat(reverse: true);
-    _opacityAnim = Tween<double>(begin: 1.0, end: 0.2).animate(_controller);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return FadeTransition(opacity: _opacityAnim, child: Text(widget.text));
+    return AmbientMotion(
+      builder: (context, active, phase) {
+        return Opacity(
+          opacity: active && phase.isOdd ? 0.2 : 1,
+          child: Text(text),
+        );
+      },
+    );
   }
 }
 
 /// Animated merging indicator that pulses to show conversations are being merged
-class MergingIndicator extends StatefulWidget {
+class MergingIndicator extends StatelessWidget {
   const MergingIndicator({super.key});
 
   @override
-  State<MergingIndicator> createState() => _MergingIndicatorState();
-}
-
-class _MergingIndicatorState extends State<MergingIndicator> with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _opacityAnim;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(duration: const Duration(milliseconds: 1200), vsync: this)..repeat(reverse: true);
-    _opacityAnim = Tween<double>(
-      begin: 1.0,
-      end: 0.4,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _opacityAnim,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.merge_rounded, color: Colors.white, size: 18),
-          const SizedBox(width: 8),
-          Text(
-            context.l10n.mergingStatus,
-            style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+    return AmbientMotion(
+      builder: (context, active, phase) {
+        return Opacity(
+          opacity: active && phase.isOdd ? 0.4 : 1,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.merge_rounded, color: Colors.white, size: 18),
+              const SizedBox(width: 8),
+              Text(
+                context.l10n.mergingStatus,
+                style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

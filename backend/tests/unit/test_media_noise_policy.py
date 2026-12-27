@@ -317,6 +317,9 @@ def test_reminders_and_photo_curation_protect_content():
 
 @pytest.mark.parametrize('consumer', ['daily_summary', 'memories', 'recap', 'action_items', 'notes'])
 def test_every_consumer_gate_defaults_shadow_and_can_rollback(monkeypatch, consumer):
+    # MEDIA_NOISE_MODE alone: the R-20261026-02 gate excludes media in every mode and is covered in
+    # test_conversations_surgical_daily_synthesis.py.
+    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', 'off')
     row = {'content_kind': 'media'}
     assert not exclude_from_derived('', row, consumer=consumer)
     monkeypatch.setenv(FLAG, 'srve')

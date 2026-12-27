@@ -1,0 +1,207 @@
+{
+  "name": "end_then_earlier_text_out_of_order",
+  "description": "Reliability experiment end_open_conversation: the End is the key, whatever order the stored text lands in. A 70 s talk on the phone-file route travels as three files. Under a transcription backlog the last file is stored first: the open conversation is built from it, and the owner's End closes that conversation. The two earlier files land afterwards, newest first, each planned by a builder pass of its own (a minute apart here: the lab runs one landing wake a minute). Both are speech of the stretch that End closed, from before the conversation's first stored line. Before, the first late file joined by the one-rewrite late-speech rule and the second, with that rewrite spent, became a conversation of its own that Home hides for its size: the start of the talk left the conversation the owner ended. Now the conversation that carries the End owns the unclaimed speech of its whole stretch: every file joins it, its start moves back to the first stored line, and nothing hidden holds any of the talk.",
+  "env": {
+    "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation,vendor_recognizer_on_opened_app,live_words_cascade"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "L",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        5990,
+        6200
+      ],
+      "transcript_at": null,
+      "speech": []
+    }
+  ],
+  "sync": [
+    {
+      "id": "F3",
+      "origin": "O",
+      "audio": [
+        6040,
+        6070
+      ],
+      "arrives_at": 6072,
+      "speech": [
+        {
+          "fill": [
+            6040.5,
+            6069.5
+          ],
+          "every": 3,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F2",
+      "origin": "O",
+      "audio": [
+        6020,
+        6040
+      ],
+      "arrives_at": 6130,
+      "speech": [
+        {
+          "fill": [
+            6020.5,
+            6039.5
+          ],
+          "every": 3,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F1",
+      "origin": "O",
+      "audio": [
+        6000,
+        6020
+      ],
+      "arrives_at": 6185,
+      "speech": [
+        {
+          "fill": [
+            6000.5,
+            6019.5
+          ],
+          "every": 3,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "end": {
+    "at": 6080,
+    "live_words": {
+      "from": 6041,
+      "to": 6069,
+      "words": 60
+    }
+  },
+  "expect": [
+    {
+      "at": 6076,
+      "label": "open_conversation_from_the_last_file",
+      "conversation_of": "F3",
+      "holders": 1,
+      "recordings": [
+        "F3"
+      ],
+      "manual_end": false
+    },
+    {
+      "at": 6085,
+      "label": "the_end_closed_it",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "F3"
+      ],
+      "visible": true,
+      "manual_end": true
+    },
+    {
+      "at": 6140,
+      "label": "first_late_file_joined_it",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "F2",
+        "F3"
+      ],
+      "visible": true,
+      "manual_end": true,
+      "lines": 17
+    },
+    {
+      "at": 6195,
+      "label": "second_late_file_joined_it",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "visible": true,
+      "manual_end": true,
+      "lines": 24
+    },
+    {
+      "label": "one_conversation_carries_the_end",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "visible": true,
+      "on_home": true,
+      "manual_end": true,
+      "titled": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "lines": 24
+    },
+    {
+      "label": "the_first_file_is_in_no_other_conversation",
+      "conversation_of": "F1",
+      "holders": 1
+    },
+    {
+      "label": "the_second_file_is_in_no_other_conversation",
+      "conversation_of": "F2",
+      "holders": 1
+    },
+    {
+      "label": "the_last_file_is_in_no_other_conversation",
+      "conversation_of": "F3",
+      "holders": 1
+    },
+    {
+      "no_hidden_with": "F1"
+    },
+    {
+      "no_hidden_with": "F2"
+    },
+    {
+      "no_hidden_with": "F3"
+    }
+  ],
+  "budget": {
+    "reads": 405,
+    "writes": 107,
+    "deletes": 3,
+    "noop_writes": 9,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 13
+    },
+    "note": "Measured 2026-12-02 at the head that added it (368 reads, 97 writes, 2 deletes, 9 no-op, 0 STT, 11 LLM; caps about +10%). All 9 no-op writes are renewals of the v3 lease at the same frozen lab-clock instant."
+  }
+}

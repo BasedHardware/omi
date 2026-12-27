@@ -39,7 +39,10 @@ from utils.batch_pipeline.intake import durable_status, get_durable_job_status
 from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 
-URI = f'gs://{STAGING_BUCKET}/synthetic/audio#1'
+# session-staging/ is the one prefix the bucket still deletes by age, so only it can reach the day-59 terminal.
+SESSION_OBJECT = 'batch-pipeline/batch_pipeline_prod/session-staging/owners/synthetic/unit/audio'
+URI = f'gs://{STAGING_BUCKET}/{SESSION_OBJECT}#1'
+KEPT_URI = f'gs://{STAGING_BUCKET}/batch-pipeline/batch_pipeline_prod/owners/synthetic/unit/audio/a.enc#1'
 ENQUEUED = 1_000_000.0
 NOW_TERMINAL = ENQUEUED + TERMINAL_SECONDS
 BACKEND = Path(__file__).resolve().parents[2]
@@ -59,7 +62,7 @@ def runtime(monkeypatch):
 def seed(setup, leg='gpu'):
     client, store, binding, *_ = setup
     job = row(client)
-    job.update(audio_uri=URI, enqueued_at=ENQUEUED, held_deadline_at=NOW_TERMINAL + 86400)
+    job.update(audio_uri=URI, input_age_deleted=True, enqueued_at=ENQUEUED, held_deadline_at=NOW_TERMINAL + 86400)
     if leg == 'assignment':
         job.update(state='committed', recovery_state='held', result={'result_uri': 'gs://synthetic/result'})
         client.rows['batch_pipeline_prod_results', 'bad'] = {
@@ -202,7 +205,7 @@ def test_terminal_failed_status_precedes_partial_and_never_poll_redrives(setup, 
     assert not store.run(lambda tx: Scheduler.redrive_in_transaction(tx, tx.get('jobs', 'bad'), NOW_TERMINAL + 1))
     # Operator-only requeue uses the existing content/privacy/intent transaction, even with the kill off.
     monkeypatch.setenv('BATCH_INPUT_EXPIRING_ENABLED', 'false')
-    client.rows['batch_pipeline_prod_control', scheduler_control_key(row(client)['owner_key'])] = {'p0_active': True}
+    client.rows['batch_pipeline_prod_control', scheduler_control_key(row(client)['owner_key'])] = {'p2_active': True}
     assert RecoveryStore(store).requeue_quarantined('bad', NOW_TERMINAL + 1)
     assert row(client)['state'] == 'ready'
 
@@ -214,6 +217,7 @@ def test_expiring_gpu_reuses_exact_bundle_client_reupload(setup, monkeypatch):
     monkeypatch.setattr(batch_pipeline_store, 'service_frontier', lambda *a, **kw: 0.0)
     client, store, binding = seed(setup)
     RecoveryStore(store).expire_held('bad', NOW_TERMINAL)
+    assert row(client)['input_age_deleted'] is True
     repair = ArtifactMissingStore(store)
     assert set(repair.reupload_snapshot(binding.owner_id, binding.content_id)[2]) == {'bad'}
     snapshot = deepcopy(row(client))
@@ -222,6 +226,7 @@ def test_expiring_gpu_reuses_exact_bundle_client_reupload(setup, monkeypatch):
     good = deepcopy(row(client, 'results', 'good'))
     repair.restore_reupload(binding.owner_id, binding.content_id, {'bad': snapshot}, {'bad': uri}, NOW_TERMINAL + 1)
     assert row(client)['audio_uri'] == uri and row(client)['state'] == 'ready'
+    assert 'input_age_deleted' not in row(client)
     assert row(client)['audio_staged_at'] == NOW_TERMINAL + 1
     assert row(client)['enqueued_at'] == ENQUEUED
     row(client).update(state='quarantined', recovery_state='failed_held')
@@ -264,6 +269,7 @@ def test_bad_clocks_are_visible_in_the_age_sample_and_exported_count(monkeypatch
         'recovery_state': 'held',
         'quarantine_reason': 'worker_failed',
         'audio_uri': URI,
+        'input_age_deleted': True,
         'enqueued_at': enqueued,
         'audio_staged_at': stamp,
     }
@@ -287,7 +293,13 @@ def test_bad_clocks_are_visible_in_the_age_sample_and_exported_count(monkeypatch
 
 
 def test_metric_uses_current_object_and_does_not_mask_older_legacy_input():
-    base = {'state': 'quarantined', 'recovery_state': 'held', 'quarantine_reason': 'worker_failed', 'audio_uri': URI}
+    base = {
+        'state': 'quarantined',
+        'recovery_state': 'held',
+        'quarantine_reason': 'worker_failed',
+        'audio_uri': URI,
+        'input_age_deleted': True,
+    }
     assert _sample(jobs=[{**base, 'enqueued_at': 1, 'audio_staged_at': NOW}])['held_oldest']['staged_input'] == NOW
     assert (
         _sample(jobs=[{**base, 'enqueued_at': 1, 'audio_staged_at': NOW}, {**base, 'enqueued_at': 2}])['held_oldest'][
@@ -319,7 +331,13 @@ def test_terminal_assignment_is_not_automatically_released_but_operator_uses_exi
 def test_enqueue_proxy_export_is_all_epoch_staging_only_and_excludes_record_pending(monkeypatch):
     from utils.batch_pipeline import metrics as metrics_module
 
-    base = {'state': 'quarantined', 'recovery_state': 'held', 'quarantine_reason': 'worker_failed', 'audio_uri': URI}
+    base = {
+        'state': 'quarantined',
+        'recovery_state': 'held',
+        'quarantine_reason': 'worker_failed',
+        'audio_uri': URI,
+        'input_age_deleted': True,
+    }
     sample = _sample(
         jobs=[
             {**base, 'enqueued_at': 1},
@@ -351,6 +369,7 @@ def test_staging_age_scan_fails_sample_instead_of_publishing_false_zero():
                     'quarantine_reason': 'worker_failed',
                     'enqueued_at': index + 1,
                     'audio_uri': 'gs://other/audio',
+                    'input_age_deleted': True,
                 }
                 for index in range(129)
             ]
@@ -415,7 +434,7 @@ def test_default_dry_run_prints_only_counts_and_digest_without_constructing_writ
     monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
     monkeypatch.setattr(firestore, 'Client', lambda **kw: Mock())
     units = [{'id': 'private-id', 'leg': 'gpu', 'job': {'audio_uri': URI}, 'entry': {}}]
-    monkeypatch.setattr(cli, 'discover', lambda *a: (units, 1, None))
+    monkeypatch.setattr(cli, 'discover', lambda *a, **_kw: (units, 1, None))
     writer = Mock(side_effect=AssertionError('dry-run constructed a writer'))
     monkeypatch.setattr(batch_pipeline_store, 'FirestoreStore', writer)
     cli.main(['--as-of', '2026-01-01T00:00:00Z'])
@@ -445,6 +464,8 @@ def test_warning_rule_threshold_freshness_route_and_pending_period():
     assert rule['for'] == '10m' and not rule['isPaused']
     assert rule['labels']['severity'] == 'warning' and rule['labels']['audience'] == 'human'
     assert not rule['notification_settings']['mute_time_intervals']
+    assert 'session-staging/' in rule['annotations']['scope']
+    assert 'owners/' in rule['annotations']['scope']
 
 
 @pytest.mark.parametrize('leg', ['gpu', 'assignment'])
@@ -548,7 +569,7 @@ def test_redrive_requires_exact_generation_metadata_before_either_writer(monkeyp
         storage.bucket.assert_not_called()
     else:
         storage.bucket.assert_called_once_with(STAGING_BUCKET)
-        storage.bucket.return_value.blob.assert_called_once_with('synthetic/audio', generation=1)
+        storage.bucket.return_value.blob.assert_called_once_with(SESSION_OBJECT, generation=1)
         blob.reload.assert_called_once_with(if_generation_match=1, timeout=10, retry=None)
     blob.download_as_bytes.assert_not_called()
     blob.delete.assert_not_called()
@@ -559,3 +580,517 @@ def test_unapproved_redrive_never_reads_object_metadata():
     with pytest.raises(cli.Refused, match='approval_digest_changed'):
         cli.apply_plan(Mock(), [], 'approved', 'wrong', NOW_TERMINAL, storage_client=storage)
     assert not storage.mock_calls
+
+
+def _seed_allowance(setup, state='allowance_held', recovery_state=None):
+    from utils.batch_pipeline.scheduler import owner_key
+
+    client, store, binding, *_ = setup
+    key = owner_key(binding.owner_id)
+    job = row(client)
+    for field in ('quarantine_reason', 'recovery_state'):
+        job.pop(field, None)
+    job.update(
+        audio_uri=URI,
+        enqueued_at=ENQUEUED,
+        state=state,
+        merge_pending=state == 'retry',
+        available_at=ENQUEUED,
+        compute_decision={'outcome': 'held', 'reason': 'allowance_exhausted', 'at': ENQUEUED},
+    )
+    if state == 'allowance_held':
+        job['allowance_held_at'] = ENQUEUED
+    if recovery_state is not None:
+        # A quarantined unit requeued by the held_expired redrive keeps this marker.
+        job['recovery_state'] = recovery_state
+    if state == 'allowance_held':
+        client.rows['batch_pipeline_prod_allowance_holds', key] = {
+            'owner_id': binding.owner_id,
+            'held_count': 1,
+            'active': True,
+            'revision': 1,
+        }
+    return client, store, binding, key
+
+
+@pytest.mark.parametrize('recovery_state', [None, 'held', 'failed_held'])
+@pytest.mark.parametrize('allowance_state', ['allowance_held', 'retry'])
+def test_allowance_staging_input_lifecycle_and_hold_accounting(setup, allowance_state, recovery_state):
+    client, store, _, key = _seed_allowance(setup, allowance_state, recovery_state)
+    before = deepcopy(client.rows)
+    recovery = RecoveryStore(store)
+    assert recovery.expire_held('bad', NOW_TERMINAL - 1) == 'held'
+    assert client.rows == before
+    assert recovery.expire_held('bad', NOW_TERMINAL) == 'expired'
+    expired = row(client)
+    assert expired['state'] == 'dead'
+    assert expired['merge_pending'] is False
+    assert expired['dead_letter_reason'] == 'input_expiring'
+    assert expired['input_expiring_leg'] == 'allowance'
+    assert expired['input_expiring_at'] == NOW_TERMINAL
+    if allowance_state == 'allowance_held':
+        hold = client.rows['batch_pipeline_prod_allowance_holds', key]
+        assert hold['held_count'] == 0 and hold['active'] is False
+    assert row(client)['enqueued_at'] == ENQUEUED
+    assert not setup[3].mock_calls
+
+
+@pytest.mark.parametrize('allowance_state', ['allowance_held', 'retry'])
+def test_allowance_input_expiry_respects_fences_and_fresh_restage(setup, allowance_state):
+    client, store, binding, _ = _seed_allowance(setup, allowance_state)
+    recovery = RecoveryStore(store)
+    row(client)['audio_staged_at'] = NOW_TERMINAL
+    before = deepcopy(client.rows)
+    assert recovery.expire_held('bad', NOW_TERMINAL) == 'held'
+    assert client.rows == before
+
+    row(client)['audio_staged_at'] = ENQUEUED
+    client.rows['batch_pipeline_prod_results', 'bad'] = {'segment_id': 'bad', 'projection_state': 'pending'}
+    assert recovery.expire_held('bad', NOW_TERMINAL) == 'held'
+    client.rows.pop(('batch_pipeline_prod_results', 'bad'))
+
+    client.rows['batch_pipeline_privacy', privacy_owner_key(binding.owner_id)] = {'generation': 1}
+    with pytest.raises(BatchPrivacyBlocked):
+        recovery.expire_held('bad', NOW_TERMINAL)
+
+
+@pytest.mark.parametrize('recovery_state', [None, 'held'])
+@pytest.mark.parametrize('allowance_state', ['allowance_held', 'retry'])
+def test_allowance_recovery_enforces_entitlement_privacy_generation_and_fences(
+    setup, monkeypatch, allowance_state, recovery_state
+):
+    from database import batch_pipeline_store
+
+    monkeypatch.setattr(batch_pipeline_store, 'service_frontier', lambda *a, **kw: 0.0)
+    client, store, binding, key = _seed_allowance(setup, allowance_state, recovery_state)
+    snapshot = deepcopy(row(client))
+    units = [{'id': 'bad', 'leg': 'allowance', 'job': snapshot, 'entry': {}}]
+    digest = cli.plan_digest(units, NOW_TERMINAL, 128, None, scope='allowance')
+    storage = Mock()
+    blob = storage.bucket.return_value.blob.return_value
+    blob.generation = 1
+
+    # Unentitled operator release must refuse and preserve both job and allowance hold counter.
+    assert cli.apply_plan(
+        store, units, digest, digest, NOW_TERMINAL, storage_client=storage, entitlement_check=lambda _uid: False
+    ) == {'refused': 1}
+    assert row(client) == snapshot
+
+    # Privacy-blocked owner must fail closed even when entitled.
+    client.rows['batch_pipeline_privacy', privacy_owner_key(binding.owner_id)] = {'generation': 1}
+    assert cli.apply_plan(
+        store, units, digest, digest, NOW_TERMINAL, storage_client=storage, entitlement_check=lambda _uid: True
+    ) == {'refused': 1}
+    client.rows.pop(('batch_pipeline_privacy', privacy_owner_key(binding.owner_id)))
+
+    # Entitled pre-expiry recovery with matching GCS generation promotes cleanly to ready and decrements hold_count.
+    assert cli.apply_plan(
+        store, units, digest, digest, NOW_TERMINAL, storage_client=storage, entitlement_check=lambda _uid: True
+    ) == {'requeued': 1}
+    released = row(client)
+    assert released['state'] == 'ready' and released['compute_decision'] == {'outcome': 'unattempted'}
+    assert released['merge_pending'] is True
+    if allowance_state == 'allowance_held':
+        hold = client.rows['batch_pipeline_prod_allowance_holds', key]
+        assert hold['held_count'] == 0 and hold['active'] is False
+
+
+def test_allowance_dead_terminal_redrive_and_discovery(setup, monkeypatch):
+    from database import batch_pipeline_store
+
+    monkeypatch.setattr(batch_pipeline_store, 'service_frontier', lambda *a, **kw: 0.0)
+    client, store, binding, _ = _seed_allowance(setup, 'allowance_held')
+    assert RecoveryStore(store).expire_held('bad', NOW_TERMINAL) == 'expired'
+    client.rows['batch_pipeline_prod_intakes', binding.job_id] = {
+        'owner_id': binding.owner_id,
+        'content_id': binding.content_id,
+        'segment_ids': list(binding.segment_ids),
+        'lane': 'backfill',
+        'total_files': 2,
+    }
+    status = durable_status(store, binding.owner_id, binding.job_id)
+    assert (
+        isinstance(status, dict) and status['status'] == 'failed' and status['reason_code'] == 'batch_artifact_missing'
+    )
+    assert not store.run(lambda tx: Scheduler.redrive_in_transaction(tx, tx.get('jobs', 'bad'), NOW_TERMINAL + 1))
+
+    snapshot = deepcopy(row(client))
+    units = [{'id': 'bad', 'leg': 'allowance', 'job': snapshot, 'entry': {}}]
+    digest = cli.plan_digest(units, NOW_TERMINAL + 1, 128, None, scope='allowance')
+    storage = Mock()
+    storage.bucket.return_value.blob.return_value.generation = 1
+    assert cli.apply_plan(
+        store, units, digest, digest, NOW_TERMINAL + 1, storage_client=storage, entitlement_check=lambda _uid: True
+    ) == {'requeued': 1}
+    assert row(client)['state'] == 'ready'
+    assert 'dead_letter_reason' not in row(client)
+    assert 'input_expiring_leg' not in row(client)
+
+
+def test_allowance_redrive_discovery_is_bounded_and_selects_held_retry_and_dead():
+    from scripts.redrive_staging_inputs import _discover_allowance as _unused  # noqa: F401
+
+    as_of = ENQUEUED + 100 * 86400
+    rows = [
+        SimpleNamespace(
+            id='held-1',
+            to_dict=lambda: {
+                'segment_id': 'held-1',
+                'state': 'allowance_held',
+                'audio_uri': URI,
+                'enqueued_at': ENQUEUED,
+                'audio_staged_at': as_of - 51 * 86400,
+            },
+        ),
+        SimpleNamespace(
+            id='retry-1',
+            to_dict=lambda: {
+                'segment_id': 'retry-1',
+                'state': 'retry',
+                'compute_decision': {'outcome': 'held', 'reason': 'allowance_exhausted'},
+                'audio_uri': URI,
+                'enqueued_at': ENQUEUED,
+            },
+        ),
+        SimpleNamespace(
+            id='dead-1',
+            to_dict=lambda: {
+                'segment_id': 'dead-1',
+                'state': 'dead',
+                'dead_letter_reason': 'input_expiring',
+                'input_expiring_leg': 'allowance',
+                'audio_uri': URI,
+                'enqueued_at': ENQUEUED,
+            },
+        ),
+    ]
+    call_idx = {'i': 0}
+
+    class FakeQuery:
+        def where(self, *a):
+            return self
+
+        def order_by(self, *a):
+            return self
+
+        def start_after(self, *a):
+            return self
+
+        def limit(self, n):
+            return self
+
+        def document(self, sid):
+            return SimpleNamespace(id=sid, get=lambda **kw: SimpleNamespace(to_dict=lambda: {}))
+
+        def stream(self, **kw):
+            idx = call_idx['i']
+            call_idx['i'] += 1
+            return [rows[idx]] if idx < len(rows) else []
+
+    client = SimpleNamespace(collection=lambda name: FakeQuery())
+    units, examined, cursor = cli.discover(client, as_of, 128, scope='allowance')
+    assert [u['id'] for u in units] == ['held-1', 'retry-1', 'dead-1']
+    assert [u['leg'] for u in units] == ['allowance', 'allowance', 'allowance']
+    assert examined == 3 and cursor is None
+
+
+def test_held_input_leg_preserves_provider_routed_assignment_holds_while_excluding_gpu_and_allowance():
+    from utils.batch_pipeline.input_retention import held_input_leg
+
+    provider_route = {'stt_route': 'provider'}
+    assert held_input_leg({'state': 'committed', 'recovery_state': 'held', 'stt_route': provider_route}) == 'assignment'
+    assert (
+        held_input_leg(
+            {
+                'state': 'quarantined',
+                'quarantine_reason': 'worker_failed',
+                'recovery_state': 'held',
+                'stt_route': provider_route,
+            }
+        )
+        is None
+    )
+    assert held_input_leg({'state': 'allowance_held', 'stt_route': provider_route}) is None
+    assert (
+        held_input_leg(
+            {
+                'state': 'retry',
+                'compute_decision': {'outcome': 'held', 'reason': 'allowance_exhausted'},
+                'stt_route': provider_route,
+            }
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize('recovery_state', ['held', 'failed_held', 'cancelled'])
+def test_held_input_leg_classifies_requeued_quarantine_units_by_their_allowance_hold(recovery_state):
+    # requeue_quarantined keeps recovery_state; a later allowance park must keep
+    # the age alert, terminal and operator release (review F1 on #26512).
+    from utils.batch_pipeline.input_retention import held_input_leg
+
+    exhausted = {'outcome': 'held', 'reason': 'allowance_exhausted'}
+    parked = {'state': 'allowance_held', 'recovery_state': recovery_state, 'compute_decision': exhausted}
+    retry = {'state': 'retry', 'recovery_state': recovery_state, 'compute_decision': exhausted}
+    assert held_input_leg(parked) == 'allowance'
+    assert held_input_leg(retry) == 'allowance'
+    assert held_input_leg({**parked, 'stt_route': {'stt_route': 'provider'}}) is None
+    assert held_input_leg({**parked, 'result': {'words': 1}}) is None
+    assert held_input_leg({**retry, 'compute_decision': {'outcome': 'held', 'reason': 'budget'}}) is None
+    # A requeued unit that is ready, not held, is in no held leg.
+    assert held_input_leg({**retry, 'state': 'ready'}) is None
+
+
+def test_allowance_redrive_discovery_paginates_per_stream_cursors_without_duplicate_reads():
+    as_of = ENQUEUED + 100 * 86400
+    docs_by_id = {
+        'held-a': {
+            'segment_id': 'held-a',
+            'state': 'allowance_held',
+            'audio_uri': URI,
+            'enqueued_at': ENQUEUED - 5,
+        },
+        'held-b': {
+            'segment_id': 'held-b',
+            'state': 'allowance_held',
+            'audio_uri': URI,
+            'enqueued_at': ENQUEUED - 4,
+        },
+        'retry-a': {
+            'segment_id': 'retry-a',
+            'state': 'retry',
+            'compute_decision': {'outcome': 'held', 'reason': 'allowance_exhausted'},
+            'audio_uri': URI,
+            'enqueued_at': ENQUEUED - 3,
+        },
+        'retry-b': {
+            'segment_id': 'retry-b',
+            'state': 'retry',
+            'compute_decision': {'outcome': 'held', 'reason': 'allowance_exhausted'},
+            'audio_uri': URI,
+            'enqueued_at': ENQUEUED - 2,
+        },
+        'dead-a': {
+            'segment_id': 'dead-a',
+            'state': 'dead',
+            'dead_letter_reason': 'input_expiring',
+            'input_expiring_leg': 'allowance',
+            'audio_uri': URI,
+            'enqueued_at': ENQUEUED - 1,
+        },
+        'dead-gpu': {
+            'segment_id': 'dead-gpu',
+            'state': 'dead',
+            'dead_letter_reason': 'input_expiring',
+            'input_expiring_leg': 'gpu',
+            'audio_uri': URI,
+            'enqueued_at': ENQUEUED - 1,
+        },
+    }
+
+    def _get_field(doc, field):
+        cur = doc
+        for part in field.split('.'):
+            cur = cur.get(part) if isinstance(cur, dict) else None
+        return cur
+
+    class CursorQuery:
+        def __init__(self, filters=(), orders=(), after=None, count=None):
+            self.filters, self.orders, self.after, self.count = filters, orders, after, count
+
+        def where(self, field, op, value):
+            return CursorQuery(self.filters + ((field, op, value),), self.orders, self.after, self.count)
+
+        def order_by(self, field):
+            return CursorQuery(self.filters, self.orders + (field,), self.after, self.count)
+
+        def start_after(self, cursor):
+            return CursorQuery(self.filters, self.orders, cursor, self.count)
+
+        def limit(self, count):
+            return CursorQuery(self.filters, self.orders, self.after, count)
+
+        def document(self, sid):
+            return SimpleNamespace(id=sid, get=lambda **kw: SimpleNamespace(to_dict=lambda: {}))
+
+        def stream(self, **kw):
+            assert self.orders == ('enqueued_at', '__name__')
+            matched = []
+            for sid, job in docs_by_id.items():
+                if any(
+                    (_get_field(job, f) != v if op == '==' else _get_field(job, f) > v) for f, op, v in self.filters
+                ):
+                    continue
+                if self.after is not None:
+                    after_key = (self.after['enqueued_at'], self.after['__name__'].id)
+                    if (job['enqueued_at'], sid) <= after_key:
+                        continue
+                matched.append((sid, job))
+            matched.sort(key=lambda pair: (pair[1]['enqueued_at'], pair[0]))
+            return [
+                SimpleNamespace(id=sid, to_dict=lambda job=job: deepcopy(job)) for sid, job in matched[: self.count]
+            ]
+
+    client = SimpleNamespace(collection=lambda _name: CursorQuery())
+    all_ids = []
+    p1_units, p1_examined, c1 = cli.discover(client, as_of, limit=2, scope='allowance')
+    assert [u['id'] for u in p1_units] == ['held-a', 'held-b']
+    assert p1_examined == 2
+    assert c1 == {
+        'scope': 'allowance',
+        'streams': {'held': {'enqueued_at': ENQUEUED - 4, 'id': 'held-b'}},
+    }
+    all_ids.extend(u['id'] for u in p1_units)
+
+    p2_units, p2_examined, c2 = cli.discover(client, as_of, limit=2, cursor=c1, scope='allowance')
+    assert [u['id'] for u in p2_units] == ['retry-a', 'retry-b']
+    assert p2_examined == 2
+    assert c2 == {
+        'scope': 'allowance',
+        'streams': {'held': 'done', 'retry': {'enqueued_at': ENQUEUED - 2, 'id': 'retry-b'}},
+    }
+    all_ids.extend(u['id'] for u in p2_units)
+
+    p3_units, p3_examined, c3 = cli.discover(client, as_of, limit=2, cursor=c2, scope='allowance')
+    assert [u['id'] for u in p3_units] == ['dead-a']
+    assert p3_examined == 1 and c3 is None
+    all_ids.extend(u['id'] for u in p3_units)
+    assert all_ids == ['held-a', 'held-b', 'retry-a', 'retry-b', 'dead-a']
+
+
+def test_entitled_for_allowance_release_passes_support_credit_and_fails_closed(monkeypatch):
+    from config import support_credit as credit_cfg
+    from database import _client as db_client
+    from database.batch_pipeline_quarantine_recovery import _entitled_for_allowance_release
+    from utils import stt_cap_dispatch as cap
+
+    credit_payload = {'grant-1': {'seconds': 600, 'granted_at': 100, 'expires_at': 9999}}
+    users_doc = Mock(
+        get=Mock(
+            return_value=SimpleNamespace(exists=True, to_dict=lambda: {'support_transcription_credit': credit_payload})
+        )
+    )
+    users_coll = Mock(document=Mock(return_value=users_doc))
+    fake_db = Mock(collection=Mock(return_value=users_coll))
+    monkeypatch.setattr(credit_cfg, 'enabled', lambda: True)
+    monkeypatch.setattr(db_client, 'get_data_plane_firestore_client', lambda: fake_db)
+
+    seen_calls = []
+
+    def fake_funded(owner_id, *, lane=None, support_credit=None):
+        seen_calls.append((owner_id, lane, support_credit))
+        return SimpleNamespace(managed=True, reason='support_credit')
+
+    monkeypatch.setattr(cap, 'funded_allowance', fake_funded)
+    assert _entitled_for_allowance_release('owner-1') is True
+    assert seen_calls == [('owner-1', 'batch', credit_payload)]
+
+    # Transient reason still fails closed even when managed looks truthy.
+    monkeypatch.setattr(
+        cap, 'funded_allowance', lambda *a, **kw: SimpleNamespace(managed=True, reason='allowance_unavailable')
+    )
+    assert _entitled_for_allowance_release('owner-1') is False
+
+    # Disabled support credit skips user doc read and forwards None.
+    fake_db.collection.reset_mock()
+    seen_calls.clear()
+    monkeypatch.setattr(credit_cfg, 'enabled', lambda: False)
+    monkeypatch.setattr(cap, 'funded_allowance', fake_funded)
+    assert _entitled_for_allowance_release('owner-2') is True
+    fake_db.collection.assert_not_called()
+    assert seen_calls == [('owner-2', 'batch', None)]
+
+
+def test_redrive_main_passes_explicit_scope_through(monkeypatch, capsys):
+    from google.cloud import firestore
+
+    monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod')
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.setattr(firestore, 'Client', lambda **kw: object())
+
+    discover_calls = []
+
+    def fake_discover(client, as_of, limit=128, cursor=None, *, scope='held'):
+        discover_calls.append((limit, cursor, scope))
+        return [], 0, None
+
+    monkeypatch.setattr(cli, 'discover', fake_discover)
+    cli.main(['--as-of', '2026-11-01T00:00:00Z'])
+    cli.main(['--as-of', '2026-11-01T00:00:00Z', '--scope', 'allowance'])
+    capsys.readouterr()
+    assert discover_calls == [(128, None, 'held'), (128, None, 'allowance')]
+
+
+@pytest.mark.parametrize('audio_uri,expect_deleted', [(URI, True), (KEPT_URI, False)])
+def test_projection_session_persist_stamps_input_age_deleted_only_for_session_staging(
+    monkeypatch, audio_uri, expect_deleted
+):
+    from dataclasses import asdict
+    from google.cloud import firestore
+    from database import batch_pipeline_queue_flow as flow
+    from database.batch_pipeline_projection_session import ProjectionSession
+    from database.sync_ledger import sync_content_ledger_ref
+    from tests.unit.test_batch_pipeline_projection_release import BINDING
+    from utils.batch_pipeline.scheduler import owner_key
+
+    monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-source-secret')
+    result_payload = {'segment_id': 'held', 'result_uri': 'gs://synthetic/result', 'outcome': 'speech'}
+    seeded = rows()
+    seeded[('batch_pipeline_prod_jobs', 'held')] = {
+        'segment_id': 'held',
+        'owner_id': OWNER,
+        'owner_key': owner_key(OWNER),
+        'state': 'committed',
+        'audio_uri': audio_uri,
+        'enqueued_at': ENQUEUED,
+        'capture_at': ENQUEUED,
+        'projection_binding': asdict(BINDING),
+        'result': result_payload,
+    }
+    seeded[('batch_pipeline_prod_results', 'held')] = {
+        'segment_id': 'held',
+        'owner_key': owner_key(OWNER),
+        'projection_state': 'pending',
+        'protocol_version': 1,
+        'committed_at': ENQUEUED + 10,
+        'capture_at': ENQUEUED,
+        'previous_segment_id': None,
+        'result': result_payload,
+    }
+    seeded[('batch_pipeline_prod_owners', owner_key(OWNER))] = {}
+    client, store = store_for(seeded)
+    ledger_ref = sync_content_ledger_ref(client, OWNER, BINDING.content_id)
+    client.rows[ledger_ref.path] = {
+        'status': 'processing',
+        'job_id': BINDING.job_id,
+        'dispatch_protocol': 'batch_v1',
+        'batch_pipeline': {
+            'protocol_version': 1,
+            'namespace': 'batch_pipeline_prod',
+            'segment_ids': list(BINDING.segment_ids),
+        },
+    }
+
+    staged_targets = []
+    real_stage_job = flow.stage_job
+    monkeypatch.setattr(
+        flow,
+        'stage_job',
+        lambda tx, old, new: (staged_targets.append(deepcopy(new)), real_stage_job(tx, old, new)),
+    )
+
+    @firestore.transactional
+    def commit(transaction):
+        session = ProjectionSession(store, 'held', BINDING, NOW_TERMINAL - 86400)
+        session.prepare(transaction)
+        session.persist(transaction, quarantined=True)
+
+    commit(client.transaction())
+    persisted = client.rows[('batch_pipeline_prod_jobs', 'held')]
+    assert persisted['recovery_state'] == 'held'
+    assert ('input_age_deleted' in persisted) is expect_deleted
+    if expect_deleted:
+        assert persisted['input_age_deleted'] is True
+        assert staged_targets and staged_targets[-1].get('input_age_deleted') is True
+    else:
+        assert staged_targets and 'input_age_deleted' not in staged_targets[-1]

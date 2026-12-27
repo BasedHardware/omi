@@ -1,0 +1,47 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "with_flags",
+        "settings": {
+          "display": {
+            "color": "#1baf7a",
+            "label": "200 accounts with the flags",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 0
+          }
+        }
+      },
+      {
+        "column": "without_flags",
+        "settings": {
+          "display": {
+            "color": "#898781",
+            "label": "200 matched accounts without",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 0
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "legendPosition": "top",
+    "showAnnotations": true,
+    "leftYAxisSettings": {
+      "label": "% of conversations",
+      "startAtZero": true
+    }
+  }
+}

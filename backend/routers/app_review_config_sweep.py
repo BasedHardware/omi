@@ -10,13 +10,14 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from database._client import get_firestore_client
+from database.announcements import compare_versions
 from database.firestore_read_origin import read_origin
 from services.app_review_config_lifecycle import (
     SubmissionConfigConflict,
     StoreCredentialsUnavailable,
     is_recent_submission_timestamp,
     load_submission_token,
-    report_lifecycle_alert,
     run_app_review_config_sweep,
     submit_review_version,
 )
@@ -50,6 +51,57 @@ class ReviewSubmission(BaseModel):
         return self
 
 
+def _require_submission_token(submission_token: str | None) -> None:
+    if not submission_token:
+        raise HTTPException(status_code=401, detail='invalid submission token')
+    try:
+        expected = load_submission_token()
+    except StoreCredentialsUnavailable:
+        # Keep unavailable credentials indistinguishable from rejected credentials on this public route.
+        raise HTTPException(status_code=401, detail='invalid submission token') from None
+    if not hmac.compare_digest(submission_token.encode('utf-8'), expected.encode('utf-8')):
+        raise HTTPException(status_code=401, detail='invalid submission token')
+
+
+class IOSVisibilityCheck(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+    version: str = Field(max_length=32, pattern=_VERSION_PATTERN.pattern)
+    build: str = Field(pattern=_VERSION_CODE_PATTERN.pattern)
+
+
+@router.post(
+    '/v2/internal/app-review-config/ios-visibility',
+    include_in_schema=False,
+    dependencies=[
+        Depends(rate_limit_dependency("app_review_ios_visibility", requests_per_window=30, window_seconds=60))
+    ],
+)
+def ios_visibility(
+    body: IOSVisibilityCheck,
+    submission_token: str | None = Header(default=None, alias='X-Review-Config-Token'),
+):
+    _require_submission_token(submission_token)
+    # Admission needs a fresh, authoritative answer. The serving cache fails open on read errors.
+    try:
+        snapshot = (
+            get_firestore_client()
+            .collection('app_review_config')
+            .document('ios')
+            .get(field_paths=['hidden_versions'], timeout=5)
+        )
+        config = snapshot.to_dict()
+        if not snapshot.exists or not isinstance(config, dict):
+            raise ValueError
+        hidden = config.get('hidden_versions', [])
+        if not isinstance(hidden, list) or not all(isinstance(item, str) for item in hidden):
+            raise ValueError
+        exact = f'{body.version}+{body.build}'
+        return {'hidden': any(compare_versions(exact, item.strip()) == 0 for item in hidden if item.strip())}
+    except Exception:
+        raise HTTPException(status_code=503, detail='iOS visibility unavailable') from None
+
+
 @router.post(
     '/v2/internal/app-review-config/submissions',
     include_in_schema=False,
@@ -67,25 +119,7 @@ def record_review_submission(
     body: ReviewSubmission,
     submission_token: str | None = Header(default=None, alias='X-Review-Config-Token'),
 ):
-    try:
-        expected = load_submission_token()
-    except StoreCredentialsUnavailable:
-        report_lifecycle_alert(
-            body.platform,
-            'submission_token_unavailable',
-            'Codemagic submission receipt cannot be authenticated',
-        )
-        # Use the same response for a missing secret and a bad token so this
-        # endpoint does not disclose whether the Secret Manager value exists.
-        raise HTTPException(status_code=401, detail="invalid submission token") from None
-    supplied = submission_token.encode("utf-8") if submission_token is not None else b""
-    if not supplied or not hmac.compare_digest(supplied, expected.encode("utf-8")):
-        report_lifecycle_alert(
-            body.platform,
-            'submission_token_rejected',
-            'Codemagic submission receipt token was rejected',
-        )
-        raise HTTPException(status_code=401, detail='invalid submission token')
+    _require_submission_token(submission_token)
     if not is_recent_submission_timestamp(body.submitted_at):
         raise HTTPException(status_code=409, detail="submission receipt is stale")
     try:

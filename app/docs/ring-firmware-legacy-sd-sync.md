@@ -48,9 +48,9 @@ both the telemetry log and the real controller's audio-setup failure log.
 No firmware-version or SD-sync visibility condition was found in the inspected
 Home/conversation capture-card path:
 
-- `lib/pages/conversations/widgets/processing_capture.dart` hides the capture
-  card when `liveCaptureSource` is null and neither phone nor batch capture is
-  active. A connected pendant by itself does not make a card visible.
+- Home's live row (`lib/pages/conversations/home/home_model.dart`,
+  `homeLiveKind`) shows a capture only while one is streaming or a server
+  conversation is live. A connected pendant by itself does not add a row.
 - `CaptureController.liveCaptureSource` derives from committed coordinator
   ownership. A fail-closed capture transition removes that ownership, so a
   capture-start failure can indirectly hide the card. SD starvation causing

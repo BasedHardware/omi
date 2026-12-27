@@ -13,7 +13,11 @@ Historical recovery defaults are a 30-day lookback (prod sets `SYNC_BACKFILL_MAX
 
 Production deploys require `SYNC_BACKFILL_ALERT_NOTIFICATION_CHANNELS` as a comma-separated list of Cloud Monitoring notification-channel resource names. The workflow provisions log-based metrics and routed alert policies at 70% and 90%, then verifies each policy has a notification channel before traffic shifts.
 
+Every service that runs `main:app` serves both upload paths, so each one carries the same `SYNC_BACKFILL_MAX_AGE_SECONDS` as `backend-sync`: the load balancer sends `/v2/capture-receipts/upload` to `backend`. `tests/unit/test_upload_age_limit_parity.py` fails when one of them is shorter. To roll back, set only the production entries of `backend`, `backend-integration` and `backend-listen` to `'2592000'` and revert that test in the same change; leave `backend-sync` at 60 days.
+
 Backfill speech is written under the `sync_backfill` accounting source. Live hard restrictions read only `realtime` and `sync_fresh`. Existing lookback, BYOK, global capacity, and fair-use guards remain. No per-UID `backfill_paced` response is emitted by v2 admission. Mobile retains the WAL on a non-202 response and polls an accepted job normally; no client change is needed.
+
+The age limit waits for a file that only the server's own refusals kept on the phone (`backend/utils/sync/waiting_uploads.py`). From 45 days after capture, each refusal that tells the phone to keep the file (reasons in `KEEPS`) is recorded in Redis: hashes of owner and file name with the capture time, at most 32,768 files per owner, kept 45 days after the last such refusal and erased with the account. A recorded file passes the age check until day 90; every later check still applies. A file without a record is refused with 422 `backfill_lookback_exceeded` as before, unless the owner has recorded files that still wait or Redis cannot be read: then the answer is 503 `record_capture_pending`, which holds only that recording, because after a 422 the phone also gives up every waiting file that is as old or older. A lost record (for example a flushed store) means the final 422 for that file. So does a rollback once recorded files are past the ordinary limit, from January 1, 2027 on. Owners in the `no-upload-age-limit` cohort have no age limit ([when](rollout-cohorts.md#no-server-text)); while membership cannot be read the answer is the same 503. Logs: `event=waiting_upload_past_limit verdict=admit|keep|refuse`.
 
 ## Per-UID backfill dispatch
 
@@ -92,7 +96,9 @@ The sweep also retires Redis-absent dispatching owners before their retry deadli
 
 ## Two-phase rollout (dev, then prod)
 
-1. Merge the implementation with `SYNC_BACKFILL_UID_SEQUENCER=off` in both runtime environments. The `firestore.indexes.json` main-branch push triggers `gcp_firestore_indexes.yml`; approve its production environment and wait for both `sync_backfill_pending` composite indexes to report `READY` in the data-plane project before deploying the Scheduler or code that queries them. Check the workflow's READY result and independently list the index metadata with `gcloud firestore indexes composite list --project=based-hardware --database='(default)' --filter=COLLECTION_GROUP:sync_backfill_pending --format='table(name,state)'`. The backend deploy's index check is read-only. Separately dispatch that workflow with operation `field-exemptions`, environment `prod`, and confirmation `APPLY_FIRESTORE_FIELD_EXEMPTIONS` to apply the pending/active payload exemptions; this has its own approval and is a cost gate, not a query-readiness gate.
+1. Merge the implementation with `SYNC_BACKFILL_UID_SEQUENCER=off` in both runtime environments. The main push validates `firestore.indexes.json` locally for production and reports `SCHEMA_PENDING`. The release owner dispatches `gcp_firestore_indexes.yml` on `main` with operation `composite-indexes`, environment `prod`, and confirmation `APPLY_FIRESTORE_INDEXES`, then approves the owned production run and records its `SCHEMA_SOURCE`.
+
+   Before deploying the Scheduler or code that queries the indexes, use the source-pinned readiness gate (R15 step 0) to verify both `sync_backfill_pending` composite indexes are `READY` for the dependent release source. If the dispatch ran from a newer `main` SHA, also verify readiness for the older pending source separately. Independently list the index metadata with `gcloud firestore indexes composite list --project=based-hardware --database='(default)' --filter=COLLECTION_GROUP:sync_backfill_pending --format='table(name,state)'`. The backend deploy's index check is read-only. Separately dispatch that workflow with operation `field-exemptions`, environment `prod`, and confirmation `APPLY_FIRESTORE_FIELD_EXEMPTIONS` to apply the pending/active payload exemptions. That operation has its own approval and gates index cost.
 2. Deploy the new code to dev, then prod, with the flag still `off` in both admission and worker services. Auto-dev also uses this off manifest. Confirm the release vector and projected runtime env on `backend-sync` and `backend-sync-backfill`. Eligible uploads still return 202; direct admission writes a Redis marker before enqueue, and direct workers refresh it from task start. The lifecycle action verified the existing budget/dispatch alerts (and, until SCA-2965, the `sync-backfill-uid-sequencer` Scheduler job and its three sequencer alerts). A same-name policy with a different condition filter, duration, or notification channels fails deployment; reconcile it before traffic promotion. Since SCA-2965 the Scheduler job is deleted and its heartbeats are absent by design; this step no longer applies.
 3. Before the coordinator's separate phase-two config PR, prove the pre-phase-one revisions of **both** sync services have zero traffic and have had no `/v2/sync-jobs/run` requests for at least 30 minutes after their last request. Use the old revision names from the phase-one release vector in this drain query over a 30-minute window:
 
@@ -141,6 +147,12 @@ no labels. Unknown/expired jobs retain HTTP 404 (`Sync job not found or expired`
 clients retain local audio for re-upload. The 200 schema and terminal status
 strings are unchanged. Failed/partial backfill polls can also perform durable
 claim/dead-letter cleanup; healthy in-progress polls only read Redis job state.
+
+A durable upload (`bp_` handles) whose units are all transcribed and wait only
+for the provider backlog release answers `processing` with a `poll_after_ms` of
+four to six hours while the release is closed and one to two hours while it is
+open, fixed per upload. The gate state is read at most once a minute per process;
+a stale, missing or unreadable gate keeps the ordinary interval. Do not lengthen the hint for uploads that can still move.
 
 ## Transcription completion contract
 

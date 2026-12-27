@@ -73,6 +73,7 @@ final class WALService: ObservableObject {
     ) throws -> Void
   typealias TimestampProvider = @Sendable () -> Int
   typealias FrameWriteOverride = @Sendable (Data, URL) async throws -> Void
+  typealias FrameRetryScheduler = @MainActor (Duration, @escaping @MainActor () -> Void) -> Void
 
   private struct ActiveFrameBuffer {
     let device: String
@@ -101,9 +102,18 @@ final class WALService: ObservableObject {
     let mode: MetadataWriteMode
   }
 
-  // MARK: - Singleton
+  // MARK: - Owner
 
-  static let shared = WALService()
+  /// The account whose recordings this store keeps. Its audio is uploaded with
+  /// this account's session only.
+  let ownerID: String?
+
+  /// Whether new recordings may be kept here.
+  let acceptsRecordings: Bool
+
+  private var isOwnerSignedIn: Bool {
+    ownerID == nil || (RecordingOwnerScope.isAuthorized && RecordingOwnerScope.session?.ownerID == ownerID)
+  }
 
   // MARK: - Published Properties
 
@@ -129,6 +139,9 @@ final class WALService: ObservableObject {
 
   /// Chunk duration in seconds (create WAL every N seconds)
   static let chunkSizeInSeconds = 60
+  static let maxPendingFrameBatches = 8
+  private static let maxFrameRetryDelaySeconds = 60
+  private static let droppedAudioMessage = "Some recorded audio could not be saved and was lost."
 
   /// Flush interval in seconds (write in-memory WALs to disk)
   static let flushIntervalInSeconds = 90
@@ -151,6 +164,7 @@ final class WALService: ObservableObject {
   private let frameWriter: FrameWriter
   private let metadataWriter: MetadataWriter
   private let timestampProvider: TimestampProvider
+  private let scheduleFrameRetry: FrameRetryScheduler
 
   /// Test seam: replaces the off-main frame-file write so a test can hold the
   /// write open and prove the main actor stays responsive. `nil` in production.
@@ -159,6 +173,9 @@ final class WALService: ObservableObject {
   private let walMetadataWriteState = WALMetadataWriteState()
   private var walMetadataRevision = 0
   private var frameWriteTask: Task<Void, Never>?
+  private var frameRetryScheduled = false
+  private var frameRetryDelaySeconds = 1
+  private var didDropAudio = false
 
   /// Test seam — when set, bypasses `APIClient.uploadLocalFilesV2`.
   var uploadLocalFilesHandler: ((URL) async throws -> UploadLocalFilesResult)?
@@ -244,11 +261,15 @@ final class WALService: ObservableObject {
     reconciler: WALSyncReconciler? = nil,
     frameWriter: FrameWriter? = nil,
     metadataWriter: MetadataWriter? = nil,
-    walDirectoryForTesting: URL? = nil,
-    walDirectoryUnavailableForTesting: Bool = false,
+    walDirectory: URL?,
+    ownerID: String? = nil,
+    acceptsRecordings: Bool = true,
     timestampProvider: TimestampProvider? = nil,
-    frameWriteOverride: FrameWriteOverride? = nil
+    frameWriteOverride: FrameWriteOverride? = nil,
+    frameRetryScheduler: FrameRetryScheduler? = nil
   ) {
+    self.ownerID = ownerID
+    self.acceptsRecordings = acceptsRecordings
     self.apiClient = apiClient
     self.reconciler = reconciler ?? .shared
     self.frameWriteOverride = frameWriteOverride
@@ -261,23 +282,20 @@ final class WALService: ObservableObject {
         try Self.writeMetadataFiles(data: data, file: file, backup: backup, mode: mode)
       }
     self.timestampProvider = timestampProvider ?? { Int(Date().timeIntervalSince1970) }
-    if walDirectoryUnavailableForTesting {
-      walDirectory = nil
-    } else if let walDirectoryForTesting {
-      attemptWalDirectorySetup(at: walDirectoryForTesting)
-    } else {
-      setupWalDirectory()
+    self.scheduleFrameRetry =
+      frameRetryScheduler ?? { delay, retry in
+        Task {
+          try? await Task.sleep(for: delay)
+          retry()
+        }
+      }
+    if let walDirectory {
+      attemptWalDirectorySetup(at: walDirectory)
     }
     loadWals()
   }
 
   // MARK: - Directory Setup
-
-  private func setupWalDirectory() {
-    let walDir = DesktopLocalProfile.applicationSupportURL()
-      .appendingPathComponent("wals", isDirectory: true)
-    attemptWalDirectorySetup(at: walDir)
-  }
 
   private func attemptWalDirectorySetup(at walDir: URL) {
     do {
@@ -286,11 +304,12 @@ final class WALService: ObservableObject {
       persistenceState = .ready
       directoryRecreateAttempts = 0
       logger.info("WAL directory: \(walDir.path)")
+      startFramePersistenceIfNeeded()
     } catch {
       directoryRecreateAttempts += 1
       let reason = error.localizedDescription
       persistenceState = .degraded(reason: reason)
-      errorMessage = "Audio backup storage unavailable. Recording continues locally in memory."
+      setFramePersistenceMessage("Audio backup storage unavailable. Recording continues locally in memory.")
       log(
         "WALService: failed to create WAL directory "
           + "(failure_class=wal_persistence_degraded recovery_action=recreate_directory "
@@ -531,6 +550,10 @@ final class WALService: ObservableObject {
 
   /// Start recording frames from a device
   func startRecording(device: String, codec: String) {
+    guard acceptsRecordings, isOwnerSignedIn else {
+      logger.warning("Not keeping device audio: no account is signed in")
+      return
+    }
     freezeActiveFrameBuffer()
     activeFrameBuffer = ActiveFrameBuffer(
       device: device,
@@ -545,7 +568,7 @@ final class WALService: ObservableObject {
 
   /// Add a frame to the current recording
   func addFrame(_ frame: Data, synced: Bool = false) {
-    guard activeFrameBuffer != nil else {
+    guard isOwnerSignedIn, activeFrameBuffer != nil else {
       logger.warning("Ignoring frame received without an active recording identity")
       return
     }
@@ -634,7 +657,19 @@ final class WALService: ObservableObject {
   private func freezeActiveFrameBuffer() {
     guard var active = activeFrameBuffer, !active.frames.isEmpty else { return }
     precondition(active.frames.count == active.syncFlags.count)
-    let timerStart = reserveTimerStart(device: active.device, proposed: active.startTime)
+    // Keep FIFO persistence in timerStart order across recording changes and
+    // wall-clock adjustments while batches are queued.
+    let proposedStart = max(active.startTime, pendingFrameBatches.last?.startTime ?? active.startTime)
+    let timerStart = reserveTimerStart(device: active.device, proposed: proposedStart)
+    let droppedBatch: PendingFrameBatch?
+    if pendingFrameBatches.count == Self.maxPendingFrameBatches {
+      // Preserve the head while a write is in flight or when its audio and
+      // recovery record are already on disk and awaiting a metadata commit.
+      let preserveHead = frameWriteTask != nil || pendingFrameBatches[0].recoveryRecord != nil
+      droppedBatch = pendingFrameBatches.remove(at: preserveHead ? 1 : 0)
+    } else {
+      droppedBatch = nil
+    }
     pendingFrameBatches.append(
       PendingFrameBatch(
         id: UUID(),
@@ -647,8 +682,11 @@ final class WALService: ObservableObject {
     )
     active.frames = []
     active.syncFlags = []
-    active.startTime = timestampProvider()
+    active.startTime = max(timestampProvider(), timerStart < Int.max ? timerStart + 1 : timerStart)
     activeFrameBuffer = active
+    if let droppedBatch {
+      recordDroppedFrameBatch(droppedBatch, reason: "wal_pending_batch_limit")
+    }
   }
 
   private func reserveTimerStart(device: String, proposed: Int) -> Int {
@@ -671,11 +709,11 @@ final class WALService: ObservableObject {
 
   @discardableResult
   private func startFramePersistenceIfNeeded() -> Bool {
-    guard frameWriteTask == nil, !pendingFrameBatches.isEmpty else { return true }
+    guard frameWriteTask == nil, !frameRetryScheduled, !pendingFrameBatches.isEmpty else { return true }
     guard walDirectory != nil else {
       let reason = "wal_directory_unavailable"
       persistenceState = .degraded(reason: reason)
-      errorMessage = "Audio backup storage unavailable. Recording continues locally in memory."
+      setFramePersistenceMessage("Audio backup storage unavailable. Recording continues locally in memory.")
       log(
         "WALService: skipping WAL chunk — no directory "
           + "(failure_class=wal_persistence_degraded recovery_action=retain_frames recovery_result=degraded)")
@@ -694,6 +732,25 @@ final class WALService: ObservableObject {
     return true
   }
 
+  private func retryFramePersistenceAfterBackoff() {
+    frameWriteTask = nil
+    frameRetryScheduled = true
+    let delay = frameRetryDelaySeconds
+    frameRetryDelaySeconds = min(delay * 2, Self.maxFrameRetryDelaySeconds)
+    scheduleFrameRetry(.seconds(delay)) { [weak self] in
+      guard let self else { return }
+      self.frameRetryScheduled = false
+      self.startFramePersistenceIfNeeded()
+    }
+  }
+
+  private func discardCollidingHead(_ batch: PendingFrameBatch) {
+    pendingFrameBatches.removeFirst()
+    recordDroppedFrameBatch(batch, reason: "wal_identity_collision")
+    frameWriteTask = nil
+    startFramePersistenceIfNeeded()
+  }
+
   private func persistHeadFrameBatch() async {
     guard let batch = pendingFrameBatches.first else {
       frameWriteTask = nil
@@ -702,8 +759,7 @@ final class WALService: ObservableObject {
 
     if batch.recoveryRecord == nil {
       guard let request = makeFramePersistenceRequest(for: batch) else {
-        frameWriteTask = nil
-        recordFrameWriteFailure(walId: walID(for: batch), reason: "wal_identity_collision")
+        discardCollidingHead(batch)
         return
       }
       do {
@@ -716,14 +772,17 @@ final class WALService: ObservableObject {
         pendingFrameBatches[0].recoveryURL = request.recoveryURL
         applyPersistedWal(record.wal)
         updatePendingWals()
+      } catch let error as CocoaError where error.code == .fileWriteFileExists {
+        discardCollidingHead(batch)
+        return
       } catch {
-        frameWriteTask = nil
         let reason = error.localizedDescription
         log(
           "WALService: Failed to write frames to disk "
             + "(failure_class=wal_write_failed recovery_action=retain_batch recovery_result=degraded): "
             + reason)
-        recordFrameWriteFailure(walId: walID(for: batch), reason: reason)
+        recordFrameWriteFailure(walId: walID(for: batch), reason: "frame_write_failed")
+        retryFramePersistenceAfterBackoff()
         return
       }
     } else if let record = batch.recoveryRecord {
@@ -739,15 +798,15 @@ final class WALService: ObservableObject {
       // metadata writes share one revisioned serial queue.
       try await persistCurrentWalMetadata()
     } catch {
-      frameWriteTask = nil
       let reason = error.localizedDescription
       persistenceState = .degraded(reason: reason)
-      errorMessage = "Failed to save audio backup metadata. Audio remains recoverable."
+      setFramePersistenceMessage("Failed to save audio backup metadata. Retrying.")
       DesktopDiagnosticsManager.shared.recordWalPersistenceDegraded(
         reason: reason,
         recoveryAction: "retain_batch",
         recoveryResult: "degraded"
       )
+      retryFramePersistenceAfterBackoff()
       return
     }
 
@@ -756,12 +815,13 @@ final class WALService: ObservableObject {
       return
     }
     let recoveryURL = pendingFrameBatches[0].recoveryURL
-    pendingFrameBatches.removeFirst()
     if let recoveryURL {
       await Self.removeRecoveryFile(recoveryURL)
     }
+    pendingFrameBatches.removeFirst()
+    frameRetryDelaySeconds = 1
     persistenceState = .ready
-    errorMessage = nil
+    setFramePersistenceMessage(nil)
     frameWriteTask = nil
     startFramePersistenceIfNeeded()
   }
@@ -816,6 +876,11 @@ final class WALService: ObservableObject {
     _ request: FramePersistenceRequest
   ) async throws -> FrameRecoveryRecord {
     try await Task.detached(priority: .utility) {
+      let fileManager = FileManager.default
+      // Leave an existing audio file and its recovery record intact.
+      guard !fileManager.fileExists(atPath: request.fileURL.path) else {
+        throw CocoaError(.fileWriteFileExists)
+      }
       let fileData = encodeFrames(request.frames)
       let record = FrameRecoveryRecord(
         wal: request.wal,
@@ -831,9 +896,14 @@ final class WALService: ObservableObject {
       let temporaryURL = request.fileURL
         .deletingLastPathComponent()
         .appendingPathComponent(".\(request.fileURL.lastPathComponent).\(UUID().uuidString).tmp")
-      defer { try? FileManager.default.removeItem(at: temporaryURL) }
-      try fileData.write(to: temporaryURL, options: .withoutOverwriting)
-      try FileManager.default.moveItem(at: temporaryURL, to: request.fileURL)
+      defer { try? fileManager.removeItem(at: temporaryURL) }
+      do {
+        try fileData.write(to: temporaryURL, options: .withoutOverwriting)
+        try fileManager.moveItem(at: temporaryURL, to: request.fileURL)
+      } catch {
+        try? fileManager.removeItem(at: request.recoveryURL)
+        throw error
+      }
       log("WALService: Wrote \(request.frames.count) frames to \(request.fileURL.lastPathComponent)")
       return record
     }.value
@@ -995,12 +1065,26 @@ final class WALService: ObservableObject {
   }
 
   private func recordFrameWriteFailure(walId: String, reason: String) {
-    errorMessage = "Failed to save audio backup. Recording continues in memory."
+    setFramePersistenceMessage("Failed to save audio backup. Recording continues in memory.")
     persistenceState = .degraded(reason: reason)
     log(
       "WALService: frame write failed for \(walId) "
         + "(failure_class=wal_write_failed recovery_action=retain_frames recovery_result=degraded reason=\(reason))")
     DesktopDiagnosticsManager.shared.recordWalWriteFailed(walId: walId, reason: reason)
+  }
+
+  private func setFramePersistenceMessage(_ message: String?) {
+    errorMessage = didDropAudio ? Self.droppedAudioMessage : message
+  }
+
+  private func recordDroppedFrameBatch(_ batch: PendingFrameBatch, reason: String) {
+    didDropAudio = true
+    setFramePersistenceMessage(nil)
+    persistenceState = .degraded(reason: reason)
+    let walId = walID(for: batch)
+    let bytes = batch.frames.reduce(0) { $0 + $1.count }
+    log("WALService: dropped \(bytes) audio bytes for \(walId) (reason=\(reason))")
+    DesktopDiagnosticsManager.shared.recordWalWriteFailed(walId: walId, reason: reason, droppedBytes: bytes)
   }
 
   private func writeWalToDisk(at index: Int) {
@@ -1108,8 +1192,17 @@ final class WALService: ObservableObject {
 
   // MARK: - Cloud Sync
 
-  /// Sync all pending WALs to cloud
+  /// Sync all pending WALs to cloud. Entries stay pending while their account is
+  /// not the signed-in one.
   func syncToCloud() async {
+    await RecordingOwnerScope.forCurrentSession { await syncOwnedAudio() }
+  }
+
+  private func syncOwnedAudio() async {
+    guard isOwnerSignedIn else {
+      logger.info("WAL cloud sync deferred: this store's account is not signed in")
+      return
+    }
     guard await AccountCutoverOfflineUploadAdmission.allowsUploadOffMainActor() else {
       logger.info("WAL cloud sync deferred: account cutover offline upload gate closed")
       return
@@ -1125,10 +1218,12 @@ final class WALService: ObservableObject {
     let toSync = wals.filter { $0.status == .miss && $0.storage == .disk }
 
     for wal in toSync {
+      guard isOwnerSignedIn else { break }
       guard await AccountCutoverOfflineUploadAdmission.allowsUploadOffMainActor() else {
         logger.info("WAL cloud sync interrupted by account cutover gate")
         break
       }
+      guard isOwnerSignedIn else { return }
       do {
         try await uploadWalToCloud(wal)
       } catch APIError.syncRateLimited {
@@ -1137,10 +1232,15 @@ final class WALService: ObservableObject {
       } catch APIError.accountCutoverOfflineQueueBlocked {
         logger.info("WAL upload blocked by account cutover gate")
         break
+      } catch AuthError.userChangedDuringRequest {
+        logger.info("WAL upload stopped: this store's account is no longer signed in")
+        break
       } catch {
         logger.error("Failed to sync WAL \(wal.id): \(error.localizedDescription)")
       }
     }
+
+    guard isOwnerSignedIn else { return }
 
     // Reconcile operates on a pre-await snapshot because it runs per-job network
     // awaits on the main actor; merge its id-keyed transitions back onto the live
@@ -1148,7 +1248,10 @@ final class WALService: ObservableObject {
     // WALCloudSyncLogic.mergeReconciledUploads).
     let snapshot = wals
     var workingWals = snapshot
-    if await reconciler.reconcileUploadedWals(wals: &workingWals, walDirectory: walDirectory) {
+    if await reconciler.reconcileUploadedWals(
+      wals: &workingWals, walDirectory: walDirectory, ownerID: ownerID)
+    {
+      guard isOwnerSignedIn else { return }
       wals = WALCloudSyncLogic.mergeReconciledUploads(live: wals, snapshot: snapshot, reconciled: workingWals)
       updatePendingWals()
       saveWals()
@@ -1157,6 +1260,7 @@ final class WALService: ObservableObject {
     // Reclaim already-synced audio past the retention window. Runs every sync
     // pass (not just launch) so the wals directory + metadata don't grow without
     // bound — cleanupOldWals was previously never invoked.
+    guard isOwnerSignedIn else { return }
     cleanupOldWals()
 
     // If jobs are still in-flight (.uploaded) after the immediate reconcile,
@@ -1192,6 +1296,9 @@ final class WALService: ObservableObject {
       if case APIError.syncRateLimited = error {
         throw error
       }
+      if case AuthError.userChangedDuringRequest = error {
+        throw error
+      }
       let reason = String(describing: error)
       log(
         "WALService: upload failed for \(wal.id) "
@@ -1224,7 +1331,7 @@ final class WALService: ObservableObject {
     if let handler = uploadLocalFilesHandler {
       result = try await handler(fileUrl)
     } else {
-      result = try await apiClient.uploadLocalFilesV2(fileURLs: [fileUrl])
+      result = try await apiClient.uploadLocalFilesV2(fileURLs: [fileUrl], expectedOwnerId: ownerID)
     }
 
     guard let index = wals.firstIndex(where: { $0.id == wal.id }) else {

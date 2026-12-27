@@ -493,6 +493,7 @@ class _ReadSurface:
 
 @pytest.mark.parametrize('surface', ['detail', 'list', 'mcp', 'export', 'search', 'notifications'])
 def test_reader_surfaces_resolve_pointers(lake_world, monkeypatch, surface):
+    monkeypatch.setattr(db.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
 
     doc = pointer_doc(lake_world)
     doc.update(
@@ -661,12 +662,21 @@ def test_nontransactional_update_offloads_without_id_in_patch(lake_world, monkey
     }
     monkeypatch.setattr(db, 'db', lake_world.store)
     monkeypatch.setattr(db, '_sync_conversation_search_index', lambda *args: None)
+    original_get = StrictFirestoreDocument.get
 
-    def update(ref, payload):
+    def get(ref, *args, **kwargs):
+        snapshot = original_get(ref, *args, **kwargs)
+        snapshot.update_time = NOW
+        return snapshot
+
+    def update(ref, payload, *, option):
+        assert option == NOW
         assert isinstance(payload['transcript_segments'], dict)
         assert lake_world.calls['put'] == 1  # upload completed before the doc write
         lake_world.store.rows[ref.path].update(deepcopy(payload))
 
+    monkeypatch.setattr(lake_world.store, 'write_option', lambda *, last_update_time: last_update_time, raising=False)
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
     monkeypatch.setattr(StrictFirestoreDocument, 'update', update, raising=False)
     assert db.update_conversation.__wrapped__(UID, CID, {'transcript_segments': speech()})
     assert (

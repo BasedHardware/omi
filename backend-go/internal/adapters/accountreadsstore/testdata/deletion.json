@@ -1,0 +1,228 @@
+[
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": null,
+   "wipe_at": null
+  },
+  "held": null,
+  "marker": null,
+  "name": "none",
+  "status": 200
+ },
+ {
+  "backlog": {
+   "count": "2",
+   "seconds": -5
+  },
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 2,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 120,
+    "held_recordings": 3
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2026-12-29T04:00:00Z"
+  },
+  "held": {
+   "count": 3,
+   "seconds": 120.5,
+   "version": 2
+  },
+  "marker": {
+   "wipe_due_at": {
+    "$time": "2026-12-29T04:00:00Z"
+   },
+   "wipe_job_id": "j",
+   "wipe_status": "pending_deletion"
+  },
+  "name": "pending",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2026-12-29T04:00:00.123456Z"
+  },
+  "held": null,
+  "marker": {
+   "wipe_due_at": {
+    "$time": "2026-12-29T04:00:00.123456Z"
+   },
+   "wipe_job_id": "j",
+   "wipe_status": "pending_deletion"
+  },
+  "name": "pending micros",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": null
+  },
+  "held": null,
+  "marker": {
+   "wipe_status": "pending_deletion"
+  },
+  "name": "pending no due",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "pending",
+   "wipe_at": null
+  },
+  "held": null,
+  "marker": {
+   "wipe_due_at": {
+    "$time": "2026-12-29T04:00:00Z"
+   },
+   "wipe_status": "pending"
+  },
+  "name": "immediate",
+  "status": 200
+ },
+ {
+  "backlog": {
+   "count": 7,
+   "seconds": 99.9
+  },
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 7,
+    "backlog_seconds": 99,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "cancelled",
+   "wipe_at": null
+  },
+  "held": {
+   "count": 0
+  },
+  "marker": {
+   "wipe_status": "cancelled"
+  },
+  "name": "cancelled",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "",
+   "wipe_at": null
+  },
+  "held": null,
+  "marker": {
+   "wipe_status": ""
+  },
+  "name": "empty status",
+  "status": 200
+ },
+ {
+  "backlog": {
+   "count": 1000.0,
+   "seconds": " 1e3 "
+  },
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 1000,
+    "backlog_seconds": 1000,
+    "held_audio_seconds": 0,
+    "held_recordings": 1
+   },
+   "pending_deletion": false,
+   "status": "failed",
+   "wipe_at": null
+  },
+  "held": {
+   "count": true,
+   "seconds": "abc"
+  },
+  "marker": {
+   "wipe_status": "failed"
+  },
+  "name": "odd counts",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": null,
+   "wipe_at": null
+  },
+  "held": null,
+  "marker": {
+   "wipe_job_id": "j"
+  },
+  "name": "marker without status",
+  "status": 200
+ },
+ {
+  "backlog": null,
+  "body": null,
+  "held": null,
+  "marker": {
+   "wipe_status": 3
+  },
+  "name": "numeric status",
+  "status": 500
+ }
+]

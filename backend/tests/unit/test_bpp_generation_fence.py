@@ -44,7 +44,10 @@ AUTHORITIES = [
 
 @pytest.mark.parametrize('authority', AUTHORITIES)
 @pytest.mark.parametrize('operation', ['set', 'merge', 'update', 'delete', 'transform'])
-def test_all_authority_shapes_share_one_atomic_commit(authority, operation):
+def test_all_authority_shapes_share_one_atomic_commit(authority, operation, monkeypatch):
+    # The CAS metadata exemption (SCA-3508 step a) has its own tests below; this
+    # one pins the conservative fence that the kill switch restores.
+    monkeypatch.setenv('BPP_FENCE_PRECONDITION_EXEMPT', 'false')
     path = f'{ROOT}/{authority}'
     if operation == 'delete':
         write = Write(delete=path)
@@ -527,3 +530,68 @@ async def test_mixed_account_bulk_erasure_never_recreates_erased_subtree(asynchr
     # The ContextVar scope must reset after the batch, even for the same uid.
     restored, _ = fence.augment_commit({'writes': [sources[0]]})
     assert any(w.update.name == f'{ROOT}/users/u/episode_links/home_feed_control' for w in restored.writes)
+
+
+def _cas_update(family, paths, *, transforms=(), fields=None):
+    return Write(
+        update=Document(name=f'{ROOT}/{family}', fields=fields or {}),
+        update_mask={'field_paths': list(paths)},
+        update_transforms=[{'field_path': path, 'increment': {'integer_value': 1}} for path in transforms],
+        current_document={'update_time': {'seconds': 42}},
+    )
+
+
+@pytest.mark.parametrize(
+    'family,fields',
+    [
+        ('users/u', USER_POLICY_FIELDS),
+        ('users/u/conversations/c', fence._CONVERSATION_FIELDS),
+    ],
+)
+def test_cas_metadata_update_keeps_token_but_cas_privacy_change_rotates(family, fields, monkeypatch):
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    # A last-update-time precondition fails on a missing document, so a masked
+    # metadata update cannot create the row or change any privacy answer.
+    assert not fence.authority_tokens([_cas_update(family, ['summary_processing_owner', 'structured.title'])])
+    assert not fence.authority_tokens([_cas_update(family, ['title'], transforms=['counter'])])
+    for field in fields:
+        # Set, field removal (path in mask, absent from fields) and nested paths.
+        assert fence.authority_tokens([_cas_update(family, ['title', field])]) == {TOKEN}
+        assert fence.authority_tokens([_cas_update(family, [f'`{field}`.nested'])]) == {TOKEN}
+        assert fence.authority_tokens([_cas_update(family, ['title'], transforms=[field])]) == {TOKEN}
+    # A CAS replacement (no mask) can drop privacy fields; deletes always rotate.
+    replacement = _cas_update(family, ['title'])
+    Write.pb(replacement).ClearField('update_mask')
+    assert fence.authority_tokens([replacement]) == {TOKEN}
+    assert fence.authority_tokens(
+        [Write(delete=f'{ROOT}/{family}', current_document={'update_time': {'seconds': 42}})]
+    ) == {TOKEN}
+
+
+def test_redirect_patch_under_cas_rotates(monkeypatch):
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    redirect = _cas_update('users/u/conversations/c', ['deleted', 'discarded', 'sync_merged_into'])
+    assert fence.authority_tokens([redirect]) == {TOKEN}
+
+
+@pytest.mark.parametrize('value', ['false', 'FALSE', '0', 'off'])
+def test_kill_switch_restores_conservative_cas_fence(value, monkeypatch):
+    monkeypatch.setenv('BPP_FENCE_PRECONDITION_EXEMPT', value)
+    for family in ('users/u', 'users/u/conversations/c'):
+        assert fence.authority_tokens([_cas_update(family, ['title'])]) == {TOKEN}
+        # exists=True masked metadata was already exempt before SCA-3508 step a.
+        plain = _cas_update(family, ['title'])
+        plain.current_document = {'exists': True}
+        assert not fence.authority_tokens([plain])
+
+
+def test_cas_metadata_update_commits_without_token_write(monkeypatch):
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    write = _cas_update(
+        'users/u/conversations/c',
+        ['summary_processing_owner'],
+        fields={'summary_processing_owner': {'string_value': 'w'}},
+    )
+    prepared, count = fence.augment_commit({'writes': [write]})
+    assert count == 1
+    assert all(w.update.name != TOKEN for w in prepared.writes)

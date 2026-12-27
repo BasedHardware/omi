@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-range-attestation-bound-to-tip-item",
+  "family": "ci-merge-integrity",
+  "violated_contract": "A gate that evaluates a multi-item range (a push integrating several merges, or one merge-group entry) against per-PR attestation must resolve the body for each item. Binding the whole range to the tip commit's merged PR body makes earlier items' declarations invisible: their fix commits read as missing_declaration and their approved line-count exceptions read as unapproved (runs 47715710257 attempt 2 and 47722645000). Concatenating every body into one text is not the fix either — the protocol refuses multiple declarations, and a declaration must attest only the change it was written for.",
+  "canonical_prevention": "Enumerate the first-parent commits in base..head and evaluate each one against the body of its own merged PR, resolved through pr_metadata; a commit that resolves no PR keeps its commit message so direct pushes still fail closed. Keep a test whose range holds a PR that declares and a control commit that does not, asserting the declaration is honored for its own commit only: PushRangePrBodyTests in .github/scripts/test_run_checks.py.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/test_run_checks.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/scripts/run_checks.py",
+    ".github/scripts/pr_metadata.py",
+    ".github/workflows/repo-checks.yml"
+  ],
+  "status": "open"
+}

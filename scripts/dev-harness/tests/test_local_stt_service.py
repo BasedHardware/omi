@@ -208,6 +208,52 @@ def test_stream_sends_ready_then_segments_then_closes_normally_after_finalize() 
     _run(_app(), scenario)
 
 
+def test_midstream_flush_commits_only_audio_before_each_barrier() -> None:
+    async def scenario(client) -> None:
+        ws = await client.ws_connect("/v3/stream?sample_rate=16000")
+        assert (await ws.receive_json())["type"] == "ready"
+        for index in range(2):
+            await ws.send_bytes(pcm16(audio(("speech", 1.0))))
+            await ws.send_str("flush")
+            segment = await ws.receive_json(timeout=5)
+            assert segment["text"] == "w0"
+            assert index <= segment["start"] < index + 1
+            assert await ws.receive_json(timeout=5) == {"type": "flushed"}
+        await ws.send_str("finalize")
+        assert (await ws.receive(timeout=5)).type == WSMsgType.CLOSE
+
+    _run(_app(), scenario)
+
+
+def test_flush_keeps_servicing_websocket_control_frames(monkeypatch) -> None:
+    async def scenario(client) -> None:
+        decoding = asyncio.Event()
+        release = asyncio.Event()
+        original = service._live_segment
+
+        async def delayed_segment(*args):
+            decoding.set()
+            await release.wait()
+            return await original(*args)
+
+        monkeypatch.setattr(service, "_live_segment", delayed_segment)
+        ws = await client.ws_connect("/v3/stream?sample_rate=16000", autoping=False)
+        assert await ws.receive_json(timeout=5) == {"type": "ready"}
+        await ws.send_bytes(pcm16(audio(("speech", 1.0))))
+        await ws.send_str("flush")
+        try:
+            await asyncio.wait_for(decoding.wait(), timeout=5)
+            await ws.ping(b"checkpoint")
+            pong = await ws.receive(timeout=5)
+            assert pong.type == WSMsgType.PONG and pong.data == b"checkpoint"
+        finally:
+            release.set()
+        assert (await ws.receive_json(timeout=5))["text"] == "w0"
+        assert await ws.receive_json(timeout=5) == {"type": "flushed"}
+
+    _run(_app(), scenario)
+
+
 def test_stream_resamples_8khz_input() -> None:
     async def scenario(client) -> None:
         ws = await client.ws_connect("/v3/stream?sample_rate=8000")

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from importlib.util import module_from_spec, spec_from_file_location
+from types import SimpleNamespace
 
 import fakeredis
 import pytest
 
+from models.memories import Evidence, MemoryDB
 from utils import ai_profile_refresh as refresh
 from utils.llm.ai_user_profile import ProfileSynthesis
 
@@ -15,6 +18,7 @@ UID = 'uid-ai-profile-refresh'
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
 REAL_PROFILE_WRITE = refresh.users_db.write_ai_user_profile_if_unchanged
 REAL_COLLECT_SOURCES = refresh.collect_sources
+REAL_PROFILE_SYNTHESIZE = refresh.profile_llm.synthesize_ai_user_profile
 
 
 class FakeStore:
@@ -86,6 +90,7 @@ def wired(monkeypatch):
     )
     monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', fake_synthesize)
     monkeypatch.delenv(refresh.KILL_SWITCH_ENV, raising=False)
+    monkeypatch.delenv('AI_PROFILE_STRICT_MEMORY_GATE_ENABLED', raising=False)
     return store, lock, calls
 
 
@@ -109,7 +114,7 @@ def test_stale_profile_is_regenerated_and_written(wired):
     assert written['source'] == 'backend'
     assert written['data_sources_used'] == 3
     assert written['refreshed_at'] == written['generated_at']
-    assert calls['kwargs'] == {'past_profiles': ['- old fact'], 'latest_past_user_edited': False}
+    assert calls['kwargs'] == {'past_profiles': [], 'latest_past_user_edited': False}
     # The hourly cooldown stays (no retry loop); the in-progress lock is released so an
     # explicit Generate Now is not blocked by a finished automatic run.
     assert lock.cooldown_ttls == [3600] and lock.ttls == [600] and lock.released == 1
@@ -171,12 +176,52 @@ def test_failures_never_write_or_raise(wired, monkeypatch):
     monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', lambda *a, **k: None)
     assert refresh.refresh_if_stale(UID) == 'ai_profile_synthesis_failed'
 
+    def insufficient_credits(*_args, **_kwargs):
+        raise refresh.profile_llm.ProfileSynthesisInsufficientCredits('spent')
+
+    monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', insufficient_credits)
+    assert refresh.refresh_if_stale(UID) == 'ai_profile_synthesis_insufficient_credits'
+    assert store.writes == []
+
     monkeypatch.setattr(refresh, 'collect_sources', lambda uid, now=None: (refresh.profile_llm.ProfileSources(), ()))
     assert refresh.refresh_if_stale(UID) == 'ai_profile_insufficient_data'
 
     monkeypatch.setattr(refresh, 'collect_sources', lambda uid, now=None: 1 / 0)
     assert refresh.refresh_if_stale(UID) == 'error'
     assert store.writes == []
+
+
+def test_stage2_credit_refusal_does_not_replace_a_user_edited_profile(wired, monkeypatch):
+    store, _, _ = wired
+    original_profile = {'profile_text': '- user-edited fact', 'source': 'user_edit'}
+    store.profile = original_profile.copy()
+
+    class GatewayQuotaError(Exception):
+        status_code = 502
+
+    class FakeLLM:
+        def __init__(self):
+            self.calls = 0
+
+        def bind(self, **kwargs):
+            return self
+
+        def invoke(self, messages):
+            self.calls += 1
+            if self.calls == 1:
+                return SimpleNamespace(content='- fresh source fact')
+            raise GatewayQuotaError('provider request failed: provider_402_omi_paid')
+
+    llm = FakeLLM()
+    monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', REAL_PROFILE_SYNTHESIZE)
+    monkeypatch.setattr(refresh.profile_llm, 'get_llm', lambda feature, *, request_timeout: llm)
+    monkeypatch.setattr(refresh.profile_llm, 'track_usage', lambda *args, **kwargs: nullcontext())
+
+    outcome = refresh.refresh_if_stale(UID)
+    assert llm.calls == 2
+    assert outcome == 'ai_profile_synthesis_insufficient_credits'
+    assert store.writes == []
+    assert store.profile == original_profile
 
 
 def test_refresh_now_ignores_cadence_and_cooldown_and_releases_lock(wired):
@@ -206,6 +251,7 @@ def test_failed_automatic_refresh_releases_in_progress_lock(wired, monkeypatch):
 
 def test_schedule_refresh_is_bounded_per_process(monkeypatch):
     monkeypatch.delenv(refresh.KILL_SWITCH_ENV, raising=False)
+    monkeypatch.delenv('AI_PROFILE_STRICT_MEMORY_GATE_ENABLED', raising=False)
     queued: list = []
     monkeypatch.setattr(refresh, 'submit_with_context', lambda executor, fn, *args: queued.append((fn, args)))
     monkeypatch.setattr(refresh, '_automatic_slots', refresh.threading.BoundedSemaphore(2))
@@ -229,6 +275,7 @@ def test_schedule_refresh_is_bounded_per_process(monkeypatch):
 
 def test_schedule_refresh_releases_slot_when_submit_fails(monkeypatch):
     monkeypatch.delenv(refresh.KILL_SWITCH_ENV, raising=False)
+    monkeypatch.delenv('AI_PROFILE_STRICT_MEMORY_GATE_ENABLED', raising=False)
     slots = refresh.threading.BoundedSemaphore(1)
     monkeypatch.setattr(refresh, '_automatic_slots', slots)
 
@@ -248,6 +295,112 @@ def test_refresh_now_reports_in_progress(wired):
     assert exc.value.code == 'ai_profile_refresh_in_progress'
 
 
+def _memory(key, **fields):
+    return MemoryDB(id=key, uid=UID, content=f'fact {key}', created_at=NOW, updated_at=NOW, **fields)
+
+
+def test_profile_rebuild_rejects_weak_inputs_and_drops_generated_history(wired, monkeypatch):
+    store, _, _ = wired
+    store.profile = {'profile_text': '- stale poisoned bullet', 'source': 'backend'}
+    first = Evidence(evidence_id='one', independence_group='capture')
+    same = Evidence(evidence_id='two', independence_group='capture')
+    second = Evidence(evidence_id='three', independence_group='other')
+    old = Evidence(evidence_id='old', independence_group='old', captured_at=NOW - timedelta(days=8))
+    weak = dict(memory_tier='short_term', subject_attribution='unknown', veracity=0.45, evidence=[first])
+    rows = [
+        _memory('mem_ed331554', subject_attribution='third_party', veracity=0.37, evidence=[first]),
+        _memory('mem_c79b5148', **weak),
+        _memory('mem_30bbd990', **weak),
+        _memory('repeat', memory_tier='short_term', evidence=[first, same]),
+        _memory(
+            'removed',
+            memory_tier='short_term',
+            evidence=[first, second.model_copy(update={'redaction_status': 'tombstoned'})],
+        ),
+        _memory('inference', ledger_schema_version='knowledge_ledger.v1', memory_tier='long_term'),
+        _memory('historical', memory_tier='short_term', evidence=[old], veracity=0.8),
+        _memory('rejected', user_review=False, manually_added=True),
+        _memory('corroborated', memory_tier='short_term', evidence=[first, second]),
+        _memory('confident', memory_tier='short_term', veracity=0.5, evidence=[first]),
+        _memory('durable', memory_tier='long_term', evidence=[old]),
+        _memory('manual', manually_added=True, evidence=[old]),
+        _memory('confirmed', user_review=True, **weak),
+        _memory('owner', memory_tier='short_term', subject_attribution='user', evidence=[first]),
+        _memory('legacy'),
+        _memory('untagged', memory_tier='short_term'),
+    ]
+    monkeypatch.setattr(refresh, 'get_firestore_client', lambda: None)
+    monkeypatch.setattr(refresh, 'MemoryService', lambda db_client: SimpleNamespace(read=lambda uid, limit: rows))
+    monkeypatch.setattr(refresh, 'collect_sources', REAL_COLLECT_SOURCES)
+    monkeypatch.setattr(refresh, '_conversations', lambda uid, now: ([], ()))
+    for getter in ('_tasks', '_goals', '_messages'):
+        monkeypatch.setattr(refresh, getter, lambda uid: [])
+    prompts = []
+
+    def invoke(uid, system, prompt):
+        prompts.append(prompt)
+        return '- fresh'
+
+    monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', REAL_PROFILE_SYNTHESIZE)
+    monkeypatch.setattr(refresh.profile_llm, '_invoke', invoke)
+    profile = refresh.refresh_now(UID)
+    expected = ['corroborated', 'confident', 'durable', 'manual', 'confirmed', 'owner', 'legacy', 'untagged']
+    assert profile['source_memory_ids'] == expected
+    assert len(prompts) == 1
+    assert 'stale poisoned bullet' not in prompts[0]
+    assert prompts[0].splitlines()[-len(expected) :] == [f'[interesting] fact {key}' for key in expected]
+    assert all(row.content not in prompts[0] for row in rows if row.id not in expected)
+
+    store.profile = {'profile_text': '- prior', 'source': 'backend'}
+    monkeypatch.setenv('AI_PROFILE_STRICT_MEMORY_GATE_ENABLED', 'false')
+    profile = refresh.refresh_now(UID)
+    assert 'mem_ed331554' in profile['source_memory_ids']
+    assert 'rejected' not in profile['source_memory_ids']
+    assert len(prompts) == 3 and '- prior' in prompts[-1]
+
+
+@pytest.mark.parametrize('status', ['redacted', 'purged', 'tombstoned'])
+def test_withdrawn_evidence_cannot_corroborate_or_preserve_stale_confidence(status):
+    active = Evidence(evidence_id='one', independence_group='capture')
+    removed = Evidence(evidence_id='two', independence_group='other', redaction_status=status)
+    for score in (None, 0.67):
+        row = _memory('withdrawn', memory_tier='short_term', evidence=[active, removed], veracity=score)
+        assert not refresh._profile_memory_eligible(row)
+
+
+def test_profile_text_edit_clears_stale_memory_ids(monkeypatch):
+    from unittest.mock import Mock
+
+    profile = {'profile_text': '- previous', 'source_memory_ids': ['old']}
+    monkeypatch.setattr(refresh.users_db, '_get_ai_user_profile_from_firestore', lambda uid: profile)
+    monkeypatch.setattr(refresh.users_db, 'db', Mock())
+    monkeypatch.setattr(refresh.users_db, 'invalidate', Mock())
+    assert refresh.users_db.update_ai_user_profile(UID, data_sources_used=3)['source_memory_ids'] == ['old']
+    edited = refresh.users_db.update_ai_user_profile(UID, profile_text='- corrected', source='user_edit')
+    assert 'source_memory_ids' not in edited
+
+
+def test_profile_input_ids_stop_at_prompt_budget(wired, monkeypatch):
+    keys = [f'mem_{i}' for i in range(100)]
+    sources = refresh.profile_llm.ProfileSources(
+        memories=[f'line {i} ' + 'x' * 950 for i in range(100)], source_memory_ids=keys
+    )
+    monkeypatch.setattr(refresh, 'collect_sources', lambda uid, now: (sources, ()))
+    monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', REAL_PROFILE_SYNTHESIZE)
+    prompts = []
+
+    def invoke(uid, system, prompt):
+        prompts.append(prompt)
+        return '- fresh'
+
+    monkeypatch.setattr(refresh.profile_llm, '_invoke', invoke)
+    profile = refresh.refresh_now(UID)
+    count = sum(line.startswith('line ') for line in prompts[0].splitlines())
+    assert 0 < count < len(keys)
+    assert profile['source_memory_ids'] == keys[:count]
+    assert 'mem_' not in prompts[0]
+
+
 def test_collect_sources_formats_lines_and_survives_a_failed_source(monkeypatch):
     from types import SimpleNamespace
 
@@ -258,15 +411,15 @@ def test_collect_sources_formats_lines_and_survives_a_failed_source(monkeypatch)
         def read(self, uid, limit):
             assert limit == 100
             return [
-                SimpleNamespace(category=SimpleNamespace(value='interesting'), content='likes tea'),
-                SimpleNamespace(category='system', content='works on Omi'),
-                SimpleNamespace(category='system', content='hidden'),
-                SimpleNamespace(category='system', content=''),
+                SimpleNamespace(id='mock', category=SimpleNamespace(value='interesting'), content='likes tea'),
+                SimpleNamespace(id='mock', category='system', content='works on Omi'),
+                SimpleNamespace(id='mock', category='system', content='hidden'),
+                SimpleNamespace(id='mock', category='system', content=''),
             ]
 
     monkeypatch.setattr(refresh, 'MemoryService', FakeMemories)
     monkeypatch.setattr(refresh, 'get_firestore_client', lambda: object())
-    monkeypatch.setattr(refresh, 'is_prompt_memory_visible', lambda memory: memory.content != 'hidden')
+    monkeypatch.setattr(refresh, '_profile_memory_eligible', lambda memory: memory.content != 'hidden')
     monkeypatch.setattr(
         refresh.action_items_db,
         'get_action_items',
@@ -288,7 +441,16 @@ def test_collect_sources_formats_lines_and_survives_a_failed_source(monkeypatch)
         assert kwargs['limit'] == 20
         return [
             {
+                'id': 'backfill',
+                'arrival_at': NOW,
+                'finished_at': (NOW - timedelta(days=7, seconds=1)).isoformat(),
+                'updated_at': NOW,
+                'structured': {'title': 'Old import'},
+            },
+            {
                 'id': 'standup',
+                'arrival_at': NOW,
+                'finished_at': NOW - timedelta(days=7),
                 'updated_at': NOW,
                 'sync_content_revision': 2,
                 'structured': {'title': 'Standup', 'overview': 'Planned the week'},
@@ -409,6 +571,53 @@ def test_scheduled_profile_revalidates_trigger_and_actual_inputs(wired, monkeypa
     assert refresh.refresh_if_stale(UID, effect_source=effect_source) == expected
     assert bool(client.transactions[-1].updates) is (expected == 'written')
     assert bool(client.rows[user]['ai_user_profile']) is (expected == 'written')
+
+
+@pytest.mark.parametrize(
+    'changed',
+    [
+        {},
+        {'finalization_engine': 'python'},
+        {'finalization_owner_epoch': 3},
+        {'finalization_job_id': 'replacement-job'},
+        {'finalization_revision': 4},
+        {'sync_content_revision': 5},
+    ],
+)
+def test_go_finalization_profile_refresh_checks_source_at_commit(wired, monkeypatch, changed):
+    from database.conversation_effect_fence import GoConversationEffectSource
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    _, lock, _ = wired
+    user = ('users', UID)
+    source = (*user, 'conversations', 'trigger')
+    client = StrictFirestore(
+        {
+            user: {'ai_user_profile': {}},
+            source: {
+                'finalization_engine': 'go',
+                'finalization_owner_epoch': 2,
+                'finalization_job_id': 'claimed-job',
+                'finalization_revision': 3,
+                'sync_content_revision': 4,
+            },
+        }
+    )
+
+    def synthesize(*args, **kwargs):
+        client.rows[source].update(changed)
+        return ProfileSynthesis(profile_text='Fixture profile', data_sources_used=['memories'], item_count=1)
+
+    monkeypatch.setattr(refresh.users_db, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(refresh.users_db, 'write_ai_user_profile_if_unchanged', REAL_PROFILE_WRITE)
+    monkeypatch.setattr(refresh.redis_db, 'settle_ai_profile_auto_cooldown', lambda *a, **k: False)
+    monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', synthesize)
+
+    effect_source = GoConversationEffectSource('trigger', 4, 2, 'claimed-job', 3)
+    outcome = refresh.refresh_for_finalization(UID, effect_source=effect_source)
+    assert outcome == ('source_fenced' if changed else 'written')
+    assert bool(client.rows[user]['ai_user_profile']) is not bool(changed)
+    assert lock.released == 1
 
 
 # Save the Redis adapters before the cadence fixture replaces them.

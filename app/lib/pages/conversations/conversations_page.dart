@@ -12,6 +12,8 @@ import 'dart:async';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
+import 'package:omi/providers/device_provider.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:flutter/services.dart';
 
 import 'package:provider/provider.dart';
@@ -23,12 +25,16 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/activity/activity_page.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/pages/conversations/home/home_locked_row.dart';
+import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
+import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
+import 'package:omi/pages/conversations/home/home_sample_conversation.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home_rows_health.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
@@ -46,20 +52,23 @@ import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart' show ConversationTileState;
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_words_log.dart';
 import 'package:omi/services/live_preview/speech_after_end.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/local_day_rollover.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
+import 'package:omi/pages/held_audio/allowance_block_observation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 String _conversationDateRangeLabel(BuildContext context, DateTime start, DateTime? end) {
   final dates = OmiDateFormat.of(context);
@@ -82,6 +91,7 @@ typedef _HomeSnapshot = ({
   bool showsPendingFinishOnHome,
   bool hasActiveHomeFilter,
   bool showStarredOnly,
+  bool showFiltered,
   DateTime? selectedStartDate,
   DateTime? selectedEndDate,
   bool isSelectionModeActive,
@@ -106,6 +116,7 @@ _HomeSnapshot _homeSnapshot(ConversationProvider c, LocalRecordingsProvider r) =
       showsPendingFinishOnHome: c.showsPendingFinishOnHome,
       hasActiveHomeFilter: c.hasActiveHomeFilter,
       showStarredOnly: c.showStarredOnly,
+      showFiltered: c.showDiscardedConversations,
       selectedStartDate: c.selectedStartDate,
       selectedEndDate: c.selectedEndDate,
       isSelectionModeActive: c.isSelectionModeActive,
@@ -134,8 +145,6 @@ String conversationLoadMoreFilterKey({
   required DateTime? endDate,
   required bool starredOnly,
   required bool discarded,
-  required bool shortOnly,
-  required int shortThreshold,
 }) =>
     [
       query,
@@ -145,15 +154,21 @@ String conversationLoadMoreFilterKey({
       endDate?.toIso8601String() ?? '',
       starredOnly,
       discarded,
-      shortOnly,
-      shortThreshold,
     ].join('|');
 
 /// Home: one prompt at most, then every day newest first, its live row and rows, loading more as it
 /// scrolls. Search, folders, starred and places live in the search overlay the header's search
 /// button opens.
 class ConversationsPage extends StatefulWidget {
-  const ConversationsPage({super.key, this.requestInitialLoad = true, this.pendingWork, this.openDaySummary});
+  /// Test-only: how many Home row widgets were built.
+  static int rowWidgetBuilds = 0;
+
+  const ConversationsPage({
+    super.key,
+    this.requestInitialLoad = true,
+    this.pendingWork,
+    this.openDaySummary,
+  });
 
   /// Production stays true. Widget tests that already call
   /// [ConversationProvider.getInitialConversations] inside `runAsync` pass
@@ -191,6 +206,8 @@ class _ConversationsPageState extends State<ConversationsPage>
   String? _loadMoreFilterKey;
   String? _lastLoadMoreRequestKey;
   bool _isBootstrapping = true;
+  bool _cacheReadPending = false;
+  bool _cachedRowsPainted = false;
   bool _homeTabActive = true;
   bool _wasBackgrounded = false;
 
@@ -248,7 +265,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     if (want) {
       // Skip ticks while a pushed page (a conversation, settings) covers Home.
       _v3!.watch(
-        when: () => mounted && (ModalRoute.of(context)?.isCurrent ?? true),
+        when: () => mounted && OmiPanes.isVisible(context),
         // X7: a row that went to transcribing or writing within the last hour re-reads the recent
         // rows on the same 15 s tick. An older stuck row no longer keeps the list re-reading.
         rowsPending: () =>
@@ -257,13 +274,37 @@ class _ConversationsPageState extends State<ConversationsPage>
                 ConversationsV3Provider.recentlyMidPipeline(
                   context.read<ConversationProvider>().conversations,
                   clock.now(),
-                ).isNotEmpty),
+                ).isNotEmpty ||
+                _firstRecordingDue()),
         refreshRows: _refreshRecentV3Rows,
       );
     } else {
       _v3?.unwatch();
       _stopV3Quick();
     }
+  }
+
+  /// Whether Home's own view has a conversation row, as last built; null under a search or filter.
+  bool? _hasConversationRow;
+
+  /// Bounded re-reads under way. On a list that has loaded they show nothing until they land.
+  int _quietReads = 0;
+
+  /// The setup ends the first recording before Home exists, so no live row closes here to say it is
+  /// coming, and the server can list it minutes later. While Home has no row at all it looks on its
+  /// tick, a fixed number of times.
+  bool _firstRecordingDue() {
+    final v3 = _v3;
+    final hasRow = _hasConversationRow;
+    if (v3?.firstRecordingEndedAt == null || hasRow == null || _isBootstrapping) return false;
+    if (hasRow) {
+      v3!.firstRecordingFound();
+      return false;
+    }
+    // A second read would drop the answer of a slow one still under way.
+    return _quietReads == 0 &&
+        !context.read<ConversationProvider>().conversationsLoadFailed &&
+        v3!.takeFirstRecordingRead();
   }
 
   /// Re-reads the rows that can be changing (created since the earliest recent pending row, the
@@ -273,11 +314,15 @@ class _ConversationsPageState extends State<ConversationsPage>
     if (!mounted) return Future.value();
     final provider = context.read<ConversationProvider>();
     final now = clock.now();
-    return provider.refreshRecentConversations(ConversationsV3Provider.recentRefreshSince([
-      ...touched,
-      for (final row in ConversationsV3Provider.recentlyMidPipeline(provider.conversations, now)) row.createdAt,
-      for (final row in provider.processingConversations) row.createdAt,
-    ], now));
+    _quietReads++;
+    return provider
+        .refreshRecentConversations(ConversationsV3Provider.recentRefreshSince([
+          ...touched,
+          if (_v3?.firstRecordingEndedAt case final at?) at.subtract(const Duration(minutes: 10)),
+          for (final row in ConversationsV3Provider.recentlyMidPipeline(provider.conversations, now)) row.createdAt,
+          for (final row in provider.processingConversations) row.createdAt,
+        ], now))
+        .whenComplete(() => _quietReads--);
   }
 
   void _stopV3Quick() {
@@ -306,7 +351,7 @@ class _ConversationsPageState extends State<ConversationsPage>
             return;
           }
           // Covered by another page (the live page re-reads for itself): skip, as the 15 s read does.
-          if (ModalRoute.of(context)?.isCurrent == false) return;
+          if (!OmiPanes.isVisible(context)) return;
           unawaited(v3.refresh());
         });
       }
@@ -390,6 +435,15 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   PendingWorkStore get _pendingWork => widget.pendingWork ?? PendingWorkStore.instance;
 
+  void _onSampleFlag() {
+    if (mounted) setState(() {});
+  }
+
+  void _dismissSample(String uid) {
+    unawaited(HomeSampleConversation.retire(uid));
+    if (mounted) setState(() {});
+  }
+
   /// Rebuilds rows whose in-progress state can pass its deadline with nothing else changing.
   Timer? _deadlineTicker;
 
@@ -402,9 +456,21 @@ class _ConversationsPageState extends State<ConversationsPage>
     _wasBackgrounded = lifecycle == AppLifecycleState.paused || lifecycle == AppLifecycleState.hidden;
     _scheduleDayRollover();
     _deadlineTicker = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted && TickerMode.valuesOf(context).enabled) setState(() {});
+      if (!mounted || !TickerMode.valuesOf(context).enabled) return;
+      final life = WidgetsBinding.instance.lifecycleState;
+      if (life == AppLifecycleState.paused || life == AppLifecycleState.hidden || life == AppLifecycleState.detached) {
+        return;
+      }
+      setState(() {});
     });
     unawaited(_pendingWork.refresh());
+    HomeSampleConversationGate.listenable.addListener(_onSampleFlag);
+    // v3 Home knows its mode from the first frame, so a cache this account wrote holds the skeleton
+    // from then on. The other Homes learn theirs from a read, and keep the skeleton.
+    final conversations = context.read<ConversationProvider>();
+    _cacheReadPending = widget.requestInitialLoad &&
+        context.read<ConversationsV3Provider?>()?.v3 == true &&
+        conversations.hasCachedRowsToShow;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       _v3 = context.read<ConversationsV3Provider?>();
@@ -412,14 +478,17 @@ class _ConversationsPageState extends State<ConversationsPage>
       final conversationProvider = context.read<ConversationProvider>();
       try {
         if (widget.requestInitialLoad) {
+          // v3 Home: last session's rows go up first, and the page replaces them in place (SCA-5606).
+          await _paintCachedRows(conversationProvider);
+          if (!mounted) return;
           await conversationProvider.getInitialConversations(checkDailySummaries: false);
           if (!mounted) return;
           _scheduleDeferred(conversationProvider.checkHasDailySummaries);
         }
       } catch (error, stack) {
-        // A failed read is the list's own error state; a throw is unexpected, and still says so.
+        // An unexpected exception needs a retry only when Home has nothing saved to show.
         Logger.error('Initial Home conversations failed: $error\n$stack');
-        if (mounted) {
+        if (mounted && conversationProvider.conversations.isEmpty) {
           OmiFeedback.error(
             context,
             context.l10n.couldNotRefreshConversations,
@@ -435,6 +504,28 @@ class _ConversationsPageState extends State<ConversationsPage>
         }
       }
     });
+  }
+
+  /// v3 Home's stand-in for the skeleton (SCA-5606): last session's rows, when this account cached
+  /// any, read before the first page is asked for. A read that fails or finds nothing costs the
+  /// reader nothing: the skeleton stays until the page lands, which reports its own result.
+  Future<void> _paintCachedRows(ConversationProvider provider) async {
+    var painted = false;
+    try {
+      if (_v3?.v3 == true) {
+        painted = await provider.showCachedConversations().onError((error, stack) {
+          Logger.error('Reading the cached conversations failed: $error\n$stack');
+          return false;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _cacheReadPending = false;
+          _cachedRowsPainted = painted;
+        });
+      }
+    }
   }
 
   /// Deferred work still waiting to start; cancelled on dispose so Home leaves no timer behind.
@@ -465,8 +556,6 @@ class _ConversationsPageState extends State<ConversationsPage>
       endDate: provider.selectedEndDate,
       starredOnly: provider.showStarredOnly,
       discarded: provider.showDiscardedConversations,
-      shortOnly: provider.showShortConversations,
-      shortThreshold: provider.shortConversationThreshold,
     );
     if (_loadMoreFilterKey != filterKey) {
       _loadMoreFilterKey = filterKey;
@@ -480,7 +569,7 @@ class _ConversationsPageState extends State<ConversationsPage>
       pageOrCount = 'page:${provider.currentSearchPage}';
     } else {
       if (!provider.hasMoreConversations) return false;
-      pageOrCount = 'offset:${provider.conversationServerOffset}';
+      pageOrCount = 'offset:${provider.conversationServerOffset}:${provider.conversationPagingRestarts}';
     }
 
     final requestKey = '$filterKey|$pageOrCount';
@@ -525,6 +614,7 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   @override
   void dispose() {
+    HomeSampleConversationGate.listenable.removeListener(_onSampleFlag);
     if (_v3Watching) _v3?.unwatch();
     _v3Watching = false;
     _stopV3Quick();
@@ -557,15 +647,6 @@ class _ConversationsPageState extends State<ConversationsPage>
           when review.availability != ReviewAvailability.off)
         review.load(),
     ]);
-    // The reader pulled; a refresh that failed says so above the rows it kept (§17.4).
-    if (mounted && convoProvider.conversationsLoadFailed && convoProvider.conversations.isNotEmpty) {
-      OmiFeedback.error(
-        context,
-        context.l10n.couldNotRefreshConversations,
-        actionLabel: context.l10n.tryAgain,
-        onAction: () => unawaited(convoProvider.getInitialConversations()),
-      );
-    }
   }
 
   /// One day's skeleton. Without [showHeader] it continues a day already headed above it.
@@ -632,18 +713,53 @@ class _ConversationsPageState extends State<ConversationsPage>
   }
 
   /// Every row kind on Home, drawn by exactly one widget.
-  Widget _rowWidget(HomeRow row, DateTime date) => switch (row) {
-        HomeLiveRow() => HomeLiveRowView(key: const ValueKey('home_live'), row: row),
-        HomeFinishingRow() => HomeFinishingRowView(key: const ValueKey('home_finishing'), row: row),
-        HomeConversationRow(:final conversation, :final index) => ConversationListItem(
-            key: ValueKey(conversation.id),
-            conversation: conversation,
-            conversationIdx: index,
-            date: date,
-          ),
-        HomeSavedRow(:final recording) => RecordingListItem(key: ValueKey('rec_${recording.id}'), recording: recording),
-        HomeLockedRow() => HomeLockedRowView(key: ValueKey(row.key), row: row),
-      };
+  Widget _rowWidget(HomeRow row, DateTime date) {
+    ConversationsPage.rowWidgetBuilds++;
+    final child = switch (row) {
+      HomeLiveRow() => HomeLiveRowView(key: const ValueKey('home_live'), row: row),
+      HomeFinishingRow() => HomeFinishingRowView(key: const ValueKey('home_finishing'), row: row),
+      HomeConversationRow(:final conversation, :final index) => ConversationListItem(
+          key: ValueKey(conversation.id),
+          conversation: conversation,
+          conversationIdx: index,
+          date: date,
+        ),
+      HomeSavedRow(:final recording) => RecordingListItem(key: ValueKey('rec_${recording.id}'), recording: recording),
+      HomeLockedRow() => HomeLockedRowView(key: ValueKey(row.key), row: row),
+      HomeOlderNotesRow() => HomeOlderNotesRowView(key: ValueKey(row.key), row: row),
+    };
+    final conversation = switch (row) {
+      HomeLiveRow(:final conversation) => conversation,
+      HomeConversationRow(:final conversation) => conversation,
+      _ => null,
+    };
+    final telemetry = context.read<CaptureProvider>().homeRowTelemetry;
+    if (conversation == null || conversation.id == OptimisticProcessingPlaceholder.id || telemetry == null) {
+      return child;
+    }
+
+    final completed = row is HomeConversationRow &&
+        (homeTileState(conversation) == ConversationTileState.done ||
+            (homeTileState(conversation) == null && conversation.status == ConversationStatus.completed));
+    final panes = OmiPanes.controllerOf(context);
+    final route = ModalRoute.of(context);
+    return HomeRowRenderObserver(
+      key: child.key,
+      shouldObserve: () =>
+          mounted &&
+          _homeTabActive &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          (route == null || route.isCurrent || (panes?.isVisible(route) ?? false)) &&
+          telemetry.observes(conversation, completed: completed),
+      onComposited: () {
+        final renderedAtMs = telemetry.elapsedMs();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          telemetry.rowRendered(conversation, completed: completed, renderedAtMs: renderedAtMs);
+        });
+      },
+      child: child,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -657,10 +773,12 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   /// The conversations and recordings Home drew last build, so a row that leaves because it failed
   /// can say where it went.
+  AllowanceBlockPresentation? _heldAllowancePresentation;
+
   Set<String> _shownConversationIds = const {};
   Set<String> _shownSavedIds = const {};
 
-  /// A row the reader could see failed and moved to Activity (SCA-5226): one short toast with View,
+  /// A row the reader could see failed and moved to the Activity log (SCA-5226): one short toast with View,
   /// only while Home is the page on screen. A row that leaves for any other reason (deleted, done,
   /// filtered out) says nothing.
   void _announceRowsLeaving(HomeModel model, Iterable<ServerConversation> known, List<LocalRecording> recordings) {
@@ -686,7 +804,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     final recordingFailed = recordings
         .any((r) => previousSaved.contains(r.id) && !saved.contains(r.id) && r.state == LocalRecordingState.failed);
     if (failed.isEmpty && !recordingFailed) return;
-    if (!(ModalRoute.of(context)?.isCurrent ?? true) || !TickerMode.valuesOf(context).enabled) return;
+    if (!OmiPanes.isVisible(context) || !TickerMode.valuesOf(context).enabled) return;
     final l10n = context.l10n;
     final title = failed.length == 1 ? failed.single.structured.title.trim() : '';
     final message = failed.isEmpty
@@ -697,7 +815,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       OmiFeedback.error(context, message,
-          actionLabel: l10n.view, onAction: () => routeToPage(context, const ActivityPage()));
+          actionLabel: l10n.view, onAction: () => openActivityLog(context, source: 'home_toast'));
     });
   }
 
@@ -707,13 +825,17 @@ class _ConversationsPageState extends State<ConversationsPage>
     final v3 = context.watch<ConversationsV3Provider?>();
     // Only what decides rows: the live row's own content listens for itself, so a capture tick does
     // not rebuild the whole list.
-    final (streaming, captureId, transcribeLater, livePreview) =
-        context.select<CaptureProvider, (bool, String?, bool, LivePreviewController?)>((c) => (
-              EpisodePresentation.streamingSource(c) != null,
+    final (source, captureId, livePreview) =
+        context.select<CaptureProvider, (String?, String?, LivePreviewController?)>((c) => (
+              EpisodePresentation.streamingSource(c),
               c.activeRecordingId,
-              c.isPhoneMicBatchRecording || (SharedPreferencesUtil().batchModeEnabled && c.havingRecordingDevice),
               c.livePreview,
             ));
+    final streaming = source != null;
+    final checking = context.select<DeviceProvider?, bool>(
+            (d) => d?.isConnected == true && d?.connectedDevice?.type == DeviceType.omi) &&
+        !streaming &&
+        !SharedPreferencesUtil().batchModeEnabled;
     // Under vendor_recognizer_on_opened_app the watched lines are the merged ones: the phone's own
     // recogniser's, and the vendor's where it returned nothing.
     if (ReliabilityExperiments.enabled('instant_live_text') ||
@@ -721,16 +843,29 @@ class _ConversationsPageState extends State<ConversationsPage>
       _watchSpeechAfterEnd(livePreview, v3?.listeningSuppressedSince(captureId), captureId);
     }
 
-    // Home's own view: no search, filter or selection. Showing short or discarded conversations widens the
-    // list; it is not a filter, so the live row and saved recordings stay.
+    // Including filtered conversations widens Home and keeps the live row and saved recordings.
     final defaultView = convoProvider.showsPendingFinishOnHome;
     final live = v3?.live;
+    // A cached account-wide live row can outlive a reconnect or a recording
+    // rotation. A new pendant must earn its own status and transcript.
+    final useLocal = context.select<CaptureProvider, bool>((capture) {
+      if (source == 'phone' || checking) return true;
+      if (source == null) return false;
+      if (!capture.pendantCaptureVerified || capture.isPaused || capture.pendantCaptureActionRequired) return true;
+      final verified = capture.verifiedLiveServerRecordingId;
+      final ids = live?.v3?.recordingIds ?? const <String>[];
+      // The successor can be visible before Listen rotates its ID. A closed
+      // verification cannot veto a fresh server window.
+      if (ids.isEmpty) return false;
+      if (ids.every(capture.hasClosedServerRecording)) return true;
+      return verified != null && !capture.hasClosedServerRecording(verified) && !ids.contains(verified);
+    });
     final liveRemoved = live != null &&
         (live.discarded ||
             convoProvider.memoriesToDelete.containsKey(live.id) ||
             SharedPreferencesUtil().isConversationDeleteConfirmed(live.id));
 
-    // The finish row after End, until the server's own row for it is listed or it settles.
+    // The finish row after End, until the server's own row for it is visible on Home or it settles.
     final manualFinish = v3?.finishRow;
     if (v3 != null && v3.takeHomeReconcile()) {
       // An accepted finish reached its deadline: read the list once, wherever the reader is.
@@ -748,7 +883,11 @@ class _ConversationsPageState extends State<ConversationsPage>
             .where((c) => !finishFeedback || c.id != OptimisticProcessingPlaceholder.id)
         : const <ServerConversation>[];
     final terminalFinish = manualFinish == null ? null : v3!.finishTerminalMatch(convoProvider.conversations);
-    final finishHandedOff = manualFinish != null && v3!.finishHasSuccessor(listedNow.where(listedOnHome));
+    // The server's row takes over as soon as Home shows it, from the list or the processing rows the
+    // list has not caught up with: it says its own step, and Finishing up… never sits beside it.
+    final finishHandedOff = manualFinish != null &&
+        v3!.finishHasSuccessor([...listedNow, ...processing]
+            .where((c) => listedOnHome(c, showFiltered: convoProvider.showDiscardedConversations)));
     final finishSettled = finishHandedOff || terminalFinish != null;
     final showFinish = defaultView && manualFinish != null && !finishSettled;
     if (manualFinish != null && finishSettled) {
@@ -761,7 +900,8 @@ class _ConversationsPageState extends State<ConversationsPage>
           PhoneCallState.active || PhoneCallState.connecting || PhoneCallState.ringing => true,
           _ => false,
         });
-    final usage = context.watch<UsageProvider?>()?.subscription;
+    final usageProvider = context.watch<UsageProvider?>();
+    final usage = usageProvider?.subscription;
     final held =
         defaultView ? lockedHeldRecordings(usage?.heldAudio, usage?.processingBacklog) : const <HeldAudioRecording>[];
     final heldMore = defaultView ? lockedHeldMore(usage?.heldAudio, usage?.processingBacklog) : 0;
@@ -770,12 +910,13 @@ class _ConversationsPageState extends State<ConversationsPage>
     final model = buildHome(HomeInputs(
       now: now,
       listed: [...listedNow, ...processing],
+      showFiltered: convoProvider.showDiscardedConversations,
       defaultView: defaultView,
       live: liveRemoved ? null : live,
       // The owner deleted the conversation in progress: nothing stands in for it.
-      streaming: streaming && !liveRemoved,
+      streaming: (streaming || checking) && (!liveRemoved || source == 'phone'),
+      preferLocalCapture: useLocal,
       callActive: callActive,
-      transcribeLater: transcribeLater,
       listeningSuppressed: v3?.suppressListeningAfterFinish(captureId) ?? false,
       finishing: showFinish ? manualFinish : null,
       saved: recordings.recordings,
@@ -798,43 +939,145 @@ class _ConversationsPageState extends State<ConversationsPage>
         ));
 
     final apiPhase = convoProvider.apiViewState.phase;
-    final showTypedStatus = apiPhase == ApiViewPhase.error ||
-        apiPhase == ApiViewPhase.locked ||
+    final showAccessStatus = apiPhase == ApiViewPhase.locked ||
         apiPhase == ApiViewPhase.terminal ||
-        apiPhase == ApiViewPhase.authenticationRequired ||
-        apiPhase == ApiViewPhase.empty;
-    final loading = convoProvider.isLoadingConversations ||
+        apiPhase == ApiViewPhase.authenticationRequired;
+    // A read has landed (before the first one the phase is data too, with none).
+    final listRead =
+        apiPhase == ApiViewPhase.empty || (apiPhase == ApiViewPhase.data && convoProvider.apiViewState.data != null);
+    final loading = (convoProvider.isLoadingConversations && !(listRead && _quietReads > 0)) ||
         convoProvider.isFetchingConversations ||
         convoProvider.isAwaitingInitialFetchRetry;
     final hasListRows = model.rows.any((r) => r is! HomeLiveRow && r is! HomeFinishingRow);
 
     if (defaultView) HomeRowsHealth.note(model.rows.length);
 
+    if (usageProvider?.showSubscriptionUI != true ||
+        allowanceExhaustionReason(usage) == null ||
+        !model.rows.any((row) => row is HomeLockedRow)) {
+      _heldAllowancePresentation = null;
+    } else {
+      _heldAllowancePresentation ??= AllowanceBlockPresentation();
+    }
+    final heldPresentation = _heldAllowancePresentation;
     // Flatten the model into list items: a header per day, then its rows.
-    final items = <Widget>[];
+    // List rows are built when the sliver lays them out, not all of history on every rebuild.
+    Widget? todayHeader;
+    final todayCapture = <Widget>[];
+    final items = <Widget Function()>[];
+    var lockedToday = false;
     for (final (dayIndex, day) in model.days.indexed) {
       final isFirst = dayIndex == 0;
       final isToday = day.date == homeDay(now);
-      items.add(defaultView && !isToday
+      final todaySection = defaultView && isToday;
+      final header = defaultView && !isToday
           ? DaySummaryHeader(
               key: ValueKey('date_${day.date.toIso8601String()}'),
               date: day.date,
               isFirst: isFirst,
               open: widget.openDaySummary,
             )
-          : DateListItem(key: ValueKey('date_${day.date.toIso8601String()}'), date: day.date, isFirst: isFirst));
-      for (final row in day.rows) {
-        items.add(_rowWidget(row, day.date));
+          : DateListItem(key: ValueKey('date_${day.date.toIso8601String()}'), date: day.date, isFirst: isFirst);
+      if (todaySection) {
+        todayHeader = header;
+      } else {
+        items.add(() => header);
       }
-      items.add(const SizedBox(height: 10));
+      for (final row in day.rows) {
+        if (todaySection && row is HomeLockedRow) lockedToday = true;
+        if (todaySection && (row is HomeLiveRow || row is HomeFinishingRow)) {
+          todayCapture.add(_rowWidget(row, day.date));
+          continue;
+        }
+        items.add(() {
+          final child = _rowWidget(row, day.date);
+          return row is HomeLockedRow && heldPresentation != null
+              ? AllowanceBlockObservation(
+                  key: child.key,
+                  subscription: usage,
+                  source: AllowanceBlockShownSource.heldAudio,
+                  presentation: heldPresentation,
+                  isVisible: () => mounted && _homeTabActive,
+                  child: child,
+                )
+              : child;
+        });
+      }
+      items.add(() => const SizedBox(height: 10));
     }
 
+    // The sample conversation: drawn here only, never a conversation in any provider or count.
+    final sampleUid = SharedPreferencesUtil().uid;
+    var sampleRetired = HomeSampleConversation.retired(sampleUid);
+    final hasConversationRow =
+        model.rows.any((r) => r is HomeConversationRow || r is HomeLockedRow || r is HomeOlderNotesRow);
+    _hasConversationRow = defaultView && !convoProvider.hasActiveHomeFilter ? hasConversationRow : null;
+    if (!sampleRetired && hasConversationRow) {
+      // A real conversation is on Home: the sample is gone for good on this account. The list alone does
+      // not say so: it can hold the conversation in progress, or a hidden one, before any row is drawn.
+      sampleRetired = true;
+      unawaited(HomeSampleConversation.retire(sampleUid));
+    }
+    // Everything but the flag: only then does Home ask for it (own request, once per 15 minutes).
+    final sampleEligible = HomeSampleConversation.shows(
+      flagOn: true,
+      retired: sampleRetired,
+      defaultView: defaultView,
+      filtered: convoProvider.hasActiveHomeFilter,
+      // Nothing in it is a row (hasListRows): the server can answer with the open conversation only.
+      loadedEmpty: !_isBootstrapping && listRead,
+      loading: loading,
+      loadFailed: convoProvider.conversationsLoadFailed,
+      hasListRows: hasListRows,
+      conversations: processing.length,
+      explainingRecording: convoProvider.homeEmptyExplanation != HomeEmptyExplanation.none,
+    );
+    if (sampleEligible) WidgetsBinding.instance.addPostFrameCallback((_) => HomeSampleConversationGate.refreshIfDue());
+    // Until this session's answer says on, Home is today's Home.
+    final showSample = sampleEligible && HomeSampleConversationGate.enabled;
+    if (showSample) WidgetsBinding.instance.addPostFrameCallback((_) => HomeSampleConversation.noteShown(sampleUid));
+
+    // Clears the floating chat bar, or the taller merge action bar that replaces it in selection mode;
+    // both sit on top of the same system inset.
+    final bottomClearance = convoProvider.isSelectionModeActive
+        ? 160 + homeBottomInset(context)
+        : OmiPanes.askOmiBeside(context)
+            ? homeBottomClearance(context)
+            : homeChatBarClearance(context);
+
+    // An Omi capture row is all Home shows: nothing listed, no call, finish, filter or explanation.
+    // Whether that capture is listening right now is the hint's own select (HomeListeningHint).
+    final liveRow = model.rows.length == 1 ? model.rows.single : null;
+    final omiCaptureOnly = streaming &&
+        !hasListRows &&
+        defaultView &&
+        !callActive &&
+        !convoProvider.hasActiveHomeFilter &&
+        convoProvider.homeEmptyExplanation == HomeEmptyExplanation.none &&
+        liveRow is HomeLiveRow &&
+        liveRow.kind == HomeLiveKind.capture &&
+        !(v3?.suppressListeningAfterFinish(captureId) ?? false);
+
     final Widget body;
-    if (_isBootstrapping && !hasListRows) {
+    // The listening hint goes in Today's box, right under the row it explains.
+    var listeningHint = false;
+    if (showSample) {
+      listeningHint = omiCaptureOnly;
+      // Under the Listening row when one is open. The list itself is still empty: the empty
+      // state's typed key stays on it. The sample is not a conversation: the listening hint still
+      // shows, in Today's box under that row.
+      body = SliverToBoxAdapter(
+        child: KeyedSubtree(
+          key: const ValueKey('omi.conversations.empty'),
+          child: HomeSampleConversationRow(onDismiss: () => _dismissSample(sampleUid)),
+        ),
+      );
+    } else if (_cacheReadPending && !hasListRows) {
+      body = const SliverToBoxAdapter(child: SizedBox.shrink());
+    } else if (_isBootstrapping && !hasListRows) {
       body = _buildLoadingShimmer();
     } else if (!hasListRows &&
-        showTypedStatus &&
-        apiPhase != ApiViewPhase.empty &&
+        (showAccessStatus || apiPhase == ApiViewPhase.error) &&
         !convoProvider.hasActiveHomeFilter) {
       body = SliverFillRemaining(
         hasScrollBody: false,
@@ -842,6 +1085,11 @@ class _ConversationsPageState extends State<ConversationsPage>
       );
     } else if (!hasListRows && loading) {
       body = _buildLoadingShimmer();
+    } else if (omiCaptureOnly) {
+      // Only an Omi's Listening row, nothing listed yet: say when the conversation shows up (flag
+      // home-empty-listening-hint; off keeps the row alone).
+      listeningHint = true;
+      body = const SliverToBoxAdapter(child: SizedBox.shrink());
     } else if (!hasListRows && !model.isEmpty) {
       // Only the live row (or Finishing…): it opens Today on its own, with no hero under it.
       body = const SliverToBoxAdapter(child: SizedBox.shrink());
@@ -879,8 +1127,9 @@ class _ConversationsPageState extends State<ConversationsPage>
     } else {
       body = SliverList(
         delegate: SliverChildBuilderDelegate(childCount: items.length + 1, (context, index) {
-          if (index < items.length) return items[index];
-          if (convoProvider.isLoadingConversations) return _buildLoadMoreShimmer();
+          if (index < items.length) return items[index]();
+          final replacingCache = _cachedRowsPainted && (_isBootstrapping || convoProvider.conversationsLoadFailed);
+          if (convoProvider.isLoadingConversations && !replacingCache) return _buildLoadMoreShimmer();
           // A failed older page ends the list with one quiet line, not silence (X6); scrolling does
           // not retry it on its own.
           if (convoProvider.loadMoreFailed) {
@@ -915,22 +1164,31 @@ class _ConversationsPageState extends State<ConversationsPage>
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            // At most one prompt: payment, then device, then voice profile, then Review.
-            if (defaultView) const SliverToBoxAdapter(child: HomePromptSlot()),
+            // The prompt comes first under Today, followed by capture status and saved conversations.
+            if (defaultView)
+              SliverToBoxAdapter(
+                child: Column(children: [
+                  if (todayHeader != null) todayHeader,
+                  HomePromptHeading(
+                    key: const ValueKey('today_prompt'),
+                    heading: todayHeader == null ? DateListItem(date: homeDay(now), isFirst: true) : null,
+                    child: lockedToday ? const HomePromptSlot(lockedToday: true) : const HomePromptSlot(),
+                  ),
+                  ...todayCapture,
+                  // Not const: rebuilt with Home, so Home's one-minute rebuild can ask for its rule again.
+                  // ignore: prefer_const_constructors
+                  if (listeningHint) HomeListeningHint(),
+                ]),
+              ),
+            // The phone mic's explicit Start, only while nothing captures: the live row replaces it.
             // A live capture (or a finish) with nothing else listed yet still opens Today.
-            if (!hasListRows && model.days.isNotEmpty) SliverList(delegate: SliverChildListDelegate([...items])),
-            if (hasListRows && showTypedStatus && apiPhase != ApiViewPhase.empty)
+            if (!hasListRows && model.days.isNotEmpty)
+              SliverList(delegate: SliverChildListDelegate([for (final item in items) item()])),
+            // A failed refresh keeps saved rows usable. Only access changes need a notice here.
+            if (hasListRows && showAccessStatus)
               SliverToBoxAdapter(child: ConversationApiStatus(provider: convoProvider)),
             body,
-            // Clears the floating chat bar, or the taller merge action bar that replaces it in
-            // selection mode; both sit on top of the same system inset.
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: convoProvider.isSelectionModeActive
-                    ? 160 + homeBottomInset(context)
-                    : homeChatBarClearance(context),
-              ),
-            ),
+            SliverToBoxAdapter(child: SizedBox(height: bottomClearance)),
           ],
         ),
       ),

@@ -94,6 +94,7 @@ export const FEATURE_CLASS: Record<string, FeatureClass> = {
 
   // Extraction-shaped, shared across platforms.
   conv_action_items: "sharedExtraction",
+  spoken_task_dates: "sharedExtraction",
   conv_structure: "sharedExtraction",
   conv_app_result: "sharedExtraction",
   daily_summary: "sharedExtraction",
@@ -327,6 +328,12 @@ async function computeDay(date: string): Promise<GatewayLedgerDay | null> {
 export async function fetchGatewayLedgerDays(
   dates: string[]
 ): Promise<GatewayLedgerDay[] | null> {
+  // Back-stamped attempts expire after 30 days. Exclude incomplete UTC
+  // days before even reading the cache, including entries from older readers.
+  const oldest = new Date();
+  oldest.setUTCDate(oldest.getUTCDate() - 29);
+  const firstComplete = formatDate(oldest);
+  dates = dates.filter((date) => date >= firstComplete);
   if (dates.length === 0) return null;
   const cutoff = volatileCutoff();
 

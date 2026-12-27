@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import wait
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -24,7 +24,7 @@ from database import conversations_v3
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline import live
 from utils.conversations.v3 import fast_finish
-from utils.executors import get_fast_finish_chunk_executor
+from utils.executors import FAST_FINISH_CHUNK_WORKERS, MonitoredThreadPoolExecutor, get_fast_finish_chunk_executor
 from utils.stt import language_gate, pre_recorded, prerecorded_deadline
 
 UID = 'owner-uid-0000000000000000000'
@@ -511,10 +511,15 @@ def test_a_long_pass_keeps_at_most_its_smaller_window_in_flight():
 def test_a_slow_long_pass_does_not_starve_a_concurrent_short_finish():
     long_unit, long_read = recording(4000, offset=0)
     short_unit, short_read = recording(200, offset=5000)
-    blocked, release = threading.Event(), threading.Event()
+    filled, release = threading.Event(), threading.Event()
 
     def stall(provider):
-        blocked.set()
+        # The provider increments in_flight before calling hold; wait for the whole long window so
+        # worker spin-up does not race the concurrent short pass.
+        with provider.lock:
+            full = provider.in_flight >= fast_finish.LONG_PASS_WINDOW
+        if full:
+            filled.set()
         release.wait(10)
 
     slow = Provider(hold=stall)
@@ -522,7 +527,7 @@ def test_a_slow_long_pass_does_not_starve_a_concurrent_short_finish():
     thread = threading.Thread(target=lambda: results.update(long=run([long_unit], long_read, slow)[0]))
     thread.start()
     try:
-        assert blocked.wait(5)
+        assert filled.wait(5)
         started = time.monotonic()
         outcome, segments = run([short_unit], short_read, Provider())
         # Written while every long request is still stalled.
@@ -693,15 +698,15 @@ class _Store:
         return None  # the batch privacy fence allows
 
 
-def _admit(monkeypatch, units, *, hold=None):
+def _admit(monkeypatch, units, *, on_start=None):
     """Admission's hook with a fake pass; returns the started conversation ids, in order."""
     live._FAST_FINISH_STARTED.clear()
     started = []
 
     def fake_run(uid, cid, *args, **kwargs):
         started.append(cid)
-        if hold is not None:
-            hold.wait(5)
+        if on_start is not None:
+            on_start(cid)
         return 'written'
 
     monkeypatch.setattr(fast_finish, 'run', fake_run)
@@ -713,15 +718,13 @@ def _admit(monkeypatch, units, *, hold=None):
     return started
 
 
-def _admit_all(cids_units, release=None, before=None):
+def _admit_all(cids_units, before=None):
     async def admit():
         for cid, units in cids_units:
             await live._manual_finish_admitted(_Store(), UID, cid, row(), units, object(), b'k')
         if before is not None:
             await asyncio.sleep(0.05)
             before()
-        if release is not None:
-            release.set()
         await asyncio.gather(*list(live._FAST_FINISH_TASKS))
         await asyncio.sleep(0)
 
@@ -780,16 +783,34 @@ def test_a_refused_long_finish_is_counted_before_any_slot(monkeypatch, percent, 
     assert fast_finish.OUTCOMES.labels('busy')._value.get() == before['busy']
 
 
-def test_a_long_pass_never_takes_a_short_finish_slot(monkeypatch):
+async def test_a_long_pass_never_takes_a_short_finish_slot(monkeypatch):
     long_unit, _ = recording(1800)
     short_unit, _ = recording(200)
+    long_started = asyncio.Event()
     release = threading.Event()
-    started = _admit(monkeypatch, [long_unit], hold=release)
-    before = fast_finish.OUTCOMES.labels('busy')._value.get()
-    _admit_all([('long-1', [long_unit]), ('long-2', [long_unit]), ('short-1', [short_unit])], release)
-    # One long pass at a time; the other is busy; the short Finish ran beside the first.
-    assert sorted(started)[1:] == ['short-1'] and sorted(started)[0] in {'long-1', 'long-2'}
-    assert fast_finish.OUTCOMES.labels('busy')._value.get() == before + 1
+    loop = asyncio.get_running_loop()
+
+    def hold_first(cid):
+        if cid == 'long-1':
+            loop.call_soon_threadsafe(long_started.set)
+            assert release.wait(10), 'first long pass was never released'
+
+    started = _admit(monkeypatch, [long_unit], on_start=hold_first)
+    busy = fast_finish.OUTCOMES.labels('busy')
+    before = busy._value.get()
+    await live._manual_finish_admitted(_Store(), UID, 'long-1', row(), [long_unit], object(), b'k')
+    (first,) = live._FAST_FINISH_TASKS
+    try:
+        # The first pass now owns the long slot. Keep it occupied until both contenders finish.
+        await asyncio.wait_for(long_started.wait(), timeout=5)
+        await live._manual_finish_admitted(_Store(), UID, 'long-2', row(), [long_unit], object(), b'k')
+        await live._manual_finish_admitted(_Store(), UID, 'short-1', row(), [short_unit], object(), b'k')
+        await asyncio.gather(*(live._FAST_FINISH_TASKS - {first}))
+        assert started == ['long-1', 'short-1']
+        assert busy._value.get() == before + 1
+    finally:
+        release.set()
+        await first
 
 
 def test_a_short_finish_waits_briefly_for_a_slot_instead_of_answering_busy(monkeypatch):
@@ -1119,28 +1140,44 @@ def test_a_row_without_a_start_leaks_no_long_reservation():
     assert outcome == 'error' and used() == 0
 
 
-def test_an_early_stop_takes_no_retry_and_returns_when_running_requests_end():
+def test_an_early_stop_takes_no_retry_and_returns_when_running_requests_end(monkeypatch):
     unit, read = recording(1100)  # four chunks, one round
-    lock, calls = threading.Lock(), []
+    lock, calls, ended = threading.Lock(), [], []
+    other_started = threading.Event()
+    draining = threading.Event()
+    dispatch_wait_started = False
+
+    def wait_for_chunks(futures, **kwargs):
+        nonlocal dispatch_wait_started
+        if 'return_when' in kwargs:
+            dispatch_wait_started = True
+        elif dispatch_wait_started:
+            # Earlier waits also join preflight work. Only this one drains dispatched chunks.
+            draining.set()
+        return wait(futures, **kwargs)
+
+    monkeypatch.setattr(fast_finish, 'wait', wait_for_chunks)
 
     def provider(pcm, language):
         first = next(value for value in values(pcm) if value)
         with lock:
             calls.append(first)
-        # The first chunk fails fast, twice; the others are still running when it has.
-        time.sleep(0.05 if first == 1 else 0.3)
+        if first == 1:
+            assert other_started.wait(5)
+        else:
+            other_started.set()
+            assert draining.wait(5)
+            with lock:
+                ended.append(first)
         raise RuntimeError('provider down')
 
-    started = time.monotonic()
-    outcome, _ = run([unit], read, provider)
-    elapsed = time.monotonic() - started
-    others = [first for first in calls if first != 1]
-    assert outcome == 'provider_error'
-    # The failing chunk took its one retry; the others, failing after the stop, took none (and a
-    # chunk the pool had not started by then sent nothing).
-    assert calls.count(1) == 2 and others and len(others) == len(set(others))
-    # Released as the running requests ended, not at the 45 s deadline plus grace.
-    assert elapsed < 1.0
+    with ThreadPoolExecutor(max_workers=4) as pool, ThreadPoolExecutor(max_workers=1) as coordinator:
+        monkeypatch.setattr(fast_finish, 'get_fast_finish_chunk_executor', lambda: pool)
+        outcome, _ = coordinator.submit(run, [unit], read, provider).result(timeout=6)
+        others = [first for first in calls if first != 1]
+        assert outcome == 'provider_error'
+        assert calls.count(1) == 2 and others and len(others) == len(set(others))
+        assert sorted(ended) == sorted(others)
 
 
 def test_a_privacy_stop_takes_no_retry_either():
@@ -1467,9 +1504,9 @@ def test_a_cancelled_chunk_job_drops_its_buffer_while_it_waits_in_the_queue(monk
     holders = []
 
     class Recording:
-        def submit(self, job, call, holder, *args):
+        def submit(self, in_context, job, call, holder, *args):
             holders.append(holder)
-            return pool.submit(job, call, holder, *args)
+            return pool.submit(in_context, job, call, holder, *args)
 
     monkeypatch.setattr(fast_finish, 'get_fast_finish_chunk_executor', lambda: Recording())
     try:
@@ -2186,8 +2223,14 @@ def test_every_outcome_is_pre_initialised_at_import():
     assert {'long_cap', 'retry_cap', 'deadline', 'provider_error', 'written'} <= outcomes
 
 
-def test_cloud_run_sync_scrapes_the_chunk_metrics():
-    profile = Path(__file__).resolve().parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml'
+@pytest.mark.parametrize('filename', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_integration.yaml'])
+def test_cloud_run_scrapes_the_chunk_metrics(monkeypatch, filename):
+    from utils.stt import long_finish_metrics
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    monkeypatch.setenv('K_REVISION', 'backend-integration-test')
+    fast_finish.register_metrics()
+    profile = Path(__file__).resolve().parents[2] / 'deploy' / filename
     rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
     (rule,) = [r for r in rules if r['action'] == 'keep' and r['sourceLabels'] == ['__name__']]
     for metric in (
@@ -2197,6 +2240,135 @@ def test_cloud_run_sync_scrapes_the_chunk_metrics():
         fast_finish.CHUNK_QUEUE_SECONDS,
         fast_finish.WALL_SECONDS,
         fast_finish.AUDIO_SECONDS,
+        long_finish_metrics.READY,
+        long_finish_metrics.AUDIO,
     ):
-        samples = [s for family in metric.collect() for s in family.samples]
+        # The application disables Prometheus client-created timestamp samples.
+        samples = [s for family in metric.collect() for s in family.samples if not s.name.endswith('_created')]
         assert samples and all(re.fullmatch(rule['regex'], s.name) for s in samples)
+
+
+def test_idle_integration_revisions_expose_long_finish_telemetry(monkeypatch):
+    from prometheus_client import generate_latest
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    for revision in ('backend-integration-old', 'backend-integration-new'):
+        monkeypatch.setenv('K_REVISION', revision)
+        fast_finish.register_metrics()
+        scrape = generate_latest().decode()
+        assert f'omi_conversations_v3_fast_finish_scrape_ready{{app_revision="{revision}"}} 1.0' in scrape
+        assert 'provider_audio_seconds_total{attempt="fallback",billing="billable",provider="soniox"}' in scrape
+        assert 'fast_finish_seconds_count{stage="provider"}' in scrape
+
+
+def test_long_chunk_attempt_and_soniox_fallback_scopes(monkeypatch):
+    from utils.stt import long_finish_metrics, soniox_batch
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    initial = long_finish_metrics.AUDIO.labels('soniox', 'initial', 'unknown')
+    retry = long_finish_metrics.AUDIO.labels('modulate', 'retry', 'billable')
+    fallback = long_finish_metrics.AUDIO.labels('modulate', 'fallback', 'billable')
+    before = initial._value.get(), retry._value.get(), fallback._value.get()
+    sent, stop = fast_finish._Sent(None), threading.Event()
+
+    def soniox(*args, **kwargs):
+        long_finish_metrics.observe('soniox', 1, 'unknown')
+        raise soniox_batch.SonioxBatchError('timeout', submitted=True)
+
+    def default(*args):
+        long_finish_metrics.observe('modulate', 1, 'billable')
+        return []
+
+    def run(call):
+        now = time.monotonic()
+        return fast_finish._chunk_job(call, [b'\0\0' * RATE], 'en', lambda: True, now + 30, now, 'long', sent, stop)
+
+    monkeypatch.setattr(soniox_batch, 'transcribe', soniox)
+    assert run(fast_finish_soniox.first_then(default, MODULATE_ROUTE, time.monotonic() + 30, 16000)) == []
+
+    calls = []
+
+    def same_provider(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError('retry')
+        return default(*args)
+
+    assert run(same_provider) == []
+    deltas = tuple(counter._value.get() - start for counter, start in zip((initial, retry, fallback), before))
+    assert deltas == (1, 1, 1)
+
+
+def test_soniox_spend_stop_defers_pass_without_burn_retry_or_fallback(monkeypatch):
+    from utils.stt import soniox_batch, vendor_guard
+
+    calls = []
+
+    def refused(*args, **kwargs):
+        calls.append(1)
+        raise soniox_batch.SonioxBatchError('admission_refused')
+
+    default = _soniox_setup(monkeypatch, refused)
+    monkeypatch.setattr(vendor_guard, 'record_vendor_burn', lambda *a, **kw: pytest.fail('burn'))
+    monkeypatch.setattr(fast_finish._Sent, 'retry', lambda *a: pytest.fail('retry'))
+    assert _soniox_run(*recording(250)) == ('admission_refused', None)
+    assert len(calls) == 1 and not default
+
+    call = fast_finish_soniox.first_then(default.append, MODULATE_ROUTE, time.monotonic() + 30, 16000)
+    for _ in range(3):
+        with pytest.raises(fast_finish_soniox.AdmissionDeferred):
+            call(b'00', 'en')
+    assert len(calls) == 2 and not default
+
+
+def test_soniox_refusal_stops_concurrent_429_retry_during_upload_cleanup(monkeypatch):
+    import httpx
+    from utils.stt import soniox_batch
+
+    uploading, deleting, release = threading.Event(), threading.Event(), threading.Event()
+    transcribe = soniox_batch.transcribe
+    file_id = '11111111-1111-4111-8111-111111111111'
+
+    def handler(request):
+        if request.method == 'DELETE':
+            deleting.set()
+            assert release.wait(5)
+            return httpx.Response(204)
+        assert request.url.path == '/v1/files'
+        return httpx.Response(201, json={'id': file_id})
+
+    def refuse(*args):
+        raise soniox_batch.AdmissionRefused('funds')
+
+    def soniox(audio, duration, **kwargs):
+        if not uploading.is_set():
+            uploading.set()
+            assert deleting.wait(5)
+            raise soniox_batch.SonioxBatchError('rate_limited', status_code=429)
+        return transcribe(
+            audio,
+            duration,
+            client_factory=lambda **kw: httpx.Client(transport=httpx.MockTransport(handler), **kw),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(soniox_batch, 'authorization', lambda *a, **kw: {})
+    monkeypatch.setattr(soniox_batch, 'before_post', refuse)
+    monkeypatch.setattr(soniox_batch, 'transcribe', soniox)
+    default = []
+    call = fast_finish_soniox.first_then(lambda *args: default.append(1), MODULATE_ROUTE, time.monotonic() + 30, 16000)
+    with ThreadPoolExecutor(2) as pool:
+        limited = pool.submit(call, b'00', 'en')
+        assert uploading.wait(5)
+        refused = pool.submit(call, b'00', 'en')
+        try:
+            with pytest.raises(soniox_batch.SonioxBatchError) as error:
+                limited.result(timeout=5)
+            assert error.value.status_code == 429
+            with pytest.raises(fast_finish_soniox.AdmissionDeferred):
+                call(b'00', 'en')
+            assert not default
+        finally:
+            release.set()
+        with pytest.raises(fast_finish_soniox.AdmissionDeferred):
+            refused.result(timeout=5)

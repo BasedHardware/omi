@@ -426,27 +426,38 @@ void main() {
     expect(card.advances.last.seq, 8);
   }, skip: !ringDrainRecoveryEnabled);
 
-  test('syncAll persists the failure cause, original stack and phase for list and transfer errors', () async {
+  test('syncAll persists the failure cause, original stack and phase for list, transfer and notification errors',
+      () async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     await DebugLogManager.setEnabled(true);
     addTearDown(() => DebugLogManager.setEnabled(false));
     // DebugLogManager caches its log file. Exercise both phases in the same
     // test directory, clearing through its ordered writer between failures.
-    for (final phase in ['list-read', 'transfer']) {
+    for (final phase in ['list-read', 'transfer', if (ringDrainRecoveryEnabled) 'notification']) {
       await DebugLogManager.clear();
       final error = StateError('ring $phase failed');
-      final card = _FakeRingDevice(ringInfo: _info());
+      final malformedPacket = phase == 'notification';
+      final caps = malformedPacket ? RingProtocol.capMaskV1 : 0;
+      final card = _FakeRingDevice(ringInfo: _info(caps: caps, ringId: malformedPacket ? 42 : null), caps: caps);
       if (phase == 'list-read') {
         card.ringInfoError = error;
-      } else {
+      } else if (!malformedPacket) {
         card.readError = error;
       }
       addTearDown(card.controller.close);
       final wal = ringWal()..deviceDownloadFraction = 0.5;
-      final sync = syncWith(_FakeLocalSync(), card, wal);
+      final local = _FakeLocalSync();
+      final sync = syncWith(local, card, wal, firmwareRevision: malformedPacket ? '3.0.24' : null);
 
-      final response = await sync.syncAll();
+      final transfer = sync.syncAll();
+      if (malformedPacket) {
+        await card.readReady;
+        card.emit(_readBegin(5, 1));
+        card.emit(_record()..last = 2); // claims two bytes beyond the record boundary
+        card.emit(_done(0, 6));
+      }
+      final response = await transfer;
 
       // Logging is fire-and-forget in production; wait for the actual persisted record.
       Map<String, dynamic>? failure;
@@ -455,15 +466,28 @@ void main() {
         final lines = logFiles.isEmpty ? <String>[] : await logFiles.first.readAsLines();
         for (final line in lines) {
           final record = jsonDecode(line) as Map<String, dynamic>;
-          if (record['message'] == 'RingStorageSync failed') failure = record;
+          final message = malformedPacket ? 'RingStorageSync notification failed' : 'RingStorageSync failed';
+          if (record['message'] == message) failure = record;
         }
         if (failure == null) await Future<void>.delayed(const Duration(milliseconds: 20));
       }
 
       expect(failure, isNotNull, reason: '$phase failure must retain its diagnostic cause after cleanup');
       expect(failure!['level'], 'ERROR');
-      expect(failure['extra'], {'device': 'devkit-1', 'error': error.toString(), 'phase': phase});
-      expect(failure['stack'], contains('_FakeRingDevice.${phase == 'list-read' ? 'getRingInfo' : 'readRingFromSeq'}'));
+      if (malformedPacket) {
+        expect(failure['extra'], {
+          'device': 'devkit-1',
+          'phase': 'notification',
+          'error_type': 'FormatException',
+          'start_seq': 5,
+          'processed_records': 0,
+        });
+        expect(failure['stack'], contains('decodeCustodyRingAudio'));
+      } else {
+        expect(failure['extra'], {'device': 'devkit-1', 'error': error.toString(), 'phase': phase});
+        expect(
+            failure['stack'], contains('_FakeRingDevice.${phase == 'list-read' ? 'getRingInfo' : 'readRingFromSeq'}'));
+      }
       expect(response, isNotNull);
       expect(response!.newConversationIds, isEmpty);
       expect(response.updatedConversationIds, isEmpty);
@@ -471,6 +495,7 @@ void main() {
       expect(wal.status, WalStatus.miss);
       expect(wal.deviceDownloadFraction, isNull);
       expect(card.advances, isEmpty);
+      expect(local.added, isEmpty);
     }
   });
 

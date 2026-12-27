@@ -13,6 +13,7 @@ from testing.shell import bash_command, bash_path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RUNNER_SOURCE = REPO_ROOT / 'backend' / 'scripts' / 'run-unit-ci.sh'
 TYPECHECK_PREDICATE_SOURCE = REPO_ROOT / 'backend' / 'scripts' / 'needs-typecheck.sh'
+SHARDING_SOURCE = REPO_ROOT / 'backend' / 'scripts' / 'backend_unit_sharding.py'
 
 SORTED_PATHS = [f'tests/unit/test_{index:02d}.py' for index in range(13)]
 GUARD_ENV_LINE = 'test:0.1:1.0:1:not integration and not slow:auto:auto'
@@ -53,11 +54,16 @@ def _write_executable(path: Path, content: str) -> None:
     path.chmod(0o755)
 
 
-@pytest.mark.parametrize('workers', [None, '2'])
-def test_runner_executes_the_same_selected_contract_as_ci(tmp_path, monkeypatch, workers):
+@pytest.mark.parametrize('workers,enforce', [(None, None), ('2', None), (None, '0')])
+def test_runner_executes_the_same_selected_contract_as_ci(tmp_path, monkeypatch, workers, enforce):
     if workers is not None:
         monkeypatch.setenv('BACKEND_PYTEST_WORKERS', workers)
-    guard_env_line = f'test:0.1:1.0:1:not integration and not slow:auto:{workers or "auto"}'
+    # merge_group/main push (BACKEND_UNIT_TIMING_ENFORCE=0) report CPU overruns without failing.
+    monkeypatch.delenv('BACKEND_UNIT_TIMING_ENFORCE', raising=False)
+    if enforce is not None:
+        monkeypatch.setenv('BACKEND_UNIT_TIMING_ENFORCE', enforce)
+    fail_limit = 'inf' if enforce == '0' else '1.0'
+    guard_env_line = f'test:0.1:{fail_limit}:1:not integration and not slow:auto:{workers or "auto"}'
     backend = tmp_path / 'backend'
     scripts = backend / 'scripts'
     scripts.mkdir(parents=True)
@@ -171,6 +177,7 @@ def _sharded_fixture(tmp_path: Path):
     runner = scripts / 'run-unit-ci.sh'
     shutil.copy2(RUNNER_SOURCE, runner)
     runner.chmod(0o755)
+    shutil.copy2(SHARDING_SOURCE, scripts / 'backend_unit_sharding.py')
     predicate = scripts / 'needs-typecheck.sh'
     shutil.copy2(TYPECHECK_PREDICATE_SOURCE, predicate)
     predicate.chmod(0o755)
@@ -443,7 +450,9 @@ def _copy_timing_fixture(backend):
     (backend / 'tests/unit').mkdir(parents=True)
     (backend / 'testing').mkdir()
     shutil.copy2(source / 'tests/conftest.py', backend / 'tests/conftest.py')
+    shutil.copy2(source / 'testing/fast_collect.py', backend / 'testing/fast_collect.py')
     shutil.copy2(source / 'testing/hermetic_network.py', backend / 'testing/hermetic_network.py')
+    shutil.copy2(source / 'testing/import_isolation.py', backend / 'testing/import_isolation.py')
 
 
 def test_call_cpu_subtracts_the_outermost_cold_import(tmp_path):
@@ -493,8 +502,10 @@ def test_warm_import_stays_under_budget():
     ('outcome', 'expected_status', 'expected_attempts', 'cleared'),
     [
         ('clears', 0, ['target', 'sibling', 'target'], True),
-        ('still-slow', 1, ['target', 'sibling', 'target'], False),
+        ('clears-on-last-check', 0, ['target', 'sibling', 'target', 'target'], True),
+        ('still-slow', 1, ['target', 'sibling', 'target', 'target'], False),
         ('assertion', 1, ['target', 'sibling'], False),
+        ('recheck-assertion', 1, ['target', 'sibling', 'target'], False),
         ('mixed', 1, ['target', 'sibling', 'target'], True),
     ],
 )
@@ -521,8 +532,12 @@ def test_cpu(case):
     attempts.write_text(previous + case + '\\n')
     outcome = os.environ['OUTCOME']
     if case == 'target':
-        cpu_clock[0] += 0.08 if outcome in ('clears', 'mixed') and 'target' in previous else 1.08
-        assert outcome != 'assertion', 'fixture assertion'
+        prior_attempts = previous.splitlines().count('target')
+        clears = (outcome in ('clears', 'mixed') and prior_attempts) or (
+            outcome == 'clears-on-last-check' and prior_attempts == 2
+        )
+        cpu_clock[0] += 0.08 if clears else 1.08
+        assert outcome != 'assertion' and not (outcome == 'recheck-assertion' and prior_attempts), 'fixture assertion'
     elif outcome == 'mixed':
         cpu_clock[0] += 1.08
         assert False, 'fixture sibling assertion'
@@ -554,3 +569,4 @@ def test_cpu(case):
     ledger = f'FLAKE-LEDGER timing-guard {test_file}::test_cpu[target with space] 1.080000 0.080000'
     assert (ledger in output) is cleared
     assert ('::warning title=Backend unit timing overrun cleared::' in output) is cleared
+    assert ('Backend fast unit duration guard failures' in output) is (outcome == 'still-slow')

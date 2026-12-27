@@ -123,6 +123,7 @@ def test_discarded_deleted_deferred_or_durably_owned_rows_are_left_alone():
         {'deleted': True},
         {'deferred': True},
         {'finalization_job_id': 'job-1'},
+        {'retained_without_transcription_at': _NOW},
     ):
         assert _close(_at_ceiling(**fence)) == ('owned', []), fence
 

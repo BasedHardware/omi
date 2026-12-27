@@ -1,7 +1,8 @@
 // Recordings that are not conversations yet, and what Omi did on its own: Home's pending row in
-// Today, the On the Way page it opens, the Activity bell in the header and the Activity page.
+// Today, the On the Way page it opens, and the Activity page in Notifications & Display.
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -10,12 +11,10 @@ import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BtDevice, BleAudioCodec;
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/models/sync_state.dart';
-import 'package:omi/pages/activity/activity_page.dart';
-import 'package:omi/pages/activity/activity_seen.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/providers/capture_provider.dart';
@@ -32,10 +31,15 @@ import 'capture.dart';
 
 /// A SyncProvider reporting one fixed offline-sync pipeline state.
 class _SyncAuditProvider extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
-  _SyncAuditProvider({this.wals = const [], this.phase = SyncPhase.idle});
+  _SyncAuditProvider({this.wals = const [], this.phase = SyncPhase.idle, this.failing = false});
 
   final List<Wal> wals;
   final SyncPhase phase;
+
+  /// Uploads keep failing with a server error (David's 56-upload config error).
+  final bool failing;
+  @override
+  bool get uploadsFailing => failing;
 
   @override
   SyncState get syncState =>
@@ -56,8 +60,8 @@ class _SyncAuditProvider extends ChangeNotifier with WalDerivedSyncViews impleme
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-final _now = DateTime.now();
-final _today = DateTime(_now.year, _now.month, _now.day);
+/// The day the app itself shows as Today, read again by every scenario: a test run can pass midnight.
+DateTime get _now => clock.now();
 DateTime _at(int daysAgo, int hour, int minute) => DateTime(_now.year, _now.month, _now.day - daysAgo, hour, minute);
 
 Wal _wal(DateTime start, int minutes, WalStatus status,
@@ -81,32 +85,11 @@ ServerConversation _convo(String id, String title, String emoji, DateTime at, in
       status: ConversationStatus.completed,
     );
 
-final _recaps = [
-  DailySummary(
-    id: 'r1',
-    date: _today.subtract(const Duration(days: 1)).toIso8601String().substring(0, 10),
-    createdAt: _at(0, 4, 10),
-    headline: 'Dashboard Clarity Amid Paperwork',
-    overview: 'A day of dashboards and forms.',
-    dayEmoji: '📊',
-    stats: DayStats(totalConversations: 6, actionItemsCount: 2),
-  ),
-  DailySummary(
-    id: 'r2',
-    date: _today.subtract(const Duration(days: 2)).toIso8601String().substring(0, 10),
-    createdAt: _at(1, 4, 5),
-    headline: 'Wind-Down Paperwork and Hardware Reality',
-    overview: '',
-    dayEmoji: '🔧',
-    stats: DayStats(totalConversations: 4, actionItemsCount: 1),
-  ),
-];
-
-final _todayItems = [
-  _convo('h1', 'Trying Something and Discussing Its QR Code', '🍽️', _at(0, 13, 37), 3),
-  _convo('h2', 'Dinner, AI Demo Day, and Model Feedback', '🍽️', _at(0, 13, 5), 28),
-  _convo('h3', 'Morning Run Notes', '🏃', _at(0, 7, 31), 6),
-];
+List<ServerConversation> get _todayItems => [
+      _convo('h1', 'Trying Something and Discussing Its QR Code', '🍽️', _at(0, 13, 37), 3),
+      _convo('h2', 'Dinner, AI Demo Day, and Model Feedback', '🍽️', _at(0, 13, 5), 28),
+      _convo('h3', 'Morning Run Notes', '🏃', _at(0, 7, 31), 6),
+    ];
 
 /// Home with [items] (today's three conversations by default) and [sync]'s pending
 /// work. With [fetch], Home starts empty and loads its list through it, as on a cold start.
@@ -132,19 +115,13 @@ Future<void> _runHome(
     scaffold: false,
     providers: [
       ChangeNotifierProvider<DeviceProvider>.value(
-        value: AuditDeviceProvider(connected: true, battery: 79, device: auditPendant),
+        value: AuditDeviceProvider(connected: live != AuditLive.idle, battery: 79, device: auditPendant),
       ),
       ChangeNotifierProvider<CaptureProvider>.value(value: AuditCaptureProvider(live)),
       ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
       ChangeNotifierProvider<SyncProvider>.value(value: sync),
     ],
   );
-}
-
-/// An in-memory bell state: last visit yesterday, so this morning's recap is new.
-ActivitySeen _seenYesterday() {
-  var stored = _at(1, 20, 0).millisecondsSinceEpoch;
-  return ActivitySeen(read: () => stored, write: (v) => stored = v);
 }
 
 final _changes = ReviewChangesPage(
@@ -241,7 +218,8 @@ final offlineProcessingScenarios = <AuditScenario>[
     page: 'lib/pages/conversations/conversations_page.dart (ConversationsPage) on Home',
     state: 'Cold start: the list loads while two recordings transcribe, then today\'s three conversations '
         'arrive',
-    run: (a) async {
+    // The clock stands still, so that midnight cannot fall between the conversations and their day header.
+    run: (a) => withClock(Clock.fixed(clock.now()), () async {
       final sync = _SyncAuditProvider(
         wals: [_wal(_at(0, 18, 41), 14, WalStatus.uploaded), _wal(_at(0, 17, 58), 3, WalStatus.uploaded)],
       );
@@ -256,7 +234,7 @@ final offlineProcessingScenarios = <AuditScenario>[
       expect(find.text('Morning Run Notes'), findsOneWidget);
       expect(find.text('Today'), findsOneWidget);
       await a.shot('Today\'s conversations arrive', step: 'loaded');
-    },
+    }),
   ),
   AuditScenario(
     id: 'home-pending-none-today',
@@ -284,9 +262,9 @@ final offlineProcessingScenarios = <AuditScenario>[
   ),
   AuditScenario(
     id: 'device-catching-up-large',
-    title: 'Device: catching up on a large backlog',
+    title: 'Device: a large backlog waiting on the pendant',
     page: 'lib/pages/settings/device_settings.dart (DeviceSettings)',
-    state: 'Three hours saved on Omi; waiting for a connection',
+    state: 'Three hours saved on Omi; nothing is moving it to the phone yet',
     run: (a) async {
       await _runDevice(
           a,
@@ -294,11 +272,85 @@ final offlineProcessingScenarios = <AuditScenario>[
             _wal(_at(0, 15, 0), 70, WalStatus.miss, storage: WalStorage.sdcard),
             _wal(_at(0, 11, 0), 110, WalStatus.miss, storage: WalStorage.sdcard),
           ]));
-      final tile = find.byKey(const Key('device_stat_catching_up'));
+      expect(find.byKey(const Key('device_stat_catching_up')), findsNothing);
+      final tile = find.byKey(const Key('device_stat_on_device'));
       expect(tile, findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(find.descendant(of: tile, matching: find.text('3h')), findsOneWidget);
-      await a.shot('Large backlog is the Catching up tile: a duration, no stage or span');
+      await a.shot('Waiting on the pendant is On Device, not Catching up');
+    },
+  ),
+  AuditScenario(
+    id: 'device-catching-up-transfer',
+    title: 'Device: catching up from the pendant',
+    page: 'lib/pages/settings/device_settings.dart (DeviceSettings)',
+    state: 'Three hours saved on Omi, downloading to the phone right now',
+    run: (a) async {
+      await _runDevice(
+          a,
+          _SyncAuditProvider(phase: SyncPhase.downloadingFromDevice, wals: [
+            _wal(_at(0, 15, 0), 70, WalStatus.miss, storage: WalStorage.sdcard),
+            _wal(_at(0, 11, 0), 110, WalStatus.miss, storage: WalStorage.sdcard),
+          ]));
+      final tile = find.byKey(const Key('device_stat_catching_up'));
+      expect(tile, findsOneWidget);
+      expect(find.descendant(of: tile, matching: find.text('from your Omi')), findsOneWidget);
+      await a.shot('Catching up only while audio moves from the pendant');
+    },
+  ),
+  AuditScenario(
+    id: 'device-not-uploading',
+    title: 'Device: uploads failing with a server error',
+    page: 'lib/pages/settings/device_settings.dart (DeviceSettings)',
+    state: '56 one-minute recordings (1h 23m with a 27 min one) on the phone; every upload fails with a server '
+        'error',
+    run: (a) async {
+      await _runDevice(
+          a,
+          _SyncAuditProvider(failing: true, wals: [
+            for (var i = 0; i < 55; i++) _wal(_at(0, 8, i), 1, WalStatus.miss),
+            _wal(_at(0, 10, 0), 28, WalStatus.miss),
+          ]));
+      final tile = find.byKey(const Key('device_stat_not_uploading'));
+      expect(tile, findsOneWidget);
+      expect(find.descendant(of: tile, matching: find.text('safe on this phone')), findsOneWidget);
+      expect(find.text('Catching up'), findsNothing);
+      await a.shot('A server error reads Not uploading, never waiting or catching up');
+    },
+  ),
+  AuditScenario(
+    id: 'device-not-uploading-transfer',
+    title: 'Device: uploads failing while the pendant transfers',
+    page: 'lib/pages/settings/device_settings.dart (DeviceSettings)',
+    state: 'Uploads fail with a server error while three hours download from the pendant',
+    run: (a) async {
+      await _runDevice(
+          a,
+          _SyncAuditProvider(phase: SyncPhase.downloadingFromDevice, failing: true, wals: [
+            _wal(_at(0, 15, 0), 70, WalStatus.miss, storage: WalStorage.sdcard),
+            _wal(_at(0, 11, 0), 110, WalStatus.miss, storage: WalStorage.sdcard),
+            for (var i = 0; i < 20; i++) _wal(_at(0, 8, i), 1, WalStatus.miss),
+          ]));
+      final tile = find.byKey(const Key('device_stat_not_uploading'));
+      expect(find.descendant(of: tile, matching: find.text('catching up from your Omi')), findsOneWidget);
+      await a.shot('The failure wins the tile and the transfer stays visible');
+    },
+  ),
+  AuditScenario(
+    id: 'device-uploading-copies',
+    title: 'Device: uploads moving, backup copies ignored',
+    page: 'lib/pages/settings/device_settings.dart (DeviceSettings)',
+    state: '20 min of phone audio uploading normally and 15 h of backup copies of saved conversations',
+    run: (a) async {
+      await _runDevice(
+          a,
+          _SyncAuditProvider(wals: [
+            _wal(_at(0, 9, 0), 20, WalStatus.miss),
+            _wal(_at(0, 10, 0), 900, WalStatus.miss)..conversationId = 'h2',
+          ]));
+      expect(find.byKey(const Key('device_stat_uploading')), findsOneWidget);
+      expect(find.textContaining('checked'), findsNothing);
+      await a.shot('Phone uploads are a quiet caption; copies never count');
     },
   ),
   for (final multiple in [false, true])
@@ -317,10 +369,10 @@ final offlineProcessingScenarios = <AuditScenario>[
               startedAt: _at(0, 11, 0),
               durationSeconds: 720),
         ]);
-        expect(find.descendant(of: find.byKey(const Key('device_stat_catching_up')), matching: find.text('12m')),
-            findsOneWidget);
-        await a.shot('Server work stays on the Catching up tile until it finishes');
-        await a.tester.tap(find.byKey(const Key('device_stat_catching_up')));
+        expect(find.byKey(const Key('device_stat_catching_up')), findsNothing,
+            reason: 'server work is never Catching up (ruling David 2026-11-29)');
+        await a.shot('Server work is not Catching up; the tile still opens On the Way');
+        await a.tester.tap(find.byKey(const Key('device_stat_on_device')));
         await a.settle();
         expect(find.byType(OnTheWayPage), findsOneWidget);
         await a.shot('The tile opens On the Way', step: 'on-the-way');
@@ -353,6 +405,48 @@ final offlineProcessingScenarios = <AuditScenario>[
       expect(find.text('Details for support'), findsNothing, reason: 'removed per David, 11-02');
       expect(find.byKey(const Key('on_the_way_days')), findsOneWidget);
       await a.shot('Open On the Way from the device Catching up tile');
+    },
+  ),
+  AuditScenario(
+    id: 'on-the-way-not-uploading',
+    title: 'On the Way: uploads failing',
+    page: 'lib/pages/conversations/on_the_way_page.dart (OnTheWayPage)',
+    state: 'Two recordings on the phone today; every upload fails with a server error',
+    run: (a) async {
+      final sync = _SyncAuditProvider(
+        failing: true,
+        wals: [_wal(_at(0, 9, 10), 40, WalStatus.miss), _wal(_at(0, 8, 0), 43, WalStatus.miss)],
+      );
+      await a.pump(
+        OnTheWayPage(syncProvider: sync, multiFileSync: true),
+        scaffold: false,
+        providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)],
+      );
+      expect(find.text("Uploads aren't going through"), findsOneWidget);
+      await a.shot('Failing uploads are named as an error, with the audio safe');
+    },
+  ),
+  AuditScenario(
+    id: 'on-the-way-transfer',
+    title: 'On the Way: catching up from the pendant',
+    page: 'lib/pages/conversations/on_the_way_page.dart (OnTheWayPage)',
+    state: 'Three hours on the pendant downloading to the phone; one recording uploading',
+    run: (a) async {
+      final sync = _SyncAuditProvider(
+        phase: SyncPhase.downloadingFromDevice,
+        wals: [
+          _wal(_at(0, 15, 0), 70, WalStatus.miss, storage: WalStorage.sdcard)..isSyncing = true,
+          _wal(_at(0, 11, 0), 110, WalStatus.miss, storage: WalStorage.sdcard),
+          _wal(_at(0, 9, 0), 12, WalStatus.miss),
+        ],
+      );
+      await a.pump(
+        OnTheWayPage(syncProvider: sync, multiFileSync: true),
+        scaffold: false,
+        providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)],
+      );
+      expect(find.textContaining('Moving audio from your Omi'), findsOneWidget);
+      await a.shot('Open On the Way while the pendant transfers');
     },
   ),
   AuditScenario(
@@ -427,22 +521,41 @@ final offlineProcessingScenarios = <AuditScenario>[
   ),
   AuditScenario(
     id: 'activity',
-    title: 'Activity',
-    page: 'lib/pages/activity/activity_page.dart (ActivityPage)',
-    state: 'Two recaps (one new since yesterday’s visit) and three changes Omi made on its own',
+    title: 'Activity log',
+    page: 'lib/pages/activity/activity_log_page.dart (ActivityLogPage)',
+    state: 'Three changes Omi made on its own, in Settings › Activity log',
     run: (a) async {
       await a.pump(
-        ActivityPage(
-          seen: _seenYesterday(),
-          loadRecaps: () async => (items: _recaps, ok: true),
+        ActivityLogPage(
           loadChanges: ({cursor}) async => ApiSuccess(_changes),
           probeDreamReport: () async => false,
         ),
         scaffold: false,
       );
-      expect(find.text('Activity'), findsOneWidget);
-      expect(find.byKey(const Key('activity_new_dot')), findsOneWidget);
-      await a.shot('Open the bell');
+      expect(find.text('Activity log'), findsOneWidget);
+      expect(find.byKey(const Key('activity_log_changes')), findsOneWidget);
+      await a.shot('Settings › Activity log');
+    },
+  ),
+  AuditScenario(
+    id: 'activity-uploads-failing',
+    title: 'Activity log: uploads failing',
+    page: 'lib/pages/activity/activity_log_page.dart (ActivityLogPage)',
+    state: '56 recordings on the phone and every upload fails with a server error',
+    run: (a) async {
+      final sync = _SyncAuditProvider(failing: true, wals: [
+        for (var i = 0; i < 56; i++) _wal(_at(0, 8, i), 1, WalStatus.miss),
+      ]);
+      await a.pump(
+        ActivityLogPage(
+          loadChanges: ({cursor}) async => ApiSuccess(_changes),
+          probeDreamReport: () async => false,
+        ),
+        scaffold: false,
+        providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)],
+      );
+      expect(find.text("Uploads aren't going through"), findsOneWidget);
+      await a.shot('Failing uploads are listed in the Activity log, not on Home');
     },
   ),
   AuditScenario(

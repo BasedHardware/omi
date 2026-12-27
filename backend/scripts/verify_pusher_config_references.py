@@ -38,11 +38,19 @@ def references(value: Any) -> set[Reference]:
                         )
                     )
                 elif key in ("secretRef", "secretKeyRef") and isinstance(child, dict) and child.get("name"):
+                    # An optional key cannot stop a pod (it starts with the env unset), so only
+                    # the Secret object is required. A key provisioned later (SCA-8182) must not
+                    # fail every pusher deploy before it exists.
+                    optional_key = key == "secretKeyRef" and child.get("optional") is True
                     found.add(
                         (
                             "secret",
                             str(child["name"]),
-                            str(child["key"]) if key == "secretKeyRef" and child.get("key") else None,
+                            (
+                                str(child["key"])
+                                if key == "secretKeyRef" and child.get("key") and not optional_key
+                                else None
+                            ),
                         )
                     )
                 else:

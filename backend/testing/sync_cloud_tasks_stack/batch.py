@@ -121,6 +121,8 @@ class BatchStack(Stack):
         env = super()._environment()
         env.update(
             {
+                'AUDIO_CUSTODY_FRAMED_PERCENT': '100',
+                'CAPTURE_COVERAGE_MODE': 'serve',
                 # Batch namespaces are stage-qualified (prod|dev); this
                 # emulator project is private to one gauntlet invocation.
                 'OMI_ENV_STAGE': 'dev',
@@ -408,6 +410,7 @@ class Upload:
         self.pcm_digest, self.duration = pcm_digest, duration
         self.segment_ids: list[str] = []
         self.content_id = ''
+        self.file_claims: list[dict[str, str]] = []
 
 
 def _upload(
@@ -476,6 +479,7 @@ def _upload(
         raise StackFailure('batch intake row was not durably written by admission')
     upload.segment_ids = list(intake['segment_ids'])
     upload.content_id = intake['content_id']
+    upload.file_claims = [{'name': filename, 'sha256': hashlib.sha256(audio).hexdigest()}]
     for segment in upload.segment_ids:
         job = stack.doc('jobs', segment)
         expected_policy = json.loads((stack.control_dir / 'policy.json').read_text())
@@ -603,8 +607,27 @@ def _assert_projected(stack: BatchStack, upload: Upload, status: dict[str, Any],
 # ---- scenarios -----------------------------------------------------------------
 
 
+def _probe_receipt(stack: BatchStack, upload: Upload, *, owner=None, claims=None):
+    return stack.http.put(
+        stack.admission_url + '/v2/sync-local-files',
+        json={'conversation_id': '-', 'files': claims or upload.file_claims},
+        headers={**_auth_headers(owner or upload.uid), 'X-Omi-Wal-Receipt': 'lookup'},
+        timeout=10.0,
+    )
+
+
 def _happy_path(stack: BatchStack) -> None:
     upload = _upload(stack, 'batch-happy')
+    # The client discards the POST response and supplies only names and digests.
+    # A second lost response repeats the lookup without re-admission.
+    for _ in range(2):
+        receipt = _probe_receipt(stack, upload)
+        if receipt.status_code != 202 or receipt.json()['job_id'] != upload.job_id:
+            raise StackFailure(f'accepted WAL receipt did not recover the original job: HTTP {receipt.status_code}')
+    if _probe_receipt(stack, upload, owner=stack.scenario_uid('other-owner')).status_code != 204:
+        raise StackFailure('foreign owner recovered a WAL receipt')
+    if _probe_receipt(stack, upload, claims=[{**upload.file_claims[0], 'sha256': 'f' * 64}]).status_code != 204:
+        raise StackFailure('modified audio recovered a WAL receipt')
     status = _drive_to_status(stack, upload, 'completed')
     _assert_projected(stack, upload, status, provider='parakeet')
     segment = upload.segment_ids[0]
@@ -1224,8 +1247,15 @@ def _two_workers(stack: BatchStack) -> None:
         stack.wait_worker()
 
 
+def _shared_receipt(stack):
+    from .shared_receipt_case import run
+
+    run(stack)
+
+
 SCENARIOS: tuple[tuple[str, Callable[[BatchStack], None]], ...] = (
     ('batch-happy', _happy_path),
+    ('batch-shared-receipt', _shared_receipt),
     ('batch-empty-asr-recovery', _empty_asr_recovery),
     ('batch-empty-asr-recovery-failure', _empty_asr_recovery_failure),
     ('batch-worker-sigterm-drain', _worker_sigterm_drains),

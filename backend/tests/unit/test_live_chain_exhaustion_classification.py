@@ -276,3 +276,26 @@ async def test_death_monitor_path_terminates_client_after_typed_exhaustion():
     assert event['status'] == 'stt_failed'
     assert event['reason'] == 'connection_lost'
     assert receiver.host.state.stt_terminal_failure is True
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('kind', ['exhausted', 'unavailable'])
+async def test_never_dialed_replacement_is_labelled_unavailable(monkeypatch, kind):
+    """A chain that refuses before dialing must not name the provider the selector picked (2026-12-03: every
+    Soniox death with no successor was counted as a failed hop to Modulate, which was never dialed, so the
+    fallback-leg alert read a dead Modulate leg)."""
+    from utils.stt import live_failure
+    from utils.stt.live_chain import ProviderChainUnavailable
+
+    emitted = []
+    monkeypatch.setattr(live_failure, 'record_fallback', lambda **kwargs: emitted.append(kwargs))
+    error = (
+        live_chain.LiveChainExhausted('Configured STT chain exhausted')
+        if kind == 'exhausted'
+        else ProviderChainUnavailable(42)
+    )
+    receiver = _chain_exhausted_receiver(error)
+    assert await receiver._failover_stt_socket() is False
+    hops = [e for e in emitted if e.get('component') == 'stt_live_session']
+    assert hops, emitted
+    assert {e['to_mode'] for e in hops} == {'unavailable'}

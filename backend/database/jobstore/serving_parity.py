@@ -30,10 +30,13 @@ from database.jobstore.cohort import production_policy_applies
 STORE_QUERIES = frozenset(
     {
         'due',
+        'due_page',
+        'due_records',
         'protected_retries',
         'oldest',
         'oldest_retry',
         'oldest_admissible_ready',
+        'aged_ready',
         'ready_for_capacity',
         'control_candidate',
         'control_candidates',
@@ -139,7 +142,7 @@ def query_value(store, query: str, args: tuple, kwargs: dict, *, transaction: bo
                 # Locks match the real transaction read; never flush buffered writes.
                 return getattr(PostgresTransaction(bounded, conn), query)(*args, **kwargs)
         return getattr(bounded, query)(*args, **kwargs)
-    from database.batch_pipeline_store import FirestoreStore, due
+    from database.batch_pipeline_store import FirestoreStore, due, due_records
 
     if isinstance(store, FirestoreStore):
         rpc_deadline.bind_firestore_client(store.client)
@@ -147,6 +150,8 @@ def query_value(store, query: str, args: tuple, kwargs: dict, *, transaction: bo
             # The serving wrapper promotes record recoveries. Observe its shared
             # query implementation without replaying that mutation.
             return due(store.client, store.namespace, *args, promote_recoveries=False, **kwargs)
+        if query == 'due_records':
+            return due_records(store.client, store.namespace, *args, **kwargs)
     if transaction:
         return store.run(lambda tx: getattr(tx, query)(*args, **kwargs))
     return getattr(store, query)(*args, **kwargs)

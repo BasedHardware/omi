@@ -9,6 +9,11 @@ Reliability experiment ``live_words_cascade`` is the one exception to "no conten
 (``utils/conversations/v3/live_tail.py``), encrypted with the owner's key. It is read only by that
 conversation's summary pass and removed once stored text covers it or the cut is a day old. Off, the
 field is never written or read.
+
+Under ``end_open_conversation`` a cut that carries live words also carries ``end_recording``, the few row attributes
+of the listening session's recording that a conversation is built with (no content). The builder reads it,
+with the live words, to write the ended conversation before any stored text has landed
+(``utils/conversations/v3/end_record.py``). Off, the field is never written or read.
 """
 
 import json
@@ -47,6 +52,37 @@ def record(uid, at, *, tail=None, tail_words=0, firestore_client=None) -> str:
         row[TAIL_WORDS_FIELD] = int(tail_words)
     ref.set(row)
     return ref.id
+
+
+RECORDING_FIELD = 'end_recording'
+# Ends an End-woken builder pass looks at for a conversation still to be written: a few minutes' worth.
+RECENT_LIMIT = 20
+
+
+def note_recording(uid, cut_id, fields, *, firestore_client=None) -> None:
+    """Keep, with the cut ``cut_id``, the recording row attributes its conversation is built with."""
+    client = firestore_client or get_firestore_client()
+    _cuts(client, uid).document(cut_id).update({RECORDING_FIELD: dict(fields)})
+
+
+def recent_with_words(uid, since, *, firestore_client=None) -> list[dict]:
+    """The cuts at or after ``since`` that carry both live words and recording attributes, oldest first.
+
+    Each is ``{'at', 'lines', 'recording'}`` with the words decrypted. One range read on the cut time
+    (``RECENT_LIMIT`` rows at most); a cut whose words cannot be read is left out.
+    """
+    client = firestore_client or get_firestore_client()
+    rows = _cuts(client, uid).where(filter=FieldFilter('at', '>=', since)).order_by('at').limit(RECENT_LIMIT).stream()
+    found = []
+    for row in rows:
+        data = row.to_dict() or {}
+        at, stored, recording = data.get('at'), data.get(TAIL_FIELD), data.get(RECORDING_FIELD)
+        if not isinstance(at, datetime) or not isinstance(stored, str) or not stored or not isinstance(recording, dict):
+            continue
+        lines = json.loads(encryption.decrypt(stored, uid))
+        if isinstance(lines, list) and lines:
+            found.append({'at': at, 'lines': lines, 'recording': recording})
+    return found
 
 
 def tail(uid, at, *, firestore_client=None):

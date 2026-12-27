@@ -5,6 +5,7 @@ emulator); the product's embedding inputs, ids, metadata, namespaces and thresho
 """
 
 from contextlib import ExitStack, nullcontext
+import time
 
 import pytest
 
@@ -54,6 +55,16 @@ def test_seeded_tasks_feed_the_product_dedup_query(lab_vectors):
     assert hits[0]['score'] >= 0.6
     assert vector_db.find_similar_action_items(UID, 'renew the passport') == []
     assert index.count('ns4') == 2 and embedder.calls >= 3
+
+
+def test_isolated_summary_embedding_uses_seeded_space_and_honors_deadline(lab_vectors):
+    vector_db, _, embedder = lab_vectors
+    assert (
+        vector_db.embed_query_once('synthetic', deadline_monotonic=time.monotonic() + 1)
+        == embedder.embed(['synthetic'])[0]
+    )
+    with pytest.raises(TimeoutError):
+        vector_db.embed_query_once('synthetic', deadline_monotonic=0)
 
 
 def test_conversation_summary_vector_round_trip(lab_vectors):

@@ -7,12 +7,14 @@
   "canonical_prevention_artifact": [
     "backend/tests/integration/test_batch_pipeline_projection_followup_firestore.py",
     "backend/tests/unit/test_batch_pipeline_projection_discovery.py",
-    "backend/tests/unit/test_batch_pipeline_sweep_owner_chain.py"
+    "backend/tests/unit/test_batch_pipeline_sweep_owner_chain.py",
+    "backend/tests/unit/test_guarded_scan.py"
   ],
   "evidence_prs": [],
   "scope_hints": [
     "backend/utils/batch_pipeline/**",
-    "backend/database/batch_pipeline_store.py"
+    "backend/database/batch_pipeline_store.py",
+    "backend/database/guarded_scan.py"
   ],
   "status": "open"
 }

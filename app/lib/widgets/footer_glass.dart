@@ -72,7 +72,12 @@ class FooterGlassSurface extends StatelessWidget {
     this.raised = false,
     this.swell = true,
     this.dimmed = false,
+    this.radius,
   });
+
+  /// Corner radius; null rounds the ends fully (a capsule). A surface taller than a single control,
+  /// such as the expanded audio player, passes a card radius instead.
+  final double? radius;
 
   /// A stronger shadow, for a control over a page of text.
   final bool raised;
@@ -99,6 +104,7 @@ class FooterGlassSurface extends StatelessWidget {
         dimmed: dimmed,
         padding: padding,
         onTap: onTap,
+        radius: radius,
         child: child);
   }
 }
@@ -128,7 +134,10 @@ class _FooterBlurSurface extends StatefulWidget {
     required this.dimmed,
     this.padding,
     this.onTap,
+    this.radius,
   });
+
+  final double? radius;
 
   final bool raised;
   final bool swell;
@@ -174,7 +183,7 @@ class _FooterBlurSurfaceState extends State<_FooterBlurSurface> {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final radius = BorderRadius.circular(widget.height / 2);
+    final radius = BorderRadius.circular(widget.radius ?? widget.height / 2);
     // A flat fill a little lighter than the page and nearly opaque: what is behind shows as a
     // faint shape only. The edge is a highlight, lighter than the fill, never a dark line; the
     // control separates from the page by its shadow.

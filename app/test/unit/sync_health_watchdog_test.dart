@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -44,6 +45,7 @@ void main() {
             BtDevice(id: deviceId, name: 'Omi DevKit', type: deviceType, rssi: -55).toJson(),
           );
     SharedPreferences.setMockInitialValues({
+      'uid': 'owner',
       'btDevice': deviceJson,
       'lastSyncTimestamp': lastSyncTimestamp,
       'lastSyncAlertTimestamp': lastSyncAlertTimestamp,
@@ -82,6 +84,23 @@ void main() {
 
       expect(evaluation.status, SyncHealthStatus.noDevice);
       expect(alerts, isEmpty);
+    });
+
+    test('no alert for a pendant only another account connected, or while nobody is signed in', () async {
+      final pairedSince = now.subtract(const Duration(hours: 30));
+      await setupPreferences(lastSyncTimestamp: pairedSince.millisecondsSinceEpoch);
+      final prefs = SharedPreferencesUtil();
+      await prefs.saveStringList('pairedDeviceIds:owner', ['omi-test-device-1']);
+      for (final (uid, status) in [
+        ('next', SyncHealthStatus.noDevice),
+        ('', SyncHealthStatus.noDevice),
+        ('owner', SyncHealthStatus.stalled),
+      ]) {
+        prefs.uid = uid;
+        final evaluation = makeWatchdog().evaluateSyncHealth(onTriggerNotification: sink());
+        expect(evaluation.status, status, reason: uid);
+        expect(alerts, hasLength(status == SyncHealthStatus.stalled ? 1 : 0), reason: uid);
+      }
     });
 
     test('a friend pendant is under the watchdog contract', () async {
@@ -237,6 +256,28 @@ void main() {
       expect(watchdog.isRunning, isTrue);
       watchdog.stopWatchdog();
       expect(watchdog.isRunning, isFalse);
+    });
+
+    test('the default cadence evaluates once and not again within seconds', () async {
+      await setupPreferences(deviceId: '');
+      final watchdog = SyncHealthWatchdog.instance;
+      watchdog.resetForTesting();
+      var evaluations = 0;
+      watchdog.onEvaluation = (_) => evaluations++;
+      addTearDown(() {
+        watchdog.onEvaluation = null;
+        watchdog.resetForTesting();
+      });
+
+      fakeAsync((async) {
+        watchdog.startWatchdog();
+        expect(evaluations, 1);
+        async.elapse(const Duration(seconds: 12));
+        expect(evaluations, 1);
+        async.elapse(SyncHealthWatchdog.defaultCheckInterval);
+        expect(evaluations, 2);
+        watchdog.resetForTesting();
+      });
     });
   });
 }

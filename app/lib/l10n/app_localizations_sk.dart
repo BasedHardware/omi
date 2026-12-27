@@ -9,6 +9,13 @@ class AppLocalizationsSk extends AppLocalizations {
   AppLocalizationsSk([String locale = 'sk']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Zdieľať správy o spoľahlivosti nahrávania';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Odosielajte podpore Omi časy nahrávania, stav odosielania a stav zariadenia, aby mohla preveriť chýbajúce nahrávky. Hlásenia neobsahujú zvuk ani prepisy.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Platnosť relácie vypršala — prihláste sa znova.';
 
   @override
@@ -27,7 +34,12 @@ class AppLocalizationsSk extends AppLocalizations {
   String get deleteConversationTitle => 'Odstrániť konverzáciu?';
 
   @override
-  String get deleteConversationMessage => 'Tým sa tiež vymažú súvisiace spomienky, úlohy a zvukové súbory.';
+  String get conversationDeleteCloudWarning =>
+      'Cloudové kópie sa odstránia z vášho účtu a všetkých synchronizovaných zariadení. Po uplynutí času na vrátenie akcie je odstránenie trvalé.';
+
+  @override
+  String get deleteConversationMessage =>
+      'Vymažú sa aj súvisiace úlohy, zvukové nahrávky a spomienky. Spomienky, ktoré ste napísali alebo upravili, zostanú.';
 
   @override
   String get confirm => 'Potvrdiť';
@@ -218,6 +230,36 @@ class AppLocalizationsSk extends AppLocalizations {
   String get tapSyncToStart => 'Ťuknite na Synchronizovať pre spustenie';
 
   @override
+  String get pendantStopQuestionTitle => 'Prečo ste prestali nosiť prívesok?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Nepohodlné na nosenie';
+
+  @override
+  String get pendantStopReasonHabit => 'Zabúdam alebo sa mi návyk nikdy nevytvoril';
+
+  @override
+  String get pendantStopReasonCharging => 'Nabíjanie je otravné';
+
+  @override
+  String get pendantStopReasonValue => 'Nie je dostatočne užitočný';
+
+  @override
+  String get pendantStopReasonDevice => 'Problém so zariadením';
+
+  @override
+  String get pendantStopReasonOther => 'Iné';
+
+  @override
+  String get pendantStopOptionalNote => 'Pridať poznámku (nepovinné)';
+
+  @override
+  String get pendantStopSendNote => 'Odoslať poznámku';
+
+  @override
+  String get pendantStopQuestionThanks => 'Ďakujeme za vašu spätnú väzbu';
+
+  @override
   String get pendantNotConnected => 'Prívesok nie je pripojený. Pripojte ho pre synchronizáciu.';
 
   @override
@@ -255,7 +297,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Toto zlúči $count konverzácií do jednej. Celý obsah bude zlúčený a znovu vygenerovaný.';
+    return 'Toto zlúči $count konverzácií do jednej. Pôvodné konverzácie budú odstránené a nebude možné ich obnoviť.';
   }
 
   @override
@@ -441,7 +483,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get integrations => 'Integrácie';
 
   @override
-  String get feedbackBug => 'Spätná väzba / chyba';
+  String get suggestFeature => 'Navrhnúť funkciu';
 
   @override
   String get helpCenter => 'Centrum pomoci';
@@ -924,16 +966,6 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used z $limit slov použitých tento mesiac';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used z $limit postrehov získaných tento mesiac';
-  }
-
-  @override
   String get visibility => 'Viditeľnosť';
 
   @override
@@ -946,10 +978,11 @@ class AppLocalizationsSk extends AppLocalizations {
   String get showShortConversationsDesc => 'Zobraziť konverzácie kratšie ako hranica';
 
   @override
-  String get showDiscardedConversations => 'Zobraziť zahodené konverzácie';
+  String get showDiscardedConversations => 'Zobraziť odfiltrované konverzácie';
 
   @override
-  String get showDiscardedConversationsDesc => 'Zahrnúť konverzácie označené ako zahodené';
+  String get showDiscardedConversationsDesc =>
+      'Zahrnúť na domovskej obrazovke odfiltrované konverzácie a konverzácie so šumom na pozadí';
 
   @override
   String get shortConversationThreshold => 'Hranica krátkej konverzácie';
@@ -1428,9 +1461,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'V Omi je to zadarmo. Platíte priamo svojmu poskytovateľovi prepisu.';
-
-  @override
-  String get freeMinutesMonth => '300 bezplatných minút/mesiac je zahrnutých. Neobmedzené s ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -3208,6 +3238,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get public => 'Verejná';
 
   @override
+  String get transcriptEditLimitReached => 'Tento prepis dosiahol limit úprav. Vaša zmena nebola uložená.';
+
+  @override
   String get failedToSaveCheckConnection => 'Uloženie zlyhalo. Skontrolujte pripojenie.';
 
   @override
@@ -3323,10 +3356,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get recordAudioConversations => 'Nahrávať audio konverzácie';
-
-  @override
-  String get microphoneAccessDescription =>
-      'Omi potrebuje prístup k mikrofónu na nahrávanie vašich konverzácií a poskytovanie prepisov.';
 
   @override
   String get screenRecording => 'Záznam obrazovky';
@@ -3577,9 +3606,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get reconnecting => 'Opätovné pripájanie…';
-
-  @override
-  String get recordingPaused => 'Záznam pozastavený';
 
   @override
   String get recordingActive => 'Záznam aktívny';
@@ -4554,9 +4580,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Nie je nakonfigurovaný žiadny konkrétny prístup k údajom.';
 
   @override
-  String get basicPlanDescription => '300 prémiových minút + neobmedzené na zariadení';
-
-  @override
   String get minutes => 'minút';
 
   @override
@@ -4682,17 +4705,14 @@ class AppLocalizationsSk extends AppLocalizations {
   String get enable => 'Povoliť';
 
   @override
-  String get storeAudioOnPhone => 'Ukladať audio na telefón';
+  String get storeAudioOnPhone => 'Uchovávať zvuk v telefóne';
 
   @override
   String get on => 'Zap.';
 
   @override
   String get storeAudioDescription =>
-      'Uchovávajte všetky zvukové nahrávky uložené lokálne v telefóne. Pri vypnutí sa ukladajú iba neúspešné nahrávania pre úsporu miesta.';
-
-  @override
-  String get enableLocalStorage => 'Povoliť lokálne úložisko';
+      'Nedávne konverzácie sa prehrávajú okamžite z telefónu. Omi uchováva nahrávky za posledných 7 dní, až do 2 GB, a vždy uchováva zvuk, ktorý sa ešte nenahral. Ak chcete uchovať všetko, vyberte možnosť „Vždy“.';
 
   @override
   String get cloudStorageEnabled => 'Cloudové úložisko povolené';
@@ -5828,10 +5848,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get cloudProvider => 'Cloudový poskytovateľ';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 prémiových minút mesačne. Pre neobmedzený bezplatný prepis zvoľte „Na zariadení“.';
-
-  @override
   String get viewUsage => 'Zobraziť využitie';
 
   @override
@@ -5908,10 +5924,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Vybíjanie batérie sa výrazne zvýši.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 prémiových minút mesačne. Pre neobmedzený bezplatný prepis zvoľte „Na zariadení“. ';
 
   @override
   String get audioProcessedLocally =>
@@ -6962,9 +6974,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get searchTranscriptOrSummary => 'Hľadať v prepise alebo zhrnutí';
 
   @override
-  String get myGoal => 'Môj cieľ';
-
-  @override
   String get appNotAvailable => 'Aplikácia nie je dostupná';
 
   @override
@@ -7629,6 +7638,9 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Toto pripojenie vyžaduje nové prihlásenie.';
+
+  @override
   String get mcpConnectionFailed => 'Nepodarilo sa pripojiť k MCP serveru';
 
   @override
@@ -7701,7 +7713,8 @@ class AppLocalizationsSk extends AppLocalizations {
   String get pairingTitleOmi => 'Zapnite Omi';
 
   @override
-  String get pairingDescOmi => 'Stlačte a podržte zariadenie, kým nezavibruje, pre zapnutie.';
+  String get pairingDescOmi =>
+      'Stláčajte tlačidlo, kým Omi nezavibruje. Červené svetlo znamená, že je zapnuté a pripravené na spárovanie.';
 
   @override
   String get pairingTitleOmiDevkit => 'Prepnite Omi DevKit do režimu párovania';
@@ -8368,22 +8381,25 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Vaša bezplatná skúšobná verzia trvá do $date. Dovtedy nič neplatíte.';
+  }
+
+  @override
+  String get keepMyTrial => 'Ponechať skúšobnú verziu';
+
+  @override
   String get ifYouCancel => 'Ak zrušíte:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Na konci fakturačného obdobia už nebudete mať neobmedzený prístup.';
+  String get cancelConsequenceNoAccess => 'Prepis v cloude je obmedzený na mesačné hodiny bezplatného plánu.';
 
   @override
-  String get cancelConsequenceBattery => '7x väčšia spotreba batérie (spracovanie na zariadení)';
+  String get cancelConsequenceBattery =>
+      'Po vyčerpaní bezplatných cloudových hodín môžete prepisovať na podporovanom telefóne.';
 
   @override
-  String get cancelConsequenceQuality => 'O 30% nižšia kvalita prepisu (modely na zariadení)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekundové oneskorenie spracovania (modely na zariadení)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nedokáže identifikovať rečníkov.';
+  String get cancelConsequenceSpeakers => 'Nerozpozná ostatných ľudí podľa hlasu.';
 
   @override
   String get confirmAndCancel => 'Potvrdiť a zrušiť';
@@ -9032,10 +9048,21 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncStatusWaiting => 'Čaká na synchronizáciu';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automatické nahrávanie vypnuté';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatické nahrávanie je vypnuté, pretože používate vlastného poskytovateľa prepisu. „Synchronizovať“ odošle tieto nahrávky do Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatické nahrávanie je vypnuté, pretože je vypnutá možnosť „Automatická synchronizácia“. „Synchronizovať“ odošle tieto nahrávky do Omi.';
+
+  @override
   String get syncStatusRetrying => 'Spracovanie zlyhalo — opakuje sa';
 
   @override
-  String get syncStatusFailed => 'Zlyhalo — ťuknite na Skúsiť znova';
+  String get syncStatusFailed => 'Odoslanie zlyhalo';
 
   @override
   String get syncStatusFileUnavailable => 'Súbor nie je dostupný';
@@ -9157,8 +9184,10 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronizácia je na chvíľu pozastavená — automaticky sa obnoví';
 
   @override
-  String get syncCardBackendBusy =>
-      'Servery Omi sú vyťažené — vaše nahrávky sa zosynchronizujú, hneď ako sa uvoľní kapacita';
+  String get syncCardBackendBusy => 'Odosielanie je zatiaľ pozastavené';
+
+  @override
+  String get syncCardPausedOnPhone => 'Váš zvuk je uložený v tomto telefóne.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nedá sa určiť aktuálna verzia firmvéru';
@@ -9280,18 +9309,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get deviceTutorial => 'Ako používať Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Hovorte do svojho Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Povedzte pár slov a sledujte, ako sa zobrazia v reálnom čase';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Výborne!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Začnite hovoriť…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Spýtajte sa Omi';
 
   @override
@@ -9331,13 +9348,36 @@ class AppLocalizationsSk extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Vypína sa…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Po nastavení spustíte nahrávanie dvojitým stlačením tlačidla Omi.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Vždy zapnuté';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi nahráva automaticky.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Stav nahrávania sa nepodarilo potvrdiť. Skontrolujte pripojenie a skúste to znova.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kedy má Omi nahrávať?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Podľa potreby';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Keď je telefón pripojený, dvojitým stlačením tlačidla na Omi spustíte alebo pozastavíte nahrávanie.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Prispôsobiť dvojité ťuknutie';
 
   @override
   String get deviceOnboardingEndConversation => 'Ukončiť konverzáciu';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Uložiť a ukončiť aktuálnu konverzáciu';
+  String get deviceOnboardingEndConversationDesc => 'Uloží túto konverzáciu a začne novú';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Stlmiť / Zrušiť stlmenie';
@@ -9367,10 +9407,10 @@ class AppLocalizationsSk extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Spoznajte svoj Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle => 'Vyskúšajte živý prepis, položte otázku a skratku dvojitým ťuknutím.';
+  String get deviceOnboardingIntroSubtitle => 'Krátky praktický sprievodca.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Približne 1 minúta';
+  String get deviceOnboardingIntroDuration => 'Približne 2 minúty';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -9756,7 +9796,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Vypnutím zabránite odosielaniu nespracovaného zvuku do Omi. Prepisy a údaje potrebné pre cloudové funkcie sa môžu naďalej odosielať do Omi.';
+      'Vypnutím zastavíte odosielanie kópie živého zvuku spolu s prepisom od svojho poskytovateľa. Hlasové otázky a ďalšie funkcie môžu naďalej odosielať zvuk do Omi.';
 
   @override
   String get findDevice => 'Nájsť';
@@ -9907,91 +9947,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get memoryGraph => 'Graf spomienok';
 
   @override
-  String guidedVoiceExperience(String part) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'unavailable': 'Voice transcription is unavailable right now. Type your answer instead.',
-        'type': 'Type Your Answer Instead',
-        'typing': 'Your answer',
-        'heard': 'Here\'s what I heard',
-        'transcribing': 'Got it, transcribing…',
-        'confirm': 'Use This Answer',
-        'answer': 'Save Answer',
-        'retry': 'Try Speaking Again',
-        'title': 'Here\'s what I\'ll remember',
-        'question': 'What should I focus on this week?',
-        'fallback': 'I’ll use these to help you.',
-        'thinking': 'Thinking about your answers…',
-        'failed': 'We couldn\'t transcribe that answer. You can type it instead or try speaking again.',
-        'engine': 'The microphone couldn\'t start. Try again or type your answer instead.',
-        'retryTranscription': 'Retry transcription',
-        'namePrompt': 'My name is ___, and I usually ___.',
-        'other': '',
-      },
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String voiceIntroduction(String part) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'title': 'Let Omi get to know you',
-        'intro':
-            'Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.',
-        'hint': 'Say the whole sentence and finish it in your own words.',
-        'name': 'My name is ___, and I spend most of my time ___.',
-        'work': 'Right now, I am working on ___.',
-        'enjoy': 'Outside of that, I really enjoy ___.',
-        'food': 'My favorite food is ___.',
-        'remember': 'Something I would like help remembering is ___.',
-        'day': 'A good day for me includes ___.',
-        'another': 'Try Another Prompt',
-        'start': 'Start Speaking',
-        'skipPrompt': 'Skip Question',
-        'captured': 'Voice sample captured',
-        'silence': 'Take your time. Speak toward your phone microphone.',
-        'audio': 'Audio detected',
-        'review': 'Here is what I heard',
-        'reviewHint': 'Uncheck anything you don\'t want saved.',
-        'saveVoice': 'Save Voice Profile',
-        'savingVoice': 'Saving your voice profile…',
-        'savedVoice': 'Voice profile saved',
-        'voiceLater': 'Set Up My Voice Later',
-        'keep': 'Save Selected Answers',
-        'without': 'Continue Without Saving Answers',
-        'savedMemories': 'Your memories are saved',
-        'short': 'We need a little more audio. Add one more sentence; your earlier answers are safe.',
-        'addSample': 'Add Another Sentence',
-        'uploadError': 'Your voice profile could not be saved. Retry with the same recording, or set it up later.',
-        'memoryError': 'Some answers could not be saved. Saved items are safe; retry to save the rest.',
-        'transcriptionError': 'We could not transcribe that answer. Try again, keep speaking, or skip this question.',
-        'noMemories': 'You can tell Omi more about yourself whenever you like.',
-        'voiceOnlyHint': 'You can skip any personal prompt and talk about something else.',
-        'goalPrompt': 'Right now my number one goal is to ___.',
-        'savedGoal': 'Your goal is saved',
-        'goalError':
-            'Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.',
-        'goalLong': 'Shorten your goal to 500 characters or fewer, then try again.',
-        'voiceUnavailable':
-            'Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.',
-        'saveFinish': 'Save and Finish',
-        'retryRemaining': 'Retry Remaining',
-        'saveHint': 'Saves your voice profile and checked answers.',
-        'savedAll': 'Your introduction is saved.',
-        'continueSaved': 'Continue With What Is Saved',
-        'reviewAnswers': 'Review Answers',
-        'originalGoal': 'Use Original Wording',
-        'savingAnswers': 'Saving your answers…',
-        'other': '',
-      },
-    );
-    return '$_temp0';
-  }
-
-  @override
   String voiceRecognitionStatus(String status) {
     String _temp0 = intl.Intl.selectLogic(
       status,
@@ -10068,7 +10023,8 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Vymažú sa aj ich spomienky, úlohy a zvukové súbory.';
+  String get deleteConversationsMessage =>
+      'Vymažú sa aj súvisiace úlohy, zvukové nahrávky a spomienky. Spomienky, ktoré ste napísali alebo upravili, zostanú.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -10233,6 +10189,17 @@ class AppLocalizationsSk extends AppLocalizations {
       locale: localeName,
       other: 'Úloh: $count',
       one: '1 úloha',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nedokončené úlohy: $count',
+      one: 'Máte 1 nedokončenú úlohu',
     );
     return '$_temp0';
   }
@@ -11017,11 +10984,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get speakerTagPromptPlayClip => 'Prehrať ukážku';
-
-  @override
-  String speakerTagPromptProgress(int current, int total) {
-    return '$current z $total';
-  }
 
   @override
   String get speakerTagPromptSaveVoicesTitle => 'Pamätať si hlasy ľudí, ktorých pomenujete';
@@ -11835,12 +11797,6 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Vybrať osoby';
-
-  @override
-  String get cleanUpEllipsis => 'Vyčistiť…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -12036,6 +11992,19 @@ class AppLocalizationsSk extends AppLocalizations {
   @override
   String siriShortcutsSearchHint(String searchPhrase) {
     return ' Môžete povedať aj „$searchPhrase for what I did today“.';
+  }
+
+  @override
+  String get updateOmi => 'Aktualizovať Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Verzia $version je pripravená';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version je pripravený';
   }
 
   @override
@@ -12630,7 +12599,8 @@ class AppLocalizationsSk extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Zatiaľ žiadne behy';
 
   @override
-  String get dreamReportEmptyBody => 'Dream približne raz za hodinu skontroluje, čo sa vo vašom účte zmenilo.';
+  String get dreamReportEmptyBody =>
+      'Dream vykoná priebeh na pozadí, keď sa nazbiera dosť novej aktivity, alebo vždy, keď ťuknete na Spustiť teraz.';
 
   @override
   String get dreamReportScheduled => 'Naplánované';
@@ -13148,7 +13118,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Mám Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13305,10 +13275,13 @@ class AppLocalizationsSk extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Nahrávajte svoje telefonické hovory s Omi';
+
+  @override
   String get paywallTrialHeadline => 'Takto funguje vaša bezplatná skúšobná verzia.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Neobmedzené súhrny, uchované navždy';
+  String get paywallTrialSlideSummariesTitle => 'Neobmedzené súhrny, vždy prístupné s Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13336,7 +13309,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Mená rečníkov, detekované automaticky';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Neobmedzené otázky, naprieč každou konverzáciou';
+  String get paywallTrialSlideAskTitle => '1 000 otázok mesačne naprieč všetkými konverzáciami';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Navrhnite následný e-mail z tohto stretnutia.';
@@ -13378,18 +13351,16 @@ class AppLocalizationsSk extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Najnovšie modely AI';
 
   @override
-  String get paywallTrialFeatureAsk => 'Neobmedzené Ask Omi';
+  String get paywallTrialProofLabel => 'Čo hovoria ľudia';
+
+  @override
+  String get paywallTrialFeatureAsk => '1 000 otázok pre Omi mesačne';
 
   @override
   String get paywallTrialBilledMonthly => 'Účtované mesačne';
 
   @override
   String get paywallTrialBilledYearly => 'Účtované ročne';
-
-  @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Ušetrite $amount';
-  }
 
   @override
   String paywallTrialCta(String price) {
@@ -13423,9 +13394,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get connectAnAgent => 'Pripojiť agenta';
-
-  @override
-  String get connectAnAgentSubtitle => 'Získajte pokyny na nastavenie pre Claude, ChatGPT, Codex alebo iného agenta';
 
   @override
   String syncCardSyncingAmount(String amount) {
@@ -13469,13 +13437,13 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Čaká v tomto telefóne';
 
   @override
-  String get syncDetailsTranscribing => 'Nahrané, čaká na server';
+  String get syncDetailsTranscribing => 'Prepisuje sa';
 
   @override
   String get syncDetailsAudioFiles => 'Zvukové súbory';
 
   @override
-  String get syncDetailsServerJobs => 'Úlohy servera (hotovo / spolu)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Nahrané súbory čakajúce na výsledky';
 
   @override
   String get syncDetailsCopy => 'Kopírovať podrobnosti pre podporu';
@@ -13586,22 +13554,40 @@ class AppLocalizationsSk extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Ťuknutím na Omi sa pripojíte.';
 
   @override
+  String get waitingRoomTitle => 'Na začiatok potrebujete Omi';
+
+  @override
+  String get waitingRoomBody => 'Je to malý prívesok, ktorý nosíte. Mení vaše rozhovory na zhrnutia a úlohy.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Váš Omi je na ceste';
+
+  @override
+  String get waitingRoomOrderedBody => 'Keď dorazí, vráťte sa sem a pripojte ho. Trvá to asi minútu.';
+
+  @override
+  String get waitingRoomArrived => 'Môj Omi dorazil';
+
+  @override
+  String get waitingRoomStepOrdered => 'Objednané';
+
+  @override
+  String get waitingRoomTrackOrder => 'Sledovať objednávku';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Prihláste sa e-mailom použitým pri objednávke';
+
+  @override
   String get onboardingNoOmiYet => 'Ešte nemáte Omi?';
 
   @override
-  String get onboardingOmiNotOrdered => 'Ešte neobjednané';
+  String get onboardingOmiNotOrdered => 'Ešte nie je objednaný';
 
   @override
-  String get onboardingOmiOrdered => 'Už som ho objednal/a';
+  String get onboardingOmiOrdered => 'Už je objednaný';
 
   @override
   String get onboardingPermissionTapToFix => 'Ťuknutím opravíte';
-
-  @override
-  String get homePendingTitle => 'Konverzácie na ceste';
-
-  @override
-  String get homePendingCatchingUp => 'Spracúvame skorší zvuk';
 
   @override
   String get onTheWayTitle => 'Na ceste';
@@ -13668,28 +13654,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get activityAttentionSemantics => 'Aktivita, vyžaduje pozornosť';
 
   @override
-  String get connectAgentHeadline => 'Používajte svoju pamäť Omi v ChatGPT a svojich AI agentoch';
-
-  @override
-  String get connectAgentIntro => 'Pripojte sa raz. Potom sa ich pýtajte na svoje konverzácie, spomienky a úlohy.';
-
-  @override
-  String get connectAgentOneTap => 'Jedným ťuknutím';
-
-  @override
-  String get connectAgentComputerAgents => 'Agenti s vlastným počítačom';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Skopírujte jeden prompt. Omi vytvorí kľúč len pre tohto agenta a bezpečne ho odošle.';
-
-  @override
-  String get connectAgentOtherAgent => 'Iný agent';
-
-  @override
-  String get connectAgentKeyActive => 'Kľúč je aktívny';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Naposledy použité $time';
   }
@@ -13707,26 +13671,13 @@ class AppLocalizationsSk extends AppLocalizations {
   String get connectChatGptTitle => 'Pripojiť ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Trvá to asi 30 sekúnd. Schválite to priamo v ChatGPT a funguje to v telefóne aj počítači.';
-
-  @override
   String get connectChatGptStepOpen => 'Otvoríme Omi v ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT sa otvorí priamo na stránke aplikácie Omi.';
 
   @override
   String get connectChatGptStepApprove => 'Ťuknite na „Pripojiť“ a prihláste sa do Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Použite rovnaký účet ako tu.';
-
-  @override
   String get connectChatGptStepReturn => 'Vráťte sa do Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Pripojenie skontrolujeme automaticky.';
 
   @override
   String get openChatGpt => 'Otvoriť ChatGPT';
@@ -13764,24 +13715,9 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Vložte jeden prompt. $name si Omi nastaví na svojom počítači.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => 'Vložte jeden prompt. Váš agent si Omi nastaví na svojom počítači.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Kľúč „$name“ bol vytvorený';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Prompt obsahuje jednorazový odkaz, nie samotný kľúč. Otvorí sa len raz a vyprší o 1 hodinu. Kľúč tu môžete kedykoľvek odvolať.';
-
-  @override
-  String get connectAgentPreparing => 'Vytvárame kľúč a zabezpečený odkaz…';
 
   @override
   String get connectAgentPrepareFailed => 'Kľúč sa nepodarilo vytvoriť. Skontrolujte pripojenie a skúste to znova.';
@@ -13790,16 +13726,8 @@ class AppLocalizationsSk extends AppLocalizations {
   String get copyPrompt => 'Kopírovať prompt';
 
   @override
-  String get connectAgentNewLink => 'Odkaz vypršal? Vytvorte nový';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name je pripojený';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name má kľúč Omi. Odvolajte ho, ak chcete zrušiť prístup. Znova sa môžete pripojiť kedykoľvek.';
   }
 
   @override
@@ -13813,41 +13741,10 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Opýtať sa na túto konverzáciu';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Otvorí ChatGPT s pripravenou otázkou. Konverzáciu si vyhľadá cez Omi, takže nemusíte vkladať prepis.';
-
-  @override
-  String get askYourQuestion => 'Vaša otázka';
-
-  @override
-  String get askSuggestFollowUp => 'Napíš návrh nadväzujúceho e-mailu z tejto konverzácie.';
-
-  @override
-  String get askSuggestCommitments => 'K čomu som sa v tejto konverzácii zaviazal?';
-
-  @override
-  String get askSuggestDoc => 'Sprav z tejto konverzácie krátky dokument.';
-
-  @override
-  String get askInChatGpt => 'Opýtať sa ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Kopírovať pre ľubovoľnú aplikáciu';
-
-  @override
-  String get askConnectChatGptFirst => 'Raz pripojte ChatGPT a pýtajte sa ho na svoje konverzácie.';
-
-  @override
   String get reconnect => 'Znova pripojiť';
 
   @override
   String get chatGptNeedsReconnect => 'Potrebuje viac prístupu. Pripojte znova a opravte.';
-
-  @override
-  String get connectAgentWaiting => 'Čaká sa, kým agent použije svoj kľúč';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -13944,6 +13841,16 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get summaryFailedTitle => 'Zhrnutie sa nepodarilo';
+
+  @override
+  String get summaryProviderQuota => 'Dobite si kredit u svojho poskytovateľa AI alebo skontrolujte kvótu.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Váš poskytovateľ AI obmedzuje frekvenciu požiadaviek. Skúste to znova neskôr.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Aktualizujte kľúč API svojho poskytovateľa AI v nastaveniach.';
 
   @override
   String get summaryFailedBody => 'Pri zhrnutí tohto rozhovoru sa niečo pokazilo.';
@@ -14244,16 +14151,6 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Dosiahli ste limit na tento mesiac. Vaše nahrávky sú uložené a budú prepísané po obnovení limitu $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Nové nahrávky sa prepíšu v tomto telefóne. Čakajúce nahrávky budú prepísané po obnovení limitu $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Nahrávka, $time';
   }
@@ -14275,18 +14172,8 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Prepis po obnovení limitu $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration čaká';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Prepísané po obnovení limitu $date';
   }
 
   @override
@@ -14312,25 +14199,16 @@ class AppLocalizationsSk extends AppLocalizations {
   String get processingPaused => 'Spracovanie pozastavené. Dosiahli ste limit na tento mesiac.';
 
   @override
-  String get processingStored =>
-      'Vaše nahrávky a prepisy sú uložené. Čakajúce nahrávky zostanú čakať, kým si nevyberiete ich spracovanie.';
+  String get processingStored => 'Vaše nahrávky sú uložené na neskôr.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration čaká · Spracovanie teraz využije približne $percent% mesačného limitu';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Približne $hours hodín spracovania · $percent% limitu na tento mesiac.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent % času za tento mesiac.';
   }
 
   @override
   String get processingNewestFirst =>
       'Najskôr spracujeme najnovšie nahrávky do výšky dostupného limitu. Zvyšok zostane čakať.';
-
-  @override
-  String get processingAction => 'Spracovať čakajúce nahrávky';
 
   @override
   String get processingProgress => 'Spracúvanie čakajúcich nahrávok…';
@@ -14494,12 +14372,15 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Získali ste $days dní zadarmo';
+    return 'Vyskúšajte Omi Pro zadarmo na $days dní';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dní Omi Pro na nás. Pripomenieme sa pred účtovaním. Zrušte kedykoľvek.';
+  String get trialUpsellCardNote => 'Na začiatok pridajte kartu. Dnes nič neplatíte.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Po $days dňoch sa začne platený plán za cenu nižšie, ak predtým nezrušíte. Zrušiť môžete v „Nastavenia > Plán a využitie“.';
   }
 
   @override
@@ -14573,12 +14454,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncRejectionTooLarge => 'Príliš veľké';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration v telefóne';
-  }
-
-  @override
-  String get syncCardUploadsPaused => 'Nahrávanie je na chvíľu pozastavené — automaticky pokračuje';
+  String get syncCardUploadsPaused => 'Nahrávanie je na chvíľu pozastavené. Automaticky pokračuje.';
 
   @override
   String episodeContinues(Object title) {
@@ -14609,12 +14485,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Zapnúť živý text';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'na ceste';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'keď budete online';
 
   @override
   String get onTheWayUploadsByItself => 'Nahráva sa samo. Konverzácie sa dopĺňajú, ako nahrávky prichádzajú.';
@@ -14770,6 +14640,16 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Ročne: $monthly/mes. prvý rok';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Účtované ročne: $price za prvý rok, potom $yearly ročne';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Rovnaký plán, platba raz ročne';
 
   @override
@@ -14781,10 +14661,23 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Prvý rok';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mes., $price ročne';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Na úhradu dnes';
 
   @override
   String get yearlySwitchRenews => 'Obnovenie';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date za $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Zahŕňa kredit za zvyšok tohto mesiaca.';
@@ -14954,11 +14847,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Bezpečne nahráva';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '$duration na ceste';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Detaily pre podporu';
@@ -15369,6 +15257,27 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Vaša ročná platba $yearly neprešla. $date alebo neskôr vás presunieme na mesačný plán za $monthly mesačne. Aktualizujte kartu, ak chcete zostať pri ročnom, alebo predplatné zrušte v $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Teraz máte mesačný plán';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date bolo stiahnutých $price a plán sa obnovuje mesačne. Zrušiť ho môžete v $settings. O vrátenie peňazí napíšte na $email.';
+  }
+
+  @override
+  String get trialChargeDeclinedMessage => 'Váš plán Omi sa nezačal. Aktualizujte kartu a zapnite ho.';
+
+  @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Aktualizujte kartu, aby ste si ponechali $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Aktualizujte kartu a obnovte $plan';
   }
@@ -15434,12 +15343,28 @@ class AppLocalizationsSk extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Využili ste tohtomesačných $minutes minút';
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString bezplatných minút',
+      one: '$limitString bezplatnej minúty',
+    );
+    return 'Využitých $usedString z $_temp0';
   }
 
   @override
-  String get freeCapBody => 'Omi stále nahráva. Vyberte, ako pokračovať v prepise.';
+  String freeMinutesResets(String date) {
+    return 'Obnoví sa $date';
+  }
+
+  @override
+  String get freeCapBody => 'Bezplatný prepis v cloude je pozastavený.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15452,6 +15377,12 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Prepíše vaše čakajúce nahrávky';
+
+  @override
+  String get planChoiceRowTitle => 'Vyberte, ako pokračovať v prepise';
+
+  @override
+  String get planChoiceRowSubtitle => 'Omi Pro alebo v tomto telefóne';
 
   @override
   String get freeCapPhoneSubtitle => 'Zadarmo. Zostane zapnuté, kým sa neprepnete späť.';
@@ -15530,6 +15461,9 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Nahrávky čakajúce na serveri';
+
+  @override
+  String get syncSectionUploaded => 'Nahrané';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Vaše zvukové nahrávky sú v bezpečí na zariadení alebo telefóne';
@@ -15708,6 +15642,19 @@ class AppLocalizationsSk extends AppLocalizations {
   String get playPurchasePending => 'Platba čaká. Omi Pro začne, keď ju Google Play potvrdí.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro máte na inom účte. Prihláste sa účtom použitým pri nákupe alebo kontaktujte podporu.';
+
+  @override
+  String get playRestoreUnavailable => 'Nákup sa nepodarilo overiť. Skúste to znova alebo kontaktujte podporu.';
+
+  @override
+  String get playRestoreSwitch => 'Prepnúť účet';
+
+  @override
+  String get playRestoreSupport => 'Kontaktovať podporu';
+
+  @override
   String get playPurchaseOtherAccount => 'Tento nákup v Google Play patrí inému účtu Omi.';
 
   @override
@@ -15725,6 +15672,12 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Objednávka bola odoslaná. Potvrdenie nájdete v e-maile.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Uplatniť predplatený kód';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Tu je možné uplatniť iba plne predplatené kódy.';
 
   @override
   String get prepaidCodeEntry => 'Máte kód?';
@@ -15781,20 +15734,26 @@ class AppLocalizationsSk extends AppLocalizations {
       'Niektoré nahrávky sa stále nachádzajú na zariadení. Počkajte, kým sa dokončí ich synchronizácia s telefónom, a potom spustite aktualizáciu.';
 
   @override
+  String get deleteFromServerTitle => 'Odstrániť všade?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Tento záznam je nahraný, ale ešte nebol prepísaný. Odstránením sa natrvalo vymaže aj kópia na serveroch Omi, takže nikdy nebude prepísaný. Túto akciu nie je možné vrátiť späť.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed =>
+      'Už bol prepísaný. Ak ho chcete odstrániť, odstráňte jeho konverzáciu.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Spracovanie tejto nahrávky bude pokračovať. Konverzáciu môžeš odstrániť, keď sa zobrazí.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Odstránením sa vymaže kópia z telefónu. Konverzácie z už prepísaných nahrávok zostanú zachované.';
+
+  @override
   String get batteryRestartToRefresh => 'Pre obnovenie údajov reštartujte Omi';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Spracuje sa $date, keď sa obnovia vaše minúty';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Alebo ich spracujte hneď s upgradom plánu';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Spracuje sa $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Podržaním riadka pomenujete, kto hovorí.';
@@ -15821,17 +15780,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get storageNotUploadedTitle => 'Zatiaľ nenahrané';
 
   @override
-  String get storageOnThisPhone => 'V tomto telefóne';
-
-  @override
-  String get storageOnYourOmi => 'Na vašom Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'V tomto telefóne $phone · Na vašom Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Odstránením sa tento zvuk stratí navždy.';
 
   @override
@@ -15845,11 +15793,6 @@ class AppLocalizationsSk extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Odstráni kópiu už prepísaného zvuku v tomto telefóne. Vaše konverzácie zostanú zachované.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Odstrániť $duration zvuku?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -15899,25 +15842,248 @@ class AppLocalizationsSk extends AppLocalizations {
   String get storageClearFailed => 'Nepodarilo sa odstrániť. Skúste to znova.';
 
   @override
-  String get syncDetailsBeingChecked => 'Z nahraných konverzácií, kontroluje sa';
+  String get syncDetailsBeingChecked => 'Záložné kópie uložených konverzácií';
 
   @override
-  String get deviceCheckingCopies => 'Kontrola';
+  String get consentPromisesTitle => 'Vaše konverzácie zostávajú vaše';
 
   @override
-  String get deviceCheckingCopiesCaption => 'nahrané konverzácie';
+  String get consentPromiseEncrypted => 'Šifrované počas prenosu aj ukladania.';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration sa kontroluje';
+  String get consentPromiseOpenSource => 'Omi je open source, takže každý môže skontrolovať, čo robí.';
+
+  @override
+  String get consentPromiseDeleteAnytime =>
+      'Kedykoľvek môžete odstrániť ľubovoľnú konverzáciu alebo všetky svoje údaje.';
+
+  @override
+  String get consentPromiseNoTraining => 'Naši partneri v oblasti AI netrénujú svoje modely na vašich konverzáciách.';
+
+  @override
+  String get permissionPrimingBlocked => 'Toto je vypnuté v Nastaveniach. Ak to chcete používať, zapnite to tam.';
+
+  @override
+  String get permissionPrimingNotificationsTitle => 'Dostávajte následné kroky hneď, ako budú pripravené';
+
+  @override
+  String get permissionPrimingNotificationsBody =>
+      'Omi posiela súhrny konverzácií, pripomienky úloh a odpovede z vašich aplikácií. Toto môžete kedykoľvek zmeniť v Nastaveniach.';
+
+  @override
+  String get permissionPrimingNotificationsCta => 'Povoliť upozornenia';
+
+  @override
+  String get permissionPrimingNotificationsSample => 'Vaša konverzácia so Samom: 3 následné kroky na odoslanie';
+
+  @override
+  String get permissionPrimingLocationTitle => 'Zapamätajte si, kde sa čo stalo';
+
+  @override
+  String get permissionPrimingLocationBody =>
+      'Omi zaznamenáva, kde sa každá konverzácia odohrala, aby ste ju neskôr našli podľa miesta. Toto môžete kedykoľvek zmeniť v Nastaveniach.';
+
+  @override
+  String get permissionPrimingLocationCta => 'Povoliť polohu';
+
+  @override
+  String get permissionPrimingLocationSample => 'Káva so Samom · Centrum';
+
+  @override
+  String get permissionPrimingBackgroundTitle => 'Nechajte Omi pracovať na pozadí';
+
+  @override
+  String get pairingHavingTrouble => 'Máte problém?';
+
+  @override
+  String get pairingHoldCloseTitle => 'Držte Omi blízko telefónu';
+
+  @override
+  String get pairingLookingForOmi => 'Hľadá sa vaše Omi…';
+
+  @override
+  String get pairingConnecting => 'Pripája sa…';
+
+  @override
+  String get pairingConnected => 'Pripojené';
+
+  @override
+  String get pairingClosedCheckLight => 'Nesvieti? Raz stlačte tlačidlo a zapnite ho.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Stále nesvieti? Nabíjajte ho pár minút.';
+
+  @override
+  String get pairingClosedCheckNear => 'Podržte zariadenie pri telefóne a skúste to znova.';
+
+  @override
+  String get pairingPickerClosed => 'Okno párovania bolo zatvorené.';
+
+  @override
+  String get pairingReadyTitle => 'Vaše Omi je pripravené';
+
+  @override
+  String get firstMemoryListeningDevice => 'Počúva cez vaše Omi';
+
+  @override
+  String get firstMemoryListeningPhone => 'Počúva cez váš telefón';
+
+  @override
+  String get firstMemoryMicrophoneNeeded => 'Omi potrebuje mikrofón, aby vás počulo.';
+
+  @override
+  String get firstMemoryAllowMicrophone => 'Povoliť mikrofón';
+
+  @override
+  String get firstMemoryCouldNotStart => 'Omi nemohlo začať počúvať. Zatiaľ môžete tento krok preskočiť.';
+
+  @override
+  String get firstMemoryFreeTalkTitle => 'Povedzte Omi o svojom týždni';
+
+  @override
+  String get firstMemoryFreeTalkDevice => 'Jednoducho hovorte. Vaše Omi už počúva, netreba stláčať žiadne tlačidlá.';
+
+  @override
+  String get firstMemoryFreeTalkPhone => 'Jednoducho hovorte. Zatiaľ Omi počúva cez váš telefón.';
+
+  @override
+  String get firstMemoryFreeTalkHints =>
+      'Napríklad: na čom pracujete, čo radi robíte vo voľnom čase alebo koho tento týždeň stretnete.';
+
+  @override
+  String get firstMemoryTranscriptPlaceholder => 'Vaše slová sa tu zobrazia, keď budete hovoriť.';
+
+  @override
+  String get pairingAddDevice => 'Pridať zariadenie';
+
+  @override
+  String get pairingAddDeviceHint =>
+      'Zapnite zariadenie a podržte ho blízko telefónu. Potom ťuknite na Pridať zariadenie.';
+
+  @override
+  String get pairingLookingForDevice => 'Hľadá sa vaše zariadenie…';
+
+  @override
+  String get pairingConnectFailed =>
+      'Nepodarilo sa pripojiť. Skontrolujte, či svetlo svieti načerveno a či je zariadenie vedľa telefónu, alebo vyberte iné zariadenie.';
+
+  @override
+  String get pairingPickerUnavailable => 'Okno párovania sa nepodarilo otvoriť. Skúste to o chvíľu znova.';
+
+  @override
+  String get pairingSetupFailed => 'Nastavenie sa nedokončilo. Držte zariadenie blízko telefónu a skúste to znova.';
+
+  @override
+  String get deviceOnboardingSkipStep => 'Preskočiť tento krok';
+
+  @override
+  String get voiceProfileNotesOnTheWay => 'Vaše poznámky sa presúvajú na Domov';
+
+  @override
+  String get voiceProfileRecordingInProgress =>
+      'Omi práve nahráva konverzáciu. Otvorte ju hore na obrazovke Domov a ťuknite na „Ukončiť konverzáciu“, potom sa vráťte, aby ste Omi naučili svoj hlas.';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return 'Pretočiť späť o $seconds sekúnd';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'Kontroluje sa';
+  String playbackSkipForward(String seconds) {
+    return 'Pretočiť dopredu o $seconds sekúnd';
+  }
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Kópie konverzácií, ktoré už máte. Zostávajú v tomto telefóne, kým server nepotvrdí, že nič nechýba, a potom sa vymažú automaticky.';
+  String speakerTalkTime(String duration) {
+    return 'Čas hovorenia $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return 'Prehrať klip od $time';
+  }
+
+  @override
+  String get speakerClipStop => 'Zastaviť klip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Zmeniť rýchlosť na $speed';
+  }
+
+  @override
+  String get deviceCatchUpFromOmi => 'z vášho Omi';
+
+  @override
+  String get deviceNotUploading => 'Nenahráva sa';
+
+  @override
+  String get deviceSafeOnPhone => 'v bezpečí v tomto telefóne';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return 'Nahráva sa $duration';
+  }
+
+  @override
+  String get onTheWayMovingFromOmi =>
+      'Zvuk sa presúva z vášho Omi do tohto telefónu. Konverzácie sa dopĺňajú, keď zvuk dorazí.';
+
+  @override
+  String get uploadsNotGoingThrough => 'Nahrávanie sa nedarí';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nahrávky sú bezpečne v tomto telefóne. Počet nahrávok: $count. Omi to automaticky skúša znova.',
+      one: '1 nahrávka je bezpečne v tomto telefóne. Omi to automaticky skúša znova.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Nepodarilo sa nahrať';
+
+  @override
+  String get localAudioKeepRecent => 'Posledných 7 dní';
+
+  @override
+  String get localAudioKeepAlways => 'Vždy';
+
+  @override
+  String get localAudioKeepRecentSubtitle => 'Nedávne konverzácie sa prehrávajú okamžite. Až do 2 GB.';
+
+  @override
+  String get localAudioKeepAlwaysSubtitle => 'Každá nahrávka zostáva v tomto telefóne.';
+
+  @override
+  String get syncCardNoNewRecordings => 'Žiadne nové nahrávky na synchronizáciu';
+
+  @override
+  String get deviceAlsoCatchingUp => 'tiež sa prenáša z vášho Omi';
+
+  @override
+  String localAudioKeepDays(int days) {
+    return '$days dní';
+  }
+
+  @override
+  String get localAudioKeepUntilDeleted => 'Kým ich neodstránite';
+
+  @override
+  String get localAudioKeepCurrentSubtitle => 'Vaše aktuálne nastavenie. Zmeníte ho výberom možnosti nižšie.';
+
+  @override
+  String get localAudioKeepRecentConfirmTitle => 'Ponechať iba posledných 7 dní?';
+
+  @override
+  String get localAudioKeepRecentConfirmMessage =>
+      'Zvuk starší ako 7 dní sa z tohto telefónu odstráni. Vaše konverzácie zostanú a zvuk, ktorý Omi uchováva v cloude, tam zostane tiež.';
+
+  @override
+  String get localAudioKeepRecentConfirmAction => 'Odstrániť starší zvuk';
 
   @override
   String homeLockedTitle(int count) {
@@ -15934,7 +16100,40 @@ class AppLocalizationsSk extends AppLocalizations {
   String get homeLockedSubtitle => 'Bezpečne uložené · odomknite na prečítanie';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Bezpečne uložené do obnovenia vášho limitu';
+  String get homeLockedSubtitleNoPlans => 'Bezpečne uložené · spracovanie pozastavené';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Staršie poznámky: $count',
+      one: '1 staršia poznámka',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Staršie ako 30 dní · nevymazané';
+
+  @override
+  String get olderNotesTitle => 'Staršie ako 30 dní';
+
+  @override
+  String get olderNotesPlan => 'Bezplatný plán zobrazuje poznámky za posledných 30 dní. Pro znova zobrazí aj staršie.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Staršie poznámky budú vyžadovať Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Od $date zobrazuje bezplatný plán poznámky za posledných $days dní. Staršie poznámky sú skryté, nie vymazané. Pro ich znova zobrazí všetky. Všetko môžete kedykoľvek exportovať v Nastaveniach, v časti $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Nič nie je vymazané. Všetko môžete exportovať v Nastaveniach, v časti $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Trvá to dlhšie ako zvyčajne';
@@ -15972,4 +16171,2234 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Skontrolovať môj Omi';
+
+  @override
+  String get firstMemoryKeepTalking => 'Pokračujte v rozprávaní…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Váš hlas je rozpoznaný';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/mes.';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Ušetríte $percent%';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Uložené. Začala sa nová konverzácia.';
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Stlmiť / Zrušiť stlmenie';
+
+  @override
+  String get pairingWakeStepPress => 'Stláčajte tlačidlo, kým Omi nezavibruje.';
+
+  @override
+  String get pairingWakeStepLight =>
+      'Skontrolujte, či svieti červené svetlo, nepretržite alebo blikajúco. Červená znamená, že je zapnuté a pripravené na spárovanie. Svieti už načerveno? Môžete pokračovať.';
+
+  @override
+  String get pairingWakeStepClose => 'Držte ho vedľa telefónu a potom klepnite na Pokračovať.';
+
+  @override
+  String get pairingChooseDifferentDevice => 'Vybrať iné zariadenie';
+
+  @override
+  String get pairingStillConnecting =>
+      'Stále sa pripája… Skontrolujte, či svetlo svieti načerveno a či je zariadenie hneď vedľa telefónu.';
+
+  @override
+  String get pairingSwitchingDevice => 'Zastavuje sa toto zariadenie…';
+
+  @override
+  String get pairingHelpTitle => 'Pomoc so spárovaním';
+
+  @override
+  String get pairingHelpLightTitle => 'Čo znamená svetlo';
+
+  @override
+  String get pairingHelpLightRed => 'Červená: zapnuté a pripravené na spárovanie';
+
+  @override
+  String get pairingHelpLightBlinking => 'Blikajúca červená: zapnuté a čaká, kým telefón nastaví hodiny';
+
+  @override
+  String get pairingHelpLightBlue => 'Modrá: pripojené k telefónu';
+
+  @override
+  String get pairingHelpLightOff =>
+      'Žiadne svetlo: zariadenie je vypnuté alebo má vybitú batériu. Nabíjajte ho niekoľko minút.';
+
+  @override
+  String get pairingHelpPowerTitle => 'Zapnutie a vypnutie';
+
+  @override
+  String get pairingHelpTurnOn => 'Zapnutie: stláčajte tlačidlo, kým Omi nezavibruje.';
+
+  @override
+  String get pairingHelpTurnOff => 'Vypnutie: podržte tlačidlo 3 sekundy.';
+
+  @override
+  String get pairingHelpWaitAfterOff => 'Práve ste ho vypli? Pred opätovným zapnutím počkajte niekoľko sekúnd.';
+
+  @override
+  String get pairingHelpStillTitle => 'Stále sa nedá pripojiť?';
+
+  @override
+  String get pairingHelpKeepClose => 'Držte Omi hneď vedľa telefónu a zapnite Bluetooth.';
+
+  @override
+  String get pairingHelpRestart => 'Vypnite a znova zapnite Omi a potom to skúste znova.';
+
+  @override
+  String get pairingHelpOtherDevices => 'Používate iné zariadenie? Pozrite si všetky podporované zariadenia';
+
+  @override
+  String get connectAgentChatApps => 'Chatovacie aplikácie';
+
+  @override
+  String get connectClaudeTitle => 'Pripojiť Claude';
+
+  @override
+  String get connectClaudeStepCopy => 'Skopírujeme odkaz na server Omi';
+
+  @override
+  String get connectClaudeStepAdd => 'Vložte ho do vlastného konektora';
+
+  @override
+  String get connectClaudeStepApprove => 'Ťuknite na Pridať, potom na Pripojiť a prihláste sa do Omi';
+
+  @override
+  String get connectClaudeOpen => 'Kopírovať odkaz a otvoriť Claude';
+
+  @override
+  String get disconnectClaude => 'Odpojiť Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Odpojiť Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude už nebude môcť čítať vaše spomienky, konverzácie ani úlohy v Omi.';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Ak Claude požiada o OAuth Client ID, zadajte $clientId a pole tajného kľúča klienta nechajte prázdne.';
+  }
+
+  @override
+  String get connectAiPromptGearHint =>
+      'ChatGPT, Claude alebo svojich agentov môžete pripojiť kedykoľvek v Nastaveniach.';
+
+  @override
+  String get recapNotifyTitle => 'Denné zhrnutie je pripravené';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi zhrnie tvoj deň: najdôležitejšie momenty, rozhodnutia a úlohy. Zapni si upozornenia, aby sa ti každé zhrnutie zobrazilo hneď, ako bude pripravené.';
+
+  @override
+  String get recapNotifyAllow => 'Zapnúť upozornenia';
+
+  @override
+  String get livePreviewLiveTextReason => 'Pozerajte, ako sa vaše slová objavujú počas rozprávania.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ak začnete dnes, prvá platba okolo $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Odstrániť z tohto telefónu';
+
+  @override
+  String get storageDeleteFromOmi => 'Odstrániť z vášho Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Odstrániť $duration z tohto telefónu?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Odstrániť $duration z vášho Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Vaše zariadenia';
+
+  @override
+  String get pairingYourDevicesHint => 'Klepnite na zariadenie, ktoré chcete pripojiť.';
+
+  @override
+  String get pairingDeviceNearby => 'Nablízku';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nie je nablízku';
+
+  @override
+  String get pairingDeviceChecking => 'Kontroluje sa…';
+
+  @override
+  String get pairingDeviceCurrent => 'Aktuálne zariadenie';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Nepodarilo sa pripojiť';
+
+  @override
+  String get pairingDeviceOptions => 'Možnosti zariadenia';
+
+  @override
+  String get pairingRemoveDevice => 'Odstrániť z Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Toto zariadenie sa nepodarilo odstrániť. Skúste to znova alebo ho odstráňte v Nastaveniach > Omi > Príslušenstvo.';
+
+  @override
+  String get pairingPairNewDevice => 'Spárovať nové zariadenie';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Zariadenia už nastavené na tomto telefóne sú uvedené vyššie a nezobrazia sa pri párovaní nového zariadenia. Nie je v zozname? Zapnite ho, podržte ho blízko telefónu a spárujte.';
+
+  @override
+  String get voiceSetupTitle => 'Naučte Omi rozpoznávať hlasy';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total hotovo';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Rozpoznávanie hlasu je zapnuté';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Hlasy, ktoré Omi rozpoznáva: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Váš hlas';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi rozpozná váš hlas';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Aby si vás Omi nikdy nepomýlila s niekým iným';
+
+  @override
+  String get voiceSetupCloudAudio => 'Zvuk v cloude';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Nahrávky sa ukladajú, aby sa z nich Omi mohla učiť';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi sa učí hlasy z uložených nahrávok';
+
+  @override
+  String get voiceSetupRemember => 'Zapamätať si označené hlasy';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi uchováva krátku vzorku hlasu každej osoby, ktorú označíte';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi uchováva krátku vzorku hlasu, keď niekoho označíte';
+
+  @override
+  String get voiceSetupTurnOn => 'Zapnúť';
+
+  @override
+  String get voiceSetupTeach => 'Naučiť Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Zapnite ukladanie hlasov, aby Omi nabudúce rozpoznala osobu $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Zvuk v cloude je vypnutý';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi sa učí hlasy z uložených nahrávok. Zapnite zvuk v cloude, aby Omi rozpoznala osobu $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Hlas sa neuložil';
+
+  @override
+  String get personVoiceSection => 'Hlas';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi rozpozná hlas osoby $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi sa učí hlas osoby $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Zatiaľ žiadna hlasová vzorka';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Označte osobu $name v konverzácii a Omi uloží krátku vzorku jej hlasu.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Ešte približne $seconds s zreteľnej reči od $name bude stačiť.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi potrebuje aj hlasovú vzorku osoby $name. Najprv dokončite nastavenie hlasu v časti Ľudia.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi potrebuje aj hlasovú vzorku osoby $name. Označte ju v konverzácii.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Nepodarilo sa odstrániť všetkých: odstránené $deleted/$total. Skúste to znova a odstráňte zvyšok.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi práve nahráva konverzáciu. Ukončite ju a Omi ju uloží ako zvyčajne, potom začne počúvať váš hlas.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Ukončiť konverzáciu a naučiť Omi';
+
+  @override
+  String get voiceProfileOmiPaused => 'Váš Omi je pozastavený. Obnovte nahrávanie, aby ste Omi naučili svoj hlas.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nahrávanie sa nepodarilo obnoviť. Skúste to znova.';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Konverzáciu sa nepodarilo ukončiť. Skúste to znova.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'Vyslovte meno niekoho počas rozhovoru a Omi sa naučí rozpoznávať hlas tejto osoby';
+
+  @override
+  String get storageOnThisPhone => 'V tomto telefóne';
+
+  @override
+  String get storageOnYourOmi => 'Na vašom Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'V tomto telefóne $phone · Na vašom Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Odstrániť $duration zvuku?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration v telefóne';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Omi to ponechal vo vašom telefóne. Váš telefón to prepisuje bezplatne počas nabíjania.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Prepisuje sa v tomto telefóne…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Pripravuje sa prepisovanie v telefóne';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Pripojte sa k Wi-Fi a nastavte prepisovanie v telefóne';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Tento telefón nevie prepisovať priamo na zariadení. Inovujte na Omi Pro a získajte prepis v cloude.';
+
+  @override
+  String get processOnPhoneNow => 'Prepisovať na tomto telefóne';
+
+  @override
+  String get useThisMonthsMinutes => 'Použiť minúty na tento mesiac';
+
+  @override
+  String get phoneKeptUploadStarted => 'Nahrávanie s použitím minút na tento mesiac';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return 'Čaká sa: $duration';
+  }
+
+  @override
+  String get heldAudioWaitingTitle => 'Čaká na spracovanie';
+
+  @override
+  String get heldAudioWaitingStatus => 'Čaká na spracovanie';
+
+  @override
+  String get heldAudioKeptNotice => 'Uložené vo vašom telefóne. Naše servery ju uchovávajú 60 dní.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Inovujte pre okamžité spracovanie';
+
+  @override
+  String get cloudHeldAudioBody => 'Spracovanie teraz použije minúty na tento mesiac, najnovšie nahrávky ako prvé.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Spracováva sa';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Spracúva sa $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Spracúva sa $processed. Na $left už tento mesiac nezostali minúty.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Na tento mesiac už nezostali žiadne minúty';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nič nečaká na spracovanie';
+
+  @override
+  String get onDeviceChargingOnly => 'Sťahovať iba počas nabíjania';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Každý model podporuje iné jazyky. Stiahne sa iba model, ktorý používate.';
+
+  @override
+  String get onDeviceModelAuto => 'Automaticky';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automaticky ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Vyberie model podľa jazyka prepisu. U vás sa používa $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 európskych jazykov vrátane angličtiny, španielčiny, francúzštiny, nemčiny, taliančiny, portugalčiny, poľštiny, holandčiny, ruštiny a ukrajinčiny.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Čínština, kantončina, japončina, kórejčina a angličtina.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Takmer 100 jazykov. Použite ho, keď ostatné modely nepodporujú váš jazyk.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Takmer 100 jazykov. Je menší a rýchlejší, ale menej presný.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Tento telefón má menej ako 6 GB pamäte, preto používa Whisper base namiesto väčších modelov.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Prepnúť rečový model?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Aktuálny model sa z tohto telefónu odstráni a stiahne sa $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Prepnúť';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Pre aktualizáciu položte Omi na nabíjačku. Údaj batérie môže byť neaktuálny.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Stále sa pripája · držte ho pri telefóne';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Ťuknutím to skúste znova';
+
+  @override
+  String get pairingStopConnecting => 'Zastaviť pripájanie';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nie v blízkosti ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Čas nahrávania';
+
+  @override
+  String get recapRecordedExplainer => 'Nahratá reč v konverzáciách tohto zhrnutia.';
+
+  @override
+  String get recapScreenTimeTitle => 'Čas pred obrazovkou';
+
+  @override
+  String get recapScreenTimeExplainer => 'Z Omi pre Mac. Prestávky dlhšie ako 5 minút sa nepočítajú.';
+
+  @override
+  String get recapNoMemories => 'V tomto zhrnutí nie sú žiadne nové spomienky.';
+
+  @override
+  String get recapNoTasks => 'V tomto zhrnutí nie sú žiadne nové úlohy.';
+
+  @override
+  String get newOwnerOfferTitle => 'Skôr než odídete';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Získajte prvý rok Omi Pro za jednorazovú cenu pre nových majiteľov.';
+
+  @override
+  String get newOwnerOfferPeriod => 'za prvý rok';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Potom $regular/rok. Zrušte kedykoľvek.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Ponuka končí $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Využiť ponuku';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Dnes sa strhne $price. Predplatné sa obnoví za $regular/rok, ak ho nezrušíte v „Nastavenia > Plán a využitie“.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Prvý rok Pro za $price do $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Posledný deň ceny pre nových majiteľov';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Cena $price za prvý rok Pro končí $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Pridať agenta';
+
+  @override
+  String get connectAgentAddTitle => 'Pridať agenta';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, môj asistent…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Zadajte názov agenta.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Použite najviac $max znakov.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Použite názov bez „(Omi app)“.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Agent s názvom $name je už pripojený. Otvorte ho radšej zo zoznamu.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Kľúč bol skopírovaný. Vložte ho iba do tajného trezora vášho agenta a potom vymažte schránku.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Skopírovať samotný kľúč?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Ktokoľvek s týmto kľúčom môže čítať vaše spomienky a konverzácie v Omi, kým ho neodvoláte. Vložte ho iba do tajného trezora agenta $name, nikdy do čatu.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopírovať kľúč';
+
+  @override
+  String get connectAgentKeyWhat => 'Kľúč';
+
+  @override
+  String get connectAgentYourAgents => 'Iní agenti';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Odpojiť $name?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'Vložte výzvu do Muse';
+
+  @override
+  String get connectMuseStepClientId => 'Zadajte ID klienta Omi';
+
+  @override
+  String get connectMuseStepApprove => 'Otvorte odkaz a prihláste sa do Omi';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopírovať ID klienta';
+
+  @override
+  String get connectMuseClientIdWhat => 'ID klienta';
+
+  @override
+  String get homeAgentCardTitle => 'Pripojte k Omi AI nástroje, ktoré už používate';
+
+  @override
+  String get onboardingAiToolsTitle => 'Ktoré AI používate?';
+
+  @override
+  String get onboardingAiToolsOther => 'Iné';
+
+  @override
+  String get connectAgentAgents => 'Agenti';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Čaká sa na pripojenie';
+
+  @override
+  String get connectAgentLinkOnce => 'Odkaz funguje iba raz a vyprší o 1 hodinu.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nový odkaz';
+
+  @override
+  String get onboardingAiToolsNone => 'Nepoužívam nástroje AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Vyberte jeden a pripojte ho k Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Nepripojené';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Nepripojené od $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nie je v blízkosti';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Priblížte ho alebo skontrolujte, či je nabitý';
+
+  @override
+  String get yourDaysTitle => 'Vaše dni';
+
+  @override
+  String get yourDaysPreviousWeek => 'Predchádzajúci týždeň';
+
+  @override
+  String get yourDaysNextWeek => 'Ďalší týždeň';
+
+  @override
+  String get yourDaysPreviousMonth => 'Predchádzajúci mesiac';
+
+  @override
+  String get yourDaysNextMonth => 'Ďalší mesiac';
+
+  @override
+  String get yourDaysLoadFailed => 'Nepodarilo sa načítať vaše dni';
+
+  @override
+  String get yourDaysCountsPartial => 'Niektoré konverzácie môžu v týchto počtoch chýbať';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Spýtať sa na tento týždeň';
+
+  @override
+  String get yourDaysTodaySoFar => 'Dnes zatiaľ';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'súhrn dnes večer o $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Zatiaľ bez súhrnu';
+
+  @override
+  String get yourDaysWriteRecap => 'Napísať súhrn';
+
+  @override
+  String get yourDaysWriting => 'Písanie…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Nič nebolo nahrané';
+
+  @override
+  String get yourDaysLight => 'Málo';
+
+  @override
+  String get yourDaysBusy => 'Veľa';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dní: $count',
+      one: '1 deň',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Zhrnúť tieto dni';
+
+  @override
+  String get yourDaysAsk => 'Spýtať sa na ne';
+
+  @override
+  String get yourDaysSeeConversations => 'Zobraziť konverzácie';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Zhrň moje dni ($range): čo sa stalo, čo bolo rozhodnuté a čo zostáva stále otvorené.';
+  }
+
+  @override
+  String get activityLogTitle => 'Záznam aktivity';
+
+  @override
+  String get activityLogChangesTitle => 'Zmeny vykonané Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'História spracovania';
+
+  @override
+  String get activityLogHistoryEmpty => 'Nič na zobrazenie';
+
+  @override
+  String get activityLogAllChanges => 'Všetky zmeny';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Usporiadané osoby: $count',
+      one: 'Usporiadaná 1 osoba',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aktualizované spomienky: $count',
+      one: 'Aktualizovaná 1 spomienka',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aktualizované úlohy: $count',
+      one: 'Aktualizovaná 1 úloha',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Opravené hláskovania: $count',
+      one: 'Opravené 1 hláskovanie',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aktualizované konverzácie: $count',
+      one: 'Aktualizovaná 1 konverzácia',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Vykonané zmeny: $count',
+      one: 'Vykonaná 1 zmena',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Nahrávanie · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream usporiadal osoby: $count',
+      one: 'Dream usporiadal 1 osobu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream vykonal zmeny: $count',
+      one: 'Dream vykonal 1 zmenu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nahrávky iba v tomto telefóne: $count',
+      one: '1 nahrávka iba v tomto telefóne',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Odoslať pred $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Ťuknutím to skúste znova';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Nahrávanie pozastavené';
+
+  @override
+  String get phoneOnlySheetTitle => 'Iba v tomto telefóne';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi dokáže prepísať zvuk starý až 60 dní.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Zostáva dní: $count',
+      one: 'Zostáva 1 deň',
+      zero: 'Posledný deň',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Prepísať všetky';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Prepísať obe';
+
+  @override
+  String get phoneOnlyRemindLater => 'Pripomenúť mi o 3 dni';
+
+  @override
+  String get phoneOnlySaveAudio => 'Uložiť audio';
+
+  @override
+  String get phoneOnlySaveAll => 'Uložiť všetko';
+
+  @override
+  String get phoneOnlySaveFailed => 'Nepodarilo sa uložiť audio.';
+
+  @override
+  String get phoneOnlyTooOld => 'Príliš stará na prepis';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Zhrň tento týždeň';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Zhrň tieto dni';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ešte $count',
+      one: 'ešte 1',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get connectAgentIntroTitle => 'Prepojte Omi so svojimi AI agentmi';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'Dajte svojej AI pamäť';
+
+  @override
+  String get onboardingAgentExample1 => 'Priya chce faktúru pre Halvorsena do štvrtka. Pripraviť návrh?';
+
+  @override
+  String get onboardingAgentExample2 => 'Marcus chce prebrať ceny v utorok o 10:00. Poslať pozvánku?';
+
+  @override
+  String get onboardingAgentExample3 => 'Podľa Dany závisí predĺženie od opravy onboardingu. Pripraviť odpoveď?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena vraví, že výjazd presunuli do Asheville. Zmeniť rezerváciu hotela?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon chce bezpečnostný dotazník pred hovorom s Acme. Začať ho vypĺňať?';
+
+  @override
+  String get onboardingAgentExample6 => 'Ines vraví, že rada chce údaje o odchode zákazníkov, nie tržby. Prepracovať?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom presunul stretnutie 1:1 na stredu a vopred chce návrh plánu rozvoja.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji chce do 14. zúžiť zoznam na päť uchádzačov. Vybrať ich?';
+
+  @override
+  String get onboardingAgentExample9 => 'Ben po hovore čaká na sľúbenú odpoveď o cene pilotu. Pripraviť návrh?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosin tím chce písomný plán migrácie pred pondelkovou kontrolou.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia má v sobotu narodeniny. Spomínala modrú bundu. Pohľadať ju?';
+
+  @override
+  String get onboardingAgentExample12 => 'Babka má v júni 90. Pripomenúť vám, aby ste jej v tom týždni zavolali?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah chce na narodeniny stavebnicu červeného robota. Pohľadať ju?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko vystupuje vo štvrtok o 18:00. Presunúť váš hovor v tom čase?';
+
+  @override
+  String get onboardingAgentExample15 => 'Raviho sestra príde v piatok. Chcete tipy na večeru pre štyroch?';
+
+  @override
+  String get onboardingAgentExample16 => 'Výročie máte 14. a vraveli ste, že Maren chce gramofón.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana si vypýtala váš recept na chlebový kvások. Poslať jej ho?';
+
+  @override
+  String get onboardingAgentExample18 => 'Vaša mama má v apríli 60. Začať plánovať výlet do Kjóta?';
+
+  @override
+  String get onboardingAgentExample19 => 'Sľúbili ste Noor fotky zo sviatku Eid. Zdieľať ich teraz?';
+
+  @override
+  String get onboardingAgentExample20 =>
+      'Dev pristane v piatok o 9:40. Sľúbili ste, že ho vyzdvihnete. Pridať do kalendára?';
+
+  @override
+  String get onboardingAgentExample21 => 'Inštalatér príde v utorok medzi 8:00 a 12:00. Vyhradiť dopoludnie?';
+
+  @override
+  String get onboardingAgentExample22 => 'Podľa mechanika treba brzdy opraviť do marca za 640 USD. Pripomenúť?';
+
+  @override
+  String get onboardingAgentExample23 => 'Pani Okaforová chce formulár na výlet do pondelka. Pripomenúť?';
+
+  @override
+  String get onboardingAgentExample24 => 'Od 1. februára stúpne nájom na 1 850 USD. Skontrolovať dátum oznámenia?';
+
+  @override
+  String get onboardingAgentExample25 => 'Minuli sa vám vajcia a ovsené mlieko. Pridať oboje na nákupný zoznam?';
+
+  @override
+  String get onboardingAgentExample26 => 'Na úrade vraveli, že vám v máji vyprší pas. Začať vybavovať nový?';
+
+  @override
+  String get onboardingAgentExample27 => 'Klavír bude vo štvrtky o 16:15. Posunúť čas vyzdvihnutia Maye?';
+
+  @override
+  String get onboardingAgentExample28 => 'Podľa veterinára má Biscuit ísť na očkovanie 3. marca. Objednať ho?';
+
+  @override
+  String get onboardingAgentExample29 => 'Úrad pre povolenia v piatok zatvára o 16:00. Ísť vo štvrtok?';
+
+  @override
+  String get onboardingAgentExample30 => 'Účtovníctvo chce bločky do 31. januára. Vytvoriť priečinok?';
+
+  @override
+  String get onboardingAgentExample31 => 'Spomínali ste, že sa chcete učiť po portugalsky. Vyhradiť 10 minút denne?';
+
+  @override
+  String get onboardingAgentExample32 => 'Podnik na Piatej avenue s podľa vás najlepším ramenom v meste je uložený.';
+
+  @override
+  String get onboardingAgentExample33 => 'Maratón ste tento týždeň spomenuli trikrát. Pripraviť tréningový plán?';
+
+  @override
+  String get onboardingAgentExample34 => 'Traja odporučili tú istú knihu o Kjóte. Máte ju v zozname na čítanie.';
+
+  @override
+  String get onboardingAgentExample35 => 'Chceli ste otcovi zavolať späť. Vyhradiť na to v nedeľu 20 minút?';
+
+  @override
+  String get onboardingAgentExample36 => 'Váš nápad z cesty domov na malú knižnicu vo vestibule je uložený.';
+
+  @override
+  String get onboardingAgentExample37 => 'Vo štvrtok sa chcete Maye spýtať na prácu. Pripraviť poznámky na rozhovor?';
+
+  @override
+  String get onboardingAgentExample38 => 'V zhrnutí prednášky sú tri hlavné myšlienky aj vaša otázka. Zobraziť ho?';
+
+  @override
+  String get onboardingAgentExample39 => 'Pri večeri ste vraveli, že Lisabon bol v roku 2019, nie 2018. Overiť to?';
+
+  @override
+  String get onboardingAgentExample40 => 'Na prechádzke ste Jen sľúbili recept. Poslať jej ho teraz?';
+
+  @override
+  String get onboardingAgentExample41 => 'Dcéra sa trikrát pýtala na Mesiac. Pripraviť odpoveď, ktorej porozumie?';
+
+  @override
+  String get onboardingAgentExample42 => 'Majstra ste nazvali „chlapík s dodávkou“. Chcete jeho číslo?';
+
+  @override
+  String get onboardingAgentExample43 => 'Na chodbe ste vraveli „vráťme sa vo štvrtok k rozpočtu“. Dať do kalendára?';
+
+  @override
+  String get onboardingAgentExample44 => 'Stále platí sobotný beh na 5 km? Pripomenúť vám ho o 6:30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Ane ste povedali, že cesta do Berlína padla. Zrušiť rezerváciu hotela?';
+
+  @override
+  String get onboardingAgentExample46 => 'Vraveli ste, že thajská reštaurácia zatvára o 22:00. Je 21:40. Zavolať tam?';
+
+  @override
+  String get onboardingAgentExample47 => 'Vraveli ste, že bazalka vädne. Pripomenúť vám, aby ste ju poliali?';
+
+  @override
+  String get homeListeningHintMessage => 'Hovorte ako zvyčajne. Zhrnutie sa zobrazí pár minút potom, ako skončíte.';
+
+  @override
+  String get homeSampleConversationTitle => 'Váš prvý deň s Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Ukážka';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Zubná ambulancia musí presunúť vaše čistenie zubov zo štvrtka. Ponúkli piatok o 10 a podržia ho, ak im do stredy zavoláte.';
+
+  @override
+  String get homeSampleConversationTask => 'Zavolať do zubnej ambulancie do stredy a potvrdiť piatok o 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Dobrý deň, tu zubná ambulancia. Musíme presunúť vaše čistenie zubov vo štvrtok.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Piatok by mohol ísť. Pozriem sa a zavolám vám späť.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Príprava $doneString z $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Uložené: $savedString z $totalString súborov. Nepodarilo sa prečítať: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Nedostatok voľného miesta. Na uloženie tohto zvuku treba približne $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nahrávky, ktoré nemožno priradiť k vášmu účtu: $count',
+      one: '1 nahrávku nemožno priradiť k vášmu účtu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Môžu pochádzať z iného účtu používaného v tomto telefóne.',
+      one: 'Môže pochádzať z iného účtu používaného v tomto telefóne.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyDownloadAll => 'Stiahnuť všetko';
+
+  @override
+  String get captureCheckSttKey => 'Skontrolujte kľúč API';
+
+  @override
+  String get captureSttAudioRefused => 'Časť zvuku nebola prepísaná';
+
+  @override
+  String get capturePhoneWarm => 'Telefón sa zahrieva, pauza';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Získajte $days dní navyše zadarmo. Vaša skúšobná verzia teraz trvá do $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Získať $days dní navyše zadarmo';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Hotovo. Vaša bezplatná skúšobná verzia teraz trvá do $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mes. prvý rok';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mes. ďalší rok';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Účtované ročne: $amount dňa $date, potom $renewal ročne. Dnes sa nič neúčtuje.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Váš plán sa mení na ročný. Účtované ročne: $amount dňa $date, potom $renewal ročne. Dnes sa nič neúčtuje.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Zostať za $price/mes.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Hotovo. Suma $amount vám bude účtovaná dňa $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount bude zaúčtované $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'To je $price/mes. počas roka, potom $renewal ročne. Dnes sa nič neúčtuje.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Váš plán sa mení na ročný. To je $price/mes. počas roka, potom $renewal ročne. Dnes sa nič neúčtuje.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Ponechať môj plán';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendár zariadenia';
+
+  @override
+  String get deviceCalendarConnectBody => 'Synchronizujte kalendáre z tohto zariadenia pre poznámky z porád a chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Prístup ku kalendáru je vypnutý. Zapnite ho v Nastaveniach.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Na tomto zariadení nie sú žiadne kalendáre.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Na tomto zariadení';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendár bol synchronizovaný';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Bez skúšobnej verzie zadarmo';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, účtované dnes';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Toto získate s Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Vaše audio je uložené v tomto telefóne. Omi ho bude naďalej skúšať nahrať automaticky.';
+
+  @override
+  String get syncBackupChecking => 'Omi kontroluje, či server prijal všetko audio nahrané naživo.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Tým sa vymažú všetky zvukové súbory v tejto nahrávke ($count).';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration v tomto telefóne bez potvrdenej transkripcie';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Prezrieť nahrávky';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Odoslať $duration nahrávok z tohto telefónu do Omi na transkripciu? Tím sa využijú minúty v cloude.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Odoslať do cloudu';
+
+  @override
+  String get syncKeepOnPhone => 'Ponechať v telefóne';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Tieto nahrávky momentálne nie sú dostupné na transkripciu v cloude. Skúste to prosím neskôr.';
+
+  @override
+  String get checkingRecording => 'Kontroluje sa nahrávanie…';
+
+  @override
+  String get noFailedRecordings => 'Žiadne neúspešné nahrávky';
+
+  @override
+  String get reprocessShort => 'Znovu spracovať';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count zdrojov',
+      one: '1 zdroj',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekty';
+
+  @override
+  String get taskProjectUnknown => 'Projekt nie je dostupný';
+
+  @override
+  String get taskProjectNew => 'Nový projekt';
+
+  @override
+  String get taskProjectRename => 'Premenovať projekt';
+
+  @override
+  String get taskProjectArchive => 'Archivovať projekt';
+
+  @override
+  String get taskProjectRestore => 'Obnoviť projekt';
+
+  @override
+  String get taskProjectAnchor => 'Ak chcete spustiť tento projekt, vyberte nepriradenú úlohu.';
+
+  @override
+  String get taskProjectName => 'Názov projektu';
+
+  @override
+  String get taskProjectMove => 'Presunúť do projektu';
+
+  @override
+  String get taskProjectError => 'Nepodarilo sa aktualizovať projekt. Skúste to znova.';
+
+  @override
+  String get taskProjectLoadError => 'Nepodarilo sa načítať projekty.';
+
+  @override
+  String get taskProjectPartial =>
+      'Niektoré úlohy sa nepodarilo presunúť. Skontrolujte, či projekt a úlohy majú rovnaký cieľ.';
+
+  @override
+  String get taskProjectArchived => 'Archivovaný';
+
+  @override
+  String get taskProjectMismatch => 'Vyberte otvorený projekt s rovnakým cieľom.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Pridaná do $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Nepodarilo sa vytvoriť nový projekt. Táto úloha už môže mať projekt.';
+
+  @override
+  String get projectCreateAction => 'Vytvoriť projekt';
+
+  @override
+  String get projectFirstTask => 'Prvá úloha';
+
+  @override
+  String get projectChooseTask => 'Vybrať existujúcu úlohu';
+
+  @override
+  String get projectNoProjects => 'Zatiaľ žiadne projekty';
+
+  @override
+  String get projectEmptyHint => 'Zoskupujte súvisiace úlohy v projekte, aby zostali pohromade.';
+
+  @override
+  String get projectAlreadyExists => 'Projekt s týmto názvom už existuje.';
+
+  @override
+  String get projectArchivedHint => 'Pred pridaním úloh obnovte tento projekt.';
+
+  @override
+  String get projectSavedTaskRetry => 'Úloha bola uložená. Skúste to znova, aby ste dokončili vytváranie projektu.';
+
+  @override
+  String get projectUseTask => 'Použiť túto úlohu';
+
+  @override
+  String get projectChooseTitle => 'Vybrať úlohu';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt bol vytvorený';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čaká na nahranie';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Iba v zariadení';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream vám na pozadí dáva účet do poriadku. Opravuje preklepy a zle počuté mená vo vašich konverzáciách, spája duplikáty a mení to, o čom hovoríte, na spomienky a navrhované úlohy.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Každé spustenie je jeden priebeh: jedna kontrola toho, čo sa vo vašom účte zmenilo od posledného priebehu. Každú zmenu, ktorú Dream vykoná, môžete vrátiť v Posledných zmenách.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Vaše úlohy sa synchronizujú s vaším účtom Google Tasks. Google Tasks uchováva dátum splatnosti, ale nie čas, takže vlastné pripomienky Omi vás aj naďalej upozornia v čase, ktorý ste nastavili.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Nahrávky na zariadení';
+
+  @override
+  String get phoneRecordingsPickerHint => 'Vyberte nahrávky na prepis v cloude. Kým nepotvrdíte, nič sa nepošle.';
+
+  @override
+  String get phoneRecordingsSearch => 'Hľadať podľa dňa alebo času';
+
+  @override
+  String get phoneRecordingFromOmi => 'Z Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Vybratých nahrávok: $count',
+      one: 'Vybratá 1 nahrávka',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Odoslať $duration do cloudu';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Odoslať nahrávky ($count) do cloudu?',
+      one: 'Odoslať 1 nahrávku do cloudu?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Uložené zálohy konverzácií';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Vaše konverzácie sú už uložené. Odstránenie týchto kópií v telefóne uvoľní miesto, ale krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné obnoviť.';
+
+  @override
+  String get storageDeleteBackups => 'Odstrániť zálohy z tohto telefónu';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Odstrániť zálohy konverzácií ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Uložené konverzácie zostanú. Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné z týchto kópií obnoviť. Počas odstraňovania sa synchronizácia pozastaví.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Tým sa tiež odstránia uložené zálohy konverzácií ($duration). Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné obnoviť.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'História pripojení nie je k dispozícii';
+
+  @override
+  String get beeAudioKeyTitle => 'Zvukový kľúč Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Firmvér Bee 0.6.1 a novší šifruje zvuk. Omi ho dešifruje v tomto telefóne kľúčom vášho náramku. Náramok, ktorý už kľúč má, nový neprijme, preto Omi potrebuje kľúč, ktorý náramok už používa. Získajte ho prihlásením do Bee alebo ho vložte, ak ho máte. Kľúč stačí získať raz a potom sa používa opakovane.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Pre tento náramok nie je uložený žiadny kľúč';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Uložené: úplný token kľúča Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Uložené: 16-bajtový zvukový kľúč';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Posledné pripojenie: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Získať kľúč prihlásením do Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi odosiela rovnaké požiadavky ako aplikácia Bee. Vložte token relácie (hlavičku x-bee-token z požiadavky aplikácie Bee) a frázu na obnovenie alebo hodnoty x-bee-proof a x-bee-secret z tej istej požiadavky. Odosielajú sa iba na servery Bee a neukladajú sa. Uchová sa iba získaný kľúč, v zabezpečenom úložisku tohto telefónu.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Najprv pripojte náramok, aby Omi mohol prečítať jeho ID zariadenia.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Token relácie (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Fráza na obnovenie';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Alebo namiesto frázy na obnovenie:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Dôkaz (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Tajomstvo (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Získať kľúč';
+
+  @override
+  String get beeAudioKeyFetching => 'Získava sa...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Vložte kľúč, ktorý už máte';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Vložte 16-bajtový zvukový kľúč alebo úplný 108-bajtový token kľúča Bee vo formáte hex alebo base64. Funguje aj celý rámec inštalácie kľúča, úvodné 18 C0 sa odstráni automaticky.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Kľúč alebo token kľúča';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Očakáva sa 16-bajtový kľúč alebo 108-bajtový token kľúča Bee vo formáte hex alebo base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Tento token kľúča bol vydaný pre iný náramok.';
+
+  @override
+  String get beeAudioKeySave => 'Uložiť kľúč';
+
+  @override
+  String get beeAudioKeyReplace => 'Nahradiť kľúč';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopírovať kľúč';
+
+  @override
+  String get beeAudioKeyRemove => 'Odstrániť kľúč';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Odstrániť zvukový kľúč Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi nebude môcť dešifrovať zvuk z tohto náramku, kým kľúč znova nepridáte. Kľúč v náramku sa nemení. Ak si chcete kľúč ponechať, najprv ho skopírujte.';
+
+  @override
+  String get beeAudioKeySaved => 'Kľúč bol uložený. Ak ho chcete použiť, odpojte náramok a znova ho pripojte.';
+
+  @override
+  String get beeAudioKeyCopied => 'Kľúč bol skopírovaný. Uchovajte ho na súkromnom mieste.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Kľúč sa nepodarilo uložiť.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Kľúč sa nepodarilo získať. Skúste to znova.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee neprijal token relácie. Skopírujte nový a skúste to znova.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee pre tento účet nevrátil kľúč na obnovenie.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Fráza na obnovenie sa nezhoduje. Skontrolujte slová a skúste to znova.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee neprijal dôkaz a tajomstvo.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Odpoveď Bee neobsahovala token kľúča pre tento náramok.';
+
+  @override
+  String get beeFetchNetwork => 'Nepodarilo sa spojiť so servermi Bee. Skontrolujte pripojenie a skúste to znova.';
+
+  @override
+  String get beeFetchServerError => 'Server Bee vrátil chybu. Skúste to neskôr.';
+
+  @override
+  String get beeEncryptionReady => 'Šifrovaný zvuk funguje.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Kľúč je nastavený. Čaká sa na zvuk z náramku, ktorý ho potvrdí.';
+
+  @override
+  String get beeEncryptionOpus => 'Náramok posiela zvuk Opus, ktorý Omi z Bee zatiaľ nedekóduje.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Náramok neodpovedal na požiadavku na zabezpečené ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Náramok už má kľúč. Získajte ho alebo ho sem vložte a potom sa znova pripojte.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Náramok ešte nemá kľúč a potrebuje úplný 108-bajtový token kľúča Bee. Získajte ho prihlásením do Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Náramok neodpovedal na inštaláciu kľúča.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Náramok odmietol token kľúča.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Náramok neposlal nonce relácie.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Zvuk prichádza, ale nedá sa dešifrovať. Uložený kľúč pravdepodobne nepatrí tomuto náramku.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'Nastavenie šifrovaného zvuku zlyhalo. Znova sa pripojte a skúste to znova.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Váš $name používa firmvér v$version, ktorý šifruje zvuk.\n\nOmi ho dokáže dekódovať, keď bude mať zvukový kľúč náramku: otvorte Nastavenia zariadenia, ťuknite na Zvukový kľúč Bee, získajte kľúč prihlásením do Bee alebo vložte kľúč, ktorý už máte, a potom sa znova pripojte.\n\nKým nebude kľúč pridaný, nahrávanie zvuku s týmto firmvérom nebude fungovať.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Skopírovať kľúč?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Ktokoľvek s týmto kľúčom môže dešifrovať zvuk z vášho náramku a ostatné aplikácie môžu čítať schránku. Hneď ho vložte na súkromné miesto. Omi schránku vymaže po 1 minúte.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Nenašiel sa žiadny aktívny plán. Zahŕňa váš nákup Pro? Odkaz alebo kód nájdete v e-maile s objednávkou.';
+
+  @override
+  String get restoreEnterCode => 'Zadajte kód';
+
+  @override
+  String get shopifyClaimUsed => 'Táto ponuka už bola využitá.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Už máte aktívny plán.';
+
+  @override
+  String get shopifyClaimRevoked => 'Táto ponuka už nie je dostupná.';
+
+  @override
+  String get shopifyClaimInvalid => 'Tento odkaz je neplatný. Pôvodný odkaz nájdete v e-maile s objednávkou.';
+
+  @override
+  String get shopifyClaimFailed => 'Nepodarilo sa uplatniť Omi Pro. Skúste to prosím znova.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro je aktívny do $date.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Našli sme vaše Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Obnovenie nebolo dokončené';
+
+  @override
+  String get summaryReadingTranscript => 'Čítanie prepisu…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generovanie názvu…';
+
+  @override
+  String get summarySafeToLeave => 'Beží na pozadí · môžete pokojne odísť';
+
+  @override
+  String get summaryStageTranscriptReady => 'Prepis je pripravený';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Názov a úlohy';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'Váš bezplatný plán prepisuje v telefóne. Inovujte, aby ste mali prepis v cloude.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Každé stlačenie premení jednu nahrávku na prepis, bez zhrnutia, s využitím minút na tento mesiac.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Tento zvuk patrí k uloženým konverzáciám, preto ho váš telefón nevie prepísať. Inovujte na Omi Pro a získajte prepis v cloude.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Váš telefón bezplatne prepisuje $freeAmount počas nabíjania. Ostatné $linkedAmount patria k uloženým konverzáciám a vyžadujú Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Pokračovať na tomto telefóne';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Prepis v cloude končí $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Prepis v cloude do $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Získajte okamžité prepisy v cloude s Omi Pro. Inak Omi prejde na neobmedzený bezplatný prepis na zariadení — automaticky cez noc počas nabíjania telefónu alebo na požiadanie kedykoľvek (spotrebováva batériu).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Tento telefón nevie prepisovať na zariadení. Inovujte na Omi Pro, aby ste mohli prepisovať aj po $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Prečo tento telefón nevie prepisovať';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Offline prepis je na Androide 17 dočasne pozastavený, aby sa predišlo zlyhaniam. Vaše nahrávky zostávajú bezpečne v telefóne — alebo inovujte na Omi Pro a získajte okamžitý prepis v cloude.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Prepis na zariadení vyžaduje podporovaný 64-bitový procesor telefónu. Vaše nahrávky zostávajú bezpečne v telefóne — alebo inovujte na Omi Pro a získajte okamžitý prepis v cloude.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Prepis na zariadení zatiaľ nie je dostupný pre tento telefón alebo jazyk. Vaše nahrávky zostávajú bezpečne v telefóne — alebo inovujte na Omi Pro a získajte okamžitý prepis v cloude.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Prečo to váš telefón nevie prepísať';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Tento zvok je ďalšia reč konverzácií už uložených v cloude. Jeho prepísanie v telefóne by vytvorilo duplicitné konverzácie. Inovujte na Omi Pro a automaticky ho zlúčte s uloženými konverzáciami.';
+
+  @override
+  String get phoneHelpHowTitle => 'Ako funguje prepis v telefóne';
+
+  @override
+  String get phoneHelpChargingTitle => 'Bezplatne cez noc počas nabíjania';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi automaticky prepisuje ponechané nahrávky počas nabíjania (raz potrebuje Wi-Fi na stiahnutie rečového modelu).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Na požiadanie kedykoľvek';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Ťuknite na $button pre okamžité spracovanie (spotrebováva batériu).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Okamžite s Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Inovujte kvôli prepisom v cloude v reálnom čase a menovkám rečníkov bez čakania na nabíjačku.';
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ešte nemá nastavený hlas. Skopírujte tento prompt a prilepte ho do konverzácie s $name, aby agent mohol odpovedať na tlačidlo pendantu.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopírovať výzvu na nastavenie hlasu';
+
+  @override
+  String get leadAgentStatusListening => 'Hlavný agent · Počúva';
+
+  @override
+  String get leadAgentStatusWebhook => 'Hlavný agent · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Hlavný agent · Vo fronte (offline)';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Pripravený na prijímanie hlasu';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Odoslané agentovi $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Odoslané agentovi $name · Doručené';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Odoslané agentovi $name · Vo fronte';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Povoliť vašej persone používať súkromné dáta?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Zverejniť vašu personu?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '„$name“ je verejná. Ľudia, ktorí si s ňou píšu, sa môžu učiť zo všetkého, čo používa.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Momentálne to môžu byť vaše súkromné spomienky a nedávne konverzácie.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Keď bude „$name“ verejná, ľudia, ktorí si s ňou píšu, sa budú môcť učiť zo všetkého, čo používa. Vyberte, čo to bude.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Použiť len verejné dáta';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Len spomienky nastavené ako verejné a vaše pripojené príspevky na X. Omi tomu prispôsobí vašu personu a jej popis.';
+
+  @override
+  String get personaSourcesAllow => 'Povoliť súkromné dáta';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Tiež vaše súkromné spomienky a nedávne konverzácie. Iní ľudia môžu zistiť, čo obsahujú.';
+
+  @override
+  String get personaSourcesLater =>
+      'Kým si nevyberiete, nič sa nezmení. Odpovedať alebo toto zmeniť môžete v Nastaveniach, v časti Dáta a súkromie.';
+
+  @override
+  String get personaSourcesChangeLater => 'Toto môžete neskôr zmeniť v Nastaveniach, v časti Dáta a súkromie.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Uložené. Omi prepisuje vašu personu.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Uložené. Vaša persona môže používať súkromné dáta.';
+
+  @override
+  String get personaSourcesSetting => 'Verejná persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'Čo sa ľudia môžu naučiť z vašej persony';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Používa len verejné spomienky a príspevky na X';
+
+  @override
+  String get personaSourcesStateAllowed => 'Môže používať súkromné spomienky a konverzácie';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Zatiaľ nevybrané. Môže používať nedávne konverzácie';
+
+  @override
+  String get freshNoOmiGetOne => 'Nemáte Omi? Zaobstarajte si ho';
+
+  @override
+  String get freshKickerPrivacy => 'Súkromie';
+
+  @override
+  String get freshDataEncrypted => 'Šifrované';
+
+  @override
+  String get freshDataEncryptedDetail => 'Pri prenose aj ukladaní';
+
+  @override
+  String get freshDataOpenSource => 'Otvorený kód';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Ktokoľvek si môže overiť, čo robí';
+
+  @override
+  String get freshDataDelete => 'Vymažte kedykoľvek';
+
+  @override
+  String get freshDataDeleteDetail => 'Ktorúkoľvek konverzáciu alebo všetky údaje';
+
+  @override
+  String get freshKickerImportant => 'Dôležité';
+
+  @override
+  String get freshPermissionsTitle => 'Zapnite upozornenia a polohu';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Váš iPhone sa opýta na každé zvlášť.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Váš telefón sa opýta na každé zvlášť.';
+
+  @override
+  String get freshSampleNotification => 'Rozhovor so Sam: 3 ďalšie úlohy';
+
+  @override
+  String get freshSamplePlace => 'Káva so Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Centrum · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Upozornenia sú vypnuté';
+
+  @override
+  String get freshNotificationsOffBody => 'Nedozviete sa, kedy je pripravený súhrn alebo úloha.';
+
+  @override
+  String get freshLocationOffTitle => 'Poloha je vypnutá';
+
+  @override
+  String get freshLocationOffBody => 'Pri konverzáciách neuvidíte, kde sa odohrali.';
+
+  @override
+  String get freshTurnOnInSettings => 'Zapnúť v Nastaveniach';
+
+  @override
+  String get freshContinueWithout => 'Pokračovať bez povolenia';
+
+  @override
+  String get freshMoreLanguages => 'Ďalšie jazyky';
+
+  @override
+  String get freshRedLightReady => 'Červené svetlo znamená, že sa dá pripojiť.';
+
+  @override
+  String get freshKickerTour => 'Prehliadka';
+
+  @override
+  String get freshTourBody => 'Krátka praktická prehliadka. Asi 2 minúty.';
+
+  @override
+  String get freshKickerAsk => 'Otázky';
+
+  @override
+  String get freshAskTitle => 'Omi vie odpovedať na vaše otázky';
+
+  @override
+  String get freshOneShortPress => 'Jedno krátke stlačenie';
+
+  @override
+  String get freshAskOutLoud => 'Opýtajte sa nahlas na čokoľvek';
+
+  @override
+  String get freshPressAgain => 'Keď skončíte, stlačte tlačidlo znova';
+
+  @override
+  String get freshVoiceOffDetail => 'Odpovede zostávajú na obrazovke';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Súkromne, iba vo vašich ušiach';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Reproduktor telefónu, keď nemáte slúchadlá';
+
+  @override
+  String get freshKickerPower => 'Napájanie';
+
+  @override
+  String get freshTurnOffTitle => 'Naučte sa vypnúť Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Svetlo zhasne a Omi sa vypne';
+
+  @override
+  String get freshTurnOnTitle => 'Naučte sa zapnúť Omi';
+
+  @override
+  String get freshTurnOnPress => 'Stlačte tlačidlo raz';
+
+  @override
+  String get freshTurnOnDetail => 'Omi zavibruje a znova začne nahrávať';
+
+  @override
+  String get freshLightBlue => 'Modrá';
+
+  @override
+  String get freshLightRed => 'Červená';
+
+  @override
+  String get freshLightNone => 'Nesvieti';
+
+  @override
+  String get freshLightReady => 'Pripravené na pripojenie';
+
+  @override
+  String get freshDoubleTapTitle => 'Vyberte, čo urobí dvojité ťuknutie';
+
+  @override
+  String get freshMuteDetail => 'Pozastavte nahrávanie, keď chcete súkromie';
+
+  @override
+  String get freshEndDetail => 'Uložiť a začať novú';
+
+  @override
+  String get freshStarDetail => 'Označiť ako dôležitú';
+
+  @override
+  String get freshAskSummary => 'Stlačte, hovorte, znova stlačte';
+
+  @override
+  String get freshVoiceAnswers => 'Hlasové odpovede';
+
+  @override
+  String get freshHoldButton => 'Podržte tlačidlo';
+
+  @override
+  String get freshReplay => 'Prehliadku si môžete kedykoľvek zopakovať v Nastaveniach.';
+
+  @override
+  String get freshKickerFirstRecording => 'Prvá nahrávka';
+
+  @override
+  String get freshWorkTitle => 'Čomu sa venujete?';
+
+  @override
+  String get freshWorkFounder => 'Zakladateľ';
+
+  @override
+  String get freshWorkManager => 'Manažér';
+
+  @override
+  String get freshWorkEngineer => 'Inžinier';
+
+  @override
+  String get freshWhyTitle => 'Prečo Omi?';
+
+  @override
+  String get freshChooseAny => 'Vyberte aj viac možností';
+
+  @override
+  String get freshWhyMeetings => 'Stretnutia';
+
+  @override
+  String get freshWhyStudying => 'Štúdium';
+
+  @override
+  String get freshKickerOneQuestion => 'Jedna otázka';
+
+  @override
+  String get freshKickerAiTools => 'AI nástroje';
+
+  @override
+  String get freshAiToolsTitle => 'Dajte svojej AI sluch';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Pripojiť $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Už len kúsok';
+
+  @override
+  String get freshUseOnMac => 'Používajte Omi na Macu';
+
+  @override
+  String get freshWhileYouWait => 'Kým čakáte';
+
+  @override
+  String get freshTrialReminder => 'Pripomenieme vám to skôr, než sa skúšobné obdobie skončí.';
+
+  @override
+  String get doubleTapAskOmi => 'Spýtať sa Omi (jedno ťuknutie vypnuté)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Zhrnutie sa zmenilo, preto sa vaša úprava neuložila. Dvojitým ťuknutím na zhrnutie zobrazíte svoj text.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Vaša voľba je uložená, ale $appName zatiaľ nedostáva vaše úlohy.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName nepotvrdil dokončenie aktualizácie. Chvíľu počkajte a potom to skúste znova, aby ste overili verziu.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi je stále pozastavený';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Toto telefónne číslo vyzerá nesprávne. Skontrolujte ho alebo pridajte kód krajiny.';
+
+  @override
+  String get planChangedNowMessage => 'Váš nový plán je teraz aktívny.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Vaše bezplatné skúšobné obdobie pokračuje. Nový plán sa začne po jeho skončení.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Zmena naplánovaná! Váš ročný plán pokračuje do konca fakturačného obdobia a potom sa automaticky zmení na mesačný.';
+
+  @override
+  String get transcriptLineChanged => 'Tento riadok sa zmenil počas úprav. Otvorte ho znova a opravte ho.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Vaša aplikácia je hotová, ale jej ikonu sa nepodarilo vytvoriť. Odošlite výzvu znova na opakovanie iba ikony.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Nepodarilo sa prepísať';
+
+  @override
+  String get tasksLoadFailed => 'Nepodarilo sa načítať vaše úlohy.';
+
+  @override
+  String get couldNotLoadTask => 'Nepodarilo sa načítať túto úlohu';
+
+  @override
+  String get homeLockedProcess => 'Klepnutím spracujete';
+
+  @override
+  String get processingLimitReached => 'Mesačný limit dosiahnutý';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Spracovať nahrávky ($count)?',
+      one: 'Spracovať $count nahrávku?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Približne $count min',
+      one: 'Približne $count minúta',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Približne $hours h',
+      one: 'Približne $hours hodina',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Čakanie na zvuk';
+
+  @override
+  String get pendantButtonTitle => 'Tlačidlo pendantu';
+
+  @override
+  String get pendantButtonOmi => 'Omi (predvolené)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Odpovedá na tlačidlo pendantu';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Naživo · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Naživo · Počúva';
+
+  @override
+  String get pendantButtonQueuing => 'Pripravený · Radí do fronty offline';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Vyžaduje nastavenie hlasu';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Nastaviť agenta pre hlas…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Klepnite na agenta v tomto zozname, aby ste ho pripojili, alebo skopírujte jeho prompt na nastavenie hlasu.';
+
+  @override
+  String get pendantButtonSendTest => 'Poslať test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Doručené';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Doručené za $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Hlasová schránka ešte nie je nastavená';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agent teraz nepočúva';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Služba prebudenia nie je dostupná — skúste to znova';
+
+  @override
+  String get pendantButtonTestTimeout => 'Uplynul čas čakania na webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL bola odmietnutá';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook vrátil $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Priveľa testov. Počkajte minútu a skúste to znova.';
+
+  @override
+  String get pendantButtonTestFailed => 'Test sa nepodarilo odoslať. Skúste to znova.';
+
+  @override
+  String get updatePaymentMethod => 'Aktualizovať platobnú metódu';
 }

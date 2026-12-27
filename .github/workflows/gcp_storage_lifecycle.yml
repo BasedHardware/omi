@@ -1,4 +1,4 @@
-name: Apply Cloud Storage lifecycle (private-cloud-sync)
+name: Apply Cloud Storage lifecycle (audio buckets)
 
 # The private-cloud-sync bucket's lifecycle was managed by nothing: console and
 # gsutil only. This workflow is the single writer. `gcloud storage buckets
@@ -25,6 +25,7 @@ on:
         options:
           - development
           - prod
+          - prod-regional
       lifecycle_variant:
         description: 'apply = checked-in lifecycle; rollback = pre-change rules only'
         required: true
@@ -34,7 +35,7 @@ on:
           - apply
           - rollback
       confirmation:
-        description: 'Type APPLY_STORAGE_LIFECYCLE_PROD for prod'
+        description: 'Type APPLY_STORAGE_LIFECYCLE_PROD or APPLY_STORAGE_LIFECYCLE_PROD_REGIONAL for the selected prod target'
         required: false
         default: ''
         type: string
@@ -61,7 +62,7 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    environment: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'development' }}
+    environment: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.event.inputs.environment, 'prod') && 'prod' || 'development' }}
     permissions:
       contents: read
       id-token: write
@@ -78,7 +79,7 @@ jobs:
           DEPLOY_SHA: ${{ github.event.inputs.release_sha }}
         run: |
           set -euo pipefail
-          if [[ "$RESOLVED_ENVIRONMENT" != "development" && "$RESOLVED_ENVIRONMENT" != "prod" ]]; then
+          if [[ "$RESOLVED_ENVIRONMENT" != "development" && "$RESOLVED_ENVIRONMENT" != "prod" && "$RESOLVED_ENVIRONMENT" != "prod-regional" ]]; then
             echo "Invalid environment: $RESOLVED_ENVIRONMENT."
             exit 1
           fi
@@ -89,13 +90,17 @@ jobs:
           # A push never reaches prod: the resolved environment is hardcoded to
           # development on that trigger. prod requires a dispatch, the typed
           # confirmation, an exact main SHA, and the prod environment reviewer.
-          if [[ "$RESOLVED_ENVIRONMENT" == "prod" ]]; then
+          if [[ "$RESOLVED_ENVIRONMENT" == prod* ]]; then
             if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
               echo "prod is dispatch-only."
               exit 1
             fi
-            if [[ "$CONFIRMATION" != "APPLY_STORAGE_LIFECYCLE_PROD" ]]; then
-              echo "Refusing prod lifecycle mutation without APPLY_STORAGE_LIFECYCLE_PROD confirmation."
+            required_confirmation=APPLY_STORAGE_LIFECYCLE_PROD
+            if [[ "$RESOLVED_ENVIRONMENT" == "prod-regional" ]]; then
+              required_confirmation=APPLY_STORAGE_LIFECYCLE_PROD_REGIONAL
+            fi
+            if [[ "$CONFIRMATION" != "$required_confirmation" ]]; then
+              echo "Refusing prod lifecycle mutation without $required_confirmation confirmation."
               exit 1
             fi
             if [[ ! "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -119,7 +124,7 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          if [[ "$RESOLVED_ENVIRONMENT" == "prod" ]]; then
+          if [[ "$RESOLVED_ENVIRONMENT" == prod* ]]; then
             test "$DEPLOY_SHA" = "$(git rev-parse 'origin/main^{commit}')"
             proof_path="${RUNNER_TEMP}/release-eligibility-${DEPLOY_SHA}.json"
             gh api -H "Accept: application/vnd.github+json" \
@@ -149,6 +154,7 @@ jobs:
           case "$RESOLVED_ENVIRONMENT" in
             development) expected_bucket='omi-dev-private-cloud-sync' ;;
             prod) expected_bucket='omi-private-cloud-sync' ;;
+            prod-regional) expected_bucket='omi-audio-derived-uc1' ;;
             *) echo "Invalid environment: $RESOLVED_ENVIRONMENT."; exit 1 ;;
           esac
           if [[ "$bucket" != "$expected_bucket" ]]; then
@@ -167,16 +173,17 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # Prod: GitHub WIF as omi-ci-schema-prod@ (bucket get/update on
-      # omi-private-cloud-sync only; credential-hygiene WS-C). Development keeps JSON.
+      # omi-private-cloud-sync; the regional target requires separate bucket-scoped
+      # admission before dispatch).
       - name: Google Auth (prod WIF)
-        if: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'development') == 'prod' }}
+        if: ${{ startsWith(env.RESOLVED_ENVIRONMENT, 'prod') }}
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-schema-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Google Auth
-        if: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'development') != 'prod' }}
+        if: ${{ env.RESOLVED_ENVIRONMENT == 'development' }}
         uses: google-github-actions/auth@v3
         with:
           # Development: GitHub WIF as the dev deployer, no JSON key (credential hygiene WS-D).
@@ -216,7 +223,7 @@ jobs:
           set -euo pipefail
           python3 -c "import json,sys;json.dump(json.load(open(sys.argv[1]))['lifecycle'],open('apply.json','w'))" \
             "${{ steps.select.outputs.file }}"
-          if [[ "$RESOLVED_ENVIRONMENT" == "prod" ]]; then
+          if [[ "$RESOLVED_ENVIRONMENT" == prod* ]]; then
             metageneration="$(jq -er '.metageneration | tostring | select(test("^[1-9][0-9]*$"))' before.json)"
             jq '{lifecycle: .}' apply.json > patch.json
             token="$(gcloud auth print-access-token)"

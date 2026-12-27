@@ -29,9 +29,11 @@ spec:
           expr: >-
             sum by (project_id) (increase(omi_firestore_billed_reads_by_origin_total{project_id="based-hardware",
               origin="job:batch_packing_counterfactual"}[1h] offset 5m))
+        # Python worker audio only (job prod-omi-batch-pipeline-worker): Go Batch uses the same metric under job
+        # prod-omi-workerd, and its Firestore reads are not in the numerator yet (SCA-10339).
         - record: omi_batch_completed_audio_hours_1h
           expr: >-
-            sum by (project_id) (increase(omi_batch_pipeline_completed_audio_seconds_total{project_id="based-hardware"}[1h] offset 5m)) / 3600
+            sum by (project_id) (increase(omi_batch_pipeline_completed_audio_seconds_total{project_id="based-hardware",job="prod-omi-batch-pipeline-worker"}[1h] offset 5m)) / 3600
         - record: omi_batch_firestore_reads_per_completed_audio_hour
           expr: >-
             (

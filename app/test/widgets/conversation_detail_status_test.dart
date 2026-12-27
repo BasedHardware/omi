@@ -9,17 +9,21 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
+import 'package:omi/backend/schema/conversation_v3_wire.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/widgets.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_activity_strip.dart';
+import 'package:omi/pages/conversation_detail/widgets/live_summary_section.dart';
+import 'package:omi/pages/conversation_detail/widgets/summary_tab.dart';
 import 'package:omi/pages/conversation_detail/widgets/transcript_tab.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
 import '../helpers/reprocess_fakes.dart';
 
 TranscriptSegment _segment(String text) => TranscriptSegment(
@@ -208,7 +212,12 @@ void main() {
           cached: 'u1:1');
       await tester.pumpWidget(ChangeNotifierProvider<ConversationsV3Provider>.value(
         value: v3,
-        child: _app(detail, const ConversationActivityStrip(pollInterval: Duration(seconds: 1), maxPolls: 2)),
+        // The Transcript tab, with no lines and no loader of its own: on Summary the v3 live section
+        // stands in for the summary, and the strip steps aside.
+        child: _app(
+            detail,
+            const ConversationActivityStrip(
+                pollInterval: Duration(seconds: 1), maxPolls: 2, visibleTab: ConversationTab.transcript)),
       ));
       expect(find.text('Writing summary…'), findsOneWidget);
       expect(find.text(_l10n(tester).processingConversationProgress), findsNothing);
@@ -225,6 +234,8 @@ void main() {
         id: 'detail-status',
         createdAt: DateTime(2026, 11, 19, 10),
         structured: Structured('Choosing a Table', '', emoji: '🍽️'),
+        // Lines already shown, so the Transcript tab has no loader of its own and the strip reports.
+        transcriptSegments: [_segment('Ice? No ice? Yeah.')],
         status: ConversationStatus.processing,
       );
       var fetches = 0;
@@ -233,8 +244,10 @@ void main() {
         return processing;
       });
       addTearDown(detail.dispose);
-      await tester
-          .pumpWidget(_app(detail, const ConversationActivityStrip(pollInterval: Duration(seconds: 1), maxPolls: 2)));
+      await tester.pumpWidget(_app(
+          detail,
+          const ConversationActivityStrip(
+              pollInterval: Duration(seconds: 1), maxPolls: 2, visibleTab: ConversationTab.transcript)));
       final waiting = _l10n(tester).processingConversationProgress;
       expect(find.text(waiting), findsOneWidget);
 
@@ -256,7 +269,7 @@ void main() {
     testWidgets('while the server is processing, re-reads the conversation until it is done', (tester) async {
       var fetches = 0;
       final detail = _detail(
-        _conversation(status: ConversationStatus.processing),
+        _conversation(segments: [_segment('Hi')], status: ConversationStatus.processing),
         fetch: (_) async {
           fetches++;
           return _conversation(
@@ -267,7 +280,8 @@ void main() {
       );
       addTearDown(detail.dispose);
 
-      await tester.pumpWidget(_app(detail, const ConversationActivityStrip(pollInterval: Duration(seconds: 1))));
+      await tester.pumpWidget(_app(detail,
+          const ConversationActivityStrip(pollInterval: Duration(seconds: 1), visibleTab: ConversationTab.transcript)));
       expect(find.text(_l10n(tester).processingConversationProgress), findsOneWidget);
 
       await tester.pump(const Duration(seconds: 1));
@@ -281,6 +295,257 @@ void main() {
 
       await tester.pump(const Duration(seconds: 3));
       expect(fetches, 2, reason: 'polling stops once the conversation is no longer processing');
+    });
+  });
+
+  group('One loader while the server processes the conversation', () {
+    ServerConversation processing(
+            {ConversationTileState? tile, List<TranscriptSegment> segments = const [], String overview = ''}) =>
+        ServerConversation(
+          id: 'detail-status',
+          createdAt: DateTime(2026, 12, 16, 12, 19),
+          structured: Structured('', overview, emoji: ''),
+          transcriptSegments: List.of(segments),
+          status: ConversationStatus.processing,
+          v3: tile == null ? null : ConversationV3Fields(kind: 'conversation', tileState: tile),
+        );
+
+    // The page's layout: the strip sits above the tab's scroll view.
+    Widget page(ConversationDetailProvider detail, {required ConversationTab tab, bool v3 = false}) {
+      final body = Column(children: [
+        ConversationActivityStrip(pollInterval: const Duration(seconds: 1), maxPolls: 2, visibleTab: tab),
+        Expanded(
+          child: switch (tab) {
+            ConversationTab.summary => const SummaryTab(),
+            ConversationTab.transcript => const TranscriptWidgets(),
+          },
+        ),
+      ]);
+      final app = _app(detail, body);
+      if (!v3) return app;
+      return ChangeNotifierProvider<ConversationsV3Provider>.value(
+        value: ConversationsV3Provider(
+            fetchLive: () async => const ApiFailure(ApiProblem(ApiProblemKind.transport)),
+            uid: () => 'u1',
+            cached: 'u1:1'),
+        child: app,
+      );
+    }
+
+    void expectOneCentredLoader(String label, {Key key = const Key('summary_processing_state')}) {
+      expect(find.byKey(key), findsOneWidget);
+      expect(find.byType(OmiLoadingState), findsOneWidget);
+      expect(find.text(label), findsOneWidget);
+      expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    }
+
+    testWidgets('Summary tab: the centred loader alone says "Processing conversation…"', (tester) async {
+      final detail = _detail(processing());
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, tab: ConversationTab.summary));
+      expectOneCentredLoader(_l10n(tester).processingConversationProgress);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets(
+        'Summary tab on v3 (the real SummaryTab): Transcribing… is the centred loader, then the live '
+        'section writes the summary, with no strip either time', (tester) async {
+      // The summary stream stays open: the server is still writing.
+      final writing = StreamController<SummaryStreamEvent>();
+      addTearDown(writing.close);
+      LiveSummarySection.debugStream = (_) => writing.stream;
+      addTearDown(() => LiveSummarySection.debugStream = null);
+      final detail = _detail(processing(tile: ConversationTileState.transcribing));
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, tab: ConversationTab.summary, v3: true));
+      expectOneCentredLoader('Transcribing…');
+
+      detail.setCachedConversation(processing(tile: ConversationTileState.writing));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // The live section owns the writing step: its pen row and skeleton are the one progress surface.
+      expect(find.byKey(const Key('live_summary_writing')), findsOneWidget);
+      expect(find.byType(OmiLoadingState), findsNothing);
+      expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Transcript tab before any lines: the centred loader alone names the step', (tester) async {
+      final detail = _detail(processing(tile: ConversationTileState.transcribing));
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, tab: ConversationTab.transcript, v3: true));
+      expectOneCentredLoader('Transcribing…', key: const Key('transcript_processing'));
+      final loaderTop = tester.getTopLeft(find.byType(OmiLoadingState)).dy;
+
+      detail.setCachedConversation(processing(tile: ConversationTileState.writing));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expectOneCentredLoader('Writing summary…', key: const Key('transcript_processing'));
+      expect(tester.getTopLeft(find.byType(OmiLoadingState)).dy, loaderTop, reason: 'the loader does not move');
+
+      detail.setCachedConversation(processing());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expectOneCentredLoader(_l10n(tester).processingConversationProgress, key: const Key('transcript_processing'));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Transcript tab with lines while the summary is written: the strip shows the step, no centred loader',
+        (tester) async {
+      final detail =
+          _detail(processing(tile: ConversationTileState.writing, segments: [_segment('Ice? No ice? Yeah.')]));
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, tab: ConversationTab.transcript, v3: true));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('conversation_activity_strip')), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.text('Writing summary…'), findsOneWidget);
+      expect(find.byType(OmiLoadingState), findsNothing);
+      expect(find.byKey(const Key('transcript_processing')), findsNothing);
+      expect(find.textContaining('Ice? No ice? Yeah.', findRichText: true), findsWidgets);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Summary tab: when the reads run out, Still working on it with Try Again still shows', (tester) async {
+      var fetches = 0;
+      final detail = _detail(processing(), fetch: (_) async {
+        fetches++;
+        return processing();
+      });
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, tab: ConversationTab.summary));
+      expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+      }
+      expect(fetches, 2, reason: 'the hidden strip keeps re-reading');
+      expect(find.byKey(const Key('conversation_activity_paused')), findsOneWidget);
+      // Nothing spins beside Try Again: the tab's loader slot empties while the reads are paused.
+      expect(find.byType(OmiLoadingState), findsNothing);
+      expect(find.byKey(const Key('summary_processing_paused'), skipOffstage: false), findsOneWidget);
+      expect(find.text('Try Again'), findsOneWidget);
+
+      await tester.tap(find.text('Try Again'));
+      await tester.pump();
+      expectOneCentredLoader(_l10n(tester).processingConversationProgress);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets(
+        'F4: v3 transcribing with an outline already stored: the centred loader alone, then the live '
+        'section writes, with no strip either time', (tester) async {
+      final writing = StreamController<SummaryStreamEvent>();
+      addTearDown(writing.close);
+      LiveSummarySection.debugStream = (_) => writing.stream;
+      addTearDown(() => LiveSummarySection.debugStream = null);
+      final detail = _detail(processing(tile: ConversationTileState.transcribing, overview: 'Booked the venue.'));
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, tab: ConversationTab.summary, v3: true));
+      await tester.pump(const Duration(milliseconds: 300));
+      expectOneCentredLoader('Transcribing…');
+
+      detail.setCachedConversation(processing(tile: ConversationTileState.writing, overview: 'Booked the venue.'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('live_summary_writing')), findsOneWidget);
+      expect(find.byType(OmiLoadingState), findsNothing);
+      expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets(
+        'F5: v3 transcribing whose detail read fails: Try Again replaces the loader, and nothing spins '
+        'while reads keep failing and run out', (tester) async {
+      var fetches = 0;
+      Completer<ServerConversation?>? hold;
+      final detail = _detail(processing(tile: ConversationTileState.transcribing), fetch: (_) {
+        fetches++;
+        return hold?.future ?? Future<ServerConversation?>.value(null);
+      });
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, tab: ConversationTab.summary, v3: true));
+      expectOneCentredLoader('Transcribing…');
+
+      unawaited(detail.refreshConversation(trackLoad: true));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      void expectOnlyTryAgain() {
+        expect(find.byKey(const Key('summary_load_failed')), findsOneWidget);
+        expect(find.text('Try Again'), findsOneWidget, reason: 'one retry surface');
+        expect(find.byType(OmiLoadingState), findsNothing);
+        expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
+        expect(find.byKey(const Key('conversation_activity_paused')), findsNothing);
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+      }
+
+      expectOnlyTryAgain();
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+      }
+      expect(fetches, 3, reason: 'the strip kept re-reading, and every read failed');
+      expectOnlyTryAgain();
+
+      hold = Completer<ServerConversation?>();
+      await tester.tap(find.text('Try Again'));
+      await tester.pump();
+      expect(fetches, 4);
+      await tester.pump(const Duration(milliseconds: 300));
+      // The retry runs: the loader is back, alone, and Try Again is gone.
+      void expectRetryLoader() {
+        expect(find.byKey(const Key('summary_processing_state'), skipOffstage: false), findsOneWidget);
+        expect(find.byType(OmiLoadingState), findsOneWidget);
+        expect(find.text('Transcribing…'), findsOneWidget);
+        expect(find.byKey(const Key('summary_load_failed')), findsNothing);
+        expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+      }
+
+      expectRetryLoader();
+      hold.complete(processing(tile: ConversationTileState.transcribing));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('summary_load_failed')), findsNothing);
+      expect(find.byKey(const Key('summary_processing_state'), skipOffstage: false), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Summary tab before v3: a failed read while processing offers Try Again with nothing spinning',
+        (tester) async {
+      final detail = _detail(processing(), fetch: (_) async => null);
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, tab: ConversationTab.summary));
+      expectOneCentredLoader(_l10n(tester).processingConversationProgress);
+
+      unawaited(detail.refreshConversation(trackLoad: true));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('summary_load_failed')), findsOneWidget);
+      expect(find.byType(OmiLoadingState), findsNothing);
+      expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Transcript tab: a failed read while processing offers Try Again, with no strip beside it',
+        (tester) async {
+      final detail = _detail(processing(tile: ConversationTileState.transcribing), fetch: (_) async => null);
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, tab: ConversationTab.transcript, v3: true));
+      expectOneCentredLoader('Transcribing…', key: const Key('transcript_processing'));
+
+      unawaited(detail.refreshConversation(trackLoad: true));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('transcript_load_failed')), findsOneWidget);
+      expect(find.byType(OmiLoadingState), findsNothing);
+      expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      await tester.pumpWidget(const SizedBox());
     });
   });
 

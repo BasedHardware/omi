@@ -6,11 +6,14 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/on_device/on_device_setup_page.dart';
+import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/settings/widgets/plans/contextual_plans.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/widgets/freemium_switch_dialog.dart';
 
 /// Same eligibility as the on-device overflow offer: this phone can run the engine.
 bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
@@ -20,9 +23,20 @@ bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
   return controller.model.status.isSupported;
 }
 
-void openHeldAudioPlans(BuildContext context) {
-  unawaited(openContextualPlans(context, source: 'held_audio', trigger: 'usage_budget'));
-}
+/// Unlock on held audio opens what the free-cap sheet's Upgrade opens: the router's paywall (the
+/// trial offer for a reader who can still get one), else the plans sheet for this usage entry.
+void openHeldAudioPlans(BuildContext context) => unawaited(openHeldAudioPlansAsync(context));
+
+/// Async variant of [openHeldAudioPlans] for callers that await completion (e.g. double-tap guards).
+Future<void> openHeldAudioPlansAsync(BuildContext context, {String source = 'held_audio'}) =>
+    FreemiumSwitchHandler.runGuardedUpgradeFlow(
+      context,
+      () async {
+        if (await PaywallRouter.openVariant(context, source: source)) return;
+        if (!context.mounted) return;
+        await openContextualPlans(context, source: source, trigger: 'usage_budget');
+      },
+    );
 
 /// The current Basic limit is useful for the Upgrade action on a confirmed hold.
 /// A recording stays held until its own admission changes, even when the plan has minutes again.
@@ -81,7 +95,7 @@ class HeldRecordingLockedRow extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.sm),
                 child: Row(
                   children: [
-                    Icon(Icons.lock_outline, size: 20, color: OmiColors.warning),
+                    Icon(Icons.lock_outline, size: 20, color: OmiColors.textPrimary),
                     const SizedBox(width: OmiSpacing.sm),
                     Expanded(
                       child: Column(
@@ -145,9 +159,8 @@ class SaveLiveHoursRow extends StatelessWidget {
                 key: const Key('held_audio_usage_toggle'),
                 title: l10n.onDeviceSaveLiveHours,
                 subtitle: l10n.onDeviceSaveLiveHoursSubtitle,
-                value: resolved.settings.saveLiveHours,
-                onChanged: onChanged ??
-                    (value) => unawaited(resolved.updateSettings(resolved.settings.copyWith(saveLiveHours: value))),
+                value: resolved.settings.enabled && resolved.settings.saveLiveHours,
+                onChanged: onChanged ?? (value) => unawaited(setSaveLiveHours(context, resolved, value)),
               ),
             ],
           ),

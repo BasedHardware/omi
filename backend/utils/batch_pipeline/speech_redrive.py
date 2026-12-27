@@ -5,6 +5,7 @@ from utils.observability.stt_cap_dispatch import DispatchPath, DispatchReason, r
 from dataclasses import fields
 import time
 
+from database.batch_pipeline_staging import ResultReservationUnavailable
 from database.batch_pipeline_policy import load_stage_policy, UnpinnedPolicyRefused
 from config.batch_paid_attempt import retryable
 from database.batch_pipeline_paid_attempt import mark_spent
@@ -46,7 +47,7 @@ from utils.batch_pipeline.recovery_disposition import (
     independent_silence_payload,
     WordsWithoutVad,
 )
-from utils.batch_pipeline.admission import admitted_as_byok
+from utils.batch_pipeline.admission import LegacyWaiver, admitted_as_byok
 from utils.stt_cap_dispatch import sync_allowed, funded_allowance
 from utils.observability.fallback import record_fallback
 from utils.observability.stt_cap_dispatch import record_audio
@@ -55,7 +56,11 @@ from utils.stt.vendor_guard import breaker_refuses, ENDPOINT_STT
 
 
 def speech_preflight(job, artifacts, uid, *, independent, repair, protocol, now, expected_recovery):
-    """All local refusals precede creating or renewing a paid intent."""
+    """All local refusals precede creating or renewing a paid intent.
+
+    The result carries the legacy month decided here (SCA-6157), so the intent records
+    the same month the waiver used even if the switch flips before ``protocol.start``.
+    """
     protocol.observe_preflight(job['segment_id'], uid, expected_recovery, now, None)
     item = WorkItem(**{f.name: job[f.name] for f in fields(WorkItem) if f.name in job})
     audio = artifacts.fetch_audio(item)
@@ -71,8 +76,11 @@ def speech_preflight(job, artifacts, uid, *, independent, repair, protocol, now,
     provider = 'soniox' if independent else 'modulate'
     if not independent and breaker_refuses(ENDPOINT_STT):
         return 'provider_held', None
+    waiver = LegacyWaiver(job, DispatchPath.SPEECH_REDRIVE)  # the month is decided once, here
     if admitted_as_byok(job) and not independent and not repair:
         record_decision(DispatchPath.SPEECH_REDRIVE, True, DispatchReason.BYOK)
+    elif waiver():
+        pass  # Pre-rollover stock bills its capture month (SCA-6157).
     elif not sync_allowed(
         uid,
         max(duration, item.duration_seconds) if repair else item.duration_seconds,
@@ -82,7 +90,7 @@ def speech_preflight(job, artifacts, uid, *, independent, repair, protocol, now,
     ):
         return 'allowance_held', None
     require_provider_environment(provider)
-    return None, (audio, duration, spans, worker)
+    return None, (audio, duration, spans, worker, waiver.period)
 
 
 def redrive_one(
@@ -175,9 +183,9 @@ def redrive_one(
     if marker['state'] == 'failed_held':
         return 'failed_held'
     if marker['state'] == 'running':
-        uri = artifacts.find_recovery_result(item, token)
-        if uri:
-            payload = artifacts.load_result(item, uri)
+        recovered = artifacts.recover_result(item, token)
+        if recovered is not None:
+            uri, payload = recovered
             outcome = result_outcome(payload)
             if outcome not in {'success', 'no_recoverable_speech', 'silence'} or (
                 outcome == 'success' and not payload.get('words')
@@ -196,20 +204,23 @@ def redrive_one(
                     )
                     else 'fenced'
                 )
-            return (
-                'reconciled'
-                if protocol.settle(
-                    sid,
-                    token,
-                    plan_digest,
-                    clock(),
-                    uri,
-                    outcome=outcome,
-                    measured_held_vad_speech_seconds=measured,
-                    independent_silence=independent_silence,
+            try:
+                return (
+                    'reconciled'
+                    if protocol.settle(
+                        sid,
+                        token,
+                        plan_digest,
+                        clock(),
+                        uri,
+                        outcome=outcome,
+                        measured_held_vad_speech_seconds=measured,
+                        independent_silence=independent_silence,
+                    )
+                    else 'fenced'
                 )
-                else 'fenced'
-            )
+            except ResultReservationUnavailable:
+                pass  # Continue through the existing missing-result disposition.
         if clock() - marker['started_at'] > 900:
             failure = {'stage': 'provider', 'reason': 'abandoned_running'}
             if protocol.settle(sid, token, plan_digest, clock(), failure=failure):
@@ -231,13 +242,13 @@ def redrive_one(
             return refused
     if preflight is None:
         return 'fenced'
-    audio, duration, spans, worker = preflight
+    audio, duration, spans, worker, legacy_usage_period = preflight
     measured = sum(span['end'] - span['start'] for span in spans)
     # The same bound acoustic proof applies to ordinary worker failures. This
     # changes neither the explicit paid epoch nor its ownership/privacy fences.
     if independent and not protocol.observe_vad(sid, token, plan_digest, measured):
         return 'fenced'
-    if not protocol.start(sid, token, plan_digest, clock()):
+    if not protocol.start(sid, token, plan_digest, clock(), legacy_usage_period=legacy_usage_period):
         return 'fenced'
     record_fallback(component='stt_selection', from_mode='batch', to_mode=provider, reason='other', outcome='degraded')
     payload, billable_independent = None, False
@@ -429,9 +440,9 @@ def prepared_independent_one(
         return 'failed_held'
     if job['recovery_state'] == 'running':
         # A crashed take-over reconciles its artifact without repeating STT.
-        uri = artifacts.find_recovery_result(item, token)
-        if uri:
-            payload = artifacts.load_result(item, uri)
+        recovered = artifacts.recover_result(item, token)
+        if recovered is not None:
+            uri, payload = recovered
             outcome = result_outcome(payload)
             if outcome != 'success' or not payload.get('words'):
                 failure = {'stage': 'payload_validation', 'reason': 'invalid_payload'}
@@ -446,16 +457,19 @@ def prepared_independent_one(
                     )
                     else 'fenced'
                 )
-            changed = protocol.settle(
-                sid,
-                token,
-                clock(),
-                uri,
-                outcome=outcome,
-                measured_held_vad_speech_seconds=result_vad_evidence(payload),
-                independent_silence=payload.get('words_provider') == 'independent_empty_strict_vad',
-            )
-            return 'reconciled' if changed else 'fenced'
+            try:
+                changed = protocol.settle(
+                    sid,
+                    token,
+                    clock(),
+                    uri,
+                    outcome=outcome,
+                    measured_held_vad_speech_seconds=result_vad_evidence(payload),
+                    independent_silence=payload.get('words_provider') == 'independent_empty_strict_vad',
+                )
+                return 'reconciled' if changed else 'fenced'
+            except ResultReservationUnavailable:
+                pass  # Continue through the existing missing-result disposition.
         if clock() - recovery.get('started_at', 0) > 900:
             failure = {'stage': 'provider', 'reason': 'abandoned_running'}
             if protocol.settle(sid, token, clock(), failure=failure):
@@ -473,7 +487,11 @@ def prepared_independent_one(
         return 'fenced'
     # The allowance is rechecked against the independent provider, exactly as
     # the runtime independent route does; the take-over never bypasses it.
-    if not sync_allowed(uid, item.duration_seconds, 'soniox', lane='batch', path=DispatchPath.QUARANTINE):
+    # Pre-rollover stock skips it on every batch route alike (SCA-6157).
+    waiver = LegacyWaiver(job, DispatchPath.QUARANTINE)
+    if not waiver() and not sync_allowed(
+        uid, item.duration_seconds, 'soniox', lane='batch', path=DispatchPath.QUARANTINE
+    ):
         return 'allowance_held'
     require_provider_environment(PrerecordedSTTService.SONIOX)
     # The Soniox gate re-checks this same scoped bound. Check it before the CAS
@@ -481,7 +499,7 @@ def prepared_independent_one(
     if not takeover_admitted(duration, max_seconds):
         return 'independent_budget_held'
     if retry:
-        started = protocol.retry_paid_takeover(sid, token, clock())
+        started = protocol.retry_paid_takeover(sid, token, clock(), legacy_usage_period=waiver.period)
         if started:
             token = started
     else:
@@ -493,9 +511,17 @@ def prepared_independent_one(
                 audio_uri=item.audio_uri,
                 audio_seconds=duration,
                 operator_paid_attempt=True,
+                legacy_usage_period=waiver.period,
             )
             if reopen
-            else protocol.start(sid, token, clock(), provider='modulate', operator_paid_attempt=True)
+            else protocol.start(
+                sid,
+                token,
+                clock(),
+                provider='modulate',
+                operator_paid_attempt=True,
+                legacy_usage_period=waiver.period,
+            )
         )
     if not started:
         return 'fenced'

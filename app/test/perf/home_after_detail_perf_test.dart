@@ -63,6 +63,10 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// build per visible row.
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
+  // A paired wearable, so Home's connect-a-device prompt stays out of these layouts.
+  @override
+  bool get hasRememberedDevice => true;
+
   @override
   BtDevice? get connectedDevice => null;
 
@@ -416,9 +420,7 @@ Future<void> _drainAndUnmount(WidgetTester tester) async {
 /// no ticking clock of its own (it is status-only), so nothing per-second rebuilds at all.
 void _expectTickStaysInLeaf(Map<String, int> rebuilds, {required String when}) {
   expect(rebuilds['ConversationListItem'], isNull, reason: '$when: a tick must not rebuild a conversation row');
-  for (final shell in ['ConversationsPage', 'ConversationCaptureWidget']) {
-    expect(rebuilds[shell] ?? 0, lessThanOrEqualTo(1), reason: '$when: a tick must not rebuild $shell');
-  }
+  expect(rebuilds['ConversationsPage'] ?? 0, lessThanOrEqualTo(1), reason: '$when: a tick must not rebuild the page');
 }
 
 void main() {

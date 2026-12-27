@@ -1,23 +1,17 @@
 """Storage equality for the v3 projection's already-fenced snapshots."""
 
 import json
+import struct
 import zlib
 from collections.abc import Callable
 from threading import Lock
 from typing import Any
 from uuid import UUID
 
-try:
-    from google.cloud.firestore_v1._helpers import encode_value
-    from google.cloud.firestore_v1.types import Value
-except ImportError:
-    # Some isolated backend entry points run with a file-less Firestore test stub.
-    # Without the SDK encoder there is no basis to call two values equal.
-    encode_value = None
-    Value = None
-
+from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.speaker_match_scores import FIELD as MATCH_SCORES
-from database import conversations
+from database import conversations, firestore_write_equality
+from database.home_feed_fields import LIST_TRANSCRIPT, LIST_TRANSCRIPT_SOURCE_VERSION
 from utils.conversations.v3 import metrics
 from utils.conversations.speaker_grouping_storage import FIELD as SPEAKER_GROUPING, reveal_segments
 from utils.encryption import decrypt
@@ -65,18 +59,14 @@ def same_value(left: Any, right: Any) -> bool:
 
     Unknown values and transforms have no literal Value encoding and must be written.
     """
-    if encode_value is None or Value is None:
-        return _write_on_uncertainty()
     try:
-        return Value.pb(encode_value(left)).SerializeToString(deterministic=True) == Value.pb(
-            encode_value(right)
-        ).SerializeToString(deterministic=True)
+        return firestore_write_equality.same_value(left, right)
     except (ValueError, TypeError, OverflowError, RecursionError):
         return _write_on_uncertainty()
 
 
 def same_patch(stored: dict, patch: dict) -> bool:
-    return all('.' not in key and key in stored and same_value(stored[key], value) for key, value in patch.items())
+    return firestore_write_equality.same_patch(stored, patch, compare=same_value)
 
 
 def _plaintext(uid: str, blob: str) -> str:
@@ -191,6 +181,42 @@ def _same_large_transcript(uid: str, left: bytes | str, right: bytes | str) -> b
             return False  # one transcript is longer
 
 
+class _UseFirestoreEncoding(Exception):
+    pass
+
+
+def _same_json(left: Any, right: Any, depth: int = 0) -> bool:
+    """Exact Firestore literal equality on decoded JSON. Delegate non-JSON or uncertain values to the SDK."""
+    if depth > 8:
+        raise _UseFirestoreEncoding
+    kind = type(left)
+    if kind is not type(right):
+        return False
+    if kind is dict:
+        return left.keys() == right.keys() and all(
+            _same_json(key, key) and _same_json(value, right[key], depth + 1) for key, value in left.items()
+        )
+    if kind is list:
+        return len(left) == len(right) and all(_same_json(a, b, depth + 1) for a, b in zip(left, right))
+    if kind is str:
+        if left != right:
+            return False
+        if not left.isascii():
+            # Invalid surrogate escapes can survive json.loads but have no Firestore string encoding.
+            try:
+                left.encode('utf-8')
+            except UnicodeEncodeError as error:
+                raise _UseFirestoreEncoding from error
+        return True
+    if kind is int and -(2**63) <= left < 2**63:
+        return left == right
+    if kind is float:
+        return struct.pack('>d', left) == struct.pack('>d', right)
+    if left is None or kind is bool:
+        return left is right
+    raise _UseFirestoreEncoding
+
+
 def _same_transcript(uid: str, left: Any, right: Any) -> bool:
     # Preserve pointer identity without resolving it or opening another read.
     if isinstance(left, dict) or isinstance(right, dict):
@@ -198,7 +224,14 @@ def _same_transcript(uid: str, left: Any, right: Any) -> bool:
     if type(left) is not type(right) or not isinstance(left, (bytes, str)):
         return False
     try:
-        return same_value(_decode_comparable_transcript(uid, left), _decode_comparable_transcript(uid, right))
+        before = _decode_comparable_transcript(uid, left)
+        after = _decode_comparable_transcript(uid, right)
+        if not firestore_write_equality.encoding_available():
+            return _write_on_uncertainty()
+        try:
+            return _same_json(before, after)
+        except _UseFirestoreEncoding:
+            return same_value(before, after)
     except (ValueError, TypeError, OverflowError, AttributeError, RecursionError, zlib.error):
         pass
     try:
@@ -263,6 +296,14 @@ def same_conversation(uid: str, stored: dict, planned: dict) -> bool:
     # Its invalidation bit is meaningful and must still match what that write would produce.
     before = dict(stored)
     after = dict(planned)
+    # The derived row's landing stamp only feeds summary-latency telemetry. A re-landing of the
+    # same speech moves it without changing the card, which must not cost a conversation write.
+    before.pop(SPEECH_LANDED_FIELD, None)
+    after.pop(SPEECH_LANDED_FIELD, None)
+    # The commit hook sets this to the same generated home_source_version. A new
+    # encryption of unchanged compact evidence must not become another write.
+    before.pop(LIST_TRANSCRIPT_SOURCE_VERSION, None)
+    after.pop(LIST_TRANSCRIPT_SOURCE_VERSION, None)
     if _generated_version(before.get('home_source_version')):
         before.pop('home_source_version')
         after.pop('home_source_version', None)
@@ -294,6 +335,14 @@ def same_conversation(uid: str, stored: dict, planned: dict) -> bool:
             if marker is not None and (before.get(marker) is not True or after.get(marker) is not True):
                 return _write_on_uncertainty()
             if not _same_protected_field(uid, field, old, value):
+                return False
+            continue
+        if field == LIST_TRANSCRIPT:
+            stored_evidence = _display_accepted_for_skip(uid, old)
+            planned_evidence = _display_accepted_for_skip(uid, value)
+            if stored_evidence is None or planned_evidence is None:
+                return _write_on_uncertainty()
+            if not same_value(stored_evidence, planned_evidence):
                 return False
             continue
         if same_value(old, value) or field == DISPLAY:

@@ -51,7 +51,9 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('real poller enforces the five-minute held hint without audio retries', () async {
+  // The server's hint for a held upload is five minutes. It is the floor: the phone asks about a
+  // held upload once per [SyncJobPoller.heldPollInterval].
+  test('real poller asks about a held upload once per six hours, never sooner than the hint', () async {
     final status = SyncJobStatusResponse.fromJson(jsonDecode(
       File('../backend/tests/fixtures/held_partial_status.json').readAsStringSync(),
     ));
@@ -70,10 +72,16 @@ void main() {
     expect(requests, 1);
     now = now.add(const Duration(minutes: 1));
     await poller.fetch(status.jobId, fetch);
+    expect(requests, 1, reason: 'the five-minute hint is a floor, not the cadence');
+    now = now.add(SyncJobPoller.heldPollInterval - const Duration(minutes: 6));
+    await poller.fetch(status.jobId, fetch);
+    expect(requests, 1);
+    now = now.add(const Duration(minutes: 1));
+    await poller.fetch(status.jobId, fetch);
     expect(requests, 2);
   });
 
-  test('partial upload retains 14-day-old bytes and never acknowledges after 30 minutes', () async {
+  test('partial upload retains 14-day-old bytes and never acknowledges, at 30 minutes or after the next ask', () async {
     // Shared golden is produced by the backend's real partial projection/status test.
     final status = SyncJobStatusResponse.fromJson(jsonDecode(
       File('../backend/tests/fixtures/held_partial_status.json').readAsStringSync(),
@@ -109,9 +117,20 @@ void main() {
     expect(wal.retryCount, 0);
     now = now.add(const Duration(minutes: 31));
     await sync.reconcileUploadedWals();
+    expect(polls, 1, reason: 'a held upload is asked about once per six hours');
+    expect(listener.acknowledgements, 0);
+    expect(wal.status, WalStatus.uploaded);
+    expect(wal.syncedAt, 0);
+    expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
+    expect(await file.readAsBytes(), [1, 2, 3, 4, 5]);
+    // The next ask gets the same answer: still no acknowledgement, the handle and the bytes stay.
+    now = now.add(SyncJobPoller.heldPollInterval);
+    await sync.reconcileUploadedWals();
     expect(polls, 2);
     expect(listener.acknowledgements, 0);
     expect(wal.status, WalStatus.uploaded);
+    expect(wal.jobId, status.jobId);
+    expect(wal.retryCount, 0);
     expect(wal.syncedAt, 0);
     expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
     expect(await file.readAsBytes(), [1, 2, 3, 4, 5]);

@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/capture/capture_controller.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/logger.dart';
 
 class CaptureProvider extends CaptureController {
@@ -9,17 +11,17 @@ class CaptureProvider extends CaptureController {
     super.externalActions,
     super.conversationLocationCapture,
     super.inProgressConversationLoader,
+    super.nativeTranscriptDrain,
     super.audioCodecLoader,
-    super.microphonePermissionRequester,
-    super.phoneMicBatchRecorder,
     super.recordingTelemetry,
+    super.microphoneInput,
+    super.requestMicrophone,
     super.speakerHaptic,
     super.walService,
-    super.phoneMicRecorder,
-    super.phoneMicBatchSupported,
     super.connectivity,
     super.authBoundary,
     super.now,
+    super.bootClock,
     super.scheduling,
     super.preferences,
     super.bleListeners,
@@ -40,6 +42,7 @@ class CaptureProvider extends CaptureController {
     super.calendarGapMonitor,
     super.mobileStandardBatch,
     super.excludeSpeaker,
+    super.excludeLine,
     LocalSegmentStore? localSegmentStore,
   }) : localSegmentStore = localSegmentStore ?? LocalSegmentStore.disabled() {
     addListener(_persistLiveSegments);
@@ -55,24 +58,6 @@ class CaptureProvider extends CaptureController {
   Future<void> _liveSegmentWrite = Future<void>.value();
 
   Future<void> get pendingLiveSegmentWrite => _liveSegmentWrite;
-
-  /// A discarded recording also drops its live-caption snapshot on disk, which would otherwise wait
-  /// for a projection that never comes. A write already queued lands first, so the release is last.
-  @override
-  Future<bool> discardPhoneRecording() async {
-    final sessions = {activeCaptureSessionId, activeRecordingId}.whereType<String>().toList();
-    final discarded = await super.discardPhoneRecording();
-    if (!discarded || !localSegmentStore.enabled) return discarded;
-    try {
-      await _liveSegmentWrite;
-      for (final session in sessions) {
-        await localSegmentStore.release(session);
-      }
-    } catch (e) {
-      Logger.debug('Error releasing discarded live segments: $e');
-    }
-    return discarded;
-  }
 
   void _persistLiveSegments() {
     if (!localSegmentStore.enabled) return;
@@ -119,6 +104,17 @@ class CaptureProvider extends CaptureController {
       Logger.debug('Error persisting live segments: $e');
     });
     unawaited(_liveSegmentWrite);
+  }
+}
+
+extension CaptureOwnership on CaptureController {
+  /// Whether a device's stream has the capture. A start during a phone recording or a call ends without: the
+  /// device waits until that is over.
+  bool get isStreamingDevice {
+    final source = liveCaptureSource;
+    return source != null &&
+        source != ConversationSource.phone.name &&
+        (recordingState == RecordingState.deviceRecord || recordingState == RecordingState.pause);
   }
 }
 

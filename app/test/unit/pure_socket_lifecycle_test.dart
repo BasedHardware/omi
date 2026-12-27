@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/services/sockets/pure_socket.dart';
+import 'package:omi/services/sockets/listen_reconnect.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import '../test_helpers/loopback_http_overrides_scope.dart';
 
 class _Listener implements IPureSocketListener {
   int connected = 0;
@@ -38,6 +40,8 @@ class _Listener implements IPureSocketListener {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final loopbackHttp = LoopbackHttpOverridesScope();
   late HttpServer server;
   late List<WebSocket> peers;
   late List<Completer<void>> peerClosed;
@@ -50,6 +54,7 @@ void main() {
   late bool echoPeerMessages;
 
   setUp(() async {
+    loopbackHttp.enable();
     peers = [];
     peerClosed = [];
     clientMessages = [];
@@ -90,6 +95,7 @@ void main() {
       unawaited(peer.close());
     }
     await server.close(force: true);
+    loopbackHttp.restore();
   });
 
   test('stop during auth opens no connection after credentials arrive', () async {
@@ -234,6 +240,7 @@ void main() {
     expect(await socket.connect(), isTrue);
     echoPeerMessages = false;
     listener.messageReceived = Completer<void>();
+    expect(socket.listenFrames, isNull);
     peers.single.add('ping');
     await Future<void>.delayed(const Duration(milliseconds: 20));
     socket.send('probe');
@@ -241,6 +248,10 @@ void main() {
 
     expect(clientMessages, ['probe']);
     expect(listener.messages, ['probe_ack']);
+    expect(socket.listenFrames, 2);
+    await socket.disconnect();
+    expect(await socket.connect(), isTrue);
+    expect(socket.listenFrames, isNull);
   });
 
   test('synchronous stop from onConnected closes once and does not retain a channel', () async {
@@ -251,6 +262,26 @@ void main() {
     expect(listener.closed, 1);
     expect(socket.status, PureSocketStatus.disconnected);
     expect(() => socket.channel, throwsException);
+  });
+
+  test('deliberate stop retains normal close and reports only on reconnect', () async {
+    final reports = <String?>[];
+    beforeUpgrade = (request) async {
+      reports.add(request.headers.value('X-Omi-Reconnect'));
+    };
+    echoPeerMessages = false;
+    socket = PureSocket('ws://127.0.0.1:${server.port}', headersProvider: () async => {}, reconnect: ListenReconnect());
+    socket.setListener(listener);
+    listener.connectionClosed = Completer<void>();
+    expect(await socket.connect(), isTrue);
+    await socket.stop();
+    await listener.connectionClosed!.future.timeout(const Duration(seconds: 5));
+    await peerClosed.single.future.timeout(const Duration(seconds: 5));
+    expect(peers.single.closeCode, WebSocketStatus.normalClosure);
+    expect(listener.closed, 1);
+    expect(await socket.connect(), isTrue);
+    expect(reports.first, isNull);
+    expect(reports.last, startsWith('v=1;c=local;'));
   });
 
   test('live audio and transcript survive remote close followed by reconnect', () async {

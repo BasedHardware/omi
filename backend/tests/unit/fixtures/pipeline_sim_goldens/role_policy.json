@@ -8,6 +8,7 @@
    "duration_seconds": 552.98,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -69,9 +70,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -176,6 +176,7 @@
    "duration_seconds": 447.66,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -227,9 +228,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -334,6 +334,7 @@
    "duration_seconds": 525.29,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -385,9 +386,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -492,6 +492,7 @@
    "duration_seconds": 176.93,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -553,9 +554,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },

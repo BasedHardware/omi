@@ -1,11 +1,3 @@
-export interface ExternalIntegration {
-  id?: string;
-}
-
-export interface PluginReview {
-  id?: string;
-}
-
 export interface Plugin {
   id: string;
   name: string;
@@ -23,10 +15,4 @@ export interface Plugin {
 export interface PluginStat {
   id: string;
   money: number;
-}
-
-export interface CapabilityInfo {
-  icon: React.ElementType;
-  label: string;
-  description: string;
 }

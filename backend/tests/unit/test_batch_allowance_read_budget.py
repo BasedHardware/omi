@@ -12,7 +12,7 @@ from utils.batch_pipeline.contracts import WorkItem, Priority
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 
 
-@pytest.mark.parametrize('transition', ['release', 'migration'])
+@pytest.mark.parametrize('transition', ['release', 'idle_promotion', 'idle_ready_promotion', 'migration'])
 @pytest.mark.parametrize('redirects,expected', [(-1, (9, 6)), (0, (16, 8)), (2, (24, 12))])
 def test_actual_read_envelope_with_existing_tail_and_conversation_fences(monkeypatch, transition, redirects, expected):
     monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'off')
@@ -41,8 +41,12 @@ def test_actual_read_envelope_with_existing_tail_and_conversation_fences(monkeyp
             if segment == 'held':
                 lease = queue.pull(1)[0]
                 assert queue.defer('held', lease.token, 2, held_reason='allowance_exhausted')
-        if transition == 'release':
+        if transition != 'migration':
             assert h.store.run(lambda tx: park(tx, tx.get('jobs', 'held'), 3))
+        if transition == 'idle_ready_promotion':
+            assert h.store.run(
+                lambda tx: Scheduler.release_backlog_in_transaction(tx, tx.get('jobs', 'held'), 35 * 86400)
+            )
         client = h.customer.client
         for (table, key), value in h.store.rows.items():
             client.rows[(f'{h.namespace}_{table}', key)] = value
@@ -62,10 +66,16 @@ def test_actual_read_envelope_with_existing_tail_and_conversation_fences(monkeyp
             Scheduler.release_allowance_in_transaction(tx, job, 10)
             owner['held_count'] -= 1
             tx.put(OWNERS, key, owner)
+        elif transition in {'idle_promotion', 'idle_ready_promotion'}:
+            assert Scheduler.promote_backlog_in_transaction(tx, tx.get('jobs', 'held'), now=46 * 86400)
         else:
             assert park(tx, tx.get('jobs', 'held'), 10)
         tx.flush()
         # Discovery is one additional read, not part of the point transaction.
-        assert sum(reads.values()) + 1 == expected[0 if transition == 'release' else 1], reads
+        if transition == 'idle_ready_promotion':
+            # Budget allows 48 reads per attempt, before retries and discovery.
+            assert 5 <= sum(reads.values()) <= 48, reads
+        else:
+            assert sum(reads.values()) + 1 == expected[1 if transition == 'migration' else 0], reads
     finally:
         h.close()

@@ -53,7 +53,7 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   bool _isCurrentAccount(AuthenticationProvider auth, String ownerUid) =>
-      ModalRoute.of(context)?.isCurrent == true &&
+      OmiPanes.isVisible(context) &&
       _prefs.uid == ownerUid &&
       auth.user?.uid == ownerUid &&
       !auth.requiresReauthentication;

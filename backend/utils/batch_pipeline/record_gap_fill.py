@@ -36,7 +36,6 @@ from google.api_core.exceptions import PreconditionFailed
 from google.cloud.storage.retry import DEFAULT_RETRY
 from prometheus_client import Counter
 
-from config import audio_archive
 
 from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_gap_fill import (
@@ -112,13 +111,10 @@ def gap_fill_chunk_path(uid: str, conversation_id: str, timestamp: float, protec
     return f'chunks/{uid}/{conversation_id}/{timestamp:.6f}.{suffix}'
 
 
-def gap_fill_bucket(uid: str, client=None):
+def gap_fill_bucket(client=None):
     """The bucket ``upload_audio_chunk`` would use; both are listed and admitted."""
     client = client if client is not None else create_storage_client()
-    regional = (
-        audio_archive.regional_bucket(uid, private_cloud_sync_bucket) if audio_archive.admitted(uid, 'SYNC') else None
-    )
-    return client.bucket(regional or private_cloud_sync_bucket)
+    return client.bucket(private_cloud_sync_bucket)
 
 
 class LeaseLapsing(Exception):
@@ -396,7 +392,7 @@ def _write(
     finish = _epoch(row.get('finished_at'))
     assert finish is not None
     client = storage_client if storage_client is not None else create_storage_client()
-    chunks = list_audio_chunks(uid, conversation_id, max_count=4096, require_archive=True)
+    chunks = list_audio_chunks(uid, conversation_id, max_count=4096, require_archive=True, source_metadata=True)
     try:
         end = retained_end(uid, conversation_id, chunks, client, encryption.derive_key(uid))
     except ValueError:
@@ -417,7 +413,7 @@ def _write(
         protection_level = users_db.get_data_protection_level(uid)
     metadata = {'source': 'phone_wal', 'rendition': RENDITION, 'record': record[:16], 'wal': wal[:16]}
     if bucket is None:
-        bucket = gap_fill_bucket(uid, client)
+        bucket = gap_fill_bucket(client)
     written, collisions, seconds, gapped = _write_window(
         uid,
         conversation_id,

@@ -59,3 +59,14 @@ def test_entry_at_cap_is_returned_unchanged():
 
     assert len(segments) == 1
     assert (segments[0]["start"], segments[0]["end"], segments[0]["text"]) == (0, 30, "a b c")
+
+
+def test_merge_segments_keeps_end_of_longer_word():
+    words = [
+        {"text": "hold", "start": 0, "end": 5, "speaker": "SPEAKER_00"},
+        {"text": "on", "start": 1, "end": 2, "speaker": "SPEAKER_00"},
+    ]
+
+    segments = _merge_segments(words, skip_n_seconds=0, user_speaker_id=None)
+
+    assert [(s["text"], s["start"], s["end"]) for s in segments] == [("hold on", 0, 5)]

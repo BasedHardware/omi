@@ -28,7 +28,9 @@ def main() -> None:
     run_id = uuid4().hex
     origin = 'job:write_probe_emulator'
     caller = f'{__name__}:main'
-    caller_counter = FIRESTORE_BILLED_WRITES_BY_CALLER.labels(collection='other', op='set', caller=caller)
+    caller_counter = FIRESTORE_BILLED_WRITES_BY_CALLER.labels(
+        collection='other', op='set', caller=caller, engine='other', population='other'
+    )
     origin_counter = FIRESTORE_BILLED_WRITES_BY_ORIGIN.labels(collection='other', op='set', origin=origin)
     before_caller = caller_counter._value.get()
     before_origin = origin_counter._value.get()

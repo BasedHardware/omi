@@ -4,6 +4,7 @@ import pytest
 from tests.support.transcript_correction_store import install_store, target_updates, read
 
 import database.conversations as conversations_db
+from database.conversation_effect_fence import AccountUnavailable
 from models.conversation import Conversation, ConversationMutationResponse
 from models.conversation_photo import ConversationPhoto
 from models.structured import Structured
@@ -45,25 +46,56 @@ class _ConversationRef:
         self.create_calls.append(data)
 
 
+def _existing_write(ref):
+    """The processing write to an existing row, as one nested mapping.
+
+    SCA-3508 step a sends it as a field-masked update (leaf paths); the kill
+    switch restores the legacy merge. Both must carry the same leaves.
+    """
+    from google.cloud.firestore_v1.field_path import FieldPath
+
+    if not ref.update_calls:
+        written, options = ref.set_calls[-1]
+        assert options == {'merge': True}
+        return written
+    assert not ref.set_calls
+    nested = {}
+    for path, value in ref.update_calls[-1].items():
+        parts = FieldPath.from_api_repr(path).parts
+        node = nested
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = value
+    return nested
+
+
 class _DocumentPath:
-    def __init__(self, ref):
+    def __init__(self, ref, account=True):
         self.ref = ref
+        self.account = account
         # The recurring-voice privacy fence reads user.id off the users/{uid}
         # reference during processing writes.
         self.id = 'user-1'
 
-    def collection(self, _name):
+    def collection(self, name):
+        if name == 'pipeline_ledger':
+            return _DocumentPath(_ConversationRef(_Snapshot(None, exists=False)), account=False)
         return self
 
     def document(self, document_id):
-        return self if document_id == 'user-1' else self.ref
+        return self if self.account and document_id == 'user-1' else self.ref
 
 
 class _Firestore:
-    def __init__(self, ref):
+    def __init__(self, ref, deletion=None):
         self.path = _DocumentPath(ref)
+        self.deletion = deletion
 
-    def collection(self, _name):
+    def collection(self, name):
+        if name == 'account_deletions':
+            return _DocumentPath(
+                _ConversationRef(_Snapshot(self.deletion, exists=self.deletion is not None)), account=False
+            )
         return self.path
 
     def transaction(self):
@@ -143,10 +175,23 @@ def test_existing_upsert_cannot_promote_or_overwrite_scope_creation_provenance(m
             'data_protection_level': 'standard',
         },
     )
-    written, options = ref.set_calls[0]
-    assert options == {'merge': True}
+    written = _existing_write(ref)
     assert written['recording_speaker_scopes'] == []
     assert 'recording_speaker_scopes_at_creation' not in written
+
+
+@pytest.mark.parametrize(
+    'writer', ['upsert_conversation_with_lifecycle', 'create_conversation_if_absent_with_lifecycle']
+)
+def test_no_conversation_is_written_once_the_account_is_being_erased(monkeypatch, writer):
+    ref = _ConversationRef(_Snapshot(None, exists=False))
+    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref, deletion={'wipe_status': 'completed'}))
+    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
+    with pytest.raises(AccountUnavailable):
+        getattr(conversations_db, writer)(
+            'user-1', {'id': 'conversation-1', 'transcript_segments': [], 'data_protection_level': 'standard'}
+        )
+    assert not ref.create_calls and not ref.set_calls and not ref.update_calls
 
 
 def test_create_without_transcript_index_has_no_creation_proof(monkeypatch):
@@ -234,9 +279,8 @@ def test_processing_upsert_preserves_every_user_owned_field(monkeypatch):
 
     conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
 
-    assert len(ref.set_calls) == 1
-    written, options = ref.set_calls[0]
-    assert options == {'merge': True}
+    assert len(ref.set_calls) + len(ref.update_calls) == 1
+    written = _existing_write(ref)
     assert written['structured'] == {'title': 'My title', 'overview': 'Fresh summary'}
     assert written['user_title'] == 'My title'
     assert written['starred'] is True
@@ -272,8 +316,7 @@ def test_processing_upsert_fills_user_fields_the_stub_left_null(monkeypatch):
 
     conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
 
-    written, options = ref.set_calls[0]
-    assert options == {'merge': True}
+    written = _existing_write(ref)
     assert written['folder_id'] == 'ai-assigned-folder'
     # Non-null user-owned values are still preserved.
     assert written['starred'] is False
@@ -382,8 +425,7 @@ def test_processing_transaction_reloads_user_fields_when_firestore_retries(monke
 
     conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
 
-    retried_write, options = ref.set_calls[-1]
-    assert options == {'merge': True}
+    retried_write = _existing_write(ref)
     assert retried_write['structured']['title'] == 'User renamed'
     assert retried_write['structured']['overview'] == 'Fresh summary'
     assert retried_write['starred'] is True
@@ -492,8 +534,7 @@ def test_processing_upsert_preserves_explicit_user_unfile_on_completed_conversat
 
     conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
 
-    written, options = ref.set_calls[0]
-    assert options == {'merge': True}
+    written = _existing_write(ref)
     assert written['folder_id'] is None
 
 
@@ -524,8 +565,7 @@ def test_processing_upsert_preserves_unfile_raced_against_in_flight_processing(m
 
     conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
 
-    written, options = ref.set_calls[0]
-    assert options == {'merge': True}
+    written = _existing_write(ref)
     assert written['folder_id'] is None
 
 
@@ -553,5 +593,52 @@ def test_processing_upsert_still_fills_stub_null_when_user_never_touched_folder(
 
     conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
 
-    written, _ = ref.set_calls[0]
+    written = _existing_write(ref)
     assert written['folder_id'] == 'ai-assigned-folder'
+
+
+def _processing_upsert(monkeypatch, existing, incoming):
+    ref = _ConversationRef(_Snapshot(existing))
+    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
+    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
+    conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
+    return ref
+
+
+def test_processing_upsert_omits_unchanged_authority_fields_so_token_stays(monkeypatch):
+    """SCA-3508 step a: unchanged privacy fields leave the masked update's field mask."""
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    existing = {
+        'id': 'conversation-1',
+        'status': 'completed',
+        'record_lane_owner': 'lane-a',
+        'private_cloud_sync_enabled': True,
+        'data_protection_level': 'standard',
+    }
+    incoming = {
+        'id': 'conversation-1',
+        'status': 'completed',
+        'private_cloud_sync_enabled': True,
+        'data_protection_level': 'standard',
+    }
+    ref = _processing_upsert(monkeypatch, existing, incoming)
+    assert not ref.set_calls and len(ref.update_calls) == 1
+    paths = {path.split('.', 1)[0].strip('`') for path in ref.update_calls[0]}
+    assert not paths & {'record_lane_owner', 'private_cloud_sync_enabled', 'deleted', 'sync_merged_into'}
+
+
+def test_processing_upsert_keeps_a_real_authority_change_in_the_mask(monkeypatch):
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    existing = {'id': 'conversation-1', 'status': 'completed', 'private_cloud_sync_enabled': True}
+    incoming = {'id': 'conversation-1', 'status': 'completed', 'private_cloud_sync_enabled': False}
+    ref = _processing_upsert(monkeypatch, existing, incoming)
+    assert ref.update_calls[0]['private_cloud_sync_enabled'] is False
+
+
+def test_processing_upsert_kill_switch_restores_merge(monkeypatch):
+    monkeypatch.setenv('BPP_FENCE_PRECONDITION_EXEMPT', 'false')
+    existing = {'id': 'conversation-1', 'status': 'completed', 'record_lane_owner': 'lane-a'}
+    ref = _processing_upsert(monkeypatch, existing, {'id': 'conversation-1', 'status': 'completed'})
+    assert not ref.update_calls
+    written, options = ref.set_calls[0]
+    assert options == {'merge': True} and written['record_lane_owner'] == 'lane-a'

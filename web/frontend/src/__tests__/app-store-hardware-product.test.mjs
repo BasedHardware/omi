@@ -42,11 +42,11 @@ function collectSourceFiles(dir) {
 }
 
 describe('app-store hardware product (Fixes #5855 guard)', () => {
-  it('defines current Omi branding and $89 storefront URLs', () => {
+  it('defines current Omi branding and $129 storefront URLs', () => {
     const source = readFileSync(constantsPath, 'utf8');
     assert.match(source, /name:\s*'Omi'/);
-    assert.match(source, /displayPrice:\s*'\$89'/);
-    assert.match(source, /schemaPrice:\s*'89'/);
+    assert.match(source, /displayPrice:\s*'\$129'/);
+    assert.match(source, /schemaPrice:\s*'129'/);
     assert.match(source, /storeUrl:\s*'https:\/\/www\.omi\.me\/'/);
     assert.doesNotMatch(source, /duo dev kit/i);
     assert.doesNotMatch(source, /69\.99/);

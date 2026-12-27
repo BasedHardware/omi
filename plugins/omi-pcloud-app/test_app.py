@@ -23,6 +23,7 @@ from cryptography.fernet import Fernet, MultiFernet, InvalidToken
 from fastapi.testclient import TestClient
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / 'backend'))
+from testing.plugin_transport_test_keys import K1, K2, config_for
 from utils.plugin_transport import PluginTransport, authorize_app_setup
 
 import main
@@ -31,10 +32,13 @@ from pcloud_client import PCloudClient
 from provider_contract import BackupUploadResult
 from store import Store
 
-KEY = 'synthetic-test-key-at-least-32-bytes-long'
 APP = 'synthetic-pcloud-app'
 UID = 'synthetic-user-a'
-TRANSPORT = PluginTransport(APP, 'https://pcloud.example.invalid', KEY)
+TRANSPORT = PluginTransport(APP, 'https://pcloud.example.invalid')
+
+
+def launch_token(path, uid=UID, scope='setup'):
+    return parse_qs(urlsplit(TRANSPORT.setup_url(TRANSPORT.base_url + path, uid, scope)).query)['omi_token'][0]
 
 
 def payload(identity='conversation-a', title='Same title'):
@@ -62,7 +66,8 @@ def payload(identity='conversation-a', title='Same title'):
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    monkeypatch.setenv('OMI_PLUGIN_SIGNING_KEY', KEY)
+    for name, value in config_for().items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setenv('OMI_PLUGIN_APP_ID', APP)
     monkeypatch.setenv('PCLOUD_CLIENT_ID', 'synthetic-client')
     monkeypatch.setenv('PCLOUD_CLIENT_SECRET', 'synthetic-secret')
@@ -86,8 +91,7 @@ def env(tmp_path, monkeypatch):
 def login(env, uid=UID, client=None):
     client = client or env.client
     result = client.get(
-        '/setup/pcloud',
-        params={'uid': uid, 'omi_token': TRANSPORT.token(uid, 'setup')},
+        TRANSPORT.setup_url(TRANSPORT.base_url + '/setup/pcloud', uid),
         follow_redirects=False,
     )
     assert result.status_code == 303
@@ -133,7 +137,7 @@ def deliver(env, value=None, uid=UID, headers=None):
     auth = (
         headers
         if headers is not None
-        else TRANSPORT.delivery_headers(uid, 'https://pcloud.example.invalid/conversation', value)
+        else TRANSPORT.delivery_headers(uid, f'{TRANSPORT.base_url}/conversation?uid={uid}', value)
     )
     return env.client.post('/conversation', params={'uid': uid}, json=value, headers=auth)
 
@@ -172,12 +176,14 @@ def test_uid_does_not_authorize(env, path, method):
 
 
 def test_setup_grant_is_uid_bound_one_use_and_scrubbed(env):
-    grant = TRANSPORT.token(UID, 'setup')
+    grant = launch_token('/setup/pcloud')
     assert env.client.get('/setup/pcloud', params={'uid': 'other', 'omi_token': grant}).status_code == 401
     response = env.client.get('/setup/pcloud', params={'uid': UID, 'omi_token': grant}, follow_redirects=False)
     assert response.status_code == 303
     assert 'Secure' in response.headers['set-cookie'] and 'HttpOnly' in response.headers['set-cookie']
-    assert env.client.get('/setup/pcloud', params={'uid': UID, 'omi_token': grant}).status_code == 401
+    with TestClient(main.app, base_url=TRANSPORT.base_url) as other:
+        assert other.get('/setup/pcloud', params={'uid': UID, 'omi_token': grant}).status_code == 401
+    assert env.client.get('/setup/pcloud', params={'uid': UID, 'omi_token': grant}).status_code == 200
     assert env.client.get('/setup/pcloud?uid=other').status_code == 403
 
 
@@ -193,8 +199,13 @@ def test_other_scopes_cannot_open_setup(env, scope):
 
 
 def test_expired_or_wrong_key_setup_denied(env):
-    expired = TRANSPORT.token(UID, 'setup', ttl=-1)
-    wrong = PluginTransport(APP, TRANSPORT.base_url, 'other-key-with-at-least-32-bytes!!').token(UID, 'setup')
+    setup = launch_token('/setup/pcloud')
+    claims = TRANSPORT.decode(setup, 'setup')
+    expired = jwt.encode(
+        {**claims, 'iat': claims['iat'] - 1000, 'exp': claims['iat'] - 400},
+        K1, algorithm='EdDSA', headers={'kid': 'k1'},
+    )
+    wrong = jwt.encode(claims, K2, algorithm='EdDSA', headers={'kid': 'k1'})
     for token in (expired, wrong):
         assert env.client.get('/setup/pcloud', params={'uid': UID, 'omi_token': token}).status_code == 401
 
@@ -214,7 +225,7 @@ def test_csrf_and_account_are_bound_to_session(env):
 
 def test_setup_status_requires_grant_and_saved_preferences(env):
     connection(env)
-    params = {'uid': UID, 'omi_token': TRANSPORT.token(UID, 'status')}
+    params = {'uid': UID, 'omi_token': launch_token('/setup-completed', scope='status')}
     assert env.client.get('/setup-completed', params=params).json() == {'is_setup_completed': False}
     settings(env)
     assert env.client.get('/setup-completed', params=params).json() == {'is_setup_completed': True}
@@ -454,7 +465,7 @@ def test_disconnect_scrubs_partial_payload_but_keeps_saved_file_receipts(env):
 def test_delivery_signature_covers_identity_and_content(env, tamper):
     connection(env)
     value = payload()
-    headers = TRANSPORT.delivery_headers(UID, 'https://pcloud.example.invalid/conversation', value)
+    headers = TRANSPORT.delivery_headers(UID, f'{TRANSPORT.base_url}/conversation?uid={UID}', value)
     uid = UID
     if tamper == 'body':
         value['structured']['overview'] = 'tampered'
@@ -691,7 +702,7 @@ def test_backup_summary_follows_the_shared_primary_summary_vectors():
         assert select_primary_summary(case['conversation']) == case['expected'], case['id']
 
 
-def test_backup_summary_uses_sections_when_the_overview_is_empty():
+def test_backup_summary_uses_sections_when_the_overview_is_empty(env):
     from omi_plugin_sdk.models import Conversation
     from presentation import summary_markdown
 
@@ -834,7 +845,18 @@ def test_audio_failure_retains_bound_token_and_success_uses_same_conversation(en
     worker.run_next_job(env.store)
     job = env.store.jobs(UID)[0]
     assert job['state'] == 'pending' and job['audio_token'] == value['_omi_backup_audio_token']
+    # The worker still holds the old, authenticated audio grant after a new signer activates.
+    for name, setting in config_for('k2', K2, k1=K1).items():
+        env.monkeypatch.setenv(name, setting)
+    assert jwt.get_unverified_header(launch_token('/setup/pcloud'))['kid'] == 'k2'
     requests_seen = []
+
+    def head(url, **kwargs):
+        claims = TRANSPORT.decode(kwargs['headers']['Authorization'].removeprefix('Bearer '), 'audio')
+        assert claims['sub'] == UID and claims['conversation_id'] == value['id']
+        return SimpleNamespace(status_code=200)
+
+    env.monkeypatch.setattr(requests, 'head', head)
 
     class Download:
         status_code = 200
@@ -855,6 +877,10 @@ def test_audio_failure_retains_bound_token_and_success_uses_same_conversation(en
     def get(url, **kwargs):
         requests_seen.append(url)
         if '/backup-audio/' in url:
+            token = kwargs['headers']['Authorization'].removeprefix('Bearer ')
+            assert jwt.get_unverified_header(token)['kid'] == 'k1'
+            claims = TRANSPORT.decode(token, 'audio')
+            assert claims['conversation_id'] == value['id']
             return SimpleNamespace(
                 raise_for_status=lambda: None,
                 json=lambda: {
@@ -877,3 +903,20 @@ def test_audio_failure_retains_bound_token_and_success_uses_same_conversation(en
     assert len(calls) == 1 and calls[0][0].startswith('audio-part-one-') and calls[0][0].endswith('.wav')
     assert calls[0][1] == b'RIFF'
     assert env.store.jobs(UID)[0]['state'] == 'completed'
+
+
+def test_transcript_only_delivery_replays_safely_without_fetching_audio(env):
+    connection(env)
+    settings(env, save_summary=False, save_transcript=True, save_audio=False)
+    value = payload()
+    url = f'{TRANSPORT.base_url}/conversation?uid={UID}'
+    headers = TRANSPORT.delivery_headers(UID, url, value)
+    original = deliver(env, value, headers=headers)
+    assert original.status_code == 202
+    assert deliver(env, value, headers=headers).status_code == 401
+    retry = deliver(env, value)
+    assert retry.status_code == 202 and retry.json()['backup_id'] == original.json()['backup_id']
+    calls = success_provider(env)
+    env.monkeypatch.setattr(requests, 'get', lambda *a, **kw: pytest.fail('Transcript job fetched audio'))
+    worker.run_next_job(env.store)
+    assert [name for name, _ in calls] == ['transcript.md']

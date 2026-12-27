@@ -478,6 +478,8 @@ void main() {
         own('a3', 'and the third', 12, 14);
         // The second End: its conversation's words only, by the cascade's priority, cut per word.
         expect(textsOf(preview.wordsUntil(at(12.5))), ['Second conversation', 'and']);
+        // The End request takes the streaming recogniser's share of that stretch alone.
+        expect(textsOf(preview.vendorWordsUntil(at(12.5))), ['Second conversation']);
         preview.cutAtEnd(at(12.5));
         expect(textsOf(preview.lines), ['the third']);
         // An earlier instant never moves the cut back.
@@ -675,9 +677,13 @@ void main() {
       final before = socket.sent.length;
       engine.emit('a1', 'said before the end', true,
           startedAt: t0, endedAt: clock, spans: line('a1', 'said before the end', 0, 1).spans);
+      preview.onVendorLines([line('v1', 'streamed before the end', 0, 1)]);
       final endedAt = clock;
       final tail = coordinator.onEnd(endedAt);
       expect(LiveTail.wordCount(tail), 4);
+      expect((tail!['lines'] as List).single, hasLength(4));
+      expect(((tail['lines'] as List).single as List).map((entry) => (entry as List).first).join(' '),
+          'streamed before the end');
       expect(preview.cutAt, endedAt);
       expect(preview.lines, isEmpty);
       // The message sits in the audio's own order: after every frame captured before the End.
@@ -703,6 +709,7 @@ void main() {
       await pumpEventQueue();
       engine.emit('a1', 'said before the end', true,
           startedAt: t0, endedAt: clock, spans: line('a1', 'said before the end', 0, 1).spans);
+      preview.onVendorLines([line('v1', 'said before the end', 0, 1)]);
       final endedAt = clock;
       // The tap: the request still carries the words, the server is still told, nothing leaves the screen.
       expect(LiveTail.wordCount(coordinator.onEnd(endedAt)), 4);
@@ -738,6 +745,21 @@ void main() {
       release();
       expect(preview.cutAt, isNull);
       expect(textsOf(preview.lines), ['said before the end']);
+    });
+
+    test('the End request carries the streaming words only, never the phone\'s own', () async {
+      capture.set(state: RecordingState.deviceRecord);
+      await pumpEventQueue();
+      speak(50);
+      await pumpEventQueue();
+      // Only the phone's own recogniser heard it: the words show on the screen and nothing is sent.
+      engine.emit('a1', 'said before the end', true,
+          startedAt: t0, endedAt: clock, spans: line('a1', 'said before the end', 0, 1).spans);
+      expect(textsOf(preview.wordsUntil(clock)), ['said before the end']);
+      expect(preview.vendorWordsUntil(clock), isEmpty);
+      expect(coordinator.onEnd(clock), isNull);
+      final entry = logged.lastWhere((entry) => entry.$1 == 'end_cut').$2;
+      expect(entry['tail_words'], 0);
     });
 
     test('a fault in the live-words layer never stops the End: it goes without a tail', () async {

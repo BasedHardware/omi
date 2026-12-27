@@ -2,6 +2,8 @@
 
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPConnection
+from threading import Lock
+from unittest.mock import patch
 
 from testing.replay_harness.gen_privacy_timeline import KINDS, FAULTS
 
@@ -119,6 +121,18 @@ def scenario(row, environment):
 
         write = writers[kind]
     elif family == 'tombstone':
+        if row['fault'] == 'concurrent':
+            # Both real Redis writer fences must overlap the read. Order only the
+            # same-document deletes inside them: the emulator can hold competing
+            # transaction locks past the production delete deadline.
+            commit_delete = tombstones._commit_delete
+            delete_lock = Lock()
+
+            def ordered_delete(*args, **kwargs):
+                with delete_lock:
+                    return commit_delete(*args, **kwargs)
+
+            environment.stack.enter_context(patch.object(tombstones, '_commit_delete', ordered_delete))
         if kind == 'retry_after_purge':
             user.collection(tombstones.COLLECTION).document(cid).set({'conversation_id': cid})
         read = lambda: {'deleted': tombstones.is_deleted(uid, cid)}

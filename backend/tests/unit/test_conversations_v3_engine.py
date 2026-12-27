@@ -10,7 +10,10 @@ import zlib
 
 import pytest
 
-from utils.conversations.v3 import outline, planner
+from config.firestore_size_limit import firestore_size_limit
+from utils.conversations import home_step
+from utils.conversations.v3 import silent_finish
+from utils.conversations.v3 import late_absorb, outline, planner
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 
 NOW = datetime(2026, 11, 16, 12, tzinfo=timezone.utc)
@@ -182,6 +185,20 @@ def test_duplicate_capture_needs_overlapping_time():
     later = recording('c', segments=[{'text': said, 'start': 10, 'end': 12}])
     groups = outline.stretches([a, overlapping, later], NOW + timedelta(hours=1))
     assert [line['start'] for line in groups[0]['lines']] == [NOW, NOW + timedelta(seconds=10)]
+
+
+@pytest.mark.parametrize(('offset', 'count'), [(20, 2), (20.000001, 3)])
+def test_duplicate_window_includes_exact_boundary_with_unsorted_segments(offset, count):
+    first = recording(
+        'a',
+        segments=[
+            {'text': 'later', 'start': 90, 'end': 91},
+            {'text': 'same words', 'start': 0, 'end': 40},
+        ],
+    )
+    second = recording('b', segments=[{'text': 'same words', 'start': offset, 'end': offset + 1}])
+    groups = outline.stretches([first, second], NOW + timedelta(hours=1))
+    assert sum(len(group['lines']) for group in groups) == count
 
 
 def test_finished_fingerprint_invalidated_by_late_speech():
@@ -476,7 +493,7 @@ def test_split_retains_live_id_and_locked_title():
 )
 def test_late_audio_threshold_edges(old, new, age, rewrites, expected):
     assert (
-        planner.late_rewrite(
+        late_absorb.late_rewrite(
             previous_words=old, new_words=new, ended_at=NOW, now=NOW + timedelta(hours=age), rewrites=rewrites
         )
         is expected
@@ -579,23 +596,39 @@ def test_manual_end_with_any_speech_is_visible_and_sticky(words):
     assert rebuilt['manual_end'] is True and rebuilt['home_hidden'] is False
 
 
-@pytest.mark.parametrize('kind', ['media', 'background'])
-@pytest.mark.parametrize('enabled,expected_hidden', [(True, False), (False, True)])
-def test_manual_end_visibility_preserves_media_and_background_classification(kind, enabled, expected_hidden):
-    row = recording(finished_at=NOW + timedelta(seconds=10), v3_manual_end=True)
-    group = outline.stretches([row], NOW + timedelta(seconds=11))[0]
-    built = planner.build(
-        'u', planner.windows([group], [[entry(kind=kind)]])[0], {'r': row}, manual_end_home_visible=enabled
+@pytest.mark.parametrize('native', [False, True])
+@pytest.mark.parametrize('recognized', [False, True])
+@pytest.mark.parametrize('kind', ['conversation', 'media', 'background'])
+def test_six_word_manual_end_visible(native, recognized, kind):
+    end = NOW + timedelta(seconds=10)
+    fields = native_ready_fields(end) if native else {'finished_at': end, 'v3_manual_end': True}
+    row = recording(
+        segments=[{'text': 'one two three four five six', 'start': 0, 'end': 10, 'is_user': recognized}], **fields
     )
-    assert built['manual_end'] is True and built['home_hidden'] is expected_hidden
-    assert built['kind'] == built['outline_kind'] == kind
-    assert built['home_hidden_reason'] == ('media' if kind == 'media' else 'background_wearer_recognized')
-
-    # Rebuilding a retained row can lack the cut on this pass. The row still owns the manual end.
+    group = outline.stretches([row], end + timedelta(seconds=1))[0]
     window = planner.windows([group], [[entry(kind=kind)]])[0]
-    window['manual_end'] = False
-    rebuilt = planner.build('u', window, {'r': row}, built, manual_end_home_visible=enabled)
-    assert rebuilt['manual_end'] is True and rebuilt['home_hidden'] is expected_hidden
+    built = planner.build('u', window, {'r': row})
+    assert built['manual_end'] and not built['home_hidden']
+    assert built['outline_kind'] == kind
+
+
+@pytest.mark.parametrize(
+    'setting,words,hidden', [(None, 149, True), (None, 150, False), ('0', 6, False), ('off', 6, False)]
+)
+def test_uncertain_background_uses_own_words(monkeypatch, setting, words, hidden):
+    key = 'CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS'
+    monkeypatch.delenv(key, raising=False)
+    if setting is not None:
+        monkeypatch.setenv(key, setting)
+    row = recording(segments=[{'text': 'word ' * words, 'start': 0, 'end': 10}])
+    group = outline.stretches([row], NOW + timedelta(hours=1))[0]
+    window = planner.windows([group], [[entry(kind='background')]])[0]
+    window['_stretch_words'] = 300
+    built = planner.build('u', window, {'r': row})
+    assert built['home_hidden'] is hidden
+    assert built['home_hidden_reason'] == (
+        'uncertain_background_below_word_minimum' if hidden else 'wearer_recognition_uncertain'
+    )
 
 
 def test_only_final_fragment_of_manual_end_bypasses_classification():
@@ -613,16 +646,34 @@ def test_only_final_fragment_of_manual_end_bypasses_classification():
     assert [(r['manual_end'], r['home_hidden']) for r in built] == [(False, True), (True, False)]
 
 
-def test_manual_end_without_speech_creates_no_window():
-    row = recording(finished_at=NOW, v3_manual_end=True)
-    row['transcript_segments'] = []
-    assert planner.windows(outline.stretches([row], NOW), []) == []
+@pytest.mark.parametrize('native', [False, True])
+def test_validated_empty_finish_gets_one_visible_row_without_derived_work(native, monkeypatch):
+    monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
+    end = NOW + timedelta(seconds=10)
+    fields = native_ready_fields(end) if native else dict(status='completed', finished_at=end, v3_manual_end=True)
+    source = recording(**fields)
+    source['transcript_segments'] = []
+    inputs = {source['id']: source}
+    (row,) = silent_finish.rows_for_sources('u', inputs, {}, [])
+    assert row['manual_end'] and not row['home_hidden'] and row['terminal_no_derived_effects']
+    assert row['transcript_segments'] == []
+    assert home_step.classify(row) == home_step.READY
+    assert home_step.classify({**row, 'finished_at': end - timedelta(days=2)}) == home_step.READY
+    assert not silent_finish.rows_for_sources('u', inputs, {row['id']: row}, [])
+    for flags in (
+        {'deleted': True},
+        {'discarded': True},
+        {'data_protection_level': 'private'},
+        {'deleted_spans': [{}]},
+    ):
+        assert not silent_finish.rows_for_sources('u', {source['id']: {**source, **flags}}, {}, [])
 
 
 @pytest.mark.parametrize(
     'recognized,words,expected_hidden', [(False, 150, False), (True, 150, True), (False, 149, True)]
 )
-def test_background_visibility_requires_wearer_recognition(recognized, words, expected_hidden):
+def test_background_visibility_requires_wearer_recognition(recognized, words, expected_hidden, monkeypatch):
+    monkeypatch.delenv('CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS', raising=False)
     row = recording(segments=[{'id': 's', 'text': 'speech ' * words, 'start': 0, 'end': 10, 'is_user': recognized}])
     group = outline.stretches([row], NOW + timedelta(hours=1))[0]
     result = planner.build('u', planner.windows([group], [[entry(kind='background')]])[0], {'r': row})
@@ -631,7 +682,7 @@ def test_background_visibility_requires_wearer_recognition(recognized, words, ex
     assert result['home_hidden_reason'] == (
         'background_wearer_recognized'
         if recognized
-        else 'wearer_recognition_uncertain' if words >= 150 else 'below_word_minimum'
+        else 'wearer_recognition_uncertain' if words >= 150 else 'uncertain_background_below_word_minimum'
     )
 
 
@@ -644,6 +695,34 @@ def test_uncertain_background_manual_end_uses_intent_without_word_minimum():
     group = outline.stretches([row], NOW + timedelta(hours=1))[0]
     result = planner.build('u', planner.windows([group], [[entry(kind='background')]])[0], {'r': row})
     assert result['manual_end'] and not result['home_hidden'] and result['kind'] == 'conversation'
+
+
+@pytest.mark.parametrize(
+    'kind,reason',
+    [('conversation', 'below_word_minimum'), ('background', 'uncertain_background_below_word_minimum')],
+)
+def test_short_automatic_conversation_stays_listed_when_switched_on(monkeypatch, kind, reason):
+    key = 'CONVERSATIONS_V3_HOME_LIST_SHORT'
+    row = recording(segments=[{'text': 'word ' * 40, 'start': 0, 'end': 120}])
+    group = outline.stretches([row], NOW + timedelta(hours=1))[0]
+    window = planner.windows([group], [[entry(kind=kind)]])[0]
+    monkeypatch.delenv(key, raising=False)
+    monkeypatch.delenv('CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS', raising=False)
+    hidden = planner.build('u', window, {'r': row})
+    assert hidden['home_hidden'] is True and hidden['home_hidden_reason'] == reason
+    monkeypatch.setenv(key, 'on')
+    listed = planner.build('u', window, {'r': row})
+    # Listed, and the reason still names the minimum: that is what keeps it out of created delivery.
+    assert listed['home_hidden'] is False and listed['home_hidden_reason'] == reason
+    assert listed['kind'] == 'conversation'
+
+
+def test_media_stays_hidden_when_short_conversations_are_listed(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_HOME_LIST_SHORT', 'on')
+    row = recording(segments=[{'text': 'television ' * 40, 'start': 0, 'end': 10, 'is_user': False}])
+    group = outline.stretches([row], NOW + timedelta(hours=1))[0]
+    result = planner.build('u', planner.windows([group], [[entry(kind='media')]])[0], {'r': row})
+    assert result['home_hidden'] is True and result['home_hidden_reason'] == 'media'
 
 
 def test_media_stays_hidden_without_recognition():
@@ -767,7 +846,7 @@ def test_outline_reuses_identical_prefix_and_numbered_lines_after_append(cohesio
     initial = render(True)
     row['transcript_segments'].append({'text': 'Mañana confirmamos', 'start': 6 * 10, 'end': 70, 'is_user': True})
     updated = render(True)
-    assert initial[0] == updated[0] == ('system', outline.OUTLINE_CACHE_PREFIX)
+    assert initial[0] == updated[0] == ('system', outline.outline_cache_prefix())
     assert initial[2][1].split('\n\nStretch')[0] == 'Transcript:\n' + legacy[1][1].split('\n\nTranscript:\n')[1]
     assert updated[2][1].startswith(initial[2][1].split('\n\nStretch')[0] + '\n')
     assert updated[2][1].endswith('Stretch 12:00 to 12:01.')
@@ -1207,6 +1286,7 @@ async def test_matched_prior_with_a_large_retained_overview_stores(monkeypatch):
         'data_protection_level': 'standard',
         'structured': {'title': 'Dinner', 'overview': base64.b64encode(rng.randbytes(60000)).decode()[:70000]},
         'transcript_segments': [],
+        'v3_notes_written': True,  # an outline-only overview would go with its title
     }
     rows = await plan_rows(monkeypatch, groups, {'r': source}, {'prior': prior})
     assert rows[0]['id'] == 'prior' and rows[0]['structured']['overview'] == prior['structured']['overview']
@@ -1232,6 +1312,7 @@ async def test_sibling_that_inherits_a_large_prior_stores(monkeypatch, caplog):
         return {
             'id': cid,
             'v3_derived': True,
+            'v3_notes_written': True,
             'status': 'in_progress',
             'kind': 'conversation',
             'started_at': lines[first]['start'],
@@ -1385,7 +1466,7 @@ def test_staged_sizes_measure_field_values_exactly_and_name_the_rejected_row():
     over = {**near, 'transcript_segments': 'x' * HARD_FIELD_LIMIT}
     with pytest.raises(Exception) as rejected:
         guard_staged(over, path)
-    assert store.size_error(rejected.value) == 'document'
+    assert firestore_size_limit(rejected.value) == 'document'
     assert service.size_error_document(rejected.value) == 'rec-1'
 
 
@@ -1525,4 +1606,67 @@ def test_a_split_line_replanned_under_a_new_id_is_not_appended_again():
     assert [s['text'] for s in rebuilt['transcript_segments']] == [
         'we should ship the speaker',
         'fix on friday morning',
+    ]
+
+
+def test_late_sync_speech_between_a_finished_cards_concurrent_lines_stays_one_card():
+    # Production 2026-12-01: an older talk synced from one phone landed after a finished card from another phone,
+    # recorded at the same time, had spent its one late rewrite. The late file's turns alternate with that card's
+    # turns. Each of the card's lines used to close the late run, so every late turn became a card of its own
+    # (11 cards of about 10 s). A line of another recording is concurrent speech, not a boundary of the late file.
+    live_segments = [{'id': f'l{i}', 'text': 'live turn', 'start': 20 * i, 'end': 20 * i + 10} for i in range(12)]
+    sync_segments = [{'id': f's{i}', 'text': 'late turn', 'start': 20 * i + 10, 'end': 20 * i + 20} for i in range(11)]
+    live = recording('live', segments=live_segments)
+    sync = recording('sync', segments=sync_segments)
+    groups = outline.stretches([live, sync], NOW + timedelta(hours=1))
+    card = {
+        'id': 'card',
+        'status': 'completed',
+        'v3_derived': True,
+        'v3_recording_ids': ['live'],
+        'v3_rewrites': 1,
+        'started_at': NOW,
+        'finished_at': NOW + timedelta(seconds=230),
+        'transcript_segments': deepcopy(live_segments),
+    }
+    recordings = {
+        'live': {'claims': [{'conversation_id': 'card', 'start': NOW, 'end': NOW + timedelta(seconds=230)}]},
+        'sync': {'claims': []},
+    }
+    kept = planner.preserve_finished_windows(
+        planner.windows(groups, [[entry()] for _ in groups]), {'card': card}, recordings
+    )
+    late = [w for w in kept if not w.get('existing_id')]
+    assert [w.get('existing_id') for w in kept if w.get('existing_id')] == ['card']
+    assert len(late) == 1
+    assert [line['segment']['id'] for line in late[0]['lines']] == [f's{i}' for i in range(11)]
+
+
+def test_a_finished_cards_line_on_the_same_recording_still_splits_late_speech():
+    # Late turns on either side of a finished card's own audio on that recording stay apart: the card's claim sits
+    # between them.
+    segments = [{'id': f'x{i}', 'text': 'turn', 'start': 20 * i, 'end': 20 * i + 10} for i in range(3)]
+    groups = outline.stretches([recording(segments=segments)], NOW + timedelta(hours=1))
+    card = {
+        'id': 'card',
+        'status': 'completed',
+        'v3_recording_ids': ['r'],
+        'started_at': NOW + timedelta(seconds=20),
+        'finished_at': NOW + timedelta(seconds=30),
+        'transcript_segments': [{'id': 'x1', 'text': 'turn', 'start': 0.0, 'end': 10.0}],
+    }
+    recordings = {
+        'r': {
+            'claims': [
+                {'conversation_id': 'card', 'start': NOW + timedelta(seconds=20), 'end': NOW + timedelta(seconds=30)}
+            ]
+        }
+    }
+    kept = planner.preserve_finished_windows(
+        planner.windows(groups, [[entry()] for _ in groups]), {'card': card}, recordings
+    )
+    assert [(w.get('existing_id'), [line['segment']['id'] for line in w['lines']]) for w in kept] == [
+        (None, ['x0']),
+        ('card', ['x1']),
+        (None, ['x2']),
     ]

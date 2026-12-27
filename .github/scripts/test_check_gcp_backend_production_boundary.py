@@ -20,6 +20,8 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / ".github" / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / ".github" / "scripts"))
@@ -60,6 +62,143 @@ SPEC = importlib.util.spec_from_file_location("check_gcp_backend_production_boun
 assert SPEC and SPEC.loader
 CHECKER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECKER)
+
+
+class WorkerdSummaryCohortTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        workflow = yaml.load((ROOT / CHECKER.WORKFLOW).read_text(), Loader=yaml.BaseLoader)
+        self.job = workflow["jobs"]["workerd-summary-cohort"]
+        self.inputs = {k: v.get("default", "") for k, v in workflow["on"]["workflow_dispatch"]["inputs"].items()}
+        self.inputs.update(environment="prod", requested_by="Release", mode="workerd-summary-cohort",
+                           release_version="2026-01-01T00:00:00Z", workerd_digest="sha256:" + "a" * 64)
+        db = {"name": "prod-omi-workerd-runtime", "key": "DATABASE_URL"}
+        self.db = {"name": "DATABASE_URL", "valueFrom": {"secretKeyRef": db}}
+        self.container = {
+            "name": "workerd", "image": "gcr.io/based-hardware/workerd@" + self.inputs["workerd_digest"],
+            "env": [self.db, {"name": "OTHER", "value": "private"}], "ports": [{}],
+            "readinessProbe": {}, "lifecycle": {}, "volumeMounts": [{}],
+        }
+        self.pod = {"serviceAccountName": "prod-omi-workerd", "automountServiceAccountToken": False,
+                    "containers": [self.container], "volumes": [{"name": "summary-cohort", "downwardAPI": {}}]}
+        self.status = {"observedGeneration": 1, "updatedReplicas": 2, "replicas": 2, "readyReplicas": 2}
+        self.row = dict(cutoff="2026-01-01T00:18:01.45Z", kind="external_upload", revision="a" * 40,
+                        eligible=1, on_time=1, late=0, pending=0, terminal=0, unobserved=0,
+                        committed_attempts=1, committed_retries=0, delivery_seconds_p50_p90=[2, 2],
+                        deletion_check_passed=True)
+
+    def execute(self, *, attempt="1", logs=None, wait="0"):
+        deployment = {"metadata": {"generation": 1}, "status": self.status,
+                      "spec": {"replicas": 2, "template": {"spec": self.pod}}}
+        (self.root / "event").write_text(json.dumps({"inputs": self.inputs}))
+        (self.root / "summary").write_text("")
+        (self.root / "calls").write_text("")
+        env = dict(PATH=os.environ["PATH"], GITHUB_EVENT_PATH="event", GITHUB_STEP_SUMMARY="summary",
+                   START=self.inputs["release_version"], DIGEST=self.inputs["workerd_digest"],
+                   GITHUB_RUN_ATTEMPT=attempt, DEPLOYMENT=json.dumps(deployment), WAIT=wait,
+                   LOGS=json.dumps([self.row]) if logs is None else logs)
+        stub = """
+        kubectl() {
+            [[ "$1 $2" == '-n prod-omi-backend' ]] || return 1
+            shift 2
+            case "$*" in
+              'get deployment/prod-omi-workerd -o json') echo get >> calls; echo "$DEPLOYMENT";;
+              'create -f -') cat > job; test -s job || return 1; echo create >> calls;;
+              'wait --for=condition=complete job/workerd-cohort-1767225600 --timeout=130s') echo wait >> calls; return "$WAIT";;
+              'logs job/workerd-cohort-1767225600 -c workerd') echo logs >> calls; echo "$LOGS";;
+              *) echo unexpected >> calls; return 1;;
+            esac
+        }
+        """
+        runs = [s["run"] for s in self.job["steps"] if "run" in s]
+        result = subprocess.run(["bash", "-ec", stub + "\n".join(runs)], cwd=self.root, env=env,
+                                capture_output=True, text=True, timeout=5)
+        self.summary = (self.root / "summary").read_text()
+        self.calls = (self.root / "calls").read_text().split()
+        self.assertNotIn("private", self.summary + result.stdout + result.stderr)
+        if result.returncode:
+            self.assertEqual(self.summary, "")
+        return result.returncode
+
+    def test_prod_only_original_attempt(self):
+        self.assertEqual(self.job["environment"], "prod")
+        self.assertEqual(self.job["if"].split(" && "), [
+            "github.event_name == 'workflow_dispatch'", "github.repository == 'BasedHardware/omi'",
+            "github.ref == 'refs/heads/main'", "inputs.mode == 'workerd-summary-cohort'",
+            "inputs.environment == 'prod'", "!inputs.break_glass_lock", "!inputs.skip_eligibility_proof"])
+        self.assertEqual(self.job["env"], {"START": "${{ inputs.release_version }}", "DIGEST": "${{ inputs.workerd_digest }}"})
+        self.assertEqual([s.get("uses") for s in self.job["steps"]],
+                         [None, "google-github-actions/auth@v3", "google-github-actions/get-gke-credentials@v3", None])
+        self.assertEqual(self.job["steps"][2]["with"]["project_id"], "${{ vars.GCP_PROJECT_ID }}")
+        self.assertNotEqual(self.execute(attempt="2"), 0)
+        self.assertFalse(self.calls)
+        for change in (dict(environment="development"), dict(break_glass_lock="true"), dict(service_images="override"),
+                       dict(release_version="2999-01-01T00:00:00Z"), dict(release_version="bad; echo private"),
+                       dict(release_version="2026-02-30T00:00:00Z"), dict(workerd_digest="latest")):
+            with self.subTest(change=change), patch.dict(self.inputs, change):
+                self.assertNotEqual(self.execute(), 0)
+                self.assertFalse(self.calls)
+
+    def test_one_runtime_job_and_only_validated_aggregates(self):
+        self.assertEqual(self.execute(), 0)
+        self.assertEqual(self.calls, ["get", "create", "wait", "logs"])
+        self.assertEqual(json.loads(self.summary), [self.row])
+        job = json.loads((self.root / "job").read_text())
+        self.assertEqual(job["metadata"], {"name": "workerd-cohort-1767225600"})
+        self.assertEqual(job["spec"]["backoffLimit"], 0)
+        self.assertEqual(job["spec"]["activeDeadlineSeconds"], 120)
+        self.assertEqual(job["spec"]["template"], {"spec": {
+            "restartPolicy": "Never", "serviceAccountName": "prod-omi-workerd", "automountServiceAccountToken": False,
+            "containers": [{"name": "workerd", "image": self.container["image"], "env": [self.db],
+                            "args": ["summary-cohort", self.inputs["release_version"]]}]}})
+        for logs in ("[]", "private", json.dumps([dict(self.row, uid="private")]),
+                     json.dumps([dict(self.row, revision="private")]), json.dumps([self.row]) * 2):
+            self.assertNotEqual(self.execute(logs=logs), 0)
+        self.assertNotEqual(self.execute(wait="1"), 0)
+        self.assertEqual(self.calls, ["get", "create", "wait"])
+
+    def test_requires_deletion_check_on_every_row(self):
+        legacy = self.row.copy()
+        del legacy["deletion_check_passed"]
+        for rows in ([legacy], [self.row, legacy]):
+            self.assertNotEqual(self.execute(logs=json.dumps(rows)), 0)
+        for marker in (False, None, 1, "true"):
+            with self.subTest(marker=marker):
+                rows = [self.row, dict(self.row, deletion_check_passed=marker)]
+                self.assertNotEqual(self.execute(logs=json.dumps(rows)), 0)
+
+    @unittest.skipUnless(shutil.which("helm"), "requires Helm for the real Deployment template")
+    def test_serving_chart_requires_enabled_measurement(self):
+        chart = ROOT / "backend-go/deploy/workerd"
+        intake = dict(enabled=True, loadBalancerIP="172.16.160.90", tlsSecret="fixture-tls", edgeSecret="fixture-edge",
+                      bucket="based-hardware-batch-pipeline-staging", namespace="batch_pipeline_prod",
+                      computeAudience="https://fixture.example", computeSubject="123456", privacySubject="654321",
+                      summaryQueue="projects/based-hardware/locations/us-central1/queues/enrichment",
+                      summaryHandler="https://fixture.example/summary",
+                      summaryInvoker="fixture@based-hardware.iam.gserviceaccount.com")
+        for values, allowed in ((intake, True), (dict(intake, summaryCohort=False), False), ({}, False)):
+            with self.subTest(intake=bool(values), allowed=allowed):
+                rendered = subprocess.run(
+                    ["helm", "template", "prod-omi-workerd", str(chart), "--namespace", "prod-omi-backend",
+                     "-f", str(chart / "values-prod.yaml"), "-f", "-", "--show-only", "templates/deployment.yaml"],
+                    input=json.dumps({"image": {"digest": self.inputs["workerd_digest"]}, "intake": values}),
+                    text=True, capture_output=True, check=True, timeout=5)
+                self.pod = yaml.safe_load(rendered.stdout)["spec"]["template"]["spec"]
+                self.assertEqual(self.execute() == 0, allowed)
+                self.assertEqual(self.calls, ["get", "create", "wait", "logs"] if allowed else ["get"])
+
+    def test_refuse_unready_or_unexpected_runtime(self):
+        for target, change in (
+            (self.status, dict(updatedReplicas=1)), (self.container, dict(image="different")),
+            (self.container, dict(command=["other"])), (self.container, dict(env=[])),
+            (self.pod, dict(serviceAccountName="migrator")), (self.pod, dict(volumes=[])),
+            (self.pod, dict(containers=[self.container, {}])), (self.pod, dict(initContainers=[{}])),
+        ):
+            with self.subTest(change=change), patch.dict(target, change):
+                self.assertNotEqual(self.execute(), 0)
+                self.assertEqual(self.calls, ["get"])
 
 
 class GcpBackendProductionBoundaryTests(unittest.TestCase):
@@ -256,6 +395,11 @@ class GcpBackendProductionBoundaryTests(unittest.TestCase):
     def test_selected_production_smoke_retries_only_before_an_http_response(self) -> None:
         composite = (ROOT / CHECKER.DEPLOY_BACKEND_STACK_ACTION).read_text(encoding="utf-8")
         smoke = composite.split(f"- name: {CHECKER.PROD_SMOKE}\n", 1)[1].split("\n    - name: ", 1)[0]
+        self.assertIn(
+            "SMOKE_DEADLINE_SECONDS: ${{ inputs.cloud_run_service == 'backend' && "
+            "inputs.selected_split_binding != '' && '30' || '65' }}",
+            smoke,
+        )
         run_block = smoke.split("\n      run: |\n", 1)[1]
         # Stop at the end of the YAML block, before any step-level comments.
         run_lines = takewhile(lambda line: not line.strip() or line.startswith("        "), run_block.splitlines(True))
@@ -319,13 +463,10 @@ class GcpBackendProductionBoundaryTests(unittest.TestCase):
                     "PROBE_SECRET_PROJECT": "fixture",
                     "FIREBASE_AUTH_PROJECT_ID": "fixture",
                     "SMOKE_CLOUD_RUN_SERVICE": "backend",
+                    "SMOKE_DEADLINE_SECONDS": "1" if scenario == "deadline" else "30",
                     "SCENARIO": scenario,
                 }
-                attempt_script = script
-                if scenario == "deadline":
-                    self.assertIn("deadline = time.monotonic() + 65", script)
-                    attempt_script = script.replace("deadline = time.monotonic() + 65", "deadline = time.monotonic() + 1")
-                command = ["bash", "-c", attempt_script]
+                command = ["bash", "-c", script]
                 if scenario == "cancel_during_delay":
                     log = root / "smoke.log"
                     with log.open("w") as stdout, subprocess.Popen(command, env=env, stdout=stdout) as process:
@@ -339,6 +480,8 @@ class GcpBackendProductionBoundaryTests(unittest.TestCase):
                 else:
                     result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=10)
                     self.assertEqual(result.returncode, exit_code, result.stderr)
+                    if scenario == "deadline":
+                        self.assertIn("exceeded the 1-second deadline", result.stderr)
                     output = result.stdout
                 reports = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
                 self.assertEqual([report["attempt"] for report in reports], list(range(1, attempts + 1)))

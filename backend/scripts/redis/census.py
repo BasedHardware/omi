@@ -52,9 +52,11 @@ def _cli(*args: str, timeout: int = 120) -> str:
             file=sys.stderr,
         )
         sys.exit(2)
+    username = _secret("omi-redis-db-username").strip()
+    user_args = ["--user", username] if username else []
     env = dict(os.environ, REDISCLI_AUTH=password)
     result = subprocess.run(
-        ["redis-cli", "-h", host, "-p", port, "--no-auth-warning", *args],
+        ["redis-cli", "-h", host, "-p", port, *user_args, "--no-auth-warning", *args],
         capture_output=True,
         text=True,
         timeout=timeout,

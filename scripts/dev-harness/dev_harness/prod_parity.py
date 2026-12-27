@@ -303,7 +303,6 @@ def _is_remote(value: str) -> bool:
 # Addresses the application embeds in user-facing links or compares as an
 # identifier. Nothing connects to them from a harness stack.
 _NEVER_DIALLED = (
-    "REFERRAL_PUBLIC_BASE_URL",
     "PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE",
     "POSTHOG_HOST",
     "PROACTIVITY_V2_POSTHOG_HOST",
@@ -358,8 +357,6 @@ def _localize(name: str, value: str, topology: Topology) -> str | None:
     local = local_address(value, topology)
     if local is not None:
         return local
-    if name == "EDGE_SHADOW_URL":
-        return ""
     if _is_remote(value) and name not in _NEVER_DIALLED:
         # An address this stack has no stand-in for. Fail closed instead of
         # letting a local process dial a production or staging host.

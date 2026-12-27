@@ -12,23 +12,26 @@ import ast
 import inspect
 import logging
 import re
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from prometheus_client import REGISTRY
 
 from tests.unit.test_sync_backfill_day_cap_upload import cap  # noqa: F401
 from tests.unit.test_sync_capture_time_skew import client, _default_skew, _filename  # noqa: F401
 from routers import sync as router
 from database import record_custody_append, sync_jobs
-from utils.sync import designed_refusal
+from utils.sync import designed_refusal, upload_response_attribution
 from utils.sync import record_token_lease as custody_lease
 
 DAY = 86400
 TRACE = '0af7651916cd43dd8448eb211c80319c'
 # The guard's record parser (scripts/guard_eval.py in the hold-back lane).
 GUARD_RECORD = re.compile(
-    r'(?:^|[\s:])sync_upload_refused uid=\S+ status=(\d{3}) reason=[a-z0-9_]+ trace=([0-9a-f]{32})\s*$'
+    r'(?:^|[\s:])sync_upload_refused(?: uid=\S+)? status=(\d{3}) '
+    r'(?:class=designed )?reason=[a-z0-9_]+ trace=([0-9a-f]{32})\s*$'
 )
 DESIGNED_REASONS = {
     'sync_ledger_fence_cutover',
@@ -37,7 +40,6 @@ DESIGNED_REASONS = {
     'retained_recovery_disabled',
     'capture_clock_identity_required',
     'repaired_clock_batch_declined',
-    'dispatch_hold',
 }
 
 
@@ -48,7 +50,7 @@ def _records(caplog):
 def _refuse(reason='backfill_day_cap', header=f'{TRACE}/1;o=1'):
     @designed_refusal.designed_refusal_outcome
     async def handler():
-        designed_refusal.mark_designed_refusal('uid-1', reason, header)
+        designed_refusal.mark_designed_refusal(reason, header)
         return JSONResponse(status_code=503, content={'code': 'backfill_capacity'})
 
     return handler
@@ -77,7 +79,7 @@ async def test_record_names_the_cloud_trace_id(caplog, header, trace):
     with caplog.at_level(logging.INFO, logger=designed_refusal.__name__):
         response = await designed_refusal.records_designed_refusals(_refuse(header=header))()
     assert response.status_code == 503
-    assert _records(caplog) == [f'sync_upload_refused uid=uid-1 status=503 reason=backfill_day_cap trace={trace}']
+    assert _records(caplog) == [f'sync_upload_refused status=503 class=designed reason=backfill_day_cap trace={trace}']
     record = caplog.records[-1]
     assert record.levelno == logging.INFO and record.name == 'utils.sync.designed_refusal'
 
@@ -85,7 +87,7 @@ async def test_record_names_the_cloud_trace_id(caplog, header, trace):
 @pytest.mark.asyncio
 async def test_guard_parses_the_record_as_written_by_the_shared_text_formatter(caplog):
     with caplog.at_level(logging.INFO, logger=designed_refusal.__name__):
-        await designed_refusal.records_designed_refusals(_refuse('dispatch_hold'))()
+        await designed_refusal.records_designed_refusals(_refuse('repaired_clock_batch_declined'))()
     line = logging.Formatter('%(levelname)s %(name)s: %(message)s').format(caplog.records[-1])
     match = GUARD_RECORD.search(line)
     assert match and match.groups() == ('503', TRACE)
@@ -95,7 +97,7 @@ async def test_guard_parses_the_record_as_written_by_the_shared_text_formatter(c
 async def test_a_raised_designed_503_is_recorded_once_and_still_raised(caplog):
     @designed_refusal.designed_refusal_outcome
     async def handler():
-        designed_refusal.mark_designed_refusal('uid-1', 'retained_recovery_disabled', TRACE)
+        designed_refusal.mark_designed_refusal('retained_recovery_disabled', TRACE)
         raise HTTPException(503, detail='Historical recovery is paused; retain local audio')
 
     with caplog.at_level(logging.INFO, logger=designed_refusal.__name__):
@@ -133,7 +135,7 @@ def _custody_stack(monkeypatch, finish):
     async def handler():
         # The handler acquired a custody session, then refused by design.
         custody_lease._upload.get().update(uid='uid-1', cid='conv-1', session='custody:job-1')
-        designed_refusal.mark_designed_refusal('uid-1', 'retained_recovery_disabled', TRACE)
+        designed_refusal.mark_designed_refusal('retained_recovery_disabled', TRACE)
         return JSONResponse(status_code=503, content={'code': 'sync_batch_unavailable'})
 
     return designed_refusal.records_designed_refusals(custody_lease.custody_upload(handler))
@@ -167,6 +169,7 @@ def test_recorder_is_outside_custody_and_capture_is_innermost():
         layers.append(fn.__code__.co_qualname)
         fn = getattr(fn, '__wrapped__', None)
     assert layers == [
+        'observe_upload.<locals>.run',  # utils.sync.stuck_people: reads the final answer, never replaces it
         'records_designed_refusals.<locals>.run',
         'custody_upload.<locals>.run',
         'observe_upload.<locals>.run',
@@ -190,7 +193,7 @@ def test_over_cap_upload_writes_one_record_with_its_trace(client, cap, caplog):
     assert response.status_code == 503, response.text
     records = _records(caplog)
     assert len(records) == 1
-    assert records[0].endswith(f' status=503 reason=backfill_day_cap trace={TRACE}')
+    assert records[0].endswith(f' status=503 class=designed reason=backfill_day_cap trace={TRACE}')
     assert GUARD_RECORD.search(records[0]).groups() == ('503', TRACE)
 
 
@@ -210,6 +213,33 @@ def test_only_an_explicitly_configured_fence_standby_is_a_designed_refusal(
     assert bool(invalid) == (not recorded)
 
 
+def test_repaired_clock_batch_decline_records_one_traced_retry(client, monkeypatch, caplog):
+    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'true')
+    monkeypatch.setenv(upload_response_attribution.SWITCH, 'true')
+    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
+    decline = AsyncMock(return_value=None)
+    monkeypatch.setattr(router, 'accept_batch_upload', decline)
+    labels = {
+        'route': '/v2/sync-local-files',
+        'status': '503',
+        'reason': 'sync_batch_unavailable',
+        'branch': 'repaired_clock_batch_declined',
+        'memo': '-',
+    }
+    before = REGISTRY.get_sample_value('omi_sync_upload_responses_total', labels) or 0
+    stamp = int(router.time.time()) - 10
+    with caplog.at_level(logging.INFO, logger=designed_refusal.__name__):
+        response = _post(client, f'audio_omi_pcm16_16000_clkerequeued_{stamp}.bin')
+    decline.assert_awaited_once()
+    assert response.status_code == 503, response.text
+    assert response.json()['code'] == 'sync_batch_unavailable'
+    assert response.headers['Retry-After'] == '30'
+    assert REGISTRY.get_sample_value('omi_sync_upload_responses_total', labels) == before + 1
+    assert _records(caplog) == [
+        f'sync_upload_refused status=503 class=designed reason=repaired_clock_batch_declined trace={TRACE}'
+    ]
+
+
 def _mark_sites(tree):
     """Yield (reason, statement after the mark) for every mark, including one guarded by an ``if``."""
 
@@ -224,10 +254,10 @@ def _mark_sites(tree):
         for index, statement in enumerate(body):
             following = body[index + 1] if index + 1 < len(body) else None
             if is_mark(statement):
-                yield statement.value.args[1].value, following
+                yield statement.value.args[0].value, following
             elif isinstance(statement, ast.If) and not statement.orelse and len(statement.body) == 1:
                 if is_mark(statement.body[0]):
-                    yield statement.body[0].value.args[1].value, following
+                    yield statement.body[0].value.args[0].value, following
 
 
 def test_each_designed_refusal_is_marked_once_right_before_its_503():
@@ -238,9 +268,12 @@ def test_each_designed_refusal_is_marked_once_right_before_its_503():
     for reason, following in _mark_sites(ast.parse(source.lstrip())):
         reasons.append(reason)
         text = ast.unparse(following) if following is not None else ''
+        if reason == 'repaired_clock_batch_declined':
+            assert text == "return sync_unavailable_response('repaired_clock_batch_declined')"
+            continue
         assert text.startswith(('return JSONResponse(', 'raise HTTPException(503')), text
         assert 'status_code=503' in text or text.startswith('raise HTTPException(503')
     assert sorted(reasons) == sorted(DESIGNED_REASONS)
     assert source.count('mark_designed_refusal(') == len(DESIGNED_REASONS)
     # No raw record bypasses the outer recorder.
-    assert 'sync_upload_refused uid=%s status=503' not in source
+    assert 'sync_upload_refused status=503' not in source

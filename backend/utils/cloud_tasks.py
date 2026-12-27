@@ -24,16 +24,16 @@ from typing import Any, Dict, Iterable, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
-from google.api_core.exceptions import AlreadyExists, NotFound
+from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound
 from google.auth.transport import requests as google_auth_requests
 from google.cloud import tasks_v2
 from google.oauth2 import id_token
 from google.protobuf import duration_pb2
 from google.protobuf import timestamp_pb2
 
+from config.backend_sync_workers import is_staging_sync_service
 from database import speaker_evidence_verification as verification
 from utils.log_sanitizer import sanitize
-from utils.sync.backfill_order import direct_schedule_at
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +129,21 @@ def _oidc_audience() -> str:
 
 def _audio_merge_handler_url() -> str:
     return os.getenv('AUDIO_MERGE_HANDLER_URL', '')
+
+
+def _audio_merge_oidc_audience() -> str:
+    handler = _audio_merge_handler_url()
+    if is_staging_sync_service():
+        audience = os.getenv('SYNC_TASKS_OIDC_AUDIENCE', '')
+        host = urlsplit(audience).hostname or ''
+        if (
+            audience == f'https://{host}'
+            and re.fullmatch(r'backend-sync-staging-[a-z0-9-]+\.a\.run\.app', host)
+            and handler in {f'https://probe-w{arm}---{host}/v2/audio-merge-jobs/run' for arm in (1, 2)}
+        ):
+            # Cloud Run authenticates a tag request against its base service URL.
+            return audience
+    return handler
 
 
 def _account_deletion_oidc_audience() -> str:
@@ -283,39 +298,63 @@ def conversation_erasure_task_id(job_id: str, generation: int) -> str:
     return f'conversation-erasure-{job_id}-g{int(generation)}'
 
 
-def _conversation_batch_purge_task_name(job_id: str, generation: int, erasure: bool) -> str:
+def _conversation_batch_purge_task_name(
+    job_id: str, generation: int, erasure: bool, session_audio: bool, partial_erasure: bool
+) -> str:
+    if partial_erasure:
+        return f'conversation-partial-erasure-{job_id}-g{int(generation)}'
+    if session_audio:
+        return f'session-audio-purge-{job_id}-g{int(generation)}'
     return (conversation_erasure_task_id if erasure else conversation_batch_purge_task_id)(job_id, generation)
 
 
 def enqueue_conversation_batch_purge(
-    job_id: str, generation: int, *, erasure: bool = False, queue: Optional[str] = None
+    job_id: str,
+    generation: int,
+    *,
+    erasure: bool = False,
+    session_audio: bool = False,
+    partial_erasure: bool = False,
+    queue: Optional[str] = None,
 ) -> None:
     """Dispatch one generation of a durable purge (or accepted-delete erasure) obligation to backend-sync.
 
     The payload stays opaque. An erasure carries ``kind``; a consumer that predates
     it looks the id up among purge obligations, answers ``missing``, and the
-    erasure is redriven. ``queue`` defaults to the first of ``conversation_erasure_queues``.
+    erasure is redriven. A consumer that predates ``session_audio`` or ``partial_erasure`` drops the unknown kind
+    without touching anything, and it is redriven too. ``queue`` defaults to the first of ``conversation_erasure_queues``.
     """
     payload: dict = {'job_id': job_id, 'generation': int(generation)}
     if erasure:
         payload['kind'] = 'erasure'
+    if session_audio:
+        payload['kind'] = 'session_audio'
+    if partial_erasure:
+        payload['kind'] = 'partial_erasure'
     enqueue_named_task(
         queue or next(iter(conversation_erasure_queues()), ''),
         _conversation_batch_purge_handler_url(),
-        _conversation_batch_purge_task_name(job_id, generation, erasure),
+        _conversation_batch_purge_task_name(job_id, generation, erasure, session_audio, partial_erasure),
         payload,
         audience=_conversation_batch_purge_handler_url(),
         invoker_sa=_invoker_sa(),
     )
 
 
-def conversation_batch_purge_task_pending(job_id: str, generation: int, *, erasure: bool = False) -> bool:
+def conversation_batch_purge_task_pending(
+    job_id: str,
+    generation: int,
+    *,
+    erasure: bool = False,
+    session_audio: bool = False,
+    partial_erasure: bool = False,
+) -> bool:
     """Whether this generation's task is still in a queue (waiting, delivering, or between retries).
 
     Only an authoritative NotFound in every queue that may hold it proves it gone;
     any other probe failure raises.
     """
-    name = _conversation_batch_purge_task_name(job_id, generation, erasure)
+    name = _conversation_batch_purge_task_name(job_id, generation, erasure, session_audio, partial_erasure)
     return any(named_task_exists(queue, name) for queue in conversation_erasure_queues())
 
 
@@ -412,6 +451,15 @@ def get_listen_finalization_tasks_max_attempts() -> int:
     return int(os.getenv('LISTEN_FINALIZATION_TASKS_MAX_ATTEMPTS', get_sync_tasks_max_attempts()))
 
 
+class TaskBindingError(RuntimeError):
+    """An incomplete or invalid binding prevented a Cloud Tasks request."""
+
+
+def _require_queue_name(queue: str) -> None:
+    if '/' in queue:
+        raise TaskBindingError('Cloud Tasks requires a bare queue name')
+
+
 def enqueue_named_task(
     queue: str,
     url: str,
@@ -421,16 +469,19 @@ def enqueue_named_task(
     audience: Optional[str] = None,
     invoker_sa: Optional[str] = None,
     schedule_at: Optional[int] = None,
+    timeout: Optional[float] = None,
 ) -> bool:
     """Enqueue one named HTTP task. Duplicate names are treated as success —
     Cloud Tasks deduplicates named tasks. Any other failure raises.
 
+    ``timeout`` bounds the create call with no client retry; unset keeps the library default.
     Returns False when the name was refused as a duplicate, True when this call created the task."""
     project = os.getenv('SYNC_TASKS_PROJECT', '')
     location = os.getenv('SYNC_TASKS_LOCATION', '')
     selected_invoker_sa = invoker_sa or _invoker_sa()
     if not all([project, location, queue, url, selected_invoker_sa]):
-        raise RuntimeError('Cloud Tasks dispatch enabled but task env vars are incomplete')
+        raise TaskBindingError('Cloud Tasks dispatch enabled but task env vars are incomplete')
+    _require_queue_name(queue)
 
     client = _get_tasks_client()
     parent = client.queue_path(project, location, queue)
@@ -450,7 +501,8 @@ def enqueue_named_task(
         schedule_time=timestamp_pb2.Timestamp(seconds=schedule_at) if schedule_at is not None else None,
     )
     try:
-        client.create_task(parent=parent, task=task)  # type: ignore[reportUnknownMemberType]  # google.cloud.tasks_v2 partially untyped
+        bounded = {'timeout': timeout, 'retry': None} if timeout is not None else {}
+        client.create_task(parent=parent, task=task, **bounded)  # type: ignore[reportUnknownMemberType]  # google.cloud.tasks_v2 partially untyped
     except AlreadyExists:
         logger.info('task %s already enqueued, skipping duplicate', task_id)
         return False
@@ -466,6 +518,7 @@ def named_task_exists(queue: str, task_id: str) -> bool:
     project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
     if not all((project, location, queue, task_id)):
         raise RuntimeError('Cloud Tasks watchdog binding is incomplete')
+    _require_queue_name(queue)
     client = _get_tasks_client()
     try:
         client.get_task(
@@ -479,6 +532,26 @@ def named_task_exists(queue: str, task_id: str) -> bool:
         return True
     except NotFound:
         return False
+
+
+def run_named_task_now(queue: str, task_id: str) -> bool:
+    """Dispatch a scheduled named task now instead of at its schedule time.
+
+    False when the task is gone (it already ran) or is not in a state to be forced; True when
+    Cloud Tasks accepted the dispatch. Any other failure raises."""
+    project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
+    if not all((project, location, queue, task_id)):
+        raise RuntimeError('Cloud Tasks binding is incomplete')
+    client = _get_tasks_client()
+    try:
+        client.run_task(
+            request=tasks_v2.RunTaskRequest(name=client.task_path(project, location, queue, task_id)),
+            retry=None,
+            timeout=3,
+        )
+    except (NotFound, FailedPrecondition):
+        return False
+    return True
 
 
 def enqueue_sync_job(payload: Dict[str, Any], *, dispatch_attempt: int = 0, schedule_at: Optional[int] = None) -> None:
@@ -516,7 +589,7 @@ def enqueue_sync_job(payload: Dict[str, Any], *, dispatch_attempt: int = 0, sche
         if sequencer_epoch is None or dispatch_attempt < 0:
             raise ValueError('sync job dispatch attempt requires a sequencer epoch and a positive value')
         task_id += f'-d{dispatch_attempt}'
-    _enqueue_sync_job_routed(payload, task_id, schedule_at if schedule_at is not None else direct_schedule_at(payload))
+    _enqueue_sync_job_routed(payload, task_id, schedule_at)
 
 
 def _enqueue_sync_job_routed(payload: Dict[str, Any], task_id: str, schedule_at: Optional[int]) -> None:
@@ -538,50 +611,13 @@ def _enqueue_sync_job_routed(payload: Dict[str, Any], task_id: str, schedule_at:
     enqueue_named_task(os.getenv('SYNC_TASKS_QUEUE', ''), _handler_url(), task_id, payload, **schedule_options)
 
 
-def enqueue_sync_job_budget_replacement(payload: Dict[str, Any], schedule_at: int) -> None:
-    """Schedule the delayed replacement for a handler-budget expiry.
-
-    The completing task's own name stays tombstoned by Cloud Tasks for about
-    an hour, so the replacement embeds the schedule in its ``-rb`` name:
-    concurrent expiries deduplicate, and a later expiry of the same job gets a
-    fresh name instead of being swallowed. The caller schedules past the
-    preserved run lock's TTL so the replacement never defers against its own
-    predecessor.
-    """
-    if not sync_job_payload_keys_valid(payload):
-        raise ValueError('sync job payload does not match the durable worker schema')
-    _enqueue_sync_job_routed(payload, f"{payload['job_id']}-rb{schedule_at}", schedule_at)
-
-
-def enqueue_sync_uid_wake(uid: str, uid_hash: str, deadline: int) -> None:
-    """Wake a cutover-delayed UID without occupying a worker during the wait."""
-    handler = _handler_url()
-    if not handler.endswith('/v2/sync-jobs/run'):
-        raise RuntimeError('sync task handler URL is not the expected v2 route')
-    wake_url = handler.removesuffix('/v2/sync-jobs/run') + '/v2/sync-backfill-sequencer/wake'
-    # A backfill wake must not spend the fresh queue's dispatch budget new recordings need
-    # (2026-11-16 fresh-vs-backlog audit). Same handler; only the delivering queue moves.
-    queue = os.getenv('SYNC_TASKS_QUEUE', '')
-    backfill_queue = os.getenv('SYNC_BACKFILL_TASKS_QUEUE', '').strip()
-    if backfill_queue and is_sync_backfill_routing_enabled():
-        queue = backfill_queue
-    enqueue_named_task(
-        queue,
-        wake_url,
-        f'sbu-{uid_hash}-{deadline}',
-        {'uid': uid},
-        audience=_oidc_audience(),
-        schedule_at=deadline,
-    )
-
-
 def enqueue_audio_merge_job(payload: Dict[str, Any]) -> None:
     """Enqueue one named merge task per (conversation, audio_file).
 
     Task name am-{conversation_id}-{audio_file_id} dedupes concurrent enqueues
     from /urls polling; the handler's artifact-exists check covers the rest.
 
-    The OIDC audience is the merge handler URL, not the sync-jobs audience.
+    The normal OIDC audience is the merge handler URL. Isolated staging tags use the base service URL.
     backend-sync-backfill clones backend-sync's env and overlays
     SYNC_TASKS_HANDLER_URL / SYNC_TASKS_OIDC_AUDIENCE onto the backfill
     worker; AUDIO_MERGE_HANDLER_URL still names backend-sync. Minting the
@@ -598,7 +634,7 @@ def enqueue_audio_merge_job(payload: Dict[str, Any]) -> None:
         handler_url,
         _audio_merge_task_id(payload),
         payload,
-        audience=handler_url,
+        audience=_audio_merge_oidc_audience(),
     )
 
 
@@ -619,20 +655,23 @@ def _audio_merge_task_id(payload: Dict[str, Any]) -> str:
 
 
 def enqueue_audio_merge_job_deferred(payload: Dict[str, Any], delay_seconds: int) -> None:
-    """Re-enqueue a merge task that ran into a destructive-operation fence.
+    """Schedule a named replacement, deduping replays of the same deferral.
 
-    The ``-dd{n}`` suffix (n = ``payload['destructive_deferrals']``) escapes the
-    original name's tombstone, and ``schedule_at`` places the new task after the
-    gate has cleared. Gate holds last seconds to a few minutes.
+    Include both counters so interleaving fence and readiness deferrals
+    cannot reuse a predecessor's name.
     """
-    deferral = int(payload['destructive_deferrals'])
+    task_id = _audio_merge_task_id(payload)
+    if payload.get('destructive_deferrals'):
+        task_id += f"-dd{payload['destructive_deferrals']}"
+    if payload.get('piece_readiness_deferrals'):
+        task_id += f"-pr{payload['piece_readiness_deferrals']}"
     handler_url = _audio_merge_handler_url()
     enqueue_named_task(
         os.getenv('AUDIO_MERGE_TASKS_QUEUE', ''),
         handler_url,
-        f'{_audio_merge_task_id(payload)}-dd{deferral}',
+        task_id,
         payload,
-        audience=handler_url,
+        audience=_audio_merge_oidc_audience(),
         schedule_at=int(time.time()) + delay_seconds,
     )
 
@@ -764,7 +803,7 @@ def verify_audio_merge_cloud_tasks_oidc(request: Request) -> int:
     audience names a different service (backend-sync-backfill) can still
     mint a token the merge handler will accept.
     """
-    return verify_configured_cloud_tasks_oidc(request, audience=_audio_merge_handler_url(), invoker_sa=_invoker_sa())
+    return verify_configured_cloud_tasks_oidc(request, audience=_audio_merge_oidc_audience(), invoker_sa=_invoker_sa())
 
 
 def verify_account_deletion_cloud_tasks_oidc(request: Request) -> AccountDeletionTaskAuthentication:
@@ -792,4 +831,61 @@ def verify_listen_finalization_cloud_tasks_oidc(request: Request) -> int:
         request,
         audience=_listen_finalization_audience(),
         invoker_sa=_listen_finalization_invoker_sa(),
+    )
+
+
+IMPORT_JOBS_PATH = '/v2/internal/imports/limitless/run'
+
+
+def _import_jobs_handler_url() -> str:
+    return os.getenv('IMPORT_JOBS_HANDLER_URL', '').strip()
+
+
+def _import_jobs_oidc_audience() -> str:
+    return os.getenv('IMPORT_JOBS_TASKS_OIDC_AUDIENCE', '').strip() or _import_jobs_handler_url()
+
+
+def _import_jobs_invoker_sa() -> str:
+    return os.getenv('IMPORT_JOBS_TASKS_INVOKER_SA', '').strip() or _invoker_sa()
+
+
+def is_import_jobs_dispatch_configured() -> bool:
+    """True when durable Cloud Tasks dispatch is configured for Limitless import chunks."""
+    return bool(
+        os.getenv('SYNC_TASKS_PROJECT', '').strip()
+        and os.getenv('SYNC_TASKS_LOCATION', '').strip()
+        and os.getenv('IMPORT_JOBS_TASKS_QUEUE', '').strip()
+        and _import_jobs_handler_url()
+        and _import_jobs_invoker_sa()
+    )
+
+
+def enqueue_limitless_import_task(job_id: str, cursor_index: int, *, attempt: int = 0) -> bool:
+    """Enqueue one named Limitless import chunk task.
+
+    The task name embeds ``cursor_index`` (and optional ``attempt``) so chunk
+    handoffs deduplicate without colliding with earlier or later chunks.
+    """
+    if not job_id:
+        raise ValueError('job_id must be non-empty')
+    cursor = int(cursor_index)
+    task_id = f'limitless-import-{job_id}-c{cursor}'
+    if attempt:
+        task_id += f'-a{int(attempt)}'
+    return enqueue_named_task(
+        os.getenv('IMPORT_JOBS_TASKS_QUEUE', '').strip(),
+        _import_jobs_handler_url(),
+        task_id,
+        {'job_id': job_id, 'cursor_index': cursor},
+        audience=_import_jobs_oidc_audience(),
+        invoker_sa=_import_jobs_invoker_sa(),
+    )
+
+
+def verify_import_jobs_cloud_tasks_oidc(request: Request) -> int:
+    """FastAPI dependency for the Limitless import Cloud Tasks worker route."""
+    return verify_configured_cloud_tasks_oidc(
+        request,
+        audience=_import_jobs_oidc_audience(),
+        invoker_sa=_import_jobs_invoker_sa(),
     )

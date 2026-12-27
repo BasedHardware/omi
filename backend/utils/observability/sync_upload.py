@@ -8,11 +8,26 @@ from utils.observability.fleet import record_upload
 from utils.sync.capture_end import parse_trace
 
 UPLOAD_PATHS = frozenset({'/v1/sync-local-files', '/v2/sync-local-files'})
+_HOLD_LABELS = ('hold_state', 'recovered', 'gate')
+_HOLD_BUCKETS = (1, 5, 15, 30, 60, 120, 300, 360, 600, 900, 1200, 1800, 3600, 7200, 14400, 86400)
+
 HOLD_AGE = Histogram(
     'omi_batch_pipeline_upload_hold_age_seconds',
     'Client-reported age of the oldest sealed file when a held upload is sent',
-    ['hold_state', 'recovered', 'gate'],
-    buckets=(1, 5, 15, 30, 60, 120, 300, 360, 600, 900, 1200, 1800, 3600, 7200, 14400, 86400),
+    _HOLD_LABELS,
+    buckets=_HOLD_BUCKETS,
+)
+HOLD_DURATION = Histogram(
+    'omi_batch_pipeline_upload_hold_duration_seconds',
+    'Client-reported time from WAL seal to hold release',
+    _HOLD_LABELS,
+    buckets=_HOLD_BUCKETS,
+)
+POST_RELEASE_WAIT = Histogram(
+    'omi_batch_pipeline_upload_post_release_wait_seconds',
+    'Client-reported time from WAL hold release to multipart send',
+    _HOLD_LABELS,
+    buckets=_HOLD_BUCKETS,
 )
 RECOVERY_LABEL_MISMATCH = Counter(
     'omi_batch_pipeline_upload_recovery_label_mismatch_total',
@@ -48,12 +63,20 @@ def compare_recovery_label(journal_state: str | None, reported_recovery: str | N
         RECOVERY_LABEL_MISMATCH.labels('recovered_labelled_fresh').inc()
 
 
-def observe_hold_age(age_ms, hold_state, recovered, *, upload_trace, received_at):
-    milliseconds = parse_upload_age_ms(age_ms)
-    if milliseconds is not None:
-        trace = parse_trace(upload_trace, received_at=received_at) if isinstance(upload_trace, str) else None
-        gate = trace[0] if trace else 'other'
-        HOLD_AGE.labels(bounded_hold_state(hold_state), recovered_label(recovered), gate).observe(milliseconds / 1000)
+def observe_hold_age(
+    age_ms, hold_state, recovered, *, upload_trace, received_at, hold_duration_ms=None, post_release_wait_ms=None
+):
+    age = parse_upload_age_ms(age_ms)
+    state = bounded_hold_state(hold_state)
+    duration = parse_upload_age_ms(hold_duration_ms) if state not in ('none', 'unknown') else None
+    wait = parse_upload_age_ms(post_release_wait_ms) if state not in ('none', 'unknown') else None
+    if age is None and duration is None and wait is None:
+        return
+    trace = parse_trace(upload_trace, received_at=received_at) if isinstance(upload_trace, str) else None
+    labels = (state, recovered_label(recovered), trace[0] if trace else 'other')
+    for histogram, milliseconds in ((HOLD_AGE, age), (HOLD_DURATION, duration), (POST_RELEASE_WAIT, wait)):
+        if milliseconds is not None:
+            histogram.labels(*labels).observe(milliseconds / 1000)
 
 
 class SyncUploadMetricsMiddleware:

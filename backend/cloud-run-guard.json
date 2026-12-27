@@ -7,6 +7,7 @@
   "minimum_candidate_errors": 10,
   "relative_increase": 0.25,
   "alpha": 0.01,
+  "plugins_maximum_5xx_rate": 0.01,
   "log_page_budgets": {"backend-sync": 64},
   "services": {
     "backend": {
@@ -18,6 +19,7 @@
       "reconcile": {"method": "POST", "path": "/v1/conversations-v3/reconcile"}
     },
     "backend-sync-backfill": {},
-    "backend-integration": {}
+    "backend-integration": {},
+    "plugins": {}
   }
 }

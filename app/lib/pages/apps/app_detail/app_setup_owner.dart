@@ -13,6 +13,7 @@ mixin _AppSetupOwner on State<AppDetailPage>, WidgetsBindingObserver {
   bool setupCompleted = false;
   ConnectionWait? _setupWait;
   Future<ConnectionProbe>? _setupRead;
+  String? _setupReadUrl;
   ConnectionRead<ApiResult<AppSetupStatus>>? _ownedRead;
   bool _setupFailed = false;
 
@@ -86,12 +87,15 @@ mixin _AppSetupOwner on State<AppDetailPage>, WidgetsBindingObserver {
   }
 
   Future<ConnectionProbe> _readSetup() {
+    final url = app.externalIntegration?.setupCompletedUrl;
     final current = _setupRead;
-    if (current != null) return current;
+    if (current != null && _setupReadUrl == url) return current;
+    // Fresh details replaced the URL: the older read can no longer report.
+    _ownedRead?.cancel();
+    _setupReadUrl = url;
     final generation = _setupCheckGeneration;
     final appId = app.id;
     final uid = SharedPreferencesUtil().uid;
-    final url = app.externalIntegration?.setupCompletedUrl;
     bool isCurrent() =>
         mounted &&
         generation == _setupCheckGeneration &&

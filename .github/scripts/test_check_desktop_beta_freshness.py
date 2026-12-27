@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the hourly desktop beta freshness alarm."""
+"""Tests for the desktop beta freshness alarm."""
 
 from __future__ import annotations
 

@@ -62,12 +62,13 @@ def _build_fakes() -> dict[str, ModuleType]:
     # --- database package + submodules -------------------------------------
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
+    refresh.count_left_alone = lambda *a, **k: None
+    refresh.drop_known = lambda *a, **k: None
     add('utils.conversations.action_item_refresh', refresh)
 
     vector_db = add("database.vector_db", AutoMockModule("database.vector_db"))
     for attr in [
         "find_similar_memories",
-        "upsert_memory_vector",
         "delete_memory_vector",
         "upsert_vector2",
         "update_vector_metadata",
@@ -108,10 +109,8 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     memories = add("database.memories", AutoMockModule("database.memories"))
     memories.save_memories = MagicMock()
-    memories.delete_memories_for_conversation = MagicMock(return_value={"vector_delete_ids": []})
     memories.get_memories = MagicMock(return_value=[])
     memories.get_memory = MagicMock(return_value=None)
-    memories.invalidate_memory = MagicMock()
     memories.set_memory_kg_extracted = MagicMock()
 
     for name in [
@@ -316,7 +315,7 @@ def _build_fakes() -> dict[str, ModuleType]:
     llm_clients.generate_embedding = MagicMock()
 
     utils_notifications = add("utils.notifications", AutoMockModule("utils.notifications"))
-    for attr in ["send_notification", "send_important_conversation_message", "send_action_item_data_message"]:
+    for attr in ["send_notification", "send_action_item_data_message"]:
         setattr(utils_notifications, attr, MagicMock())
 
     utils_webhooks = add("utils.webhooks", AutoMockModule("utils.webhooks"))
@@ -560,21 +559,27 @@ def test_created_webhook_is_sent_during_processing_without_an_observer(monkeypat
     assert delivered == [("uid", result)]
 
 
-def test_created_webhook_observer_holds_the_webhook_until_the_caller_sends_it(monkeypatch):
-    """A merge can still delete its target after processing: a transfer conflict rolls
-    it back. Its created webhook must wait for the caller instead of going out here."""
+def test_a_merge_holds_its_tasks_goals_and_webhook_until_the_record_is_permanent(monkeypatch):
+    """A merge can still delete its target after processing: a failed step or a transfer conflict
+    rolls it back. Nothing that outlives the record may start before the caller says it stays."""
     held: list = []
 
-    result, delivered = _run_merge_created_webhook_flow(monkeypatch, created_webhook_observer=held.append)
+    result, delivered = _run_merge_created_webhook_flow(monkeypatch, when_permanent=held.append)
 
+    save_tasks, count_goals = process_conversation._save_action_items, process_conversation.update_goal_progress
     assert delivered == []
-    assert len(held) == 1, "exactly one created-webhook send must be handed to the caller"
-    held[0]()
+    save_tasks.assert_not_called()
+    count_goals.assert_not_called()
+    for start in held:
+        start()
     assert delivered == [("uid", result)]
+    save_tasks.assert_called_once()
+    count_goals.assert_called_once()
 
 
 def _explicit_selection_flow_conversation():
     completed = MagicMock()
+    completed._pending_task_capture = None
     completed.id = "conversation-explicit-selection"
     completed.dict.return_value = {"id": "conversation-explicit-selection", "status": "completed"}
     completed.structured = None  # skip analytics counting
@@ -760,7 +765,7 @@ def test_deferred_desktop_filler_is_discarded_by_the_free_rules(monkeypatch):
     created = MagicMock(return_value=True)
     monkeypatch.setattr(process_conversation, 'build_deferred_structured', lambda *args: MagicMock())
     monkeypatch.setattr(process_conversation, '_get_conversation_obj', lambda *args, **kwargs: deferred_conversation)
-    monkeypatch.setattr(process_conversation, '_calendar_overlap_retains_conversation', lambda *args: False)
+    monkeypatch.setattr(process_conversation, 'calendar_overlap_retains_conversation', lambda *args: False)
     monkeypatch.setattr(process_conversation.lifecycle_service, 'create_completed_conversation', created)
 
     process_conversation._store_deferred_conversation('uid', new_request)
@@ -822,6 +827,40 @@ def test_wake_word_marker_reaches_discard_adjudication_without_bypassing_it(monk
     assert '<omi-wake-word-invocation/>' in captured['transcript']
     assert captured['trusted_wake_word_markers'] is True
     assert captured['duration_seconds'] == 5
+
+
+@pytest.mark.parametrize('param', ['conversation_cap', 'messages'])
+def test_summary_cap_settles_background_without_overwriting_notes(monkeypatch, param):
+    from utils.conversations import llm_input_dedupe
+
+    pc = process_conversation
+    conversation = _ledger_gate_conversation('summary')
+    conversation.structured = Structured(title='Prior notes')
+    original_status = conversation.status
+    rejection = openai.BadRequestError(
+        'denied',
+        response=httpx.Response(400, request=httpx.Request('POST', 'http://gateway/v1')),
+        body={'param': param},
+    )
+
+    def generate(*args, **kwargs):
+        raise rejection
+
+    def steps(uid, language, row):
+        yield
+        return llm_input_dedupe.notes(uid, row, None, generate, None)
+
+    monkeypatch.setattr(pc, '_process_conversation_steps', steps)
+    with pc.v3_service.models.notes_mode('uid'):
+        if param == 'messages':
+            with pytest.raises(openai.BadRequestError) as caught:
+                pc.process_conversation('uid', 'en', conversation)
+            assert caught.value is rejection
+        else:
+            result = pc.process_conversation('uid', 'en', conversation)
+            assert result.status == ConversationStatus.failed
+            assert result.structured.title == 'Prior notes'
+    assert conversation.status == original_status
 
 
 def test_track_usage_context_resets_after_call():
@@ -921,11 +960,15 @@ def test_conversation_action_items_never_fall_back_to_a_task_writer(monkeypatch)
     monkeypatch.setattr(
         process_conversation.conversation_capture, 'process_conversation_before_legacy', lambda *args: False
     )
-    for writer in ('create_action_item', 'create_action_items_batch'):
+    for store, writer in (
+        (process_conversation.action_items_db, 'create_action_item'),
+        (process_conversation.action_items_db, 'create_action_items_batch'),
+        (process_conversation.action_item_refresh_db, 'replace'),
+    ):
         # Bind `writer` per iteration; a late-bound closure would name the wrong
         # function in the failure message for the test that pins the invariant.
         monkeypatch.setattr(
-            process_conversation.action_items_db,
+            store,
             writer,
             lambda *args, _writer=writer, **kwargs: pytest.fail(f'{_writer} must never be called by extraction'),
         )
@@ -1346,6 +1389,31 @@ def test_user_reprocess_preserves_results_and_returns_generic_app_failure(monkey
     assert exc_info.value.status_code == 500
 
 
+@pytest.mark.parametrize(
+    'preferred,answer,expected',
+    [
+        # No default template: an automatic refresh asked for nothing, so nothing is cleared.
+        (False, 'unused', [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, RuntimeError('synthetic outage'), [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, '  ', [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, 'NEW SELECTED', [('selected-app', 'NEW SELECTED'), ('other-app', 'OTHER TEMPLATE')]),
+    ],
+)
+def test_automatic_refresh_keeps_template_summaries_until_new_text_replaces_them(preferred, answer, expected):
+    selected = _make_mock_app('selected-app', 'SelectedApp')
+    _setup_trigger_apps_mocks(preferred_app_id=selected.id if preferred else None, available_apps=[selected])
+    conv = _make_trigger_conversation()
+    conv.apps_results = _prior_results()
+
+    app_result_mock, p2, p4, p5, p6 = _trigger_apps_context()
+    app_result_mock.side_effect = answer if isinstance(answer, Exception) else [answer]
+    p2 = patch.object(process_conversation, 'get_available_apps', return_value=[selected])
+    with p2, p4, p5, p6:
+        process_conversation.trigger_conversation_apps('user-automatic', conv, is_reprocess=True)
+
+    assert [(r.app_id, r.content) for r in conv.apps_results] == expected
+
+
 def test_first_party_only_never_runs_or_reads_the_preferred_app():
     """summary-v2 F3: "Summarize with Omi" must not run the Redis preferred template."""
     import sys
@@ -1440,8 +1508,8 @@ def test_changed_transcript_reprocess_rederives_and_records_the_transcript(monke
     assert {process_conversation.DERIVED_EFFECTS_TRANSCRIPT_FIELD: _unchanged_digest()} in update_calls
 
 
-def test_failed_selected_app_never_rewrites_tasks_or_goal_progress(monkeypatch):
-    """summary-v2 F4: the task delete/replace must not follow a failed template."""
+def test_failed_selected_app_never_runs_reprocess_derived_effects(monkeypatch):
+    """A failed template leaves derived effects to a successful retry."""
 
     def _failing_trigger_apps(uid, conversation, **kwargs):
         raise process_conversation.ExplicitAppSelectionFailedError('selected-app produced no summary content')
@@ -1450,6 +1518,7 @@ def test_failed_selected_app_never_rewrites_tasks_or_goal_progress(monkeypatch):
     with pytest.raises(HTTPException):
         _run_explicit_selection_flow(monkeypatch, _failing_trigger_apps, update_calls)
 
+    process_conversation._extract_memories.assert_not_called()
     process_conversation._save_action_items.assert_not_called()
     assert _goal_submissions() == []
     assert not any(process_conversation.DERIVED_EFFECTS_TRANSCRIPT_FIELD in call for call in update_calls)
@@ -2015,6 +2084,7 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     row = {'id': 'c', 'status': 'completed'}
     monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda _: completed)
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'get_conversation', lambda *a: row)
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda uid, ids: set())
     memory, tasks, vectors, notes = MagicMock(), MagicMock(), MagicMock(return_value=True), MagicMock()
     monkeypatch.setattr(process_conversation, 'extract_memories', memory)
     monkeypatch.setattr(process_conversation, '_save_action_items', tasks)
@@ -2027,7 +2097,9 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     )
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
-    memory.assert_called_once_with('uid', completed)
+    memory.assert_called_once()
+    assert memory.call_args.args == ('uid', completed)
+    assert memory.call_args.kwargs['effect_source'] == process_conversation.UndeletedConversation(completed.id)
     tasks.assert_called_once()
     vectors.assert_called_once()
     notes.assert_not_called()
@@ -2058,7 +2130,7 @@ def test_held_budget_denial_never_reports_superseded_persistence(monkeypatch, la
 
                 @process_conversation._preserve_capture_on_budget_denial
                 def dispatch(*a, **kw):
-                    raise HTTPException(402, detail={'error': 'usage_budget_exhausted'})
+                    raise HTTPException(402, detail={'error': 'cloud_admission_refused'})
 
                 dispatch('uid', 'en', completed, persistence_observer=observer)
             else:
@@ -2124,7 +2196,7 @@ def test_held_raw_budget_denial_preserves_backlog_choice_authority(monkeypatch, 
 
             @process_conversation._preserve_capture_on_budget_denial
             def dispatch(*a, **kw):
-                raise HTTPException(402, detail={'error': 'usage_budget_exhausted'})
+                raise HTTPException(402, detail={'error': 'cloud_admission_refused'})
 
             result = dispatch('uid', 'en', raw, persistence_observer=observer)
         else:

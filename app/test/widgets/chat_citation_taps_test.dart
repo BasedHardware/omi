@@ -78,6 +78,9 @@ void main() {
   testWidgets('citation GestureDetectors are not wrapped by SelectionArea', (tester) async {
     await pumpCitations(tester, message: messageWithMemories());
 
+    expect(find.byKey(const ValueKey('chat-citation-list')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('chat-sources-toggle')).first);
+    await tester.pumpAndSettle();
     final citation = find.byKey(const ValueKey('chat-citation-convo-0'));
     expect(citation, findsOneWidget);
     expect(find.ancestor(of: citation, matching: find.byType(SelectionArea)), findsNothing);
@@ -108,6 +111,9 @@ void main() {
 
     await pumpCitations(tester, message: messageWithMemories(memoryCount: 5, evidence: evidence));
 
+    expect(find.byKey(const ValueKey('chat-citation-list')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('chat-sources-toggle')).first);
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('chat-citation-list')), findsOneWidget);
     expect(find.byKey(const ValueKey('chat-evidence-reference-list')), findsNothing);
     for (var index = 0; index < 5; index++) {
@@ -169,6 +175,9 @@ void main() {
       },
     );
 
+    expect(find.byKey(const ValueKey('chat-citation-list')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('chat-sources-toggle')).first);
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('chat-citation-convo-0')));
     await tester.pumpAndSettle();
 

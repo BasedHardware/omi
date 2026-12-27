@@ -62,15 +62,17 @@ describe("sensitiveClassFor", () => {
     }
   });
 
-  it("matches private user-content names", () => {
+  it("matches private user feedback and conversation-content names", () => {
+    expect(sensitiveClassFor("comment")?.id).toBe("user-content");
     for (const field of [
-      "comment",
       "transcript",
       "memories",
       "your_questions",
       "all_users_questions",
     ]) {
-      expect(sensitiveClassFor(field)?.id, field).toBe("user-content");
+      expect(sensitiveClassFor(field)?.id, field).toBe(
+        "user-conversation-content"
+      );
     }
   });
 

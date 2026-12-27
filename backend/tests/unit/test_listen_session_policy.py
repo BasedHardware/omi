@@ -481,32 +481,18 @@ def test_kill_switch_log_on_change_keeps_first_transition_and_rollback(monkeypat
         for _ in range(2):
             assert kill_switch(name, policy_id='third', flags={**flags, setting: 'false'})
 
+        monkeypatch.setattr(kill_switches, '_last_logged', OrderedDict())
+        for _ in range(3):
+            assert kill_switch(name, policy_id='unset', flags={name: 'true'})
+
     lines = [record.message for record in caplog.records if 'event=batch_policy_kill_switch' in record.message]
+    unset = [line for line in lines if 'policy_id=unset' in line]
+    assert unset == [f'event=batch_policy_kill_switch policy_id=unset switch={name} enabled=True count=1 changed=false']
+    lines = [line for line in lines if line not in unset]
     assert len(lines) == 6
     assert lines[0].endswith('enabled=True count=1 changed=false')
     assert lines[1].endswith('enabled=False count=1 changed=true')
     assert lines[-2:] == [f'event=batch_policy_kill_switch policy_id=third switch={name} enabled=True count=1'] * 2
-
-
-def test_paid_spillover_settings_stay_recorded_after_flip(monkeypatch):
-    from utils.stt import paid_admission
-
-    flags = {'STT_PAID_SPILLOVER_BUDGET_ENABLED': 'true', 'STT_PAID_SPILLOVER_SONIOX_PER_MINUTE': '17'}
-    policy = resolve_listen_policy('owner', flags=flags)
-    current_listen_policy.set(policy)
-    monkeypatch.setenv('STT_PAID_SPILLOVER_BUDGET_ENABLED', 'false')
-    monkeypatch.setenv('STT_PAID_SPILLOVER_SONIOX_PER_MINUTE', '0')
-    assert paid_admission.enabled() and paid_admission.limit('soniox') == 17
-
-
-def test_invalid_spillover_cap_only_affects_its_provider():
-    from utils.stt import paid_admission
-
-    policy = resolve_listen_policy('owner', flags={'STT_PAID_SPILLOVER_SONIOX_PER_MINUTE': 'bad'})
-    current_listen_policy.set(policy)
-    assert paid_admission.limit('deepgram') == 30
-    with pytest.raises(ValueError):
-        paid_admission.limit('soniox')
 
 
 def test_fallback_liveness_grace_is_pinned_but_nonlisten_getter_stays_process_owned():

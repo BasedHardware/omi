@@ -30,16 +30,30 @@ Future<void> runStorageClear({
         l.storageFreeUpMessage,
         l.storageFreeUpSpace,
       ),
-    StorageClearScope.notUploaded => (
-        l.storageDeletePendingTitle(dur(amounts.pendingSeconds)),
+    StorageClearScope.notUploadedPhone => (
+        l.storageDeletePhoneTitle(dur(amounts.phonePendingSeconds)),
         l.storageDeletePendingMessage,
+        l.delete,
+      ),
+    StorageClearScope.notUploadedOmi => (
+        l.storageDeleteOmiTitle(dur(amounts.devicePendingSeconds)),
+        l.storageDeletePendingMessage,
+        l.delete,
+      ),
+    StorageClearScope.savedBackups => (
+        l.storageDeleteBackupsTitle(dur(amounts.savedBackupSeconds)),
+        l.storageDeleteBackupsMessage,
         l.delete,
       ),
     StorageClearScope.all => (
         l.storageDeleteAllTitle(dur(amounts.allSeconds)),
-        amounts.unuploadedCount > 0
-            ? l.storageDeleteAllMessage(dur(amounts.unuploadedSeconds))
-            : l.storageDeleteAllUploadedMessage,
+        [
+          amounts.unuploadedCount > 0
+              ? l.storageDeleteAllMessage(dur(amounts.unuploadedSeconds))
+              : l.storageDeleteAllUploadedMessage,
+          // Backups are not "not uploaded", but a gap on-device transcription missed goes with them.
+          if (amounts.savedBackupCount > 0) l.storageDeleteAllBackupsNote(dur(amounts.savedBackupSeconds)),
+        ].join('\n\n'),
         l.storageDeleteEverything,
       ),
   };
@@ -143,13 +157,25 @@ class StorageClearProgressView extends StatelessWidget {
               : l.storageClearStopping,
           StorageClearPhase.verifying => l.storageClearVerifying,
         };
+        final determinate = value.phase == StorageClearPhase.deleting && value.total > 0;
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xl),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              OmiSpinner(size: OmiSpinnerSize.large, label: label),
-              if (value.phase == StorageClearPhase.deleting && value.total > 0) ...[
+              // Counted deletion has its own bar, so it shows the label and the bar without a spinner.
+              if (determinate)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                  ),
+                )
+              else
+                OmiSpinner(size: OmiSpinnerSize.large, label: label),
+              if (determinate) ...[
                 const SizedBox(height: OmiSpacing.md),
                 ClipRRect(
                   borderRadius: OmiRadius.smAll,

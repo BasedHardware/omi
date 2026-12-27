@@ -6,6 +6,7 @@ import 'package:web_socket_channel/status.dart' as socket_channel_status;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/services/sockets/listen_reconnect.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -41,7 +42,17 @@ class PureSocketMessage {
 
 typedef SocketHeadersProvider = Future<Map<String, String>> Function();
 
-class PureSocket implements IPureSocket {
+/// Null until Listen has established its ten-second text heartbeat. Every
+/// subsequent server message, including a heartbeat, proves the stream is alive.
+abstract interface class ListenProgress implements IPureSocket {
+  int? get listenFrames;
+}
+
+class PureSocket implements ListenProgress {
+  int? _listenFrames;
+  @override
+  int? get listenFrames => _listenFrames;
+
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _subscription;
   int _connectionGeneration = 0;
@@ -62,7 +73,10 @@ class PureSocket implements IPureSocket {
   final SocketHeadersProvider _headersProvider;
   final Map<String, String> _extraHeaders;
 
-  PureSocket(this.url, {SocketHeadersProvider? headersProvider, Map<String, String> extraHeaders = const {}})
+  final ListenReconnect? reconnect;
+
+  PureSocket(this.url,
+      {this.reconnect, SocketHeadersProvider? headersProvider, Map<String, String> extraHeaders = const {}})
       : _headersProvider =
             headersProvider ?? (() => buildHeaders(requireAuthCheck: true, url: url, forWebSocket: true)),
         _extraHeaders = Map.unmodifiable(extraHeaders);
@@ -81,21 +95,30 @@ class PureSocket implements IPureSocket {
     // Reserve the attempt before auth can yield. Teardown invalidates both
     // auth and transport readiness, so neither can revive a retired session.
     final generation = ++_connectionGeneration;
+    _listenFrames = null;
     _status = PureSocketStatus.connecting;
     Logger.debug("request wss $url");
+    reconnect?.begin();
     final Map<String, String> headers;
     try {
       headers = {...await _headersProvider(), ..._extraHeaders};
     } on AuthTokenUnavailableException catch (e) {
       Logger.debug('[Socket] Connect blocked before send: ${e.result.runtimeType}');
-      if (generation == _connectionGeneration) _status = PureSocketStatus.notConnected;
+      if (generation == _connectionGeneration) {
+        reconnect?.failed();
+        _status = PureSocketStatus.notConnected;
+      }
       return false;
     } catch (_) {
-      if (generation == _connectionGeneration) _status = PureSocketStatus.notConnected;
+      if (generation == _connectionGeneration) {
+        reconnect?.failed();
+        _status = PureSocketStatus.notConnected;
+      }
       rethrow;
     }
     if (generation != _connectionGeneration) return false;
 
+    reconnect?.headers(headers);
     final channel = IOWebSocketChannel.connect(
       url,
       headers: headers,
@@ -107,6 +130,8 @@ class PureSocket implements IPureSocket {
     _subscription = channel.stream.listen(
       (message) {
         if (generation != _connectionGeneration) return;
+        reconnect?.frame();
+        if (_listenFrames != null || message == 'ping') _listenFrames = (_listenFrames ?? 0) + 1;
         if (message == "ping") {
           // Listen's text heartbeat is an application message, not a WebSocket
           // control ping. Control ping/pong is handled by dart:io; sending
@@ -123,6 +148,11 @@ class PureSocket implements IPureSocket {
       onDone: () {
         if (generation != _connectionGeneration) return;
         Logger.debug("onDone with close code: ${channel.closeCode}");
+        if (_status == PureSocketStatus.connecting) {
+          reconnect?.failed(dial: true);
+        } else {
+          reconnect?.retire(cause: channel.closeCode == 1013 ? 'busy' : 'peer');
+        }
         onClosed(channel.closeCode);
       },
       cancelOnError: true,
@@ -144,18 +174,21 @@ class PureSocket implements IPureSocket {
     if (generation != _connectionGeneration) return false;
     if (err != null) {
       Logger.debug("[Socket] Connect error: $err");
+      reconnect?.failed(dial: true);
       _retireChannel();
       _status = PureSocketStatus.notConnected;
       return false;
     }
     _status = PureSocketStatus.connected;
     DebugLogManager.logEvent('pure_socket_connected', {'url': url});
+    reconnect?.connected();
     onConnected();
 
     return generation == _connectionGeneration;
   }
 
   void _retireChannel() {
+    reconnect?.retire();
     _connectionGeneration++;
     final channel = _channel;
     final subscription = _subscription;
@@ -223,6 +256,7 @@ class PureSocket implements IPureSocket {
   @override
   void onError(Object err, StackTrace trace) {
     _status = PureSocketStatus.disconnected;
+    reconnect?.retire(cause: 'error');
     _retireChannel();
     Logger.debug("[Socket] Error: $err");
 

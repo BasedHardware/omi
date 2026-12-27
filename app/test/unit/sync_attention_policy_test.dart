@@ -169,8 +169,8 @@ void main() {
       if (day == 9) serverRecoveryEnabled = true;
       // Reopen the actual committed index on every wake, including day eight.
       // There is no install receipt and neither refusal clock may be renewed.
-      sync = LocalWalSyncImpl(_Listener(), now: () => now, uploadGate: gate)
-        ..testWals = await WalFileManager.loadWals();
+      sync = LocalWalSyncImpl(_Listener(), now: () => now, uploadGate: gate);
+      await sync.loadForOnDeviceWorker();
       coordinator.watchdogTick(); // Automatic eligibility wake, no manual Retry.
       await coordinator.waitUntilIdle();
       expect(
@@ -243,7 +243,8 @@ void main() {
     expect(restored.uploadRejectionStatusCode, 400);
     expect(walRetryCanHelp(restored), isFalse);
     expect(isAttentionSyncState(restored.syncDisplayState), isFalse);
-    sync = instance()..testWals = [restored];
+    sync = instance();
+    await sync.loadForOnDeviceWorker();
     await sync.syncAll();
     expect(calls, 1);
     for (var day = 1; day <= 7; day++) {
@@ -265,8 +266,8 @@ void main() {
     expect(restored.status, WalStatus.uploaded);
   });
 
-  test('empty/torn header clears on old server refusal; tiny frame stays retained', () async {
-    for (final size in [0, 1, 4, 5]) {
+  for (final size in [0, 1, 4, 5]) {
+    test('old server refusal retains audio only for a complete frame ($size bytes)', () async {
       final wal = _wal(now);
       await File('${dir.path}/audio.bin').writeAsBytes(List.filled(size, 0));
       final sync = LocalWalSyncImpl(_Listener(),
@@ -287,8 +288,8 @@ void main() {
       sync.testWals = [wal];
       await sync.syncAll();
       expect(wal.status, size <= 4 ? WalStatus.synced : WalStatus.uploadRejected);
-    }
-  });
+    });
+  }
 
   test('known legacy refusal reasons become closed tokens without retaining prose', () {
     expect(

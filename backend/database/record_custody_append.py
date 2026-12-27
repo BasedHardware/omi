@@ -13,6 +13,7 @@ from database.record_audio import RecordUploadCapacityExceeded
 from database.batch_pipeline_record_lease_recovery import prepare_recovery
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database.record_custody_receipts import expires_at
+from database.record_producer_marker import pushd_marker_patch
 
 
 class RecordCustodyFenceLost(RuntimeError):
@@ -97,7 +98,7 @@ def begin(uid, cid, session, *, firestore_client=None):
             'signal_source': 'custody_append',
             'append_late': late,
         }
-        tx.update(ref, {'record_upload_sessions': sessions})
+        tx.update(ref, {'record_upload_sessions': sessions, **pushd_marker_patch(row, sessions)})
         return True
 
     return run_transactional(client, commit, transient=True)
@@ -128,7 +129,7 @@ def finish(uid, cid, session, *, accepted, late_observed: bool = False, firestor
                 raise RecordCustodyFenceLost('retain WAL and retry custody with a fresh fence')
             return False, False
         sessions.pop(session)
-        patch: dict[str, object] = {'record_upload_sessions': sessions}
+        patch: dict[str, object] = {'record_upload_sessions': sessions, **pushd_marker_patch(row, sessions)}
         recovery = None
         late = bool(
             late_observed
@@ -201,7 +202,12 @@ def recover_committed(uid, cid, session, *, firestore_client=None):
         now = time.time()
         revision = int(row.get('record_upload_revision') or 0) + 1
         recovered, recovery = prepare_recovery(client, tx, uid, cid, row, revision, now)
-        patch = {'record_upload_sessions': sessions, 'record_upload_revision': revision, **recovered}
+        patch = {
+            'record_upload_sessions': sessions,
+            **pushd_marker_patch(row, sessions),
+            'record_upload_revision': revision,
+            **recovered,
+        }
         if recovery:
             tx.set(*recovery)
         tx.update(ref, patch)

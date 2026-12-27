@@ -9,7 +9,7 @@ import 'package:omi/pages/review/recent_changes_page.dart';
 import 'package:omi/ui/ui.dart';
 import '../../../integration_test/support/dream_changes_fixture.dart';
 import '../../helpers/sfpro_font_fixtures.dart';
-import '../../widgets/guided_voice_render_test.dart' show loadFonts;
+import '../../helpers/real_fonts.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

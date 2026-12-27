@@ -72,16 +72,22 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
 - MRR history is the FinOps Stripe-book snapshot table (deduplicated by
   `snapshot_date`, known unmapped-price/JPY gaps disclosed); the final point is
   the live book, never a fixture. The MRR/ARPMAU deltas use the same-source FinOps
-  change. Cost and Variable margin read one ledger (SCA-5490, basis
-  `2026-11-28.1`): `omi_finops.spend_daily` (non-provisional, newest run per
+  change. Cost and Software profit read one ledger (SCA-5490, line membership
+  basis `2026-11-28.1`; profit basis `2026-12-18.1`): `omi_finops.spend_daily` (non-provisional, newest run per
   date and source) and the `omi_finops.margin_daily` view over it
   (`lib/services/finops-ledger.ts`, `lib/wall-ledger.ts`). Cost vs revenue
-  stacks each settled ledger day by group, variable first (GCP usage, LLM, STT,
-  Fees & Pinecone, then GCP fixed, SaaS & infra; unknown lines as Other
-  variable/fixed by their flags), with the variable total and revenue
-  (margin_daily MRR ÷ 30.44) as lines; vendor detail and memo lines (Vertex
-  PT, dev GCP, tooling, company-overhead and one-time SaaS) ride in the
-  tooltip only; every all-in `saas_*` line stacks as SaaS & infra. A
+  stacks each settled ledger day as Real Prod COGS: GCP (usage and the rest
+  of prod GCP together), LLM, STT, Fees & Pinecone, Non-GCP infra, and Product SaaS
+  & PostHog (`saas_product_runtime`, `saas_posthog`), with unknown lines as
+  Other variable/fixed by their flags. The violet line is trial-adjusted
+  revenue (cash MRR ÷ 30.44 plus `trial_credit_usd_day`; profit basis 2026-12-18.1 also adds
+  organic trial credit and recognized prepaid terms, on the tile only). Vendor detail, cash
+  revenue and memo lines (Vertex PT, dev GCP, coding plans, engineering
+  tooling, one-time GCP from a `gcp_one_time` line, company-overhead and
+  one-time SaaS) ride in the tooltip only. Non-GCP infra (API field
+  `saasInfra`) holds `infra_non_gcp` only. Product SaaS and PostHog stack even when
+  Option A leaves them memo; any other `saas_*` line still flagged all-in
+  stacks as Other fixed. A
   `crosscheck` line (the Modulate volume model) is tooltip-only and in no
   total, memo included. One usable-day rule (`ledgerDayGap`) serves the
   chart, the tile, All-in/day, Cost / user and Margin by plan's shared pool: a
@@ -90,10 +96,20 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
   within $0.01, and its `variable_margin_pct_7d` is not null. Any other day is
   a gap with its reason: never an older method's number, never $0. The lines
   and the totals come from ONE BigQuery statement (one table snapshot).
-  Variable margin's big number is always the latest usable day's
-  `variable_margin_pct_7d` (reported, cash MRR); the hourly margin meter is
+  Software profit is Margin 50 (David Zhang 2026-12-19): the trial-adjusted gross margin on profit
+  basis 2026-12-18.1 (prepaid terms as revenue, organic trial conversion; David Zhang 2026-12-18),
+  target ≥ 50% on the trailing 7 settled days, read as computed by margin_daily's
+  `prepaid_basis_*_7d` columns. The view's `profit_headline_basis_version` is 2026-12-18.1 on a
+  day whose 7-day new-basis figures exist and null otherwise. A day the view does not name on
+  2026-12-18.1 shows `—` (unavailable): no surface shows, computes or labels the old profit basis
+  2026-11-28.1 (David Zhang 2026-12-20); its view columns stay as data only. Both numbers are from
+  the latest usable day: `Profit / mo` (trial-adjusted revenue minus Real Prod COGS, × 30.44) and
+  `Gross margin` (100 × (1 − Real Prod COGS / trial-adjusted revenue)). A null 7-day figure shows `—`
+  rather than an older day. Legacy mode still draws Cash MRR and Trial-adj.
+  The Health stat's ledger label is `Sw profit/mo` (the same 7-day profit);
+  legacy rollback keeps `All-in/day`. The hourly margin meter is
   not read in ledger mode and never supplies or extends it. The line under the
-  tile reads `Settled · <date>`, plus `· <date> gap` when a newer day is not
+  tile reads `7d settled · <date>`, plus `· <date> gap` when a newer day is not
   usable; `No usable ledger day` when none is; `Ledger unavailable` when the
   ledger cannot be read or margin_daily returns no rows (with or without
   spend rows; an empty view is an answer, so it replaces a cached value, while
@@ -172,7 +188,7 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
   a faint full-height band with a legend entry, so a line never stops
   unexplained.
 - Observability: one `wall_series_leg` log line per leg attempt (leg, outcome
-  `ok|partial:<class>|timeout|http_<status>|error|lease_lost|store_unavailable`, error class, duration_ms,
+  `ok|dark|partial:<class>|timeout|http_<status>|error|lease_lost|store_unavailable`, error class, duration_ms,
   rows, failures, served_stale, instance = revision + process id) and one
   `wall_series_read` line per PostHog read. Aggregates only: no SQL, no ids.
 - The headline payload's `status` (and the first row of the "Data & coverage"
@@ -252,8 +268,8 @@ Deploy prerequisites and limits:
   Firestore/ledger diagnostics and the estimated fallback. Select ro-prod ADC
   locally; the runtime billing identity needs its existing BigQuery read/job
   permissions and provider invoice bindings. Missing provider/STT coverage is
-  partial and dim; gross margin is null until recognized revenue and complete
-  variable cost coverage are available. Cost/MAU uses the matching 30 days through D−2.
+  partial and dim; the blended gross margin diagnostic (not Margin 50) is null until recognized
+  revenue and complete variable cost coverage are available. Cost/MAU uses the matching 30 days through D−2.
 - Payer churn, activated-to-paid, message ratings and trustworthy crash coverage
   need their missing aggregate sources. Zero crash events never produce 100%.
 
@@ -265,8 +281,10 @@ lib/__tests__/wall-live.test.ts` with the authorized read-only source env loaded
 
 ### MCP activity split (2026-10-15 threshold ruling)
 
-WAU, DAU and MAU include UTC days with at least two `MCP Tool Use Succeeded`
-events (per-success, unsampled `schema_version=2`), `initiator=user|unknown`.
+WAU, DAU and MAU include UTC days with at least two qualifying MCP successes,
+counted from historical raw `MCP Tool Use Succeeded` rows (per-success, unsampled
+`schema_version=2`) or the `MCP Daily Activity` snapshot that replaced them
+(`wall-mcp.ts`), `initiator=user|unknown`.
 `scheduled_agent`, legacy sampled `MCP Tool Call`, and bare `MCP Active` never count.
 MCP days deduplicate by the same resolved actor key as app activity. The additive
 **MCP-only** split contains people with no qualified app activity in that metric's

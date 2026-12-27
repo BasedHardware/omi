@@ -582,7 +582,7 @@ def _stream_audio_response(
     headers = {
         "Content-Disposition": f"attachment; filename={filename}",
         "Accept-Ranges": "bytes",
-        "Cache-Control": "public, max-age=3600",
+        "Cache-Control": "private, no-store",
     }
 
     start, stop = 0, file_size
@@ -618,6 +618,18 @@ def _stream_audio_response(
         status_code=status_code,
         media_type=content_type,
         headers=headers,
+    )
+
+
+def original_audio_response(pcm: bytes, request: Request, audio_format: str) -> Response:
+    wav = audio_format == 'wav'
+    return _stream_audio_response(
+        pcm_to_wav(pcm) if wav else pcm,
+        'audio/wav' if wav else 'application/octet-stream',
+        audio_format,
+        'phone',
+        'original',
+        request.headers.get('range'),
     )
 
 
@@ -719,11 +731,12 @@ def build_playback_artifact(
     raw_memo = ReadMemo()
     if source_fingerprint:
         selected = resolve_sources(
-            source[0], list_audio_chunks(uid, conversation_id, source_identity=True, raw_memo=raw_memo)
+            source[0],
+            list_audio_chunks(uid, conversation_id, source_identity=True, raw_memo=raw_memo, playback_sources=source),
         )
     pcm_data = _merge_playback_sources(uid, conversation_id, timestamps, selected, raw_memo=raw_memo)
     if source_fingerprint:
-        validate_sources(source, list_audio_chunks(uid, conversation_id, source_identity=True))
+        validate_sources(source, list_audio_chunks(uid, conversation_id, source_identity=True, strict_refresh=True))
     if not pcm_data:
         return b''
     segment = AudioSegment(data=pcm_data, sample_width=2, frame_rate=AUDIO_SAMPLE_RATE, channels=1)
@@ -748,7 +761,8 @@ def build_conversation_playback_artifact(
     wall_offset relative to started_at_ts (TranscriptSegment.start basis).
 
     Audio-timeline v2 parts are one contiguous run by construction — grouping
-    splits at any real gap or overlap larger than 1 ms — so one span per part
+    splits at any real gap or overlap larger than 1 ms, or 1 s in a long list
+    (``join_near_groups``), which the merge fills or trims — so one span per part
     stays truthful; wall_offset and len keep the same projected chunk wall key
     the released clients' strict seek already uses.
 
@@ -763,7 +777,9 @@ def build_conversation_playback_artifact(
     resolved: list[list[dict[str, Any]] | None] = [None] * len(parts)
     raw_memo = ReadMemo()
     if verified:
-        listing = list_audio_chunks(uid, conversation_id, source_identity=True, raw_memo=raw_memo)
+        listing = list_audio_chunks(
+            uid, conversation_id, source_identity=True, raw_memo=raw_memo, playback_sources=parts
+        )
         resolved = [resolve_sources(af, listing) if af.get('source_fingerprint') else None for af in parts]
     pcm_buf = bytearray()
     spans: list[dict] = []
@@ -799,7 +815,7 @@ def build_conversation_playback_artifact(
         pcm_buf.extend(pcm)
         del pcm
     if verified:
-        validate_sources(parts, list_audio_chunks(uid, conversation_id, source_identity=True))
+        validate_sources(parts, list_audio_chunks(uid, conversation_id, source_identity=True, strict_refresh=True))
     if not pcm_buf:
         raise FileNotFoundError(f'No chunks found for conversation {conversation_id}')
     segment = AudioSegment(data=bytes(pcm_buf), sample_width=2, frame_rate=AUDIO_SAMPLE_RATE, channels=1)
