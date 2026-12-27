@@ -159,6 +159,7 @@ def _build_fakes() -> dict[str, ModuleType]:
         'database.goals',
     ):
         add(name, AutoMockModule(name))
+    fakes['database.conversations'].is_soft_deleted = conversations_db.is_soft_deleted
 
     utils_pkg = ModuleType('utils')
     utils_pkg.__path__ = [str(_BACKEND / 'utils')]  # type: ignore[attr-defined]
