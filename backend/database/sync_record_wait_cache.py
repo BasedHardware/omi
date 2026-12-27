@@ -20,6 +20,7 @@ import hashlib
 import json
 import secrets
 import time
+from collections import Counter
 
 from typing import Optional
 
@@ -183,16 +184,16 @@ def refused_speech_accounts(uid: str, phone_id: str, audio: float, speech: float
         observed = [flags[int(name[:5], 16)] for name in held]
         if any(not value & 0xC0 for value in observed):
             return {}
-        unknown_only = flags.count(b'\x20')
+        buckets = Counter(flags)
         rows = [(float(value), float(spoken.get(name, 0))) for name, value in held.items()]
         total, count = sum(a for a, _ in rows), len(rows)
         share = sum(s for _, s in rows) / total
         spread = sum((s - share * a) ** 2 for a, s in rows)
         return dict(
             accounts=count,
-            sampled_accounts=count + unknown_only,
-            fully_covered_accounts=observed.count(0x80),
-            unknown_accounts=sum(flags.count(bytes([value])) for value in (0x20, 0x60, 0xA0, 0xE0)),
+            sampled_accounts=count + buckets[0x20],
+            fully_covered_accounts=sum(value == 0x80 for value in observed),
+            unknown_accounts=sum(n for value, n in buckets.items() if value & 0x20),
             speech_over_10s_accounts=sum(s > 10 for _, s in rows),
             audio_seconds=total,
             largest_share=max(a for a, _ in rows) / total,
