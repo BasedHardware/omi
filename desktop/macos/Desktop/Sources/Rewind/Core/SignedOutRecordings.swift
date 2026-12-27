@@ -57,7 +57,8 @@ struct SignedOutRecordings: Sendable {
   /// after such a stretch began, in whatever state the app left them.
   static func waiting(_ history: SignInHistory = SignInHistory()) -> (sql: String, arguments: StatementArguments) {
     let settled = history.settled + [answered]
-    var sql = "(signedOutStretch IS NOT NULL AND signedOutStretch NOT IN (\(databaseQuestionMarks(count: settled.count))))"
+    let marks = databaseQuestionMarks(count: settled.count)
+    var sql = "(signedOutStretch IS NOT NULL AND signedOutStretch NOT IN (\(marks)))"
     var arguments = StatementArguments(settled)
     for stretch in history.foreign {
       sql += """
