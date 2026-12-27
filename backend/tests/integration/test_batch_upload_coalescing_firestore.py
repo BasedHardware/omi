@@ -191,7 +191,7 @@ async def test_restart_after_unit_commit_before_fanout_and_off_does_not_duplicat
     monkeypatch.setattr(config, 'LEASE_SECONDS', 1.0)
     finish = rows.finish
 
-    def crash(*args):
+    def crash(*args, **kwargs):
         raise RuntimeError('synthetic crash before receipt fanout')
 
     monkeypatch.setattr(rows, 'finish', crash)

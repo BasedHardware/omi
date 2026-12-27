@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/onboarding_mode_card.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/services/voice_playback/omi_voice_playback_service.dart';
 import 'package:omi/services/voice_playback/voice_output_route.dart';
@@ -109,10 +110,98 @@ class _VoiceReplyStepState extends State<VoiceReplyStep> with SingleTickerProvid
     unawaited(OmiHaptics.selection());
   }
 
+  Widget _freshPage(int mode) {
+    final l10n = context.l10n;
+    Widget option(String key, int value, String icon, String title, String detail) => Padding(
+          padding: const EdgeInsets.only(top: OmiSpacing.sm),
+          child: OmiFreshOption(
+            key: Key('voice_reply_mode_$key'),
+            icon: icon,
+            title: title,
+            detail: detail,
+            selected: mode == value,
+            onTap: () => _selectMode(value),
+          ),
+        );
+    return OmiFreshPage(
+      content: [
+        OmiFreshHead(kicker: l10n.assistantVoiceSettingsTitle, title: l10n.deviceOnboardingVoiceReplyTitle),
+        const SizedBox(height: 22),
+        OmiFreshCard(
+          key: const Key('voice_reply_preview_card'),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: [
+              Semantics(
+                button: true,
+                label: _playing ? l10n.stop : l10n.play,
+                child: DecoratedBox(
+                  decoration: const BoxDecoration(shape: BoxShape.circle, gradient: OmiFresh.primaryFill),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      key: const Key('voice_reply_preview_button'),
+                      onTap: _togglePreview,
+                      customBorder: const CircleBorder(),
+                      child: SizedBox.square(
+                        dimension: 52,
+                        child: Icon(_playing ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                            size: 28, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: OmiSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _playing
+                          ? l10n.deviceOnboardingVoiceReplyPreviewPlaying
+                          : l10n.deviceOnboardingVoiceReplyPreviewIdle,
+                      style: OmiFresh.rowTitle,
+                    ),
+                    const SizedBox(height: 6),
+                    AnimatedBuilder(
+                      animation: _waveController,
+                      builder: (context, _) => OmiFreshWave(
+                        key: const Key('voice_reply_waveform'),
+                        color: _playing ? OmiFresh.blue : OmiFresh.faint,
+                        phase: _playing ? _waveController.value : 0,
+                        height: 22,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        option('off', 0, 'volume-x', l10n.voiceResponseOff, l10n.freshVoiceOffDetail),
+        option('headphones', 1, 'headphones', l10n.voiceResponseHeadphonesOnly, l10n.freshVoiceHeadphonesDetail),
+        option('always', 2, 'volume-2', l10n.voiceResponseAlways, l10n.freshVoiceAlwaysDetail),
+        const SizedBox(height: OmiSpacing.lg),
+      ],
+      footer: [
+        OmiButton(
+          key: const Key('voice_reply_continue'),
+          label: l10n.deviceOnboardingContinue,
+          onPressed: widget.onComplete,
+          expand: true,
+          maxLines: null,
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<DeviceOnboardingProvider>(builder: (context, provider, _) {
       final mode = provider.selectedVoiceResponseMode ?? 0;
+      if (OmiFreshScope.of(context)) return _freshPage(mode);
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.lg),
         child: Column(
@@ -147,7 +236,7 @@ class _VoiceReplyStepState extends State<VoiceReplyStep> with SingleTickerProvid
                       ),
                     ),
                     const SizedBox(height: OmiSpacing.xs),
-                    _ModeCard(
+                    OnboardingModeCard(
                       key: const Key('voice_reply_mode_off'),
                       selected: mode == 0,
                       title: context.l10n.voiceResponseOff,
@@ -155,7 +244,7 @@ class _VoiceReplyStepState extends State<VoiceReplyStep> with SingleTickerProvid
                       onTap: () => _selectMode(0),
                     ),
                     const SizedBox(height: OmiSpacing.xs),
-                    _ModeCard(
+                    OnboardingModeCard(
                       key: const Key('voice_reply_mode_headphones'),
                       selected: mode == 1,
                       title: context.l10n.voiceResponseHeadphonesOnly,
@@ -163,7 +252,7 @@ class _VoiceReplyStepState extends State<VoiceReplyStep> with SingleTickerProvid
                       onTap: () => _selectMode(1),
                     ),
                     const SizedBox(height: OmiSpacing.xs),
-                    _ModeCard(
+                    OnboardingModeCard(
                       key: const Key('voice_reply_mode_always'),
                       selected: mode == 2,
                       title: context.l10n.voiceResponseAlways,
@@ -283,87 +372,6 @@ class _PreviewCard extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _ModeCard extends StatelessWidget {
-  const _ModeCard({
-    super.key,
-    required this.selected,
-    required this.title,
-    required this.description,
-    required this.onTap,
-  });
-
-  final bool selected;
-  final String title;
-  final String description;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final foreground = selected ? OmiColors.onAccent : OmiColors.textPrimary;
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: Material(
-        color: selected ? OmiColors.accent : OmiColors.surface1,
-        shape: RoundedRectangleBorder(
-          borderRadius: OmiRadius.lgAll,
-          side: BorderSide(color: selected ? OmiColors.accent : OmiColors.border),
-        ),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: OmiRadius.lgAll,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 76),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.sm),
-              child: Row(
-                children: [
-                  Container(
-                    width: 22,
-                    height: 22,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: selected ? OmiColors.onAccent : OmiColors.textTertiary, width: 2),
-                    ),
-                    alignment: Alignment.center,
-                    child: AnimatedContainer(
-                      duration: OmiMotion.of(context).quick,
-                      width: selected ? 10 : 0,
-                      height: selected ? 10 : 0,
-                      decoration: BoxDecoration(shape: BoxShape.circle, color: OmiColors.onAccent),
-                    ),
-                  ),
-                  const SizedBox(width: OmiSpacing.sm),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: OmiType.callout.copyWith(color: foreground, fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: OmiSpacing.xxs),
-                        Text(
-                          description,
-                          style: OmiType.footnote.copyWith(
-                            color: selected ? OmiColors.surface3 : OmiColors.textSecondary,
-                            height: 1.25,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

@@ -199,6 +199,8 @@ Future<void> _pump(WidgetTester tester, Widget page, WalStatus status,
           ))));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
+  // The phone knows an upload arrived, never that it is being transcribed.
+  expect(find.textContaining(RegExp(r'^Transcribing($| ·)')), findsNothing);
 }
 
 Future<void> _capture(WidgetTester tester, String name) async {
@@ -254,7 +256,8 @@ void main() {
     await store.refresh();
     await _pump(tester, OnTheWayPage(clock: () => now, pendingWork: store, multiFileSync: true), WalStatus.uploaded,
         recordings: rows());
-    expect(find.text('Transcribing'), findsWidgets);
+    expect(find.text('Uploaded'), findsOneWidget);
+    expect(find.text('Transcribing…'), findsOneWidget, reason: 'the server says so for its own work');
     expect(find.text('Your audio is safe on your device or phone'), findsOneWidget);
     expect(find.text('Server-reported work'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -272,7 +275,7 @@ void main() {
             appBar: AppBar(title: const Text('Sync details')),
             body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {})),
         WalStatus.uploaded);
-    expect(find.text('Transcribing'), findsOneWidget);
+    expect(find.text('Uploaded'), findsOneWidget);
     expect(find.text('2m'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await _capture(tester, '002-mobile-ios-sync-details-truth.png');
@@ -381,7 +384,7 @@ void main() {
               appBar: AppBar(title: const Text('Sync details')),
               body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {})),
           WalStatus.miss);
-      for (final label in ['Your Omi', 'On your Omi', 'Waiting to upload', 'Transcribing']) {
+      for (final label in ['Your Omi', 'On your Omi', 'Waiting to upload', 'Uploaded']) {
         expect(find.text(label), findsOneWidget, reason: label);
       }
       // Untranscribed phone-only audio only; the 2h linked copy is not counted.
@@ -442,7 +445,7 @@ void main() {
       expect(find.text('All recordings are synced'), findsOneWidget);
       expect(find.byKey(const Key('on_the_way_days')), findsNothing);
       expect(find.byKey(const Key('on_the_way_stalled_details')), findsNothing);
-      expect(find.text('Transcribing'), findsNothing);
+      expect(find.text('Uploaded'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
 
@@ -450,13 +453,13 @@ void main() {
       await _pump(tester, OnTheWayPage(clock: () => now, multiFileSync: true), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(1800, 300)]);
       expect(find.byKey(const Key('on_the_way_days')), findsOneWidget);
-      expect(find.text('Transcribing'), findsOneWidget);
+      expect(find.text('Uploaded'), findsOneWidget);
       expect(find.textContaining('5m'), findsOneWidget);
       expect(find.textContaining('7m'), findsNothing);
       expect(find.byKey(const Key('on_the_way_stalled_details')), findsNothing);
     });
 
-    testWidgets('Sync details leaves it out of Transcribing and of the awaiting-results count', (tester) async {
+    testWidgets('Sync details leaves it out of Uploaded and of the awaiting-results count', (tester) async {
       String? copied;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
         if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
@@ -473,12 +476,12 @@ void main() {
               appBar: AppBar(title: const Text('Sync details')),
               body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {})),
           WalStatus.uploaded);
-      expect(find.text('Transcribing'), findsOneWidget);
+      expect(find.text('Uploaded'), findsOneWidget);
       expect(find.text('5m'), findsOneWidget);
       expect(find.text('11m'), findsNothing);
       await tester.tap(find.text('Copy details for support'));
       await tester.pump();
-      expect(copied, contains('Transcribing: 5m'));
+      expect(copied, contains('Uploaded: 5m'));
       expect(copied, contains('Uploaded files awaiting results: 1'));
       expect(copied, contains('Audio files: 3'), reason: 'the file total is unchanged');
       await tester.pump(const Duration(seconds: 5));
@@ -492,7 +495,7 @@ void main() {
       // Calm, but no completion claim: the server made no conversation from them.
       expect(find.text('No new recordings to sync'), findsOneWidget);
       expect(find.text('All recordings synced'), findsNothing);
-      expect(find.textContaining('Transcribing ·'), findsNothing);
+      expect(find.textContaining('Uploaded ·'), findsNothing);
       expect(find.text('Processing on Omi…'), findsNothing);
       expect(find.text('Uploads waiting on the server'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -500,7 +503,7 @@ void main() {
 
       await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(1800, 300)]);
-      expect(find.text('Transcribing · 5m'), findsOneWidget);
+      expect(find.text('Uploaded · 5m'), findsOneWidget);
     });
 
     testWidgets('Offline Sync lists it under Synced, not Pending, and leaves it out of the Pending total',
@@ -512,13 +515,13 @@ void main() {
       expect(find.text('Pending'), findsOneWidget, reason: 'no amount beside Pending');
       expect(find.textContaining('Pending ·'), findsNothing);
       expect(find.text('No pending recordings'), findsOneWidget);
-      expect(find.text('Transcribing'), findsNothing);
+      expect(find.text('Uploaded'), findsNothing);
       expect(find.text('Transcription unavailable'), findsNothing);
       await tester.tap(find.text('Synced'));
       await tester.pump();
       expect(find.text('Transcription unavailable'), findsNWidgets(2));
       expect(find.text('Processed'), findsNothing, reason: 'the server made no conversation from them');
-      expect(find.text('Transcribing'), findsNothing);
+      expect(find.text('Uploaded'), findsNothing);
       expect(find.text('No synced recordings yet'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -527,7 +530,7 @@ void main() {
       await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(1800, 300)]);
       expect(find.text('Pending · 5m'), findsOneWidget);
-      expect(find.text('Transcribing'), findsOneWidget);
+      expect(find.text('Uploaded'), findsOneWidget);
       expect(find.textContaining('· 2m'), findsNothing, reason: 'the held recording is not in the Pending list');
       expect(find.text('Transcription unavailable'), findsNothing);
       await tester.tap(find.text('Synced'));
@@ -535,7 +538,7 @@ void main() {
       expect(find.text('Transcription unavailable'), findsOneWidget);
       expect(find.text('Processed'), findsNothing);
       expect(find.textContaining('· 2m'), findsOneWidget);
-      expect(find.text('Transcribing'), findsNothing);
+      expect(find.text('Uploaded'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -626,7 +629,7 @@ void main() {
     expect(find.text('No new recordings to sync'), findsOneWidget);
     expect(find.text('All recordings synced'), findsNothing);
     expect(find.textContaining('ready to sync'), findsNothing);
-    expect(find.textContaining('Transcribing'), findsNothing);
+    expect(find.textContaining('Uploaded'), findsNothing);
     expect(find.text('Uploads waiting on the server'), findsNothing);
     // Pending tab: the copy is internal custody and not listed; no amount beside Pending.
     expect(find.text('Pending'), findsOneWidget);
@@ -670,7 +673,7 @@ void main() {
     await tester.pump();
     expect(copied, contains('Waiting to upload: 0s'));
     expect(copied, contains('Backup copies of saved conversations: 1m'));
-    expect(copied, contains('Transcribing: 0s'));
+    expect(copied, contains('Uploaded: 0s'));
     expect(copied, isNot(contains('Uploaded files awaiting results')));
     expect(copied, contains('Audio files: 2'));
     await tester.pump(const Duration(seconds: 5));

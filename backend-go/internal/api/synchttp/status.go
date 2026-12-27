@@ -46,7 +46,7 @@ func (p Ports) lookup(ctx context.Context, c apix.Call, q Probe) output {
 			return detail(422, "Invalid receipt lookup")
 		}
 	}
-	id := "bp_" + p.identity(c.Tenant(), q.Files)
+	id := "bp_" + p.receiptIdentity(c.Tenant(), q.Files)
 	s, found, err := p.readStatus(ctx, c, id, true, true)
 	if err != nil {
 		return workerError(err)

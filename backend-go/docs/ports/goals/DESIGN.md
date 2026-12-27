@@ -1,6 +1,6 @@
 # Goals and scores
 
-| Go routes | Python contract | Reads and writes |
+| Go routes | Python contract at 07d5b4d3672e | Reads and writes |
 | --- | --- | --- |
 | GET current, all, canonical list and by ID | backend/routers/goals.py:46-71,369-380 | Active-index scan or all rows for history, one point read for by ID. Current picks among the oldest 100 active goals. |
 | POST legacy and canonical create | backend/routers/goals.py:74-107, backend/database/goals.py:778-840 | Workflow control, then goal create. Canonical adds a receipt read and create. |

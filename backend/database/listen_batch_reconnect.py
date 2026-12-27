@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.cloud import firestore
 
+from config import listen_producer_wait as producer_wait
 from config import listen_reconnect as config
 from config.occasion_conversations import OCCASION_MAX_SPAN_SECONDS
 from config.server_batch import owned, has_audio
@@ -52,6 +53,62 @@ def _boundary(row, now, zone_name):
     return end
 
 
+def _held(state, token, now) -> bool:
+    if state.get('phase') != 'active' or state.get('token') == token:
+        return False
+    # Expiry is permission to try a new producer, never evidence of drain.
+    lease = config.utc(state.get('lease_expires_at'))
+    return lease is None or lease > now
+
+
+def _holder(state) -> tuple:
+    return state.get('token'), state.get('recording_session_id')
+
+
+def _may_repeat(row, state, token, now, waiter) -> bool:
+    """Whether the recording may keep packets the waiter also holds. What is not known counts as yes."""
+    if not waiter.holding or state.get('token') == token:
+        return False
+    if waiter.holder is None:
+        # Not refused here yet. Nobody else has written to a new recording; a held one is asked about first.
+        if not state and not has_audio(row) or _held(state, token, now):
+            return False
+    elif _holder(state) != waiter.holder:
+        return True
+    elif _held(state, token, now):
+        return False
+    # The stored end counts samples and can trail the clock, so the holder leaves its last packet's arrival.
+    last, end = config.utc(state.get('last_packet_at')), row.get('server_batch_audio_end')
+    return (
+        state.get('drained') is not True
+        or last is None
+        or last >= waiter.connected_at
+        or not has_audio(row)
+        or end >= waiter.connected_at.timestamp()
+    )
+
+
+def answer_handover(uid, conversation_id, token, answer, *, now, firestore_client=None) -> bool:
+    """The holder's one answer to the open request; ``in_use`` may still take back its own ``closing``."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    row_ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+
+    @firestore.transactional
+    def commit(tx):
+        state = config.producer(row_ref.get(transaction=tx).to_dict() or {})
+        request = state.get('handover')
+        if state.get('phase') != 'active' or state.get('token') != token or not isinstance(request, Mapping):
+            return False
+        taking_back = answer == 'in_use' and request.get('answer') == 'closing' and request.get('token') == token
+        if producer_wait.open_request(state, now) is None and not taking_back:
+            return False
+        tx.update(row_ref, {f'{config.FIELD}.handover': {**request, 'answer': answer, 'answered_at': now}})
+        return True
+
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.PRODUCER_CLAIM):
+        return run_transactional(client, commit)
+
+
 def claim(
     uid: str,
     conversation_id: str,
@@ -63,8 +120,16 @@ def claim(
     device_id: str,
     now: datetime,
     timeout: int,
+    waiter: producer_wait.Waiter | None = None,
     firestore_client: Any = None,
 ) -> str:
+    """Take the recording, or say why not.
+
+    A refused ``waiter`` asks the holder to let go; the answer can then be ``in_use`` or ``closing``. It never
+    shortens the holder's lease. While the waiter holds packets, ``overlap`` refuses it unless the holder it
+    waited for released the recording and says every packet it took came before the waiter connected.
+    When this recording can't be continued, ``released`` says the same proof holds, so the packets may go to the next one.
+    """
     if not config.enabled():
         return 'disabled'
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -77,32 +142,46 @@ def claim(
         row = snapshots.get('conversations', {}).get(conversation_id) or {}
         session = session_ref.get(transaction=tx).to_dict() or {}
         state = config.producer(row)
+        if waiter is not None and _may_repeat(row, state, token, now, waiter):
+            # Also when this recording is over: the packets must not reach the next one either.
+            return 'overlap'
+
+        def over(reason: str) -> str:
+            if waiter is None or not waiter.holding:
+                return reason
+            # Its holder is still writing, so nothing yet says which packets it took.
+            return 'overlap' if _held(state, token, now) else 'released'
+
         if not _open(row) or not row.get('private_cloud_sync_enabled') or row.get('uses_custom_stt'):
-            return 'refused'
+            return over('refused')
         if (
             session.get('uid') != uid
             or session.get('conversation_id') != conversation_id
             or session.get('lifecycle_phase') != 'in_progress'
         ):
-            return 'refused'
+            return over('refused')
         external = row.get('external_data') or {}
         origin = state.get('origin_id') or external.get('recording_origin_id') or row.get('id')
         if not origin_id or not device_id or origin != origin_id:
-            return 'refused'
+            return over('refused')
         if not resumable_continuation(row, source=source, device_id=device_id, arrival_at=now, timeout=timeout):
-            return 'expired'
+            return over('expired')
         boundary = _boundary(row, now, (snapshots.get('user') or {}).get('time_zone'))
         if boundary <= now or state.get('phase') == 'ended':
-            return 'expired'
+            return over('expired')
         if state.get('phase') == 'disconnected':
             end = config.utc(state.get('deadline_at'))
             if end is None or now >= end:
-                return 'expired'
-        if state.get('phase') == 'active' and state.get('token') != token:
-            # Expiry is permission to try a new producer, never evidence of drain.
-            lease = config.utc(state.get('lease_expires_at'))
-            if lease is None or lease > now:
+                return over('expired')
+        if _held(state, token, now):
+            if waiter is None:
                 return 'busy'
+            waiter.holder = _holder(state)
+            answer = producer_wait.holder_answer(state, now)
+            if answer is None:
+                request = {'token': state.get('token'), 'by': token, 'asked_at': now}
+                tx.update(row_ref, {f'{config.FIELD}.handover': request})
+            return answer or 'busy'
         lease = now + timedelta(seconds=config.LEASE_SECONDS)
         tx.update(
             row_ref,
@@ -162,9 +241,13 @@ def disconnect(
     now,
     timeout,
     terminal=False,
+    last_packet_at: datetime | None = None,
     firestore_client=None,
 ) -> str:
-    """Caller has sealed/drained its archive. Replays cannot extend the deadline."""
+    """Caller has sealed/drained its archive. Replays cannot extend the deadline.
+
+    ``last_packet_at`` is kept only for a connection that asked for the recording.
+    """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     row_ref, session_ref = _refs(client, uid, conversation_id, recording_session_id)
 
@@ -190,7 +273,8 @@ def disconnect(
         if terminal or not has_audio(row):
             end = now
         phase = 'ended' if terminal or end <= now else 'disconnected'
-        tx.update(row_ref, {config.FIELD: {**state, 'phase': phase, 'deadline_at': end, 'drained': True}})
+        left = {'last_packet_at': last_packet_at} if last_packet_at and state.get('handover') else {}
+        tx.update(row_ref, {config.FIELD: {**state, 'phase': phase, 'deadline_at': end, 'drained': True, **left}})
         tx.update(session_ref, {'lease_expires_at': now, 'updated_at': now})
         return 'held' if phase == 'disconnected' else 'ended'
 

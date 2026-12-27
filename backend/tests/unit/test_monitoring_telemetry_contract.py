@@ -329,8 +329,8 @@ SYNC_NAMESPACES = ('backend-sync', 'backend-sync-backfill', 'backend-integration
 # (~380k of the 2.27M-series Prometheus head). A trailing slash pins exactly
 # one family. Extend this list only together with the consumer that reads the
 # family from the backend/desktop-backend/notifications-job namespaces, and
-# mirror the change into both <env>_omi_cloud_run_metrics_exporter.yaml files.
-CLOUD_RUN_EXPORTER_PREFIXES = [
+# update the reviewed list for the corresponding environment.
+DEV_CLOUD_RUN_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_finalization_pair_',
     'prometheus.googleapis.com/omi_enrichment_summary_repair_',
     'prometheus.googleapis.com/omi_batch_record_pending_',
@@ -362,7 +362,7 @@ CLOUD_RUN_SYNC_EXPORTER_FILTER = (
 # omi_sync_ is pinned to its consumed families: omi_sync_phase_* (no in-cluster
 # consumer, read from GMP by the rightsizing runbook) alone re-created ~13k live
 # series per backend-sync instance generation through this release.
-CLOUD_RUN_SYNC_EXPORTER_PREFIXES = [
+DEV_CLOUD_RUN_SYNC_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_batch_timeliness_',
     'prometheus.googleapis.com/omi_batch_allowance_held_units/',
     'prometheus.googleapis.com/omi_batch_held_oldest_age_seconds/',
@@ -395,6 +395,92 @@ CLOUD_RUN_SYNC_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_batch_pipeline_census_',
 ]
 
+# SCA-5987 keeps the production lists from deployment 49925615281 until SCA-3881 verifies readers.
+PROD_CLOUD_RUN_EXPORTER_PREFIXES = [
+    'prometheus.googleapis.com/omi_finalization_pair_',
+    'prometheus.googleapis.com/omi_enrichment_summary_repair_',
+    'prometheus.googleapis.com/omi_batch_record_pending_',
+    'prometheus.googleapis.com/omi_batch_held_expired_total/',
+    'prometheus.googleapis.com/omi_batch_held_expired_units/',
+    'prometheus.googleapis.com/omi_batch_held_expired_observed_at_seconds/',
+    'prometheus.googleapis.com/omi_batch_record_dead_letter_total/',
+    'prometheus.googleapis.com/omi_batch_record_dead_letter_units/',
+    'prometheus.googleapis.com/omi_batch_record_dead_letter_observed_at_seconds/',
+    'prometheus.googleapis.com/omi_backlog_state_transitions_total/',
+    'prometheus.googleapis.com/omi_capture_retry_cap_total/',
+    'prometheus.googleapis.com/omi_record_seal_nojob_',
+    'prometheus.googleapis.com/omi_record_token_lease_',
+    'prometheus.googleapis.com/omi_record_token_late_append_total/',
+    'prometheus.googleapis.com/omi_enrichment_obligation_',
+    'prometheus.googleapis.com/omi_finalization_byok_',
+    'prometheus.googleapis.com/omi_capture_finalization_failures_total/',
+    'prometheus.googleapis.com/omi_capture_finalization_reconciliations_total/',
+    'prometheus.googleapis.com/omi_client_events_total/',
+    'prometheus.googleapis.com/omi_client_device_signal_',
+    'prometheus.googleapis.com/omi_client_journey_accepted_total/',
+    'prometheus.googleapis.com/omi_client_journey_duration_seconds/',
+    'prometheus.googleapis.com/omi_client_journey_terminal_total/',
+    'prometheus.googleapis.com/omi_client_telemetry_rejected_total/',
+    'prometheus.googleapis.com/omi_conversation_summary_vector_upserts_total/',
+    'prometheus.googleapis.com/omi_firestore_documents_per_operation/',
+    'prometheus.googleapis.com/omi_journey_accepted_total/',
+    'prometheus.googleapis.com/omi_journey_latency_seconds/',
+    'prometheus.googleapis.com/omi_journey_terminal_total/',
+    'prometheus.googleapis.com/omi_live_session_transcript_outcome_total/',
+    'prometheus.googleapis.com/omi_owner_recognition_conversations_total/',
+    'prometheus.googleapis.com/omi_queue_oldest_ready_age_seconds/',
+    'prometheus.googleapis.com/omi_queue_oldest_ready_sample_unknown/',
+    'prometheus.googleapis.com/omi_stt_provider_connect_total/',
+    'prometheus.googleapis.com/omi_subscription_events_total/',
+    'prometheus.googleapis.com/omi_translation_cache_ops_total/',
+    'prometheus.googleapis.com/omi_translation_chars_total/',
+    'prometheus.googleapis.com/omi_translation_errors_total/',
+    'prometheus.googleapis.com/omi_translation_latency_seconds/',
+    'prometheus.googleapis.com/omi_translation_requests_total/',
+    'prometheus.googleapis.com/omi_translation_skip_total/',
+    'prometheus.googleapis.com/omi_vertex_managed_25_attempts_total/',
+    'prometheus.googleapis.com/omi_vertex_managed_25_on_demand_responses_total/',
+    'prometheus.googleapis.com/omi_vertex_non_dream_flash_after_cutover_attempts_total/',
+]
+PROD_CLOUD_RUN_SYNC_EXPORTER_PREFIXES = [
+    'prometheus.googleapis.com/omi_batch_timeliness_',
+    'prometheus.googleapis.com/omi_batch_allowance_held_units/',
+    'prometheus.googleapis.com/omi_batch_held_oldest_age_seconds/',
+    'prometheus.googleapis.com/omi_batch_projection_drain_oldest_age_seconds/',
+    'prometheus.googleapis.com/omi_batch_staged_input_clock_invalid_total/',
+    'prometheus.googleapis.com/omi_finalization_pair_',
+    'prometheus.googleapis.com/omi_enrichment_summary_repair_',
+    'prometheus.googleapis.com/omi_batch_record_pending_',
+    'prometheus.googleapis.com/omi_batch_held_expired_total/',
+    'prometheus.googleapis.com/omi_batch_held_expired_units/',
+    'prometheus.googleapis.com/omi_batch_held_expired_observed_at_seconds/',
+    'prometheus.googleapis.com/omi_batch_record_dead_letter_total/',
+    'prometheus.googleapis.com/omi_batch_record_dead_letter_units/',
+    'prometheus.googleapis.com/omi_batch_record_dead_letter_observed_at_seconds/',
+    'prometheus.googleapis.com/omi_backlog_state_transitions_total/',
+    'prometheus.googleapis.com/omi_capture_retry_cap_total/',
+    'prometheus.googleapis.com/omi_record_seal_nojob_',
+    'prometheus.googleapis.com/omi_record_token_lease_',
+    'prometheus.googleapis.com/omi_record_token_late_append_total/',
+    'prometheus.googleapis.com/omi_enrichment_obligation_',
+    'prometheus.googleapis.com/omi_finalization_byok_',
+    'prometheus.googleapis.com/omi_sync_dispatch_attempts_total/',
+    'prometheus.googleapis.com/omi_sync_upload_total/',
+    'prometheus.googleapis.com/omi_sync_transcription_job_total/',
+    'prometheus.googleapis.com/omi_sync_intake',
+    'prometheus.googleapis.com/omi_journey_',
+    'prometheus.googleapis.com/omi_client_journey_',
+    'prometheus.googleapis.com/omi_owner_recognition_conversations_total/',
+    'prometheus.googleapis.com/omi_conversation_relevance_decision_total/',
+    'prometheus.googleapis.com/omi_conversation_summary_vector_upserts_total/',
+    'prometheus.googleapis.com/omi_firestore_documents_per_operation/',
+    'prometheus.googleapis.com/omi_capture_finalization_',
+    'prometheus.googleapis.com/omi_held_content_fleet_snapshot_timestamp_seconds/',
+    'prometheus.googleapis.com/omi_queue_oldest_ready_',
+    'prometheus.googleapis.com/omi_batch_pipeline_census_',
+    'prometheus.googleapis.com/omi_batch_pipeline_fresh_ambient_',
+]
+
 
 @pytest.mark.parametrize(
     ('path', 'project_id', 'service_account'),
@@ -411,7 +497,8 @@ def test_cloud_run_metrics_exporter_is_scoped_and_rate_limited(path, project_id,
     values = yaml.safe_load(path.read_text(encoding='utf-8'))
     metrics = values['stackdriver']['metrics']
     assert values['stackdriver']['projectIds'] == [project_id]
-    assert metrics['prefixes'] == CLOUD_RUN_EXPORTER_PREFIXES
+    expected = DEV_CLOUD_RUN_EXPORTER_PREFIXES if path == CLOUD_RUN_EXPORTER_DEV else PROD_CLOUD_RUN_EXPORTER_PREFIXES
+    assert metrics['prefixes'] == expected
     # stackdriver_exporter silently drops a prefix that starts with another listed one.
     for prefix in metrics['prefixes']:
         assert not any(other != prefix and prefix.startswith(other) for other in metrics['prefixes'])
@@ -436,12 +523,13 @@ def test_cloud_run_metrics_exporter_is_scoped_and_rate_limited(path, project_id,
     ),
     ids=('prod', 'dev'),
 )
-def test_cloud_run_sync_metrics_exporter_imports_only_consumed_families(path, env, project_id):
+def test_cloud_run_sync_metrics_exporter_uses_reviewed_prefixes(path, env, project_id):
     values = yaml.safe_load(path.read_text(encoding='utf-8'))
     metrics = values['stackdriver']['metrics']
     assert values['fullnameOverride'] == f'{env}-omi-cloud-run-sync-metrics-exporter'
     assert values['stackdriver']['projectIds'] == [project_id]
-    assert metrics['prefixes'] == CLOUD_RUN_SYNC_EXPORTER_PREFIXES
+    expected = DEV_CLOUD_RUN_SYNC_EXPORTER_PREFIXES if env == 'dev' else PROD_CLOUD_RUN_SYNC_EXPORTER_PREFIXES
+    assert metrics['prefixes'] == expected
     # stackdriver_exporter silently drops a prefix that starts with another listed one.
     for prefix in metrics['prefixes']:
         assert not any(other != prefix and prefix.startswith(other) for other in metrics['prefixes'])

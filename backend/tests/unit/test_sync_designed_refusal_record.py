@@ -169,6 +169,7 @@ def test_recorder_is_outside_custody_and_capture_is_innermost():
         layers.append(fn.__code__.co_qualname)
         fn = getattr(fn, '__wrapped__', None)
     assert layers == [
+        'observe_upload.<locals>.run',  # utils.sync.stuck_people: reads the final answer, never replaces it
         'records_designed_refusals.<locals>.run',
         'custody_upload.<locals>.run',
         'observe_upload.<locals>.run',

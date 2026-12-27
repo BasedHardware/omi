@@ -3,12 +3,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("check_pipeline_docs.py")
 SPEC = importlib.util.spec_from_file_location("check_pipeline_docs", SCRIPT)
@@ -91,6 +95,69 @@ class PipelineDocsTests(unittest.TestCase):
         docs.TOPIC_BUDGETS["live.md"] = (50, 100)
         size = len(CLEAN_TOPIC.encode())
         self.assertOneError(f"{size} bytes exceeds budget of 100 by {size - 100}")
+
+    def run_main(self, *argv: str, event: str | None = None) -> tuple[int, str]:
+        """Run the CLI on the fixture under one GITHUB_EVENT_NAME, whatever the ambient one is."""
+        _git(self.fx.root, "add", "-A")
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_EVENT_NAME"}
+        if event is not None:
+            env["GITHUB_EVENT_NAME"] = event
+        stderr = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(docs, "repo_root", return_value=self.fx.root),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(stderr),
+        ):
+            return docs.main(list(argv)), stderr.getvalue()
+
+    def fill_topic(self, size: int) -> None:
+        """live.md at exactly `size` bytes against a 2,000-byte budget (PR ceiling 1,900)."""
+        self.fx.write(f"{docs.TOPIC_DIR}/live.md", CLEAN_TOPIC + "x" * (size - len(CLEAN_TOPIC.encode()) - 1) + "\n")
+
+    def test_pr_and_pre_push_stop_at_95_percent_of_a_budget(self) -> None:
+        self.fill_topic(1_900)
+        for event in (None, "pull_request"):
+            self.assertEqual(self.run_main(event=event), (0, ""))
+        self.fill_topic(1_901)
+        for event in (None, "pull_request"):
+            code, message = self.run_main(event=event)
+            self.assertEqual(code, 1)
+            self.assertIn("1901 bytes exceeds the 95 % PR ceiling of 1900 by 1 (budget 2000)", message)
+            self.assertIn("merge-queue composition buffer", message)
+            self.assertIn("Trim this doc before pushing", message)
+
+    def test_events_on_composed_trees_use_the_exact_budget(self) -> None:
+        events = ("merge_group", "push", "schedule", "workflow_dispatch")
+        self.fill_topic(2_000)
+        for event in events:
+            self.assertEqual(self.run_main(event=event), (0, ""))
+        self.fill_topic(2_001)
+        for event in events:
+            code, message = self.run_main(event=event)
+            self.assertEqual(code, 1)
+            self.assertIn("2001 bytes exceeds budget of 2000 by 1", message)
+
+    def test_mode_flags_override_the_event(self) -> None:
+        self.fill_topic(1_950)
+        self.assertEqual(self.run_main("--mode", "hard-cap", event="pull_request")[0], 0)
+        self.assertEqual(self.run_main("--strict-hard-cap")[0], 0)
+        self.assertEqual(self.run_main("--mode", "pr", event="merge_group")[0], 1)
+
+    def test_pr_ceiling_covers_lines_and_the_index(self) -> None:
+        lines = CLEAN_INDEX.count("\n")
+        docs.INDEX_BUDGET = (lines, 2_000)
+        self.assertEqual(self.run_main("--mode", "hard-cap")[0], 0)
+        code, message = self.run_main("--mode", "pr")
+        self.assertEqual(code, 1)
+        self.assertIn(f"{docs.INDEX}: {lines} lines exceeds the 95 % PR ceiling", message)
+
+    def test_over_the_budget_reports_the_budget_once_in_pr_mode(self) -> None:
+        self.fill_topic(2_001)
+        code, message = self.run_main("--mode", "pr")
+        self.assertEqual(code, 1)
+        self.assertIn("2001 bytes exceeds budget of 2000 by 1", message)
+        self.assertNotIn("PR ceiling", message)
 
     def test_sparse_checkout_with_unmaterialized_docs_is_not_fully_checked_out(self) -> None:
         """Stage 1 fast preflights materialize only changed paths; the check must skip, not fail."""

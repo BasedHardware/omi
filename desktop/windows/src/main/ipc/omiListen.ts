@@ -1,6 +1,8 @@
 import { ipcMain, WebContents, webContents } from 'electron'
 import WebSocket from 'ws'
 import {
+  LISTEN_HANDSHAKE_TIMEOUT_MS,
+  LISTEN_RECONNECT_MAX_BYTES,
   PCM_PENDING_MAX_BYTES,
   type BackendSegment,
   type ListenEvent,
@@ -13,6 +15,7 @@ import { isSignLanguageEnabled } from './integrations'
 import { ByokKeyStore } from '../agentKernel/byokStore'
 import { isByokActive, withByokHeaders } from '../../shared/byok'
 import { decodeUidFromIdToken } from '../auth/omiAuth'
+import { recordFallback } from '../observability/fallback'
 
 // Lazy so this module stays import-pure (ByokKeyStore's default path needs
 // app.getPath('userData'), only ready after the app is).
@@ -97,26 +100,17 @@ export function buildListenEndpoint(
 }
 
 // ── Silence keepalive (conversation /v4/listen only) ──────────────────────────
-// The backend closes a /v4/listen socket after 90s with no received data
-// (transcribe.py inactivity_timeout, close 1001). The renderer VAD gate drops
-// silence before feeding, so a quiet stretch ≥90s would silently starve the
-// socket and kill live transcription. During gated silence we send the documented
-// silence keepalive (b'\x00'*320): it resets the backend's last_activity_time
-// WITHOUT advancing the conversation's finished_at, so the socket survives long
-// pauses while the backend's own VAD/lifecycle still decides conversation
-// boundaries (see docs/.../listen_pusher_pipeline.mdx §6). Mac streams ALL audio
-// so its socket never starves; we keep the gate (a tested bandwidth optimization —
-// see soak.ts / run-vad-playback.mjs) and add the keepalive instead.
+// The renderer gates silence. Keep the 90s Listen activity timer alive without
+// inventing samples when this socket's ready event grants text heartbeats.
 const KEEPALIVE_IDLE_MS = 30_000 // send a keepalive after this long with no real audio (well under 90s)
 const SERVICE_CHECK_MS = 15_000 // how often to service the socket (keepalive + watchdog)
 // A conversation socket that receives nothing (not even the ~10s ping) for this
 // long is a dead/half-open connection TCP hasn't reset — force-close it so the
 // client reconnects. Matches the macOS reference (60s stale threshold).
 const WATCHDOG_STALE_MS = 60_000
-// 320 zero bytes = 10ms of 16kHz mono s16le silence — the exact frame the pipeline
-// contract names. Kept as a fresh Buffer per session send is unnecessary (ws copies
-// on send); a shared frozen frame is fine.
-const KEEPALIVE_FRAME = Buffer.alloc(320)
+// Old servers and the kill switch retain the original binary protocol.
+const LEGACY_KEEPALIVE = Buffer.alloc(320)
+const IDLE_HEARTBEAT = JSON.stringify({ type: 'listen_idle_v1' })
 
 /** Pure decision: should this session emit a silence keepalive now? Only the
  *  long-lived conversation socket starves on silence (PTT/transcribe are short and
@@ -145,6 +139,15 @@ export function isSocketStale(
   )
 }
 
+// ── Reconnect buffer (conversation /v4/listen only) ──────────────────────────
+const PCM_BYTES_PER_SECOND = 16000 * 2
+// Replay pace. The first few seconds go at once, so a short drop recovers as before;
+// the rest goes at twice real time, the rate the server itself catches up at. Sent all
+// at once, a long outage would overrun the server's 90s transcription replay window.
+const REPLAY_BURST_BYTES = PCM_PENDING_MAX_BYTES
+const REPLAY_TICK_MS = 500
+const REPLAY_TICK_BYTES = PCM_BYTES_PER_SECOND
+
 type Session = {
   ws: WebSocket
   ownerId: number
@@ -163,6 +166,17 @@ type Session = {
   // We buffer those pre-OPEN chunks (bounded) and flush them on 'open'.
   pending: Buffer[]
   pendingBytes: number
+  // Conversation sessions, unless the kill switch is set: hold audio for the whole
+  // reconnect schedule and replay it paced. False = the short buffer, flushed at once.
+  longReconnectBuffer: boolean
+  // Frames handed to the socket but not yet written out. If the socket dies first
+  // they go back to the front of `pending`; written frames are never sent again.
+  inFlight: Buffer[]
+  // Non-null while a replay is still draining; live audio queues behind it.
+  replayTimer: ReturnType<typeof setInterval> | null
+  // Since the last report: bytes replayed, and bytes dropped at the memory limit.
+  replayedBytes: number
+  droppedBytes: number
   // Epoch ms of the last REAL audio chunk fed (not keepalives). Drives the silence
   // keepalive so a gated-silent conversation socket never starves past 90s.
   lastFeedAt: number
@@ -233,6 +247,11 @@ export function startTestListenSession(sessionId: string, source: 'mic' | 'syste
     translationInFlight: false,
     pending: [],
     pendingBytes: 0,
+    longReconnectBuffer: false,
+    inFlight: [],
+    replayTimer: null,
+    replayedBytes: 0,
+    droppedBytes: 0,
     lastFeedAt: Date.now(),
     lastMessageAt: Date.now(),
     keepaliveTimer: null
@@ -270,11 +289,114 @@ function stopKeepalive(s: Session): void {
   }
 }
 
+function stopReplayTimer(s: Session): void {
+  if (s.replayTimer) clearInterval(s.replayTimer)
+  s.replayTimer = null
+}
+
+const pcmSeconds = (bytes: number): number => Math.round((bytes / PCM_BYTES_PER_SECOND) * 10) / 10
+
+/** Send one audio chunk on the open socket. */
+function sendAudio(s: Session, chunk: Buffer): void {
+  if (!s.longReconnectBuffer) {
+    s.ws.send(chunk)
+    return
+  }
+  s.inFlight.push(chunk)
+  s.ws.send(chunk, (err) => {
+    if (!err && s.inFlight[0] === chunk) s.inFlight.shift()
+  })
+}
+
+/** Drop the oldest buffered audio past the session's memory limit, and count it. */
+function trimPending(s: Session): void {
+  const limit = s.longReconnectBuffer ? LISTEN_RECONNECT_MAX_BYTES : PCM_PENDING_MAX_BYTES
+  while (s.pendingBytes > limit && s.pending.length > 1) {
+    const dropped = s.pending.shift()!
+    s.pendingBytes -= dropped.byteLength
+    if (!s.longReconnectBuffer) continue
+    if (s.droppedBytes === 0) {
+      console.warn(`[omi-listen] reconnect buffer full at ${limit}B — dropping oldest audio`)
+    }
+    s.droppedBytes += dropped.byteLength
+  }
+}
+
+function bufferAudio(s: Session, chunk: Buffer): void {
+  s.pending.push(chunk)
+  s.pendingBytes += chunk.byteLength
+  trimPending(s)
+}
+
+/** Send up to `budget` bytes of buffered audio, oldest first. */
+function replayPending(s: Session, budget: number): void {
+  while (budget > 0 && s.pending.length > 0) {
+    const chunk = s.pending.shift()!
+    s.pendingBytes -= chunk.byteLength
+    s.replayedBytes += chunk.byteLength
+    budget -= chunk.byteLength
+    sendAudio(s, chunk)
+  }
+}
+
+/** Replay buffered audio on a socket that just opened, then keep draining it at a
+ *  bounded pace. Live audio joins the back of the queue until it is empty. */
+function startReplay(id: string, s: Session): void {
+  const finishIfDrained = (): boolean => {
+    if (s.pending.length > 0) return false
+    stopReplayTimer(s)
+    const replayedSeconds = pcmSeconds(s.replayedBytes)
+    const droppedSeconds = pcmSeconds(s.droppedBytes)
+    const report = s.replayedBytes > PCM_PENDING_MAX_BYTES || s.droppedBytes > 0
+    s.replayedBytes = 0
+    s.droppedBytes = 0
+    if (!report) return true
+    console.log(`[omi-listen] replayed ${id} ${replayedSeconds}s dropped=${droppedSeconds}s`)
+    if (droppedSeconds > 0) recordDropped('buffer_full', droppedSeconds)
+    emit(s.ownerId, { sessionId: id, kind: 'replayed', replayedSeconds, droppedSeconds })
+    return true
+  }
+  replayPending(s, REPLAY_BURST_BYTES)
+  if (finishIfDrained()) return
+  s.replayTimer = setInterval(() => {
+    // A slow uplink: leave the audio here, where it is bounded, until the socket catches up.
+    if (s.ws.readyState !== WebSocket.OPEN || s.ws.bufferedAmount > REPLAY_BURST_BYTES) return
+    replayPending(s, REPLAY_TICK_BYTES)
+    finishIfDrained()
+  }, REPLAY_TICK_MS)
+}
+
+function recordDropped(reason: 'buffer_full' | 'session_stopped', droppedSeconds: number): void {
+  recordFallback({
+    component: 'stt_live_session',
+    from: 'live',
+    to: 'none',
+    reason,
+    outcome: 'degraded',
+    droppedSeconds
+  })
+}
+
 /** The one way a session dies early: mark closed, drop buffers, remove from the
  *  map, close the socket. Shared by replace/supersede/stop so Session cleanup
- *  can't drift between call sites. */
-function killSession(id: string, s: Session, why: string): void {
+ *  can't drift between call sites. Returns the seconds of audio lost with it. */
+function killSession(id: string, s: Session, why: string): number {
   console.log(`[omi-listen] ${why} ${id} mode=${s.mode} (readyState=${s.ws.readyState})`)
+  stopReplayTimer(s)
+  let lostBytes = 0
+  if (s.longReconnectBuffer) {
+    lostBytes = s.droppedBytes
+    if (s.ws.readyState === WebSocket.OPEN) {
+      // Stopped mid-replay: queue the rest ahead of the close frame. Pacing it would
+      // keep this socket open beside the next conversation's, which the backend
+      // cannot tell apart for one user.
+      replayPending(s, Infinity)
+    } else {
+      lostBytes += s.pendingBytes
+      for (const frame of s.inFlight) lostBytes += frame.byteLength
+    }
+    if (lostBytes > 0) recordDropped('session_stopped', pcmSeconds(lostBytes))
+  }
   s.closed = true
   s.pending = []
   s.pendingBytes = 0
@@ -285,6 +407,7 @@ function killSession(id: string, s: Session, why: string): void {
   } catch {
     /* ignore */
   }
+  return pcmSeconds(lostBytes)
 }
 
 function startSession(args: ListenStartArgs, owner: WebContents): void {
@@ -343,8 +466,15 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
   // PTT is header-auth only (no uid query param, matching the macOS client) since
   // there's no per-uid conversation to key.
 
+  const longReconnectBuffer =
+    resumed?.longReconnectBuffer ?? (mode === 'conversation' && args.longReconnectBuffer !== false)
+  const headers = byokSttHeaders(buildListenHeaders(args.token, args.deviceIdHash))
+  if (mode === 'conversation') headers['X-Listen-Idle'] = 'v1'
+  // A reconnect reuses Session and its replay queue, but negotiates afresh.
+  let textHeartbeat = false
   const ws = new WebSocket(url, {
-    headers: byokSttHeaders(buildListenHeaders(args.token, args.deviceIdHash))
+    headers,
+    ...(longReconnectBuffer ? { handshakeTimeout: LISTEN_HANDSHAKE_TIMEOUT_MS } : {})
   })
   ws.binaryType = 'arraybuffer'
   if (resumed) {
@@ -362,6 +492,11 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
     translationInFlight: false,
     pending: [],
     pendingBytes: 0,
+    longReconnectBuffer,
+    inFlight: [],
+    replayTimer: null,
+    replayedBytes: 0,
+    droppedBytes: 0,
     lastFeedAt: Date.now(),
     lastMessageAt: Date.now(),
     keepaliveTimer: null
@@ -380,15 +515,19 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
       console.log(
         `[omi-listen] flush ${args.sessionId} ${session.pending.length} pre-connect chunk(s) (${session.pendingBytes}B)`
       )
-      for (const chunk of session.pending) {
-        try {
-          ws.send(chunk)
-        } catch {
-          /* ignore */
+      if (session.longReconnectBuffer) {
+        startReplay(args.sessionId, session)
+      } else {
+        for (const chunk of session.pending) {
+          try {
+            ws.send(chunk)
+          } catch {
+            /* ignore */
+          }
         }
+        session.pending = []
+        session.pendingBytes = 0
       }
-      session.pending = []
-      session.pendingBytes = 0
     }
     // Reset the idle/liveness clocks at connect (a slow handshake shouldn't count
     // as silence) and start servicing the long-lived conversation socket.
@@ -396,7 +535,7 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
     session.lastMessageAt = Date.now()
     if (mode === 'conversation' && !session.keepaliveTimer) {
       session.keepaliveTimer = setInterval(
-        () => serviceConversationSocket(session),
+        () => serviceConversationSocket(session, textHeartbeat),
         SERVICE_CHECK_MS
       )
       session.keepaliveTimer.unref?.() // never keep the process alive just to service a socket
@@ -464,6 +603,9 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
     }
     if (json && typeof json === 'object' && 'type' in (json as object)) {
       const obj = json as Record<string, unknown>
+      if (obj.type === 'service_status' && obj.status === 'ready') {
+        textHeartbeat = obj.idle_heartbeat === 'v1'
+      }
       const event: ListenEvent = { type: String(obj.type), raw: obj }
       emit(session.ownerId, { sessionId: args.sessionId, kind: 'event', event })
     }
@@ -486,6 +628,14 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
     if (session.closed || session.ws !== ws) return
     session.closed = true
     stopKeepalive(session)
+    stopReplayTimer(session)
+    if (session.inFlight.length > 0) {
+      // Never written to the socket, so older than everything still pending.
+      for (const frame of session.inFlight) session.pendingBytes += frame.byteLength
+      session.pending = [...session.inFlight, ...session.pending]
+      session.inFlight = []
+      trimPending(session)
+    }
     // Conversation: keep the Session and its buffered PCM for the reconnect
     // (listenStop / killSession still delete). PTT and transcribe end here.
     if (mode !== 'conversation') sessions.delete(args.sessionId)
@@ -502,20 +652,18 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
   })
 }
 
-/** Periodic service for a conversation socket: first the watchdog (force-close a
- *  dead/half-open socket so the client reconnects), then the silence keepalive
- *  (b'\x00'*320 during gated silence so the backend's 90s inactivity timer never
- *  fires). Keepalives are NOT counted in listenStats — they're transport padding,
- *  not fed audio, so the soak/gate harnesses still see a flat byte delta across
- *  silence. */
-function serviceConversationSocket(s: Session): void {
+/** Watchdog first. Idle control never enters the PCM counters or replay queue. */
+function serviceConversationSocket(s: Session, textHeartbeat: boolean): void {
   if (s.closed) return
   if (isSocketStale(s.mode, s.ws.readyState, Date.now() - s.lastMessageAt)) {
     console.log(
       `[omi-listen] watchdog: no data for ${Date.now() - s.lastMessageAt}ms — forcing reconnect`
     )
     try {
-      s.ws.close(1000, 'watchdog: stale')
+      // A dead peer never answers a close frame, so close() would hold the reconnect
+      // for ws's 30s close timeout.
+      if (s.longReconnectBuffer) s.ws.terminate()
+      else s.ws.close(1000, 'watchdog: stale')
     } catch {
       /* ignore — close handler still fires */
     }
@@ -523,7 +671,7 @@ function serviceConversationSocket(s: Session): void {
   }
   if (!shouldSendKeepalive(s.mode, s.ws.readyState, Date.now() - s.lastFeedAt)) return
   try {
-    s.ws.send(KEEPALIVE_FRAME)
+    s.ws.send(textHeartbeat ? IDLE_HEARTBEAT : LEGACY_KEEPALIVE)
   } catch {
     /* ignore — a failing send means the socket is already dying; close will fire */
   }
@@ -535,20 +683,20 @@ function feedSession(sessionId: string, pcm: ArrayBuffer): void {
   recordFed(s.mode, s.source, pcm.byteLength)
   s.lastFeedAt = Date.now()
   if (s.ws.readyState === WebSocket.OPEN) {
-    s.ws.send(pcm)
+    // Mid-replay, live audio waits its turn behind the older buffered audio.
+    if (s.replayTimer) bufferAudio(s, Buffer.from(pcm))
+    else sendAudio(s, Buffer.from(pcm))
     return
   }
   // Still connecting, or a closed conversation socket awaiting its reconnect:
   // buffer so that speech isn't dropped. The next 'open' flushes these. Bounded —
   // drop oldest past the cap. (The E2E stub is CLOSED but not `closed`: it counts only.)
-  if (s.ws.readyState === WebSocket.CONNECTING || (s.closed && s.mode === 'conversation')) {
-    const chunk = Buffer.from(pcm)
-    s.pending.push(chunk)
-    s.pendingBytes += chunk.byteLength
-    while (s.pendingBytes > PCM_PENDING_MAX_BYTES && s.pending.length > 1) {
-      const dropped = s.pending.shift()!
-      s.pendingBytes -= dropped.byteLength
-    }
+  if (
+    s.longReconnectBuffer || // includes CLOSING
+    s.ws.readyState === WebSocket.CONNECTING ||
+    (s.closed && s.mode === 'conversation')
+  ) {
+    bufferAudio(s, Buffer.from(pcm))
   }
 }
 
@@ -573,11 +721,12 @@ function finalizeSession(sessionId: string): void {
   }
 }
 
-function stopSession(sessionId: string, ownerId?: number): void {
-  if (ownerId !== undefined && sessionOwners.get(sessionId) !== ownerId) return
+function stopSession(sessionId: string, ownerId?: number): number {
+  if (ownerId !== undefined && sessionOwners.get(sessionId) !== ownerId) return 0
   const s = sessions.get(sessionId)
-  if (s) killSession(sessionId, s, 'stop')
+  const lostSeconds = s ? killSession(sessionId, s, 'stop') : 0
   sessionOwners.delete(sessionId)
+  return lostSeconds
 }
 
 /** Close every session owned by a webContents that no longer exists — a crashed
@@ -612,7 +761,7 @@ export function registerOmiListenHandlers(canStartSession: (ownerId: number) => 
     startSession(args, e.sender)
   })
   ipcMain.handle('omi-listen:stop', (e, sessionId: string) => {
-    stopSession(sessionId, e.sender.id)
+    return stopSession(sessionId, e.sender.id)
   })
   // `on` (not `handle`) — feed is fire-and-forget to keep audio throughput cheap.
   ipcMain.on('omi-listen:feed', (e, sessionId: string, pcm: ArrayBuffer) => {

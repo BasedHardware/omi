@@ -292,6 +292,16 @@ def test_due_boundary_is_inclusive_and_default_limit_applies(h):
     assert h.store.due('retry', -1.0) == []
 
 
+def test_due_records_returns_clocks_and_reads_past_seal_wakes(h):
+    clocks = {'wake-b': 0, 'wake-a': 0, 'old': 1.0, 'new': 2.0, 'future': 100.0}
+    put_all(
+        h, [('jobs', key, job(h, key, state='record_pending', available_at=clock)) for key, clock in clocks.items()]
+    )
+    assert h.store.due_records(50.0) == [('wake-a', 0), ('wake-b', 0), ('old', 1.0), ('new', 2.0)]
+    assert h.store.due_records(50.0, 1) == [('wake-a', 0)]
+    assert h.store.due_records(50.0, above=0) == [('old', 1.0), ('new', 2.0)]
+
+
 def test_due_rejects_non_recoverable_states(h):
     with pytest.raises(ValueError):
         h.store.due('ready', 1.0)
@@ -2134,6 +2144,21 @@ def test_state_census_counts_only_pending_missing_null_or_unknown_rows(h, monkey
         census_only.setattr(client._firestore_api, 'run_query', forbid_document_reads)
         census_only.setattr(client._firestore_api, 'batch_get_documents', forbid_document_reads)
         assert census(client.transaction(read_only=True), client, collection) == 3
+
+
+def test_transactional_fresh_cursor_is_exclusive_and_orders_ties(h):
+    rows = [
+        job(h, segment, merge_pending=True, fresh_capture=segment != 'b', state=state)
+        for segment, state in [('a', 'result_ready'), ('b', 'result_ready'), ('c', 'leased'), ('d', 'result_ready')]
+    ]
+    put_all(h, [('jobs', row['segment_id'], row) for row in rows])
+
+    def following(segment):
+        return h.store.run(lambda tx: tx.fresh_first_pending(rows[0]['owner_key'], after=(1.0, segment)))
+
+    assert following('a')['segment_id'] == 'c'
+    assert following('c')['segment_id'] == 'd'
+    assert following('d') is None
 
 
 def test_transactional_fresh_first_sees_ready_past_40_unready_rows_and_terminal_states(h):

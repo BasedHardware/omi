@@ -36,6 +36,8 @@ def _setup_mock_db(
     managed: bool = True,
     byok_active: bool = False,
 ):
+    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     mock_conversations = {
         CONV_LOCKED_1: {
             "id": CONV_LOCKED_1,
@@ -340,7 +342,7 @@ def test_list_defers_heal_while_destructive_gate_runs(monkeypatch, caplog):
     monkeypatch.setattr(conversations_db, 'get_conversations_without_photos', list_rows)
     monkeypatch.setattr(recovery, 'external_write_fence', blocked_fence)
     with _http_client() as client:
-        response = client.get('/v1/conversations?offset=4')
+        response = client.get('/v1/conversations?offset=4&limit=50')
         assert response.status_code == 200, response.text
         assert [(row['id'], row['is_locked']) for row in response.json()] == [
             (CONV_LOCKED_1, True),
@@ -353,11 +355,11 @@ def test_list_defers_heal_while_destructive_gate_runs(monkeypatch, caplog):
         assert not updated and rows[CONV_LOCKED_1]['is_locked']
 
         monkeypatch.setenv('CONVERSATIONS_LIST_LOCK_HEAL', 'off')
-        assert client.get('/v1/conversations?offset=4').status_code == 503
+        assert client.get('/v1/conversations?offset=4&limit=50').status_code == 503
 
         monkeypatch.delenv('CONVERSATIONS_LIST_LOCK_HEAL')
         monkeypatch.setattr(recovery, 'external_write_fence', fake_context_manager)
-        response = client.get('/v1/conversations?offset=4')
+        response = client.get('/v1/conversations?offset=4&limit=50')
         assert response.status_code == 200, response.text
         assert response.json()[0]['is_locked'] is False
         assert updated == {CONV_LOCKED_1: {'is_locked': False}}
@@ -374,10 +376,17 @@ def test_truncated_list_does_not_heal_locked_rows(monkeypatch, wall_budget):
 
     monkeypatch.setattr(conversations_db, 'get_conversations_without_photos', list_rows)
     with _http_client() as client:
-        response = client.get('/v1/conversations?offset=4')
+        response = client.get('/v1/conversations?offset=4&limit=50')
     assert response.status_code == 200, response.text
     assert response.headers['X-Omi-List-Truncated'] == 'true'
     assert response.json()[0]['is_locked'] is True
+    assert not updated
+
+    with _http_client() as client:
+        large = client.get('/v1/conversations?offset=4')
+    assert large.status_code == 429
+    assert large.headers['Retry-After'] == '2'
+    assert 'X-Omi-Next-Cursor' not in large.headers
     assert not updated
 
 

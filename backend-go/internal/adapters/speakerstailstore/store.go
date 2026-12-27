@@ -1,4 +1,4 @@
-// Package speakerstailstore implements the dark speaker and journal ports.
+// Package speakerstailstore implements the dark speaker ports.
 package speakerstailstore
 
 import (
@@ -13,25 +13,23 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type row = map[string]any
 
 // Store binds tenant transactions to explicitly supplied external services.
 type Store struct {
-	Docs          *docstore.Store
-	Redis         *redisx.Client
-	Clock         clock.Clock
-	Evidence      Evidence
-	Audio         Audio
-	Effects       Effects
-	Archive       Archive
-	Stage, Bucket string
-	CacheFailure  func()
+	Docs         *docstore.Store
+	Redis        *redisx.Client
+	Clock        clock.Clock
+	Evidence     Evidence
+	Audio        Audio
+	Effects      Effects
+	CacheFailure func()
 }
 
 var _ api.Speakers = (*Store)(nil)
-var _ api.Journal = (*Store)(nil)
 
 // Evidence owns entitlement-aware ranking and binding of issued owner excerpts.
 type Evidence interface {
@@ -152,13 +150,33 @@ func get(tx *docstore.Tx, uid string, path ...string) (docstore.Ref, row, error)
 	return ref, m, nil
 }
 
+// conversation refuses what the owner cannot see. A raw recording can still hold deleted words.
+// Python admits one while it is live and trims the answer (speaker_assignment_access.py); port
+// that before these routes serve a phone.
 func conversation(tx *docstore.Tx, uid, id string) (docstore.Ref, row, error) {
 	ref, m, err := get(tx, uid, "conversations", id)
 	if err != nil {
 		return ref, nil, err
 	}
-	if len(m) == 0 || m["deleted"] == true {
+	_, marker, err := get(tx, uid, "deleted_conversations", id)
+	if err != nil {
+		return ref, nil, err
+	}
+	if len(m) == 0 || m["deleted"] == true || m["recording"] == true || len(marker) > 0 || playback.Quarantined(m) {
 		return ref, nil, api.ErrMissing
+	}
+	for _, key := range markerIDs(id, m) {
+		marker, err := docstore.Doc("users", uid, "deleted_conversations", key)
+		if err != nil {
+			return ref, nil, err
+		}
+		gone, err := tx.Get(marker, &struct{}{})
+		if err != nil {
+			return ref, nil, err
+		}
+		if gone {
+			return ref, nil, api.ErrMissing
+		}
 	}
 	if m["is_locked"] == true {
 		return ref, nil, api.ErrLocked
@@ -218,7 +236,7 @@ func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, er
 	uid := c.Tenant()
 	src := ClipSource{Window: w}
 	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
-		ref, e := docstore.Doc("users", uid, "conversations", w.ConversationID)
+		ref, _, e := conversation(tx, uid, w.ConversationID)
 		if e != nil {
 			return e
 		}
@@ -226,12 +244,6 @@ func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, er
 		version, e := tx.GetVersion(ref, &m)
 		if e != nil {
 			return e
-		}
-		if version.IsZero() || m["deleted"] == true {
-			return api.ErrMissing
-		}
-		if m["is_locked"] == true {
-			return api.ErrLocked
 		}
 		if (w.PromptID == nil) != (w.EvidenceID == nil) {
 			return api.ErrStale

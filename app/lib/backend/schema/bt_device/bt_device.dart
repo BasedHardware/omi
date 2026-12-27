@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
+import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/connectors/fieldy_connection.dart';
@@ -626,6 +627,8 @@ class BtDevice {
 
   bool get isBeeFirmwareUnsupported {
     if (type != DeviceType.bee) return false;
+    // Encrypted firmware works once this bracelet's audio key has been imported.
+    if (BeeKeyStore.hasKeyCached(id)) return false;
     final fw = firmwareRevision;
     if (fw.isEmpty) return false;
     final parts = fw.split('.');
@@ -689,11 +692,8 @@ class BtDevice {
         return _unverifiedFirmwareNote('PLAUD');
 
       case DeviceType.bee:
-        if (isBeeFirmwareUnsupported) {
-          return 'Your $name is running firmware v$firmwareRevision which uses encrypted audio that Omi cannot process.\n\n'
-              'Please downgrade your Bee firmware to a version below 0.6.1 for compatibility with Omi.\n\n'
-              'Audio capture will not work with the current firmware.';
-        }
+        // Encrypted firmware without a key gets the localized
+        // l10n.beeFirmwareNeedsKey from the pairing screen instead of this note.
         return 'Your $name\'s current firmware works great with Omi.\n\n'
             'We recommend keeping your current firmware and not updating through the Bee app, as newer versions may affect compatibility.\n\n'
             'For the best experience, please keep your current firmware version.';

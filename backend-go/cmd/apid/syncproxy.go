@@ -28,7 +28,7 @@ func syncProxy(mode SelectionMode) *apix.UploadProxy {
 			p.Out.Header.Del("X-Serverless-Authorization")
 		},
 		ErrorLog:     slog.NewLogLogger(slog.DiscardHandler, slog.LevelError),
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusServiceUnavailable) },
+		ErrorHandler: apix.UploadUnreachable,
 	}}
 }
 

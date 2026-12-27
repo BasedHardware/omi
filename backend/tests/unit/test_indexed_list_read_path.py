@@ -88,6 +88,10 @@ class Db:
     def collection(self, path):
         return Query(self)
 
+    def get_all(self, refs, **kwargs):
+        assert kwargs.get('field_paths') == ['id']
+        return [SimpleNamespace(id=ref.id, exists=False) for ref in refs]
+
 
 def _row(memory_id, *, processing='processed', status='active', required=False, **overrides) -> dict[str, Any]:
     return dict(

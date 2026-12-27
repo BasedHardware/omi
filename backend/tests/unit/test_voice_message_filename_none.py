@@ -13,7 +13,7 @@ import importlib.util
 import os
 import sys
 import types
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.routing import APIRoute
@@ -145,7 +145,9 @@ def _call(upload_file):
     async def run_blocking(_executor, func, *args, **kwargs):
         return func(*args, **kwargs)
 
-    with patch.object(mod, 'run_blocking', run_blocking):
+    with patch.object(mod, 'run_blocking', run_blocking), patch.object(
+        mod.server_text, 'refused_async', AsyncMock(return_value=False)
+    ):
         return asyncio.run(mod.transcribe_voice_message(request=request, uid='u1', x_app_platform='ios'))
 
 

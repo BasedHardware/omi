@@ -64,9 +64,11 @@ type Batch struct {
 	Files                                                                []File
 	JobID, ContentID, Conversation, Session, Repair, EndID, Device, Lane string
 	Start, End                                                           *float64
-	Received                                                             time.Time
-	Objects                                                              []Object
-	Headers                                                              map[string][]string
+	// Platform is the normalized X-App-Platform, which the new conversation stores.
+	Platform string
+	Received time.Time
+	Objects  []Object
+	Headers  map[string][]string
 }
 
 // Status describes a durable worker receipt.
@@ -187,7 +189,10 @@ type Ports struct {
 	Fallback func(reason string)
 	// Polled, when set, counts a status poll past validation and whether it was throttled
 	// (Python omi_sync_job_poll_requests_total and omi_sync_job_poll_throttled_total).
-	Polled                              func(throttled bool)
+	Polled func(throttled bool)
+	// RetryMarked, when set, counts what the phone sees of an upload 503
+	// (Python omi_sync_upload_retry_mark_total).
+	RetryMarked                         func(method, outcome, client, reason string)
 	Aux                                 Auxiliary
 	Clock                               clock.Clock
 	Secret                              []byte

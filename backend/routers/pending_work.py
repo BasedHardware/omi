@@ -1,7 +1,9 @@
 """Filter-independent processing projection and owner-only recovery endpoints."""
 
 from __future__ import annotations
+from utils.conversations import recording_retry
 from utils.conversations.layer import read_product as read_product_conversation
+from utils.conversations.media_disclosure import refuse_deleted_text
 
 import hashlib
 import logging
@@ -78,12 +80,15 @@ def run_claimed_retry(
     background_tasks: BackgroundTasks,
     *,
     first_party_only: bool = False,
+    automatic: bool = False,
 ) -> None:
     """Run one owned claim and finish it; the attention Retry and the automatic retry share it.
 
+    ``automatic`` says nobody asked for this run, so an old conversation gets no new tasks.
+
     Existing reprocess is synchronous. Share its implementation, preserving speaker learning.
     """
-    from routers.conversations import execute_reprocess
+    from routers.conversations import execute_reprocess, read_card
     from database import conversations as conversations_db
     from utils.conversations.factory import deserialize_conversation
 
@@ -98,7 +103,8 @@ def run_claimed_retry(
             operation['state'] = 'succeeded'
             return
         conversation = deserialize_conversation(raw)
-        if not store.owns_live_claim(uid, operation):
+        card = read_card(uid, conversation.id, raw)
+        if card.view is None or card.holds_deleted or not store.owns_live_claim(uid, operation):
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'
             return
@@ -118,6 +124,8 @@ def run_claimed_retry(
                 background_tasks,
                 None,
                 first_party_only=first_party_only,
+                automatic_retry=automatic,
+                before_persist=refuse_deleted_text(uid, conversation.id, raw),
             )
         finally:
             if deadline is not None:
@@ -135,7 +143,13 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
     if not snapshot.exists:
         raise HTTPException(status_code=404, detail='Attention item not found')
     try:
-        return store.claim(uid, (snapshot.to_dict() or {})['conversation_id'], item_id, idempotency_key=idempotency_key)
+        return store.claim(
+            uid,
+            (snapshot.to_dict() or {})['conversation_id'],
+            item_id,
+            idempotency_key=idempotency_key,
+            recording_release=recording_retry.release,
+        )
     except store.ClaimRejected as error:
         if str(error) == 'not_found':
             raise HTTPException(status_code=404, detail='Attention item not found') from error
@@ -194,6 +208,7 @@ def retry_all(
                     uid,
                     store.items_ref(uid).document(item['id']),
                     staged_writes=writes,
+                    recording_release=recording_retry.release,
                     idempotency_key='batch:' + request.idempotency_key,
                 )
             except store.ClaimRejected:

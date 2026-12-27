@@ -19,17 +19,23 @@ if ! jq -e --arg sha "$GITHUB_SHA" '
       image_tag: "", image_reference: "", helm_revision: "",
       stt_service_models: "", translation_service_models: "", listen_edge_image_digest: "",
       listend_source_sha: "", listend_image: "", listend_receiver_image: "",
-      listend_install_run: "", mode: ""
+      listend_install_run: "", listend_guard: "", mode: ""
     } as $defaults
   | ($i | type == "object")
   and (($i | keys) - ($defaults | keys) == [])
   and ($i.environment == "prod" and $i.branch == "main" and $i.expected_sha == $sha)
   and ((($defaults + $i) | del(.mode, .helm_revision, .listend_source_sha, .listend_image,
-                               .listend_receiver_image, .listend_install_run)) ==
+                               .listend_receiver_image, .listend_install_run, .listend_guard)) ==
        ($defaults | del(.mode, .helm_revision, .listend_source_sha, .listend_image,
-                         .listend_receiver_image, .listend_install_run)))
+                         .listend_receiver_image, .listend_install_run, .listend_guard)))
+  and (if $i.mode == "listend-edge-one" or $i.mode == "listend-edge-zero" then
+         ("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:[1-9][0-9]{0,18}:[1-9][0-9]{9}:[a-f0-9]{32}:[a-f0-9]{64}" as $arm
+          | if $i.mode == "listend-edge-one" then
+              (($defaults + $i).helm_revision == "" and ($i.listend_guard | test($arm + "\\z")))
+            else ($i.listend_guard | test($arm + ":[1-9][0-9]{0,19}:[a-f0-9]{40}\\z")) end)
+       else ($defaults + $i).listend_guard == "" end)
   and (if $i.mode == "listend-edge-one" or $i.mode == "listend-edge-zero" or $i.mode == "listend-image" then
-         ($i.helm_revision | test("^[1-9][0-9]{0,8}\\z"))
+         ($i.mode == "listend-edge-one" or ($i.helm_revision | test("^[1-9][0-9]{0,8}\\z")))
          and ($i.listend_source_sha | test("^[0-9a-f]{40}\\z"))
          and ($i.listend_image | test("^gcr[.]io/based-hardware/listend@sha256:[0-9a-f]{64}\\z"))
          and (($defaults + $i) | .listend_receiver_image == "" and .listend_install_run == "")

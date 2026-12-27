@@ -36,6 +36,7 @@ on:
         options:
           - release_now
           - force_release
+          - draft_beta
       next_version:
         description: 'Optional explicit version to tag (for example, 1.2.0)'
         required: false
@@ -78,24 +79,20 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Windows clients since #10610 fail closed without this production route.
-      # Probe BOTH channels that real clients can request: beta (opt-in) and
-      # stable (the default for fresh installs and un-toggled settings). The
-      # backend never falls stable through to beta, so a beta-only probe passing
-      # while stable 404s would still ship a broken default cohort.
+      # Windows clients since #10610 fail closed without this route on their API origin.
+      # Even on a Beta build, updates default to stable until the user opts
+      # into beta updates. Check both channels on both profile origins.
       #
       # Break-glass: the probe is skipped only when the dispatcher supplies the
       # literal confirmation sentinel "I ACKNOWLEDGE THE ROUTE IS REQUIRED" plus a
       # tracking-issue/reason. An empty or arbitrary value still runs the probe.
       # The sentinel is checked through an env var (not direct interpolation) so
       # operator-supplied reason text is treated as data, not shell syntax.
-      - name: Probe production Windows update-feed (beta + stable)
+      - name: Probe both Windows update-feed origins and channels
         if: ${{ !contains(github.event.inputs.bypass_update_feed_probe_reason, 'I ACKNOWLEDGE THE ROUTE IS REQUIRED') }}
         shell: bash
         run: |
-          python3 .github/scripts/probe_windows_update_feed.py \
-            --channel beta \
-            --channel stable
+          python3 .github/scripts/probe_windows_update_feed.py --release-profiles
 
       - name: Probe bypassed (audited emergency release)
         if: ${{ contains(github.event.inputs.bypass_update_feed_probe_reason, 'I ACKNOWLEDGE THE ROUTE IS REQUIRED') }}
@@ -111,13 +108,18 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_MODE: ${{ github.event.inputs.release_mode || 'release_now' }}
+          RELEASE_MODE: ${{ inputs.release_mode }}
           NEXT_VERSION: ${{ github.event.inputs.next_version || '' }}
         shell: bash
         run: |
           set -euo pipefail
 
           set_output() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
+
+          case "$RELEASE_MODE" in
+            draft_beta|release_now|force_release) ;;
+            *) echo "Unknown release mode" >&2; exit 1 ;;
+          esac
 
           # --- Latest Windows release tag (source of truth for the version) ---
           LATEST=$(git tag -l 'v*-windows' | sort -V | tail -1)
@@ -167,6 +169,14 @@ jobs:
           if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
             echo "Tag ${RELEASE_TAG} already exists — aborting to avoid clobbering a release." >&2
             exit 1
+          fi
+
+          # A QA draft must not push a version, tag, sync PR, or retire another PR.
+          if [ "$RELEASE_MODE" = "draft_beta" ]; then
+            set_output should_release true
+            set_output version "$VERSION"
+            set_output release_tag "$RELEASE_TAG"
+            exit 0
           fi
 
           # --- Stamp package.json and tag that commit ---
@@ -237,10 +247,10 @@ jobs:
       run:
         working-directory: desktop/windows
     steps:
-      - name: Checkout release tag
+      - name: Checkout release tag or draft source
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.plan-and-tag.outputs.release_tag }}
+          ref: ${{ inputs.release_mode == 'draft_beta' && github.sha || needs.plan-and-tag.outputs.release_tag }}
 
       # Re-probe at publish time: if build-and-publish is retried (re-run failed
       # jobs), GitHub Actions reuses the cached plan-and-tag outputs and does not
@@ -250,14 +260,12 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.x'
-      - name: Re-probe production Windows update-feed before publish
+      - name: Re-probe both Windows update-feed origins and channels before publish
         if: ${{ !contains(github.event.inputs.bypass_update_feed_probe_reason, 'I ACKNOWLEDGE THE ROUTE IS REQUIRED') }}
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
-          python .github/scripts/probe_windows_update_feed.py \
-            --channel beta \
-            --channel stable
+          python .github/scripts/probe_windows_update_feed.py --release-profiles
 
       - uses: pnpm/action-setup@v6
         with:
@@ -272,9 +280,19 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Provision Beta .env (dev memory serving plane)
+      - name: Stamp draft version on the runner
+        if: inputs.release_mode == 'draft_beta'
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan-and-tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node -e "const fs=require('fs'),j=require('./package.json');j.version=process.env.VERSION;fs.writeFileSync('package.json',JSON.stringify(j,null,2)+'\n');"
+
+      - name: Provision production services for Windows Beta
         shell: pwsh
-        run: Copy-Item .env.beta.example .env
+        run: Copy-Item .env.example .env
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -343,6 +361,9 @@ jobs:
         # GH_TOKEN; the real upload happens in the explicit `gh release` step below.
         run: pnpm build:win
 
+      - name: Verify packaged Windows API origins
+        run: node scripts/verify-release-origins.mjs dist/win-unpacked/resources/app.asar
+
       - name: Verify Windows installer and update manifest
         shell: pwsh
         env:
@@ -365,10 +386,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python ../../.github/scripts/verify_windows_release.py dist $env:VERSION
 
-      - name: Publish prerelease (beta) GitHub Release
+      - name: Create beta draft or publish prerelease
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_MODE: ${{ inputs.release_mode }}
           RELEASE_TAG: ${{ needs.plan-and-tag.outputs.release_tag }}
           VERSION: ${{ needs.plan-and-tag.outputs.version }}
           SIGNED: ${{ steps.signing.outputs.signed }}
@@ -385,10 +407,14 @@ jobs:
 
           Install: download and run the \`.exe\`. Installed apps auto-update through \`/v2/desktop/update-feed/windows\` (beta when Settings → Receive beta updates is on; otherwise stable)."
 
-          # With explicit assets gh stages a draft, uploads, then publishes.
+          case "$RELEASE_MODE" in
+            draft_beta) flags=(--draft --target "$GITHUB_SHA") ;;
+            release_now|force_release) flags=(--verify-tag) ;;
+            *) echo "Unknown release mode" >&2; exit 1 ;;
+          esac
           # Never replace an existing release (including an owner-pinned installer).
           installer="dist/Omi-for-Windows-Setup-${VERSION}.exe"
-          gh release create "$RELEASE_TAG" --verify-tag --prerelease \
+          gh release create "$RELEASE_TAG" "${flags[@]}" --prerelease \
             --title "Omi for Windows ${VERSION} (beta)" \
             --notes "$NOTES" \
             "$installer" "$installer.blockmap" dist/omi-setup.exe dist/latest.yml

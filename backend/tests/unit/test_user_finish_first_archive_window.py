@@ -141,7 +141,7 @@ def test_committed_audio_is_not_uncommitted():
     assert not server_batch.user_finish_admits('uid-1', committed, NOW)
 
 
-def _worker(monkeypatch, first, later):
+def _worker(monkeypatch, first, later, *, persist_capture=False):
     """Run the finalizer over ``first``; each later read returns the next of ``later``."""
     calls, reads = [], list(later)
 
@@ -157,6 +157,8 @@ def _worker(monkeypatch, first, later):
             return True
         if function is finalizer.lifecycle_service.complete_server_batch_capture:
             calls.append(('complete', args[2]))
+            if persist_capture:
+                return function(*args, **kwargs)
             return 'completed'
         if function is jobs.mark_finalization_retryable:
             calls.append('defer')
@@ -322,7 +324,7 @@ async def test_open_archive_parks_then_processes_late_audio(monkeypatch, audio_r
     job_id = job_path[1]
     started = NOW - jobs.LIVE_ARCHIVE_FAST_RECHECK_WINDOW
     db.rows[job_path].update(live_archive_wait_started_at=started, dispatch_generation=5)
-    db.rows[ROW]['server_batch_audio_received'] = audio_received
+    db.rows[ROW].update(server_batch_audio_received=audio_received, private_cloud_sync_enabled=True)
     row_before = dict(db.rows[ROW])
     _worker(monkeypatch, db.rows[ROW], [])
 
@@ -354,15 +356,25 @@ async def test_open_archive_parks_then_processes_late_audio(monkeypatch, audio_r
         'server_batch_audio_end': 38.0,
     }
     db.rows[ROW] = committed
-    calls = _worker(monkeypatch, committed, [])
-    monkeypatch.setattr(jobs, 'mark_finalization_completed', lambda *args, **kwargs: True)
+    monkeypatch.setattr(jobs, 'stop_quiet_check_for_conversation', lambda *args, **kwargs: None)
+    monkeypatch.setattr(jobs, 'invalidate_people_stats_cache', lambda *args, **kwargs: None)
+    monkeypatch.setattr(jobs.conversations_db, 'serving_for', lambda *args, **kwargs: False)
+    calls = _worker(monkeypatch, committed, [], persist_capture=True)
     clock[0] = due
     replay = jobs.claim_finalization_replay(job_id, stale_after=stale_after, max_attempts=5)
     assert replay['created'] and replay['dispatch_generation'] == 6
+
     response = await deliver(6)
+    duplicate = await deliver(6)
 
     assert (response.status_code, json.loads(response.body)) == (200, {'status': 'done'})
+    assert (duplicate.status_code, json.loads(duplicate.body)) == (200, {'status': 'acked', 'job_status': 'completed'})
     assert calls == [('register', committed), ('complete', committed)]
+    assert db.rows[job_path]['terminal_outcome'] == 'success'
+    row = db.rows[ROW]
+    assert row['status'] == 'completed'
+    assert row['home_transcription_pending_at'] == due
+    assert (row['finalization_job_id'], row['finalization_revision']) == (job_id, row_before['finalization_revision'])
 
 
 @pytest.mark.asyncio

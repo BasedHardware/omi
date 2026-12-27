@@ -12,6 +12,8 @@ from utils.mcp_server.errors import stable_error_code, tool_error_from_http
 from utils.mcp_server.handlers import conversations as handler
 from utils.other.list_budget import ListReadBudget
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 UID = 'wq6-user'
 NOW = datetime(2026, 10, 20, tzinfo=timezone.utc)
 RULE_DISCARD = {'verdict': 'discard', 'decided_by': 'rule', 'reason': 'filler_only'}
@@ -127,6 +129,7 @@ def enable(monkeypatch, on):
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
+    monkeypatch.setattr(pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     monkeypatch.delenv('FSR_MCP_CARDS_MAX_READS', raising=False)
     monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
 

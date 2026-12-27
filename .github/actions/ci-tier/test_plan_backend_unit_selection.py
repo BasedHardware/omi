@@ -69,6 +69,12 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(values["mode"], "all")
         self.assertEqual(values["reason"], "ci:full label")
 
+    def test_pr_hop_bound_is_reported(self):
+        for value in ("2", "3", "all"):
+            plan, _ = self.plan(EVENT_NAME="pull_request", BACKEND_PR_SELECTION_HOPS=value)
+            self.assertEqual(plan["mode"], "pr")
+            self.assertIn("graph hops: " + value, plan["reason"])
+
     def test_pull_request_label_failure_keeps_selection(self):
         values, _ = self.plan(gh_fail=True, EVENT_NAME="pull_request")
         self.assertEqual(values["mode"], "pr")
@@ -253,6 +259,37 @@ class PlanTests(unittest.TestCase):
             )
             return values
 
+    def test_app_only_reader_shard_plan(self):
+        repo = SCRIPT.resolve().parents[3]
+        paths = ["app/lib/pages/home/home_deep_links.dart", "app/lib/pages/home/page.dart"]
+        pr, _ = self.plan(EVENT_NAME="pull_request")
+        for mode, plan in (("pr", pr), ("merge_group", self.fast_lane_plan(paths))):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
+                self.assertEqual(plan["mode"], mode)
+                root = Path(temp)
+                # Substitute only Git history. Run the real changed-files, selector and shard planner.
+                git = root / "git"
+                git.write_text(
+                    "#!/bin/sh\ncase $1 in\n"
+                    f"rev-parse) echo {GROUP_HEAD} ;;\nmerge-base) echo {DIFF_BASE} ;;\n"
+                    "cat-file) exit 0 ;;\ndiff) printf '%s\\n' " + " ".join(paths) + " ;;\n*) exit 1 ;;\nesac\n"
+                )
+                git.chmod(0o755)
+                output = root / "output"
+                env = dict(
+                    os.environ, PATH=f"{root}:{os.environ['PATH']}", RUNNER_TEMP=temp,
+                    GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY="", BASE_REF="main", APPLIES="true",
+                    UNIT_MODE=plan["mode"], UNIT_GROUP_BASE=plan["group_base"], UNIT_GROUP_HEAD=GROUP_HEAD,
+                )
+                subprocess.run(["bash", "backend/scripts/prepare_backend_unit_shards.sh"], cwd=repo, env=env, check=True)
+                self.assertIn("shard_count=1", output.read_text().splitlines())
+                selection = root / "backend-unit-selection"
+                self.assertEqual((selection / "changed-files.txt").read_text().splitlines(), paths)
+                self.assertEqual(
+                    (selection / "selected-tests.txt").read_text().splitlines(),
+                    ["tests/unit/test_silent_device_push.py", "tests/unit/test_wear_reactivation.py"],
+                )
+
     def test_merge_group_without_shell_lock_or_ci_selects_from_the_diff_against_main(self):
         values = self.fast_lane_plan(
             [
@@ -315,6 +352,10 @@ class PlanTests(unittest.TestCase):
         chart = "backend/charts/pusher/values.yaml"
         for path in (
             "backend/test.sh",
+            "backend/scripts/run-unit-ci.sh",
+            "scripts/check_backend_test_imports_prod.py",
+            # A backend unit test names run.sh, so a Go-tree script of that name still counts.
+            "backend-go/scripts/parity/run.sh",
             "backend/pylock.toml",
             "backend/requirements.txt",
             "backend/.python-version",
@@ -339,8 +380,12 @@ class PlanTests(unittest.TestCase):
             ".github/checks-manifest.yaml",
             ".github/ci-budget.yaml",
             ".github/firestore-collection-budgets.json",
+            # No unit test reads these; their own checks run them.
+            "scripts/backend_test_imports_prod_baseline.txt",
+            "backend-go/deploy/pushd/test-render.sh",
             # ci_file_readers_* contracts select every unit test that reads these.
             ".github/scripts/deploy_diarizer_batch.py",
+            ".github/workflows/openapi-contract.yml",
             ".github/workflows/backend-emulator-proofs.yml",
             ".github/workflows/gcp_backend.yml",
         ):

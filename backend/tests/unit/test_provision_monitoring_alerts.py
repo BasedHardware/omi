@@ -656,6 +656,7 @@ def test_census_scope_selects_registry_rules_and_explicit_goal_pipeline_rules(pr
     assert [path.name for path in scope.dashboards] == ['batch-stuck-census.json']
     expected = [
         *rendered,
+        'omi-stuck-people-rising',
         'omi-enrichment-recovery-failing',
         'omi-summary-auto-retry-failing',
         'omi-batch-delivered-share-stale',
@@ -664,9 +665,29 @@ def test_census_scope_selects_registry_rules_and_explicit_goal_pipeline_rules(pr
     assert list(provisioner.scoped_rules(provisioner.load_rules(provisioner.RULES), scope)) == expected
 
 
+def test_builder_scope_only_writes_the_two_silent_rules(provisioner, tmp_path, monkeypatch):
+    scope = provisioner.monitoring_scope.resolve('conversations-v3')
+    assert scope.dashboards == ()
+    rules = provisioner.load_rules(provisioner.RULES)
+    desired = provisioner.scoped_rules(rules, scope)
+    expected = {'omi-v3-recent-speech-park', 'omi-v3-backoff-owners'}
+    assert set(desired) == expected
+    for item in desired.values():
+        assert item['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
+    live = {uid: rules[uid] for uid in provisioner.CANARY_UIDS}
+    live['omi-redis-cache-conn-page'] = rule('omi-redis-cache-conn-page')
+    live['omi-merge-held-for-a-person'] = rule('omi-merge-held-for-a-person')
+    api = FakeGrafana(live)
+    monkeypatch.setitem(provisioner.reconcile.__globals__, 'probe_datasources', lambda api, canaries: [])
+    backup = tmp_path / 'backup.json'
+    assert provisioner.reconcile(api, desired, backup=backup, scope=scope.name, canary_rules=rules) == []
+    assert {body['uid'] for _, _, body, _ in api.writes} == expected
+    assert json.loads(backup.read_text())['rules'] == []
+
+
 def test_shipped_scopes_resolve_against_the_repo_trees(provisioner):
     scopes = provisioner.monitoring_scope.load()
-    assert set(scopes) == {'census', 'device-signals'}
+    assert set(scopes) == {'census', 'device-signals', 'conversations-v3'}
     for scope in scopes.values():
         assert provisioner.monitoring_scope.select_uids(scope)
 
@@ -1036,7 +1057,7 @@ def test_census_apply_leaves_all_27_active_age_rules_untouched(provisioner, tmp_
     scope = provisioner.monitoring_scope.resolve('census')
     desired = provisioner.scoped_rules(full_desired, scope)
     age_uids = set(provisioner.census_age_retirement.reviewed())
-    assert len(desired) == 33
+    assert len(desired) == 34
     assert len(age_uids) == 27
 
     age_rules = {uid: {**rule(uid), 'ruleGroup': 'historical-age'} for uid in age_uids}
@@ -1061,10 +1082,10 @@ def test_census_apply_leaves_all_27_active_age_rules_untouched(provisioner, tmp_
     assert snapshot['created_uids'] == []
 
 
-def test_census_drift_still_checks_each_of_its_33_scoped_rules(provisioner):
+def test_census_drift_still_checks_each_of_its_34_scoped_rules(provisioner):
     full_desired = provisioner.load_rules(provisioner.RULES)
     desired = provisioner.scoped_rules(full_desired, provisioner.monitoring_scope.resolve('census'))
-    assert len(desired) == 33
+    assert len(desired) == 34
 
     for uid, expected in desired.items():
         live = copy.deepcopy(desired)

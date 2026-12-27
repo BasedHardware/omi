@@ -508,6 +508,16 @@ class WalCoverageTurn {
     return WalCoverageWaits._isPacedAt(index, name, _nowMs);
   }
 
+  /// The next time [name]'s pacing or daily recovery can change by itself, or null when neither will.
+  int? nextChangeAt(String name) {
+    final index = _index;
+    final known = index == null || name.isEmpty ? null : index.lookup(name);
+    if (known == null) return null;
+    final wait = known.wait;
+    final times = [known.recoveryAtMs, wait.dueMs, wait.nextRecoveryMs].where((at) => at > _nowMs);
+    return times.isEmpty ? null : times.reduce(min);
+  }
+
   /// [WalCoverageWaits.recoveryDue] for a file's basename [name].
   bool recoveryDue(String name) {
     final index = _index;

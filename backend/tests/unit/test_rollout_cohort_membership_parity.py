@@ -8,10 +8,9 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from config import audio_archive, dream_agent, live_demand, messaging, speaker_grouping, sync_lineage
+from config import audio_archive, dream_agent, live_demand, messaging, sync_lineage
 from scripts.rollout_cohort_migration import KEYS
 from utils import rollout_cohorts as runtime
-from utils.conversations import transcription_shadow
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -51,21 +50,7 @@ def test_chart_deploy_never_flips_any_listed_gate(monkeypatch, stage, component,
             not members(env, 'SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST')
             or uid in members(env, 'SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST')
         )
-        assert speaker_grouping.configuration(uid).detailed == (
-            env.get('SPEAKER_GROUPING_SHADOW', 'off') in ('owner', 'cohort')
-            and uid in members(env, 'SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST')
-        )
         assert audio_archive.admitted(uid, 'COALESCE')
-        conversation = SimpleNamespace(private_cloud_sync_enabled=True, discarded=False, uses_custom_stt=False)
-        shadow_hash = int.from_bytes(hashlib.sha256(uid.encode()).digest()[:4], 'big') / 2**32 * 100
-        assert transcription_shadow._enabled(uid, conversation) == (
-            env.get('TRANSCRIPTION_SHADOW_KILL_SWITCH', 'false') != 'true'
-            and env.get('TRANSCRIPTION_SHADOW_ENABLED', 'false') == 'true'
-            and (
-                uid in members(env, 'TRANSCRIPTION_SHADOW_UID_ALLOWLIST')
-                or shadow_hash < float(env.get('TRANSCRIPTION_SHADOW_PERCENT', '0'))
-            )
-        )
 
 
 @pytest.mark.parametrize('stage', ['dev', 'prod'])

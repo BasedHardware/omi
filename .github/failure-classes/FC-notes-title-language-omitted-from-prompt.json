@@ -3,9 +3,9 @@
   "id": "FC-notes-title-language-omitted-from-prompt",
   "family": "other",
   "violated_contract": "Notes writers carried the resolved output language in evidence without applying it to generated fields; fixing only one-shot notes left default agentic notes uncovered.",
-  "canonical_prevention": "Use the same output-language rule in one-shot and agentic instructions, normalize supplied language tags, and verify the actual model-bound requests for all packet and agent modes.",
+  "canonical_prevention": "Use the same output-language rule in one-shot and agentic instructions, normalize supplied language tags, and verify the actual model-bound requests for the one-shot and agentic writers.",
   "canonical_prevention_artifact": [
-    "backend/tests/unit/test_notes_packet_v2.py",
+    "backend/tests/unit/test_one_shot_notes_meeting_context.py",
     "backend/tests/unit/test_notes_agent.py",
     "backend/tests/unit/test_summary_quality.py"
   ],

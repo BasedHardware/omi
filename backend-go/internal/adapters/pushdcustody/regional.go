@@ -44,7 +44,11 @@ func (w Writer) reserve(ctx context.Context, uid, cid, path string) (route, erro
 			return chooseErr
 		}
 		r.bucket = bucket
-		return tx.Create(ref, map[string]any{"conversation_id": cid, "bucket": bucket, "path": path})
+		created := map[string]any{"conversation_id": cid, "bucket": bucket, "path": path}
+		if bucket != w.Bucket {
+			created["pending_for"] = cid // A manual merge must wait for regional publication.
+		}
+		return tx.Create(ref, created)
 	})
 	return r, err
 }
@@ -116,19 +120,19 @@ func (w Writer) publish(ctx context.Context, uid string, r route, receipt pushd.
 		if r.mediaGeneration != "" {
 			return ErrCollision
 		}
-		return tx.Update(r.ref, map[string]any{"published_for": cid, "receipt": fields})
+		return tx.Update(r.ref, map[string]any{"published_for": cid, "receipt": fields, "pending_for": docstore.DeleteField})
 	})
 }
 
 // Seal checked the frame structure. Regional discovery also requires
 // audio_frame_table.validate_frames' overlap and gap checks.
-func validTimeline(win pushd.Window) bool {
+func validTimeline(win pushd.Window) (valid, overlap bool) {
 	for i, frame := range win.Frames[1:] {
 		prev := win.Frames[i]
 		delta := frame.Start - (prev.Start + float64(prev.Samples)/float64(win.SampleRate))
 		if delta < -pushd.AudioTimelineTolerance || frame.GapBefore != (math.Abs(delta) > 0.002) {
-			return false
+			return false, delta < -pushd.AudioTimelineTolerance
 		}
 	}
-	return true
+	return true, false
 }

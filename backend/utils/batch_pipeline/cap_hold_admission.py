@@ -27,7 +27,7 @@ from utils.sync.legacy_dark import LegacySyncMode
 
 logger = logging.getLogger(__name__)
 
-HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocked', 'deferred', 'retry']
+HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocked', 'deferred', 'waiting', 'retry']
 # Sealing/staging live sources are not immutable yet; the recovery worker returns early for them too.
 _UNSEALED = frozenset({'staging', 'sealing'})
 # Terminal or legacy-owned states: never (re-)admitted.
@@ -114,6 +114,31 @@ def wav_units(path: str, capture_at: float, max_seconds: float):
         yield audio_unit(capture_at + offset / (2 * RATE), pcm[offset : offset + step])
 
 
+async def intake_closed(uid: str) -> bool:
+    """Whether intake would refuse every held file of this owner now, asked before a release spends anything.
+
+    False when the answer is not certain: admission decides then, and refuses what it cannot take.
+    """
+    from config import go_batch
+    from config.batch_pipeline import python_intake_refused
+
+    if not python_intake_refused():
+        return False
+    from utils.batch_pipeline import go_backfill, go_session_intake
+    from utils.executors import db_executor, run_blocking
+    from utils.sync import legacy_dark
+
+    try:
+        if await run_blocking(db_executor, legacy_dark.current_mode, uid) is LegacySyncMode.ON:
+            return False
+        pin = await go_session_intake.admission_pin(uid)
+        route = go_batch.session_log_configured() and go_backfill.Backfill('').enabled(uid)
+        return not pin.admits_go and not route
+    except Exception as error:
+        logger.warning('event=held_intake_check outcome=unknown exception_type=%s', type(error).__name__)
+        return False
+
+
 async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdmission:
     """Admit one claimed hold into batch. The caller holds the hold-row lease."""
     from utils.batch_pipeline import intake
@@ -122,7 +147,7 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     from utils import backlog_release, funded_processing
     from utils.batch_pipeline.held_coverage import HeldDecoder
     from utils.batch_pipeline.go_backfill import Backfill
-    from utils.batch_pipeline import go_session
+    from utils.batch_pipeline import go_session, held_live_gap
 
     if not eligible(row):
         raise ValueError('hold already has legacy spend or an unsealed source')
@@ -137,7 +162,9 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         decoder = HeldDecoder(uid, path, capture_at, meta, legacy=wav_units)
         period = funded_processing.period_id()
         response = await intake.accept_upload(
-            backfill=Backfill(content_id, period, backlog_release.source.get() or ''),
+            backfill=Backfill(
+                content_id, period, backlog_release.source.get() or '', accepted_at=row.get('created_at')
+            ),
             uid=uid,
             job_id=content_id[:32],
             content_id=content_id,
@@ -158,6 +185,9 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
             decode=decoder,
             usage_period=period,
         )
+        if _live_lane_owns(response):
+            start = capture_at - (meta.get('early_capture_offset') or 0.0)
+            await held_live_gap.look(uid, meta.get('target_conversation_id'), path, start)
     finally:
         await run_blocking(storage_executor, directory.cleanup)
     if decoder.all_covered and response is not None and response.status_code == 200:
@@ -174,6 +204,13 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     if code == 'sync_content_in_progress' and _body(response).get('job_id') == job_id:
         # Our own derived content, admitted by an earlier sweep whose status read was ambiguous.
         return HeldAdmission('already_admitted', job_id)
+    if _live_lane_owns(response):
+        # The live lane owns this hold's conversation for good, so neither engine ever takes the hold.
+        try:
+            logger.warning('event=cap_hold_admission outcome=deferred code=record_target')
+        except Exception:
+            pass
+        return HeldAdmission('deferred')
     if code == 'sync_batch_privacy_blocked':
         branch = _branch(response)
         retry_owner = branch in _OWNER_OR_TRANSIENT_PRIVACY_BRANCHES
@@ -188,18 +225,27 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         return HeldAdmission('privacy_blocked', retry_owner=retry_owner)
     if code == 'sync_batch_unavailable' and (branch := _branch(response)) in (
         'go_missing_target',
+        'go_unsupported_target',
+        'python_prior_content',
         'python_intake_refused',
     ):
+        # Refused Python intake covers every hold the owner has, so the release waits for it.
+        # The other codes belong to this hold alone, so the release moves on.
+        outcome: HeldOutcome = 'waiting' if branch == 'python_intake_refused' else 'deferred'
         try:
-            logger.warning('event=cap_hold_admission outcome=deferred code=%s', branch)
+            logger.warning('event=cap_hold_admission outcome=%s code=%s', outcome, branch)
         except Exception:
             pass
-        return HeldAdmission('deferred')
+        return HeldAdmission(outcome)
     try:
         logger.warning('event=cap_hold_admission outcome=retry code=%s', code or 'none')
     except Exception:
         pass
     return HeldAdmission('retry')
+
+
+def _live_lane_owns(response: Any) -> bool:
+    return _code(response) == 'record_capture_pending' or _branch(response) == 'go_record_target'
 
 
 def _branch(response: Any) -> str | None:

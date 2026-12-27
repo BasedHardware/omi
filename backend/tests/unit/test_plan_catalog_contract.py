@@ -15,7 +15,6 @@ from config.plan_catalog import (
     allocation_limit,
     configured_billing_price_plans,
     get_plan_allocation,
-    get_plan_contract,
     plan_uses_overage,
     resolve_stripe_price_plan,
 )
@@ -232,16 +231,6 @@ def test_measurement_contract_makes_cost_visibility_explicit():
     assert 'publishable: plus.chat still requires B3' not in errors
     assert 'publishable: unlimited_v2.chat still requires B3' not in errors
     assert 'publishable: chat cost accounting is not complete' in errors
-
-
-def test_joined_plan_contract_answers_policy_and_cost_coverage_in_one_query():
-    contract = get_plan_contract(PlanType.architect)
-
-    assert contract['plan']['id'] == 'architect'
-    assert contract['plan']['desktop_profile'] == 'desktop_architect'
-    assert contract['features']['chat']['policy']['unit'] == 'usd_cent'
-    assert contract['features']['chat']['policy']['limit']['value'] == 40_000
-    assert contract['features']['chat']['measurement']['cost_status'] == 'partial'
 
 
 def test_compatibility_guard_rejects_destructive_identity_and_billing_changes():

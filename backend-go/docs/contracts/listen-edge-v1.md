@@ -171,6 +171,10 @@ session's settings as they were; the edge counts it and does not forward it. The
 The edge acknowledges a close frame on the initiating peer's WebSocket by echoing the
 code and reason, or an empty frame for an empty close. This acknowledgment is part of
 WebSocket framing. A dropped connection receives no acknowledgment.
+For a Python 1012, the relay forwards the restart and echoes it upstream immediately
+after the existing flush step. Its client reader stays alive until the peer closes,
+the relay drains, or two seconds elapse. In-flight data cannot extend this deadline.
+A close echo does not confirm audio persistence.
 
 The edge never reconnects to Python on the client's behalf: when Python's side ends, the
 client's does too. It dials Python before it accepts the client, so a refusal can be copied.

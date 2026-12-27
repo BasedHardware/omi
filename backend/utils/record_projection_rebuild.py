@@ -172,7 +172,7 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
                 ] += 1
             elif result == 'raw_invalid':
                 counts['raw_invalid'] += 1
-            elif result in (True, False, 'unchanged', 'wake_pending'):
+            elif result in (True, False, 'unchanged', 'wake_pending', 'too_large'):
                 if result is True or result == 'wake_pending':
                     # Before retiring the debt: a repaired recording's conversation gains its player only
                     # through a v3 pass. A failed wake keeps the marker for the next pass.
@@ -183,7 +183,7 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
                     retry=None,
                 )
                 disposition = {True: 'rebuilt', False: 'owner_gone', 'wake_pending': 'wake_retried'}
-                counts[disposition.get(result, 'unchanged')] += 1
+                counts[disposition.get(result, result)] += 1
             else:
                 counts['deferred'] += 1
         except (FailedPrecondition, NotFound):

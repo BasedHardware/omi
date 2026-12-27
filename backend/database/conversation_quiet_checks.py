@@ -23,7 +23,13 @@ from database.quiet_check_retirement import (
     stop_quiet_check_for_conversation,
 )
 from database._client import get_firestore_client
-from database import conversation_finalization_jobs as jobs_db
+from database import (
+    conversation_finalization_jobs as jobs_db,
+    mobile_batch_guard,
+    mobile_late_marker,
+    mobile_late_metrics,
+)
+from database.go_conversation_purge import GO_SESSION_BINDING
 from models.conversation_continuity import continuation_timeout
 from config.capture_retention import RETAINED_AT
 from config.refactor_modes import serving_for, quiet_empty_exit_enabled
@@ -47,6 +53,11 @@ ARM_METRICS = {
 EMPTY_OUTCOMES = Counter(
     'listen_quiet_check_empty_exit_total', 'Would-be empty exits, including dark observations', ['disposition', 'mode']
 )
+MOBILE_REVIEW_DISPOSITIONS = ('mobile_archive_review', 'mobile_pending_review')
+
+# Seed both rare series so a first event can be measured from zero.
+for _review in MOBILE_REVIEW_DISPOSITIONS:
+    EMPTY_OUTCOMES.labels(disposition=_review, mode='serve')
 
 
 def _now() -> datetime:
@@ -68,13 +79,24 @@ def quiet_deadline(conversation: dict[str, Any], timeout: Any = 120, *, uid: str
     if not isinstance(finish, datetime):
         return None
     finish = finish if finish.tzinfo else finish.replace(tzinfo=timezone.utc)
-    return listen_reconnect.deadline(
+    due = listen_reconnect.deadline(
         conversation, finish + timedelta(seconds=continuation_timeout(conversation, quiet_timeout(timeout))), now=_now()
     )
 
+    until = conversation.get('mobile_batch_wait_until')
+    if isinstance(until, datetime) and not conversation.get('has_content') and not conversation.get('photos'):
+        return max(due, until)
+    return due
+
 
 def arm_quiet_check(
-    uid: str, conversation_id: str, timeout: float, *, requires_byok: bool = False, firestore_client: Any = None
+    uid: str,
+    conversation_id: str,
+    timeout: float,
+    *,
+    requires_byok: bool = False,
+    mobile_preview: bool = False,
+    firestore_client: Any = None,
 ) -> dict[str, Any] | None:
     """Create one check per conversation, or move its wake earlier on disconnect.
 
@@ -104,7 +126,12 @@ def arm_quiet_check(
             marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
         ):
             return None
-        deadline = quiet_deadline(row, timeout, uid=uid)
+        # A mobile journal can arrive after Finish. Use the existing durable wake
+        # and the same hour the sync route allows a fresh recording to bind.
+        preview_patch = {}
+        if mobile_preview and not row.get('has_content'):
+            preview_patch = {'mobile_batch_wait_until': _now() + timedelta(hours=1)}
+        deadline = quiet_deadline(row | preview_patch, timeout, uid=uid)
         if deadline is None:
             return None
         requires_keys = bool(requires_byok or row.get('listen_finalization_requires_byok'))
@@ -112,6 +139,14 @@ def arm_quiet_check(
         # The conversation outlives quiet-job history. A sweep may resume a
         # parked empty capture only once its lease can be evaluated again.
         parked = row.get('closed_batch_lease_review_at') is not None
+        if (
+            parked
+            and not preview_patch
+            and not row.get('has_content')
+            and not row.get(GO_SESSION_BINDING)
+            and mobile_batch_guard.needs_review(transaction, row_ref, row)
+        ):
+            return None
         if (
             parked
             and jobs_db.recovery_admission_refusal(uid, row, now) == jobs_db.CLOSED_BATCH_EMPTY
@@ -125,12 +160,14 @@ def arm_quiet_check(
         existing_due = job.get('due_at')
         if job.get('status') == QUIET_CHECK_STATUS and isinstance(existing_due, datetime) and existing_due <= due:
             if (
-                job.get('quiet_timeout_seconds') != quiet_timeout(timeout)
+                preview_patch
+                or job.get('quiet_timeout_seconds') != quiet_timeout(timeout)
                 or row.get('listen_finalization_requires_byok') != requires_keys
             ):
                 transaction.update(
                     row_ref,
                     {
+                        **preview_patch,
                         'listen_quiet_timeout_seconds': quiet_timeout(timeout),
                         'listen_finalization_requires_byok': requires_keys,
                     },
@@ -155,6 +192,7 @@ def arm_quiet_check(
             {
                 'listen_quiet_timeout_seconds': quiet_timeout(timeout),
                 'listen_finalization_requires_byok': requires_keys,
+                **preview_patch,
                 **({'closed_batch_lease_review_at': firestore.DELETE_FIELD} if parked else {}),
             },
         )
@@ -211,9 +249,12 @@ def _evaluate_quiet_check(
     client = _client(firestore_client)
     job_ref = client.collection(jobs_db.FINALIZATION_JOBS_COLLECTION).document(job_id)
     closed_row: dict[str, str] = {}
+    marked_pending = False
 
     @track_queue_transaction(firestore.transactional)
     def evaluate(transaction: Any) -> dict[str, Any]:
+        nonlocal marked_pending
+        marked_pending = False
         closed_row.clear()
         job = job_ref.get(transaction=transaction).to_dict() or {}
         if not python_owns_finalization(job):
@@ -252,6 +293,14 @@ def _evaluate_quiet_check(
         closed_empty = refusal == jobs_db.CLOSED_BATCH_EMPTY
         enabled_empty_exit = (quiet_empty_exit_enabled() and refusal == 'no_content') or closed_empty
         ready = lease_expiry is not None and not active and deadline is not None and deadline <= now
+        # A phone file with no live text is not an empty exit. Hand it to
+        # review once, without issuing a storage listing every minute.
+        mobile_review = (
+            ready
+            and (closed_empty or refusal == 'no_content')
+            and not row.get(GO_SESSION_BINDING)
+            and mobile_batch_guard.needs_review(transaction, row_ref, row)
+        )
         end_due = listen_reconnect.end_due(row, now)
         # Quiet checks can publish the close barrier for a drained producer
         # after its lease and grace expire. Keep that wake armed until then.
@@ -266,11 +315,12 @@ def _evaluate_quiet_check(
         empty_exit = bool(
             enabled_empty_exit
             and ready
+            and not mobile_review
             and (closed_empty or quiet_empty_candidate(row))
             and empty_storage_proof is not None
             and empty_storage_proof(transaction, job['uid'], job['conversation_id'])
         )
-        if refusal == 'no_content':
+        if refusal == 'no_content' and not mobile_review:
             try:
                 EMPTY_OUTCOMES.labels(
                     disposition='delete_empty' if quiet_empty_candidate(row) else 'orphan_repair',
@@ -279,18 +329,30 @@ def _evaluate_quiet_check(
             except Exception:
                 pass  # Telemetry cannot alter admission.
         if refusal is not None and not (
-            closed_empty or awaiting_archive or (refusal == 'no_content' and (active or empty or empty_exit))
+            mobile_review
+            or closed_empty
+            or awaiting_archive
+            or (refusal == 'no_content' and (active or empty or empty_exit))
         ):
             stage_quiet_retirement(transaction, job)
             transaction.update(job_ref, quiet_done_fields(now))
             return {'status': 'done', 'reason': refusal}
         unknown_closed_lease = closed_empty and lease_expiry is None and deadline is not None and deadline <= now
-        if unknown_closed_lease or (
-            enabled_empty_exit
-            and empty
-            and (lease_expiry is None or (ready and owned(row) and row.get('server_batch_audio_received') is not False))
+        if (
+            mobile_review
+            or unknown_closed_lease
+            or (
+                enabled_empty_exit
+                and empty
+                and (
+                    lease_expiry is None
+                    or (ready and owned(row) and row.get('server_batch_audio_received') is not False)
+                )
+            )
         ):
-            if unknown_closed_lease:
+            if mobile_review:
+                marked_pending = mobile_late_marker.mark_pending(client, transaction, row_ref, row, now)
+            if mobile_review or unknown_closed_lease:
                 transaction.update(row_ref, {'closed_batch_lease_review_at': now})
             reason = (
                 'record_orphan_repair'
@@ -305,7 +367,12 @@ def _evaluate_quiet_check(
                     'last_failure_code': reason,
                 },
             )
-            return {'status': 'done', 'reason': reason, 'exit': 'record_orphan_repair'}
+            result = {'status': 'done', 'reason': reason, 'exit': 'record_orphan_repair'}
+            if mobile_review and reason == 'operator_review':
+                result['mobile_review'] = (
+                    'mobile_archive_review' if row.get('mobile_batch_archived') else 'mobile_pending_review'
+                )
+            return result
         empty = empty or empty_exit
         if deadline is None:
             stage_quiet_retirement(transaction, job)
@@ -346,6 +413,15 @@ def _evaluate_quiet_check(
         result = evaluate(client.transaction())
         bump.bind_uid(closed_row.get('uid'))
         bump.add(closed_row.get('conversation_id'))
+    if marked_pending:
+        mobile_late_metrics.observe('empty_marked')
+    # Only the committed transition counts. Firestore can rerun the callback.
+    disposition = result.get('mobile_review')
+    if disposition:
+        try:
+            EMPTY_OUTCOMES.labels(disposition=disposition, mode='serve').inc()
+        except Exception:
+            pass  # Telemetry must not retry a committed transition.
     return result
 
 

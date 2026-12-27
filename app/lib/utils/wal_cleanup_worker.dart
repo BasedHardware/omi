@@ -1,6 +1,8 @@
 // Bounded, synchronous file operations for the wal_sqlite writer. The ordinary
 // ledger delta remains the sole writer of index rows and custody projections.
 import 'dart:io';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 
 import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
@@ -50,7 +52,10 @@ WalCleanupResult? runWalCleanup(
                 final fullPath = row[0] as String?;
                 final writeId = row[2] as String?;
                 if (reclaim) {
-                  if (reclaimConfirmedCopy(fullPath!, writeId)) removed.add(i);
+                  final stamp = _verifiedBytes(fullPath!, row.length > 3 ? row[3] : null);
+                  if (stamp != null && reclaimConfirmedCopy(fullPath, writeId, stamp)) {
+                    removed.add(i);
+                  }
                   continue;
                 }
                 final key = row[1] as String;
@@ -63,12 +68,18 @@ WalCleanupResult? runWalCleanup(
                   continue;
                 }
                 try {
-                  final type = FileSystemEntity.typeSync(fullPath, followLinks: false);
+                  var type = FileSystemEntity.typeSync(fullPath, followLinks: false);
                   if (type != FileSystemEntityType.file && type != FileSystemEntityType.notFound) continue;
                   // A journal or pending receipt whose proof failed authorizes only
                   // forgetting an already absent file.
                   if (type == FileSystemEntityType.file && row[3] != true) continue;
-                  if (refs == 1) {
+                  final requiresProof = row.length > 4; // Purge and playback copies have no digest field.
+                  if (refs == 1 && requiresProof && type == FileSystemEntityType.file) {
+                    final stamp = _verifiedBytes(fullPath, row[4]);
+                    if (stamp == null) continue;
+                    type = stamp.type;
+                  }
+                  if (refs == 1 && (!requiresProof || type == FileSystemEntityType.file)) {
                     final file = File(fullPath);
                     final sidecar = nativeBatchGeolocationSidecarPath(fullPath);
                     final companion = FileSystemEntity.typeSync(sidecar, followLinks: false);
@@ -98,7 +109,7 @@ WalCleanupResult? runWalCleanup(
 
 /// Existing-install policy. The rollback path calls this same bounded
 /// operation under its original synchronous playback and export fence.
-bool reclaimConfirmedCopy(String fullPath, String? writeId) {
+bool reclaimConfirmedCopy(String fullPath, String? writeId, FileStat stamp) {
   try {
     final file = File(fullPath);
     final name = file.uri.pathSegments.last;
@@ -109,7 +120,8 @@ bool reclaimConfirmedCopy(String fullPath, String? writeId) {
     }
     final type = FileSystemEntity.typeSync(fullPath, followLinks: false);
     if (type == FileSystemEntityType.notFound) return true;
-    if (type != FileSystemEntityType.file) return false;
+    // omi-perf-allow: sync-file-io -- Worker or rollback's bounded playback fence, recheck metadata without yielding before removal.
+    if (type != FileSystemEntityType.file || !sameWalFile(stamp, file.statSync())) return false;
     if (name.startsWith('audio_omibatch')) {
       final sidecar = nativeBatchGeolocationSidecarPath(fullPath);
       final companion = FileSystemEntity.typeSync(sidecar, followLinks: false);
@@ -151,3 +163,41 @@ List<String> walBatchJournals(String documents) => [
       for (final entry in Directory(documents).listSync(followLinks: false))
         if (entry is File && entry.path.endsWith('.batch-journal')) entry.path,
     ];
+
+// SQLite writer only, inside the generation fence. A replaced file is never a confirmed copy.
+FileStat? _verifiedBytes(String path, Object? expected) {
+  if (expected is! String || expected.length != 64) return null;
+  try {
+    final type = FileSystemEntity.typeSync(path, followLinks: false);
+    // omi-perf-allow: sync-file-io -- SQLite writer only, snapshot before reading under the generation fence.
+    final before = FileStat.statSync(path);
+    if (type == FileSystemEntityType.notFound) return before.type == type ? before : null;
+    if (type != FileSystemEntityType.file) return null;
+    // omi-perf-allow: sync-file-io -- SQLite writer only, stream in bounded blocks under the generation fence.
+    final reader = File(path).openSync();
+    try {
+      Digest? actual;
+      final sink = sha256.startChunkedConversion(ChunkedConversionSink<Digest>.withCallback((d) => actual = d.single));
+      while (true) {
+        final chunk = reader.readSync(65536);
+        if (chunk.isEmpty) break;
+        sink.add(chunk);
+      }
+      sink.close();
+      // omi-perf-allow: sync-file-io -- SQLite writer only, detect file replacement while streaming the digest.
+      final after = FileStat.statSync(path);
+      return actual?.toString() == expected && sameWalFile(before, after) ? after : null;
+    } finally {
+      reader.closeSync();
+    }
+  } on FileSystemException {
+    return null;
+  }
+}
+
+bool sameWalFile(FileStat before, FileStat after) =>
+    before.type == FileSystemEntityType.file &&
+    after.type == before.type &&
+    before.size == after.size &&
+    before.changed == after.changed &&
+    before.modified == after.modified;

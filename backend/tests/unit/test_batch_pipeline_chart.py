@@ -298,10 +298,6 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
     project_env = {item['name']: item for item in container['env']}
     lever_manifest = json.loads((CHART.parents[1] / 'deploy/firestore_read_levers_manifest.json').read_text())
     integration_levers = lever_manifest['surfaces']['runtime/prod/cloud_run/services/backend-integration']['explicit']
-    # SCA-6348: the late-erasure share is for reconciler hosts; the worker inherits its default 0.
-    integration_levers = {
-        lever: value for lever, value in integration_levers.items() if lever != 'bpp_late_erasure_execute'
-    }
     for candidate in deployments:
         for worker in candidate['spec']['template']['spec']['containers']:
             if worker['name'] != 'worker':
@@ -487,6 +483,28 @@ def render_prod(*extra):
     )
 
 
+def test_chart_source_commit_only_adds_workload_and_pod_annotations():
+    source = '1' * 40
+    key = 'omi.ai/chart-source-commit'
+    original = render_prod()
+    stamped = render_prod('--set-string', f'chartSourceCommit={source}')
+    assert original.returncode == stamped.returncode == 0, stamped.stderr
+    docs = list(yaml.safe_load_all(stamped.stdout))
+    names = set()
+    for doc in docs:
+        if not doc or doc['kind'] not in ('Deployment', 'CronJob'):
+            continue
+        names.add(doc['metadata']['name'])
+        job = doc['spec'].get('jobTemplate', doc)
+        for obj in (doc, job['spec']['template']):
+            metadata = obj['metadata']
+            assert metadata['annotations'].pop(key) == source
+            if not metadata['annotations']:
+                del metadata['annotations']
+    assert {'synthetic-worker', 'synthetic-worker-t4', 'record-seal-worker', 'record-seal-repair'} <= names
+    assert docs == list(yaml.safe_load_all(original.stdout))
+
+
 def by_name(docs, kind):
     return {d['metadata']['name']: d for d in docs if d['kind'] == kind}
 
@@ -505,6 +523,29 @@ def test_production_projection_jobs_discover_regional_audio_without_assigning_wr
         assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED'] == 'true'
         assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT'] == '0'
         assert env['AUDIO_CANONICAL_REGIONAL_WAL_PERCENT'] == '0'
+
+
+def test_every_batch_container_names_the_private_archive_bucket():
+    projection = ('-f', str(CHART / 'prod_projection_jobs_values.yaml'))
+    dev = (
+        '-f',
+        str(CHART / 'dev_omi_batch-pipeline-worker_values.yaml'),
+        '--set-string',
+        'image.digest=sha256:' + 'b' * 64,
+    )
+    for result, expected in ((render_prod(*projection), 7), (render(*dev), 1)):
+        assert result.returncode == 0, result.stderr
+        checked = 0
+        for doc in yaml.safe_load_all(result.stdout):
+            if not doc or doc['kind'] not in ('Deployment', 'CronJob'):
+                continue
+            spec = doc['spec'] if doc['kind'] == 'Deployment' else doc['spec']['jobTemplate']['spec']
+            for container in spec['template']['spec']['containers']:
+                env = [(entry['name'], entry.get('value')) for entry in container['env']]
+                if any(name == 'BUCKET_BATCH_PIPELINE' for name, _ in env):
+                    assert env.count(('BUCKET_PRIVATE_CLOUD_SYNC', 'omi-private-cloud-sync')) == 1, doc['metadata']
+                    checked += 1
+        assert checked >= expected
 
 
 def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
@@ -825,20 +866,42 @@ def test_borrowing_rejects_unsafe_shapes(overrides, message):
     assert result.returncode != 0 and message in result.stderr
 
 
-@pytest.mark.parametrize('service,timeout', [('batch-pipeline-worker', '5400s'), ('diarizer', '600s')])
-@pytest.mark.parametrize('rollout_exit', [0, 1])
-def test_rollout_wait_covers_worker_startup_and_still_fails_on_timeout(tmp_path, service, timeout, rollout_exit):
+# Run offline on hosts without GNU timeout. The subprocess timeout bounds the whole step.
+ROLLOUT_TIMEOUT_STUB = 'timeout() { shift; "$@"; }\n'
+ROLLOUT_STUBS = ROLLOUT_TIMEOUT_STUB + 'sleep() { SECONDS=$rollout_deadline; }\n'
+
+
+@pytest.mark.parametrize(
+    'service,budget', [('batch-pipeline-worker', 5400), ('diarizer-batch', 900), ('diarizer', 600)]
+)
+@pytest.mark.parametrize('ready', [True, False])
+def test_rollout_wait_covers_worker_startup_and_still_fails_on_timeout(tmp_path, service, budget, ready):
     workflow = yaml.safe_load((CHART.parents[2] / '.github/workflows/gcp_diarizer.yml').read_text())
     step = next(step for step in workflow['jobs']['deploy']['steps'] if step.get('name') == 'Verify rollout')
     receipt = tmp_path / 'kubectl-arguments'
     kubectl = tmp_path / 'kubectl'
-    kubectl.write_text('#!/bin/sh\n[ "$3" = get ] && exit 0\nprintf "%s\\n" "$@" > "$RECEIPT"\nexit "$ROLLOUT_EXIT"\n')
+    kubectl.write_text(
+        '#!/bin/sh\n'
+        '[ "$4" = rollout ] || exit 0\n'
+        'echo "$*" >> "$RECEIPT"\n'
+        'if [ "$READY" = True ] && [ -f "$RECEIPT.polled" ]; then\n'
+        '  echo "$6 successfully rolled out"\n'
+        'else echo "Waiting for deployment"; fi\n'
+    )
     kubectl.chmod(0o755)
+    # Advance the shell clock after the first pending read, then either succeed or exhaust the budget.
+    script = ROLLOUT_TIMEOUT_STUB + """
+sleep() {
+    echo "budget=$rollout_budget"
+    touch "$RECEIPT.polled"
+    if [[ "$READY" = True ]]; then SECONDS=$((SECONDS + $1)); else SECONDS=$rollout_deadline; fi
+}
+""" + step['run']
     reporter = tmp_path / 'python3'
     reporter.write_text('#!/bin/sh\nexit 0\n')
     reporter.chmod(0o755)
     result = subprocess.run(
-        ['bash', '-e', '-c', step['run']],
+        ['bash', '-e', '-c', script],
         env={
             **os.environ,
             'PATH': f'{tmp_path}:{os.environ["PATH"]}',
@@ -847,20 +910,18 @@ def test_rollout_wait_covers_worker_startup_and_still_fails_on_timeout(tmp_path,
             'DEPLOY_ENV': 'dev',
             'TARGET_RELEASE': f'synthetic-{service}',
             'RECEIPT': str(receipt),
-            'ROLLOUT_EXIT': str(rollout_exit),
+            'READY': str(ready),
         },
+        timeout=10,
         capture_output=True,
         text=True,
     )
-    assert result.returncode == rollout_exit, result.stderr
-    assert receipt.read_text().splitlines() == [
-        '-n',
-        'synthetic',
-        'rollout',
-        'status',
-        f'deploy/synthetic-{service}',
-        f'--timeout={timeout}',
-    ]
+    assert result.returncode == (0 if ready else 1), result.stderr
+    assert f'budget={budget}' in result.stdout.splitlines()
+    if not ready:
+        assert f'timed out waiting for deploy/synthetic-{service}' in result.stderr
+    call = f'-n synthetic --request-timeout=30s rollout status deploy/synthetic-{service} --watch=false --timeout=30s'
+    assert receipt.read_text().splitlines() == [call] * (2 if ready else 1)
 
 
 @pytest.mark.parametrize('deployed_digest,expected_exit', [('a' * 64, 0), ('f' * 64, 1)])
@@ -872,14 +933,14 @@ def test_rollout_verify_requires_the_built_digest(tmp_path, deployed_digest, exp
     assert deploy['timeout-minutes'] >= step['timeout-minutes'] > 5400 / 60
     kubectl = tmp_path / 'kubectl'
     kubectl.write_text(
-        '#!/bin/sh\ncase "$3" in rollout) exit 0;; get) printf "gcr.io/p/w@sha256:%s" "$DEPLOYED";; esac\n'
+        '#!/bin/sh\ncase "$4" in rollout) echo "$6 successfully rolled out";; get) printf "gcr.io/p/w@sha256:%s" "$DEPLOYED";; esac\n'
     )
     kubectl.chmod(0o755)
     reporter = tmp_path / 'python3'
     reporter.write_text('#!/bin/sh\nexit 0\n')
     reporter.chmod(0o755)
     result = subprocess.run(
-        ['bash', '-e', '-c', step['run']],
+        ['bash', '-e', '-c', ROLLOUT_STUBS + step['run']],
         env={
             **os.environ,
             'PATH': f'{tmp_path}:{os.environ["PATH"]}',
@@ -890,10 +951,13 @@ def test_rollout_verify_requires_the_built_digest(tmp_path, deployed_digest, exp
             'EXPECTED_DIGEST': 'sha256:' + 'a' * 64,
             'DEPLOYED': deployed_digest,
         },
+        timeout=10,
         capture_output=True,
         text=True,
     )
     assert result.returncode == expected_exit, result.stdout + result.stderr
+    if expected_exit:
+        assert 'not the expected digest' in result.stdout
 
 
 def test_production_worker_refuses_missing_or_mismatched_policy_binding():
@@ -1116,7 +1180,10 @@ def test_worker_dispatch_rollout_defaults_are_dark_and_live_only(environment):
     env = {row['name']: row.get('value') for row in deployment['spec']['template']['spec']['containers'][0]['env']}
     assert env['STT_CAP_DISPATCH_ENFORCEMENT'] == 'false'
     assert 'LADDER_V1_BUDGET_ENFORCEMENT_ENABLED' not in env
-    assert env['STT_CAP_DISPATCH_COHORT'] == (None if environment == 'prod' else '')
+    if environment == 'prod':
+        assert 'STT_CAP_DISPATCH_COHORT' not in env
+    else:
+        assert env['STT_CAP_DISPATCH_COHORT'] == ''
     assert env['STT_CAP_DISPATCH_LANES'] == 'live'
 
 
@@ -1267,9 +1334,12 @@ def test_rollout_verify_waits_for_a_serving_t4_fallback(tmp_path, fallback_repli
     kubectl = tmp_path / 'kubectl'
     kubectl.write_text(
         '#!/bin/sh\n'
-        'case "$3 $4" in\n'
-        '  "rollout status") echo "${5#deploy/}" >> "$LOG";\n'
-        '    case "$5" in *-t4) [ "$FAILURE" = rollout ] && exit 1;; esac;;\n'
+        'case "$4 $5" in\n'
+        '  "rollout status") echo "${6#deploy/}" >> "$LOG";\n'
+        '    case "$6" in *-t4)\n'
+        '      [ "$FAILURE" = rollout ] && exit 1\n'
+        '      if [ "$FAILURE" = budget ]; then echo "Waiting for deployment"; exit 0; fi;; esac\n'
+        '    echo "$6 successfully rolled out";;\n'
         '  get*) case "$*" in\n'
         '    *spec.replicas*) [ "$FAILURE" = lookup ] && exit 1; printf "%s" "$FALLBACK";;\n'
         '    *-t4*) [ "$FAILURE" = digest ] && printf "wrong-image" || printf "img@sha256:%s" "$DIGEST";;\n'
@@ -1280,10 +1350,7 @@ def test_rollout_verify_waits_for_a_serving_t4_fallback(tmp_path, fallback_repli
     kubectl.chmod(0o755)
     (tmp_path / 'python3').write_text('#!/bin/sh\ntouch "$REPORTED"\n')
     (tmp_path / 'python3').chmod(0o755)
-    script = step['run']
-    if failure == 'budget':
-        # Exercise the deadline without waiting for a real 40-minute rollout.
-        script = script.replace('rollout_deadline=$((SECONDS + ${rollout_timeout%s}))', 'rollout_deadline=$SECONDS')
+    script = ROLLOUT_STUBS + step['run']
     result = subprocess.run(
         ['bash', '-e', '-c', script],
         env={
@@ -1300,13 +1367,16 @@ def test_rollout_verify_waits_for_a_serving_t4_fallback(tmp_path, fallback_repli
             'FAILURE': failure,
             'REPORTED': str(reported),
         },
+        timeout=10,
         capture_output=True,
         text=True,
     )
     should_fail = failure == 'lookup' or (fallback_replicas == '2' and bool(failure))
     assert result.returncode == int(should_fail), result.stdout + result.stderr
-    assert reported.exists() != should_fail
-    if failure == 'lookup' or (fallback_replicas == '2' and failure == 'budget'):
+    assert reported.exists() == (not should_fail or failure in ('rollout', 'budget'))
+    if fallback_replicas == '2' and failure == 'budget':
+        assert 'timed out waiting for deploy/synthetic-batch-pipeline-worker-t4' in result.stderr
+    if failure == 'lookup':
         expected = []
     assert log.read_text().splitlines() == ['synthetic-batch-pipeline-worker', *expected]
 
@@ -1365,12 +1435,8 @@ def test_prod_worker_levers_match_backend_integration_with_worker_overrides():
     manifest = json.loads((CHART.parents[1] / 'deploy/firestore_read_levers_manifest.json').read_text())
     worker = manifest['surfaces']['chart/prod/batch-pipeline-worker']
     integration = manifest['surfaces']['runtime/prod/cloud_run/services/backend-integration']
-    # SCA-6348: the late-erasure share is for reconciler hosts; the worker inherits its default 0.
-    integration_explicit = {
-        lever: value for lever, value in integration['explicit'].items() if lever != 'bpp_late_erasure_execute'
-    }
     assert worker['explicit'] == dict(
-        integration_explicit,
+        integration['explicit'],
         usage_month_cache=0,
         usage_month_total=0,
         bpp_decision_cache=0,
@@ -1384,7 +1450,6 @@ def test_prod_worker_levers_match_backend_integration_with_worker_overrides():
         bpp_decision_cache=0,
         privacy_checks_shadow=0,
         bpp_owner_memo_enforce=0,
-        bpp_late_erasure_execute=0,
     )
     assert 'inheritance' not in worker
 
@@ -1525,7 +1590,7 @@ def live_primary(live_env=None):
     return primary
 
 
-def render_with_live(tmp_path, *arguments, primary=None):
+def render_with_live(tmp_path, *arguments, primary=None, upgrade=False):
     """Render a copy of the chart whose cluster lookup sees `primary` as the live synthetic-worker."""
     chart = tmp_path / 'chart'
     shutil.copytree(CHART, chart)
@@ -1535,6 +1600,15 @@ def render_with_live(tmp_path, *arguments, primary=None):
         '{{- if eq .name "synthetic-worker" -}}{{- "' + payload + '" | b64dec -}}'
         '{{- else -}}{}{{- end -}}{{- end -}}\n'
     )
+    if upgrade:
+        # Use the same fixture for the per-instance lookup as for the canary's source.
+        deployment = chart / 'templates' / 'deployment.yaml'
+        deployment.write_text(
+            deployment.read_text().replace(
+                'lookup "apps/v1" "Deployment" .Release.Namespace .instance.name',
+                'include "batch-pipeline-worker.liveDeployment" (dict "name" .instance.name) | fromYaml',
+            )
+        )
     helm = shutil.which('helm')
     if helm is None:
         pytest.skip('Helm unavailable; render check runs on the packaging host')
@@ -1552,6 +1626,7 @@ def render_with_live(tmp_path, *arguments, primary=None):
             'image.digest=sha256:' + 'b' * 64,
             '--set',
             'borrowedNodePools.enabled=true',
+            *(['--is-upgrade'] if upgrade else []),
             *arguments,
         ],
         capture_output=True,
@@ -1561,6 +1636,39 @@ def render_with_live(tmp_path, *arguments, primary=None):
 
 def env_by_name(deployment):
     return {entry['name']: entry for entry in deployment['spec']['template']['spec']['containers'][0]['env']}
+
+
+def test_prod_upgrade_keeps_worker_references_and_stamps_chart_source(tmp_path):
+    source = 'c' * 40
+    primary = live_primary(
+        {
+            **LIVE_PRIMARY_ENV,
+            'STT_CAP_DISPATCH_COHORT': {'valueFrom': {'secretKeyRef': {'name': 'private', 'key': 'scope'}}},
+        }
+    )
+    by_key = env_by_name(primary)
+    by_key['SONIOX_API_KEY']['valueFrom']['secretKeyRef']['name'] = 'rotated-secret'
+    flag = by_key['BATCH_PULL_MULTI_LEASE_ENABLED']
+    del flag['value']
+    flag['valueFrom'] = {'configMapKeyRef': {'name': 'cfg', 'key': 'on'}}
+
+    result = render_with_live(tmp_path, '--set-string', f'chartSourceCommit={source}', primary=primary, upgrade=True)
+    assert result.returncode == 0, result.stderr
+    deployments = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment')
+    worker = deployments['synthetic-worker']
+    for obj in (worker, worker['spec']['template']):
+        assert obj['metadata']['annotations']['omi.ai/chart-source-commit'] == source
+    rendered = worker['spec']['template']['spec']['containers'][0]['env']
+    assert len(rendered) == len(by_key)  # No duplicate literals alongside references.
+    assert env_by_name(worker) == by_key
+    assert 'STT_CAP_DISPATCH_COHORT' not in env_by_name(deployments['synthetic-worker-t4'])
+
+
+def test_prod_upgrade_refuses_a_literal_live_cohort(tmp_path):
+    primary = live_primary({**LIVE_PRIMARY_ENV, 'STT_CAP_DISPATCH_COHORT': {'value': 'private-sentinel'}})
+    result = render_with_live(tmp_path, primary=primary, upgrade=True)
+    assert result.returncode != 0 and 'literal live cohort' in result.stderr
+    assert 'private-sentinel' not in result.stderr + result.stdout
 
 
 def test_cpu_canary_ships_off_in_every_environment():

@@ -19,7 +19,7 @@ Future<Map<String, dynamic>?> verifyPhoneNumber(String phoneNumber) async {
     body: jsonEncode({'phone_number': phoneNumber}),
   );
   if (response == null) return null;
-  Logger.debug('verifyPhoneNumber: ${response.body}');
+  Logger.debug('verifyPhoneNumber: ${response.statusCode}');
   if (response.statusCode == 200) {
     // A malformed 200 is a failed request, not an uncaught throw that strands the caller's loading state.
     try {
@@ -47,7 +47,7 @@ Future<Map<String, dynamic>?> checkPhoneVerification(String phoneNumber) async {
     body: jsonEncode({'phone_number': phoneNumber}),
   );
   if (response == null) return null;
-  Logger.debug('checkPhoneVerification: ${response.body}');
+  Logger.debug('checkPhoneVerification: ${response.statusCode}');
   if (response.statusCode == 200) {
     try {
       final generated = wire.GeneratedCheckVerificationResponse.fromJson(
@@ -62,14 +62,15 @@ Future<Map<String, dynamic>?> checkPhoneVerification(String phoneNumber) async {
   return null;
 }
 
-Future<List<VerifiedPhoneNumber>> getVerifiedPhoneNumbers() async {
+/// Null when the server did not answer. A refusal (402, 403) means this account has no numbers to call from.
+Future<List<VerifiedPhoneNumber>?> getVerifiedPhoneNumbers() async {
   var response = await makeApiCall(url: '${Env.apiBaseUrl}v1/phone/numbers', headers: {}, method: 'GET', body: '');
-  if (response == null) return [];
+  if (response == null) return null;
   if (response.statusCode == 200) {
     final generated = wire.GeneratedPhoneNumbersResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     return generated.numbers.toList();
   }
-  return [];
+  return response.statusCode == 402 || response.statusCode == 403 ? [] : null;
 }
 
 Future<bool> deleteVerifiedPhoneNumber(String phoneNumberId) async {

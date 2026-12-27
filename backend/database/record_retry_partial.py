@@ -6,8 +6,6 @@ is a normal, bounded producer lease, never a receipt or evidence of a drain.
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-import re
-from typing import TypeGuard
 from uuid import uuid4
 
 from google.cloud import firestore
@@ -16,6 +14,7 @@ from config import listen_reconnect, record_partial, record_seal_rules, server_b
 from config.batch_pipeline_record_wal_handoff import handoff_enabled
 from config.capture_retention import RETAINED_AT
 from config.record_audio import record_identity
+from config.record_wal_identity import aware, valid_digest, valid_id
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, has_retained_custody
 from database._client import run_transactional
 from database.batch_engine_pin import EnginePin, read_pin
@@ -25,7 +24,6 @@ from database.batch_pipeline_store import FirestoreTransaction
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.record_seal_worker import conversation_ref
 
-DIGEST = re.compile('[a-f0-9]{64}')
 BLOCKERS = (
     'deleted',
     'discarded',
@@ -60,28 +58,22 @@ class Candidate:
     row_digest: str
     session_digest: str
     row: dict = field(compare=False)
-
-
-def valid_digest(value):
-    return isinstance(value, str) and DIGEST.fullmatch(value) is not None
+    late_reason: str | None = field(default=None, kw_only=True)
+    late_files: tuple[str, ...] = field(default=(), kw_only=True)
 
 
 def enabled():
     return record_partial.enabled() and record_seal_rules.token_lease_mode() == 'off' and not handoff_enabled()
 
 
-def aware(stamp) -> TypeGuard[datetime]:
-    return isinstance(stamp, datetime) and stamp.tzinfo is not None
-
-
-def valid_id(value):
-    return isinstance(value, str) and value.strip() not in {'', '.', '..', '-'} and '/' not in value
-
-
 def read_authority(tx, uid, cid, session_id, source, device_id, content_id, *, expected=None, subsequent=False):
     """Read the same live authorities on acquisition, each write check and final CAS."""
     if not enabled():
         return None
+    if expected and expected.late_reason:
+        from database.mobile_late_admission import recheck
+
+        return recheck(tx, expected)
     generation = assert_batch_write_allowed(
         tx.client,
         tx.transaction,

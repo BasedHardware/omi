@@ -66,7 +66,6 @@ class SavedPendantReconnect {
   final Future<bool> Function() _refreshKilled;
   final void Function(String, int, String, int) _record;
   Timer? _timer;
-  Timer? _flagTimer;
   AppLifecycleListener? _lifecycle;
   VoidCallback? _removeAdapter;
   VoidCallback? _removeTarget;
@@ -109,9 +108,9 @@ class SavedPendantReconnect {
       if (state == 'on') unawaited(ensure('adapter_on'));
     });
     _removeTarget = observeTarget(() => unawaited(ensure('launch')));
-    // Launch uses cached policy immediately; this request cannot delay connect.
+    // Launch uses cached policy immediately; this request cannot delay connect. Later refreshes happen
+    // on resume only: a poll would wake the radio of a locked phone.
     unawaited(refreshPolicy());
-    _flagTimer = Timer.periodic(const Duration(minutes: 5), (_) => unawaited(refreshPolicy()));
   }
 
   void stop() {
@@ -123,7 +122,6 @@ class SavedPendantReconnect {
     _ownedTarget = null;
     _resetEpisode();
     _timer?.cancel();
-    _flagTimer?.cancel();
     _lifecycle?.dispose();
     _lifecycle = null;
     _removeAdapter?.call();
@@ -159,7 +157,7 @@ class SavedPendantReconnect {
       _generation++; // Fence pending config/connect continuations.
       _runningGeneration = null;
       final id = _ownedTarget;
-      if (id != null) await configure(id, !value);
+      if (id != null && (value || !blocked(id))) await configure(id, !value);
       if (value) {
         _emit(_trigger, _attempt, 'skipped:kill_switch', _elapsed);
       } else {

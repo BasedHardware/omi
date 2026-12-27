@@ -6,6 +6,7 @@ vi.mock('posthog-js', () => ({
     identify: vi.fn(),
     capture: vi.fn(),
     reset: vi.fn(),
+    get_property: vi.fn(),
     setPersonProperties: vi.fn(),
     isFeatureEnabled: vi.fn(() => true),
     reloadFeatureFlags: vi.fn(),

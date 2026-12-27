@@ -8,6 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from database import apps as apps_db
+from database import persona_sources
 from routers import apps
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import social
@@ -20,6 +21,7 @@ def flow(monkeypatch):
         {path: {'uid': 'owner', 'category': 'personality-emulation', 'connected_accounts': ['omi'], 'name': 'original'}}
     )
     monkeypatch.setattr(apps_db, 'get_firestore_client', lambda: database)
+    monkeypatch.setattr(persona_sources, 'get_firestore_client', lambda: database)
     monkeypatch.setattr(
         apps,
         'get_persona_by_id_db',

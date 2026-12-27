@@ -50,7 +50,7 @@ type storedConsent struct {
 
 type storedUser struct {
 	Recording   *bool             `firestore:"store_recording_permission"`
-	PrivateSync *bool             `firestore:"private_cloud_sync_enabled"`
+	PrivateSync any               `firestore:"private_cloud_sync_enabled"`
 	Language    string            `firestore:"language"`
 	Preferences storedPreferences `firestore:"transcription_preferences"`
 	Consent     any               `firestore:"location_context_consent"`
@@ -107,14 +107,17 @@ func (s *Store) Read(ctx context.Context, call apix.Call) (users.Settings, error
 	var exists bool
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var readErr error
+		// Decoding leaves an absent field at this default; a stored null replaces it.
+		state = storedUser{PrivateSync: true}
 		exists, readErr = tx.Get(nil, &state)
 		return readErr
 	})
 	if err != nil || !exists {
 		return users.Settings{}, err
 	}
+	privateSync := state.PrivateSync == true
 	return users.Settings{
-		Recording: state.Recording, PrivateSync: state.PrivateSync, Language: state.Language,
+		Recording: state.Recording, PrivateSync: &privateSync, Language: state.Language,
 		Preferences: users.Preferences(state.Preferences), Consent: readConsent(state.Consent),
 		TrainingOptedIn: len(state.Training) != 0, TrainingStatus: storedValue[string](state.Training, "status"),
 	}, nil

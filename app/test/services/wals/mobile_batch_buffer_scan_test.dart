@@ -483,6 +483,69 @@ void main() {
       }
     });
 
+    // iPhone checkup 2026-12-22: a phone whose refused uploads filled the budget enumerated Documents (1.8 s of CPU)
+    // every two minutes all night, while the index already said no scan could free anything.
+    test('ten hours at a budget the index alone fills never enumerate Documents, and acceptance reopens it', () async {
+      var pending = (files: 3, bytes: 4096);
+      var reads = 0;
+      final buffer = MobileBatchBuffer(
+        directory: directory,
+        maxBytes: 4096,
+        now: () => clock,
+        pendingPublishedUsage: () {
+          reads++;
+          return pending;
+        },
+        publish: (_) async {},
+      );
+      addTearDown(buffer.close);
+      await buffer.initialize();
+      final scans = MobileBatchBuffer.usageScansForTesting;
+      reads = 0;
+      for (var second = 0; second < 36000; second++) {
+        clock = clock.add(const Duration(seconds: 1));
+        for (var frame = 0; frame < 3; frame++) {
+          expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse);
+        }
+      }
+      expect(MobileBatchBuffer.usageScansForTesting - scans, 0, reason: 'was one per two minutes: 300');
+      expect(reads, lessThanOrEqualTo(3601), reason: 'one index read per ten seconds, never one per frame');
+
+      pending = (files: 2, bytes: 1024);
+      clock = clock.add(const Duration(seconds: 10));
+      expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
+    });
+
+    test('unpublished audio at budget rescans ever less often while nothing changes, and still recovers', () async {
+      final torn = File('${directory.path}/audio_omimobilebatch_torn.bin.torn')..writeAsBytesSync(List.filled(4096, 1));
+      final buffer = MobileBatchBuffer(
+        directory: directory,
+        maxBytes: 4096,
+        now: () => clock,
+        pendingPublishedUsage: () => (files: 0, bytes: 0),
+        publish: (_) async {},
+      );
+      addTearDown(buffer.close);
+      await buffer.initialize();
+      final scans = MobileBatchBuffer.usageScansForTesting;
+      Future<bool> refusedFor(Duration span) async {
+        for (var minute = 0; minute < span.inMinutes; minute++) {
+          clock = clock.add(const Duration(minutes: 1));
+          if (buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock)) return false;
+          await buffer.rescanIdle;
+        }
+        return true;
+      }
+
+      expect(await refusedFor(const Duration(minutes: 2)), isTrue);
+      expect(MobileBatchBuffer.usageScansForTesting - scans, 1, reason: 'the first look is as soon as before');
+      expect(await refusedFor(const Duration(hours: 10)), isTrue);
+      expect(MobileBatchBuffer.usageScansForTesting - scans, lessThanOrEqualTo(25), reason: 'was 300');
+
+      torn.deleteSync();
+      expect(await refusedFor(const Duration(minutes: 32)), isFalse, reason: 'a later look sees the deletion');
+    });
+
     test("a file this buffer publishes moves to the index's count", () async {
       var acknowledged = true;
       final published = <Wal>[];

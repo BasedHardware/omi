@@ -107,7 +107,7 @@ export function canMerge(rows: ConversationRow[]): boolean {
 
 /** List-query params for the cloud fetch. Folder/starred/date are applied
  *  server-side (the /v1/conversations query supports them, so pagination stays
- *  correct); type + search stay client-side over the merged rows. Dates serialize
+ *  correct); type stays client-side over the merged rows. Dates serialize
  *  to ISO strings spanning the selected days. */
 export function buildConversationQuery(
   folder: FolderFilter,

@@ -176,7 +176,7 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
             const SizedBox(height: OmiSpacing.md),
           ],
           OmiSectionHeader(l10n.prompt),
-          AgentPromptPreview(prompt: prepared?.prompt ?? widget.service.previewPrompt()),
+          AgentPromptPreview(prompt: prepared?.prompt ?? widget.service.previewPrompt(agent)),
           const SizedBox(height: OmiSpacing.lg),
           OmiButton(
             key: const ValueKey('agent_key_copy_prompt'),
@@ -219,17 +219,27 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
 /// What the person chose on an agent's sheet.
 enum ActiveAgentAction { revoked, newLink }
 
-/// An agent that already holds a key: when it was last used, a new link, and Revoke.
+/// An agent that already holds a key: when it was last used, a new link, and Revoke. A key made
+/// outside Connect an Agent gets no new link, which would make a second agent under its name.
 Future<ActiveAgentAction?> showActiveAgentSheet(
   BuildContext context, {
   required KeyAgent agent,
   required String keyId,
   required DateTime? lastUsedAt,
   required AgentConnectService service,
+  bool voiceReady = false,
+  String? keyPrefix,
 }) {
   return showOmiSheet<ActiveAgentAction>(
     context: context,
-    builder: (context) => ActiveAgentSheet(agent: agent, keyId: keyId, lastUsedAt: lastUsedAt, service: service),
+    builder: (context) => ActiveAgentSheet(
+      agent: agent,
+      keyId: keyId,
+      lastUsedAt: lastUsedAt,
+      service: service,
+      voiceReady: voiceReady,
+      keyPrefix: keyPrefix,
+    ),
   );
 }
 
@@ -240,12 +250,20 @@ class ActiveAgentSheet extends StatefulWidget {
     required this.keyId,
     required this.lastUsedAt,
     required this.service,
+    this.voiceReady = false,
+    this.keyPrefix,
   });
 
   final KeyAgent agent;
   final String keyId;
   final DateTime? lastUsedAt;
   final AgentConnectService service;
+
+  /// Whether the agent has set up a way to receive pendant voice questions.
+  final bool voiceReady;
+
+  /// The shown part of the key.
+  final String? keyPrefix;
 
   @override
   State<ActiveAgentSheet> createState() => _ActiveAgentSheetState();
@@ -312,13 +330,39 @@ class _ActiveAgentSheetState extends State<ActiveAgentSheet> {
             ],
           ),
           const SizedBox(height: OmiSpacing.xl),
-          OmiButton.secondary(
-            key: const ValueKey('agent_key_reconnect'),
-            label: l10n.connectAgentNewLinkShort,
-            expand: true,
-            onPressed: _revoking ? null : () => Navigator.of(context).pop(ActiveAgentAction.newLink),
-          ),
-          const SizedBox(height: OmiSpacing.xs),
+          // An agent that has not used its key yet has nothing to receive voice with. Which agent
+          // answers the pendant is chosen on the page, in the Pendant Button card.
+          if (widget.service.leadAgentEnabled &&
+              widget.agent.supportsLeadAgent &&
+              !widget.voiceReady &&
+              (lastUsed != null || widget.agent.isManual)) ...[
+            Text(
+              l10n.leadAgentNeedsSetup(_name),
+              style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+            ),
+            const SizedBox(height: OmiSpacing.sm),
+            OmiButton(
+              key: const ValueKey('lead_agent_copy_setup'),
+              label: l10n.leadAgentCopySetupPrompt,
+              icon: Icons.copy,
+              expand: true,
+              onPressed: () => OmiClipboard.copy(
+                context,
+                widget.service.voiceSetupPrompt(widget.agent, keyPrefix: widget.keyPrefix),
+                what: l10n.prompt,
+              ),
+            ),
+            const SizedBox(height: OmiSpacing.xl),
+          ],
+          if (!widget.agent.isManual) ...[
+            OmiButton.secondary(
+              key: const ValueKey('agent_key_reconnect'),
+              label: l10n.connectAgentNewLinkShort,
+              expand: true,
+              onPressed: _revoking ? null : () => Navigator.of(context).pop(ActiveAgentAction.newLink),
+            ),
+            const SizedBox(height: OmiSpacing.xs),
+          ],
           OmiButton.destructive(
             key: const ValueKey('agent_key_revoke'),
             label: l10n.revoke,

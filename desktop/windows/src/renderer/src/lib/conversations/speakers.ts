@@ -28,9 +28,20 @@ export function parseSpeakerId(speaker?: string | null): number {
   return Number.isFinite(n) && n >= 0 ? n : 0
 }
 
+/** Speech the server could not place with any voice. Each stretch gets a label of its
+ *  own, so the label (and any digit in it) says nothing about who spoke. Mobile's
+ *  `TranscriptSegment.isUnplacedSpeech`. */
+export function isUnplacedSpeech(seg: Pick<TranscriptSegment, 'speaker'>): boolean {
+  return seg.speaker?.startsWith('BATCH_UNASSIGNED_') ?? false
+}
+
+/** `speakerIdOf` for unplaced speech: no speaker's number. */
+const UNPLACED = -1
+
 /** The speaker index for a segment — the speaker string wins (Mac's rule), with
  *  the structured `speaker_id` as a fallback when there is no string. */
 export function speakerIdOf(seg: Pick<TranscriptSegment, 'speaker' | 'speaker_id'>): number {
+  if (isUnplacedSpeech(seg)) return UNPLACED
   if (seg.speaker) return parseSpeakerId(seg.speaker)
   return seg.speaker_id ?? 0
 }
@@ -44,7 +55,7 @@ export function bubbleColor(speakerId: number, isUser: boolean): string {
 }
 
 /** Single character shown in the 32px avatar circle: "Y" for the user, the first
- *  letter of a named person, else the raw speaker digit. */
+ *  letter of a named person, else the raw speaker digit ("?" for unplaced speech). */
 export function avatarInitial(
   speakerId: number,
   isUser: boolean,
@@ -53,7 +64,7 @@ export function avatarInitial(
   if (isUser) return 'Y'
   const first = personName?.trim()?.[0]
   if (first) return first.toUpperCase()
-  return String(speakerId)
+  return speakerId === UNPLACED ? '?' : String(speakerId)
 }
 
 /** Avatar fill, mirroring `avatarInitial`'s three cases. */
@@ -72,7 +83,7 @@ export function speakerLabel(
   if (isUser) return 'You'
   const name = personName?.trim()
   if (name) return name
-  return `Speaker ${speakerId}`
+  return speakerId === UNPLACED ? 'Speaker' : `Speaker ${speakerId}`
 }
 
 /** Look up the name assigned to a segment's speaker, if any. */
@@ -94,8 +105,9 @@ export type SpeakerSegments = {
 }
 
 /**
- * Collect the segments belonging to one speaker, split into ones the server can
- * actually address and ones it can't.
+ * Collect the segments belonging to the tapped segment's speaker, split into ones the
+ * server can actually address and ones it can't. Unplaced speech matches only its own
+ * label: two such stretches need not be the same voice.
  *
  * Mac bug we deliberately do NOT port: when a segment has no backend id, Mac
  * substitutes a synthetic `"#index:N"` string. The server resolves segments by
@@ -106,9 +118,15 @@ export type SpeakerSegments = {
  */
 export function collectSpeakerSegments(
   segments: TranscriptSegment[],
-  speakerId: number
+  tapped: Pick<TranscriptSegment, 'speaker' | 'speaker_id'>
 ): SpeakerSegments {
-  const mine = segments.filter((s) => !s.is_user && speakerIdOf(s) === speakerId)
+  const speakerId = speakerIdOf(tapped)
+  const mine = segments.filter(
+    (s) =>
+      !s.is_user &&
+      speakerIdOf(s) === speakerId &&
+      (speakerId !== UNPLACED || s.speaker === tapped.speaker)
+  )
   const ids: string[] = []
   let unsyncedCount = 0
   for (const s of mine) {
@@ -126,7 +144,7 @@ export function segmentIdsToAssign(
   tapped: TranscriptSegment,
   applyToAll: boolean
 ): string[] {
-  if (applyToAll) return collectSpeakerSegments(segments, speakerIdOf(tapped)).ids
+  if (applyToAll) return collectSpeakerSegments(segments, tapped).ids
   const id = tapped.id?.trim()
   return id ? [id] : []
 }

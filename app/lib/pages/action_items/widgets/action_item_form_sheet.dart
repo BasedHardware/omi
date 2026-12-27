@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'package:calendar_date_picker2/calendar_date_picker2.dart';
 import 'package:provider/provider.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/schema/schema.dart';
@@ -72,6 +72,7 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
   String? _projectId;
   String? _savedProject;
   String? _draftProjectName;
+  final _createKey = const Uuid().v4();
 
   @override
   void initState() {
@@ -180,6 +181,8 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
           workstreamId: _projectId ?? automatic?.ref.entityId,
           dueAt: _selectedDueDate,
           completed: _isCompleted,
+          // Saving the same task again after a lost answer must not add a second one.
+          idempotencyKey: const Uuid().v5(_createKey, '$text|$_selectedDueDate|$_projectId|$_isCompleted'),
         );
         created = item;
         saved = item != null;
@@ -289,8 +292,12 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
   }
 
   Future<void> _openDateTimePicker() async {
-    final DateTime? result = await showCupertinoModalPopup<DateTime>(
+    final DateTime? result = await showOmiSurfaceSheet<DateTime>(
       context: context,
+      // The picker draws its own surface and leaves by Cancel, Done or a tap outside.
+      surface: () => Colors.transparent,
+      enableDrag: false,
+      showDragHandle: false,
       builder: (context) => DateTimePickerSheet(
         initialDateTime: _selectedDueDate,
         minimumDate: widget.isEditing ? widget.actionItem!.createdAt : DateTime.now(),
@@ -656,10 +663,12 @@ class _DateTimePickerSheetState extends State<DateTimePickerSheet> {
                     size: OmiButtonSize.compact,
                     onPressed: () => Navigator.pop(context),
                   ),
-                  Flexible(
+                  Expanded(
                     child: Text(
                       dates.date(_selectedDateTime),
                       style: OmiType.headline,
+                      textAlign: TextAlign.center,
+                      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.6),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -677,32 +686,35 @@ class _DateTimePickerSheetState extends State<DateTimePickerSheet> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.start,
                   children: [
-                    CalendarDatePicker2(
-                      config: getDefaultCalendarConfig(
-                        firstDate: now,
-                        currentDate: now,
-                        lastDate: (widget.initialDateTime ?? now).add(const Duration(days: 365 * 5)),
-                        yearBuilder: yearBuilder,
-                      ).copyWith(
-                        // Neutral selection (INV-UI-1): white day, black numeral.
-                        selectedDayHighlightColor: OmiColors.accent,
-                        selectedDayTextStyle: OmiType.subhead.copyWith(
-                          color: OmiColors.onAccent,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        todayTextStyle: OmiType.subhead.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      value: [_selectedDateTime],
-                      onValueChanged: (dates) => setState(() {
-                        _selectedDateTime = DateTime(
-                          dates[0].year,
-                          dates[0].month,
-                          dates[0].day,
-                          _selectedDateTime.hour,
-                          _selectedDateTime.minute,
-                        );
-                      }),
-                    ),
+                    // The calendar's cells are a fixed size, so its numbers stop growing before they clip.
+                    MediaQuery.withClampedTextScaling(
+                        maxScaleFactor: 1.6,
+                        child: CalendarDatePicker2(
+                          config: getDefaultCalendarConfig(
+                            firstDate: now,
+                            currentDate: now,
+                            lastDate: (widget.initialDateTime ?? now).add(const Duration(days: 365 * 5)),
+                            yearBuilder: yearBuilder,
+                          ).copyWith(
+                            // Neutral selection (INV-UI-1): white day, black numeral.
+                            selectedDayHighlightColor: OmiColors.accent,
+                            selectedDayTextStyle: OmiType.subhead.copyWith(
+                              color: OmiColors.onAccent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            todayTextStyle: OmiType.subhead.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          value: [_selectedDateTime],
+                          onValueChanged: (dates) => setState(() {
+                            _selectedDateTime = DateTime(
+                              dates[0].year,
+                              dates[0].month,
+                              dates[0].day,
+                              _selectedDateTime.hour,
+                              _selectedDateTime.minute,
+                            );
+                          }),
+                        )),
                     InkWell(
                       onTap: _pickTime,
                       child: ConstrainedBox(
@@ -713,10 +725,18 @@ class _DateTimePickerSheetState extends State<DateTimePickerSheet> {
                             children: [
                               Icon(Icons.access_time, color: OmiColors.textSecondary, size: 20),
                               const SizedBox(width: OmiSpacing.sm),
-                              Expanded(child: Text(context.l10n.time, style: OmiType.callout)),
-                              Text(
-                                dates.time(_selectedDateTime),
-                                style: OmiType.callout.copyWith(fontWeight: FontWeight.w600),
+                              // The time goes under its label when both do not fit a line.
+                              Expanded(
+                                child: Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  children: [
+                                    Text(context.l10n.time, style: OmiType.callout),
+                                    Text(
+                                      dates.time(_selectedDateTime),
+                                      style: OmiType.callout.copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),

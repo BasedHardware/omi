@@ -632,7 +632,7 @@ async def test_router_error_state_does_not_leak_into_the_next_defaulted_call():
     one object -- and the router's setup-timeout branch writes ``error`` / ``route`` / ``answer``
     into it. The first timeout therefore poisoned the default for the rest of the process: a
     later defaulted call reached the agentic path already carrying a stale ``answer``, and
-    ``execute_graph_chat``-shaped readers (``callback_data.get('answer')``) would return the
+    readers of ``callback_data.get('answer')`` would return the
     previous request's text. Same defect and same cure as #12094 on
     ``execute_agent_chat_stream``; this is its sibling in the router.
 

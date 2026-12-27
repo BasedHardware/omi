@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/appstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/appstail"
@@ -69,5 +70,20 @@ func TestVerifierAndDeletionFence(t *testing.T) {
 	}
 	if err = s.Apply(ctx, c, ch); !errors.Is(err, docstore.ErrOwnerDeleting) {
 		t.Fatalf("deletion: %v", err)
+	}
+}
+
+func TestANonceWhoseReplyWasLostIsSpentByItsCaller(t *testing.T) {
+	prefix := redistest.Unique(t, "tail")
+	client, lost := redistest.Lossy(t, os.Getenv, prefix)
+	s := appstailstore.Store{Redis: client, Prefix: prefix}
+	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
+	for _, want := range []bool{true, false} {
+		if fresh, err := s.Claim(t.Context(), c, "digest", time.Minute); err != nil || fresh != want {
+			t.Fatalf("claim = %t, %v; want %t", fresh, err, want)
+		}
+	}
+	if lost() != 1 {
+		t.Fatalf("%d lost replies", lost())
 	}
 }

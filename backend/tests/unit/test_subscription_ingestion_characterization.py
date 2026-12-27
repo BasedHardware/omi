@@ -54,9 +54,16 @@ def lane(monkeypatch):
     def effect(name):
         return lambda *args, **kwargs: state.calls.append((name, args))
 
-    def write(uid, payload, *, expected_stripe_grace=None, checkout_token=None, checkout_customer=None):
+    def write(
+        uid, payload, *, expected_stripe_grace=None, checkout_token=None, checkout_customer=None, stripe_write=None
+    ):
         if state.error:
             raise state.error
+        if stripe_write:
+            if stripe_write.previous != state.current:
+                return 'changed'
+            if stripe_write.customer:
+                payment.users_db.set_stripe_customer_id(uid, stripe_write.customer)
         if checkout_token:
             stripe_checkout.require_owner(state.checkout_store.rows[('users', uid)], checkout_token)
             if checkout_customer:
@@ -83,7 +90,13 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment, 'get_basic_plan_limits', lambda: PlanLimits(transcription_seconds=7))
     state.checkout_store = StrictFirestore({('users', 'fixture-user'): {}})
     monkeypatch.setattr(stripe_checkout, 'get_firestore_client', lambda: state.checkout_store)
+    monkeypatch.setattr(stripe_checkout, 'get_data_plane_firestore_client', lambda: state.checkout_store)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid} if state.owner else None)
+    monkeypatch.setattr(
+        payment.users_db,
+        'get_existing_user_subscription_and_fields',
+        lambda uid, fields: (payment.users_db.get_existing_user_subscription(uid), {}),
+    )
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state.current)
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: state.current)
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: state.current)
@@ -92,6 +105,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', lambda uid, subscription_id: False)
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', effect('customer'))
     monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: state.replacement)
+    monkeypatch.setattr(payment.stripe.Subscription, 'search', lambda **kwargs: SimpleNamespace(data=[]))
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', effect('credits'))
     monkeypatch.setattr(payment, 'clear_fair_use_on_upgrade', effect('fair_use'))
     for module, method, name in (

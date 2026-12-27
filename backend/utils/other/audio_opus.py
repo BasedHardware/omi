@@ -1,3 +1,4 @@
+import ctypes
 import struct
 from importlib import import_module
 from typing import Any, List
@@ -53,7 +54,12 @@ def opus_packet_samples(packet: bytes, sample_rate: int) -> int:
     return samples
 
 
-def encode_pcm_to_opus(pcm_data: bytes, sample_rate: int = OPUS_SAMPLE_RATE, channels: int = OPUS_CHANNELS) -> bytes:
+def encode_pcm_to_opus(
+    pcm_data: bytes,
+    sample_rate: int = OPUS_SAMPLE_RATE,
+    channels: int = OPUS_CHANNELS,
+    complexity: int | None = None,
+) -> bytes:
     """
     Encode PCM16 audio to Opus.
 
@@ -65,12 +71,17 @@ def encode_pcm_to_opus(pcm_data: bytes, sample_rate: int = OPUS_SAMPLE_RATE, cha
         pcm_data: Raw PCM16 audio bytes
         sample_rate: Sample rate in Hz (default 16000)
         channels: Number of audio channels (default 1)
+        complexity: Encoder effort from 0 to 10; libopus picks 9 when unset
 
     Returns:
         Length-prefixed Opus packets as bytes
     """
     opus = _get_opuslib()
     encoder = opus.Encoder(sample_rate, channels, opus.APPLICATION_VOIP)
+    if complexity is not None:
+        # A variadic C call: arm64 macOS passes the value correctly only when the fixed parameters are declared.
+        opus.api.encoder.libopus_ctl.argtypes = (ctypes.c_void_p, ctypes.c_int)
+        encoder.complexity = complexity
     frame_size = sample_rate * OPUS_FRAME_DURATION_MS // 1000
     bytes_per_frame = frame_size * channels * 2  # 16-bit = 2 bytes per sample
 

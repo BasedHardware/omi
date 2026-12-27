@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
@@ -210,4 +213,23 @@ func TestHiddenStorefrontUsesCatalogRevision(t *testing.T) {
 	s := setup(t)
 	s.f.flags.HideUI = true
 	s.check(t, example{"GET", "/v2/payments/plans", "", `"catalog_revision":42`}, 200)
+}
+
+// Either half of a monthly switch may lose its reply: the receipt's commit or the shared lock.
+func TestAMonthlySwitchSurvivesALostReply(t *testing.T) {
+	uid := redistest.Unique(t, "switch")
+	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: uid}})
+	docs, lostCommit := docstoretest.OpenLossy(t, "until")
+	redis, lostLock := redistest.Lossy(t, os.Getenv, uid)
+	store := &paymentstailstore.Store{Docs: docs.Store, Redis: redis, Clock: clock.Fixed{T: time.Unix(1800000000, 0)}}
+	receipt, err := store.Begin(t.Context(), c, "switch", true)
+	if err != nil || !receipt.Monthly || lostCommit() != 1 || lostLock() != 1 {
+		t.Fatalf("begin = %+v, %v after %d and %d lost replies", receipt, err, lostCommit(), lostLock())
+	}
+	if _, err := store.Begin(t.Context(), c, "switch", true); err == nil {
+		t.Fatal("a second switch started")
+	}
+	if err := store.Finish(t.Context(), c, receipt, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
 }

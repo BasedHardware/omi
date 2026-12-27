@@ -202,17 +202,19 @@ void main() {
       expect(failed.single['failure_step'], 'no_connection');
     });
 
-    test('a session that closes before audio is confirmed keeps its step', () {
+    test('only a muted session ends without a failure', () {
       final failed = failures((telemetry) {
         telemetry.prepare(source: 'pendant_live');
         telemetry.noteStartStep(RecordingStartStep.captureMuted, recordingId: telemetry.recordingId);
         telemetry.complete(reason: 'device_disconnected');
+        telemetry.prepare(source: 'pendant_live');
+        telemetry.noteStartStep(RecordingStartStep.captureMuted, recordingId: telemetry.recordingId);
+        telemetry.failStart(failureClass: 'capture_unavailable');
         telemetry.prepare(source: 'pendant_batch');
         telemetry.noteStartStep(RecordingStartStep.awaitingAudio, recordingId: telemetry.recordingId);
         telemetry.complete(reason: 'device_disconnected');
       });
       expect(failed.map((event) => (event['failure_class'], event['failure_step'])), [
-        ('pipeline_closed', 'capture_muted'),
         ('pipeline_closed', 'awaiting_audio'),
       ]);
     });
@@ -346,7 +348,7 @@ void main() {
     expect(events.last.properties['failure_class'], 'pipeline_closed');
   });
 
-  test('Undo reports a discard whether or not the mic had started', () {
+  test('Undo is not a start failure; after the mic started it reports a discard', () {
     final events = <({String name, Map<String, dynamic> properties})>[];
     final telemetry = RecordingLifecycleTelemetry(
       emitter: (name, properties) => events.add((name: name, properties: properties)),
@@ -355,8 +357,8 @@ void main() {
 
     telemetry.prepare(source: 'phone_mic');
     telemetry.complete(reason: 'user_discarded');
-    expect(events.last.name, RecordingLifecycleTelemetry.startFailedEvent);
-    expect(events.last.properties['failure_class'], 'user_discarded', reason: 'not a broken pipeline');
+    expect(events.last.name, RecordingLifecycleTelemetry.requestedEvent, reason: 'not a start failure');
+    expect(telemetry.recordingId, isNull);
 
     telemetry.prepare(source: 'phone_mic');
     telemetry.markStarted();

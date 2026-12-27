@@ -12,8 +12,8 @@ import (
 )
 
 // A chunk the GPU cannot transcribe moves to the vendor routes on the same row.
-// gpu_handover holds its speech spans and marks it for life, so it is handed over at most once and each
-// vendor's one-shot grant bounds it to one Modulate and one Soniox send.
+// gpu_handover holds its speech spans and marks it for life, so it is handed over at most once and
+// gets at most one Modulate and one Soniox send.
 const handedOver = "COALESCE(c.metadata ? 'gpu_handover',false)"
 
 // HandoverGPU acts on a terminal GPU failure under its live reservation: a
@@ -33,6 +33,8 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		moved = new(string(raw))
 	}
 	var handles []string
+	var charged string
+	var seconds float64
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
 		route=CASE WHEN $6::jsonb IS NULL THEN c.route ELSE 'modulate' END,
@@ -42,12 +44,13 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		authorized_at=CASE WHEN $6::jsonb IS NULL THEN c.authorized_at END,
 		attempts=CASE WHEN $6::jsonb IS NULL THEN c.attempts ELSE 0 END,
 		lease_until=NULL,ready_at=statement_timestamp(),
+		staging_purge_at=CASE WHEN $6::jsonb IS NULL AND `+keepNoAudio+` THEN statement_timestamp() ELSE c.staging_purge_at END,
 		metadata=CASE WHEN $6::jsonb IS NULL THEN c.metadata
 			ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',$6::jsonb) END
 		FROM sessions s
 		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
-		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END`,
-		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles)
+		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s,COALESCE(c.metadata->>'free_period','')`,
+		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &charged)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -58,7 +61,11 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		s.observeHandoverTo("modulate")
 		return true, nil
 	}
+	if charged != "" {
+		s.releaseSettled(ctx, a, charged)
+	}
 	s.observeHandoverTo("no_speech")
+	s.observeAudio(AudioEvent{Kind: "completed", Outcome: "silence", Seconds: seconds})
 	if s.observeRoute != nil {
 		s.observeRoute(session.GPU, "settled")
 	}
@@ -72,56 +79,65 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 }
 
 // HandoverSoniox gives a handed-over chunk its one Soniox send after Modulate
-// answered with no words, which is a paid call, or refused it without charge.
-func (s *Store) HandoverSoniox(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, paid bool) (bool, error) {
+// answered with no words. FailVendor covers a failed send.
+func (s *Store) HandoverSoniox(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	var moved int
-	err := s.pool.QueryRow(ctx, `WITH moved AS (
-		UPDATE session_chunks c SET state='pending',route='soniox',attempts=0,reservation=NULL,reserved_at=NULL,
+	var seconds float64
+	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET state='pending',route='soniox',attempts=0,reservation=NULL,reserved_at=NULL,
 			lease_until=NULL,authorized_at=NULL,ready_at=statement_timestamp()
 		FROM sessions s
 		WHERE c.route='modulate' AND c.authorized_at IS NOT NULL AND `+handedOver+` AND `+liveComputeReservation+` AND `+visibleSession+`
-		RETURNING c.uid,`+byokChunk+` AS byok
-	), metered AS (
-		INSERT INTO owner_usage(uid,paid_calls) SELECT uid,1 FROM moved WHERE $4 AND NOT byok
-		ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls
-	) SELECT count(*) FROM moved`, a.Tenant(), key, token, paid).Scan(&moved)
-	if moved == 1 {
-		s.observeHandoverTo("soniox")
+		RETURNING c.capture_end_s-c.capture_start_s`, a.Tenant(), key, token).Scan(&seconds)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
 	}
-	return moved == 1, err
+	if err != nil {
+		return false, err
+	}
+	s.observeHandoverTo("soniox")
+	// Modulate answered with no words: a paid attempt, ended empty.
+	s.observeAudio(AudioEvent{Vendor: string(session.Modulate), VendorOutcome: "empty_validated", Seconds: seconds})
+	return true, nil
 }
 
-// reopenable is a chunk whose GPU failure left nothing transcribed. Only
+// gpuFailed is a chunk whose GPU failure left nothing transcribed. Only
 // FailGPU leaves a failed GPU row unsettled: cancellation, erasure, deletion,
 // privacy refusal, engine seals and allowance or lease expiry all stamp
 // settled_at.
-const reopenable = `c.state='failed' AND c.route='gpu' AND c.kind='external_upload' AND c.settled_at IS NULL
-	AND s.uid=c.uid AND s.session_id=c.session_id AND ` + visibleSession
+const gpuFailed = `(c.state='failed' AND c.route='gpu' AND c.settled_at IS NULL)`
+
+const reopenScope = `c.kind='external_upload' AND s.uid=c.uid AND s.session_id=c.session_id AND ` + visibleSession
+
+const reopenable = `(` + gpuFailed + ` OR ` + expiredHold + `) AND ` + reopenScope
 
 // Reopenable reports whether a new upload of this chunk's audio may reopen it,
-// so intake knows to stage that audio again.
-func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) (bool, error) {
-	if err := a.Err(); err != nil || !s.SecondTranscriber {
-		return false, err
+// so intake knows to stage that audio again, and whether that copy must be new.
+func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) (reopen, replace bool, err error) {
+	if err = a.Err(); err != nil || !s.SecondTranscriber {
+		return false, false, err
 	}
-	_, err := s.checkedReopenable(ctx, a, key)
+	if err = s.checkedReopenable(ctx, a, key); err == nil {
+		err = s.pool.QueryRow(ctx, replaceCopySQL, a.Tenant(), key).Scan(&replace)
+	}
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, session.ErrDeleted) {
-		return false, nil
+		return false, false, nil
 	}
-	return err == nil, err
+	return err == nil, replace, err
 }
 
-func (s *Store) checkedReopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) (*int64, error) {
+func (s *Store) checkedReopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) error {
 	var generation *int64
 	err := s.pool.QueryRow(ctx, `SELECT s.journal_generation FROM session_chunks c,sessions s
 		WHERE c.uid=$1 AND c.chunk_key=$2 AND `+reopenable, a.Tenant(), key).Scan(&generation)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return generation, s.JournalOpen(ctx, a, generation)
+	if generation != nil {
+		return session.ErrInvalid
+	}
+	return nil
 }
 
 // ReopenableUpload reports whether any chunk of an upload may be reopened. Its
@@ -130,7 +146,8 @@ func (s *Store) ReopenableUpload(ctx context.Context, a queue.Admitting, handle 
 	if err := a.Err(); err != nil || !s.SecondTranscriber {
 		return false, err
 	}
-	rows, err := s.pool.Query(ctx, `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,settled_at FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
+	rows, err := s.pool.Query(ctx, `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,settled_at,
+			allowance_deadline,authorized_at,result,object_uri,staging_purge_at,staging_purge_if_refused_at,metadata FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT c.chunk_key FROM c,sessions s WHERE c.uid=$1 AND `+reopenable, a.Tenant(), handle)
 	if err != nil {
 		return false, err
@@ -140,7 +157,7 @@ func (s *Store) ReopenableUpload(ctx context.Context, a queue.Admitting, handle 
 		return false, err
 	}
 	for _, key := range keys {
-		if ok, err := s.Reopenable(ctx, a, key); ok || err != nil {
+		if ok, _, err := s.Reopenable(ctx, a, key); ok || err != nil {
 			return ok, err
 		}
 	}
@@ -160,6 +177,9 @@ func (s *Store) reopenFailed(ctx context.Context, tx pgx.Tx, chunks []session.Ch
 		}
 		if !reopened {
 			continue
+		}
+		if err = retake(ctx, tx, row.UID, string(row.Key)); err != nil {
+			return err
 		}
 		if out.chunks[i], err = lookup(ctx, tx, row.UID, row.Key); err != nil {
 			return err
@@ -181,7 +201,7 @@ func reopen(ctx context.Context, tx pgx.Tx, c session.Chunk) (bool, error) {
 			attempts=0,authorized_at=NULL,ready_at=statement_timestamp(),staging_purge_at=NULL,staging_purge_if_refused_at=NULL,
 			metadata=(COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
 				jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s)))
-		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND `+reopenable+`
+		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND `+gpuFailed+` AND `+reopenScope+`
 		RETURNING c.uid,c.session_id
 	)
 	UPDATE sessions s SET last_chunk_at=clock_timestamp(),empty_at=NULL,

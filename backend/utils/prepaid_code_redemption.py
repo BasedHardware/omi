@@ -19,11 +19,12 @@ from typing import Optional
 import stripe
 
 from config import prepaid_code_redeem as prepaid_config
+from config.subscription_promo import PROMO_FIELD, promo_subscription_payload
 from database import promotion_redemptions as redemptions_db
 from database import play_subscriptions as play_subscriptions_db
 from database import users as users_db
 from models.users import PlanType, SubscriptionStatus
-from utils import monthly_coupon, play_stripe_guard
+from utils import monthly_coupon, play_stripe_guard, prepaid_trial, subscription_mutation
 from utils import stripe as stripe_utils
 from utils.log_sanitizer import sanitize
 from utils.subscription import (
@@ -147,7 +148,12 @@ def _play_live(uid: str):
     """(live Play row or an owned Play purchase that can charge or recover, the stored plan), from one fresh read
     of the user document and, for a reader with Play history, Google itself. Unreadable Google: try again."""
     # One read for the stored plan and the Play history fields: a buyer with no Play history reads nothing more.
-    current, play_fields = users_db.get_existing_user_subscription_and_fields(uid, play_subscriptions_db.HISTORY_FIELDS)
+    fields = play_subscriptions_db.HISTORY_FIELDS
+    if subscription_mutation.trial_overlap_enabled(uid):
+        fields = (*fields, PROMO_FIELD)
+    current, play_fields = users_db.get_existing_user_subscription_and_fields(uid, fields)
+    if promo_subscription_payload(play_fields.pop(PROMO_FIELD, None)):
+        return True, current
     if play_stripe_guard.live_play_row(current):
         return True, current
     play_refusal = play_admission_refusal(uid, play_fields)
@@ -156,14 +162,24 @@ def _play_live(uid: str):
     return bool(play_refusal), current
 
 
-def _has_live_plan(uid: str, now: int, own_promotion_code_id: Optional[str] = None) -> bool:
+def _has_live_plan(
+    uid: str, now: int, own_promotion_code_id: Optional[str] = None, trial: Optional[dict] = None
+) -> bool:
     """A live Play row or purchase, a live paid stored row, or any Stripe subscription that can still bill.
     With ``own_promotion_code_id`` (a resumed redemption), the prepaid subscription this same code
     created is not counted, so the reader's own half-finished plan never blocks its resume."""
     play_live, current = _play_live(uid)
     if play_live:
         return True
-    other_open, own_ids = _open_stripe_subscriptions(uid, own_promotion_code_id)
+    if trial and not subscription_mutation.trial_overlap_enabled(uid):
+        return True
+    other_open, own_ids = _open_stripe_subscriptions(uid, own_promotion_code_id, trial)
+    if trial and current:
+        stored_id = current.stripe_subscription_id
+        if current.provider or (stored_id and stored_id not in own_ids):
+            return True
+        if stored_id == trial['id'] and (current.prepaid or current.current_period_end != trial['trial_end']):
+            return True
     if other_open:
         return True
     return bool(
@@ -175,10 +191,14 @@ def _has_live_plan(uid: str, now: int, own_promotion_code_id: Optional[str] = No
     )
 
 
-def _open_stripe_subscriptions(uid: str, own_promotion_code_id: Optional[str]) -> tuple[bool, set]:
+def _open_stripe_subscriptions(
+    uid: str, own_promotion_code_id: Optional[str], trial: Optional[dict] = None
+) -> tuple[bool, set]:
     """(any other subscription that can still bill (active, trialing, past_due, unpaid, incomplete, paused),
     ids of this code's own prepaid subscriptions): an old one must never keep charging next to a prepaid one."""
     customer_id = users_db.get_stripe_customer_id(uid)
+    if trial and customer_id != trial['customer']:
+        return True, set()
     if not customer_id:
         return False, set()
     other_open, own_ids = False, set()
@@ -186,7 +206,11 @@ def _open_stripe_subscriptions(uid: str, own_promotion_code_id: Optional[str]) -
         metadata = sub.get('metadata') or {}
         if sub.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES or metadata.get('uid') not in (None, uid):
             continue
-        if (
+        if trial and sub.get('id') == trial['id']:
+            if not prepaid_trial.matches(uid, trial, sub):
+                return True, set()
+            own_ids.add(trial['id'])
+        elif (
             own_promotion_code_id
             and prepaid_config.is_prepaid_subscription(sub)
             and metadata.get('redeemed_promotion_code_id') == own_promotion_code_id
@@ -194,7 +218,7 @@ def _open_stripe_subscriptions(uid: str, own_promotion_code_id: Optional[str]) -
             own_ids.add(sub.get('id'))
         else:
             other_open = True
-    return other_open, own_ids
+    return other_open or bool(trial and trial['id'] not in own_ids), own_ids
 
 
 def _customer_id(uid: str) -> str:
@@ -242,26 +266,60 @@ def _result(ends_at: int, months: int) -> dict:
     return {'status': 'redeemed', 'plan': get_plan_display_name(PLAN), 'ends_at': ends_at, 'months': months}
 
 
+def _protect_code(uid: str, promo_id: str, subscription_id: str, trial: dict, ends_at: int) -> None:
+    # A replay after a refund, or an unrelated paid row, cannot authorize cancellation.
+    try:
+        sub = stripe.Subscription.retrieve(subscription_id)
+        metadata = sub.get('metadata') or {}
+        if (
+            sub.get('id') != subscription_id
+            or sub.get('customer') != trial['customer']
+            or sub.get('status') != 'active'
+            or metadata.get('uid') != uid
+            or metadata.get('redeemed_promotion_code_id') != promo_id
+            or prepaid_config.prepaid_end(sub) != ends_at
+            or ends_at <= time.time()
+        ):
+            raise prepaid_trial.PlanConflict
+        prepaid_trial.stop_renewal(uid, trial, promo_id)
+    except Exception as error:
+        logger.error('prepaid_trial_recovery uid=%s receipt=%s error=%s', uid, promo_id, type(error).__name__)
+
+
+def _record_subscription(uid: str, promo_id: str, subscription: dict, trial: Optional[dict], ends_at: int) -> None:
+    if trial and subscription.get('status') != 'active':
+        raise PrepaidCodeError(503, TRY_AGAIN)
+    try:
+        redemptions_db.set_subscription(promo_id, subscription['id'])
+    finally:
+        # Stripe has already granted the term. A lost Firestore acknowledgement must not
+        # strand the old trial. The original claim still holds its idempotent create inputs.
+        if trial:
+            _protect_code(uid, promo_id, subscription['id'], trial, ends_at)
+
+
 def _resume(uid: str, promo: dict, claim: dict) -> dict:
     """Same user, same code again: return the first redemption, never a second subscription."""
     ends_at, months = claim.get('ends_at'), claim.get('months')
     if not ends_at or not months:
         raise PrepaidCodeError(503, TRY_AGAIN)
-    # The first create may never have reached Stripe, and the reader may have bought a plan since: never put
-    # a prepaid plan next to it. The claim stays with this reader, so a later retry can finish the redemption.
-    if not claim.get('subscription_id') and _has_live_plan(uid, int(time.time()), own_promotion_code_id=promo['id']):
-        raise PrepaidCodeError(409, HAS_PLAN)
-    try:
-        monthly_price_id, _ = _pro_prices()
-        if monthly_coupon.requires_monthly_pro(promo) and not monthly_coupon.is_monthly(
-            stripe.Price.retrieve(monthly_price_id)
-        ):
-            raise PrepaidCodeError(400, NOT_PREPAID)
-        _create_subscription(uid, promo, monthly_price_id, ends_at)
-    except stripe.StripeError:
-        current = users_db.get_existing_user_subscription(uid)
-        if not (current and is_paid_plan(current.plan) and current.status == SubscriptionStatus.active):
-            raise PrepaidCodeError(503, TRY_AGAIN)
+    trial = claim.get('overlapping_trial')
+    subscription_id = claim.get('subscription_id')
+    if not subscription_id:
+        if _has_live_plan(uid, int(time.time()), own_promotion_code_id=promo['id'], trial=trial):
+            raise PrepaidCodeError(409, HAS_PLAN)
+        try:
+            monthly_price_id, _ = _pro_prices()
+            if monthly_coupon.requires_monthly_pro(promo) and not monthly_coupon.is_monthly(
+                stripe.Price.retrieve(monthly_price_id)
+            ):
+                raise PrepaidCodeError(400, NOT_PREPAID)
+            subscription = _create_subscription(uid, promo, monthly_price_id, ends_at)
+        except stripe.StripeError as error:
+            raise PrepaidCodeError(503, TRY_AGAIN) from error
+        _record_subscription(uid, promo['id'], subscription, trial, ends_at)
+    elif trial and subscription_mutation.trial_overlap_enabled(uid) and ends_at > time.time():
+        _protect_code(uid, promo['id'], subscription_id, trial, ends_at)
     return _result(ends_at, months)
 
 
@@ -275,6 +333,24 @@ def _release_before_create(promotion_code_id: str, uid: str) -> None:
 
 
 def redeem_prepaid_code(uid: str, raw_code: str) -> dict:
+    try:
+        with subscription_mutation.claim_lock(uid):
+            return redeem_locked(uid, raw_code, None)
+    except subscription_mutation.Unavailable as error:
+        raise PrepaidCodeError(503, TRY_AGAIN) from error
+
+
+def redeem_locked(uid: str, raw_code: str, trial_subscription_id: Optional[str]) -> dict:
+    """Caller holds the account lock through prepaid classification and any promotion fallback."""
+    try:
+        return _redeem(uid, raw_code, trial_subscription_id)
+    except prepaid_trial.PlanConflict as error:
+        raise PrepaidCodeError(409, HAS_PLAN) from error
+    except subscription_mutation.Unavailable as error:
+        raise PrepaidCodeError(503, TRY_AGAIN) from error
+
+
+def _redeem(uid: str, raw_code: str, trial_subscription_id: Optional[str]) -> dict:
     code = normalize_code(raw_code)
     if not code:
         raise PrepaidCodeError(400, INVALID)
@@ -283,23 +359,40 @@ def redeem_prepaid_code(uid: str, raw_code: str) -> dict:
 
     claim = redemptions_db.get(promo['id'])
     if claim is not None:
+        if trial_subscription_id and claim.get('kind') != 'prepaid_no_card':
+            raise PrepaidCodeError(400, NOT_PREPAID)
         if claim.get('uid') == uid:
             return _resume(uid, promo, claim)
         raise PrepaidCodeError(409, USED)
 
     monthly, months = _classify(promo, uid, now)
-    if _has_live_plan(uid, now):
+    coupon = promo.get('coupon') or {}
+    trial = prepaid_trial.find(uid)
+    if trial or trial_subscription_id:
+        # A fixed yearly discount can exceed a monthly charge. Keep such offers on the
+        # existing subscription form, where the original price and minimum are checked.
+        details = stripe.Coupon.retrieve(coupon) if isinstance(coupon, str) else coupon
+        if details.get('amount_off') and details.get('amount_off') != monthly.get('unit_amount'):
+            raise PrepaidCodeError(400, NOT_PREPAID)
+    if trial_subscription_id and (not trial or trial['id'] != trial_subscription_id):
+        raise PrepaidCodeError(409, HAS_PLAN)
+    blocked = _has_live_plan(uid, now, trial=trial) if trial else _has_live_plan(uid, now)
+    if blocked:
         raise PrepaidCodeError(409, HAS_PLAN)
 
     ends_at = add_months(now, months) - END_MARGIN_SECONDS
-    coupon = promo.get('coupon') or {}
     if not redemptions_db.claim(
         promo['id'],
         uid=uid,
         subscription_id='',
         coupon_id=str((coupon.get('id') if isinstance(coupon, dict) else coupon) or ''),
         attribution=stripe_utils.promotion_code_attribution(promo),
-        extra={'ends_at': ends_at, 'months': months, 'kind': 'prepaid_no_card'},
+        extra={
+            'ends_at': ends_at,
+            'months': months,
+            'kind': 'prepaid_no_card',
+            **({'overlapping_trial': trial} if trial else {}),
+        },
     ):
         claim = redemptions_db.get(promo['id']) or {}
         if claim.get('uid') == uid:
@@ -334,6 +427,6 @@ def redeem_prepaid_code(uid: str, raw_code: str) -> dict:
         logger.error(f"Prepaid code redemption failed for {uid}: {sanitize(str(error))}")
         raise PrepaidCodeError(503, TRY_AGAIN) from error
 
-    redemptions_db.set_subscription(promo['id'], subscription['id'])
+    _record_subscription(uid, promo['id'], subscription, trial, ends_at)
     logger.info(f"Redeemed prepaid code {promo['id']} as {subscription['id']} for {uid} ({months} months)")
     return _result(ends_at, months)

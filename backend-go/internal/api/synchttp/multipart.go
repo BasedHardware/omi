@@ -48,10 +48,15 @@ func parts(in apix.Input, shared bool) ([]clip, output) {
 	if size < 0 {
 		size = maxPart
 	}
-	return readParts(multipart.NewReader(src, params["boundary"]), shared, make([]byte, min(size, maxPart)+1))
+	var names []string
+	files, o := readParts(multipart.NewReader(src, params["boundary"]), shared, make([]byte, min(size, maxPart)+1), &names)
+	if o.Status == 0 && in.Uploaded != nil {
+		in.Uploaded(names)
+	}
+	return files, o
 }
 
-func readParts(reader *multipart.Reader, shared bool, scratch []byte) ([]clip, output) {
+func readParts(reader *multipart.Reader, shared bool, scratch []byte, names *[]string) ([]clip, output) {
 	var files []clip
 	counts := map[string]int{}
 	for {
@@ -68,7 +73,7 @@ func readParts(reader *multipart.Reader, shared bool, scratch []byte) ([]clip, o
 			return nil, multipartError(shared, "malformed_multipart", `The Content-Disposition header field "name" must be provided.`)
 		}
 		filename, isFile := params["filename"]
-		if o := countPart(counts, isFile, shared); o.Status != 0 {
+		if o := countPart(counts, names, filename, isFile, shared); o.Status != 0 {
 			return nil, o
 		}
 		// Read straight into a single bounded arena. No body copy or growing
@@ -96,10 +101,12 @@ func readParts(reader *multipart.Reader, shared bool, scratch []byte) ([]clip, o
 	return files, output{}
 }
 
-func countPart(counts map[string]int, isFile, shared bool) output {
+// countPart also keeps every file name, whatever its field, as Python's form does.
+func countPart(counts map[string]int, names *[]string, filename string, isFile, shared bool) output {
 	kind := "fields"
 	if isFile {
 		kind = "files"
+		*names = append(*names, filename)
 	}
 	counts[kind]++
 	if counts[kind] > 1000 {
@@ -152,8 +159,29 @@ func (p Ports) expand(ctx context.Context, c apix.Call, in apix.Input, files []c
 
 func matches(expr, s string) bool { return regexp.MustCompile(expr).MatchString(s) }
 
+var collisionSequence = regexp.MustCompile(`^(.+?)(_clke[0-9a-z]{1,32})?_([0-9]+(?:\.[0-9]+)?)_(u[0-9]{1,9})\.bin$`)
+
+func canonicalName(name string) string {
+	return collisionSequence.ReplaceAllString(name, "${1}_${4}${2}_${3}.bin")
+}
+
+// A receipt probe carries the phone's names. Match POST's spelling without
+// merging two members of a bundle or changing any signed retry claims.
+func (p Ports) receiptIdentity(uid string, files []Claim) string {
+	normalized := make([]Claim, len(files))
+	seen := make(map[string]bool, len(files))
+	for i, f := range files {
+		f.Name = canonicalName(f.Name)
+		if seen[f.Name] {
+			return p.identity(uid, files)
+		}
+		seen[f.Name] = true
+		normalized[i] = f
+	}
+	return p.identity(uid, normalized)
+}
+
 func canonical(files []clip) []clip {
-	re := regexp.MustCompile(`^(.+?)(_clke[0-9a-z]{1,32})?_([0-9]+(?:\.[0-9]+)?)_(u[0-9]{1,9})\.bin$`)
 	kept := files[:0]
 	old, names := map[string]bool{}, map[string]bool{}
 	for _, f := range files {
@@ -161,7 +189,7 @@ func canonical(files []clip) []clip {
 			continue
 		}
 		old[f.Name] = true
-		f.Name = re.ReplaceAllString(f.Name, "${1}_${4}${2}_${3}.bin")
+		f.Name = canonicalName(f.Name)
 		names[f.Name] = true
 		kept = append(kept, f)
 	}

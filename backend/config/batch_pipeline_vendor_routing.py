@@ -41,8 +41,8 @@ def vendor_routing_percent(batch_percent: float) -> float:
 def language_split_enabled() -> bool:
     """Kill switch for the multilingual split (David 2026-12-14, SCA-4917); unset is on.
 
-    On, ``BATCH_VENDOR_ROUTE_TABLE`` is served (ja-modulate-1218: CJK and code-switched audio
-    on Soniox; Japanese and other languages Parakeet cannot serve on Modulate). Only ``false``
+    On, ``BATCH_VENDOR_ROUTE_TABLE`` is served (he-soniox-1225: CJK, code-switched and Hebrew
+    audio on Soniox; Japanese and other languages Parakeet cannot serve on Modulate). Only ``false``
     serves ``BATCH_VENDOR_ROUTE_TABLE_PREVIOUS`` instead (soniox-unsupported-1127, the table it
     replaced), when that is set.
     """

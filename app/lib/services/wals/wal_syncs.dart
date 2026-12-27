@@ -337,7 +337,7 @@ class WalSyncs implements IWalSync {
 
   bool get hasLegacySdReadRejection => _usesLegacySdcard && _sdcardSync.hasReadRejection;
 
-  /// A user retry: the next [syncAll] reads the ring as a manual sync.
+  /// A user retry: the next [syncAll] reads the pendant as a manual sync.
   void prepareManualRetry() {
     _manualRetry = true;
     if (_usesLegacySdcard) _sdcardSync.prepareManualRetry();
@@ -535,12 +535,10 @@ class WalSyncs implements IWalSync {
   Future<void> deleteAllSyncedWals({
     WalDeleteProgress? onProgress,
     bool includeUnconfirmed = false,
-    int? nowSeconds,
   }) async {
     await _phoneSync.deleteAllSyncedWals(
       onProgress: onProgress,
       includeUnconfirmed: includeUnconfirmed,
-      nowSeconds: nowSeconds,
     );
     await _sdcardSync.deleteAllSyncedWals();
     await _flashPageSync.deleteAllSyncedWals();
@@ -735,7 +733,7 @@ class WalSyncs implements IWalSync {
         Logger.debug("WalSyncs: Phase 0 - Downloading ${storageMissing.length} multi-file storage files to phone");
         DebugLogManager.logInfo('Sync Phase 0: Multi-file storage sync', {'fw': fwVersion ?? ''});
         progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
-        await _storageSync.syncAll(progress: progress);
+        await _storageSync.syncAll(progress: progress, manual: manual);
       }
     }
 
@@ -861,10 +859,10 @@ class WalSyncs implements IWalSync {
     _phoneSync.cancelSync();
   }
 
-  void clearUserData() {
+  void clearUserData({String? ownerUid}) {
     _dropClearHolds();
     setDevice(null);
-    _phoneSync.clearUserData();
+    _phoneSync.clearUserData(ownerUid: ownerUid);
     cancelSync();
   }
 

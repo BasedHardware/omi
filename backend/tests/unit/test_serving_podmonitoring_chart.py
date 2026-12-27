@@ -206,9 +206,21 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi-stt-fallback-leg-dead',
             'omi-owner-identified-share-drop',
             'omi-capture-retry-cap-shadow-7d',
+            'omi-merge-leftovers-failed',
+            'omi-merge-held-for-a-person',
+            'omi-v3-backoff-owners',
+            'omi-v3-recent-speech-park',
         }
         rules = json.loads((ROOT / 'backend/charts/monitoring/alert-rules.json').read_text())
         recorded = queue_recording_names()
+        # Go services export these under their own PodMonitoring, which relabels nothing (checked below),
+        # so the listen and pusher fast lists need not keep them.
+        go_owned = ('omi_go_batch_', 'omi_api_')
+        for chart in ('workerd', 'apid'):
+            go_monitoring = (ROOT / 'backend-go/deploy' / chart).rglob('*.yaml')
+            texts = [path.read_text() for path in go_monitoring if 'templates' in path.parts]
+            monitors = [t for t in texts if 'kind: PodMonitoring' in t]
+            assert monitors and not any('metricRelabeling' in t for t in monitors), chart
         for rule in rules:
             for node in rule['data']:
                 if node.get('datasourceUid') != 'gmp-cloud-run':
@@ -222,7 +234,11 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
                     )
                     continue
                 for name in metric_names(node.get('model', {}).get('expr', '')) - recorded:
-                    if name.startswith(('omi_', 'privacy_')) and 'cluster="__run__"' not in node['model']['expr']:
+                    if (
+                        name.startswith(('omi_', 'privacy_'))
+                        and not name.startswith(go_owned)
+                        and 'cluster="__run__"' not in node['model']['expr']
+                    ):
                         assert retained(fast, name), (rule['uid'], name)
         # A missing partition expression must fail rather than drop all fast metrics.
         failed = subprocess.run(

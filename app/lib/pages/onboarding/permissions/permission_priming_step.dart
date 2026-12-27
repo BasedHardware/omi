@@ -16,13 +16,17 @@ import 'package:omi/utils/logger.dart';
 /// allowed one passes straight through, a blocked one offers Settings. Whatever the reader picks,
 /// the flow moves on (docs/ux-contract.md §15).
 class PermissionPrimingStep extends StatefulWidget {
-  const PermissionPrimingStep({super.key, required this.permission, required this.goNext, this.source});
+  const PermissionPrimingStep(
+      {super.key, required this.permission, required this.goNext, this.source, this.stay = false});
 
   final OnboardingPermission permission;
   final VoidCallback goNext;
 
   /// Defaults to the platform source over the ambient onboarding provider; tests pass a fake.
   final OnboardingPermissionsSource? source;
+
+  /// The reader came back here: the page shows although the permission is allowed.
+  final bool stay;
 
   @override
   State<PermissionPrimingStep> createState() => _PermissionPrimingStepState();
@@ -49,7 +53,7 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
     }
     if (!mounted) return;
     // Already allowed: nothing to ask, so the screen never shows.
-    if (status == OmiPermissionStatus.granted) return _next();
+    if (status == OmiPermissionStatus.granted && !widget.stay) return _next();
     setState(() => _status = status);
   }
 
@@ -62,6 +66,7 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
   Future<void> _allow() async {
     if (_asking) return;
     OmiHaptics.selection();
+    if (_status == OmiPermissionStatus.granted) return _next();
     setState(() => _asking = true);
     final ask = _status == OmiPermissionStatus.askable ? _source.request(widget.permission) : openAppSettings();
     // A failed ask never keeps the reader here: it moves on like a refusal.
@@ -78,13 +83,48 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
     if (status == null) return const SizedBox.shrink();
     final l10n = context.l10n;
     final copy = _copy(context);
-    final canAsk = status == OmiPermissionStatus.askable;
+    final granted = status == OmiPermissionStatus.granted;
+    final canAsk = status == OmiPermissionStatus.askable || granted;
+    final cta = granted ? l10n.continueButton : (canAsk ? copy.cta : l10n.openSettings);
+    if (OmiFreshScope.of(context)) {
+      return OmiFreshPage(
+        aura: OmiAura.top,
+        content: [
+          OmiFreshHead(kicker: l10n.freshKickerImportant, title: copy.title, body: copy.body),
+          if (!canAsk) ...[
+            const SizedBox(height: OmiSpacing.md),
+            Text(l10n.permissionPrimingBlocked, style: OmiFresh.rowDetail),
+          ],
+          const SizedBox(height: OmiSpacing.xl),
+        ],
+        footer: [
+          OmiButton(
+            key: Key('permission_priming_allow_${widget.permission.name}'),
+            label: cta,
+            expand: true,
+            maxLines: null,
+            isLoading: _asking,
+            onPressed: _allow,
+          ),
+          if (!granted) ...[
+            const SizedBox(height: 6),
+            OmiButton.tertiary(
+              key: Key('permission_priming_not_now_${widget.permission.name}'),
+              label: l10n.notNow,
+              expand: true,
+              maxLines: null,
+              onPressed: _next,
+            ),
+          ],
+        ],
+      );
+    }
     final actions = [
       const SizedBox(height: OmiSpacing.xl),
       // Labels stay at the reader's size and wrap; a word wider than the button breaks inside itself.
       OmiButton(
         key: Key('permission_priming_allow_${widget.permission.name}'),
-        label: canAsk ? copy.cta : l10n.openSettings,
+        label: cta,
         expand: true,
         maxLines: null,
         isLoading: _asking,
