@@ -16,6 +16,7 @@ from database.auth import get_user_name
 from models.conversation import Conversation
 from models.other import Person
 from utils.conversations import history_gate
+from utils.conversations.chat_cards import page_rows
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.mcp_transcript_search import (
     ChatTranscriptSearch,
@@ -169,7 +170,7 @@ def get_conversations_text(
 
     # Fetch
     try:
-        conversations_data = conversations_db.get_conversations(
+        stored = conversations_db.get_conversations(
             uid,
             limit=limit,
             offset=offset,
@@ -178,16 +179,18 @@ def get_conversations_text(
             include_discarded=include_discarded,
             statuses=status_list,
         )
+        # Count withheld rows before any transcript or structured content is hydrated into a model object.
+        locked_count = 0
+        if stored:
+            conversations_data = history_gate.apply(uid, stored)
+            locked_count = sum(1 for conversation in conversations_data if conversation.get('is_locked', False))
+            conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
+            conversations_data = page_rows(uid, stored, conversations_data)
+        else:
+            conversations_data = []
     except Exception as e:
         logger.error(f"get_conversations_text error: {e}")
         return f"Error retrieving conversations: {e}"
-
-    # Count withheld rows before any transcript or structured content is hydrated into a model object.
-    locked_count = 0
-    if conversations_data:
-        conversations_data = history_gate.apply(uid, conversations_data)
-        locked_count = sum(1 for conversation in conversations_data if conversation.get('is_locked', False))
-        conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
 
     if not conversations_data:
         message = none_found('conversations', _date_scope(start_dt, end_dt, display_clock))
@@ -392,7 +395,8 @@ def search_conversations_text(
             scope = f" {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             return none_found('conversations', f"matching query {query!r}{scope}") + coverage_note()
 
-        conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+        stored = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+        conversations_data = stored
         if not conversations_data:
             scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             return none_found('conversations', f"matching query {query!r}{scope}") + coverage_note()
@@ -408,6 +412,7 @@ def search_conversations_text(
         conversations_data = [
             c for c in conversations_data if not c.get('is_locked', False) and not c.get('discarded', False)
         ]
+        conversations_data = page_rows(uid, stored, conversations_data)
         if not conversations_data:
             scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             message = none_found('conversations', f"matching query {query!r}{scope}")

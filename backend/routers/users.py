@@ -50,6 +50,7 @@ from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.webhook_health import record_dev_webhook_success
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_scan import conversation_scan_budget, people_stats_scan
 from database.conversations import get_in_progress_conversation, get_conversation
 from database.redis_db import (
@@ -2465,19 +2466,23 @@ def regenerate_daily_summary(
         end_date_utc = datetime.combine(target_date, time.max).replace(tzinfo=pytz.utc)
 
     kept = recap_window.stored_fields(summary)
-    conversations_data = recap_window.recorded_rows(uid, summary)
-    if conversations_data is None:
-        conversations_data = conversations_db.get_conversations(
-            uid,
-            limit=recap_window.MAX_ROWS,
-            start_date=start_date_utc,
-            end_date=end_date_utc,
-            date_field='started_at',
-            complete=True,
-        )
-        conversations_data = recap_window.as_shown(uid, conversations_data or [])
-    else:
-        start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
+    try:
+        conversations_data = recap_window.recorded_rows(uid, summary)
+        if conversations_data is None:
+            conversations_data = conversations_db.get_conversations(
+                uid,
+                limit=recap_window.MAX_ROWS,
+                start_date=start_date_utc,
+                end_date=end_date_utc,
+                date_field='started_at',
+                complete=True,
+            )
+            conversations_data = recap_window.as_shown(uid, conversations_data or [])
+        else:
+            start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
+    except ConversationMarkersUnavailable:
+        delete_generic_cache(cooldown_key)  # nothing was generated, so a retry need not wait
+        raise
     if conversations_data:
         conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
     if not conversations_data:

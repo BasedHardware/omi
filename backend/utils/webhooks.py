@@ -5,13 +5,14 @@ import re
 import sys
 import uuid
 from datetime import datetime, timezone
-from typing import Iterable, List, Optional
+from functools import partial
+from typing import Callable, Iterable, List, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from weakref import WeakValueDictionary
 
 import httpx
 
-from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_sources import visible_records
 from database.redis_db import (
     get_user_webhook_db,
@@ -28,6 +29,7 @@ from database.webhook_health import (
 from models.conversation import Conversation
 from models.transcript_segment import transcript_segment_for_client
 from models.users import WebhookType, webhook_url_from_setting
+from utils.conversations.outgoing import as_sent
 from utils.conversations.render import populate_speaker_names, populate_folder_names
 from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration
 from utils.executors import db_executor, run_blocking
@@ -59,10 +61,8 @@ class _SourceRemoved(RuntimeError):
     pass
 
 
-def _check_webhook_source(uid, conversation_id, summary):
-    if conversation_id is not None and deleted_ids(uid, [conversation_id]):
-        raise _SourceRemoved()
-    if summary and not visible_records(uid, [summary], client=None, summaries=True):
+def _check_summary_source(uid, summary):
+    if not visible_records(uid, [summary], client=None, summaries=True):
         raise _SourceRemoved()
 
 
@@ -193,9 +193,10 @@ async def _post_dev_webhook(
     retry_delays: Optional[tuple[float, ...]] = None,
     idempotency_key: Optional[str] = None,
     dlq_uid: Optional[str] = None,
-    conversation_id: Optional[str] = None,
+    build_json: Optional[Callable[[], dict]] = None,
     **request_kwargs,
 ):
+    """``build_json`` makes the body right before each send, because a send can wait. It raises to stop them all."""
     if retry_delays is None:
         retry_delays = _get_dev_webhook_retry_delays()
 
@@ -206,8 +207,10 @@ async def _post_dev_webhook(
     summary = (request_kwargs.get('json') or {}).get('summary_json') if webhook_name == 'day_summary_webhook' else None
 
     async def check_source():
-        if conversation_id is not None or summary:
-            await run_blocking(db_executor, _check_webhook_source, dlq_uid, conversation_id, summary)
+        if build_json is not None:
+            request_kwargs['json'] = await run_blocking(db_executor, build_json)
+        elif summary:
+            await run_blocking(db_executor, _check_summary_source, dlq_uid, summary)
 
     client = get_pinned_delivery_client()
     attempts = len(retry_delays) + 1
@@ -231,6 +234,7 @@ async def _post_dev_webhook(
                 response = None
                 connect_error = None
                 for pinned_url, pin_kwargs in pinned_targets:
+                    await check_source()
                     attempt_kwargs = dict(request_kwargs)
                     attempt_kwargs['headers'] = {key: value for key, value in headers.items() if key.lower() != 'host'}
                     attempt_kwargs['headers'].update(pin_kwargs['headers'])
@@ -239,7 +243,6 @@ async def _post_dev_webhook(
                         **pin_kwargs['extensions'],
                     }
                     attempt_kwargs['follow_redirects'] = False
-                    await check_source()
                     try:
                         response = await client.post(pinned_url, **attempt_kwargs)
                     except Exception as exc:
@@ -344,7 +347,10 @@ async def _handle_dev_webhook_disable(uid: str, wtype: str, should_disable: bool
 
 
 def _build_conversation_webhook_payload_sync(uid: str, memory: Conversation) -> dict:
-    payload = redact_conversation_for_integration(conversation_to_dict(memory))
+    sent = as_sent(uid, memory)
+    if sent is None:
+        raise _SourceRemoved()
+    payload = redact_conversation_for_integration(conversation_to_dict(sent))
     populate_speaker_names(uid, [payload])
     populate_folder_names(uid, [payload])
     return payload
@@ -375,7 +381,6 @@ async def _enqueue_conversation_created_dlq_on_open_circuit(uid: str, memory: Co
     try:
         await _authorize_unsent_dispatch()
         payload = await run_blocking(db_executor, _build_conversation_webhook_payload_sync, uid, memory)
-        await run_blocking(db_executor, _check_webhook_source, uid, memory.id, None)
     except Exception as e:
         if _is_privacy_blocked(e):
             logger.info(f'memory_created_webhook: skipped by privacy authority ({type(e).__name__})')
@@ -417,14 +422,12 @@ async def conversation_created_webhook(uid, memory: Conversation):
             await _enqueue_conversation_created_dlq_on_open_circuit(uid, memory, webhook_url)
             return
         try:
-            payload = await run_blocking(db_executor, _build_conversation_webhook_payload_sync, uid, memory)
             response = await _post_dev_webhook(
                 'memory_created_webhook',
                 webhook_url,
-                json=payload,
+                build_json=partial(_build_conversation_webhook_payload_sync, uid, memory),
                 headers={'Content-Type': 'application/json'},
                 dlq_uid=uid,
-                conversation_id=memory.id,
             )
             if response.status_code >= 200 and response.status_code < 300:
                 journey_attempt.succeed()

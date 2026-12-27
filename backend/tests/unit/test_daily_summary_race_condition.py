@@ -199,8 +199,8 @@ def notification_harness() -> Iterator[SimpleNamespace]:
             memories_learned_payload=MagicMock(return_value=[]),
             memory_review_card_block=MagicMock(return_value=None),
         ),
-        'utils.conversations.media_disclosure': _module(
-            'utils.conversations.media_disclosure', visible_cards=lambda _uid, rows, **_: rows
+        'utils.conversations.recap_cards': _module(
+            'utils.conversations.recap_cards', app_cards=lambda _uid, rows: rows, whole_ids=None
         ),
         'utils.conversations.factory': conversation_factory,
         'utils.llm.external_integrations': external_integrations,

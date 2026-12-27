@@ -428,6 +428,23 @@ def _origins_kept(uid: str, row: dict[str, Any], page: _Page, client: Any, marke
     return True
 
 
+def _merge_kept(
+    uid: str, cid: str, row: dict[str, Any], sources: dict[str, _Source], client: Any, user: Any, markers: Any
+) -> bool:
+    """``_origins_kept`` for a card that is read alone. A card that nothing was merged into costs no read."""
+    found = [source for source, _ in sources.values() if source]
+    donors = set[str]().union(*(_ids(item.get('sync_merged_from')) for item in [row, *found]))
+    if _merged_from(row) == [] and not any(item.get('sync_merged_from') for item in [row, *found]):
+        return True
+    sources = dict(sources)
+    wanted = _ids(_merged_from(row)) | donors
+    while wanted := wanted - sources.keys():
+        sources.update(_load(client, user, [*wanted]))
+        wanted = _ids([source for source, _ in sources.values()], 'sync_merged_into')
+    deleted = {markers.document(rid).path: bool(sources[rid][1]) for rid in donors}
+    return _origins_kept(uid, {**row, 'id': cid}, (sources, deleted, {}), client, markers)
+
+
 def _project(
     row: dict[str, Any],
     allowed: list[_Window],
@@ -658,6 +675,18 @@ def project_card(
     return card.view
 
 
+def _less_named_lines(row: dict[str, Any], named: set[str], *, listed: bool, dated: bool) -> CardRead:
+    """A card without recordings, less the lines it names itself. ``dated``: it replaces the copy a client holds."""
+    if not named:
+        return CardRead(row)
+    if listed and 'transcript_segments' not in row:
+        return CardRead(None, needs_lines=True)
+    shorter = _without_ids(row, named)
+    if shorter is not None and dated:
+        _stamp(shorter, row, [])
+    return CardRead(shorter, cut=True, holds_deleted=True)
+
+
 def read_card(
     uid: str,
     cid: str,
@@ -674,22 +703,19 @@ def read_card(
     With ``page`` an app gets nothing of a card if one of its recordings was deleted or is missing, the card as stored
     if no deleted time and no locked recording reaches it, and otherwise only the lines the check leaves. Its owner
     gets the card as stored if nothing was taken from it. No view of a ``listed`` one, read without its lines, means
-    that only they can tell.
+    that only they can tell. Without ``page`` a stranger gets nothing of a card that a deleted conversation was merged
+    into, as an app does.
     """
     ids = row.get('v3_recording_ids')
     ids_out, times_out = _unmarked(row)
     stored = _lines(row)
     named = ids_out & set(map(_line_id, stored)) if stored is not None else ids_out
+    # A page has asked by now what was merged into its cards.
+    asks_origins = page is None and not owner
     if ids is None or ids == []:
-        if not times_out:
-            if not named:
-                return CardRead(row)
-            if listed and 'transcript_segments' not in row:
-                return CardRead(None, needs_lines=True)
-            shorter = _without_ids(row, named)
-            if shorter is not None and (owner or page is None):
-                _stamp(shorter, row, [])
-            return CardRead(shorter, cut=True, holds_deleted=True)
+        merged = _merged_from(row) != [] or row.get('sync_merged_from')
+        if not times_out and not (asks_origins and merged):
+            return _less_named_lines(row, named, listed=listed, dated=owner or page is None)
         ids = []
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
         return CardRead(None, holds_deleted=True)
@@ -701,10 +727,7 @@ def read_card(
         sources = page[0] if page else _load(client, user, ids) if ids else {}
         anchors = page[2] if page else None
         others: dict[str, list[dict[str, Any]]] = {}
-        # A card without recordings is its own authority: only the lines it names itself are taken from it.
-        allowed: list[_Window] = (
-            [] if ids else [_interval(dict(start=row.get('started_at'), end=row.get('finished_at')))]
-        )
+        allowed: list[_Window] = []
         deleted: list[_Window] = []
         unavailable: list[_Window] = []
         reach: list[_Window] = []
@@ -735,6 +758,13 @@ def read_card(
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
+        if asks_origins and not _merge_kept(uid, cid, row, sources, client, user, markers):
+            return CardRead(None)
+        if not ids:
+            # A card without recordings is its own authority: only the lines it names itself are taken from it.
+            if not times_out:
+                return _less_named_lines(row, named, listed=listed, dated=True)
+            allowed.append(_interval(dict(start=row.get('started_at'), end=row.get('finished_at'))))
         deleted.extend(times_out)
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.

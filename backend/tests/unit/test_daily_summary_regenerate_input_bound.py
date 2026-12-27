@@ -57,7 +57,8 @@ def _isolation():
     with stub_modules(_make_fakes()):
         import routers.users as users_router
 
-        yield users_router
+        with patch.object(users_router.recap_window, 'app_cards', lambda _uid, rows: rows):
+            yield users_router
 
 
 def _conversation(index: int, overview_chars: int):

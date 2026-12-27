@@ -3,7 +3,7 @@
 import asyncio
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -93,3 +93,21 @@ def test_a_persona_is_not_built_from_conversations_that_cannot_be_checked(conden
     with pytest.raises(ConversationMarkersUnavailable):
         asyncio.run(apps._persona_sources(UID, {}))
     assert condensed == []
+
+
+@pytest.mark.parametrize('answer,marks', [(ConversationMarkersUnavailable(), ['set', 'clear']), (None, ['set'])])
+def test_a_refresh_that_could_not_read_the_conversations_does_not_use_up_the_day(monkeypatch, answer, marks):
+    seen = []
+    names = {
+        'generated_compute_allowed': lambda *_, **__: True,
+        'can_update_persona': lambda _: True,
+        'get_omi_personas_by_uid_db': lambda _: [{'id': 'persona', 'uid': UID}],
+        'set_persona_update_timestamp': lambda *_: seen.append('set'),
+        'clear_persona_update_timestamp': lambda _: seen.append('clear'),
+        '_persona_gate_zone': lambda _: None,
+        'update_persona_prompt': AsyncMock(side_effect=answer),
+    }
+    for name, stand_in in names.items():
+        monkeypatch.setattr(apps, name, stand_in)
+    apps.update_personas_async(UID)
+    assert seen == marks

@@ -3627,11 +3627,16 @@ def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
             raise HTTPException(status_code=404, detail='Conversation not found')
 
 
+def _is_shared(conversation: dict) -> bool:
+    return conversation.get('visibility') in (ConversationVisibility.shared, ConversationVisibility.public)
+
+
 def _get_conversation_to_email(uid: str, conversation_id: str) -> dict:
     """The conversation as its shared page shows it. 404 when that leaves nothing for the mail to say."""
-    stored = _get_conversation_to_share(uid, conversation_id)
-    _require_shareable_conversation(uid, conversation_id)
-    shown = read_card(uid, conversation_id, stored, owner=False).view
+    with retry_if_unreadable('conversation'):
+        stored = _get_conversation_to_share(uid, conversation_id)
+        _require_shareable_conversation(uid, conversation_id)
+        shown = read_card(uid, conversation_id, stored, owner=False).view
     if not shown or shown is not stored and not share_email.has_summary(shown):
         raise HTTPException(status_code=404, detail='Conversation not found')
     return shown
@@ -3700,12 +3705,7 @@ def send_conversation_share_email(
     # conversation), and roll the publish back if the send fails so a failed
     # send cannot leave a never-shared conversation link-visible. A
     # previously-shared conversation stays shared either way.
-    was_shared = conversation.get('visibility') in (
-        ConversationVisibility.shared,
-        ConversationVisibility.public,
-        'shared',
-        'public',
-    )
+    was_shared = _is_shared(conversation)
 
     publish_token: Dict[str, Any] = {}
 
@@ -3744,6 +3744,8 @@ def send_conversation_share_email(
         # successful dispatch can trigger the visibility rollback (a delivered
         # email keeps a live link).
         shown = _get_conversation_to_email(uid, conversation_id)
+        if not _is_shared(shown):
+            raise HTTPException(status_code=409, detail='This conversation is no longer shared')
         share_email.send_summary_email(uid=uid, conversation=shown, recipient_emails=to_dispatch)
         # Viral-loop telemetry: summary shares feed the admin K-factor. Emitted
         # only after the provider accepted, so the count is delivered shares.
