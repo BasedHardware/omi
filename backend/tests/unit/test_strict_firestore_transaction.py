@@ -257,3 +257,34 @@ def test_photo_probe_models_nothing_else(probe):
 
     with pytest.raises(UnsupportedFirestoreOperationError, match='supports only'):
         probe(conversation.collection('photos'), conversation.collection('records'))
+
+
+def test_source_listing_requires_a_bounded_transactional_projection():
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    root = ('users', 'owner', 'conversations')
+    field = 'external_data.merge_metadata.earlier_source_ids'
+    data = {'external_data': {'merge_metadata': {'earlier_source_ids': ['donor']}}, 'deleted': True}
+    db = StrictFirestore({(*root, key): data for key in ('z', 'a', 'm')})
+    db.rows[(*root, 'b')] = {'external_data': {'merge_metadata': {'earlier_source_ids': 'donor'}}}
+    db.rows[('users', 'other', 'conversations', 'c')] = data
+    rows = db.collection('users').document('owner').collection('conversations')
+    tx = db.transaction()
+    query = rows.where(filter=FieldFilter(field, 'array_contains', 'donor')).select(
+        ['deleted', 'sync_merged_into', 'merge_job_id']
+    )
+    with pytest.raises(UnsupportedFirestoreOperationError):
+        list(query.stream(transaction=tx))
+    with pytest.raises(UnsupportedFirestoreOperationError):
+        rows.where(filter=FieldFilter('other', 'array_contains', 'donor'))
+    with pytest.raises(UnsupportedFirestoreOperationError):
+        list(query.limit(2).stream())
+    with pytest.raises(ForeignTransactionError):
+        list(query.limit(2).stream(transaction=StrictFirestore().transaction()))
+    page = list(query.limit(2).stream(transaction=tx))
+    assert [row.id for row in page] == ['a', 'm']
+    assert page[0].to_dict() == {'deleted': True}
+    assert [row.id for row in query.limit(2).start_after(page[-1]).stream(transaction=tx)] == ['z']
+    tx.delete(rows.document('a'))
+    with pytest.raises(ReadAfterWriteError):
+        list(query.limit(2).stream(transaction=tx))
