@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -206,6 +207,7 @@ func (w *promotionWrite) createPending(d document, id, identity, alias string, r
 	if err != nil {
 		return nil, err
 	}
+	keepClaim := terminalReminder(prior, d)
 	if prior["candidate_id"] != nil {
 		d = prior
 		id = stringField(d, "candidate_id")
@@ -224,7 +226,7 @@ func (w *promotionWrite) createPending(d document, id, identity, alias string, r
 	if err = w.set("candidate_idempotency_aliases", alias, receipt); err != nil {
 		return nil, err
 	}
-	if identity == "" {
+	if identity == "" || keepClaim {
 		return d, nil
 	}
 	return d, w.set("candidate_pending_claims", claim, document{"candidate_id": id, "account_generation": w.gen, "semantic_version": "task-create.v1", "last_seen_at": w.now})
@@ -279,6 +281,11 @@ func (w *promotionWrite) duplicate(claim, identity string, d document) (document
 	if candidateDocument(old, w.gen) == nil {
 		return d, nil
 	}
+	if terminalReminder(old, d) {
+		// Only supporting evidence and the new alias may change after a decision.
+		old["evidence_refs"] = combine(old["evidence_refs"], d["evidence_refs"], false)
+		return old, nil
+	}
 	switch old["status"] {
 	case "pending":
 		if expired(old, w.now) {
@@ -293,16 +300,17 @@ func (w *promotionWrite) duplicate(claim, identity string, d document) (document
 	return old, nil
 }
 
+func terminalReminder(old, proposal document) bool {
+	return proposal["reminder_origin"] != nil && oneOf(old["status"], "accepted", "rejected")
+}
+
 func (w *promotionWrite) reuseAccepted(old, d document, identity string) (document, error) {
 	id := stringField(old, "result_task_id")
 	task, e := w.get("action_items", id)
 	if e != nil {
 		return nil, e
 	}
-	if task == nil || task["deleted"] == true || task["completed"] == true || task["status"] != nil && task["status"] != "active" {
-		return d, nil
-	}
-	if gen, ok := storedInt(task["account_generation"]); ok && gen != 0 && gen != w.gen {
+	if !activeTask(task, w.gen) {
 		return d, nil
 	}
 	actual, e := semantic(task, nil)
@@ -324,6 +332,18 @@ func (w *promotionWrite) reuseAccepted(old, d document, identity string) (docume
 	}
 	return old, nil
 }
+
+func activeTask(task document, generation int64) bool {
+	fields := rules.Fields(task)
+	if task == nil || fields.Deleted() || fields.Hidden() || rules.Truthy(task["completed"]) {
+		return false
+	}
+	if gen, present := task["account_generation"]; present && gen != int64(0) && gen != generation {
+		return false
+	}
+	return task["status"] == nil || task["status"] == "active"
+}
+
 func confidence(row document, key string) float64 {
 	v, ok := row[key].(float64)
 	if !ok {
@@ -334,6 +354,13 @@ func confidence(row document, key string) float64 {
 }
 
 func strengthen(a, b document) {
+	if incoming, ok := b["due_confidence"].(float64); ok {
+		switch a["due_confidence"].(type) {
+		case float64, int64:
+			incoming = max(incoming, confidence(a, "due_confidence"))
+		}
+		a["due_confidence"] = incoming
+	}
 	rank := map[string]int{"high": 3, "medium": 2, "low": 1}
 	if rank[stringField(b, "priority")] > rank[stringField(a, "priority")] {
 		a["priority"] = b["priority"]

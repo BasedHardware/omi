@@ -237,9 +237,13 @@ func (p Promoter) checkLinks(ctx context.Context, c apix.Call, d document) error
 	})
 }
 
-func (w *promotionWrite) validateLinks(d document) error { return w.validateTaskLinks(links(d), false) }
+const errEndedTaskGoal = stagedtasks.ResolutionConflictError("ended goal cannot receive new task links")
 
-func (w *promotionWrite) validateTaskLinks(l taskLinks, allowEnded bool) error {
+func (w *promotionWrite) validateLinks(d document) error {
+	return w.validateTaskLinks(links(d), errEndedTaskGoal)
+}
+
+func (w *promotionWrite) validateTaskLinks(l taskLinks, endedConflict stagedtasks.ResolutionConflictError) error {
 	for _, key := range []string{"goal", "workstream"} {
 		value := l.goal
 		if key == "workstream" {
@@ -259,21 +263,21 @@ func (w *promotionWrite) validateTaskLinks(l taskLinks, allowEnded bool) error {
 		if linked == nil {
 			return stagedtasks.ResolutionConflictError(key + " does not exist")
 		}
-		if err = w.checkLink(l, key, linked, allowEnded); err != nil {
+		if err = w.checkLink(l, key, linked, endedConflict); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (w *promotionWrite) checkLink(l taskLinks, key string, linked document, allowEnded bool) error {
+func (w *promotionWrite) checkLink(l taskLinks, key string, linked document, endedConflict stagedtasks.ResolutionConflictError) error {
 	gen, valid := storedInt(linked["account_generation"])
 	if !valid && linked["account_generation"] != nil || gen != w.gen {
 		return stagedtasks.ResolutionConflictError(key + " account generation mismatch")
 	}
 	ended := linked["status"] == "achieved" || linked["status"] == "abandoned" || linked["status"] == nil && linked["is_active"] == false
-	if key == "goal" && ended && !allowEnded {
-		return stagedtasks.ResolutionConflictError("ended goal cannot receive new task links")
+	if key == "goal" && ended && endedConflict != "" {
+		return endedConflict
 	}
 	if key == "workstream" && linked["goal_id"] != l.goal {
 		return stagedtasks.ResolutionConflictError("task goal_id must match workstream goal_id")
@@ -287,12 +291,16 @@ func (p Promoter) finishLocal(ctx context.Context, c apix.Call, gen int64, id st
 	claimed := false
 	err := p.write(ctx, c, gen, func(w *promotionWrite) error {
 		claimed = false
-		configured, e := w.hasIntegration()
-		if e != nil || configured {
-			return e
-		}
 		row, e := w.get(outbox, id)
 		if e != nil || row["status"] != "pending" || row["account_generation"] != gen {
+			return e
+		}
+		if p.RemindersDisabled && suppressReminder(row) {
+			maps.Copy(row, document{"status": "suppressed", "resolution_reason": "reminder_policy_disabled", "updated_at": w.now})
+			return w.set(outbox, id, row)
+		}
+		configured, e := w.hasIntegration()
+		if e != nil || configured {
 			return e
 		}
 		maps.Copy(row, document{"status": "processing", "attempt_count": 1, "lease_token": token, "claimed_at": w.now, "updated_at": w.now, "provider_attempt_outcome": "not_sent", "external_task_id": nil})
@@ -317,6 +325,11 @@ func (p Promoter) finishLocal(ctx context.Context, c apix.Call, gen int64, id st
 		}
 		return w.set(outbox, id, row)
 	})
+}
+
+func suppressReminder(row document) bool {
+	outcome, attempted := row["provider_attempt_outcome"]
+	return row["policy_revision"] == "explicit-reminders-v1" && stringField(row, "external_task_id") == "" && (!attempted || outcome == "not_sent")
 }
 
 func (w *promotionWrite) hasIntegration() (bool, error) {

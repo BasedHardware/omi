@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 const unavailableSummary = "Summary action item is unavailable; refresh the conversation"
@@ -51,7 +52,7 @@ func (p Promoter) PrepareSummary(ctx context.Context, c apix.Call, gen int64, ke
 
 func selectedItem(conv, selection document) (document, error) {
 	missing := failure(404, "Summary action item not found")
-	if conv == nil || pyvalue.Truthy(conv["deleted"]) {
+	if conv == nil || pyvalue.Truthy(conv["deleted"]) || playback.Quarantined(conv) {
 		return nil, missing
 	}
 	if pyvalue.Truthy(conv["is_locked"]) {

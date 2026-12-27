@@ -92,7 +92,6 @@ func registeredUnits() registry {
 		reads((*batch).review),
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
-		full((*batch).promote),
 		mixed((*batch).tasks, "/v1/staged-tasks"),
 		full((*batch).staging),
 		reads((*batch).heldManifest),

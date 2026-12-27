@@ -75,7 +75,11 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	if err := goBody.Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	if !same(t, in.mask(body), c.Then.Body) {
-		t.Errorf("wire body\n  go: %s\n  python: %s", compact(t, in.mask(body)), compact(t, c.Then.Body))
+	expected := c.Then
+	if c.ExpectGo != nil {
+		expected = c.ExpectGo
+	}
+	if !same(t, in.mask(body), expected.Body) {
+		t.Errorf("wire body\n  go: %s\n  python: %s", compact(t, in.mask(body)), compact(t, expected.Body))
 	}
 }

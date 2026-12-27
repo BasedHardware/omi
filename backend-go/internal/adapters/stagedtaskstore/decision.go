@@ -198,7 +198,11 @@ func (w *promotionWrite) modifyTask(raw, d document, prior taskLinks) error {
 		return stagedtasks.ResolutionConflictError("task links changed while resolving Candidate")
 	}
 	final := prior.override(d)
-	if err = w.validateTaskLinks(final, final == prior); err != nil {
+	conflict := errEndedTaskGoal
+	if final == prior {
+		conflict = ""
+	}
+	if err = w.validateTaskLinks(final, conflict); err != nil {
 		return err
 	}
 	change := object(d["task_change"])
@@ -235,7 +239,7 @@ func (w *promotionWrite) modifyTask(raw, d document, prior taskLinks) error {
 func (w *promotionWrite) acceptStream(raw, d document) error {
 	id := stringField(d, "candidate_id")
 	streamID, taskID := w.id("workstream", id), w.id("task", id)
-	if err := w.validateTaskLinks(taskLinks{goal: d["goal_id"]}, false); err != nil {
+	if err := w.validateTaskLinks(taskLinks{goal: d["goal_id"]}, "ended goal cannot receive new work"); err != nil {
 		return err
 	}
 	stream, err := w.get("workstreams", streamID)

@@ -116,7 +116,7 @@ allowlist before any client opens.
 | action-items | 18 | 8 | 8 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
-| candidate-create | 3 | 0 | 0 | 0 | 0 |
+| candidate-create | 2 | 0 | 0 | 0 | 0 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
@@ -139,7 +139,6 @@ allowlist before any client opens.
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
-| staged-promote | 1 | 0 | 0 | 0 | 0 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | staged-writes | 4 | 0 | 0 | 0 | 0 |
 | synchttp-held-manifest | 1 | 1 | 1 | 1 | 1 |

@@ -218,18 +218,14 @@ func (b *batch) promoter() (stagedtaskstore.Promoter, error) {
 		return stagedtaskstore.Promoter{}, err
 	}
 	return stagedtaskstore.Promoter{ResolutionStore: s, Items: b.itemStore().Invalidator(),
-		EmptyTTL: stagedtaskstore.PromotionTTL(os.Getenv("OMI_STAGED_TASK_PROMOTE_EMPTY_CACHE_ENABLED"), os.Getenv("OMI_STAGED_PROMOTE_LONG_TTL_ENABLED")),
+		RemindersDisabled: stagedtaskstore.ReminderPolicyDisabled(os.LookupEnv("ACTION_ITEM_REMINDER_REDESIGN_ENABLED")),
+		EmptyTTL:          stagedtaskstore.PromotionTTL(os.Getenv("OMI_STAGED_TASK_PROMOTE_EMPTY_CACHE_ENABLED"), os.Getenv("OMI_STAGED_PROMOTE_LONG_TTL_ENABLED")),
 	}, nil
 }
 
 func (b *batch) createCandidate() (apix.Unit, error) {
 	store, err := b.promoter()
 	return stagedtasks.CreateUnit(store), err
-}
-
-func (b *batch) promote() (apix.Unit, error) {
-	store, err := b.promoter()
-	return stagedtasks.PromotionUnit(store), err
 }
 
 func (b *batch) staging() (apix.Unit, error) {

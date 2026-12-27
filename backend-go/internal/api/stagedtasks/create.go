@@ -25,7 +25,6 @@ func CreateUnit(store CandidateCreator) apix.Unit {
 	return apix.Unit{Name: "candidate-create", Reasons: []apix.Reason{"candidate_resolution_conflict", "candidate_resolution_missing", "promotion_failed", "deletion_check_failed"}, Routes: []apix.Route{
 		candidateRoute("/v1/candidates", proposalIssues, store.CreateCandidate),
 		candidateRoute("/v1/candidates/from-conversation", summaryIssues, store.PrepareSummary),
-		acceptanceRoute(store),
 	}}
 }
 

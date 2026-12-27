@@ -241,7 +241,10 @@ func scanAll(tx docstore.TenantReadTx, scan docstore.GroupScan, budget int, visi
 // Projection reads historical and compatibility rows under one generation snapshot.
 func (s *Store) Projection(ctx context.Context, call apix.Call) (legacy, candidates []stagedtasks.Document, err error) {
 	err = s.read(ctx, call, func(tx docstore.TenantReadTx, generation int64) error {
-		return projectionRows(tx, generation, &legacy, &candidates, maxScanRows)
+		if e := projectionRows(tx, generation, &legacy, &candidates, maxScanRows); e != nil {
+			return e
+		}
+		return closeDeletedRows(tx, legacy, candidates)
 	})
 	return legacy, candidates, err
 }
@@ -384,5 +387,5 @@ func projectionRows(tx docstore.TenantReadTx, generation int64, legacy, candidat
 	}); scanErr != nil {
 		return scanErr
 	}
-	return closeDeletedRows(tx, *legacy, *candidates)
+	return nil
 }

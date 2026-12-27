@@ -71,7 +71,12 @@ func promoter(t *testing.T, e env) stagedtaskstore.Promoter {
 		t.Fatal(err)
 	}
 	items := actionitemstore.New(e.Docs, e.Redis, nil, e.Clock, actionitemstore.Config{})
-	return stagedtaskstore.Promoter{ResolutionStore: s, Items: items.Invalidator(), EmptyTTL: stagedtaskstore.PromotionTTL(e.Variables["OMI_STAGED_TASK_PROMOTE_EMPTY_CACHE_ENABLED"], e.Variables["OMI_STAGED_PROMOTE_LONG_TTL_ENABLED"])}
+	flag, set := e.Variables["ACTION_ITEM_REMINDER_REDESIGN_ENABLED"]
+	return stagedtaskstore.Promoter{
+		ResolutionStore: s, Items: items.Invalidator(),
+		RemindersDisabled: stagedtaskstore.ReminderPolicyDisabled(flag, set),
+		EmptyTTL:          stagedtaskstore.PromotionTTL(e.Variables["OMI_STAGED_TASK_PROMOTE_EMPTY_CACHE_ENABLED"], e.Variables["OMI_STAGED_PROMOTE_LONG_TTL_ENABLED"]),
+	}
 }
 
 func TestTaskContextPython(t *testing.T) {
@@ -92,7 +97,13 @@ func TestStagedPromotePython(t *testing.T) {
 func TestCandidateCreatePython(t *testing.T) {
 	for _, name := range []string{"candidate-create", "candidate-summary", "candidate-accept", "candidate-retry", "candidate-validation"} {
 		t.Run(name, func(t *testing.T) {
-			replay(t, unpackCases(t, name), func(t *testing.T, e env) apix.Unit { t.Helper(); return stagedtasks.CreateUnit(promoter(t, e)) })
+			replay(t, unpackCases(t, name), func(t *testing.T, e env) apix.Unit {
+				t.Helper()
+				store := promoter(t, e)
+				unit := stagedtasks.CreateUnit(store)
+				unit.Routes = append(unit.Routes, stagedtasks.AcceptanceRoute(store))
+				return unit
+			})
 		})
 	}
 }

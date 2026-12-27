@@ -12,13 +12,14 @@ type Promotion interface {
 	Promote(context.Context, apix.Call) (Document, error)
 }
 
-// TopID uses the same complete projection as GET, before pagination.
-func TopID(legacy, candidates []Document) string {
+// PromotionOrder ranks the complete projection before source visibility checks.
+func PromotionOrder(legacy, candidates []Document) []string {
 	items := projection(legacy, candidates)
-	if len(items) == 0 {
-		return ""
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = text(item["id"])
 	}
-	return text(items[0]["id"])
+	return ids
 }
 
 // ErrNoTask denotes a successful poll of an empty projection.

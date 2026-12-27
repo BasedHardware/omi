@@ -6,11 +6,37 @@
 
 ## Task route replay
 
-The eight selections require full wiring and explicit admission. Keep them
-out of deployed allowlists. Promotion ranks the entire visible projection,
-including rows past the GET scan budget. The clear cursor advances through
-25 raw rows per page. Batch scoring writes direct scores first. If a legacy
-proposal fails, earlier materializations survive without alias scores.
+Keep the task units out of deployed allowlists. Two POST routes are replay-only
+and absent from the apid registry, even in full mode.
+
+- `/v1/candidates/{candidate_id}/accept`
+- `/v1/staged-tasks/promote`
+
+Both routes can accept a Candidate. Python reconciles the phone reminder
+after commit. Go lacks the `action_item_update` and `action_item_delete` push
+sender. This blocks mounting either route. `TestTaskRoutesAwaitReminderSender`
+checks the registry. `TestConcurrentAcceptCreatesOneTask` and
+`TestConcurrentPromoteCreatesOneTask` race two callers at the write boundary
+and check the stored task against both results.
+
+Both summary preparation and acceptance refuse a quarantined conversation
+with 404 before writing. Repeated explicit reminders preserve accepted and
+rejected decisions and only add evidence and an idempotency alias. With
+`ACTION_ITEM_REMINDER_REDESIGN_ENABLED=false`, a fresh explicit reminder
+dispatch is suppressed with reason `reminder_policy_disabled`.
+
+Promotion ranks the entire projection in 500-row scan pages, including rows
+past the GET scan budget. It checks deletion markers in rank order, starting
+with the top row and continuing in bounded batches until a visible row wins.
+`staged-promote-deleted-source-exception` records the deliberate difference
+from Python. A deleted conversation's staged row stays hidden, as it does on
+GET. Python promotes the fixture's only row. The case keeps that recording
+in `then` and uses the recorded `staged-promote-empty` result in `expect_go`,
+including the negative cache entry and no Firestore changes.
+
+The clear cursor advances through 25 raw rows per page. Batch scoring writes
+direct scores first. If a legacy proposal fails, earlier materializations
+survive without alias scores.
 
 `cmd/apidreplay/tasks_test.go` uses the memory replay harness. Every archive
 under `cmd/apidreplay/testdata` named below contains the input, Python
@@ -44,6 +70,7 @@ cd ../backend-go
 The recordings exercise local task storage with Pinecone disabled. Before
 admission, verify workstream association refresh, connected provider
 dispatch and device reminder delivery separately. Connected integrations
-currently leave the dispatch pending for the Python sweeper. Promotion
-returns declared action-item fields and preserves absent optional keys.
+currently leave the dispatch pending for the Python sweeper, which skips
+pending rows younger than ten minutes. Promotion returns declared
+action-item fields and preserves absent optional keys.
 Python's promotion model accepts additional fields.
