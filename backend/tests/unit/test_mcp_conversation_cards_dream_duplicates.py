@@ -53,6 +53,7 @@ class _Snapshot:
 class _Ref:
     def __init__(self, doc_id):
         self.id = doc_id
+        self.path = f'users/{UID}/conversations/{doc_id}'
 
 
 class _Query:
@@ -115,6 +116,12 @@ class _Query:
         return iter([_Snapshot(row, self._field_paths) for row in rows])
 
 
+def _marker_query(filter, removed):
+    assert filter.field_path == '__name__' and filter.op_string == 'in'
+    hits = [_Snapshot({'id': ref.id}, []) for ref in filter.value if ref.id in removed]
+    return SimpleNamespace(select=lambda fields: SimpleNamespace(stream=lambda **kwargs: iter(hits)))
+
+
 class _Client:
     def __init__(self, rows, removed=()):
         self._removed = set(removed)
@@ -124,9 +131,10 @@ class _Client:
     def collection(self, name):
         if name == 'deleted_conversations':
             return SimpleNamespace(
+                where=lambda filter: _marker_query(filter, self._removed),
                 document=lambda cid: SimpleNamespace(
                     id=cid, marker=True, path=f'users/{UID}/deleted_conversations/{cid}'
-                )
+                ),
             )
         assert name in {'users', 'conversations'}
         return self if name == 'users' else self._conversations
@@ -136,9 +144,15 @@ class _Client:
         return self
 
     def get_all(self, references, field_paths=None, **kwargs):
-        if references and getattr(references[0], 'marker', False):
-            return [SimpleNamespace(id=ref.id, exists=ref.id in self._removed) for ref in references]
-        return [_Snapshot(self._rows[reference.id], field_paths) for reference in references]
+        result = []
+        for ref in references:
+            if getattr(ref, 'marker', False):
+                result.append(SimpleNamespace(id=ref.id, exists=ref.id in self._removed, reference=ref))
+            else:
+                doc = _Snapshot(self._rows[ref.id], field_paths)
+                doc.reference = ref
+                result.append(doc)
+        return result
 
 
 def _row(minute, **extra):

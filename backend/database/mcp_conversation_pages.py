@@ -76,7 +76,7 @@ def _checked_cards(uid, client, query, budget, window_size, *, offset_reads=0, b
     pending = []
 
     def checked():
-        removed = deleted_ids(uid, [doc.id for doc in pending], client=client, budget=budget)
+        removed = deleted_ids(uid, [doc.id for doc in pending], client=client, budget=budget, card_prefilter=True)
         for doc in pending:
             yield doc, doc.id in removed
 

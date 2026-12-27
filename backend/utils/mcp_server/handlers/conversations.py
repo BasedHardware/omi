@@ -281,19 +281,31 @@ def rest_conversation_retry_cursor(uid: str, offset: int, start_dt: Any, end_dt:
 
 
 def _read_conversations_by_id(uid: str, ids: List[str], **options: Any) -> List[Dict[str, Any]]:
+    standalone = options.get('budget') is None
+    if standalone:
+        options['budget'] = conversation_markers.McpReadBudget.for_request(
+            None, route='mcp_conversation_detail', owner_uid=uid
+        )
+    budget = options['budget']
     try:
-        rows = conversations_db.get_mcp_conversations_by_id(uid, ids, **options)
+        with transcript_multipart.use_document_budget(budget):
+            rows = conversations_db.get_mcp_conversations_by_id(uid, ids, **options)
+        cards = _visible_cards(
+            uid,
+            rows,
+            listed=not options['include_transcript'],
+            budget=budget,
+            extra_field_paths=options.get('extra_field_paths'),
+        )
+        budget.check()
+    except ListReadBudgetExhausted as exc:
+        if not standalone:
+            raise
+        raise ToolExecutionError('Conversation temporarily unavailable.', code=-32009, http_status=503) from exc
     except (transcript_multipart.MultipartReadExpired, conversation_markers.ConversationMarkersUnavailable) as exc:
         raise ToolExecutionError(
             'Transcript revision is temporarily unavailable.', code=-32603, http_status=503
         ) from exc
-    cards = _visible_cards(
-        uid,
-        rows,
-        listed=not options['include_transcript'],
-        budget=options.get('budget'),
-        extra_field_paths=options.get('extra_field_paths'),
-    )
     return history_gate.apply(uid, cards)
 
 
@@ -319,13 +331,13 @@ class CardTranscripts:
         self._on_batch = on_batch
         self._budget = budget
         self._ids = [str(card.get("id")) for card in cards]
-        self._chunk = max(1, chunk)
+        self.chunk = max(1, chunk)
         self._rows: Dict[str, Optional[Dict[str, Any]]] = {}
 
     def get(self, index: int) -> Optional[Dict[str, Any]]:
         cid = self._ids[index]
         if cid not in self._rows:
-            batch = [i for i in self._ids[index : index + self._chunk] if i not in self._rows]
+            batch = [i for i in self._ids[index : index + self.chunk] if i not in self._rows]
             if self._budget is not None:
                 self._budget.check()
                 # Hydration reads each conversation and rechecks its deletion
@@ -427,9 +439,19 @@ def get_conversations(
 
     # A listed offset can require reading both the skipped cards and their
     # markers. Keep the released offset range under the same wall deadline.
-    budget = ListReadBudget(deadline_monotonic=deadline, max_documents=LIST_READ_DEFAULT_MAX_DOCUMENTS + 2 * offset)
+    budget = conversation_markers.McpReadBudget(
+        deadline_monotonic=deadline, max_documents=LIST_READ_DEFAULT_MAX_DOCUMENTS + 2 * offset, track_list=True
+    )
     try:
-        return _list_conversations(uid, arguments, limit, offset, budget)
+        result = _list_conversations(uid, arguments, limit, offset, budget)
+        cards = result['conversations']
+        hidden = budget.newly_hidden(uid, {card['id'] for card in cards})
+        if hidden:
+            # Keep the original cursor: the omitted rows were already scanned.
+            result['conversations'] = [card for card in cards if card['id'] not in hidden]
+            if result.get('truncated_by') == 'response_budget':
+                result['effective_limit'] = len(result['conversations'])
+        return result
     except ToolExecutionError as exc:
         # Transcript hydration already translates failed rechecks to a 503.
         if exc.http_status != 503:
@@ -760,6 +782,13 @@ def _attach_list_transcripts(
                     code=-32602,
                 )
         admitted.append(item)
+        # Keep the small first read for long transcripts. When five fit in a quarter of the
+        # response, the rest of a default page fits in two batches of at most eight.
+        if (
+            len(admitted) == _LIST_TRANSCRIPT_READ_CHUNK
+            and tool_response_serialized_chars({"conversations": admitted}) <= budget // 4
+        ):
+            transcripts.chunk = 8
         if truncated is not None:
             counted.append(truncated)
     for was_truncated in counted:
@@ -1256,7 +1285,8 @@ def search_conversation_hits(
     vector_ids = [str(cid) for cid in vector_ids or []]
     keyword_ids = [str(cid) for cid in keyword_ids or []]
 
-    budget = ListReadBudget(deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS)
+    budget_type = conversation_markers.McpReadBudget if mcp_search else ListReadBudget
+    budget = budget_type(deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS)
 
     # Recheck hydrated dates so stale indexes cannot widen the authorized window.
     def hydrate(ids: List[str]) -> List[Dict[str, Any]]:

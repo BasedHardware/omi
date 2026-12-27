@@ -3772,7 +3772,7 @@ def get_mcp_conversations_by_id(
     deadline = transcript_multipart.ReadDeadline.start(
         budget.rpc_timeout() if budget is not None else transcript_multipart.READ_ATTEMPT_SECONDS
     )
-    docs = budgeted_get_all(client, doc_refs, budget, field_paths=list(dict.fromkeys(field_paths)))
+    docs, checked = conversation_markers.read_mcp_documents(uid, client, doc_refs, field_paths, budget)
     conversations_by_id: Dict[str, Dict[str, Any]] = {}
     for doc in docs:
         if not doc.exists:
@@ -3806,18 +3806,16 @@ def get_mcp_conversations_by_id(
             if revision is None:
                 data.pop('transcript_segments')
         if expected_transcript_revision is not None and expected_transcript_revision != (revision or ''):
-            # The handler still checks current visibility and access before it returns restart.
-            data.pop('transcript_segments', None)
+            data.pop('transcript_segments', None)  # Current visibility still applies before a cursor restart.
         data['id'] = doc.id
         conversations_by_id[doc.id] = data
     try:
-        removed = conversation_markers.deleted_ids(
-            uid,
-            list(conversations_by_id),
-            client=client,
-            budget=budget,
-            read_deadline=deadline if include_transcript else None,
-        )
+        removed = set()
+        if not checked:
+            parent = deadline if include_transcript else None
+            removed = conversation_markers.deleted_ids(
+                uid, list(conversations_by_id), client=client, budget=budget, read_deadline=parent, card_prefilter=True
+            )
         if include_transcript and conversations_by_id:
             deadline.remaining()
     except transcript_multipart.MultipartReadExpired as exc:

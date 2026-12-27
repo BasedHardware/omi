@@ -383,3 +383,37 @@ def test_search_phase_labels_and_dispatch_are_bounded():
     tool_metrics.record_search_phase('embedding', 'ok', 1)
     tool_metrics.record_search_phase('total', 'unexpected', 1)
     assert _phase_counts() == before
+
+
+def test_internal_reasons_are_closed_and_count_each_failure_once():
+    from database.conversation_markers import MarkerReadUnavailable
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    counter = tool_metrics.MCP_TOOL_INTERNAL_TOTAL
+    assert tuple(counter._labelnames) == ('reason',)
+    kinds = {'deadline', 'budget', '429', 'marker_read', 'other'}
+    before = {key: counter.labels(key)._value.get() for key in kinds}
+    marker = MarkerReadUnavailable('private')
+    marker.__cause__ = TimeoutError('private')
+    for cause in [
+        marker,
+        MarkerReadUnavailable('private'),
+        ListReadBudgetExhausted('documents'),
+        ValueError('private'),
+    ]:
+        error = ToolExecutionError('private', code=-32009, http_status=503)
+        error.__cause__ = cause
+        _call('get_conversations', error=error)
+    _call('get_conversations', error=HTTPException(status_code=429, detail='private'))
+    _call('get_conversations', error=ToolExecutionError('private', code=-32602))
+    assert {key: counter.labels(key)._value.get() - before[key] for key in kinds} == dict.fromkeys(kinds, 1)
+    assert all(sample.labels['reason'] in kinds for series in counter.collect() for sample in series.samples)
+
+
+def test_missing_cause_and_cyclic_exception_chain_do_not_expose_messages():
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    error = ValueError('DeadlineExceeded 429')
+    error.__cause__ = error
+    assert tool_metrics._internal_reason(error) == 'other'
+    assert tool_metrics._internal_reason(ListReadBudgetExhausted('deadline')) == 'deadline'

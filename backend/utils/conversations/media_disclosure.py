@@ -13,6 +13,7 @@ from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
 from database.conversation_markers import (
     BATCH_READ_SECONDS,
+    McpReadBudget,
     ConversationMarkersUnavailable,
     deleted_ids,
     has_markers,
@@ -419,18 +420,41 @@ def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _S
     return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
 
 
-def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None) -> dict[str, _Source]:
+def _recordings(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _Source]:
+    """Read one complete snapshot batch before querying the union of recording and claim markers."""
+    refs = [user.collection('conversations').document(rid) for rid in ids]
+    pending = {ref.path: ref.id for ref in refs}
+    sources: dict[str, _Source] = {}
+    for doc in client.get_all(refs, field_paths=_SOURCE_FIELDS, **limits):
+        rid = pending.pop(doc.reference.path)
+        if type(doc.exists) is not bool:
+            raise ConversationMarkersUnavailable()
+        row = {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
+        sources[rid] = (row, False)
+    if pending:
+        raise ConversationMarkersUnavailable()
+    return sources
+
+
+def _load_page(
+    client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None, *, recordings_only: bool = False
+) -> dict[str, _Source]:
     """A hundred ids at a time. Each batch has the time limit of a marker read and two attempts."""
-    limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
+    from database.firestore_retry import FIRESTORE_NO_RETRY
+
+    load = _recordings if recordings_only else _load
+    limits = dict(retry=FIRESTORE_NO_RETRY if recordings_only else None, timeout=BATCH_READ_SECONDS)
     sources: dict[str, _Source] = {}
     for start in range(0, len(ids), 100):
         batch = ids[start : start + 100]
         for attempt in range(2):
             if budget is not None:
                 limits['timeout'] = min(BATCH_READ_SECONDS, budget.rpc_timeout())
-                budget.charge(2 * len(batch))
+                budget.charge(len(batch) if recordings_only else 2 * len(batch))
             try:
-                sources.update(_load(client, user, batch, **limits))
+                sources.update(load(client, user, batch, **limits))
+                if recordings_only and budget is not None:
+                    budget.check()
                 break
             except READ_ERRORS:
                 if attempt:
@@ -730,6 +754,8 @@ def visible_cards(
     When a removed or withheld interval may reach a listed row, ``load`` reads it with its lines and the same
     visibility check runs once more on that snapshot. Only a partial cut with visible lines keeps a blank title.
     """
+    mcp = budget if owner and isinstance(budget, McpReadBudget) else None
+    checked = mcp.take_cards(uid) if mcp is not None else {}
     if not rows:
         return []
     client = get_firestore_client()
@@ -783,7 +809,7 @@ def visible_cards(
         # What was merged into a card or its recordings. The owner's view does not ask.
         wanted.update(*(_ids(_merged_from(row)) for row in rows if not owner))
         while wanted := wanted - sources.keys():
-            loaded = _load_page(client, user, [*wanted], budget)
+            loaded = _load_page(client, user, [*wanted], budget, recordings_only=mcp is not None)
             if owner:
                 # The plan is asked on the card. A locked recording under an open card takes nothing from its owner.
                 loaded = {
@@ -795,7 +821,19 @@ def visible_cards(
         found = [source for source, _ in sources.values() if source]
         cids = _ids(rows, 'id').union(*(_ids(source.get('claims'), 'conversation_id') for source in found))
         cids.update(*(_ids(item.get('sync_merged_from')) for item in [*rows, *found] if not owner))
-        deleted = deleted_ids(uid, cids, client=client, budget=budget)
+        if mcp is not None:
+            # A fresh row read (including a list reloaded with lines) has its own prefilter.
+            # The scan can include filtered recordings or lookahead rows. A negative on one
+            # of those cannot clear a later source snapshot.
+            card_ids = _ids(rows, 'id')
+            checked = {key: value for key, value in checked.items() if value or key in card_ids}
+            keys = cids | sources.keys()
+            deleted = deleted_ids(uid, keys - checked.keys(), client=client, budget=mcp)
+            deleted.update(key for key in keys if checked.get(key))
+            sources = {rid: (source, rid in deleted) for rid, (source, _) in sources.items()}
+            mcp.check()
+        else:
+            deleted = deleted_ids(uid, cids, client=client, budget=budget)
         if budget is not None:
             # Fill the same per-device cache used below under the search deadline.
             for item in [*rows, *found]:
@@ -808,6 +846,19 @@ def visible_cards(
             and (owner or _origins_kept(uid, row, page, client, markers))
         ]
         cards = {row['id']: project(row) for row in shown}
+        if mcp is not None and mcp.track_list:
+            for row in shown:
+                cid = row['id']
+                if cards[cid] is None:
+                    continue
+                keys = {cid}
+                for rid in _ids(row.get('v3_recording_ids')):
+                    keys.add(rid)
+                    for source in _followed(sources, rid):
+                        keys.update(_ids(source.get('claims'), 'conversation_id'))
+                        if _valid_id(target := source.get('sync_merged_into')):
+                            keys.add(target)
+                mcp.remember_projection(uid, cid, keys, deleted)
         near = [row for row in shown if row['id'] in needs_lines]
         if near and load:
             # A reload can change both the card and its sources. Verify that snapshot in its own batch.

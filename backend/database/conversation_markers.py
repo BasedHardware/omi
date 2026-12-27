@@ -34,6 +34,49 @@ def _marker_timeout(budget: ListReadBudget | None, *, standard_tail: bool = Fals
     return timeout
 
 
+class McpReadBudget(ListReadBudget):
+    """Carry the card prefilter to its projection once, never to a subsequent hydration."""
+
+    def __init__(self, *, track_list: bool = False, **kwargs):
+        super().__init__(**kwargs)
+        self._cards: dict[tuple[str, str], bool] = {}
+        self._checked_since: float | None = None
+        self.track_list = track_list
+        self._dependencies: dict[tuple[str, str], tuple[set[str], set[str]]] = {}
+
+    def start_visibility_check(self) -> None:
+        if self._checked_since is None:
+            self._checked_since = self._clock()
+
+    def needs_refresh(self) -> bool:
+        self.check()
+        return self._checked_since is not None and self._clock() - self._checked_since >= 5.0
+
+    def remember_projection(self, uid: str, cid: str, keys: set[str], deleted: set[str]) -> None:
+        # A later hydration replaces the dependencies of the earlier, transcript-free view.
+        self._dependencies[uid, cid] = keys, keys & deleted
+
+    def newly_hidden(self, uid: str, shown: set[str]) -> set[str]:
+        """One fresh pass over only the markers behind the admitted response."""
+        from database._client import get_firestore_client
+
+        if not shown or not self.needs_refresh():
+            return set()
+        if any((uid, cid) not in self._dependencies for cid in shown):
+            raise MarkerReadUnavailable('Missing visibility check')
+        checks = {cid: self._dependencies[uid, cid] for cid in shown}
+        keys = set[str]().union(*(refs for refs, _ in checks.values()))
+        marked = deleted_ids(uid, keys, client=get_firestore_client(), budget=self)
+        return {cid for cid, (refs, previous) in checks.items() if (refs & marked) - previous}
+
+    def remember_cards(self, uid: str, keys: list[str], deleted: set[str]) -> None:
+        self._cards.update({(uid, key): key in deleted for key in keys})
+
+    def take_cards(self, uid: str) -> dict[str, bool]:
+        cards, self._cards = self._cards, {}
+        return {key: marked for (owner, key), marked in cards.items() if uid == owner}
+
+
 class InvalidConversationReference(ConversationMarkersUnavailable):
     """A stored reference cannot name a conversation. Asking again gives the same answer."""
 
@@ -98,6 +141,38 @@ def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.
         raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
 
 
+def read_mcp_documents(uid, client, refs, fields, budget):
+    """For a single detail, fetch the card and its marker in the same BatchGet before decoding."""
+    from database.firestore_retry import FIRESTORE_NO_RETRY
+    from utils.other.list_budget import budgeted_get_all
+
+    fields = list(dict.fromkeys(fields))
+    if not isinstance(budget, McpReadBudget) or len(refs) != 1:
+        return budgeted_get_all(client, refs, budget, field_paths=fields), False
+
+    card = refs[0]
+    marker = client.collection('users').document(uid).collection('deleted_conversations').document(card.id)
+    budget.start_visibility_check()
+    docs = []
+    for attempt in range(2):
+        timeout = min(BATCH_READ_SECONDS, budget.rpc_timeout())
+        budget.charge(2)
+        try:
+            docs = list(client.get_all([card, marker], field_paths=fields, retry=FIRESTORE_NO_RETRY, timeout=timeout))
+            break
+        except (GoogleAPICallError, RetryError, TimeoutError) as exc:
+            if attempt:
+                raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
+    budget.check()
+    found = {doc.reference.path: doc for doc in docs}
+    if len(docs) != 2 or found.keys() != {card.path, marker.path} or type(found[marker.path].exists) is not bool:
+        raise MarkerReadUnavailable('Incomplete detail read')
+    if found[marker.path].exists:
+        return [], True
+    budget.remember_cards(uid, [card.id], set())
+    return [found[card.path]], True
+
+
 def deleted_ids(
     uid: str,
     ids: Iterable[object],
@@ -107,6 +182,7 @@ def deleted_ids(
     batch_get: bool = False,
     read_deadline=None,
     timeout_limit: float = 2.0,
+    card_prefilter: bool = False,
 ) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -143,6 +219,12 @@ def deleted_ids(
         # Skip the extra probe, without switching to a slower point-read stream.
         probe = False
         grouped = True
+    mcp = isinstance(budget, McpReadBudget)
+    if isinstance(budget, McpReadBudget):
+        budget.start_visibility_check()
+        # A document-name query bills hits (one read minimum), not every missing marker.
+        probe = False
+        grouped = len(keys) > (2 if card_prefilter else 1)
     deleted: set[str] = set()
     start = 0
     while start < len(keys):
@@ -178,6 +260,8 @@ def deleted_ids(
                 if grouped:
                     query = markers.where(filter=FieldFilter('__name__', 'in', refs)).select([])
                     hits = list(query.stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))
+                    if mcp and any(hit.exists is not True for hit in hits):
+                        raise MarkerReadUnavailable()
                     found = {hit.id for hit in hits}
                     if len(found) != len(hits) or not found.issubset(batch):
                         raise MarkerReadUnavailable()
@@ -197,6 +281,10 @@ def deleted_ids(
             except Exception as exc:
                 if read_deadline is not None:
                     read_deadline.remaining()
+                if mcp and (attempt or isinstance(exc, ListReadBudgetExhausted)):
+                    if isinstance(exc, ListReadBudgetExhausted):
+                        raise
+                    raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
                 if attempt or isinstance(exc, ListReadBudgetExhausted):
                     if start and budget is not None:
                         raise PartialMarkerCheck(set(keys[:start]), deleted) from exc
@@ -218,6 +306,10 @@ def deleted_ids(
                         reason='timeout',
                         outcome='degraded',
                     )
+    if isinstance(budget, McpReadBudget):
+        budget.check()
+        if card_prefilter:
+            budget.remember_cards(uid, keys, deleted)
     if budget is not None:
         budget.visibility_pending = False
     return deleted

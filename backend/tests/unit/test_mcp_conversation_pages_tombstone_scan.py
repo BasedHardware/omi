@@ -12,7 +12,6 @@ cursor required.
 
 import time
 from datetime import datetime, timezone
-from functools import partial
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -200,7 +199,10 @@ def test_ingest_later_marker_failure_never_advances_watermark(hosted_page, monke
 def test_ingest_deadline_spent_before_marker_rpc(hosted_page, monkeypatch):
     query, markers = hosted_page
     now = [time.monotonic()]
-    monkeypatch.setattr(conversations, 'ListReadBudget', partial(ListReadBudget, clock=lambda: now[0]))
+    init = conversation_markers.McpReadBudget.__init__
+    monkeypatch.setattr(
+        conversation_markers.McpReadBudget, '__init__', lambda self, **kw: init(self, clock=lambda: now[0], **kw)
+    )
 
     def slow_stream(**kwargs):
         yield from query.stream.return_value

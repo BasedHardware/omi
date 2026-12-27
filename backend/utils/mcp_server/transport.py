@@ -155,6 +155,7 @@ def _tool_call_analytics(
     duration_ms: float,
     result_count: int,
     effective_version: str,
+    error: BaseException | None = None,
 ) -> None:
     spec = spec_for_tool(tool_name)
     tool_metrics.record_tool_call(
@@ -163,6 +164,7 @@ def _tool_call_analytics(
         client_id=auth_context.client_id,
         outcome=outcome,
         error_category=error_category,
+        error=error,
         duration_ms=duration_ms,
     )
     schedule_mcp_tool_call(
@@ -252,6 +254,7 @@ def _handle_tool_call(
                 client_id=auth_context.client_id,
                 outcome="error",
                 error_category="internal",
+                error=exc,
                 duration_ms=(time.monotonic() - started_at) * 1_000,
             )
             raise
@@ -271,7 +274,7 @@ def _handle_tool_call(
             )
             return create_mcp_response(msg_id, _complete_result(payload, effective_version))
         tool_error = tool_error_from_http(exc)
-    except Exception:
+    except Exception as exc:
         logger.exception("hosted MCP tool call failed tool=%s", mcp_tool_enum(tool_name))
         _tool_call_analytics(
             auth_context,
@@ -281,6 +284,7 @@ def _handle_tool_call(
             authorization_outcome="not_applicable",
             error_category="internal",
             error_code="internal",
+            error=exc,
             duration_ms=(time.monotonic() - started_at) * 1_000,
             result_count=0,
             effective_version=effective_version,
@@ -363,6 +367,7 @@ def _handle_tool_call(
                 tool_error.code, authorization_denied=tool_error.analytics_authorization_denied
             ),
             error_code=error_code,
+            error=tool_error,
             duration_ms=(time.monotonic() - started_at) * 1_000,
             result_count=0,
             effective_version=effective_version,
@@ -750,6 +755,7 @@ async def dispatch_message(
                 authorization_outcome=authorization_outcome,
                 error_category=error_category,
                 error_code=code,
+                error=exc,
                 duration_ms=0,
                 result_count=0,
                 effective_version=effective_version,
