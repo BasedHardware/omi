@@ -192,6 +192,39 @@
         "GET /v1/folders/{folder_id}/conversations"
       ],
       "rules": []
+    },
+    "messaging-proofs": {
+      "python_sources": [
+        "backend/routers/messaging.py",
+        "backend/database/messaging.py",
+        "backend/database/messaging_lines.py",
+        "backend/models/messaging.py",
+        "backend/utils/messaging/access.py",
+        "backend/utils/messaging/identity.py",
+        "backend/config/messaging.py",
+        "backend/config/rollout_cohorts.py",
+        "backend/config/subscription_promo.py",
+        "backend/database/users.py",
+        "backend/utils/subscription.py",
+        "backend/utils/rate_limit_config.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "POST /v1/messaging/link-proofs"
+      ]
+    },
+    "voice-inbox": {
+      "python_sources": [
+        "backend/routers/voice_inbox.py",
+        "backend/database/lead_agent.py",
+        "backend/config/mcp_agents.py",
+        "backend/utils/voice_inbox_guide.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/mcp/voice-inbox/guide",
+        "GET /v1/users/lead-agent"
+      ]
     }
   },
   "version": 1

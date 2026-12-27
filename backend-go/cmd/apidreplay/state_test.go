@@ -27,6 +27,7 @@ import (
 // forms the owner takes inside a key: its sha256 hex, and base64 in `cache:` keys.
 func renameOwner(raw []byte, uid string) []byte {
 	pairs := []string{hashHex(caseUID), hashHex(uid)}
+	pairs = append(pairs, hashHex(fmt.Sprintf("[%q]", caseUID)), hashHex(fmt.Sprintf("[%q]", uid)))
 	for _, key := range regexp.MustCompile(`cache:[A-Za-z0-9+/=]+`).FindAll(raw, -1) {
 		decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(string(key), "cache:"))
 		if err == nil && strings.Contains(string(decoded), caseUID) {

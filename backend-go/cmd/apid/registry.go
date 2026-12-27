@@ -54,6 +54,7 @@ func requiresRedis(name string) bool {
 		"usage-quota",
 		userstail.MigrationName,
 		"userstail",
+		"voice-inbox",
 		"workstreams":
 		return false
 	default:

@@ -152,6 +152,7 @@
 {"method": "GET", "path": "/v3/memories/ledger-history", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v3/memories", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/memory/search", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/messaging/link-proofs", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/phone/numbers/{phone_number_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/phone/numbers", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/phone/numbers/verify", "python": "served", "records": "get_current_user_uid"}
@@ -286,6 +287,8 @@
 {"method": "PUT", "path": "/v1/users/location-context-consent", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/me/subscription", "python": "served", "records": "get_current_user_uid_no_byok_validation"}
 {"method": "POST", "path": "/v1/users/processing-backlog/process", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/mcp/voice-inbox/guide", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/users/lead-agent", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/focus-sessions/{session_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/attention-items", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/focus-sessions", "python": "served", "records": "get_current_user_uid"}

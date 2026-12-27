@@ -614,6 +614,10 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         baseline = set(threading.enumerate())
         started = time.time()
         with ExitStack() as stack:
+            if unit == 'messaging-proofs':
+                from database import messaging
+
+                stack.enter_context(patch.object(messaging.secrets, 'token_bytes', lambda n: bytes(range(n))))
             if unit == 'telemetry':
                 from database import csat
 

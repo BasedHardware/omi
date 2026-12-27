@@ -86,6 +86,7 @@ func registeredUnits() registry {
 		full((*batch).memoryHistory),
 		full((*batch).memoryList),
 		full((*batch).memorySearch),
+		full((*batch).messagingProofs),
 		full((*batch).phone),
 		reads((*batch).review),
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
@@ -108,6 +109,7 @@ func registeredUnits() registry {
 		full((*batch).notifications),
 		mixed((*batch).users, "/v1/users/language", "/v1/users/transcription-preferences"),
 		full((*batch).userAudio),
+		reads((*batch).voiceInbox),
 		full((*batch).workstreams),
 	}
 }

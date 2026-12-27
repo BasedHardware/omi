@@ -152,6 +152,7 @@
 {"unit":"memory-history","method":"GET","path":"/v3/memories/ledger-history","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"memory-list","method":"GET","path":"/v3/memories","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"memory-search","method":"GET","path":"/memory/search","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"messaging-proofs","method":"POST","path":"/v1/messaging/link-proofs","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"phone-calls","method":"DELETE","path":"/v1/phone/numbers/{phone_number_id}","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"phone-calls","method":"GET","path":"/v1/phone/numbers","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"phone-calls","method":"POST","path":"/v1/phone/numbers/verify","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
@@ -286,6 +287,8 @@
 {"unit":"users","method":"PUT","path":"/v1/users/location-context-consent","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"userstail","method":"GET","path":"/v1/users/me/subscription","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"userstail","method":"POST","path":"/v1/users/processing-backlog/process","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
+{"unit":"voice-inbox","method":"GET","path":"/v1/mcp/voice-inbox/guide","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"voice-inbox","method":"GET","path":"/v1/users/lead-agent","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"workstreams","method":"DELETE","path":"/v1/focus-sessions/{session_id}","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"workstreams","method":"GET","path":"/v1/attention-items","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"workstreams","method":"GET","path":"/v1/focus-sessions","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}

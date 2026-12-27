@@ -133,6 +133,7 @@ allowlist before any client opens.
 | memory-history | 1 | 1 | 1 | 0 | 0 |
 | memory-list | 1 | 1 | 1 | 0 | 0 |
 | memory-search | 1 | 1 | 1 | 0 | 0 |
+| messaging-proofs | 1 | 0 | 0 | 0 | 0 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
@@ -152,6 +153,7 @@ allowlist before any client opens.
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
+| voice-inbox | 2 | 2 | 2 | 2 | 2 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
 
 The smoke script builds Dockerfile.apid and compares the host and container
