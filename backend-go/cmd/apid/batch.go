@@ -28,7 +28,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -47,7 +46,7 @@ const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
-	receiptPacks  *syncstore.Receipts
+	audioClients
 	memoryReader  *memorystore.Product
 	jobs          *queue.Store
 	audioPool     *pgxpool.Pool
@@ -358,11 +357,11 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	}
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
-	receipts, err := b.openReceiptUnits(ctx, names)
+	syncFlags, err := b.openAudioClients(ctx, names)
 	if err != nil {
 		return err
 	}
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || syncFlags {
 		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
 		fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT")
 		if fp != "" {
@@ -377,6 +376,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
+	b.configurePlaybackHistory()
 	return b.configureRegistryAuth(auth, names, project)
 }
 

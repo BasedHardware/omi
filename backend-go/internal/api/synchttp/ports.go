@@ -124,6 +124,7 @@ type Experiments interface {
 
 // PlaybackRequest includes only owner-checked files.
 type PlaybackRequest struct {
+	Platform, Version                           string
 	Action, Conversation, FileID, Format, Range string
 	Files                                       []map[string]any
 	Epoch                                       any
@@ -143,11 +144,11 @@ type Playback struct {
 
 // AudioURL preserves null fields for uncached files.
 type AudioURL struct {
-	ID          string  `json:"id"`
-	Status      string  `json:"status"`
-	URL         *string `json:"signed_url"`
-	ContentType *string `json:"content_type"`
-	Duration    float64 `json:"duration"`
+	ID          string     `json:"id"`
+	Status      string     `json:"status"`
+	URL         *string    `json:"signed_url"`
+	ContentType *string    `json:"content_type"`
+	Duration    apix.Float `json:"duration"`
 }
 
 // Task contains parsed Cloud Tasks arguments.

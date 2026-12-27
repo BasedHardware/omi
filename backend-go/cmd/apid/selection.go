@@ -95,6 +95,8 @@ func registeredUnits() registry {
 		mixed((*batch).speakers, "/v3/speech-profile/status"),
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
 		mixed((*batch).tasks, "/v1/staged-tasks"),
+		full((*batch).precache),
+		full((*batch).audioURLs),
 		full((*batch).captureEnd),
 		full((*batch).captureManifest),
 		full((*batch).captureReceipts),

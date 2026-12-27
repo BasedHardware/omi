@@ -89,3 +89,39 @@ and conversation point reads, session and ledger updates for end, Redis,
 matching stage, clock, lease and cohort settings, and the same signing and
 encryption keys as Python. The probe also needs flag project reads and
 private bucket list/get. No new composite index or SQL grant is needed.
+
+## Playback URLs and precache
+
+The separate `synchttp-audio-urls` and `synchttp-audio-precache` units both
+require write selection. Even a GET can schedule a merge. Neither unit
+streams or deletes audio. Keep file downloads, held audio and multipart
+upload on their existing paths. No deployed allowlist selects these units.
+
+Use the recording commands above with `u=audio-urls` or `u=audio-precache`.
+For the two server mounts and the recorded requests, run
+
+    scripts/with-postgres.sh scripts/with-firestore.sh scripts/with-redis.sh go test -count=1 -v ./cmd/apid ./cmd/apidreplay -run '^TestAudio'
+
+The local providers check object paths and generation, signing input and
+decoded task requests. The worker does not run. With warm flags, one file
+costs 4 Firestore reads in Go and 6 in Python for either route. The history
+lock costs 8 in both. Multiple aliases cost 25 and 29 respectively in the
+precache fixture. Go checks the current owner for each alias and skips the
+extra initial refresh. Redis reuses a signed URL with at least 900 seconds
+left after checking the object. Compare TTL at request time.
+
+Before selecting these units, configure the same history flags, reviewers,
+regional bucket cohort, on-demand and recovery settings as Python. Use
+`AUDIO_MERGE_DISPATCH_MODE=cloud_tasks` with the ordinary handler URL as
+OIDC audience. Tagged staging probes use a different audience in Python.
+URL polling also requires `PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED=false`.
+Leave inline merges and close-time metadata repair on Python.
+
+Use existing Firebase, activity and Redis access plus Firestore reads for
+flags, account, devices, conversations, deletion markers and cohorts.
+Grant task creation on `AUDIO_MERGE_TASKS_QUEUE` in `SYNC_TASKS_PROJECT`
+and `SYNC_TASKS_LOCATION`. The dispatcher needs permission to act as
+`SYNC_TASKS_INVOKER_SA`, which must be able to invoke `AUDIO_MERGE_HANDLER_URL`.
+Polling needs object reads in `BUCKET_PRIVATE_CLOUD_SYNC` and, when used,
+`BUCKET_AUDIO_DERIVED`, plus signBlob on the runtime service account.
+No new secret, SQL grant or composite index is required.

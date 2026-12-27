@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,7 @@ type parityCase struct {
 		RedisDown             bool                       `json:"redis_down"`
 		DeletionAtExpiryCheck map[string]json.RawMessage `json:"deletion_at_expiry_check"`
 		Disconnect            string                     `json:"disconnect"`
+		RedisTTL              map[string]int             `json:"redis_ttl"`
 	} `json:"given"`
 	When struct {
 		Method  string          `json:"method"`
@@ -149,6 +151,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if route == "/v2/capture-receipts" {
 		uid = "uid-test-receipt"
 	}
+	if strings.HasPrefix(route, "/v1/sync/audio/") {
+		uid = "uid-test-playback"
+	}
 	raw = renameOwner(raw, uid)
 	var c parityCase
 	if err := json.Unmarshal(raw, &c); err != nil {
@@ -192,6 +197,11 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	for key, value := range c.Given.Redis {
 		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
 			t.Fatal(setErr)
+		}
+	}
+	for key, seconds := range c.Given.RedisTTL {
+		if _, err = rdb.Do(ctx, "EXPIRE", key, strconv.Itoa(seconds)); err != nil {
+			t.Fatal(err)
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}

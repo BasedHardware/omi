@@ -200,6 +200,8 @@
 {"method": "POST", "path": "/v1/candidates/{candidate_id}/reject", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/staged-tasks/migrate", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/staged-tasks/migrate-conversation-items", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/sync/audio/{conversation_id}/precache", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/sync/audio/{conversation_id}/urls", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v2/sync-capture-end", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v2/sync-capture-manifest", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v2/capture-receipts", "python": "served", "records": "get_current_user_uid"}

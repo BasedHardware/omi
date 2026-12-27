@@ -282,6 +282,38 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
     import database._client as db_client
 
     app = hermetic._create_backend_app(db_client.db, fake_redis, None)
+    if unit.startswith('synchttp-audio-'):
+        from google.auth.credentials import AnonymousCredentials, Signing
+        from google.cloud.storage import _signing
+        from google.cloud import tasks_v2
+        from google.cloud.storage.client import Client
+        from utils import cloud_tasks
+        from utils.other import storage
+
+        cloud_tasks._tasks_client = tasks_v2.CloudTasksClient(
+            transport='rest', credentials=AnonymousCredentials(), client_options={'api_endpoint': stub.url}
+        )
+
+        class PlaybackSigner(AnonymousCredentials, Signing):
+            signer_email = 'audio@example.test'
+            signer = None
+
+            def sign_bytes(self, message):
+                stub.calls.append(
+                    dict(
+                        lane='audio.sign',
+                        method='POST',
+                        path='/v1/projects/-/serviceAccounts/audio@example.test:signBlob',
+                        body_sha256=hashlib.sha256(message).hexdigest(),
+                    )
+                )
+                return b'test'
+
+        _signing._NOW = lambda tz: _dt.datetime.now(tz)
+        storage.storage_client = Client(project=project, credentials=PlaybackSigner())
+        # Sign for the ordinary URL host while routing the actual reads to loopback.
+        storage.iam_signing_kwargs = lambda client: {"api_access_endpoint": "https://storage.googleapis.com"}
+        storage.storage_client._connection.API_BASE_URL = stub.url
     if unit == 'synchttp-capture-receipts':
         from google.cloud.storage.client import Client
         from utils.other import storage
@@ -400,7 +432,13 @@ def redis_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, An
 def _redis_changed(run: Run):
     """Every Redis key the request wrote or deleted. A key or value naming the run's own
     emulator project carries `<project>` instead, which a Go replay substitutes the same way."""
-    before = _redis_state(run.fake_redis)
+    given = run.case['given']
+    # fakeredis uses time.time for expiry. Seed and observe on the same clock as the request.
+    ttl = given.get('redis_ttl') if run.case['unit'].startswith('synchttp-audio-') else None
+    with _request_clock(parse_instant(given['clock'])) if ttl else nullcontext():
+        for key, seconds in (ttl or {}).items():
+            run.fake_redis.expire(key, seconds)
+        before = _redis_state(run.fake_redis)
 
     def finish():
         written = redis_changes(before, _redis_state(run.fake_redis))
@@ -598,6 +636,13 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         _count_query_shape(cost)
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
 
+        if unit.startswith('synchttp-audio-') and given.get('rule'):
+            from utils import omi_flags
+
+            key = 'free-history-30d'
+            rule = omi_flags.FlagRule.from_doc(key, given['rule'])
+            omi_flags.snapshot = lambda: omi_flags.Snapshot(version=1, rules={key: rule})
+            omi_flags.snapshot_age_seconds = lambda: 0
         if unit == 'memory-list' and ['Authorization', 'Bearer synthetic-owner'] in when['headers']:
             # Only the external token verifier is stubbed. Exercise the real owner check.
             from unittest.mock import Mock
