@@ -561,26 +561,68 @@ describe('local tasks missing from the census', () => {
       expect(syncedIds(), name).toEqual(extraRows ? ['b1', row.id] : ['b1'])
       expect(h.send, name).toHaveBeenCalledWith('tasks:changed')
       expect(
-        h.setAppMeta.mock.calls.filter(([key]) => key.startsWith('tasksFullSyncCompleted_')),
+        h.setAppMeta.mock.calls.filter(
+          ([key, value]) => key.startsWith('tasksFullSyncCompleted_') && value === '1'
+        ),
         name
       ).toHaveLength(complete ? 1 : 0)
-      expect(censusCalls(), name).toHaveLength(complete ? 2 : 0)
+      expect(censusCalls(), name).toHaveLength(2)
     }
   })
 
-  it('does not mark a listing complete at the page ceiling', async () => {
-    h.appMeta.values = {}
-    h.netFetch.mockImplementation(async () =>
-      h.jsonResponse({ action_items: [backendItem()], has_more: true })
-    )
-    const { engine } = await freshEngine()
-    await engine.scheduleBackgroundSync()
-    expect(listingCalls()).toHaveLength(200)
-    expect(h.setAppMeta).not.toHaveBeenCalledWith(
-      expect.stringContaining('tasksFullSyncCompleted_'),
-      '1'
-    )
-  })
+  it.each([0, 10])(
+    'repairs 500 open and 4,500 done tasks with %i competing reads in round one',
+    async (competing) => {
+      h.appMeta.values = {}
+      h.setAppMeta.mockImplementation((key, value) => {
+        h.appMeta.values[key] = value
+      })
+      h.censusIncomplete = Array.from({ length: 500 }, (_, i) => `open-${i}`)
+      h.censusCompleted = Array.from({ length: 4500 }, (_, i) => `done-${i}`)
+      const all = [...h.censusIncomplete, ...h.censusCompleted]
+      // All IDs are already known. Only the page repair can refresh their contents.
+      h.getSyncedActionItemIds.mockReturnValue(
+        all.map((backendId) => ({
+          backendId,
+          completed: backendId.startsWith('done-')
+        }))
+      )
+      const usual = h.netFetch.getMockImplementation()!
+      let used = competing
+      let refused = 0
+      h.netFetch.mockImplementation(async (url: string, init) => {
+        if (!url.includes('/v1/action-items?')) return usual(url, init)
+        if (++used > 12) {
+          refused++
+          return h.jsonResponse({}, false, 429)
+        }
+        const q = new URL(url).searchParams
+        const completed = q.get('completed') === 'true'
+        const ids = completed ? h.censusCompleted : h.censusIncomplete
+        const offset = Number(q.get('offset'))
+        const end = offset + Number(q.get('limit'))
+        return h.jsonResponse({
+          action_items: ids.slice(offset, end).map((id) => backendItem({ id, completed })),
+          has_more: end < ids.length
+        })
+      })
+      const now = vi.spyOn(Date, 'now')
+      const { engine } = await freshEngine()
+      for (let round = 0; round < 12; round++) {
+        now.mockReturnValue(1_700_000_000_000 + round * 300_001)
+        const before = listingCalls().length
+        await engine.scheduleBackgroundSync()
+        expect(listingCalls().length - before).toBeLessThanOrEqual(5)
+        expect(censusCalls()).toHaveLength(2 * (round + 1))
+        if (round === 0) expect(syncedIds()).toEqual(all.slice(0, competing ? 200 : 500))
+        used = 0
+      }
+      expect(refused).toBe(competing ? 1 : 0)
+      expect(listingCalls()).toHaveLength(50 + refused)
+      expect(syncedIds()).toEqual(all)
+      expect(h.appMeta.values.tasksFullSyncCompleted_v3_u1).toBe('1')
+    }
+  )
 
   it('new and moved tasks arrive while the completed list answers 503; nothing is deleted', async () => {
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)

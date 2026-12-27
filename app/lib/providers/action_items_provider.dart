@@ -473,9 +473,10 @@ class ActionItemsProvider extends ChangeNotifier {
       if (ownsQuery()) {
         _projectTypedList(result);
         if (result case ApiSuccess(:final data, :final rejectedRows, :final truncated)) {
-          final complete = rejectedRows == 0 && !truncated && !data.truncated;
+          final cutShort = truncated || data.truncated;
+          final complete = rejectedRows == 0 && !cutShort;
           _loadedPageSetComplete = complete && _pendingDeletionIds.isEmpty;
-          await _applyFetchedActionItems(data, complete, readOrdinal);
+          await _applyFetchedActionItems(data, complete, readOrdinal, cutShort: cutShort);
           loaded = true;
         }
       }
@@ -517,17 +518,18 @@ class ActionItemsProvider extends ChangeNotifier {
     );
   }
 
-  Future<void> _applyFetchedActionItems(ActionItemsResponse response, bool complete, int readOrdinal) async {
+  Future<void> _applyFetchedActionItems(ActionItemsResponse response, bool complete, int readOrdinal,
+      {required bool cutShort}) async {
     _loadMoreFailed = false; // a fresh first page restarts pagination (T1)
     // Snapshot server IDs before filtering so tombstone retirement is
     // based on the full server response, not the filtered subset.
     final serverIds = response.actionItems.map((e) => e.id).toSet();
     // Copy the server list so local deletes never mutate an immutable response.
-    // A partial page can update the rows it returned but cannot remove the others.
+    // Only a cut-short read retains old rows. A malformed sibling must not pin deleted tasks.
     final visible = response.actionItems.where((item) => !_pendingDeletionIds.contains(item.id));
     _actionItems = TaskCategorizationList([
       ...visible,
-      if (!complete)
+      if (cutShort)
         ..._actionItems.where((item) => !serverIds.contains(item.id) && !_pendingDeletionIds.contains(item.id)),
     ]);
     _reapplyUnsavedOrder();

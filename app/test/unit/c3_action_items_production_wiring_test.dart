@@ -162,6 +162,8 @@ void main() {
       ('unavailable', http.Response('{}', 503), ApiViewPhase.error, ['previous']),
       ('empty truncated', page([], more: true, truncated: true), ApiViewPhase.error, ['previous']),
       ('partial', page([row], more: true, truncated: true), ApiViewPhase.data, [row['id'], 'previous']),
+      ('partial header', page([row], header: true), ApiViewPhase.data, [row['id'], 'previous']),
+      ('unreadable sibling', page([row, 'invalid']), ApiViewPhase.data, [row['id']]),
       ('body only', page([], truncated: true), ApiViewPhase.error, ['previous']),
       ('header only', page([], header: true), ApiViewPhase.error, ['previous']),
       ('empty with more', page([], more: true), ApiViewPhase.error, ['previous']),

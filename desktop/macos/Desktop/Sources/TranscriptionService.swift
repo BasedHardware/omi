@@ -966,6 +966,9 @@ class TranscriptionService: @unchecked Sendable {
 
   func handleWebSocketOpen() {
     guard !isConnected, accountIsCurrent() else { return }
+    // Preserve the backoff across short connections, but an open socket earns
+    // another retry. Only consecutive failures to open can exhaust the budget.
+    reconnectAttempts = min(reconnectAttempts, maxReconnectAttempts - 1)
     socketOpenedAt = .now
     openAndFlushPendingAudio()
     lastDataReceivedAt = Date()
@@ -1014,7 +1017,7 @@ class TranscriptionService: @unchecked Sendable {
   func handleDisconnection() {
     guard accountIsCurrent(), isConnected else { return }
 
-    // As on Windows, a handshake alone does not earn a fresh retry budget.
+    // A stable connection resets the backoff completely.
     if let socketOpenedAt, socketOpenedAt.duration(to: .now) >= .seconds(120) {
       reconnectAttempts = 0
     }

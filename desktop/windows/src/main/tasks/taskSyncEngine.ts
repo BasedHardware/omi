@@ -103,6 +103,8 @@ const SYNC_RETRY_MS = 30_000
 const PAGE_LIMIT = 100
 // Hard ceiling on paging so a runaway `has_more` can never loop forever.
 const MAX_PAGES = 200
+// Leave room under the account-wide 12 listings/minute for other devices.
+const REPAIR_PAGES_PER_SYNC = 5
 // Per-id document lookups one background sync may issue (new / bucket-moved ids).
 // Bounds the repair burst after a mass remote change; the remainder stays
 // "missing" in the next tick's census diff and converges on later ticks.
@@ -381,9 +383,8 @@ function mergeItems(items: BackendActionItem[]): boolean {
 }
 
 /** Page an entire listing (until has_more is false). Bails if the session epoch
- *  moved mid-paging. Pages read before a failure stay in `out`. NOT used on any
- *  hot path — only the one-time versioned full sync and the explicit user
- *  reconcile. NOTE: the backend hard-caps a listing at 2000 docs and reports
+ *  moved mid-paging. Used only for explicit refresh. Pages read before a failure
+ *  stay in `out`. The backend hard-caps a listing at 2000 docs and reports
  *  has_more=false AT the cap, so a "complete" fetchAll can silently be truncated on
  *  large accounts — which is exactly why removeMissingTasks starts from the
  *  (uncapped) census, not the listing. */
@@ -622,10 +623,8 @@ function uidFromToken(token: string): string | null {
   }
 }
 
-/** Page EVERYTHING (incomplete + completed) for CONTENT and sync it. Shared by the
- *  one-time versioned populate and the explicit user reconcile — the only two paths
- *  that still move full documents. Pages that arrived are merged and shown even when
- *  a later one fails; the failure is then rethrown. Epoch-guarded: nothing is written
+/** Page both buckets for an explicit user reconcile. Pages that arrived
+ *  are merged and shown even when a later one fails. Nothing is written
  *  after a session change (never write one account's data into the next account's DB).
  *
  *  The backend hard-caps a listing at 2000 docs. Tail rows past it simply stay "new"
@@ -640,28 +639,38 @@ async function syncAllContent(epoch: number, external?: AbortSignal): Promise<vo
   }
 }
 
-/** Once per (user, schema version): full-populate the local store, then reconcile.
- *  The flag lives in app_meta (survives sign-out, keyed per uid) so it runs exactly
- *  once per install per account, whether or not the census that follows succeeds.
- *  Returns true when the populate ran (it includes that round's census).
- *  v3 repairs installs where a truncated page was counted as the end. A census
- *  cannot see edits to the contents of an existing task. */
-async function maybeFullSync(
+/** Repair stale content that the ID census cannot detect. Commit each page
+ *  before advancing the per-account cursor. A cut-short page can contribute
+ *  rows, but must be retried at the same offset. */
+async function repairTaskPages(
   session: BackendSession,
   epoch: number,
   external?: AbortSignal
-): Promise<boolean> {
+): Promise<void> {
   const uid = uidFromToken(session.token)
-  if (!uid) return false
+  if (!uid) return
   const key = `tasksFullSyncCompleted_v3_${uid}`
-  if (getAppMeta(key)) return false
-  await syncAllContent(epoch, external)
-  if (getSessionEpoch() !== epoch) return false
-  setAppMeta(key, '1')
-  const census = await fetchCensus(external)
-  if (getSessionEpoch() !== epoch) return false
-  await removeMissingTasks(census, epoch, external)
-  return true
+  const progress = getAppMeta(key)
+  if (progress === '1') return
+  const [bucket, position] = (progress ?? 'open:0').split(':')
+  let completed = bucket === 'done'
+  let offset = Number(position)
+  for (let page = 0; page < REPAIR_PAGES_PER_SYNC; page++) {
+    const { items, hasMore, truncated } = await fetchPage(completed, offset, external)
+    if (getSessionEpoch() !== epoch) return
+    if (mergeItems(items)) broadcastTasksChanged()
+    if (truncated || (hasMore && items.length === 0)) return
+    if (hasMore) {
+      offset += items.length
+    } else if (!completed) {
+      completed = true
+      offset = 0
+    } else {
+      setAppMeta(key, '1')
+      return
+    }
+    setAppMeta(key, `${completed ? 'done' : 'open'}:${offset}`)
+  }
 }
 
 // --- Background sync (throttled, census-based) --------------------------------
@@ -692,10 +701,12 @@ async function doBackgroundSync(): Promise<void> {
     if (getSessionEpoch() !== epoch) return
     await retryPendingEdits()
     if (getSessionEpoch() !== epoch) return
-    // First run per (user, version) pages everything once. It already compares the
-    // local tasks with the census, and its content pages cover everything the per-id
-    // path would fetch — no separate diff needed.
-    if (await maybeFullSync(session, epoch, external)) return
+    // A refused repair page must never starve normal ID-based sync.
+    try {
+      await repairTaskPages(session, epoch, external)
+    } catch (e) {
+      console.warn('[tasks] content repair paused:', errName(e))
+    }
     if (getSessionEpoch() !== epoch) return
     // ID census, one request per completion bucket. A bucket that cannot be listed
     // stops deletions this round, not the changes the other requests bring.

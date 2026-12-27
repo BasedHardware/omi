@@ -34,7 +34,7 @@ vi.mock('../ipc/db', async () => {
     ])
   return {
     ...Object.fromEntries(bound),
-    getUnsyncedActionItems: () => [], // needs a clock; no test here creates a task
+    getUnsyncedActionItems: () => store.getUnsyncedActionItemsOn(db(), { now: Date.now() }),
     getAppMeta: (key: string) => h.meta[key] ?? null,
     setAppMeta: (key: string, value: string) => void (h.meta[key] = value)
   }
@@ -114,6 +114,7 @@ beforeEach(() => {
     const isTask = String(url).endsWith('/v1/action-items/b1')
     if (!isTask) {
       if (mode === 'offline') throw new TypeError('offline')
+      if (init.method === 'POST' && typeof mode === 'number') return answer(mode)
       if (String(url).includes('/ids'))
         return answer(200, {
           ids: remote && url.endsWith('false') ? ['b1'] : [],
@@ -139,16 +140,26 @@ beforeEach(() => {
   })
 })
 
-it('repairs a v2 install once without overwriting an unsent edit', async () => {
+it('repairs a v2 install once without losing an unsent edit or an unsent new task', async () => {
   h.meta = { tasksOwnerUid: 'u1', tasksFullSyncCompleted_v2_u1: '1' }
   const { engine } = await start()
+  const draft = store.insertLocalActionItemOn(db(), {
+    description: C,
+    createdAt: clock,
+    updatedAt: clock
+  })
   mode = 503 // single-item reads and writes fail, listings still work
   engine.updateTask('b1', { description: B })
   await flush()
   change({ due_at: new Date(DUE).toISOString() })
   remote!.updated_at = new Date(Date.now() + 60_000).toISOString()
   await engine.scheduleBackgroundSync()
-  expect(local()).toMatchObject({ description: B, dueAt: DUE })
+  expect(store.getLocalActionItemsOn(db()).find((row) => row.backendId === 'b1')).toMatchObject({
+    description: B,
+    dueAt: DUE
+  })
+  expect(store.getUnsyncedActionItemsOn(db(), { now: Date.now() })).toEqual([draft])
+  expect(h.netFetch.mock.calls.some(([, init]) => init.method === 'POST')).toBe(true)
   expect(waiting()).toEqual([B])
   expect(h.meta.tasksFullSyncCompleted_v3_u1).toBe('1')
   const listings = () =>
