@@ -47,8 +47,9 @@ const (
 	// crowdedReads bounds the full look that only the overdue pass takes, for an account whose
 	// thousands of empty rows fill recordedReads before the lookup reaches its file.
 	crowdedReads = 5000
-	// lateSound is how far past its stored sound an open recording may already reach. Live sound is
-	// stored within minutes. Many quiet recordings never close, and must not hold later files.
+	// lateSound is how far past its stored sound an open recording may already reach. Counting a file
+	// whose original is still being stored would charge it twice, and waiting only delays the count,
+	// so this is generous. Many quiet recordings never close, and must not hold files for longer.
 	lateSound = 3600.0
 	// longestRecording is how long before a chunk a conversation that reaches it may start.
 	longestRecording = 12 * 3600.0
@@ -235,12 +236,11 @@ func waitingAudio(row docstore.ScanRow) (span, bool) {
 	return at, true
 }
 
-// hasSound goes by the live flag. A recording made from uploads has none, so there a seal, a stored
-// file or an open upload shows it.
+// hasSound reports any sign of stored sound. A recording made from uploads has no live flag, and a
+// seal counts whatever the flag says.
 func hasSound(f map[string]any) bool {
-	received, flagged := f["server_batch_audio_received"].(bool)
 	sealed, _ := epoch(f["record_sealed_at"])
-	return received || (!flagged && sealed > 0) || len(as[[]any](f["audio_files"])) > 0 || len(as[map[string]any](f["record_upload_sessions"])) > 0
+	return f["server_batch_audio_received"] == true || sealed > 0 || len(as[[]any](f["audio_files"])) > 0 || len(as[map[string]any](f["record_upload_sessions"])) > 0
 }
 
 func overlaps(at span, spans []span) bool {

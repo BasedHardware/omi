@@ -121,6 +121,7 @@ func TestOverdueSpeechWaitsForAnOpenRecording(t *testing.T) {
 		"open, sound just before":     {with(open, "server_batch_audio_end", 950.0), true},
 		"open, quiet for hours":       {with(with(with(open, "started_at", moment(-9000)), "finished_at", moment(-8000)), "server_batch_audio_end", -8000.0), false},
 		"sealed upload, no flag":      {with(closed, "server_batch_audio_received", nil), true},
+		"sealed, flag says no sound":  {with(closed, "server_batch_audio_received", false), true},
 		"reopened by late sound":      {with(with(with(closed, "record_units_landed_seal_at", 1200.0), "record_audio_closed", false), "record_audio_partial", map[string]any{"version": 1}), true},
 		"landed with a gap":           {with(with(closed, "record_units_landed_seal_at", 1200.0), "record_audio_partial", map[string]any{"version": 1}), false},
 		"starts after the file":       {with(open, "started_at", moment(1050)), false},
