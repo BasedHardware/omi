@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/BasedHardware/omi/backend-go/cmd/internal/livepoll"
+	"github.com/BasedHardware/omi/backend-go/cmd/apid/livepoll"
 	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"

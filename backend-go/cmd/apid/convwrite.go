@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/BasedHardware/omi/backend-go/cmd/internal/livepoll"
+	"github.com/BasedHardware/omi/backend-go/cmd/apid/livepoll"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"

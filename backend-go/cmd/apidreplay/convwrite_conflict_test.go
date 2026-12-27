@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/cmd/internal/livepoll"
+	"github.com/BasedHardware/omi/backend-go/cmd/apid/livepoll"
 	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
