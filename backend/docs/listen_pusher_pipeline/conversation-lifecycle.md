@@ -8,6 +8,10 @@ Listen registers writers before intake. Manual merges keep their existing behavi
 [Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
 Privacy deletion remains independent.
 
+For [merged speech](changes/2026-12-27-merged-speech.md), each `external_data.merge_metadata.source_details`
+entry stores `speech` as `ordinary`, `v3`, or a flat list of the prior merge's original entries. A leaf's
+`via` names intervening merged ids for deletion checks. Missing provenance grants no transcript coverage.
+
 ## Conditional owner deletion
 
 The Python owner route `DELETE /v1/conversations/{conversation_id}` accepts one optional
