@@ -186,7 +186,7 @@ PUSHER_SESSION_DEGRADED = Gauge(
 
 OMI_JOURNEY_TRANSCRIPT_OMISSIONS_TOTAL = Counter(
     'omi_journey_transcript_omissions_total',
-    'Conversation rows or search quotes omitted because a stored transcript could not be read',
+    'Conversation rows or search quotes omitted because a stored row or transcript could not be read',
     ['site', 'reason'],
 )
 OMI_JOURNEY_ACCEPTED_TOTAL = Counter(

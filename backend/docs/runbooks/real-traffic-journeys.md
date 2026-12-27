@@ -5,10 +5,13 @@ accounts, synthetic canaries, or generated requests. Dev/beta and production
 are intentionally isolated: each Prometheus instance evaluates only the
 traffic it scrapes, with no cross-environment comparison or labels.
 
+**Conversation missing from a read** — Check the alert's `site` and `reason` against the serving revision, preserve the original row and parts, and replay a synthetic row through that reader before repair.
+
 ## Closed metric contract
 
 | Metric | Labels | Meaning |
 | --- | --- | --- |
+| `omi_journey_transcript_omissions_total` | `site`, `reason` | A reader omitted a stored row or transcript. Repeated reads count again. |
 | `omi_journey_accepted_total` | `journey` | A production boundary accepted work. |
 | `omi_journey_terminal_total` | `journey`, `outcome` | A one-shot terminal outcome for accepted work. |
 | `omi_journey_latency_seconds` | `journey`, `outcome` | Acceptance-to-terminal latency. |

@@ -52,6 +52,7 @@ final class SubscriptionEntitlementService: @unchecked Sendable {
   private let lock = NSLock()
   private var cached: (response: UserSubscriptionResponse, expiresAt: Date)?
   private var inflight: Task<UserSubscriptionResponse?, Never>?
+  private let authNotificationCenter: NotificationCenter?
   private var observers: [NSObjectProtocol] = []
 
   var ttl: TimeInterval
@@ -61,7 +62,7 @@ final class SubscriptionEntitlementService: @unchecked Sendable {
 
   init(
     ttl: TimeInterval = SubscriptionEntitlementService.defaultTTL,
-    observeAuthChanges: Bool = true,
+    authNotificationCenter: NotificationCenter? = .default,
     now: @escaping @Sendable () -> Date = { Date() },
     fetchSubscription: @escaping @Sendable () async throws -> UserSubscriptionResponse = {
       let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
@@ -77,8 +78,8 @@ final class SubscriptionEntitlementService: @unchecked Sendable {
     self.now = now
     self.fetchSubscription = fetchSubscription
     self.isByokActive = isByokActive
-    if observeAuthChanges {
-      let center = NotificationCenter.default
+    self.authNotificationCenter = authNotificationCenter
+    if let center = authNotificationCenter {
       observers.append(
         center.addObserver(forName: .userDidSignOut, object: nil, queue: nil) { [weak self] _ in
           self?.invalidate()
@@ -92,7 +93,7 @@ final class SubscriptionEntitlementService: @unchecked Sendable {
 
   deinit {
     for observer in observers {
-      NotificationCenter.default.removeObserver(observer)
+      authNotificationCenter?.removeObserver(observer)
     }
   }
 

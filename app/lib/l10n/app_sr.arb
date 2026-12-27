@@ -10282,6 +10282,7 @@
     "syncCardPausedOnPhone": "Ваш звук је сачуван на овом телефону.",
     "unableToDetermineFirmwareVersion": "Није могуће одредити тренутну верзију фирмвера",
     "applyCodeToCurrentPlan": "Примени на тренутни план",
+    "monthlyProCodeOnly": "Овај код је за месечну претплату на Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Код је примењен на ваш тренутни план.} refused{Овај код није могуће применити. Проверите код и потребан план.} conflict{Код је већ искоришћен или ваш план већ има попуст.} rateLimited{Превише покушаја. Сачекајте и покушајте касније.} other{Код није примењен. Покушајте поново.}}",
     "promoCode": "Промо код",
     "enterPromoCode": "Унесите промо код",
