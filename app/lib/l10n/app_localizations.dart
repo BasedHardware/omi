@@ -32096,6 +32096,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t send the test. Try again.'**
   String get pendantButtonTestFailed;
+
+  /// Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid.
+  ///
+  /// In en, this message translates to:
+  /// **'Update payment method'**
+  String get updatePaymentMethod;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

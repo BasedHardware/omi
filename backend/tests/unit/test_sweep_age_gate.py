@@ -11,6 +11,8 @@ from tests.unit.test_sync_reprocess_coalesce import state, sweep_query  # noqa: 
 from utils.enrichment import outbox
 from utils.observability.sweep_age import SKIPPED, skip_ancient
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 
 @pytest.mark.parametrize('queue', ['provider-stt', 'enrichment-fresh'])
 @pytest.mark.parametrize('raw', ['', 'invalid', 'nan', 'inf', '-1', '0', '3651'])
@@ -105,10 +107,9 @@ def test_other_enrichment_queues_keep_old_behavior(state, sweep_query, monkeypat
 def test_skip_counter_passes_existing_gmp_keep_lists(config):
     import re
     from pathlib import Path
-    import yaml
 
     path = Path(__file__).resolve().parents[2] / 'deploy' / config
-    monitoring = yaml.safe_load(path.read_text())
+    monitoring = load_cloud_run_gmp(path)
     rules = monitoring['spec']['endpoints'][0]['metricRelabeling']
     metric = 'omi_batch_pipeline_sweep_skipped_total'
     for rule in rules:

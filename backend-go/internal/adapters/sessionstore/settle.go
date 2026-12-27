@@ -129,8 +129,10 @@ const matchingSettlement = `state=$4 AND
 const keepNoAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=c.uid AND o.purge_staging))`
 
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
+		ready_at=CASE WHEN $10 AND ` + secondError + ` THEN statement_timestamp()+interval '24 hours' ELSE c.ready_at END,
 		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
-			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text) ELSE metadata END,
+			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text)
+			|| CASE WHEN $10 AND ` + secondError + ` THEN '{"second_error_due":true}'::jsonb ELSE '{}'::jsonb END ELSE metadata END,
         lease_until=NULL,settled_at=clock_timestamp(),
 		staging_purge_at=CASE WHEN $4='complete' AND ` + keepNoAudio + ` THEN statement_timestamp() ELSE c.staging_purge_at END
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
@@ -140,7 +142,12 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata->>'free_period',''),
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
-        ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),(c.kind='native_record' OR c.result IS NOT NULL)`
+        ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),(c.kind='native_record' OR c.result IS NOT NULL),` + finalTry
+
+// retriesVendor is true for a vendor failure that may get one more try a day later.
+func (s *Store) retriesVendor(result session.Result) bool {
+	return result.Failed && result.VendorError && s.SecondError
+}
 
 // settle also returns the month whose claim reserved the chunk's seconds, empty when none did.
 func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio) (bool, error) {
@@ -152,7 +159,7 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 	var byok, ordinary, fresh, counted, dated, publish bool
 	var due bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result)).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, &audio.extra)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks

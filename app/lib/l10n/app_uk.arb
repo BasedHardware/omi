@@ -5483,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL відхилено",
     "pendantButtonTestStatus": "Webhook повернув {code}",
     "pendantButtonTestRateLimited": "Занадто багато тестів. Зачекайте хвилину та спробуйте ще раз.",
-    "pendantButtonTestFailed": "Не вдалося надіслати тест. Спробуйте ще раз."
+    "pendantButtonTestFailed": "Не вдалося надіслати тест. Спробуйте ще раз.",
+    "updatePaymentMethod": "Оновити спосіб оплати"
 }

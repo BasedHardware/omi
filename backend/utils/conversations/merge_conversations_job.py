@@ -275,7 +275,7 @@ def _delete_sources(job: dict, *, sealed: bool = False) -> None:
             # The lost worker may have stopped right after the row went, before its edits moved to the merged card.
             # Before the seal another merge took it, and the edits are that merge's.
             if sealed and review_journal_erasure.has_entries(owner, cid, client=conversations.db):
-                conversation_tombstones.accept_like_owner(owner, cid)
+                conversation_tombstones.accept_like_owner(owner, cid, voice_samples_too=None)
             continue
         bound = source.get('merge_job_id') == job['job_id']
         if sealed and not (bound and source.get('transcript_corrections_moved_to') == target):

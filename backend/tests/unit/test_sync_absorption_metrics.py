@@ -9,7 +9,6 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-import yaml
 
 from database import conversations as db
 from config.merge_before_processing import already_processed
@@ -21,6 +20,8 @@ from utils.sync import bridge
 from utils.sync import assignment
 from utils.conversations import lifecycle
 from utils.sync import absorption_metrics as metrics
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 
 def count(**labels):
@@ -306,7 +307,7 @@ for counter, combinations in ((ABSORBED_TOTAL, 4), (PUBLISHED_TOTAL, 2)):
 @pytest.mark.parametrize('config_name', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_sidecar.yaml'])
 @pytest.mark.parametrize('metric_name', ['omi_sync_bridge_absorbed_total', 'omi_sync_published_rows_total'])
 def test_cloud_run_scrape_keeps_the_counter(config_name, metric_name):
-    config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy' / config_name).read_text())
+    config = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / 'deploy' / config_name)
     endpoint = config['spec']['endpoints'][0]
     labels = {'__name__': metric_name, 'component': ''}
     for rule in endpoint.get('metricRelabeling', []):

@@ -7,7 +7,8 @@ from google.api_core.exceptions import InvalidArgument, ServiceUnavailable
 from google.cloud import firestore
 import pytest
 
-from database import batch_pipeline_purge, conversations, legal_holds, review_changes, review_store
+from database import batch_pipeline_purge, conversation_tombstones, conversations, legal_holds, review_changes
+from database import review_store
 from database import review_transcript_changes, user_data_deletion
 from database import users as users_db
 from database.review_overlay_merge import transfer
@@ -97,6 +98,12 @@ def _learn(owner, *cited):
 def _words(owner):
     rows = [row.to_dict() for row in _user(owner).collection('dream_vocabulary').stream()]
     return [term['spelling'] for row in rows for term in review_store.require_doc(owner.uid, row).get('source', [])]
+
+
+def _says_nothing_about_voice_samples(owner, cid):
+    """The merged conversation took over the voice samples of its source. Only its own delete decides about them."""
+    mark = _user(owner).collection('deleted_conversations').document(cid).get()
+    return mark.exists and conversation_tombstones.ERASES_VOICE_SAMPLES not in mark.to_dict()
 
 
 def _entries(owner):
@@ -276,7 +283,7 @@ def test_deleting_the_merged_conversation_takes_the_entries_an_interrupted_clean
     assert any('gone' in row['conversation_ids'] for row in left)
     if held:
         _hold(owner)
-    assert resume()
+    assert resume() and _says_nothing_about_voice_samples(owner, 'gone')
     if held:
         assert set(_drain_erasures(monkeypatch, route, passes=2)) == {'held'}
         assert _entries(owner) == left
@@ -307,7 +314,7 @@ def test_a_merged_conversation_deleted_while_the_clean_up_runs_takes_the_entries
         return row
 
     monkeypatch.setattr(conversations, 'get_conversation', delete_after_the_read)
-    assert resume() and deleted
+    assert resume() and deleted and _says_nothing_about_voice_samples(owner, 'gone')
     _drain_erasures(monkeypatch, route)
     assert not _journal(owner)[0]
     if stored_id:

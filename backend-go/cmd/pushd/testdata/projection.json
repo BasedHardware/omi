@@ -1,0 +1,1 @@
+{"attempt_ms":1250,"marker":{"conversation_id":"marker","kind":"record_projection_rebuild_due","owner_id":"u"},"published":{"later":[{"chunk_timestamps":[1.0],"conversation_id":"later","duration":1.0,"id":"part","uid":"u"}],"pending":[],"ready":[{"chunk_timestamps":[1.0],"conversation_id":"ready","duration":1.0,"id":"part","uid":"u"}],"refused":[]},"wakes":["u/ready","u/later"]}
