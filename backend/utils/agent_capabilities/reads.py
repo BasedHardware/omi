@@ -16,6 +16,7 @@ from models.memory_evidence import SourceState
 from utils.memory.canonical_visibility_filter import filter_canonical_default_visible_items
 from database.task_intelligence_control import get_task_workflow_control
 from utils.agent_capabilities.errors import AgentRecordUnavailable
+from utils.other.list_budget import ListReadBudgetExhausted
 
 READ_COLLECTIONS = {
     'conversations',
@@ -79,7 +80,14 @@ def search_hydration_unavailable(error):
 
 def _marked(uid, key, raw, checked, budget=None):
     ids = [item for item in conversation_markers.marker_ids(key, raw.get('id')) if item not in checked]
-    return bool(ids and conversation_markers.deleted_ids(uid, ids, budget=budget, batch_get=True))
+    try:
+        return bool(ids and conversation_markers.deleted_ids(uid, ids, budget=budget, batch_get=True))
+    except conversation_markers.ConversationMarkersUnavailable as error:
+        if budget is None or not error.budget_or_timeout:
+            raise
+        # A list with a request budget returns the rows it already has.
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline') from error
 
 
 @transcript_multipart.bounded_read_attempt

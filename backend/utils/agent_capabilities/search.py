@@ -123,9 +123,12 @@ class OwnerSearch:
         return await run_blocking(db_executor, dream_reads.read_record, self.uid, base_ref(ref))
 
     async def _marked(self, collection, ids):
+        """The IDs with a delete record, and those known to have none. A malformed ID is in neither."""
+        ids = [key for key in ids if key and '/' not in key]
         if collection != 'conversations' or not ids:
-            return set()
-        return await run_blocking(db_executor, conversation_markers.deleted_ids, self.uid, ids, batch_get=True)
+            return set(), set()
+        marked = await run_blocking(db_executor, conversation_markers.deleted_ids, self.uid, ids, batch_get=True)
+        return marked, set(ids) - marked
 
     async def hydrate(self, ref, request, *, checked=()):
         return await run_blocking(
@@ -244,8 +247,7 @@ class OwnerSearch:
                         )
                         if not ids:
                             break
-                        marked = await self._marked(collection, ids)
-                        checked = set(ids) - marked
+                        marked, checked = await self._marked(collection, ids)
                         short = len(ids) < 40
                         for key in ids:
                             examined += 1
@@ -265,9 +267,8 @@ class OwnerSearch:
                     history_cursor = after if examined else None
                 visited = 0
                 page = refs[:40]
-                checked = [ref.partition('/')[2] for ref in page] if history_cursor is None else []
-                marked = await self._marked(collection, checked)
-                checked = set(checked) - marked
+                keys = [ref.partition('/')[2] for ref in page] if history_cursor is None else []
+                marked, checked = await self._marked(collection, keys)
                 if marked:
                     counts['unavailable'] += len(marked)
                     page = [ref for ref in page if ref.partition('/')[2] not in marked]

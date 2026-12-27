@@ -1,10 +1,12 @@
 """Dream reads and pages respect conversations with a delete record."""
 
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 import pytest
 
 from database import conversation_markers
 from models.agent_tools import Search
 from utils.agent_capabilities import reads, search
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 
 @pytest.fixture
@@ -59,3 +61,36 @@ async def test_failed_check(records, monkeypatch):
         reads.read_record('owner', 'conversations/ok')
     result = await search.OwnerSearch('owner').search(Search(query='Synthetic', collections=['conversations']))
     assert not result['results'] and not result['complete']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('malformed', ['a/b', ''])
+async def test_a_malformed_id_skips_only_its_own_row(records, monkeypatch, malformed):
+    monkeypatch.setattr(search, 'keyword_search_conversation_ids', lambda **kw: ['ok', malformed, 'fine'])
+    result = await search.OwnerSearch('owner').search(Search(query='Synthetic', collections=['conversations']))
+    assert [item['ref'] for item in result['results']] == ['conversations/ok', 'conversations/fine']
+    assert records == [['ok', 'fine']]
+
+
+@pytest.mark.parametrize('cause', [ListReadBudgetExhausted('documents'), DeadlineExceeded('slow'), TimeoutError()])
+def test_a_spent_budget_ends_a_list_early(records, monkeypatch, cause):
+    def spent(*args, **kwargs):
+        raise conversation_markers.MarkerReadUnavailable() from cause
+
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', spent)
+    budget = ListReadBudget(deadline_monotonic=5, clock=lambda: 0)
+    with pytest.raises(ListReadBudgetExhausted):
+        reads.read_record('owner', 'conversations/ok', budget=budget)
+    with pytest.raises(ListReadBudgetExhausted):
+        budget.check()
+
+
+def test_another_failure_is_not_a_spent_budget(records, monkeypatch):
+    def failed(*args, **kwargs):
+        raise conversation_markers.MarkerReadUnavailable() from ServiceUnavailable('busy')
+
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', failed)
+    budget = ListReadBudget(deadline_monotonic=5, clock=lambda: 0)
+    with pytest.raises(conversation_markers.MarkerReadUnavailable):
+        reads.read_record('owner', 'conversations/ok', budget=budget)
+    budget.check()
