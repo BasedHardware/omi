@@ -745,6 +745,12 @@ async def _record_park(uid, token, error, reason, pending_limit, page, recording
                     )
                 )
             )
+        if not on_open and reason != 'account_deletion':
+            metrics.safe_metric(
+                lambda: evidence.update(
+                    speech_finish=park_observation.speech_finish(recordings, datetime.now(timezone.utc))
+                )
+            )
         since = await run_blocking(db_executor, store.record_blocked, uid, token, reason, on_open=on_open, **evidence)
     _count_blocked(reason, since, on_open, recordings)
 
