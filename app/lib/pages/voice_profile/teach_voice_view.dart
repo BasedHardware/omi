@@ -127,6 +127,8 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   }
 
   _Phase _phase = _Phase.starting;
+  bool _microphoneBlocked = false;
+  AppLifecycleListener? _settingsListener;
   bool _left = false;
   late final bool _learnsVoice =
       !widget.listensThroughPhone && (widget.standalone || !SharedPreferencesUtil().hasSpeakerProfile);
@@ -201,9 +203,10 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     final result = await _capture.start();
     if (!mounted || _left) return;
     setState(() {
+      _microphoneBlocked = result == ActivationStart.microphoneBlocked;
       _phase = switch (result) {
         ActivationStart.listening => _Phase.listening,
-        ActivationStart.needsMicrophone => _Phase.needsMicrophone,
+        ActivationStart.needsMicrophone || ActivationStart.microphoneBlocked => _Phase.needsMicrophone,
         ActivationStart.failed => _Phase.failed,
         ActivationStart.busy => _Phase.busy,
         ActivationStart.paused => _Phase.paused,
@@ -213,7 +216,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     if (_startTracked) return;
     _startTracked = true;
     _track(widget.events.started, {
-      'result': result.name,
+      'result': _microphoneBlocked ? ActivationStart.needsMicrophone.name : result.name,
       'source': _capture.usesDevice ? 'device' : 'phone',
     });
   }
@@ -275,12 +278,26 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     await _start();
   }
 
+  // Returning from Settings only refreshes the button. Recording still needs a tap.
+  Future<void> _refreshMicrophone() async {
+    if (!_microphoneBlocked || _left) return;
+    final status = await Permission.microphone.status;
+    if (mounted && !_left && !status.isPermanentlyDenied) setState(() => _microphoneBlocked = false);
+  }
+
   Future<void> _allowMicrophone() async {
     OmiHaptics.selection();
+    if (_microphoneBlocked) {
+      _settingsListener ??= AppLifecycleListener(onResume: _refreshMicrophone);
+      await openAppSettings();
+      return;
+    }
     final status = await Permission.microphone.request();
-    if (!mounted) return;
+    if (!mounted || _left) return;
     if (status.isGranted) {
       await _start();
+    } else if (status.isPermanentlyDenied) {
+      setState(() => _microphoneBlocked = true);
     } else {
       await openAppSettings();
     }
@@ -313,6 +330,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
 
   @override
   void dispose() {
+    _settingsListener?.dispose();
     _voiceGoal?.removeListener(_onVoiceProgress);
     _autoAdvance?.cancel();
     // System back or a relaunch mid-step: never leave a microphone recording behind.
@@ -376,7 +394,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         ],
         const SizedBox(height: OmiSpacing.lg),
         if (_phase == _Phase.needsMicrophone)
-          _Notice(text: l10n.firstMemoryMicrophoneNeeded)
+          _Notice(text: _microphoneBlocked ? l10n.micBlockedCannotRecord : l10n.firstMemoryMicrophoneNeeded)
         else if (_phase == _Phase.needsDevice)
           _Notice(key: const Key('voice_profile_needs_device'), text: l10n.firstCaptureConnectDescription)
         else if (_phase == _Phase.failed)
@@ -409,7 +427,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         if (_phase == _Phase.needsMicrophone)
           OmiButton(
             key: const Key('first_memory_allow_microphone'),
-            label: l10n.firstMemoryAllowMicrophone,
+            label: _microphoneBlocked ? l10n.openSettings : l10n.firstMemoryAllowMicrophone,
             expand: true,
             onPressed: _allowMicrophone,
           )

@@ -15,8 +15,9 @@ audio becomes their voice profile.
   it in the Pocket onboarding card. It listens through the connected Omi; with no Omi it listens
   through the phone microphone when the capture layer says the phone may record
   (`CaptureProvider.canStartPhoneMic`: not behind the kill switch, a call or another owner).
-  The microphone is asked for only after the reader taps Allow, with the reason shown, and Skip
-  always works. When the phone may not record either, first run goes past the step to the survey
+  Only Allow microphone asks for permission. A permanent denial offers Open Settings.
+  Returning from Settings refreshes that button and waits for a tap. Skip always works.
+  When the phone may not record either, first run goes past the step to the survey
   (it never asks to pair a second time).
 - Home's "Teach Omi your voice" card and Settings > Voice Profile open
   `VoiceProfilePage` (`app/lib/pages/voice_profile/voice_profile_page.dart`)
@@ -35,9 +36,9 @@ audio becomes their voice profile.
 
 - The recording is closed with `forceProcessingCurrentConversation`, so the
   conversation is summarized now and lands on Home. Continue does not wait for it. A phone
-  recording is closed by the one Finish instead (`finishCaptureWithOutcome`, ux-contract 17.7),
+  recording is closed by the one Finish instead (`finishPhoneMicSession`, ux-contract 17.7),
   which stops the phone and seals its audio.
-- The dictation's PCM (phone mic, or the Omi's opus packets decoded) is uploaded
+- Only a connected Omi supplies voice enrollment audio. Its decoded PCM is uploaded
   to `POST /v3/upload-audio` in the background when it has at least 6 seconds of
   audio and 10 words. Only a 200 sets `hasSpeakerProfile` and fires
   `Speech Profile Upload Succeeded` / `Speech Profile Embedding Stored`;
@@ -46,9 +47,9 @@ audio becomes their voice profile.
   (`standalone: true`) always records one and replaces the profile, then
   restores Transcribe Later if it suspended it and reconnects live capture
   (`onRecordProfileSettingChanged`) once the upload succeeds.
-- Skip, back and leaving the screen cancel the recording without a conversation. On the phone
-  they send the same Finish (the audio is already being captured and is never dropped), so
-  nothing is left recording behind the next screen.
+- Skip, Back and leaving the screen cancel the Omi dictation without a conversation.
+  On the phone they send the same Finish as Continue. The view detaches immediately,
+  then rechecks ownership after disposal before asking capture to finish that session.
 - The standalone page never stops, pauses or absorbs a recording the reader
   already has running (it may be a meeting): any phone recording, or an Omi
   conversation with words, photos or an open server conversation

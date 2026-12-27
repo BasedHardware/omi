@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:permission_handler/permission_handler.dart' show PermissionStatus;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -109,6 +110,8 @@ class _PhoneCapture extends CaptureProvider {
     calls.add('finish');
     phoneRecording = false;
     recordingState = RecordingState.stop;
+    // The real Finish publishes the mute change before its first await.
+    notifyListeners();
     return InProgressProcessOutcome(
       response: CreateConversationResponse(
         messages: const [],
@@ -150,10 +153,12 @@ class _PhoneCapture extends CaptureProvider {
 /// The phone's microphone permission as the system holds it: reading never asks, and only the
 /// request prompt can change it. [asked] and [settingsOpened] say what the reader's taps reached.
 class _SystemMicrophone {
-  _SystemMicrophone({this.granted = false, this.grantsOnRequest = false});
+  _SystemMicrophone({this.granted = false, this.grantsOnRequest = false, this.blocked = false});
 
   bool granted;
+  bool blocked;
   final bool grantsOnRequest;
+  int get status => granted ? 1 : (blocked ? 4 : 0);
   int asked = 0;
   int settingsOpened = 0;
 
@@ -163,12 +168,12 @@ class _SystemMicrophone {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (call) async {
       switch (call.method) {
         case 'checkPermissionStatus':
-          return granted ? 1 : 0;
+          return status;
         case 'requestPermissions':
           asked++;
           if (grantsOnRequest) granted = true;
           final permissions = (call.arguments as List).cast<int>();
-          return {for (final permission in permissions) permission: granted ? 1 : 0};
+          return {for (final permission in permissions) permission: status};
         case 'openAppSettings':
           settingsOpened++;
           return true;
@@ -358,6 +363,44 @@ void main() {
       expect(capture.calls, isNot(contains('finish')), reason: 'nothing was recording');
     });
 
+    for (final blockedAtOpen in [true, false]) {
+      testWidgets('a permanent denial offers Settings without another prompt (at open: $blockedAtOpen)',
+          (tester) async {
+        microphone = _SystemMicrophone(blocked: blockedAtOpen)..install();
+        final capture = _PhoneCapture();
+        await _openFlow(tester, capture: capture);
+        final l10n = AppLocalizations.of(tester.element(find.byType(FirstMemoryStep)));
+        if (!blockedAtOpen) {
+          expect(find.text(l10n.firstMemoryAllowMicrophone), findsOneWidget);
+          microphone.blocked = true;
+          await tester.tap(find.byKey(Key(_allowKey)));
+          await _settle(tester);
+        }
+        expect(find.text(l10n.micBlockedCannotRecord), findsOneWidget);
+        expect(find.text(l10n.openSettings), findsOneWidget);
+        expect(find.text(l10n.firstMemoryAllowMicrophone), findsNothing);
+        expect(microphone.settingsOpened, 0);
+        await tester.tap(find.byKey(Key(_allowKey)));
+        await _settle(tester);
+        expect(microphone.settingsOpened, 1);
+        expect(microphone.asked, blockedAtOpen ? 0 : 1);
+        expect(capture.phoneRecording, isFalse);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        microphone.granted = true;
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await _settle(tester);
+        expect(capture.phoneRecording, isFalse, reason: 'returning from Settings must not start capture');
+        expect(find.text(l10n.firstMemoryAllowMicrophone), findsOneWidget);
+        await tester.tap(find.byKey(Key(_allowKey)));
+        await _settle(tester);
+        expect(capture.phoneRecording, isTrue);
+        expect(microphone.settingsOpened, 1);
+        expect(microphone.asked, blockedAtOpen ? 1 : 2);
+        await tester.tap(find.byKey(const Key('first_memory_skip')));
+        await _settle(tester);
+      });
+    }
+
     testWidgets('Skip stops the recording and goes on', (tester) async {
       microphone = _SystemMicrophone(granted: true)..install();
       final capture = _PhoneCapture();
@@ -371,7 +414,7 @@ void main() {
       expect(find.byType(FoundOmiWidget), findsOneWidget);
     });
 
-    testWidgets('Back stops the recording and returns to pairing', (tester) async {
+    testWidgets('Back finishes once outside the locked widget tree and returns to pairing', (tester) async {
       microphone = _SystemMicrophone(granted: true)..install();
       final capture = _PhoneCapture();
       await _openFlow(tester, capture: capture);
@@ -379,6 +422,7 @@ void main() {
 
       await tester.binding.handlePopRoute();
       await _settle(tester);
+      expect(tester.takeException(), isNull, reason: 'Finish must not notify the provider during disposal');
       expect(capture.phoneRecording, isFalse);
       expect(capture.calls.where((c) => c == 'finish'), hasLength(1));
       expect(find.byType(FirstMemoryStep), findsNothing);
@@ -450,7 +494,7 @@ void main() {
           ConversationProvider(isSignedIn: () => false),
           HomeProvider(),
           phone: true,
-          microphoneGranted: () async => granted,
+          microphoneStatus: () async => granted ? PermissionStatus.granted : PermissionStatus.denied,
         );
 
     test('without the permission it asks for nothing and starts nothing', () async {
@@ -507,6 +551,17 @@ void main() {
         expect(capture.calls, ['suspendBatch', 'startPhoneMic']);
       });
     }
+
+    test('a new owner before the deferred Finish keeps its recording', () async {
+      final capture = _PhoneCapture();
+      final page = phoneCapture(capture);
+      expect(await page.start(), ActivationStart.listening);
+      final cancelled = page.cancel();
+      capture.activeSession = 'mic-2';
+      await cancelled;
+      expect(capture.phoneRecording, isTrue);
+      expect(capture.calls, ['suspendBatch', 'startPhoneMic']);
+    });
 
     test('an interrupted phone session cannot finish a different source', () async {
       final capture = _PhoneCapture();

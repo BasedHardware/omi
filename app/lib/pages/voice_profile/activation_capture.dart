@@ -67,6 +67,9 @@ enum ActivationStart {
 
   /// The phone microphone is not allowed yet: ask for it first (only the reader's tap asks).
   needsMicrophone,
+
+  /// The system will not show another prompt. Only Settings can grant access.
+  microphoneBlocked,
   failed,
 
   /// The reader already has a recording running (only checked outside first run): the voice page
@@ -163,14 +166,14 @@ class PipelineActivationCapture
     this.standalone = false,
     this.phone = false,
     String? Function()? ownedLiveId,
-    Future<bool> Function()? microphoneGranted,
+    Future<PermissionStatus> Function()? microphoneStatus,
   })  : _ownedLiveId = ownedLiveId ?? _noOwnedLive,
-        _microphoneGranted = microphoneGranted ?? _systemMicrophoneGranted;
+        _microphoneStatus = microphoneStatus ?? _systemMicrophoneStatus;
 
   /// Reads the permission; never asks. Only the reader's tap on Allow asks.
-  static Future<bool> _systemMicrophoneGranted() async => (await Permission.microphone.status).isGranted;
+  static Future<PermissionStatus> _systemMicrophoneStatus() => Permission.microphone.status;
 
-  final Future<bool> Function() _microphoneGranted;
+  final Future<PermissionStatus> Function() _microphoneStatus;
 
   static String? _noOwnedLive() => null;
 
@@ -488,10 +491,12 @@ class PipelineActivationCapture
   bool get _ownsPhone => _phoneSessionKey != null && _capture.ownsPhoneMicSession(_phoneSessionKey!);
 
   /// Listens through the phone. Reading the permission never asks: without it the reader is shown the
-  /// reason and an Allow button, and only that tap asks. The capture layer has the last word on whether
+  /// reason and an Allow or Open Settings button. The capture layer has the last word on whether
   /// the phone may start (a kill switch, a call, another owner), also after the waits below.
   Future<ActivationStart> _startPhone() async {
-    if (!await _microphoneGranted()) return ActivationStart.needsMicrophone;
+    final status = await _microphoneStatus();
+    if (status.isPermanentlyDenied) return ActivationStart.microphoneBlocked;
+    if (!status.isGranted) return ActivationStart.needsMicrophone;
     if (_cancelled) return ActivationStart.failed;
     _engaged = true;
     // The phone starts only while Transcribe Later is off, as for the Omi.
@@ -502,7 +507,9 @@ class PipelineActivationCapture
     try {
       _phoneSessionKey = await _capture.startPhoneMicSession();
     } on MicrophonePermissionDenied {
-      return ActivationStart.needsMicrophone;
+      return (await _microphoneStatus()).isPermanentlyDenied
+          ? ActivationStart.microphoneBlocked
+          : ActivationStart.needsMicrophone;
     }
     if (!_ownsPhone) return ActivationStart.failed;
     if (_cancelled) {
@@ -792,7 +799,9 @@ class PipelineActivationCapture
     _stopListening();
     _voice.clear();
     _handBack();
-    await _stopPhone();
+    // Back can dispose this page while the widget tree is locked. Finish publishes a mute
+    // change synchronously, so detach now and recheck ownership after disposal returns.
+    if (phone) await Future<void>.microtask(_stopPhone);
   }
 }
 
