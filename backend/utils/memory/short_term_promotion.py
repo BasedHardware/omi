@@ -105,7 +105,7 @@ class CanonicalShortTermMaintenanceReport:
         )
 
 
-def _delete_atom_projection_and_citations(uid: str, memory_id: str, *, db_client: Any) -> bool:
+def _delete_atom_projection_and_citations(uid: str, memory_id: str, *, db_client: Any, admit: Any = None) -> bool:
     """Delete derived projections; canonical apply owns graph assertions.
 
     A newer promotion can commit its assertion after this delivery selected an
@@ -113,7 +113,8 @@ def _delete_atom_projection_and_citations(uid: str, memory_id: str, *, db_client
     canonical assertion: the upsert adapter cannot reconstruct it on retry.
     The same promotion can commit a pending review, so only stale reviews go.
     """
-    if not delete_atom_keyword_doc(uid, memory_id, db_client=db_client):
+    options = {} if admit is None else {"admit": admit}
+    if not delete_atom_keyword_doc(uid, memory_id, db_client=db_client, **options):
         return False
     kg_db.prune_memory_citations_from_kg(uid, [memory_id], db_client=db_client)
     purge_stale_review_conflicts_for_memories(
@@ -126,10 +127,12 @@ def _delete_atom_projection_and_citations(uid: str, memory_id: str, *, db_client
     return True
 
 
-def _canonical_outbox_side_effects(*, db_client: Any) -> CanonicalMemoryOutboxSideEffects:
+def _canonical_outbox_side_effects(*, db_client: Any, admit: Any = None) -> CanonicalMemoryOutboxSideEffects:
+    options = {} if admit is None else {"admit": admit}
+
     def projection_upsert(item: MemoryItem, account_generation: int) -> bool:
         del account_generation
-        return sync_atom_keyword_index_for_item(item, db_client=db_client)
+        return sync_atom_keyword_index_for_item(item, db_client=db_client, **options)
 
     def projection_delete(uid: str, memory_id: str, account_generation: int) -> bool:
         del account_generation
@@ -139,17 +142,17 @@ def _canonical_outbox_side_effects(*, db_client: Any) -> CanonicalMemoryOutboxSi
         if deletion.provider_cleanup_authorized:
             # The worker may be compensating for its own late provider call.
             # A runtime without Typesense cannot prove that call was erased.
-            return typesense_configured() and delete_atom_keyword_doc(uid, memory_id, db_client=db_client)
-        return _delete_atom_projection_and_citations(uid, memory_id, db_client=db_client)
+            return typesense_configured() and delete_atom_keyword_doc(uid, memory_id, db_client=db_client, **options)
+        return _delete_atom_projection_and_citations(uid, memory_id, db_client=db_client, **options)
 
     def vector_upsert(item: MemoryItem, commit_id: str) -> bool:
-        return sync_canonical_memory_vector(item, projection_commit_id=commit_id, db_client=db_client)
+        return sync_canonical_memory_vector(item, projection_commit_id=commit_id, db_client=db_client, **options)
 
     return CanonicalMemoryOutboxSideEffects(
         projection_upsert=projection_upsert,
         projection_delete=projection_delete,
         vector_upsert=vector_upsert,
-        vector_delete=delete_canonical_memory_vector,
+        vector_delete=lambda uid, mid: delete_canonical_memory_vector(uid, mid, db_client=db_client, **options),
     )
 
 

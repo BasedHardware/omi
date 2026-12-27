@@ -383,8 +383,24 @@ def ensure_ledger_keyword_schema(client: Any = None) -> None:
         raise RuntimeError(f"Typesense ledger keyword schema is missing fields: {missing}")
 
 
-def upsert_atom_keyword_doc(item: MemoryItem, *, db_client: Any = None) -> bool:
+def upsert_atom_keyword_doc(item: MemoryItem, *, db_client: Any = None, admit: Any = None) -> bool:
     """Upsert one atom when indexable; no-op otherwise."""
+    if admit is not None:
+        # Operator runs require a provisioned schema and an existing control.
+        if not is_indexable_atom(item) or not user_allows_atom_keyword_index(item.uid, db_client=db_client):
+            return False
+        client = db_client if db_client is not None else default_db_client
+        with external_write_fence(item.uid, firestore_client=client):
+            documents = _typesense_search_client().collections[memories_collection_name()].documents
+            doc = build_atom_keyword_document(item)
+            where = _provider_identity_delete_filter(item.uid, item.memory_id)
+            if admit("delete") is False:
+                return False
+            documents.delete({"filter_by": where})
+            if admit("upsert") is False:
+                return False
+            documents.upsert(doc)
+        return True
     try:
         ensure_canonical_apply_control_state(
             item.uid,
@@ -421,10 +437,17 @@ def upsert_atom_keyword_doc(item: MemoryItem, *, db_client: Any = None) -> bool:
         return False
 
 
-def delete_atom_keyword_doc(uid: str, memory_id: str, *, db_client: Any = None) -> bool:
+def delete_atom_keyword_doc(uid: str, memory_id: str, *, db_client: Any = None, admit: Any = None) -> bool:
     """Remove one keyword doc and report whether the desired absence was confirmed."""
     if not uid or not memory_id:
         return False
+    if admit is not None:
+        documents = _typesense_search_client().collections[memories_collection_name()].documents
+        where = _provider_identity_delete_filter(uid, memory_id)
+        if admit("delete") is False:
+            return False
+        documents.delete({"filter_by": where})
+        return True
     if not os.getenv("TYPESENSE_HOST") and not os.getenv("TYPESENSE_API_KEY"):
         # Neither Typesense binding is present, so the deployment is durably
         # unprovisioned for the keyword projection (the Cloud Run ``backend``
@@ -512,16 +535,17 @@ def purge_user_atom_keyword_index(
         return 0
 
 
-def sync_atom_keyword_index_for_item(item: MemoryItem, *, db_client: Any = None) -> bool:
+def sync_atom_keyword_index_for_item(item: MemoryItem, *, db_client: Any = None, admit: Any = None) -> bool:
     """Index or purge one atom based on its current authoritative state."""
+    options = {} if admit is None else {"admit": admit}
     if not user_allows_atom_keyword_index(item.uid, db_client=db_client):
         # A policy change can revoke eligibility after this atom was indexed.
         # Exact deletion is therefore required; treating revocation as a
         # successful no-op would leave the prior provider document readable.
-        return delete_atom_keyword_doc(item.uid, item.memory_id, db_client=db_client)
+        return delete_atom_keyword_doc(item.uid, item.memory_id, db_client=db_client, **options)
     if is_indexable_atom(item):
-        return upsert_atom_keyword_doc(item, db_client=db_client)
-    return delete_atom_keyword_doc(item.uid, item.memory_id, db_client=db_client)
+        return upsert_atom_keyword_doc(item, db_client=db_client, **options)
+    return delete_atom_keyword_doc(item.uid, item.memory_id, db_client=db_client, **options)
 
 
 def score_candidates_by_words(query: str, candidates: List[Dict[str, Any]]) -> None:
