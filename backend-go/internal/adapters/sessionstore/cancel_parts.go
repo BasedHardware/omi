@@ -37,6 +37,12 @@ const neverWritten = `COALESCE((c.result_revision IS NULL AND (c.state<>'complet
 	OR (s.flushed=0 AND s.first_flush_started_at IS NULL)
 	OR c.metadata ? 'phone_retry_blocked',false)`
 
+// endedWork is a chunk whose text no publication is waiting for: it has none, or its conversation
+// refused it for good, after its owner edited, shared or merged that one. The refused text and its
+// staged copy stay with that conversation's session, and its deletion erases them.
+const endedWork = `(c.state IN ('silent','failed') OR (c.state='complete'
+	AND (c.result IS NULL OR COALESCE(c.metadata ? 'phone_retry_blocked',false))))`
+
 // mayStartAgain is a failed chunk that can still bring text without a new upload: a covered release
 // reopens one whose hold ran out, and RetrySecondErrors and Recover send one again. All of them need
 // the stored copy, so its age ends this.
@@ -63,7 +69,7 @@ const cancelPartsSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,
 		` + stoppedBy + `,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(` + deletedBinding + `,false),
 		` + publishedText + `,` + neverWritten + `,
-		(c.state IN ('silent','failed') OR (c.state='complete' AND c.result IS NULL)) AND NOT ` + mayStartAgain + `,
+		` + endedWork + ` AND NOT ` + mayStartAgain + `,
 		c.kind<>'external_upload' OR s.journal_generation IS NOT NULL OR COALESCE(c.metadata ?| ` + serverHeldKeys + `,false),
 		` + sharedChunk + `,
 		` + stagedLeft + ` AND (s.deleted_at IS NOT NULL OR COALESCE(c.metadata->'owner_cancelled' ? $2,false)),

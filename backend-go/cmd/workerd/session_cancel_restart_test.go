@@ -3,11 +3,16 @@ package main
 import (
 	"context"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -80,36 +85,103 @@ func TestOwnerCancelNamesWhatALaterReleaseBrought(t *testing.T) {
 	}
 }
 
-// The last vendor try comes a day after two errors, and can still bring words to the conversation.
+// The last vendor try comes a day after two errors, and can still bring words to the conversation. One
+// that its owner changed in the meantime refuses them for good, which ends the wait as well, and a
+// conversation that cannot be written for now does not.
 func TestOwnerCancelWaitsForTheLastVendorTry(t *testing.T) {
-	f := newResendFixture(t)
-	f.gpu.store.SecondError, f.gpu.store.NativeDocs = true, f.db.Store
-	handle := f.mustSend(600, clipAt(handoverKeyStart), clipAt(handoverKeyStart+20)).Handle
-	f.exec(`UPDATE session_chunks SET route='modulate',metadata=metadata||'{"vendor_spans":[{"start":0,"end":6}]}'
-		WHERE chunk_key='` + string(handoverKey()) + "'")
-	f.fail(session.Modulate, vendorFault{context.DeadlineExceeded})
-	f.fail(session.Soniox, vendorFault{syscall.ECONNREFUSED})
-	if n := f.transcribe(); n != 1 || f.one("SELECT count(*) FROM sessions") != 1 {
-		t.Fatalf("%d transcribed", n)
+	for name, tc := range map[string]struct {
+		parts   int
+		changed bool
+		publish func(*resendFixture)
+		waits   bool
+	}{
+		"its words are written":                     {2, false, func(f *resendFixture) { f.exec("UPDATE sessions SET flushed=revision,dirty_since=NULL") }, false},
+		"its owner changed the conversation":        {2, true, (*resendFixture).refuseWords, false},
+		"its owner changed it and a part waits":     {3, true, (*resendFixture).refuseWords, true},
+		"the conversation can't be written for now": {2, true, func(f *resendFixture) { f.publishTry(true) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResendFixture(t)
+			f.gpu.store.SecondError, f.gpu.store.NativeDocs = true, f.db.Store
+			clips := []session.Audio{clipAt(handoverKeyStart), clipAt(handoverKeyStart + 20), clipAt(handoverKeyStart + 40)}
+			handle := f.mustSend(600, clips[:tc.parts]...).Handle
+			f.exec(`UPDATE session_chunks SET route='modulate',metadata=metadata||'{"vendor_spans":[{"start":0,"end":6}]}'
+				WHERE chunk_key='` + string(handoverKey()) + "'")
+			f.exec("UPDATE session_chunks SET ready_at=now()+interval '1 day' WHERE capture_start_s=140")
+			f.fail(session.Modulate, vendorFault{context.DeadlineExceeded})
+			f.fail(session.Soniox, vendorFault{syscall.ECONNREFUSED})
+			if n := f.transcribe(); n != 1 || f.one("SELECT count(*) FROM sessions") != 1 {
+				t.Fatalf("%d transcribed", n)
+			}
+			f.gpu.store.Plans = nil
+			f.exec("UPDATE sessions SET flushed=revision,dirty_since=NULL")
+			f.dueNow()
+			f.exec("UPDATE session_chunks SET ready_at=now()+interval '1 day' WHERE capture_start_s=140")
+			if tc.changed {
+				f.card("shown", map[string]any{"deleted": false, "discarded": false, "user_title": "mine",
+					"sync_batch_session_id": f.sessionID(), "sync_batch_session_revision": 1})
+			}
+			busy := func(when string) {
+				t.Helper()
+				if got := f.cancel(handle); !got.is(sessionstore.CancelBusy, false) {
+					t.Fatalf("%s: %+v", when, got)
+				}
+			}
+			busy("a try is due")
+			f.retryDue()
+			busy("it waits for a worker")
+			if !f.vendor(session.Modulate, &countingVendor{words: heardWords()}) {
+				t.Fatal("no last try")
+			}
+			busy("its words wait")
+			tc.publish(f)
+			if tc.waits {
+				busy("after the publication")
+				return
+			}
+			if got := f.cancel(handle); !got.is(sessionstore.CancelPublished, true, "shown") {
+				t.Fatalf("after the last try: %+v", got)
+			}
+			// Deleting that conversation takes the sound and the words of every part, refused ones too.
+			f.exec("INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ('owner','shown')")
+			f.eraseStopped()
+			if rows := f.one("SELECT count(*) FROM session_chunks"); rows != 0 || len(f.objects.staged) != 0 {
+				t.Fatalf("after its deletion: %v rows, %d copies", rows, len(f.objects.staged))
+			}
+		})
 	}
-	f.gpu.store.Plans = nil
-	f.exec("UPDATE sessions SET flushed=revision,dirty_since=NULL")
-	f.dueNow()
-	busy := func(when string) {
-		t.Helper()
-		if got := f.cancel(handle); !got.is(sessionstore.CancelBusy, false) {
-			t.Fatalf("%s: %+v", when, got)
+}
+
+func (f *resendFixture) sessionID() (sid string) {
+	f.t.Helper()
+	if err := f.pool.QueryRow(f.t.Context(), "SELECT session_id FROM sessions").Scan(&sid); err != nil {
+		f.t.Fatal(err)
+	}
+	return sid
+}
+
+// publishTry runs one publication, against a conversation that answers or one that does not.
+func (f *resendFixture) publishTry(down bool) {
+	f.t.Helper()
+	ctx, now, sid := f.t.Context(), clock.System{}.Now(), f.sessionID()
+	docs := batchconv.SessionWriter{Docs: f.db.Store, Codec: crypt.New(strings.Repeat("a", 32)), Clock: clock.Fixed{T: now}, Count: func(string, string, int) {}}
+	var writer session.ConversationWriter = docs
+	if down {
+		writer = lostFlush{SessionWriter: docs}
+	}
+	f.tenant(func(a queue.Admitting) error {
+		if err := f.gpu.store.Publish(ctx, a, sid, now.Add(5*time.Minute), writer); (err != nil) != down {
+			f.t.Errorf("published: %v", err)
 		}
-	}
-	busy("a try is due")
-	f.retryDue()
-	busy("it waits for a worker")
-	if !f.vendor(session.Modulate, &countingVendor{words: heardWords()}) {
-		t.Fatal("no last try")
-	}
-	busy("its words wait")
-	f.exec("UPDATE sessions SET flushed=revision,dirty_since=NULL")
-	if got := f.cancel(handle); !got.is(sessionstore.CancelPublished, true, "shown") {
-		t.Fatalf("after its words were written: %+v", got)
+		return nil
+	})
+}
+
+// refuseWords runs the publication that finds the conversation changed by its owner.
+func (f *resendFixture) refuseWords() {
+	f.t.Helper()
+	f.publishTry(false)
+	if f.one("SELECT count(*) FROM session_chunks WHERE metadata ? 'phone_retry_blocked'") != 1 || f.one("SELECT count(*) FROM sessions") != 1 {
+		f.t.Fatal("the changed conversation took the words, or another one did")
 	}
 }
