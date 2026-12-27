@@ -122,6 +122,12 @@ func TestAbsorbPreservesConversationBoundaries(t *testing.T) {
 		{"explicit stop", document{"relevance_decision": document{"trigger": "client_finalize"}}, nil},
 		{"different estimated runs", document{"sync_clock_run": "a"}, document{"sync_clock_run": "b"}},
 		{"estimated and device time", nil, document{"sync_clock_run": "a"}},
+		{"named donor", nil, document{"manual_speaker_assignments": document{"speakers": document{"0": document{"person_id": "chosen"}}}}},
+		{"named survivor", document{"manual_speaker_assignments": document{"0": "self"}}, nil},
+		{"grouped donor", nil, document{"capture_group": document{"id": "group"}}},
+		{"grouped survivor", document{"capture_group": document{"id": "group"}}, nil},
+		{"duplicate donor", nil, document{"external_data": document{"duplicate_capture_of": "other"}}},
+		{"duplicate survivor", document{"external_data": document{"duplicate_capture_of": "other"}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

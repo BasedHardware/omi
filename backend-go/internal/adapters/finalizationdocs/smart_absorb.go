@@ -100,7 +100,9 @@ func absorbPairRow(row document) bool {
 }
 
 func absorbProtected(row document) bool {
+	external := field[map[string]any](row, "external_data")
 	return field[bool](row, "has_transcript_corrections") || field[bool](row, "has_photos") ||
+		!emptyValue(row["manual_speaker_assignments"]) || !emptyValue(row["capture_group"]) || field[string](external, "duplicate_capture_of") != "" ||
 		!emptyValue(row["photos"]) || !emptyValue(row["audio_files"]) ||
 		field[bool](row, "starred") || field[bool](row, "folder_user_set") || field[bool](row, "sync_relevance_user_kept") ||
 		field[string](row, "user_title") != "" || field[string](row, "user_overview") != ""
