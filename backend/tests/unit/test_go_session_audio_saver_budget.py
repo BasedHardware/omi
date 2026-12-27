@@ -204,3 +204,13 @@ def test_a_denied_grant_stops_before_storage_send(monkeypatch):
     with pytest.raises(budget.DailyStop):
         bucket.blob('chunks/one.opus').upload_from_string(b'x', if_generation_match=0, retry=None)
     assert not calls and spending.requests == 0 and spending.writes == 0
+
+
+def test_compute_that_reaches_the_trial_limit_stops_the_next_save(monkeypatch):
+    clock = Clock(monkeypatch)
+    spending = budget.Budget(1, 2 * budget.POD_HOUR_USD)
+    stop = Stop(clock, clock.now + DAY)
+    clock.now += 3600
+    assert worker._paid(stop, spending) is True
+    clock.now += 3600  # Nothing was saved, but the pod ran.
+    assert worker._paid(stop, spending) is False
