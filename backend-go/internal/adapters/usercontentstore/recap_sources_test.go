@@ -7,6 +7,9 @@ import (
 	"slices"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
@@ -119,5 +122,38 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 		case tc.status == 404 && (refusal.Reason != missing.Reason || refusal.Detail != missing.Detail):
 			t.Errorf("%s: %+v differs from a missing recap", name, refusal)
 		}
+	}
+}
+
+func TestRecapMarkerFailureReturnsNoRows(t *testing.T) {
+	b := openSliceBBench(t)
+	ctx := t.Context()
+	owner := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: b.owner}})
+	public := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}})
+	b.setRedis(t, "daily-summary:"+b.owner, b.owner)
+	for _, n := range []int{1, 10} {
+		ids := make([]any, n)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("source-%d", i)
+		}
+		row := list("highlights", "conversation_ids", ids)
+		row["date"], row["headline"], row["visibility"] = "2026-01-02", "Rain", "shared"
+		b.setDoc(t, "users/"+b.owner+"/daily_summaries/"+b.owner, row)
+		t.Run(fmt.Sprintf("sources-%d", n), func(t *testing.T) {
+			docs := b.docs.Refusing(t, codes.PermissionDenied, "deleted_conversations")
+			store := usercontentstore.New(docs, b.cache, clock.Fixed{T: b.now}, nil)
+			for _, query := range []string{"", "rain"} {
+				rows, err := store.Recaps(ctx, owner, usercontent.Page{Limit: 1, Query: query})
+				if err == nil || len(rows) != 0 {
+					t.Errorf("unchecked recap page on marker failure: %v", err)
+				}
+			}
+			if got, err := store.Recap(ctx, owner, b.owner); err == nil || got != nil {
+				t.Errorf("unchecked detail on marker failure: %v", err)
+			}
+			if got, err := store.Shared(ctx, public, b.owner); !errors.Is(err, usercontent.ErrUnavailable) || got != nil {
+				t.Errorf("unchecked shared recap on marker failure: %v", err)
+			}
+		})
 	}
 }

@@ -42,13 +42,15 @@ const (
 type parityCase struct {
 	ID    string `json:"id"`
 	Given struct {
+		IDSeed                int                        `json:"id_seed"`
+		Objects               map[string]any             `json:"objects"`
 		Variables             map[string]string          `json:"env"`
 		Clock                 time.Time                  `json:"clock"`
 		Firestore             map[string]json.RawMessage `json:"firestore"`
-		DeletionAtExpiryCheck map[string]json.RawMessage `json:"deletion_at_expiry_check"`
 		Redis                 map[string]string          `json:"redis"`
-		Disconnect            string                     `json:"disconnect"`
 		RedisDown             bool                       `json:"redis_down"`
+		DeletionAtExpiryCheck map[string]json.RawMessage `json:"deletion_at_expiry_check"`
+		Disconnect            string                     `json:"disconnect"`
 	} `json:"given"`
 	When struct {
 		Method  string          `json:"method"`
@@ -73,6 +75,8 @@ type outcome struct {
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
+	IDSeed       int
+	Objects      map[string]any
 	Variables    map[string]string
 	Docs         *docstore.Store
 	Redis        *redisx.Client
@@ -113,7 +117,7 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 			t.Fatalf("%s: not a recorded case: %v", file, decodeErr)
 		}
 		route := probe.When.Method + " " + probe.When.Path
-		passed := t.Run(probe.ID, func(t *testing.T) { replayOne(t, host, rdb, raw, probe.When.Path, mount, options) })
+		passed := t.Run(probe.ID, func(t *testing.T) { replayOne(t, host, rdb, raw, probe.When.Path, probe.ID, mount, options) })
 		s := score[route]
 		s[1]++
 		if passed {
@@ -131,12 +135,13 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 	}
 }
 
-func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route string, mount build, options []mountOption) {
+func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route, id string, mount build, options []mountOption) {
 	t.Helper()
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
 	// Signed continuations and sealed transcripts are bound to the recorded owner.
-	if route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" {
+	if route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
+		id == "owner-people-people-encrypted-assignment" {
 		uid = caseUID
 	}
 	raw = renameOwner(raw, uid)
@@ -185,7 +190,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{ProviderCall: onCall, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
+	e := env{IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
 	if marker := c.Given.DeletionAtExpiryCheck; len(marker) != 0 {
 		e.Clock, e.ProviderCall = taskDeletionAtExpiry(t, fixed, func() { emulator.seed(t, marker) })

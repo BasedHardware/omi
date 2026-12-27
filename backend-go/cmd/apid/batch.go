@@ -205,12 +205,6 @@ func (b *batch) configureProxies(cfg *apix.Config, opt options) error {
 	return configureDetailProxy(cfg, opt, b.primary, transport)
 }
 
-// quietSuccess drops successful request lines (SCA-3664). Counts and latency
-// remain in metrics. Errors and undeclared reasons still log.
-func quietSuccess(getenv func(string) string) bool {
-	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
-}
-
 // admitted is an admitted request's liveness for the activity hook, which runs before
 // the handler and so has no apix.Call. err is the request context's Err.
 type admitted struct {
@@ -223,8 +217,12 @@ func (a admitted) Tenant() string { return a.tenant }
 
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
+		// The read-only user-content selection serves just public shared recaps.
+		if name == "user-content" && opts.mode == ModeReadOnly {
+			continue
+		}
 		switch name {
-		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames", "user-content":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -359,7 +357,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || receipts {
 		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
 		fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT")
 		// receipt_long_poll is decided per account by the flag store; without one every account
