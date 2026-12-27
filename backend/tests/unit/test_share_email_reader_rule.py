@@ -1,6 +1,5 @@
 """The mail with a summary says no more of a conversation than its shared page shows."""
 
-from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -9,6 +8,7 @@ from fastapi import HTTPException
 from google.api_core.exceptions import ServiceUnavailable
 
 from database import conversations as conversations_db
+from database.transcript_pointer import MultipartPointerReadExpired
 from routers import conversations as routes
 from tests.unit.test_integration_deleted_pieces import SPEECH, _add, _claim, _cut, _source
 from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
@@ -145,12 +145,23 @@ def _make_private(store):
 
 @pytest.mark.parametrize(
     'change,answer',
-    [(_cut_whole, 404), (_delete_a_source_of_whole, 404), (_make_private, 409), (_fail, 503), (None, 503)],
+    [
+        (_cut_whole, 404),
+        (_delete_a_source_of_whole, 404),
+        (_make_private, 409),
+        (_fail, 503),
+        (ServiceUnavailable('synthetic'), 503),
+        (MultipartPointerReadExpired('synthetic'), 503),
+    ],
 )
 def test_what_changed_after_the_request_stops_the_mail(mail, store, monkeypatch, change, answer):
-    unread = Mock(side_effect=ServiceUnavailable('synthetic'))
-    lose_the_conversation = lambda: monkeypatch.setattr(routes, '_get_valid_conversation_by_id', unread)
-    mail.meanwhile = partial(change, store) if change else lose_the_conversation
+    def meanwhile():
+        if callable(change):
+            change(store)
+        else:
+            monkeypatch.setattr(routes, '_get_valid_conversation_by_id', Mock(side_effect=change))
+
+    mail.meanwhile = meanwhile
     with pytest.raises(HTTPException) as refused:
         mail.send('whole')
     assert refused.value.status_code == answer

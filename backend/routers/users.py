@@ -2491,14 +2491,18 @@ def regenerate_daily_summary(
     conversations = deserialize_conversations(conversations_data)
     conversations = bound_daily_summary_conversations(uid, date_str, conversations)
 
-    summary_data = generate_comprehensive_daily_summary(
-        uid,
-        conversations,
-        date_str,
-        start_date_utc,
-        end_date_utc,
-        memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
-    )
+    try:
+        summary_data = generate_comprehensive_daily_summary(
+            uid,
+            conversations,
+            date_str,
+            start_date_utc,
+            end_date_utc,
+            memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
+        )
+    except ConversationMarkersUnavailable:
+        delete_generic_cache(cooldown_key)  # its tasks could not be read, and nothing was generated yet
+        raise
     # Preserve fields readers care about that the generator silently resets:
     # - visibility: sharing state shouldn't toggle off on regenerate
     # - created_at: generator stamps a fresh utcnow(), but UI sorts/displays

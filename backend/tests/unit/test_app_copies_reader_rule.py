@@ -3,12 +3,15 @@
 import asyncio
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 
 from database import conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable
+from database.transcript_pointer import MultipartPointerReadExpired
+from models.finalization_owner import ENGINE_FIELD
 from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
 from tests.unit.test_share_email_reader_rule import CUT, UNCUT, _said, cards, unreadable  # noqa: F401
 from utils import apps
@@ -19,12 +22,15 @@ from utils.conversations.v3 import created
 
 @pytest.fixture
 def deliver(cards, store, monkeypatch):
-    state = SimpleNamespace(sent=[], finished=[], wakes=[])
+    state = SimpleNamespace(sent=[], finished=[], wakes=[], meanwhile=lambda: None)
 
-    async def trigger(uid, conversation, **_):
-        state.sent.append(_said(conversation))
+    async def trigger(uid, conversation, *, still_owed, **_):
+        state.meanwhile()
+        if still_owed(store._rows[conversation.id]):
+            state.sent.append(_said(conversation))
 
-    def run(cid):
+    def run(cid, meanwhile=lambda: None):
+        state.meanwhile = meanwhile
         store._rows[cid].update(v3_notes_written=True)
         monkeypatch.setattr(created.writers, 'pending_created', lambda uid: [cid])
         asyncio.run(created.deliver(UID))
@@ -47,6 +53,13 @@ def test_an_app_is_sent_what_it_can_read(deliver, cid, sent):
 
 def test_a_deleted_conversation_is_not_sent_and_no_longer_owed(deliver):
     state = deliver('gone')
+    assert state.sent == [] and state.finished == [{'delivered': False, 'dropped': True}] and state.wakes == []
+
+
+@pytest.mark.parametrize('change', [{'home_hidden': True}, {'v3_process_failed': True}, {ENGINE_FIELD: 'go'}])
+def test_a_conversation_that_changed_while_its_send_waited_is_not_marked_delivered(deliver, store, change):
+    """It may qualify again later, and a delivered one never does."""
+    state = deliver('whole', lambda: store._rows['whole'].update(change))
     assert state.sent == [] and state.finished == [{'delivered': False, 'dropped': True}] and state.wakes == []
 
 
@@ -95,21 +108,59 @@ def test_a_persona_is_not_built_from_conversations_that_cannot_be_checked(conden
     assert condensed == []
 
 
-@pytest.mark.parametrize(
-    'answer,marks', [(ConversationMarkersUnavailable(), ['set', 'clear']), (RuntimeError(), ['set']), (None, ['set'])]
-)
-def test_a_refresh_that_could_not_read_the_conversations_does_not_use_up_the_day(monkeypatch, answer, marks):
-    seen = []
+def _refresh(monkeypatch, *personas, update=None):
+    """What the daily refresh of these personas did, in order."""
+    seen, build = [], apps._persona_sources
+
+    async def built(persona, *, recent=None):
+        seen.append(persona['id'])
+        if update is not None:
+            raise update
+        await build(UID, persona, refresh=True, recent=recent)
+
     names = {
         'generated_compute_allowed': lambda *_, **__: True,
         'can_update_persona': lambda _: True,
-        'get_omi_personas_by_uid_db': lambda _: [{'id': 'persona', 'uid': UID}],
+        'get_omi_personas_by_uid_db': lambda _: list(personas),
         'set_persona_update_timestamp': lambda *_: seen.append('set'),
         'clear_persona_update_timestamp': lambda _: seen.append('clear'),
         '_persona_gate_zone': lambda _: None,
-        'update_persona_prompt': AsyncMock(side_effect=answer),
+        'update_persona_prompt': built,
     }
     for name, stand_in in names.items():
         monkeypatch.setattr(apps, name, stand_in)
     apps.update_personas_async(UID)
-    assert seen == marks
+    return seen
+
+
+FIRST, SECOND, PUBLIC = (
+    {'id': 'first'},
+    {'id': 'second', 'private_sources': 'allowed'},
+    {'private_sources': 'public_only'},
+)
+
+
+def test_the_personas_of_an_account_share_one_read(condensed, store, monkeypatch):
+    store._rows['card']['is_locked'] = True
+    reads, read = [], apps.get_conversations
+    monkeypatch.setattr(apps, 'get_conversations', lambda *a, **k: reads.append(a) or read(*a, **k))
+    assert _refresh(monkeypatch, FIRST, SECOND) == ['set', 'first', 'second']
+    assert len(reads) == 1 and sorted(condensed, key=len) == [[UNCUT], [CUT, UNCUT]]
+
+
+@pytest.mark.parametrize('error', [ServiceUnavailable('synthetic'), MultipartPointerReadExpired('synthetic')])
+def test_nothing_is_generated_when_the_conversations_cannot_be_read(condensed, monkeypatch, error):
+    monkeypatch.setattr(apps, 'get_conversations', Mock(side_effect=error))
+    assert _refresh(monkeypatch, FIRST, SECOND) == ['set', 'clear'] and condensed == []
+
+
+def test_nothing_is_generated_when_the_conversations_cannot_be_checked(condensed, unreadable, monkeypatch):
+    assert _refresh(monkeypatch, FIRST, SECOND) == ['set', 'clear'] and condensed == []
+
+
+def test_a_persona_of_public_facts_reads_no_conversation(condensed, unreadable, monkeypatch):
+    assert _refresh(monkeypatch, {'id': 'open', **PUBLIC}) == ['set', 'open']
+
+
+def test_a_refresh_that_failed_otherwise_waits_for_tomorrow(condensed, monkeypatch):
+    assert _refresh(monkeypatch, FIRST, update=RuntimeError()) == ['set', 'first']

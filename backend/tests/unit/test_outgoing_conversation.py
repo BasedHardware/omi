@@ -10,7 +10,9 @@ import httpx
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
 
-from database.conversation_markers import ConversationMarkersUnavailable
+from database import conversations as conversations_db
+from database.conversation_markers import ConversationMarkersUnavailable, InvalidConversationReference
+from database.transcript_pointer import MultipartPointerReadExpired
 from tests.unit.test_integration_deleted_pieces import _claim
 from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
 from tests.unit.test_share_email_reader_rule import CUT, UNCUT, _said, cards, unreadable  # noqa: F401
@@ -52,7 +54,23 @@ def _lose_the_recording(store):
     store._rows['whole']['v3_recording_ids'] = ['whole-source', 'lost']
 
 
-NOTHING = [_delete_whole, _delete_a_source_of_whole, _lock_whole, _lose_the_recording]
+def _becomes(field, value):
+    def change(store):
+        store._rows['whole'][field] = value
+
+    return pytest.param(change, id=field)
+
+
+# Its owner, a repair or a failure took it back.
+TAKEN_BACK = [
+    _becomes('discarded', True),
+    _becomes('home_hidden', True),
+    _becomes('v3_quiet_repair', True),
+    _becomes('status', 'failed'),
+    _becomes('data_protection_level', 'private'),
+    _becomes('processing_tier', 'historical'),
+]
+NOTHING = [_delete_whole, _delete_a_source_of_whole, _lock_whole, _lose_the_recording, *TAKEN_BACK]
 
 
 def test_a_conversation_nothing_was_taken_from_is_sent_whole(made):
@@ -78,9 +96,26 @@ def test_what_no_app_can_read_is_not_sent(made, store, change):
     assert as_sent(UID, conversation) is None
 
 
-def test_a_conversation_that_is_not_stored_is_not_sent(made, monkeypatch):
+@pytest.mark.parametrize('change', TAKEN_BACK)
+def test_what_a_conversation_was_before_does_not_stop_its_send(made, store, change):
+    change(store)
+    assert as_sent(UID, made()) is not None
+
+
+def test_the_caller_can_refuse_the_stored_row(made, store):
+    conversation = made()
+    store._rows['whole']['v3_process_failed'] = True
+    assert as_sent(UID, conversation, still_owed=lambda row: row['v3_process_failed']) == conversation
+    assert as_sent(UID, conversation, still_owed=lambda row: not row['v3_process_failed']) is None
+
+
+def test_a_missing_row_is_a_deletion_only_if_it_says_so(made, store, monkeypatch):
+    conversation = made()
     monkeypatch.setattr('database.conversations.get_conversation', lambda *_: None)
-    assert as_sent(UID, made()) is None
+    with pytest.raises(ConversationMarkersUnavailable):
+        as_sent(UID, conversation)
+    _delete_whole(store)
+    assert as_sent(UID, conversation) is None
 
 
 def test_a_conversation_that_cannot_be_checked_now_is_neither_sent_nor_given_up(made, unreadable):
@@ -88,10 +123,13 @@ def test_a_conversation_that_cannot_be_checked_now_is_neither_sent_nor_given_up(
         as_sent(UID, made())
 
 
-def test_a_conversation_that_cannot_be_read_now_is_neither_sent_nor_given_up(made, monkeypatch):
+UNREAD = [ServiceUnavailable('synthetic'), MultipartPointerReadExpired('synthetic')]
+
+
+@pytest.mark.parametrize('error', UNREAD)
+def test_a_conversation_that_cannot_be_read_now_is_neither_sent_nor_given_up(made, monkeypatch, error):
     conversation = made()
-    unread = MagicMock(side_effect=ServiceUnavailable('synthetic'))
-    monkeypatch.setattr('database.conversations.get_conversation', unread)
+    monkeypatch.setattr('database.conversations.get_conversation', MagicMock(side_effect=error))
     with pytest.raises(ConversationMarkersUnavailable):
         as_sent(UID, conversation)
 
@@ -102,7 +140,9 @@ def test_a_conversation_that_cannot_be_read_now_is_neither_sent_nor_given_up(mad
 @pytest.fixture
 def receiver(made, monkeypatch):
     """One app and one webhook at the same address. ``waiting`` runs while the first send waits for its turn."""
-    state = SimpleNamespace(bodies=[], queued=[], answers=[200], waiting=lambda: None, breaker=MagicMock())
+    state = SimpleNamespace(
+        bodies=[], queued=[], answers=[200], waiting=lambda: None, posted=lambda: None, breaker=MagicMock()
+    )
 
     class Turn:
         async def __aenter__(self):
@@ -113,8 +153,10 @@ def receiver(made, monkeypatch):
 
     async def post(url, json, **_):
         state.bodies.append(json)
+        state.posted()
         return httpx.Response(state.answers.pop(0) if len(state.answers) > 1 else state.answers[0], json={})
 
+    state.breaker.endpoint_failed.return_value = False
     app = MagicMock(id='app', uid=UID, enabled=True)
     app.external_integration.webhook_url = URL
     names = {
@@ -132,7 +174,7 @@ def receiver(made, monkeypatch):
         'user_webhook_status_db': lambda *_: True,
         'get_user_webhook_db': lambda *_: URL,
         'record_dev_webhook_success': lambda *_: None,
-        'record_dev_webhook_failure': lambda *_: False,
+        'record_dev_webhook_failure': state.breaker.endpoint_failed,
         'enqueue_dev_webhook_dlq': lambda **entry: state.queued.append(entry['payload']),
         'populate_speaker_names': lambda *_: None,
         'populate_folder_names': lambda *_: None,
@@ -195,3 +237,92 @@ def test_what_a_closed_address_would_have_got_is_kept_without_the_deleted_words(
     _cut_whole(store)
     _to_the_webhook(conversation)
     assert receiver.bodies == [] and [_said(body) for body in receiver.queued] == [('whole', '', '', ['retained'])]
+
+
+def test_nothing_is_kept_of_a_conversation_deleted_during_the_last_try(receiver, made, store):
+    receiver.answers = [503]
+    receiver.posted = lambda: len(receiver.bodies) == 2 and _delete_whole(store)
+    _to_the_webhook(made())
+    assert len(receiver.bodies) == 2 and receiver.queued == []
+
+
+# A failed read is not an answer about the conversation, and says nothing about the receiver.
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """How each read of the conversation goes. The last one repeats."""
+
+    def reads(*answers):
+        stored = conversations_db.get_conversation
+        left = list(answers)
+
+        def read(uid, cid, **options):
+            answer = left.pop(0) if len(left) > 1 else left[0]
+            if answer is not None:
+                raise answer
+            return stored(uid, cid, **options)
+
+        monkeypatch.setattr(conversations_db, 'get_conversation', read)
+
+    return reads
+
+
+@pytest.mark.parametrize('error', UNREAD)
+def test_the_webhook_is_sent_at_the_next_try(receiver, made, reads, error):
+    conversation = made()
+    reads(error, None)
+    _to_the_webhook(conversation)
+    assert [_said(body) for body in receiver.bodies] == [UNCUT] and receiver.queued == []
+
+
+@pytest.mark.parametrize('error', UNREAD)
+def test_a_conversation_the_webhook_could_not_be_sent_is_queued_by_its_id(receiver, made, reads, error):
+    conversation = made()
+    reads(error)
+    _to_the_webhook(conversation)
+    assert receiver.bodies == [] and receiver.queued == [{'id': 'whole'}]
+    receiver.breaker.release_unused_probe.assert_called_once_with()
+    receiver.breaker.record_failure.assert_not_called()
+    receiver.breaker.endpoint_failed.assert_not_called()
+
+
+def test_a_refused_body_is_not_queued_when_it_cannot_be_checked_again(receiver, made, reads):
+    receiver.answers = [503]
+    conversation = made()
+    reads(None, None, UNREAD[0])
+    _to_the_webhook(conversation)
+    assert len(receiver.bodies) == 2 and receiver.queued == [{'id': 'whole'}]
+
+
+def test_what_a_closed_address_would_have_got_is_queued_by_its_id(receiver, made, reads):
+    receiver.breaker.allow_request.return_value = False
+    conversation = made()
+    reads(UNREAD[0])
+    _to_the_webhook(conversation)
+    assert receiver.queued == [{'id': 'whole'}]
+
+
+def test_a_reference_that_can_never_be_read_is_not_tried_again(receiver, made, reads):
+    conversation = made()
+    reads(InvalidConversationReference('synthetic'), None)
+    _to_the_webhook(conversation)
+    assert receiver.bodies == receiver.queued == []
+
+
+def test_names_that_cannot_be_read_do_not_count_against_the_receiver(receiver, made, monkeypatch):
+    monkeypatch.setattr(webhooks, 'populate_speaker_names', MagicMock(side_effect=UNREAD[0]))
+    _to_the_webhook(made())
+    assert receiver.queued == [{'id': 'whole'}]
+    receiver.breaker.record_failure.assert_not_called()
+
+
+@pytest.mark.parametrize('error', [*UNREAD, ValueError('synthetic')])
+def test_an_app_delivery_that_could_not_be_read_stays_owed(receiver, made, reads, error):
+    conversation = made()
+    reads(error)
+    with pytest.raises(RuntimeError):
+        _to_an_app(conversation)
+    assert receiver.bodies == []
+    receiver.breaker.release_unused_probe.assert_called_once_with()
+    receiver.breaker.record_failure.assert_not_called()

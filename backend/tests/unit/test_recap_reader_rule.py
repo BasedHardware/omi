@@ -2,15 +2,21 @@
 
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 
+from database import conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable
+from database.transcript_pointer import MultipartPointerReadExpired
 from routers import users
 from tests.unit.test_recording_reader_visibility import AT, UID, store  # noqa: F401
 from tests.unit.test_share_email_reader_rule import CUT, UNCUT, _said, cards, unreadable  # noqa: F401
 from utils.conversations import recap_cards
+from utils.conversations.factory import deserialize_conversations
 from utils.conversations.media_disclosure import visible_cards
+from utils.conversations.v3 import daily_synthesis
 from utils.other import notifications, recap_window
 
 
@@ -114,6 +120,41 @@ def test_the_kind_of_a_whole_conversation_is_left_to_the_recap(cards, store):
     assert _shown(cards) == [CUT, UNCUT]
 
 
+def _selected(cards, **fields):
+    """What the recap makes of the reduced conversation: an episode, voice work, or nothing."""
+    [row] = [dict(row, **fields) for row in cards('card')]
+    episodes, work = daily_synthesis.select(deserialize_conversations(recap_window.as_shown(UID, [row])), None, None)
+    assert all(_said(one) == CUT for one in [*episodes, *work])
+    return len(episodes), len(work)
+
+
+SHORT = {'home_hidden_reason': 'below_word_minimum'}
+TASK = {'title': '', 'overview': '', 'action_items': [{'description': 'synthetic'}]}
+
+
+@pytest.mark.parametrize(
+    'fields,chosen',
+    [
+        ({}, (1, 0)),
+        ({'kind': 'voice_work'}, (0, 1)),
+        (SHORT, (0, 0)),
+        ({**SHORT, 'starred': True}, (1, 0)),
+        ({**SHORT, 'user_title': 'synthetic'}, (1, 0)),
+        ({**SHORT, 'structured': TASK}, (1, 0)),
+        ({'home_hidden_reason': 'synthetic'}, (1, 0)),
+    ],
+)
+def test_a_recap_puts_a_reduced_conversation_where_the_stored_one_belongs(cards, fields, chosen):
+    assert _selected(cards, **fields) == chosen
+
+
+def test_a_conversation_that_does_not_hold_its_own_id_is_left_out_of_a_recap(cards):
+    stray = dict(cards('whole')[0], is_locked=True)
+    del stray['id']
+    rows = [{**stray, 'is_locked': False}, *cards('whole'), stray]
+    assert recap_window.as_shown(UID, rows) == [rows[1], stray]  # A locked one is left to whoever makes the recap.
+
+
 def test_a_locked_conversation_costs_a_recap_nothing(cards, store, monkeypatch):
     store._rows['card'].update(is_locked=True, v3_recording_ids=[f'lost-{n}' for n in range(1001)])
     read, get_all = [], store.get_all
@@ -138,9 +179,9 @@ def _task(cid):
 
 def test_a_recap_lists_the_tasks_of_what_it_shows_whole(cards, store, monkeypatch):
     monkeypatch.setattr(
-        recap_window.conversations_db,
+        conversations_db,
         'get_conversations_by_id_without_photos',
-        lambda uid, ids, include_discarded: cards(
+        lambda uid, ids, include_discarded, read_budget: cards(
             *(cid for cid in ids if cid in store._rows and (include_discarded or not store._rows[cid]['discarded']))
         ),
     )
@@ -153,3 +194,38 @@ def test_a_recap_lists_the_tasks_of_what_it_shows_whole(cards, store, monkeypatc
 
 def test_tasks_of_no_conversation_cost_a_recap_nothing(cards, unreadable):
     assert recap_window.tasks_as_shown(UID, [_task(None)]) == [_task(None)]
+
+
+@pytest.mark.parametrize('error', [ServiceUnavailable('synthetic'), MultipartPointerReadExpired('synthetic')])
+def test_tasks_whose_conversations_cannot_be_read_stop_the_recap(monkeypatch, error):
+    monkeypatch.setattr(conversations_db, 'get_conversations_by_id_without_photos', Mock(side_effect=error))
+    with pytest.raises(ConversationMarkersUnavailable):
+        recap_window.tasks_as_shown(UID, [_task('whole')])
+
+
+def test_the_tasks_of_a_recap_share_one_limit_of_reads(cards, monkeypatch):
+    budgets = []
+
+    def read(uid, ids, include_discarded, read_budget):
+        budgets.append(read_budget)
+        read_budget.charge(len(ids))
+        return cards(*ids)
+
+    monkeypatch.setattr(conversations_db, 'get_conversations_by_id_without_photos', read)
+    assert recap_window.tasks_as_shown(UID, [_task('whole')]) == [_task('whole')]
+    monkeypatch.setattr(recap_cards, 'MAX_DOCUMENTS', recap_cards.MAX_DOCUMENTS - budgets[0].remaining_documents - 1)
+    with pytest.raises(ConversationMarkersUnavailable) as refused:
+        recap_window.tasks_as_shown(UID, [_task('whole')])
+    assert refused.value.budget_or_timeout
+
+
+def test_a_recap_whose_tasks_cannot_be_read_can_be_asked_for_again_at_once(recap, monkeypatch):
+    monkeypatch.setattr(users, 'deserialize_conversations', lambda rows: rows)
+    monkeypatch.setattr(users, '_memories_learned_payload', lambda *_: [])
+    monkeypatch.setattr(
+        users, 'generate_comprehensive_daily_summary', Mock(side_effect=ConversationMarkersUnavailable())
+    )
+    monkeypatch.setattr(users, 'bound_daily_summary_conversations', lambda uid, day, rows: rows)
+    with pytest.raises(ConversationMarkersUnavailable):
+        _regenerated(_refs(), monkeypatch)
+    assert recap.waits == [] and recap.waited == [f'daily_summary_regen:{UID}:s']

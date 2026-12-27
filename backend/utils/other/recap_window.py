@@ -93,16 +93,17 @@ def as_shown(uid: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     rows = [row for row in rows if _may_cover(row)]
     shown = {card['id']: card for card in app_cards(uid, [row for row in rows if not row.get('is_locked')])}
-    cards = [row if row.get('is_locked') else shown.get(row['id']) for row in rows]
+    cards = [row if row.get('is_locked') else shown.get(row.get('id')) for row in rows]
     return [card for card in cards if card is not None]
 
 
 def tasks_as_shown(uid: str, tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The tasks a recap may list: those of no conversation, or of one that an app could read whole."""
+    """The tasks a recap may list: those of no conversation, or of one that an app could read whole.
+
+    Raises ConversationMarkersUnavailable when the conversations cannot be read now.
+    """
     ids = sorted({str(task['conversation_id']) for task in tasks if task.get('conversation_id')})
-    read = conversations_db.get_conversations_by_id_without_photos
-    rows = read(uid, ids, include_discarded=True) if ids else []
-    whole = whole_ids(uid, [row for row in rows if may_read(row)])
+    whole = whole_ids(uid, ids, may_read)
     return [task for task in tasks if not task.get('conversation_id') or str(task['conversation_id']) in whole]
 
 

@@ -40,6 +40,10 @@ PAIRING_FIELDS = (
 )
 
 
+# How far a chain of merges is followed, and how many merged conversations the page of one card may ask about.
+_MERGES_IN_A_ROW = 16
+_MERGED_AT_MOST = 500
+
 # A delete releases its claims right after it writes its marker. An older marker is not waited for.
 _RELEASE_TIME = timedelta(minutes=10)
 
@@ -299,7 +303,7 @@ def _merged_from(row: dict[str, Any]) -> list[str] | None:
 
 def _followed(sources: dict[str, _Source], rid: str) -> Iterator[dict[str, Any]]:
     """The row, then every row it was merged into."""
-    for _ in range(16):
+    for _ in range(_MERGES_IN_A_ROW):
         source = sources[rid][0] if rid in sources else None
         if source is None:
             return
@@ -339,17 +343,25 @@ def _origins_kept(uid: str, row: dict[str, Any], page: _Page, client: Any, marke
 def _merge_kept(
     uid: str, cid: str, row: dict[str, Any], sources: dict[str, _Source], client: Any, user: Any, markers: Any
 ) -> bool:
-    """``_origins_kept`` for a card that is read alone. A card that nothing was merged into costs no read."""
+    """``_origins_kept`` for a card that is read alone. A card that nothing was merged into costs no read.
+
+    False also for one that would need too many.
+    """
     found = [source for source, _ in sources.values() if source]
     donors = set[str]().union(*(_ids(item.get('sync_merged_from')) for item in [row, *found]))
     if _merged_from(row) == [] and not any(item.get('sync_merged_from') for item in [row, *found]):
         return True
-    sources = dict(sources)
-    wanted = _ids(_merged_from(row)) | donors
-    while wanted := wanted - sources.keys():
+    sources, wanted = dict(sources), _ids(_merged_from(row))
+    for _ in range(_MERGES_IN_A_ROW):
+        wanted -= sources.keys()
+        if not wanted or len(wanted | donors) > _MERGED_AT_MOST:
+            break
         sources.update(_load(client, user, [*wanted]))
         wanted = _ids([source for source, _ in sources.values()], 'sync_merged_into')
-    deleted = {markers.document(rid).path: bool(sources[rid][1]) for rid in donors}
+    if wanted - sources.keys() or len(donors) > _MERGED_AT_MOST:
+        return False
+    gone = deleted_ids(uid, donors, client=client)
+    deleted = {markers.document(rid).path: rid in gone for rid in donors}
     return _origins_kept(uid, {**row, 'id': cid}, (sources, deleted, {}), client, markers)
 
 
@@ -687,7 +699,7 @@ def read_card(
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
         return CardRead(view, bool(cuts), holds_deleted, releasing)
-    except (*READ_ERRORS, KeyError) as error:
+    except (*READ_ERRORS, KeyError, ConversationMarkersUnavailable) as error:
         raise CardUnreadable from error
     except (ValueError, OverflowError):
         return CardRead(None, holds_deleted=True, releasing=releasing)

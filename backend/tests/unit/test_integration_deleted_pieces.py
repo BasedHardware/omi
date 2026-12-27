@@ -15,6 +15,7 @@ from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 
 from database import conversation_tombstones, sync_capture_clock
 from database.conversation_disclosure import NO_SPEECH_TITLE
+from database.conversation_markers import ConversationMarkersUnavailable
 from routers import conversations as routes, integration
 from tests.unit import test_go_merge_redirect as redirects
 from tests.unit.test_go_merge_redirect import delete  # noqa: F401
@@ -931,6 +932,38 @@ def test_a_redirect_of_a_redirect_still_leads_to_the_merged_card(store):
     # The owner can delete a source that a merge already moved.
     store.tombstones.add('first')
     assert not _shown_to_others(row)
+
+
+@pytest.mark.parametrize('merges,shown', [(15, True), (16, False), (40, False)])
+def test_a_shared_page_follows_a_chain_of_merges_only_so_far(store, monkeypatch, merges, shown):
+    row = dict(_row('card'), external_data=_merge('source-0'), transcript_segments=SPEECH)
+    for n in range(merges):
+        into = f'source-{n + 1}' if n + 1 < merges else 'card'
+        store._rows[f'source-{n}'] = _row(f'source-{n}', deleted=True, sync_merged_into=into)
+    read, get_all = [], store.get_all
+    monkeypatch.setattr(store, 'get_all', lambda refs, *a, **k: read.extend(refs) or get_all(refs, *a, **k))
+    assert (project_card(UID, 'card', row) is not None) is shown
+    assert len(read) <= 2 * 16
+
+
+@pytest.mark.parametrize('field', ['sources', 'donors'])
+@pytest.mark.parametrize('many,shown', [(500, True), (501, False)])
+def test_a_shared_page_asks_about_only_so_many_merged_conversations(store, monkeypatch, field, many, shown):
+    monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda *_, **__: set())
+    ids = [f'source-{n}' for n in range(many)]
+    row = dict(_row('card'), transcript_segments=SPEECH)
+    row.update({'external_data': _merge(*ids)} if field == 'sources' else {'sync_merged_from': ids})
+    read, get_all = [], store.get_all
+    monkeypatch.setattr(store, 'get_all', lambda refs, *a, **k: read.extend(refs) or get_all(refs, *a, **k))
+    assert (project_card(UID, 'card', row) is not None) is shown
+    assert shown or read == []
+
+
+def test_a_shared_page_whose_merged_conversations_cannot_be_checked_is_not_decided(store, monkeypatch):
+    row = dict(_row('card'), sync_merged_from=['donor'], transcript_segments=SPEECH)
+    monkeypatch.setattr(media_disclosure, 'deleted_ids', Mock(side_effect=ConversationMarkersUnavailable()))
+    with pytest.raises(media_disclosure.CardUnreadable):
+        media_disclosure.read_card(UID, 'card', row)
 
 
 MERGES = {
