@@ -210,6 +210,7 @@ from utils.other.storage import (
     get_speech_sample_signed_urls,
     delete_user_person_speech_samples,
     delete_user_person_speech_sample,
+    sweep_originals,
 )
 from utils.people_stats import apply_people_stats, collect_people_stats
 from utils.webhooks import button_event_webhook, webhook_first_time_setup
@@ -490,7 +491,7 @@ async def run_conversation_batch_purge(
     elif kind == 'session_audio':
         from utils.batch_pipeline.go_session_audio import erase_saved_audio
 
-        run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio)
+        run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio, sweep_originals=sweep_originals)
     else:
         run = batch_pipeline_conversation_purge_scans.run_job
     try:

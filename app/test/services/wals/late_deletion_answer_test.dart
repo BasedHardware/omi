@@ -30,6 +30,7 @@ import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import '../../widgets/deletion_safety_test.dart' show deletionTestHost;
 
@@ -67,6 +68,22 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Runs [listed] while the list of deleted accounts is being written.
+class _Store extends InMemorySharedPreferencesStore {
+  _Store(super.data, this.listed) : super.withData();
+  Future<void> Function()? listed;
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    final saved = await super.setValue(valueType, key, value);
+    final run = key == 'flutter.$deletedAccountUidsKey' ? listed : null;
+    if (run != null) {
+      listed = null;
+      await run();
+    }
+    return saved;
+  }
 }
 
 /// The part of the provider clean-up that touches recordings.
@@ -488,6 +505,50 @@ void main() {
         });
       });
     }
+
+    testWidgets('$store: the page is closed and the account signs in again while it is listed: nothing is erased',
+        (tester) async {
+      late LocalWalSyncImpl phone;
+      late BuildContext screen;
+      await tester.runAsync(() async => phone = await firstLaunch());
+      await tester.pumpWidget(host(
+        phone,
+        Builder(builder: (context) {
+          screen = context;
+          return const SizedBox();
+        }),
+      ));
+      final asked = accountToDelete();
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(() async {
+        phone.clearUserData(ownerUid: _asked);
+        session.uid = null;
+        SharedPreferencesUtil().uid = '';
+        final kept = SharedPreferencesStorePlatform.instance;
+        final back = _Store(await kept.getAll(), () async {
+          signInAgain();
+          await phone.rehydrateForCurrentUser();
+          await write(200);
+          await phone.addExternalWal(Wal.fromJson(row(200, _asked)), admittedGeneration: phone.sessionGeneration);
+        });
+        SharedPreferencesStorePlatform.instance = back;
+        addTearDown(() => SharedPreferencesStorePlatform.instance = kept);
+        await clearFinishedDeletion(screen, asked, phone: phone);
+        expect(back.listed, isNull);
+
+        for (var start = 0; start < 3; start++) {
+          if (start > 0) phone = await coldStart(phone);
+          expect([session.uid, SharedPreferencesUtil().uid], [_asked, _asked]);
+          for (final second in [1, 200]) {
+            expect(await File('${dir.path}/${name(second)}').length(), 250);
+          }
+          expect(phone.testWals.map((wal) => wal.fileBasename), unorderedEquals([name(1), name(200)]));
+        }
+        // The server's answer to the new sign-in ends the list.
+        await settleDeletedAccount(_asked, AccountStanding.active, phone: phone);
+        expect(await readDeletedAccountUids(), isEmpty);
+      });
+    });
 
     for (final (gone, left) in [(false, false), (true, false), (false, true), (true, true)]) {
       testWidgets(

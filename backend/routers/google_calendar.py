@@ -190,7 +190,7 @@ def _event_to_response(event: Dict[str, Any]) -> Optional[GoogleCalendarEvent]:
     attendee_names, attendee_emails = extract_attendees(event)
 
     start_raw = event.get('start') or {}
-    all_day = isinstance(start_raw, dict) and 'date' in start_raw and 'dateTime' not in start_raw
+    all_day = isinstance(start_raw, dict) and 'date' in start_raw and start_raw.get('dateTime') is None
 
     return GoogleCalendarEvent(
         event_id=event.get('id', ''),
