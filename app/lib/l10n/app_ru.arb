@@ -2989,6 +2989,7 @@
     "syncCardPausedOnPhone": "Ваши записи сохранены на этом телефоне.",
     "unableToDetermineFirmwareVersion": "Не удаётся определить текущую версию прошивки",
     "applyCodeToCurrentPlan": "Применить к текущему плану",
+    "monthlyProCodeOnly": "Этот код подходит для ежемесячной подписки Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Код применён к вашему текущему плану.} refused{Невозможно применить этот код. Проверьте код и требуемый план.} conflict{Код уже использован или к плану уже применена скидка.} rateLimited{Слишком много попыток. Подождите и повторите позже.} other{Не удалось применить код. Попробуйте ещё раз.}}",
     "promoCode": "Промокод",
     "enterPromoCode": "Введите промокод",

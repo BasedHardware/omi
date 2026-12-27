@@ -106,7 +106,7 @@ func (s SessionWriter) withoutHomeless(tx *docstore.Tx, row session.Session, sto
 	written := speakerScopes(value[[]any](logical, transcriptField))
 	kept := make([]rules.SessionSpan, 0, len(spans))
 	for _, span := range spans {
-		if span.Rescued && !slices.Contains(written, span.Scope) {
+		if span.Rescued && !slices.Contains(written, span.Scope) && !slices.Contains(written, rules.FallbackScope(span.Scope)) {
 			joins, readErr := s.joinsCard(tx, row.UID, stored, span)
 			if readErr != nil {
 				return nil, readErr

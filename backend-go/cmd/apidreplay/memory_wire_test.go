@@ -30,7 +30,7 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	t.Helper()
 	id := c.ID
 	support := supportCase(id) || strings.HasPrefix(id, "dream-cohort-syntax-")
-	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !support {
+	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !support {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -40,7 +40,7 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	}
 	var reads, writes atomic.Int64
 	t.Cleanup(func() {
-		if (support || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
+		if (support || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), c.Then.Cost.Reads)
 		}
 		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(wantWrites) {
@@ -63,7 +63,7 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 // headers and decoding both JSON responses through float64.
 func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.ResponseRecorder, want *outcome, in window) {
 	t.Helper()
-	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !supportCase(id) {
+	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !supportCase(id) {
 		return
 	}
 	if chatCase(id) {
@@ -118,7 +118,7 @@ func checkWireHeaders(t *testing.T, id string, got *httptest.ResponseRecorder, w
 			}
 		}
 	}
-	headers := []string{"cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"}
+	headers := []string{"x-omi-retryable", "location", "cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"}
 	if !supportCase(id) {
 		headers = append(headers, "x-omi-lock-reason")
 	}

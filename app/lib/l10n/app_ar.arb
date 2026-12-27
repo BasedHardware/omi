@@ -2945,6 +2945,7 @@
     "syncCardPausedOnPhone": "تسجيلاتك الصوتية محفوظة على هذا الهاتف.",
     "unableToDetermineFirmwareVersion": "تعذر تحديد إصدار البرنامج الثابت الحالي",
     "applyCodeToCurrentPlan": "تطبيق على الخطة الحالية",
+    "monthlyProCodeOnly": "هذا الرمز مخصص لاشتراك Omi Pro الشهري.",
     "subscriptionCodeResult": "{result, select, applied{تم تطبيق الرمز على خطتك الحالية.} refused{لا يمكن تطبيق هذا الرمز. تحقق من الرمز والخطة المطلوبة.} conflict{تم استخدام الرمز أو توجد خصومات على خطتك بالفعل.} rateLimited{محاولات كثيرة. انتظر وحاول لاحقًا.} other{تعذر تطبيق الرمز. حاول مرة أخرى.}}",
     "promoCode": "رمز ترويجي",
     "enterPromoCode": "أدخل الرمز الترويجي",
