@@ -36,8 +36,7 @@ matrix. A qualifying upload whose binding matches costs one extra read, and a la
 
 **Measurements:** the [refused-speech count](2026-12-24-refused-speech.md) measures 5% of accounts pinned to Go. All their
 uploads take the full route, so the saving is about 5% smaller until the count ends (2027-01-09 at the latest) or
-`RECORD_REFUSED_SPEECH_MEASURE_ENABLED=false`. Then they are answered early with no code change. The rollover
-probe selects by content hash, so the early check stands aside while `RECORD_WAL_ROLLOVER_SHADOW_PERMILLE` is set.
+`RECORD_REFUSED_SPEECH_MEASURE_ENABLED=false`. Then they are answered early with no code change.
 
 **Switch:** `SYNC_EARLY_SESSION_CONFLICT_ENABLED` (ops kill, default on). Set it to `false` on backend-sync to stop
 the check. `CAPTURE_CLOCK_PREFIX_PROBE_ENABLED=false` also stops it, before it reads anything, because it needs that

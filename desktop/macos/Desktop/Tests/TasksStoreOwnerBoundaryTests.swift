@@ -43,6 +43,28 @@ private final class TasksStoreOperationProbe {
 
 final class TasksStoreOwnerBoundaryTests: XCTestCase {
   @MainActor
+  func testEmptyTruncatedDonePageOffersRetry() async {
+    let store = TasksStore.shared
+    await prepareOwnerBoundaryTest(store: store)
+    var operations = TasksStore.OwnerBoundOperations(
+      fetchPage: { _, _, _, _ in .init(items: [], hasMore: true, truncated: true) },
+      syncPage: { _, _, _ in },
+      loadCompleted: { _ in [] }
+    )
+
+    await store.loadCompletedTasks(operations: operations)
+
+    XCTAssertNotNil(store.completedError)
+    XCTAssertFalse(store.hasLoadedCompletedTasks)
+
+    operations.fetchPage = { _, _, _, _ in .init(items: [], hasMore: false) }
+    await store.loadCompletedTasks(operations: operations)
+
+    XCTAssertNil(store.completedError)
+    XCTAssertTrue(store.hasLoadedCompletedTasks)
+  }
+
+  @MainActor
   func testToggleNeverPublishesAnIntervalWithoutTheCanonicalTask() async {
     let store = TasksStore.shared
     await prepareOwnerBoundaryTest(store: store)
@@ -135,6 +157,32 @@ final class TasksStoreOwnerBoundaryTests: XCTestCase {
   }
 
   @MainActor
+  func testEmptyUnfinishedNoDeadlinePageOffersRetry() async {
+    let store = TasksStore.shared
+    await prepareOwnerBoundaryTest(store: store)
+    var operations = TasksStore.OwnerBoundOperations(
+      fetchIncompleteSurface: { _ in
+        .init(datedTasks: [], noDeadlineTasks: [], hasMoreNoDeadline: true)
+      },
+      syncPage: { _, _, _ in },
+      loadIncomplete: { _ in [] }
+    )
+
+    await store.loadIncompleteTasks(allowInitialReconciliation: false, operations: operations)
+
+    XCTAssertNotNil(store.incompleteError)
+    XCTAssertFalse(store.hasLoadedIncompleteTasks)
+
+    operations.fetchIncompleteSurface = { _ in
+      .init(datedTasks: [], noDeadlineTasks: [], hasMoreNoDeadline: false)
+    }
+    await store.loadIncompleteTasks(allowInitialReconciliation: false, operations: operations)
+
+    XCTAssertNil(store.incompleteError)
+    XCTAssertTrue(store.hasLoadedIncompleteTasks)
+  }
+
+  @MainActor
   func testNoDeadlinePaginationUsesAPIConsumptionOffsetInsteadOfLocalPresentationCount() async {
     let store = TasksStore.shared
     await prepareOwnerBoundaryTest(store: store)
@@ -179,6 +227,31 @@ final class TasksStoreOwnerBoundaryTests: XCTestCase {
     XCTAssertEqual(requestedOffsets, [100, 102])
     XCTAssertEqual(store.incompleteTasks.filter { $0.dueAt == nil }.count, 102)
     XCTAssertEqual(Set(store.incompleteTasks.map(\.id)).count, store.incompleteTasks.count)
+  }
+
+  @MainActor
+  func testFullSyncClearsUnfinishedFirstPageErrorAfterSuccessfulReload() async {
+    let store = TasksStore.shared
+    await prepareOwnerBoundaryTest(store: store)
+    var operations = TasksStore.OwnerBoundOperations(
+      fetchIncompleteSurface: { _ in
+        .init(datedTasks: [], noDeadlineTasks: [], hasMoreNoDeadline: true)
+      },
+      loadIncomplete: { _ in [] }
+    )
+    await store.loadIncompleteTasks(allowInitialReconciliation: false, operations: operations)
+    XCTAssertNotNil(store.incompleteError)
+
+    operations.loadIncomplete = { _ in throw APIError.invalidResponse }
+    await store.reloadIncompleteTaskSurfaceAfterFullSync(operations: operations)
+    XCTAssertNotNil(store.incompleteError)
+    XCTAssertFalse(store.hasLoadedIncompleteTasks)
+
+    operations.loadIncomplete = { _ in [] }
+    await store.reloadIncompleteTaskSurfaceAfterFullSync(operations: operations)
+    XCTAssertNil(store.incompleteError)
+    XCTAssertTrue(store.hasLoadedIncompleteTasks)
+    XCTAssertTrue(store.incompleteTasks.isEmpty)
   }
 
   @MainActor

@@ -1662,7 +1662,13 @@ for _queue_age_read, _queue_age_reason in (
             _queue_age_reason,
         )
     )
-_add(DriverEntry('database.transcript_part_retirement.sweep_due_parts', base={'now': T0}))
+_add(
+    DriverEntry(
+        'database.transcript_part_retirement.sweep_due_parts',
+        base={'now': T0},
+        domains={'raise_on_error': [False, True]},
+    )
+)
 
 _add(
     DriverEntry(
@@ -5111,6 +5117,15 @@ _add(
             # throttle, so it must not change this driver's repeated captures.
             _stub('utils.enrichment.scan.observe', None),
         ),
+    )
+)
+
+
+_add(
+    DriverEntry(
+        'utils.enrichment.tail_repair.due_markers',
+        neutrals={'now': (T0.timestamp(), 'retry clock operand only'), 'limit': _LIMIT},
+        domains={'after': [None, (T0.timestamp(), 'tail-synthetic')]},
     )
 )
 

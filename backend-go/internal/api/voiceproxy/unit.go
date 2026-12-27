@@ -52,7 +52,8 @@ func DesktopUnit(voices VoicePrefs, keys ClientKeys, releases Releases) apix.Uni
 
 // ClientUnit mounts only authenticated desktop settings and preferences.
 func ClientUnit(voices VoicePrefs, keys ClientKeys) apix.Unit {
-	uid := voicePolicy(apix.AuthWithActivityHooks)
+	uid := voicePolicy()
+	uid.AuthActivity = apix.AuthWithActivityHooks
 	routes := Ports{Voices: voices}.voiceRoutes(uid)
 	return apix.Unit{Name: Name, Reasons: []apix.Reason{VoiceStoreUnavailable}, Routes: append(routes, apix.Route{
 		Method: "GET", Pattern: "/v1/config/api-keys", Policy: uid,
@@ -60,9 +61,9 @@ func ClientUnit(voices VoicePrefs, keys ClientKeys) apix.Unit {
 	})}
 }
 
-func voicePolicy(activity apix.AuthActivityMode) apix.Policy {
+func voicePolicy() apix.Policy {
 	return apix.Policy{
-		Effect: apix.EffectPureRead, AuthActivity: activity,
+		Effect:   apix.EffectPureRead,
 		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(),
 		Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
@@ -98,7 +99,7 @@ func Unit(ports Ports) (apix.Unit, error) {
 		MaxBodyBytes: apix.BodyNone, Surface: apix.SurfaceDesktopUpdate,
 		DataDomain: apix.DomainDesktopUpdates,
 	}
-	uid := voicePolicy(apix.AuthReadOnly)
+	uid := voicePolicy()
 	routes := ports.voiceRoutes(uid)
 	routes = append(routes,
 		apix.Route{Method: "GET", Pattern: "/appcast.xml", Policy: public,
