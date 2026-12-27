@@ -10,6 +10,7 @@ from google.api_core.exceptions import ServiceUnavailable
 
 from database import archive_links, audio_purge, conversation_batch_purge_jobs as purge_jobs
 from database import session_audio_purge_jobs as jobs
+from database.account_deletion_operational_holds import StoragePrefixPurgeError
 from routers import conversations
 from tests.unit.test_conversation_delete_accept import (  # noqa: F401 -- cascade, gate_client and plane are fixtures
     GATE_PATH,
@@ -168,6 +169,16 @@ def test_a_failed_lookup_leaves_nothing_else_behind(stored, plane, cascade, monk
     others = {f'{prefix}/{UID}/merged/' for prefix in ('record-wal', 'raw-live', 'audio-outbox')}
     assert others <= set(stored.regional)
     stored.regional.clear()
-    with pytest.raises(ServiceUnavailable):  # Whoever can ask again hears of it.
+    with pytest.raises(StoragePrefixPurgeError) as failed:  # Whoever can ask again hears of it.
         storage.delete_conversation_audio_files(UID, 'merged', keep_shared_originals=True)
     assert others <= set(stored.regional)
+    assert isinstance(failed.value.__cause__, ServiceUnavailable)
+
+
+def test_a_plain_delete_that_cannot_look_up_a_link_asks_to_be_sent_again(stored, cascade, monkeypatch):  # noqa: F811
+    """Like any other failure of the storage. The owner's delete with the link cleanup on looks nothing up."""
+    items = stored('c1', ['c1', 'other'])
+    monkeypatch.setattr(archive_links, 'resolve', MagicMock(side_effect=ServiceUnavailable('down')))
+    with TestClient(cascade.app) as client:
+        assert client.delete('/v1/conversations/c1').status_code == (204 if stored.link_cleanup else 503)
+    assert ORIGINAL in items

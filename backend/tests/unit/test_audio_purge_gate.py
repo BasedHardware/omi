@@ -311,7 +311,7 @@ def test_a_merge_takes_the_original_of_what_it_joins(db, monkeypatch):
 
 
 def test_a_link_that_cannot_be_looked_up_keeps_only_its_own_original(monkeypatch):
-    links = ['["c", "y"]', '["c", "x"]', '["c"]', '["c", "x"]', '["c", "y"]']
+    links = ['["c", "y"]', '["c", "x"]', '["c"]', '["c", "x"]', '["c", "y"]', '["c", "gone", "y"]']
     items = [blob(f'raw-mobile-batch/owner/{at}') for at in range(len(links))]
     for item, final in zip(items, links):
         item.metadata = {'conversation_id': 'c', 'final_conversation_ids': final}
@@ -323,15 +323,29 @@ def test_a_link_that_cannot_be_looked_up_keeps_only_its_own_original(monkeypatch
         asked.append(cid)
         if cid == 'y':
             raise ServiceUnavailable('down')
-        return cid, 'live'
+        return ('c' if cid == 'gone' else cid), 'live'
 
     monkeypatch.setattr(audio_purge, 'get_firestore_client', Mock())
     monkeypatch.setattr(audio_purge.archive_links, 'resolve', resolve)
     monkeypatch.setattr(audio_purge.archive_links, 'manual_target', lambda *_: None)
     failed = audio_purge.delete_linked_originals(bucket, UID, 'c', real_gcs=False, keep_shared=True)
     assert isinstance(failed, ServiceUnavailable)
-    assert [item.delete.called for item in items] == [False, False, True, False, False]
+    assert [item.delete.called for item in items] == [False, False, True, False, False, False]
     assert asked.count('x') == asked.count('y') == 1, 'one look for each conversation'
+
+
+def test_a_link_that_surely_needs_the_original_answers_for_one_that_cannot_be_looked_up():
+    def is_another(link):
+        if link == 'y':
+            raise ServiceUnavailable('down')
+        return link == 'x'
+
+    # A set has no order, so the one that fails is asked first in some of these.
+    for link in ('y', *(f'z{at}' for at in range(20))):
+        metadata = {'final_conversation_ids': f'["c", "y", "{link}", "x"]'}
+        assert audio_purge._has_words_of_another(metadata, 'c', is_another)
+    with pytest.raises(ServiceUnavailable):
+        audio_purge._has_words_of_another({'final_conversation_ids': '["c", "y", "z"]'}, 'c', is_another)
 
 
 def test_stale_scan_cannot_send_next_delete_or_finish_successor(db):

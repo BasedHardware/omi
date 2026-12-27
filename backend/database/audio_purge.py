@@ -85,7 +85,16 @@ def _has_words_of_another(metadata, conversation_id, is_another):
         final = archive_links.final_ids(metadata) - {conversation_id}
     except (TypeError, ValueError):
         return True
-    return any(is_another(link) for link in final)
+    failed = None
+    for link in final:
+        try:
+            if is_another(link):
+                return True
+        except Exception as error:  # Another link can still answer for the file.
+            failed = error
+    if failed is not None:
+        raise failed
+    return False
 
 
 def _open_paths(uid):

@@ -76,7 +76,11 @@ from database.redis_db import (
 from database.legal_holds import delegated_audio_prefixes, external_write_fence, destructive_operation_gate
 from database import audio_purge, legal_holds, live_privacy_lease
 from utils.other import audio_packs
-from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
+from database.account_deletion_operational_holds import (
+    StoragePrefixPurgeBlocked,
+    StoragePrefixPurgeError,
+    delete_owner_bucket_prefix,
+)
 from utils import encryption
 from utils.cloud_tasks import enqueue_audio_merge_job, is_audio_merge_dispatch_enabled
 from database.audio_chunk_metadata import PRIVATE_CLOUD_EXTENSIONS
@@ -1411,7 +1415,7 @@ def delete_conversation_audio_files(
         delete_conversation_routes(uid, conversation_id)
         invalidate_pack_index(get_private_cloud_sync_bucket(), uid, conversation_id)
     if isinstance(originals, Exception):
-        raise originals
+        raise StoragePrefixPurgeError('the final links of an upload original could not be looked up') from originals
 
 
 def delete_conversation_chunks(uid: str, conversation_id: str) -> None:
