@@ -63,11 +63,11 @@ def given_documents(given: dict) -> dict:
     return json.loads(gzip.decompress(base64.b64decode(packed['data'])))
 
 
-def _seed_side_stores(given: dict, fake_redis) -> None:
+def _seed_side_stores(given: dict, fake_redis, project: str) -> None:
     for key, value in (given.get('redis') or {}).items():
         if not isinstance(value, str):
             raise ValueError(f'given.redis[{key!r}] must be a string value')
-        fake_redis.set(key, value)
+        fake_redis.set(key.replace(PROJECT, project), value)
     for key, members in (given.get('redis_sets') or {}).items():
         if not isinstance(members, list) or any(not isinstance(member, str) for member in members):
             raise ValueError(f'given.redis_sets[{key!r}] must be a list of strings')
@@ -403,7 +403,7 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                     'payload': {'stringValue': given['history_payload']},
                 }},
             })
-        _seed_side_stores(given, fake_redis)
+        _seed_side_stores(given, fake_redis, project)
         before = emulator.dump()
         run = Run(case=case, project=project, app=app, fake_redis=fake_redis, emulator=emulator)
         finishers = {field: start(run) for field, start in EMITTERS.items()}

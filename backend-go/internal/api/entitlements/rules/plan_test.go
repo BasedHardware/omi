@@ -135,6 +135,12 @@ func TestCatalogDrift(t *testing.T) {
 		if err != nil || sub.Plan != plan.ID || PhoneProfile(sub.Plan) != plan.Phone {
 			t.Fatalf("catalog identity/profile drift for %s", plan.ID)
 		}
+		if plan.ID == "plus" {
+			allocation := plan.Allocations["transcription"]
+			if allocation.Unit != "second" || allocation.Limit != (limit{"finite", PlusTranscriptionSeconds}) {
+				t.Fatal("plus transcription allowance drift")
+			}
+		}
 		unlimited := UnlimitedTranscription(plan.ID)
 		if unlimited != (plan.Allocations["transcription"].Limit.Kind == "unlimited") ||
 			unlimited != (plan.FairUse == "unlimited_transcription") {
