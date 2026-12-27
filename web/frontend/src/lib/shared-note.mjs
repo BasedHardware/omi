@@ -241,9 +241,9 @@ export function previewBullets(structured, max = 3, maxLength = 64) {
 
 /** Transcript offsets are elapsed seconds from the conversation start. */
 export function transcriptTimestamp(seconds) {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0)
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds))
     return 'Time unknown';
-  const total = Math.floor(seconds);
+  const total = Math.max(0, Math.floor(seconds));
   return [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
     .map((part) => String(part).padStart(2, '0'))
     .join(':');
