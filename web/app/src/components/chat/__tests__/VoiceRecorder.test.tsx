@@ -41,6 +41,22 @@ afterEach(() => {
 });
 
 describe('InlineVoiceRecorder', () => {
+  it('appends to the draft edited while transcription was pending', async () => {
+    let finish = (_text: string) => {};
+    vi.mocked(transcribeVoiceMessage).mockReturnValue(
+      new Promise((resolve) => (finish = resolve)),
+    );
+    const composer = (draft: string) => (
+      <InlineVoiceRecorder onTranscript={(words) => onTranscript(draft + words)} />
+    );
+    const { rerender } = render(composer('old '));
+    await click();
+    await click();
+    rerender(composer('edited '));
+    await act(async () => finish('words'));
+    expect(onTranscript).toHaveBeenCalledWith('edited words');
+  });
+
   it('hands over the transcript', async () => {
     vi.mocked(transcribeVoiceMessage).mockResolvedValue('hello');
     render(<InlineVoiceRecorder onTranscript={onTranscript} />);
