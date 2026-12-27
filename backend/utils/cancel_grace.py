@@ -198,8 +198,6 @@ def kept_until(stripe_sub: Mapping, invoice: object, now: int, refunded: Callabl
     coupons = _coupon_ids(stripe_sub, invoice)
     if coupons & FIRST_INVOICE_YEAR_COUPONS:
         return future(stripe_sub.get('current_period_end'))
-    if coupons.intersection(REPEATING_SHOP_MONTHS):
-        return future(_term_end(stripe_sub, invoice), later_rules())
     if not coupons & TERM_COUPONS:
         return later_rules()
     # The term's own end, or the period it made $0; never earlier than the later rules (a plan Stripe charged keeps
@@ -210,7 +208,12 @@ def kept_until(stripe_sub: Mapping, invoice: object, now: int, refunded: Callabl
     if free_month and REPEATING_FREE_MONTH in _coupon_ids(invoice):
         trial_end = _ts(stripe_sub.get('trial_end'))
         free_month = trial_end is not None and trial_end == stripe_sub.get('current_period_end')
-    made_free = zero and (not free_month or bool(coupons & frozenset(SHOP_TERM_MONTHS)))
+    term_end = _term_end(stripe_sub, invoice)
+    if coupons.intersection(REPEATING_SHOP_MONTHS):
+        covered = term_end
+    else:
+        made_free = zero and (not free_month or bool(coupons & frozenset(SHOP_TERM_MONTHS)))
+        covered = stripe_sub.get('current_period_end') if made_free else None
     at = _free_month_from(stripe_sub, now) if free_month else now
-    kept = future(stripe_sub.get('current_period_end') if made_free else None, later_rules(at), at=at)
-    return future(_term_end(stripe_sub, invoice), _add_months(kept, 1) if kept and free_month else kept)
+    kept = future(covered, later_rules(at), at=at)
+    return future(term_end, _add_months(kept, 1) if kept and free_month else kept)

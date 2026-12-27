@@ -426,6 +426,29 @@ def test_free_month_waiting_in_the_shops_first_month_adds_a_month_to_it(trial_en
     assert cancel_grace.kept_until(ran_out, invoice, with_month, lambda: False) is None
 
 
+@pytest.mark.parametrize('late', [FREE_MONTH, _repeating(LATE_MONTH)])
+@pytest.mark.parametrize('period_end_cancel', [False, True])
+def test_late_month_waiting_after_a_repeating_shop_month_is_kept_once(late, period_end_cancel):
+    shop = {**_repeating(SHOP_MONTH), 'start': IN_TRIAL_START, 'end': utc(2030, 4, 24, 12)}
+    invoice = {**ZERO, 'discount': shop}
+    canceled = utc(2030, 4, 27, 12)
+    period_end, expected = utc(2030, 4, 30, 12), utc(2030, 5, 30, 12)
+    ended = period_end if period_end_cancel else canceled
+    sub = _sub(
+        trial_end=IN_TRIAL_END,
+        current_period_start=IN_TRIAL_END,
+        current_period_end=period_end,
+        discount={**late, 'id': 'di_late', 'start': utc(2030, 4, 26, 12)},
+        canceled_at=canceled,
+        ended_at=ended,
+    )
+    assert cancel_grace.latest_end(sub) == expected
+    for now in (ended, period_end + 9 * DAY, expected - 1):
+        assert cancel_grace.kept_until(sub, invoice, now, lambda: False) == expected
+    assert cancel_grace.kept_until(sub, invoice, expected, lambda: False) is None
+    assert cancel_grace.kept_until({**sub, 'metadata': MARKER}, invoice, ended, lambda: False) is None
+
+
 def test_free_month_waiting_behind_a_failed_charge_after_the_shops_month_ends_now():
     sub, invoice = _shop_sub(
         MONTH_1, start=utc(2030, 2, 10, 12), trial_end=None, period_end=utc(2030, 4, 10, 12), on_invoice=True
