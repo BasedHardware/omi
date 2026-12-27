@@ -9244,6 +9244,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Alkalmazás a jelenlegi csomagra';
 
   @override
+  String get monthlyProCodeOnly => 'Ez a kód a havi Omi Pro előfizetéshez használható.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

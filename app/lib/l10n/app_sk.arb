@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Váš zvuk je uložený v tomto telefóne.",
     "unableToDetermineFirmwareVersion": "Nedá sa určiť aktuálna verzia firmvéru",
     "applyCodeToCurrentPlan": "Použiť na aktuálny program",
+    "monthlyProCodeOnly": "Tento kód je určený pre mesačný plán Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Kód bol použitý na váš aktuálny program.} refused{Tento kód sa nedá použiť. Skontrolujte kód a požadovaný program.} conflict{Kód už bol použitý alebo váš program už má zľavu.} rateLimited{Priveľa pokusov. Počkajte a skúste to neskôr.} other{Kód sa nepodarilo použiť. Skúste to znova.}}",
     "promoCode": "Promo kód",
     "enterPromoCode": "Zadajte promo kód",

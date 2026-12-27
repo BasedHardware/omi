@@ -30,6 +30,15 @@ internal class SharedPreferencesValues(private val prefs: SharedPreferences) : N
         }
     }
 
+    override fun long(key: String, defaultValue: Long): Long {
+        val name = "flutter.$key"
+        return try { prefs.getLong(name, defaultValue) } catch (_: ClassCastException) {
+            try { prefs.getInt(name, 0).toLong() } catch (_: ClassCastException) {
+                string(key).toLongOrNull() ?: defaultValue
+            }
+        }
+    }
+
     private fun scalar(name: String): Any? {
         try { return prefs.getBoolean(name, false) } catch (_: ClassCastException) { }
         try { return prefs.getLong(name, 0) } catch (_: ClassCastException) { }

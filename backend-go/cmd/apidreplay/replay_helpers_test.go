@@ -18,7 +18,8 @@ func replayOwner(t *testing.T, route, id string, raw []byte) (string, []byte, bo
 	uid := redistest.Unique(t, caseUID+"-")
 	// Chat IDs, signed continuations, sealed transcripts and the synthetic Firebase identity bind the recorded owner.
 	firebaseRead := strings.HasPrefix(route, "/v1/conversations/") && (strings.HasSuffix(route, "/analytics") || strings.HasSuffix(route, "/share-recipients"))
-	if strings.HasPrefix(id, "chat-data-") || firebaseRead || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
+	if strings.HasPrefix(id, "chat-data-") || firebaseRead || route == "/v2/chat/completions" || route == "/v2/realtime/usage" ||
+		route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
 		id == "owner-people-people-encrypted-assignment" {
 		uid = caseUID
 	}
@@ -53,7 +54,7 @@ func replayRedis(t *testing.T, rdb *redisx.Client, c parityCase) *redisx.Client 
 	return served
 }
 
-func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid string, c parityCase) {
+func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid, project string, c parityCase) {
 	t.Helper()
 	ctx := t.Context()
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
@@ -61,8 +62,16 @@ func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid string, c parityCase)
 		reserveChatMarker(t, rdb, c)
 	}
 	for key, value := range c.Given.Redis {
-		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
+		if _, setErr := rdb.Do(ctx, "SET", strings.ReplaceAll(key, projectMark, project), value); setErr != nil {
 			t.Fatal(setErr)
+		}
+	}
+	if strings.HasPrefix(c.ID, "convwrite-") {
+		writers := `fsr:s4:v2:["usage_month_cache","` + uid + `"]:writers`
+		for _, token := range c.Given.RedisSets[writers] {
+			if _, setErr := rdb.Do(ctx, "SADD", writers, token); setErr != nil {
+				t.Fatal(setErr)
+			}
 		}
 	}
 	// Fair-use scores are strings. seedSpeech seeds and checks those counters.

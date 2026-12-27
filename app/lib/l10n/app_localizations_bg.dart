@@ -9239,6 +9239,9 @@ class AppLocalizationsBg extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Приложи към текущия план';
 
   @override
+  String get monthlyProCodeOnly => 'Този код е за месечния план на Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
