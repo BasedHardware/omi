@@ -857,7 +857,8 @@
       "reads_per_day_budget": 100010,
       "basis": "planning-bound",
       "source": "One field-masked scan under users/{uid}, capped at 10000 upload receipts plus one to detect truncation. Plan for ten full scans per day across the operator CLI and internal Support API. No automatic polling.",
-      "reviewed": "2026-12-27"
+      "reviewed": "2026-12-27",
+      "retention": "Read-only lookup of existing upload receipts. No documents added or modified in this collection. Expiry and erasure remain unchanged."
     },
     {
       "site": "backend/utils/support/uploads.py",
@@ -869,7 +870,8 @@
       "reads_per_day_budget": 200000,
       "basis": "planning-bound",
       "source": "Field-masked point reads only for unfinished receipts. Each distinct piece is read once, in groups of up to 100 with a hard limit of 20000 pieces. Plan for ten full scans per day across the operator CLI and internal Support API. No automatic polling.",
-      "reviewed": "2026-12-27"
+      "reviewed": "2026-12-27",
+      "retention": "Read-only lookup of existing batch jobs. No documents added or modified in this collection. Expiry and erasure remain unchanged."
     },
     {
       "site": "backend/utils/support/held_uploads.py",
