@@ -199,6 +199,21 @@
         "PUT /v1/task-intelligence/context-snapshot"
       ]
     },
+    "candidate-reads": {
+      "python_sources": [
+        "backend/routers/staged_tasks.py",
+        "backend/routers/candidates.py",
+        "backend/database/staged_tasks.py",
+        "backend/database/candidates.py",
+        "backend/models/staged_task.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py"
+      ],
+      "routes": [
+        "GET /v1/staged-tasks",
+        "GET /v1/candidates/{candidate_id}"
+      ]
+    },
     "staged-writes": {
       "python_sources": [
         "backend/routers/staged_tasks.py",

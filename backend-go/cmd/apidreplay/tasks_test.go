@@ -86,6 +86,17 @@ func TestTaskContextPython(t *testing.T) {
 	})
 }
 
+func TestCandidateReadsPython(t *testing.T) {
+	replay(t, unpackCases(t, "candidate-reads"), func(t *testing.T, e env) apix.Unit {
+		t.Helper()
+		u, err := stagedtasks.Unit(stagedtaskstore.New(e.Docs), e.Clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	})
+}
+
 func TestStagedWritesPython(t *testing.T) {
 	replay(t, unpackCases(t, "staged-writes"), func(t *testing.T, e env) apix.Unit { t.Helper(); return stagedtasks.WritesUnit(promoter(t, e)) })
 }
