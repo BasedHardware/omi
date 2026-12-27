@@ -4,9 +4,8 @@ A merged conversation lists its sources in ``sync_merged_from``, and erasing it 
 while that list stays: a merge that stops half way has already pointed it at the next conversation. Its files, its
 row and the pointer then belong to that living conversation.
 
-The pointers of a source can also break off: it has no row and no mark, or they lead to nothing. It then goes with
-the conversation that lists it, unless a living conversation lists it too. That is read in the transaction that
-decides, so no merge can take the source in between.
+The pointers of a source can also break off: it has no row and no mark, or they lead to nothing. Either way, it stays
+while another living conversation lists it. The transaction checks the listings before it marks the source.
 """
 
 import logging
@@ -111,10 +110,10 @@ def listed_by_a_living(client: Any, uid: str, source: str, besides: str, tx: Any
                 row = {'deleted': False, **(snapshot.to_dict() or {})}
                 if snapshot.id in (source, besides):
                     continue
-                if merge_end(snapshot.id, row, read, stop=besides) not in (None, besides):
-                    return True
                 if row.get('merge_job_id') and _open_merge(client, uid, snapshot.id, tx):
                     raise tombstones.SourcesUndecided('a merge of a conversation that lists the source is open')
+                if merge_end(snapshot.id, row, read, stop=besides) not in (None, besides):
+                    return True
             if len(page) < _LISTING_PAGE:
                 break
             query = query.start_after(page[-1])
@@ -141,12 +140,12 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
         return []
     client = _client.db
     user = client.collection('users').document(uid)
-    broken: Optional[str] = None
+    check_reason: Optional[str] = None
 
     @firestore.transactional
     def decide(tx: Any, source: str) -> tuple[str, str] | None:
-        nonlocal broken
-        broken = None
+        nonlocal check_reason
+        check_reason = None
 
         def read(cid: str) -> dict[str, Any]:
             found = user.collection('conversations').document(cid).get(field_paths=list(FIELDS), transaction=tx)
@@ -164,24 +163,23 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
             raise
         if end not in (None, conversation_id):
             return 'kept', 'moved'
-        if with_this:
-            return None
-        covered = None
-        if reason is not None:
-            broken = reason
+        if reason is not None and not with_this:
             if merging:
                 return 'passed_on', reason
             if tombstones._held(tx, client, uid):  # pyright: ignore[reportPrivateUsage]  # the delete's own check
                 from database.legal_holds import LegalHoldActive
 
                 raise LegalHoldActive('a hold keeps the source')
-            if listed_by_a_living(client, uid, source, conversation_id, tx):
-                return 'listed', reason
+        check_reason = reason or 'linked'
+        if listed_by_a_living(client, uid, source, conversation_id, tx):
+            return 'listed', check_reason
+        if with_this or (merging and row.get(GO_SESSION_BINDING)):
+            return None
+        covered = None
+        if reason is not None:
             from database.session_audio_purge_jobs import covered_by_delete
 
             covered = covered_by_delete(tx, client, uid, source)
-        elif merging and row.get(GO_SESSION_BINDING):
-            return None
         fields = {ERASED_WITH: conversation_id, **({UNLISTED: True} if reason else {})}
         if own.exists:
             tx.update(ref, fields)
@@ -199,7 +197,7 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
 
             # Its own later erasures, counted from this decision. The conversation's own do not cover it.
             schedule(tx, client, uid, [], source, covered)
-        return 'erased', broken or ''
+        return 'erased', check_reason or ''
 
     claimed: list[str] = []
     for source in listed:
@@ -207,13 +205,13 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
             answer = _client.run_transactional(client, decide, source, transient=True)
         except (tombstones.SourcesUndecided, GoogleAPICallError, RetryError) as error:
             if isinstance(error, tombstones.MergeDepthExceeded):
-                broken = 'hop_limit'
-            if broken is None:
+                check_reason = 'hop_limit'
+            if check_reason is None:
                 raise
             if isinstance(error, tombstones.HeldMerge):
-                broken = 'held_merge'
-            SOURCES.labels('waiting', broken).inc()
-            logger.info('event=conversation_merge_source outcome=waiting reason=%s', broken)
+                check_reason = 'held_merge'
+            SOURCES.labels('waiting', check_reason).inc()
+            logger.info('event=conversation_merge_source outcome=waiting reason=%s', check_reason)
             if isinstance(error, (tombstones.HeldMerge, tombstones.MergeDepthExceeded)):
                 raise
             raise tombstones.SourcesUndecided(conversation_id) from error

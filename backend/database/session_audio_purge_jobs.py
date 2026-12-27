@@ -34,7 +34,6 @@ from database.conversation_batch_purge_jobs import (
 )
 from database.go_conversation_purge import (
     ERASED_WITH,
-    UNLISTED,
     UNRESOLVED_SOURCES,
     follow_merge,
     merge_end,
@@ -171,14 +170,14 @@ def retire(job: str) -> None:
     run_transactional(client, firestore.transactional(lambda transaction: transaction.delete(ref)), transient=True)
 
 
-def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> bool:
+def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> bool | None:
     """Whether nobody can own audio stored under this conversation any more. ``deleted_id``: what the row is for.
 
     A merge can remove a row without a tombstone, so an absent row counts. One with a card, a backfill, speech
     still to be placed or another recording's custody does not. Neither does a redirect, even with a tombstone:
     its survivor may still play the source's audio. It counts once the survivor's own purge has marked it,
-    unless it leads to a live conversation. A source that no living conversation listed when its erasure was decided
-    does not count once one does.
+    unless it leads to a live conversation. Return None while another living conversation lists the source,
+    so the job asks again even on its last pass.
     """
     user = client.collection('users').document(uid)
 
@@ -189,6 +188,12 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
         return {'deleted': False, **(snapshot.to_dict() or {})} if snapshot.exists else {}
 
     row, mark = read(conversation_id), user.collection(TOMBSTONES).document(conversation_id).get()
+    owner = (mark.to_dict() or {}).get(ERASED_WITH) or deleted_id
+    if owner != conversation_id:
+        from database.merged_sources import listed_by_a_living
+
+        if listed_by_a_living(client, uid, conversation_id, owner):
+            return None
     if row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run'):
         return False
     if row.get(MERGE_TARGET_FIELD) not in (None, deleted_id):
@@ -201,12 +206,7 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
             return False
     elif row and not mark.exists:
         return False
-    decided = mark.to_dict() or {}
-    if not decided.get(UNLISTED):
-        return True
-    from database.merged_sources import listed_by_a_living
-
-    return not listed_by_a_living(client, uid, conversation_id, str(decided.get(ERASED_WITH)))
+    return True
 
 
 def _original_schedule(at):
@@ -330,14 +330,19 @@ def run(
     from database.conversation_tombstones import MergeDepthExceeded
 
     erasable = []
+    listed = False
     for cid in conversation_ids:
         try:
-            if _erasable(client, uid, cid, conversation_ids[-1]):
+            decision = _erasable(client, uid, cid, conversation_ids[-1])
+            if decision is None:
+                listed = True
+            elif decision:
                 erasable.append(cid)
         except MergeDepthExceeded:
             from database.merged_sources import SOURCES
 
             SOURCES.labels('kept', 'hop_limit').inc()
+            listed = True
     try:
         if erasable:
             erase(uid, erasable)
@@ -348,4 +353,6 @@ def run(
             raise
         return finish('busy', {'due_at': _now() + timedelta(seconds=BUSY_RETRY_SECONDS)})
     later = [armed_at + after for after in PASSES if armed_at + after > started]
+    if listed and not later:
+        return finish('kept', _due(_now() + timedelta(seconds=HOLD_RECHECK_SECONDS)))
     return finish('erased' if erasable else 'kept', _due(later[0]) if later else None)
