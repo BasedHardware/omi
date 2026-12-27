@@ -31,7 +31,7 @@ func TestAppSummaryRegistryAuth(t *testing.T) {
 	for _, key := range []string{"", apitest.TestAdminKey} {
 		t.Setenv("ADMIN_KEY", key)
 		auth := make(apix.Authenticators)
-		if err := new(batch).configureRegistryAuth(auth, []string{"app-summary"}, "demo-summary"); err != nil {
+		if err := new(batch).configureRegistryAuth(t.Context(), auth, []string{"app-summary"}, "demo-summary"); err != nil {
 			t.Fatal(err)
 		}
 		h := http.Header{"Secret-Key": {apitest.TestAdminKey, "wrong"}, "X-Admin-Key": {"wrong"}}
