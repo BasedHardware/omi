@@ -27,8 +27,9 @@ content recovery.
   the grace period, including when promoting an existing pending request.
   Grace requires the explicit `?grace=true` query parameter and a positive
   configured window; omitting it erases immediately.
-  A request whose account was restored before it finished fails, also when the
-  account was deleted again since. It never answers without a date, which
+  A request fails when its deletion is not pending any more at the end: the
+  account was restored, deleted again or put on hold meanwhile. That also goes
+  for a repeated request that joined it. It never answers without a date, which
   released apps read as erased, or with the later request's date.
 - `POST /v1/users/restore-account` cancels a still-future grace marker. Restore
   changes the marker to `cancelled`, lifting the access and capture fences. The

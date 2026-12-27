@@ -63,13 +63,13 @@ def _mark_user_deletion_grace_intent_txn(transaction, doc_ref, wipe_job_id: str,
             'wipe_due_at': data.get('wipe_due_at'),
         }
 
+    # ``billing_failed`` is not among them: that account goes on living, so a new request starts a new deletion.
     if status in {
         'deleting_auth',
         'pending',
         'retrying',
         'running',
         'failed',
-        'billing_failed',
         'completed',
         ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
     }:

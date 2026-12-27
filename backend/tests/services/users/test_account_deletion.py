@@ -1327,51 +1327,84 @@ def test_start_account_deletion_uses_opted_in_grace_without_dispatch(monkeypatch
     submit.assert_not_called()
 
 
-@pytest.mark.parametrize('completed', [True, False])
+@pytest.mark.parametrize('mode', ['created', 'joined'])
 @pytest.mark.parametrize(
-    ('status', 'job_id', 'answer'),
+    ('status', 'job_id', 'held', 'stands'),
     [
-        ('pending_deletion', 'grace-job', 'own date'),
-        ('pending', 'grace-job', 'no date'),
-        ('cancelled', 'grace-job', 'refused'),
-        ('pending_deletion', 'later-job', 'refused'),
-        ('pending', 'later-job', 'refused'),
-        ('cancelled', 'later-job', 'refused'),
-        ('pending_deletion', None, 'refused'),
+        ('pending_deletion', 'grace-job', False, True),
+        ('pending_deletion', 'grace-job', True, False),
+        ('pending', 'grace-job', False, False),
+        ('blocked_operational_hold', 'grace-job', False, False),
+        ('billing_failed', 'grace-job', False, False),
+        ('cancelled', 'grace-job', False, False),
+        ('pending_deletion', 'later-job', False, False),
+        ('cancelled', 'later-job', False, False),
+        ('pending_deletion', None, False, False),
+        (None, None, False, False),
     ],
 )
-def test_deletion_request_answers_only_while_it_stands(monkeypatch, completed, status, job_id, answer):
+def test_deletion_request_answers_only_while_it_stands(monkeypatch, mode, status, job_id, held, stands):
     from datetime import datetime, timedelta, timezone
 
     own_date = datetime.now(timezone.utc) + timedelta(days=14)
     monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'true')
     monkeypatch.setenv('ACCOUNT_DELETION_GRACE_WINDOW_DAYS', '14')
+    marker, permitted = {'wipe_status': 'pending_deletion', 'wipe_job_id': 'grace-job', 'wipe_due_at': own_date}, []
+
+    def meanwhile(*_args):
+        """What happens while the request runs: when it stores the feedback, its last step for a joined one."""
+        due = own_date if job_id == 'grace-job' else own_date + timedelta(minutes=3)
+        marker.update({'wipe_status': status, 'wipe_job_id': job_id, 'wipe_due_at': due})
+        if held:
+            permitted.append(RuntimeError('held'))
+
+    def permit(_uid):
+        if permitted:
+            raise permitted[0]
+
+    monkeypatch.setattr(account_deletion, 'assert_account_deletion_permitted', permit)
     monkeypatch.setattr(
         account_deletion.deletion_grace_db,
         'mark_user_deletion_grace_intent',
         lambda *_: {
             'wipe_job_id': 'grace-job',
-            'mode': 'created',
+            'mode': mode,
             'wipe_status': 'pending_deletion',
             'wipe_due_at': own_date,
         },
     )
+    monkeypatch.setattr(account_deletion.users_db, 'set_user_deletion_feedback', meanwhile)
     monkeypatch.setattr(account_deletion, '_run_immediate_deletion_steps', MagicMock())
     monkeypatch.setattr(
-        account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', lambda *_: completed
+        account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', lambda *_: True
     )
-    due = own_date if job_id == 'grace-job' else own_date + timedelta(minutes=3)
-    read = MagicMock(return_value={'wipe_status': status, 'wipe_job_id': job_id, 'wipe_due_at': due})
-    monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', read)
+    monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', lambda _uid: dict(marker))
 
-    if answer == 'refused' or not completed:
-        with pytest.raises(RuntimeError):
-            account_deletion.start_account_deletion('uid1', grace=True)
+    if stands:
+        result = account_deletion.start_account_deletion('uid1', reason='other', grace=True)
+        assert (result['pending_deletion'], result['wipe_at']) == (True, own_date)
     else:
-        result = account_deletion.start_account_deletion('uid1', grace=True)
-        assert result['wipe_at'] == (own_date if answer == 'own date' else None)
-        assert result['pending_deletion'] is (answer == 'own date')
-    read.assert_called_once_with('uid1')
+        with pytest.raises(RuntimeError):
+            account_deletion.start_account_deletion('uid1', reason='other', grace=True)
+
+
+def test_deletion_request_fails_when_its_first_steps_are_not_stored(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    due = datetime.now(timezone.utc) + timedelta(days=14)
+    marker = {'wipe_status': 'pending_deletion', 'wipe_job_id': 'grace-job', 'wipe_due_at': due}
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'true')
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_WINDOW_DAYS', '14')
+    monkeypatch.setattr(
+        account_deletion.deletion_grace_db, 'mark_user_deletion_grace_intent', lambda *_: {**marker, 'mode': 'created'}
+    )
+    monkeypatch.setattr(account_deletion, '_run_immediate_deletion_steps', MagicMock())
+    monkeypatch.setattr(
+        account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', lambda *_: False
+    )
+    monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', lambda _uid: marker)
+    with pytest.raises(RuntimeError, match='could not be committed'):
+        account_deletion.start_account_deletion('uid1', grace=True)
 
 
 def test_start_account_deletion_erase_now_overrides_enabled_grace(monkeypatch):

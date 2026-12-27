@@ -475,6 +475,15 @@ def test_grace_intent_persists_due_time_and_starts_fenced():
     assert updates == []
 
 
+def test_grace_intent_starts_a_new_deletion_for_an_account_that_lived_on():
+    due_at = datetime.now(timezone.utc) + timedelta(days=14)
+    for status in ('cancelled', 'billing_failed'):
+        result, sets, _ = _run_mark_grace({'uid': 'uid1', 'wipe_status': status, 'wipe_job_id': 'old-job'}, due_at)
+
+        assert (result['mode'], result['wipe_job_id'], result['wipe_due_at']) == ('created', 'new-job', due_at)
+        assert (sets[0][1]['wipe_status'], sets[0][1]['wipe_job_id']) == ('pending_deletion', 'new-job')
+
+
 def test_repeated_grace_intent_preserves_the_original_deadline():
     original_due_at = datetime.now(timezone.utc) + timedelta(days=7)
     result, sets, updates = _run_mark_grace(

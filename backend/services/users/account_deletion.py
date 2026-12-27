@@ -995,19 +995,17 @@ def start_account_deletion(
             # this uid; all ordinary requests receive the pending-deletion
             # fence while the status and restore routes remain available.
             _run_immediate_deletion_steps(uid)
-            completed = deletion_grace_db.mark_user_deletion_grace_actions_complete(uid, wipe_job_id)
-            marker = deletion_marker_db.read_account_deletion_marker(uid) or {}
-            # Restored while this request ran, and perhaps deleted again: this request no longer stands. An answer
-            # without a date would read as "erased at once" in released apps, and a later request's date isn't its own.
-            if marker.get('wipe_job_id') != wipe_job_id or marker.get('wipe_status') == 'cancelled':
-                raise RuntimeError('deletion request was cancelled or replaced while it ran')
-            if completed is False:
+            if deletion_grace_db.mark_user_deletion_grace_actions_complete(uid, wipe_job_id) is False:
                 raise RuntimeError('deletion grace immediate steps could not be committed')
-            status = marker.get('wipe_status') or status
-            joined_due_at = marker.get('wipe_due_at') or joined_due_at
         else:
             logger.info('delete_account joined existing grace-window deletion intent')
-        return _account_deletion_result(str(status or 'pending_deletion'), joined_due_at)
+        # Released apps erase their recordings on any answer but an error, so it has to hold now. The account can have
+        # been restored, deleted again or put on hold since the request came in.
+        marker = deletion_marker_db.read_account_deletion_marker(uid) or {}
+        if marker.get('wipe_job_id') != wipe_job_id or marker.get('wipe_status') != 'pending_deletion':
+            raise RuntimeError('deletion request was cancelled or replaced while it ran')
+        assert_account_deletion_permitted(uid)
+        return _account_deletion_result('pending_deletion', marker.get('wipe_due_at') or joined_due_at)
 
     dispatch_claimed = wipe_intent.get('dispatch_claimed') is True if isinstance(wipe_intent, dict) else False
     if not dispatch_claimed:
