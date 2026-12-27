@@ -11,6 +11,7 @@ import pytest
 import yaml
 from prometheus_client import CollectorRegistry
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import guarded_scan
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -24,7 +25,9 @@ FAMILIES = (
 
 def _keep_regex(profile):
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text(encoding='utf-8'))
-    keep = [rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep']
+    keep = [
+        rule for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling']) if rule['action'] == 'keep'
+    ]
     assert len(keep) == 1, profile
     return keep[0]['regex']
 

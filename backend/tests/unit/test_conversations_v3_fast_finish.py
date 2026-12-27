@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config import rollout_cohorts
 from database import _client as db_client
 from database import batch_pipeline_privacy
@@ -933,7 +934,7 @@ def test_a_started_pass_counts_no_skip(monkeypatch):
 def test_cloud_run_sync_scrapes_fast_finish_skips():
     # FC-metric-dropped-by-scrape-allowlist: a dropped counter reads as a healthy zero.
     profile = Path(__file__).resolve().parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml'
-    rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling'])
     (rule,) = [r for r in rules if r['action'] == 'keep' and r['sourceLabels'] == ['__name__']]
     for counter in (fast_finish.SKIPPED, fast_finish.OUTCOMES):
         samples = [s for family in counter.collect() for s in family.samples if s.name.endswith('_total')]

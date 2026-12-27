@@ -1,5 +1,6 @@
 """Round-one regressions for bounded builder work and projected read surfaces."""
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import conversations_v3_leases as leases
 
 from datetime import datetime, timedelta, timezone
@@ -1648,7 +1649,9 @@ def test_end_to_summary_is_split_by_how_the_conversation_ended_and_leaves_backen
     assert seen == ['auto', 'manual']
 
     config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
-    keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
+    keep = next(
+        rule for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling']) if rule['action'] == 'keep'
+    )
     for suffix in ('bucket', 'count', 'sum'):
         assert re.fullmatch(keep['regex'], f'omi_conversations_v3_end_to_summary_seconds_{suffix}')
 

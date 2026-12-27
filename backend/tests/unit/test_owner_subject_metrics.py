@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from models.memories import SubjectAttribution
 from models.transcript_segment import TranscriptSegment
 from tests.support.memory_process_conversation import pc  # noqa: F401  # pyright: ignore[reportUnusedImport]
@@ -134,7 +135,7 @@ def test_facts_about_someone_else_and_the_rollback_switch_are_not_counted(pc, mo
 @pytest.mark.parametrize('profile', ['sync', 'backend_sync', 'backend_integration'])
 def test_cloud_run_scrape_keeps_the_counter(profile):
     config = yaml.safe_load((BACKEND / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
-    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
     names = [rule for rule in rules if rule['sourceLabels'] == ['__name__']]
     matched = {rule['action'] for rule in names if re.fullmatch(rule['regex'], 'omi_memory_owner_subject_total')}
     assert matched == {'keep'}

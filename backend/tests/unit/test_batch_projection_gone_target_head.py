@@ -17,6 +17,7 @@ from google.api_core.exceptions import NotFound, ServiceUnavailable
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config.policy import ProjectionPolicy
 from database import batch_pipeline_source_reuse as reuse
 from database.batch_pipeline_privacy import PRIVACY_COLLECTION, BatchPrivacyBlocked, privacy_owner_key
@@ -662,7 +663,7 @@ def test_owner_walk_moves_past_a_gone_target_head_only_after_the_bound(chain):
 def test_park_counter_survives_every_cloud_run_scrape_filter(service, reason):
     config = yaml.safe_load((BACKEND / f'deploy/cloud_run_gmp_{service}.yaml').read_text())
     labels = {'__name__': PARKED._name + '_total', 'reason': reason}
-    for rule in config['spec']['endpoints'][0]['metricRelabeling']:
+    for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling']):
         value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
         matched = re.fullmatch(rule['regex'], value) is not None
         assert matched if rule['action'] == 'keep' else not matched, f'{service} drops the park counter'

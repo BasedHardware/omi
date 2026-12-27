@@ -15,6 +15,7 @@ import pytest
 import yaml
 from prometheus_client import CollectorRegistry, generate_latest
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database.batch_pipeline_store import FirestoreStore
 from database.jobstore.dual_store import DualStore
 from tests.unit.test_batch_pipeline_owner_chain_projection import ResultLog, projector_for
@@ -391,7 +392,9 @@ def test_a_paced_newest_only_pass_records_the_half_page_it_read(monkeypatch, ske
 @pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'])
 def test_shadow_families_survive_the_cloud_run_keep_filter(profile):
     backend = Path(__file__).resolve().parents[2]
-    rules = yaml.safe_load((backend / 'deploy' / profile).read_text())['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(
+        yaml.safe_load((backend / 'deploy' / profile).read_text())['spec']['endpoints'][0]['metricRelabeling']
+    )
     names = {sample.name for sample in shadow_series()}
     assert {f'{PREFIX}_{n}' for n in ('rows_total', 'owner_shard_total', 'owner_missing_total')} <= names
     assert f'{PREFIX}_leader_capacity_rows_total' in names

@@ -19,6 +19,7 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config import reliability_experiments
 from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS, Priority, priority_for
 from config.policy import BatchUnitPolicy
@@ -826,6 +827,6 @@ def test_a_promoted_unit_is_observed_under_its_own_label(monkeypatch, experiment
 
 def test_the_promotion_counter_leaves_the_upload_service():
     config = yaml.safe_load((BACKEND / 'deploy/cloud_run_gmp_sync.yaml').read_text())
-    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
     keep = next(rule for rule in rules if rule['action'] == 'keep')
     assert re.fullmatch(keep['regex'], 'omi_batch_pipeline_fresh_class_promotions_total')

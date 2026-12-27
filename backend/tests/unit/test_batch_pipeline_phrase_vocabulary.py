@@ -14,14 +14,12 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import keep_pattern
 from config import reliability_experiments
 from config.batch_pipeline_providers import provider_config
 from utils.observability.firestore_request_reads import trace_request_reads
 from diarizer import batch_pipeline_phrase_boost as pb
 from diarizer.batch_pipeline_models import ParakeetWords
-from tests.unit.test_batch_admission_stage_metric_is_scraped import (
-    _keep_regexes,  # pyright: ignore[reportPrivateUsage]
-)
 from tests.unit.test_batch_pipeline_admission import setup, tokens
 from tests.unit.test_batch_pipeline_phrase_boost import FakeBiasingASR, armed
 from tests.unit.test_batch_pipeline_worker import item, setup_worker
@@ -525,7 +523,7 @@ def test_asr_call_site_is_unchanged_without_an_armed_boost():
 
 def test_vocabulary_counter_survives_the_backend_integration_keep_rule():
     profile = Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_backend_integration.yaml'
-    regexes = [regex for doc in yaml.safe_load_all(profile.read_text()) for regex in _keep_regexes(doc)]
+    regexes = [keep_pattern(doc) for doc in yaml.safe_load_all(profile.read_text())]
     name = av.VOCABULARY._name + '_total'  # pyright: ignore[reportPrivateUsage]
     assert name == 'omi_batch_pipeline_admission_vocabulary_total'
     assert any(re.fullmatch(regex, name) for regex in regexes)

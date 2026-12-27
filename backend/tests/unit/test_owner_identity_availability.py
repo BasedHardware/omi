@@ -7,6 +7,7 @@ import re
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import owner_identity_availability as storage
 from models.transcript_segment import TranscriptSegment
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -160,7 +161,7 @@ def test_labels_are_closed_and_denominators_use_direct_gmp():
     )
     for profile in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
         config = yaml.safe_load((root / 'deploy' / profile).read_text())
-        rules = config['spec']['endpoints'][0]['metricRelabeling']
+        rules = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
 
         def kept(name):
             labels = {'__name__': name, 'component': ''}

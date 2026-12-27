@@ -22,6 +22,7 @@ from prometheus_client import CollectorRegistry, Counter, generate_latest
 import urllib3.exceptions
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import pinecone_partition_index as adapter
 from database import pinecone_query_metrics as metrics
 
@@ -431,7 +432,7 @@ def test_cloud_run_profiles_admit_meter_counters():
     )
     for profile in profiles:
         config = yaml.safe_load((root / 'deploy' / profile).read_text())
-        rules = config['spec']['endpoints'][0]['metricRelabeling']
+        rules = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
         for name in names:
             assert all(
                 re.fullmatch(rule['regex'], name)

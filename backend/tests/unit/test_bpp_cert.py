@@ -6,6 +6,7 @@ no mint or reuse with a missing, malformed, frozen or unreadable epoch,
 attempt-local acceptance with the commit budget, and pre-call rechecks.
 """
 
+import yaml
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import inspect
@@ -15,6 +16,7 @@ import fakeredis
 from google.api_core import exceptions as google_errors
 import pytest
 
+from scripts.check_prometheus_gmp_keep import keep_pattern
 from config import refactor_modes
 from database import batch_pipeline_privacy as privacy
 from database import batch_privacy_cert as cert
@@ -673,8 +675,7 @@ def test_cloud_run_scrapes_keep_the_drain_series():
         'cloud_run_gmp_sync.yaml',
         'cloud_run_gmp_backend_sync.yaml',
     ):
-        (line,) = [line for line in (root / config).read_text().splitlines() if 'privacy_ttl_cache_disabled' in line]
-        pattern = line.split('regex:', 1)[1].strip().strip("'")
+        pattern = keep_pattern(yaml.safe_load((root / config).read_text()))
         for name in ('bpp_global_epoch_seen', 'bpp_cert_inflight'):
             assert re.fullmatch(pattern, name), (config, name)
 
@@ -1001,8 +1002,7 @@ def test_cloud_run_scrapes_keep_the_certificate_metrics(config):
     from pathlib import Path
 
     text = (Path(__file__).resolve().parents[2] / 'deploy' / config).read_text()
-    (line,) = [line for line in text.splitlines() if 'privacy_ttl_cache_disabled' in line]
-    pattern = line.split('regex:', 1)[1].strip().strip("'")
+    pattern = keep_pattern(yaml.safe_load(text))
     for name in (
         'bpp_cert_decision_total',
         'bpp_cert_fallback_total',

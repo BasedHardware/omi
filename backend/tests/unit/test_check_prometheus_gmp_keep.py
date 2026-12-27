@@ -23,10 +23,23 @@ PROFILE = textwrap.dedent("""
       endpoints:
         - port: 9090
           metricRelabeling:
+            - action: labeldrop
+              regex: __tmp_omi_keep
+            - action: replace
+              sourceLabels: [__name__]
+              regex: 'omi_(batch_pipeline_.*|batch_admission_sample_window_total)'
+              targetLabel: __tmp_omi_keep
+              replacement: '1'
+            - action: replace
+              sourceLabels: [__name__]
+              regex: 'omi_sync_.*'
+              targetLabel: __tmp_omi_keep
+              replacement: '1'
             - action: keep
-              sourceLabels:
-                - __name__
-              regex: 'omi_(batch_pipeline_.*|sync_.*|batch_admission_sample_window_total)'
+              sourceLabels: [__tmp_omi_keep]
+              regex: '1'
+            - action: labeldrop
+              regex: __tmp_omi_keep
             - action: drop
               sourceLabels: [__name__]
               regex: 'omi_batch_pipeline_noisy_seconds_(bucket|sum|count)'
@@ -50,6 +63,81 @@ def _metrics(source: str):
 
 
 class PrometheusGmpKeepTest(unittest.TestCase):
+    def test_all_deployed_keep_scalars_are_literal(self):
+        profiles = list((BACKEND_DIR / 'deploy').glob('cloud_run_gmp_*.yaml'))
+        self.assertGreaterEqual(len(profiles), 4)
+        self.assertEqual([], check.profile_problems(BACKEND_DIR.parent))
+
+    def test_profile_budget_counts_utf8_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / 'backend/deploy/cloud_run_gmp_extra.yaml'
+            profile.parent.mkdir(parents=True)
+            text = PROFILE + '#é'
+            text += 'x' * (29491 - len(text.encode()))
+            profile.write_text(text, encoding='utf-8')
+            self.assertEqual([], check.profile_problems(root))
+            profile.write_text(text + 'x', encoding='utf-8')
+            (problem,) = check.profile_problems(root)
+            self.assertIn('29492 bytes exceeds 90% budget', problem)
+
+    def test_helper_must_be_cleared_before_and_after_matching(self):
+        clear = '        - action: labeldrop\n          regex: __tmp_omi_keep\n'
+        for pos in (PROFILE.index(clear), PROFILE.rindex(clear)):
+            with self.assertRaisesRegex(ValueError, '__tmp_omi_keep'):
+                check.profile_rules(PROFILE[:pos] + PROFILE[pos + len(clear) :])
+
+    def test_only_the_bucket_union_can_set_the_keep_label(self):
+        for change in ('replacement: 1', "replacement: '0'", "replacement: '1'\n          separator: ';'"):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'prefix bucket'):
+                check.profile_rules(PROFILE.replace("replacement: '1'", change, 1))
+
+    def _assert_rejected_keep(self, scalar):
+        self._assert_rejected_profile(
+            PROFILE.replace("'omi_(batch_pipeline_.*|batch_admission_sample_window_total)'", scalar)
+        )
+
+    def _assert_rejected_profile(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / 'backend/deploy/cloud_run_gmp_extra.yaml'
+            profile.parent.mkdir(parents=True)
+            profile.write_text(text, encoding='utf-8')
+            (problem,) = check.run(root)
+            self.assertIn(profile.name, problem)
+            self.assertIn('github.com/goccy/go-yaml v1.11.2', problem)
+
+    def test_double_quoted_keep_line_continuation_is_rejected(self):
+        self._assert_rejected_keep('"omi_first|\\\n            omi_second"')
+
+    def test_keep_backslash_space_is_rejected(self):
+        self._assert_rejected_keep(r"'omi_first|\ omi_second'")
+
+    def test_yaml_escaped_space_is_rejected_before_decoding(self):
+        self._assert_rejected_keep(r'"omi_first|\ omi_second"')
+
+    def test_merged_bucket_action_or_regex_cannot_hide_a_continuation(self):
+        continued = '"omi_sync_\\\n            .*"'
+        bucket = PROFILE.index('        - action: replace', PROFILE.index('        - action: replace') + 1)
+        end = PROFILE.index('        - action: keep', bucket)
+        for inherited in (False, True):
+            with self.subTest(inherited=inherited):
+                anchor = "bucket: &bucket {action: replace, sourceLabels: [__name__], targetLabel: __tmp_omi_keep, replacement: '1'"
+                rule = '        - <<: *bucket\n'
+                if inherited:
+                    anchor += ', regex: ' + continued
+                else:
+                    rule += '          regex: ' + continued + '\n'
+                self._assert_rejected_profile(anchor + '}\n' + PROFILE[:bucket] + rule + PROFILE[end:])
+
+    def test_drop_and_labeldrop_regexes_must_be_literal(self):
+        self._assert_rejected_profile(
+            PROFILE.replace("'omi_batch_pipeline_noisy_seconds_(bucket|sum|count)'", r"'omi_\ noisy'")
+        )
+        self._assert_rejected_profile(
+            PROFILE.replace('regex: __tmp_omi_keep', 'regex: "__tmp_omi_\\\n            keep"', 1)
+        )
+
     def test_pre_fix_vocabulary_counter_fails(self):
         found, unresolved = _metrics(PRE_FIX_VOCABULARY)
         self.assertEqual([], unresolved)
@@ -236,7 +324,7 @@ class PrometheusGmpKeepTest(unittest.TestCase):
             for path in check.SYNC_FAMILY_PROFILES:
                 (root / path).write_text(PROFILE, encoding='utf-8')
             if keep_dirs is not None:
-                extra = PROFILE.replace('action: keep', f'action: keep\n          keepDirs: {keep_dirs}')
+                extra = PROFILE.replace('action: drop', f'action: drop\n          keepDirs: {keep_dirs}')
                 (deploy / 'cloud_run_gmp_extra.yaml').write_text(extra, encoding='utf-8')
             # This fixture has no metric definitions to compare with the production baseline.
             with patch.object(check, 'findings', return_value=[]):

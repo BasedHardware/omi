@@ -15,6 +15,7 @@ from google.cloud.firestore_v1.document import DocumentReference
 from google.cloud.firestore_v1.base_document import DocumentSnapshot
 from google.cloud.firestore_v1.query import Query
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import released_memory_projection as projection
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
@@ -366,7 +367,7 @@ def test_last_read_preserves_mcp_source_prefix_without_head_reads(store):
 
 def test_sync_scrape_keeps_projection_and_existing_billing_authority_counters():
     config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
-    filters = config['spec']['endpoints'][0]['metricRelabeling']
+    filters = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
     for name in (
         'omi_memory_released_projection_total',
         'omi_firestore_billed_reads_by_caller_total',

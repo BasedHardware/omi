@@ -1,10 +1,12 @@
 """SCA-3508 site census: every batch privacy check is attributed to its site without extra reads."""
 
+import yaml
 import json
 from datetime import datetime, timezone
 
 import pytest
 
+from scripts.check_prometheus_gmp_keep import keep_pattern
 from database import batch_pipeline_privacy as privacy, privacy_check_metrics as metrics
 from database.batch_privacy_attempt import batch_privacy_attempt
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
@@ -178,8 +180,7 @@ def test_cloud_run_scrapes_keep_the_census(config):
     from pathlib import Path
 
     text = (Path(__file__).resolve().parents[2] / 'deploy' / config).read_text()
-    (line,) = [line for line in text.splitlines() if 'privacy_ttl_cache_disabled' in line]
-    pattern = line.split('regex:', 1)[1].strip().strip("'")
+    pattern = keep_pattern(yaml.safe_load(text))
     for name in (
         'bpp_check_total',
         'bpp_full_walk_reads_total',

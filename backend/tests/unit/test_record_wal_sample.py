@@ -16,6 +16,7 @@ from prometheus_client.parser import text_string_to_metric_families
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config import record_wal_sample as config
 from database import record_wal_sample as state
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -46,7 +47,7 @@ def test_dark_startup_exports_exact_revision_cap_zeros(monkeypatch, service, rev
     runpy.run_path(sampler.__file__)
 
     profile = Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml'
-    rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling'])
     exported = prometheus_client.generate_latest(registry).decode()
     samples = {}
     for family in text_string_to_metric_families(exported):

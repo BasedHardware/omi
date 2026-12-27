@@ -13,6 +13,7 @@ import yaml
 from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
+from scripts.check_prometheus_gmp_keep import effective_rules, keep_branches
 from utils.byok import BYOKMiddleware
 from utils.other import endpoints
 import utils.byok as byok
@@ -142,16 +143,18 @@ def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_co
     integration = yaml.safe_load((deploy / 'cloud_run_gmp_backend_integration.yaml').read_text())
     assert shared['spec']['targetLabels']['metadata'] == ['service']
     shared['spec']['targetLabels']['metadata'].append('revision')
-    keep = shared['spec']['endpoints'][0]['metricRelabeling'][0]
-    keep['regex'] = (
-        'list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
-        'omi_external_list_(http_requests|conversation_503)_total|' + keep['regex']
-    )
-    keep['regex'] = keep['regex'].replace(
-        '|batch_pipeline_.*|',
-        # SCA-5987: GPU authorize-compute runs only on integration, so only it keeps the stage split.
-        '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|batch_compute_admission_stage_seconds_(bucket|count|sum)|',
-        1,
+    shared_rules = effective_rules(shared['spec']['endpoints'][0].pop('metricRelabeling'))
+    integration_rules = effective_rules(integration['spec']['endpoints'][0].pop('metricRelabeling'))
+    assert integration_rules[1:] == shared_rules[1:]
+    assert sorted(keep_branches(integration_rules[0]['regex'])) == sorted(
+        keep_branches(shared_rules[0]['regex'])
+        + [
+            'list_read_(requests_total|documents_total|seconds_(bucket|sum|count))',
+            'omi_external_list_(http_requests|conversation_503)_total',
+            'omi_batch_realtime_webhook_dispatch_total',
+            # GPU authorize-compute runs only on integration.
+            'omi_batch_compute_admission_stage_seconds_(bucket|count|sum)',
+        ]
     )
     assert integration == shared
 

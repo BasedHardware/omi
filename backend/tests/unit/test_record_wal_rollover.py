@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config.record_audio import record_identity
 from database import batch_pipeline_reads, listen_batch_reconnect, record_wal_handoff as receipts, server_batch_audio
 from database.batch_pipeline_privacy import privacy_owner_key
@@ -949,7 +950,7 @@ def test_probe_metrics_reach_both_scrapers():
         cfg = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy' / profile).read_text())
         for counter in (probe._cpu, probe._bytes, attribution.ROLLOVER_PROBE):
             name = counter._name + '_total'
-            for rule in cfg['spec']['endpoints'][0]['metricRelabeling']:
+            for rule in effective_rules(cfg['spec']['endpoints'][0]['metricRelabeling']):
                 if rule['sourceLabels'] == ['__name__']:
                     assert bool(re.fullmatch(rule['regex'], name)) == (rule['action'] == 'keep')
 

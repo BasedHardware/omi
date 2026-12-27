@@ -14,6 +14,7 @@ from prometheus_client import REGISTRY, CollectorRegistry, generate_latest
 from prometheus_client.parser import text_string_to_metric_families
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.policy import BatchUnitPolicy
 from config.request_clock import HOLD_STATES, context_fields
@@ -530,7 +531,7 @@ def test_upload_metrics_forward_through_worker_multiprocess_exposition():
 def test_class_metrics_survive_every_cloud_run_relabel_rule(profile, metric):
     root = Path(__file__).resolve().parents[2]
     config = yaml.safe_load((root / 'deploy' / profile).read_text())
-    for rule in config['spec']['endpoints'][0]['metricRelabeling']:
+    for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling']):
         labels = {'__name__': metric}
         value = ';'.join(labels.get(name, '') for name in rule['sourceLabels'])
         matched = bool(re.fullmatch(rule['regex'], value))

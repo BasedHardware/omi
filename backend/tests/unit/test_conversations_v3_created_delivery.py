@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import conversations_v3 as store, conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 from utils.app_integrations import ExternalIntegrationFanoutError
@@ -269,7 +270,7 @@ def test_finalization_finish_does_not_claim_missing_stale_or_future_anchors(stri
 
 def test_cloud_run_sync_scrapes_finish_to_visible():
     profile = Path(__file__).resolve().parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml'
-    rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling'])
     (rule,) = [r for r in rules if r['action'] == 'keep' and r['sourceLabels'] == ['__name__']]
     names = {s.name for f in writers.metrics.FINISH_TO_VISIBLE.collect() for s in f.samples}
     assert {n for n in names if not n.endswith('_created')} == {
@@ -307,7 +308,7 @@ def test_manual_end_visibility_ignores_late_rewrite_resettlement(strict, monkeyp
 )
 def test_cloud_run_sync_scrapes_v3_processing_outcomes(counter, label_keys, outcomes):
     profile = Path(__file__).resolve().parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml'
-    rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling'])
     (rule,) = [r for r in rules if r['action'] == 'keep' and r['sourceLabels'] == ['__name__']]
     samples = [sample for family in counter.collect() for sample in family.samples if sample.name.endswith('_total')]
     assert {tuple(s.labels[key] for key in label_keys) for s in samples} == outcomes

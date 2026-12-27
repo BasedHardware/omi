@@ -21,6 +21,7 @@ from google.cloud.firestore_v1.types import document as firestore_document
 from google.cloud.firestore_v1.types import firestore as firestore_types
 from google.cloud.firestore_v1.types import query_profile
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config.batch_census import (
     COLLECTION,
     COLLECTION_GROUP,
@@ -1437,7 +1438,9 @@ def test_census_series_survive_the_sync_scrape_and_ingestion_allowlist():
     assert queried <= set(json.loads((MONITORING / 'metric-inventory.prod.json').read_text())['declared_metrics'])
 
     gmp = yaml.safe_load((REPO / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
-    keep = next(item for item in gmp['spec']['endpoints'][0]['metricRelabeling'] if item['action'] == 'keep')['regex']
+    keep = next(
+        item for item in effective_rules(gmp['spec']['endpoints'][0]['metricRelabeling']) if item['action'] == 'keep'
+    )['regex']
     for name in queried:
         assert re.fullmatch(keep, name), f'{name} is dropped by the sync GMP keep rule'
 
@@ -1561,7 +1564,7 @@ def test_hourly_age_families_fit_both_backend_sync_profiles():
     for profile in ('cloud_run_gmp_backend_sync.yaml', 'cloud_run_gmp_sync.yaml'):
         spec = yaml.safe_load((REPO / 'backend/deploy' / profile).read_text())['spec']
         for name in (metrics.OLDER_UNITS._name, metrics.AGE_OBSERVED_AT._name):
-            for rule in spec['endpoints'][0]['metricRelabeling']:
+            for rule in effective_rules(spec['endpoints'][0]['metricRelabeling']):
                 value = ';'.join(name if source == '__name__' else '' for source in rule['sourceLabels'])
                 assert bool(re.fullmatch(rule['regex'], value)) == (rule['action'] == 'keep')
 

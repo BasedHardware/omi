@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import conversations as db
 from config.merge_before_processing import already_processed
 from models.conversation_enums import ConversationSource
@@ -309,7 +310,7 @@ def test_cloud_run_scrape_keeps_the_counter(config_name, metric_name):
     config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy' / config_name).read_text())
     endpoint = config['spec']['endpoints'][0]
     labels = {'__name__': metric_name, 'component': ''}
-    for rule in endpoint.get('metricRelabeling', []):
+    for rule in effective_rules(endpoint.get('metricRelabeling', [])):
         value = ';'.join(labels.get(key, '') for key in rule['sourceLabels'])
         matches = re.fullmatch(rule['regex'], value) is not None
         assert not (rule['action'] == 'keep' and not matches)

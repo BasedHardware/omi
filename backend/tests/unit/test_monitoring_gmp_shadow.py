@@ -84,11 +84,22 @@ def test_inventory_includes_nested_panels_and_explicit_regex_blocker():
 def test_committed_inventory_is_current():
     committed = json.loads((s.MONITORING / 'gmp-query-migration-inventory.json').read_text())
     current = s.inventory()
-    # The totals only count the rows compared below. Two queued PRs that each add an
-    # alert merge the rows cleanly but leave a wrong or conflicting total.
-    del committed['counts'], current['counts']
+    assert 'counts' not in committed
     assert committed == current
     assert committed['combined_equals_split']
+
+
+def test_inventory_reports_counts_only_on_stdout(tmp_path, monkeypatch, capsys):
+    output = tmp_path / 'inventory.json'
+    monkeypatch.setattr('sys.argv', [str(SCRIPT), '--inventory', '--output', str(output)])
+    assert s.main() == 0
+    saved = json.loads(output.read_text())
+    assert 'counts' not in saved
+    rows = saved['consumers']
+    assert json.loads(capsys.readouterr().out)['counts'] == {
+        'query_consumers': len(rows),
+        'explicit_bridge': len([row for row in rows if row['scope'] == 'explicit-bridge']),
+    }
 
 
 def test_listen_zero_ready_pages_only_for_a_deployment_with_desired_replicas(tmp_path):

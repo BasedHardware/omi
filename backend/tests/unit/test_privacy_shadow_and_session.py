@@ -13,6 +13,7 @@ from google.api_core import exceptions
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import batch_pipeline_privacy as privacy, conversation_tombstones as tombstones
 from database import batch_privacy_write_cache as write_cache
 from database import fsr_read_cache as cache, legal_holds, privacy_check_metrics as metrics
@@ -472,7 +473,7 @@ def test_owner_shadow_error_classes_are_closed_and_kept_by_cloud_run(config_name
             'privacy_ttl_cache_disabled',
             'privacy_ttl_cache_switch_reads_total',
         ):
-            assert kept(metric, endpoint['metricRelabeling'])
+            assert kept(metric, effective_rules(endpoint['metricRelabeling']))
 
 
 def test_owner_candidate_can_exhaust_shared_artifact_deadline_after_live_allow(world, monkeypatch):

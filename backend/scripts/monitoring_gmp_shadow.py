@@ -109,10 +109,6 @@ def inventory(root=MONITORING):
         'source': 'repository, not live Grafana export',
         'combined_equals_split': combined_equal,
         'consumers': entries,
-        'counts': {
-            'query_consumers': len(entries),
-            'explicit_bridge': sum(e['scope'] == 'explicit-bridge' for e in entries),
-        },
     }
 
 
@@ -335,7 +331,15 @@ def main():
             raise Unproven('--local-url or --kube-context required')
         report = inventory() if args.inventory else run(args)
         Path(args.output).write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
-        print(json.dumps({'status': report.get('status', 'inventory'), 'output': args.output}))
+        summary = {'status': report.get('status', 'inventory'), 'output': args.output}
+        if args.inventory:
+            # Keep derived totals out of the file so independent consumer edits merge cleanly.
+            entries = report['consumers']
+            summary['counts'] = {
+                'query_consumers': len(entries),
+                'explicit_bridge': sum(e['scope'] == 'explicit-bridge' for e in entries),
+            }
+        print(json.dumps(summary))
         return 0 if args.inventory or report['status'] == 'matched' else 1
     except (Unproven, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         reason = str(exc) if isinstance(exc, Unproven) else 'invalid or unreadable input/output'

@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import conversation_tombstones
 from utils.other import playback_cache as cache
 from utils.sync import playback_build as build
@@ -537,7 +538,9 @@ def test_playback_write_metric_survives_sync_export_filter():
 
     config = yaml.safe_load((Path(__file__).parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
     keep = next(
-        rule['regex'] for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep'
+        rule['regex']
+        for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
+        if rule['action'] == 'keep'
     )
     assert re.fullmatch(keep, cache.PLAYBACK_WRITES._name + '_total')
     assert cache.PLAYBACK_WRITES._labelnames == ('outcome',)

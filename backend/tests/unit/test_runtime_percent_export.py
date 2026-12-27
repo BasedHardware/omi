@@ -15,6 +15,7 @@ import yaml
 from prometheus_client import CollectorRegistry, generate_latest
 from prometheus_client.parser import text_string_to_metric_families
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config import batch_pipeline_vendor_routing, directory_routing
 from config.policy import resolve_batch_policy
 from database import rollout_cohorts as store
@@ -271,7 +272,7 @@ def test_cloud_run_scrape_keeps_every_runtime_family(config_name):
     endpoint = config['spec']['endpoints'][0]
     assert endpoint['port'] == 9090 and endpoint['path'] == '/metrics'
     for name in ('omi_runtime_percent', 'omi_runtime_percent_source', 'omi_runtime_percent_read_error_seconds'):
-        for rule in endpoint['metricRelabeling']:
+        for rule in effective_rules(endpoint['metricRelabeling']):
             label_values = ';'.join({'__name__': name}.get(k, '') for k in rule['sourceLabels'])
             match = re.fullmatch(rule['regex'], label_values)
             assert (rule['action'] == 'keep' and match) or (rule['action'] == 'drop' and not match)

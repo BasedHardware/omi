@@ -1,7 +1,7 @@
 """New batch/sync Prometheus metrics must survive the sync-family GMP scrape allowlist.
 
 Cloud Run GMP scrapes each service through a ``RunMonitoring`` profile whose
-``metricRelabeling`` ``action: keep`` regex drops every series it does not name. Three
+``metricRelabeling`` buckets mark the union of metric names to keep before explicit drops. Three
 times a new metric shipped, had no production series, and the readback found nothing:
 
 - 677ea960cc6 (pre-fix tree f3bd102d065): ``omi_batch_admission_vocabulary_total`` fell
@@ -118,12 +118,55 @@ class Metric:
 Rules = list[tuple[str, re.Pattern[str]]]
 
 
+HELPER = '__tmp_omi_keep'
+MAX_PROFILE_BYTES = 32_768
+PROFILE_BUDGET = MAX_PROFILE_BYTES * 9 // 10
+
+
+def effective_rules(rules: list[dict]) -> list[dict]:
+    """Reduce the validated helper sequence to one name predicate followed by the original drops."""
+    clear = {'action': 'labeldrop', 'regex': HELPER}
+    keep = {'action': 'keep', 'sourceLabels': [HELPER], 'regex': '1'}
+    if not rules or rules[0] != clear:
+        raise ValueError(f'first rule must clear {HELPER} before matching exporter metrics')
+    patterns = []
+    for bucket in rules[1:]:
+        if bucket.get('action') != 'replace':
+            break
+        regex = bucket.get('regex')
+        if (
+            not isinstance(regex, str)
+            or not regex
+            or bucket
+            != {
+                'action': 'replace',
+                'sourceLabels': ['__name__'],
+                'regex': regex,
+                'targetLabel': HELPER,
+                'replacement': '1',
+            }
+        ):
+            raise ValueError(f'invalid {HELPER} metric prefix bucket')
+        patterns.append(regex)
+    end = 1 + len(patterns)
+    if not patterns or rules[end : end + 2] != [keep, clear]:
+        raise ValueError(f'expected metric prefix buckets, then keep and clear {HELPER}')
+    drops = rules[end + 2 :]
+    if any(rule.get('action') != 'drop' for rule in drops):
+        raise ValueError(f'only drop rules may follow {HELPER} cleanup')
+    return [{'action': 'keep', 'sourceLabels': ['__name__'], 'regex': '|'.join(patterns)}, *drops]
+
+
+def keep_pattern(document: dict) -> str:
+    return effective_rules(document['spec']['endpoints'][0]['metricRelabeling'])[0]['regex']
+
+
 def profile_rules(text: str) -> Rules:
     """``__name__`` keep/drop rules of a RunMonitoring profile, in order."""
     rules: Rules = []
     document = yaml.safe_load(text)
     for endpoint in document['spec']['endpoints']:
-        for rule in endpoint.get('metricRelabeling') or []:
+        for rule in effective_rules(endpoint['metricRelabeling']):
             if rule.get('action') in {'keep', 'drop'} and rule.get('sourceLabels') == ['__name__']:
                 rules.append((rule['action'], re.compile(str(rule['regex']))))
     return rules
@@ -611,6 +654,59 @@ def load_profiles(root: Path) -> dict[str, Rules]:
     return {path: profile_rules((root / path).read_text(encoding='utf-8')) for path in SYNC_FAMILY_PROFILES}
 
 
+def profile_problems(root: Path) -> list[str]:
+    """Require literal relabel regexes across all sidecar profiles, including non-sync ones.
+
+    github.com/goccy/go-yaml v1.11.2 is in the sidecar, outside our Go module. PyYAML
+    removes double-quoted backslash-newlines that the sidecar can turn into backslash-space.
+    Compare the source inside the quotes with PyYAML's decoded value before that evidence
+    is lost. This checks the escape/folding discrepancy offline without a Go dependency.
+    """
+
+    def regex_scalars(document):
+        # Compose preserves merge keys and aliases, including mappings defined outside the rules.
+        pending = [(document, False)]
+        seen = set()
+        while pending:
+            node, in_rules = pending.pop()
+            if (node, in_rules) in seen:
+                continue
+            seen.add((node, in_rules))
+            if isinstance(node, yaml.SequenceNode):
+                pending.extend((item, in_rules) for item in node.value)
+            elif isinstance(node, yaml.MappingNode):
+                for key, value in node.value:
+                    if in_rules and key.value == 'regex' and isinstance(value, yaml.ScalarNode):
+                        yield value
+                    pending.append((value, in_rules or key.value == 'metricRelabeling'))
+
+    problems = []
+    for profile in sorted((root / 'backend/deploy').glob('cloud_run_gmp_*.yaml')):
+        size = profile.stat().st_size
+        if size > PROFILE_BUDGET:
+            problems.append(
+                f'{profile.relative_to(root)}: {size} bytes exceeds 90% budget ({PROFILE_BUDGET} bytes '
+                f'of {MAX_PROFILE_BYTES}). Split or simplify the keep patterns.'
+            )
+        text = profile.read_text(encoding='utf-8')
+        document = yaml.compose(text, Loader=yaml.SafeLoader)
+        for scalar in regex_scalars(document):
+            raw = text[scalar.start_mark.index : scalar.end_mark.index]
+            if scalar.style in ("'", '"'):
+                raw = raw[1:-1]
+            if raw != scalar.value or re.search(r'\\\s', raw) or re.search(r'\\\s', scalar.value):
+                problems.append(
+                    f'{profile.relative_to(root)}:{scalar.start_mark.line + 1}: relabel regex must be literal '
+                    'with no YAML escapes, line continuations or backslash-space '
+                    '(github.com/goccy/go-yaml v1.11.2 can disagree with PyYAML)'
+                )
+        try:
+            profile_rules(text)
+        except (ValueError, re.error) as exc:
+            problems.append(f'{profile.relative_to(root)}: {exc}')
+    return problems
+
+
 def unused_keep_files(root: Path) -> list[str]:
     deploy = root / 'backend/deploy'
     files = sorted(deploy.rglob('*.keep'))
@@ -638,9 +734,11 @@ def unused_keep_files(root: Path) -> list[str]:
 
 
 def run(root: Path) -> list[str]:
+    problems = profile_problems(root)
+    if problems:
+        return problems
     profiles = load_profiles(root)
     defined: list[Metric] = []
-    problems: list[str] = []
     for package in METRIC_PACKAGES:
         for file in sorted((root / package).rglob('*.py')):
             source = file.read_text(encoding='utf-8')
@@ -661,10 +759,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     if args.check:
+        problems = profile_problems(args.root)
+        if problems:
+            print('\n'.join(problems), file=sys.stderr)
+            return 1
         profiles = load_profiles(args.root)
         for sample in args.check:
             print('\n'.join(coverage(profiles, sample)))
         return 0
+    for profile in sorted((args.root / 'backend/deploy').glob('cloud_run_gmp_*.yaml')):
+        size = profile.stat().st_size
+        print(
+            f'{profile.name}: {size}/{MAX_PROFILE_BYTES} bytes ({size / MAX_PROFILE_BYTES:.2%}), '
+            f'{PROFILE_BUDGET - size} bytes to 90% budget, {MAX_PROFILE_BYTES - size} bytes to limit'
+        )
     problems = run(args.root)
     for problem in problems:
         print(problem, file=sys.stderr)

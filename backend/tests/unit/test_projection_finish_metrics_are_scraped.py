@@ -22,6 +22,8 @@ from prometheus_client import REGISTRY
 
 import utils.batch_pipeline.metrics  # noqa: F401  (registers the counters)
 
+from scripts.check_prometheus_gmp_keep import effective_rules
+
 BACKEND = Path(__file__).resolve().parents[2]
 SYNC_PROFILE = BACKEND / 'deploy' / 'cloud_run_gmp_sync.yaml'
 SHARED_PROFILE = BACKEND / 'deploy' / 'cloud_run_gmp_sidecar.yaml'
@@ -34,7 +36,7 @@ FINISH_SAMPLES = (
 
 def _relabels(profile):
     config = yaml.safe_load(profile.read_text(encoding='utf-8'))
-    return config['spec']['endpoints'][0]['metricRelabeling']
+    return effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
 
 
 def _kept(name, relabels, component=''):

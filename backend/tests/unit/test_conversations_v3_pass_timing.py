@@ -10,6 +10,7 @@ import pytest
 import yaml
 from prometheus_client import REGISTRY
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from utils.conversations.v3 import handoff, pass_timing
 
 BACKEND = Path(__file__).parents[2]
@@ -121,6 +122,10 @@ def test_the_builder_pass_marks_every_stage_in_order():
 @pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'])
 def test_the_histogram_survives_the_sync_scrape_allow_list(profile):
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
-    rules = [rule['regex'] for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep']
+    rules = [
+        rule['regex']
+        for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
+        if rule['action'] == 'keep'
+    ]
     for suffix in ('bucket', 'count', 'sum'):
         assert any(re.fullmatch(rule, f'{METRIC}_{suffix}') for rule in rules)

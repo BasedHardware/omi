@@ -23,6 +23,7 @@ from prometheus_client import REGISTRY
 import utils.llm.notes_agent  # noqa: F401
 import utils.llm.notes_agent_serving  # noqa: F401
 import utils.llm.shaped_agent  # noqa: F401
+from scripts.check_prometheus_gmp_keep import effective_rules
 from utils.observability import memory_call_reuse
 import utils.sync.repeat_work_metrics  # noqa: F401
 
@@ -41,7 +42,7 @@ EXCLUDED: set[str] = set()
 
 def _relabels(profile):
     config = yaml.safe_load(profile.read_text(encoding='utf-8'))
-    return config['spec']['endpoints'][0]['metricRelabeling']
+    return effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
 
 
 def _kept(name, relabels, component=''):

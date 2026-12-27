@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config.policy import BatchUnitPolicy
 from utils.batch_pipeline import intake_support
 from utils.stt import batch_language as lid
@@ -413,7 +414,7 @@ def test_language_metrics_survive_the_actual_sync_export_allowlist():
     from utils.batch_pipeline.language_metrics import ROUTES, SAMPLE_WINDOWS
 
     source = Path(__file__).parents[3] / 'backend/deploy/cloud_run_gmp_sync.yaml'
-    relabeling = yaml.safe_load(source.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    relabeling = effective_rules(yaml.safe_load(source.read_text())['spec']['endpoints'][0]['metricRelabeling'])
     keep = next(rule['regex'] for rule in relabeling if rule['action'] == 'keep')
     for collector in (ROUTES, SAMPLE_WINDOWS, lid.DETECTIONS, lid.PROBE_SECONDS):
         assert re.fullmatch(keep, collector._name + '_total')
@@ -428,7 +429,7 @@ def test_language_gate_and_vendor_guard_metrics_survive_the_sync_export_allowlis
     from utils.stt import language_gate, vendor_guard
 
     source = Path(__file__).parents[3] / 'backend/deploy/cloud_run_gmp_sync.yaml'
-    relabeling = yaml.safe_load(source.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    relabeling = effective_rules(yaml.safe_load(source.read_text())['spec']['endpoints'][0]['metricRelabeling'])
     keep = next(rule['regex'] for rule in relabeling if rule['action'] == 'keep')
     for counter in (
         language_gate.SELF_REQUESTS,

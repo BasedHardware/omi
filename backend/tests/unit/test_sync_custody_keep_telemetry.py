@@ -10,6 +10,7 @@ import string
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import keep_pattern
 from config.sync_finalize import (
     ADMISSIONS,
     COHORTS,
@@ -185,17 +186,6 @@ NAMES = (
 )
 
 
-def _keep_regexes(node):
-    if isinstance(node, dict):
-        if node.get('action') == 'keep' and isinstance(node.get('regex'), str):
-            yield node['regex']
-        for value in node.values():
-            yield from _keep_regexes(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from _keep_regexes(value)
-
-
 @pytest.mark.parametrize(
     'profile',
     [
@@ -207,7 +197,9 @@ def _keep_regexes(node):
 )
 def test_cloud_run_profiles_keep_all_counters_wherever_they_keep_the_bridge_counters(profile):
     docs = list(yaml.safe_load_all((BACKEND / 'deploy' / profile).read_text()))
-    keeping = [r for doc in docs for r in _keep_regexes(doc) if re.fullmatch(r, 'omi_sync_bridge_retraction_total')]
+    keeping = [
+        pattern for pattern in map(keep_pattern, docs) if re.fullmatch(pattern, 'omi_sync_bridge_retraction_total')
+    ]
     assert keeping, f'{profile} no longer keeps the bridge counters; update this test'
     for regex in keeping:
         for name in NAMES:
