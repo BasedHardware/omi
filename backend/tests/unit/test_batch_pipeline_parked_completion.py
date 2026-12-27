@@ -160,9 +160,10 @@ def recover_parked(client, binding, recovery, projector):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('case,expected', [('recovering', 4), ('due', 15)])
+@pytest.mark.parametrize('case,expected', [('recovering', 4), ('deleted', 2), ('due', 15)])
 async def test_repeat_visit_reads_and_recovery(setup, parked, monkeypatch, case, expected):
     client, _, binding, _, _, recovery = setup
+    good = row(client, 'results', 'good')
     if case == 'recovering':
         binding = replace(binding, segment_ids=(*binding.segment_ids, 'pending'))
         pending = deepcopy(row(client))
@@ -172,6 +173,12 @@ async def test_repeat_visit_reads_and_recovery(setup, parked, monkeypatch, case,
         for sid in binding.segment_ids:
             row(client, sid=sid)['projection_binding'] = asdict(binding)
         ledger_row(client, binding)['batch_pipeline']['segment_ids'] = list(binding.segment_ids)
+    elif case == 'deleted':
+        good['projection'].update(conversation_id='donor', created=True)
+        good.update(hold_fields(good, 100, async_projection=True))
+        conversations = ('users', binding.owner_id, 'conversations')
+        client.rows[(*conversations, 'donor')] = {'deleted': True, 'sync_merged_into': 'target'}
+        client.rows[(*conversations, 'target')] = {'deleted': True}
 
     before = deepcopy(row(client))
     parked.complete_content('good', binding)
@@ -201,6 +208,9 @@ async def test_repeat_visit_reads_and_recovery(setup, parked, monkeypatch, case,
     assert increments(client) == ([3] if case == 'due' else [])
     if case == 'recovering':
         assert row(client, 'results', 'good')['projection_state'] == 'ready'
+    if case == 'deleted':
+        assert ledger_row(client, binding)['status'] == 'processing'
+        fair_use.record_speech_ms.assert_not_called()
     retention.expire_completed_segment.assert_not_called()
 
     if case == 'recovering':
@@ -213,6 +223,9 @@ async def test_repeat_visit_reads_and_recovery(setup, parked, monkeypatch, case,
         )
         ready['projection']['speech_seconds'] = 1
         client.rows[('batch_pipeline_prod_results', 'pending')] = ready
+    elif case == 'deleted':
+        # Targeted retries bypass discovery hints and recheck a restored destination.
+        client.rows[(*conversations, 'target')]['deleted'] = False
     parked.complete_content('good', binding)
     initial = 4 if case == 'recovering' else 3
     assert increments(client) == [initial]
@@ -220,3 +233,16 @@ async def test_repeat_visit_reads_and_recovery(setup, parked, monkeypatch, case,
     assert ledger_row(client, binding)['status'] == 'completed'
     assert increments(client) == [initial, 2]
     assert ledger_row(client, binding)['usage_steps'] == [0.0, initial, initial + 2]
+
+
+def test_missing_output_does_not_suppress_the_next_discovery(setup, parked):
+    client, _, binding, *_ = setup
+    good = row(client, 'results', 'good')
+    good.update(hold_fields(good, 100, async_projection=True))
+    good['projection'].update(conversation_id='missing', created=True)
+    parked.complete_content('good', binding)
+    assert not skipped(client, binding)
+    assert not increments(client)
+    client.rows[('users', binding.owner_id, 'conversations', 'missing')] = {'deleted': False}
+    parked.complete_content('good', binding)
+    assert increments(client) == [3]

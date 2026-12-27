@@ -718,7 +718,7 @@ class ProjectionStore:
             settled = session.entry.get('projection_state') == 'ready' and partial_matches(session.ledger, held)
             if parked and not unsettled and not parked_settled and not settled:
                 # Leave the follow-up due until the partial and its usage have committed.
-                return None, {}
+                return held, None
             writes = []
             if (
                 held
@@ -769,10 +769,10 @@ class ProjectionStore:
             return False, {}
 
         held, field_diffs = self.run(commit, policy=policy)
-        if held is None:
+        if field_diffs is None:
             # Never run accounting in a retryable transaction. Re-read all siblings
             # after settlement in case a parked job has since resumed.
-            if settle_parked is None or not settle_parked(binding):
+            if settle_parked is None or not settle_parked(binding, held):
                 return False
             parked_settled = True
             held, field_diffs = self.run(commit, policy=policy)

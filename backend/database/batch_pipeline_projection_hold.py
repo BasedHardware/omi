@@ -13,7 +13,10 @@ A held upload's follow-up attempt cannot close anything until a sibling changes.
 """
 
 import math
+from threading import Lock
 from typing import Any, Callable
+
+from cachetools import TTLCache
 
 from config.policy import ProjectionPolicy
 from config.policy.kill_switches import kill_switch
@@ -28,6 +31,17 @@ from utils.sync import capture_end
 
 HOLD_UNCHANGED_SKIP_ENV = 'BATCH_PIPELINE_PROJECTION_HOLD_UNCHANGED_SKIP_ENABLED'
 SETTLED_STATES = frozenset({'persisted', 'ready'})
+
+
+# A deleted output blocks partial publication. Remember only that refusal, locally,
+# until a sibling recovers or the hint expires. Targeted wakes always check live.
+_deleted_outputs = TTLCache(maxsize=4096, ttl=3600)
+_deleted_lock = Lock()
+
+
+def note_deleted_output(client, binding, held):
+    with _deleted_lock:
+        _deleted_outputs[client, binding] = held
 
 
 def hold_unchanged_skip_enabled() -> bool:
@@ -138,9 +152,13 @@ def completion_cannot_progress(
         return False  # Accounting can proceed: completion may commit.
     if not held:
         return True
+    unsettled = unsettled or (parked and recoverable)
+    if parked and not unsettled:
+        with _deleted_lock:
+            if _deleted_outputs.get((client, binding)) == held:
+                return True
     if changes:
         return False
-    unsettled = unsettled or (parked and recoverable)
     if parked and not unsettled:
         # Even an unchanged ready hint may predate parking or a sibling's recovery.
         ledger = sync_content_ledger_ref(client, binding.owner_id, binding.content_id).get().to_dict() or {}
