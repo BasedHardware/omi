@@ -20,6 +20,7 @@ from typing import Any
 from unittest.mock import patch
 
 from .disconnect import disconnect_at
+from .emitters import chat_events, diagnostic_objects, fair_use_metrics
 from .providers import ProviderStub
 from .recording_setup import (
     BACKEND_DIR as BACKEND_DIR,
@@ -34,6 +35,7 @@ from .recording_setup import (
     freeze_clock,
     parity_id as parity_id,
     parse_instant,
+    patch_chat_requests,
     seed_ids,
 )
 from .snapshot import SERVER_TIME, Emulator, changed_documents
@@ -74,6 +76,8 @@ def _seed_side_stores(given: dict, fake_redis) -> None:
     for key, scores in (given.get("redis_zsets") or {}).items():
         if scores:
             fake_redis.zadd(key, scores)
+    for key, entries in (given.get('redis_hashes') or {}).items():
+        fake_redis.hset(key, mapping=entries)
     if given.get('objects'):
         from fakes.storage import FakeStorageClient
 
@@ -141,6 +145,11 @@ def redis_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, An
         if key not in after:
             out[key] = None
     return out
+
+
+emitter('fair_use_metrics')(fair_use_metrics)
+emitter('diagnostic_objects')(diagnostic_objects)
+emitter('chat_events')(chat_events)
 
 
 @emitter('redis_changed')
@@ -343,7 +352,10 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
         install_firestore_meter()
         _count_query_shape(cost)
-        app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
+        env = given.get('env')
+        if unit == 'chat-data' and given.get('history_payload'):
+            env = {**(env or {}), 'OMI_FLAGS_FIRESTORE_PROJECT': project}
+        app, fake_redis = _hermetic_app(project, stub, blocked, unit, env)
         if unit == 'convwrite' and given.get('history_rule'):
             from utils import omi_flags
 
@@ -352,7 +364,12 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             omi_flags.snapshot = lambda: omi_flags.Snapshot(1, {key: flag})
             omi_flags.snapshot_age_seconds = lambda: 0.0
 
-        if unit in ('memory-list', 'convwrite') and ['Authorization', 'Bearer synthetic-owner'] in when['headers']:
+        if (
+            unit in ('memory-list', 'convwrite') and ['Authorization', 'Bearer synthetic-owner'] in when['headers']
+        ) or (
+            unit in ('dream-cohort', 'fair-use', 'device-diagnostics')
+            and ['Authorization', 'Bearer synthetic-uid-test-w1'] in when['headers']
+        ):
             # Only the external token verifier is stubbed. Exercise the real owner check.
             from unittest.mock import Mock
 
@@ -360,11 +377,30 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
             auth.verify_id_token = Mock(return_value={'uid': 'uid-test-w1'})
 
+        if unit == 'chat-data' and when['path'] == '/v2/messages/share':
+            from firebase_admin import auth
+
+            def directory_user(uid):
+                assert uid == 'uid-test-w1'
+                return SimpleNamespace(uid=uid, email=None, email_verified=False, phone_number=None,
+                                       display_name=given.get('firebase_name'), photo_url=None, disabled=False)
+
+            auth.get_user = directory_user
+
         # A seeded document's update time is a server timestamp too; under load seeding runs
         # seconds before the request, so the masked window starts here.
         seeded = time.time()
         emulator.clear()
         emulator.seed(given_documents(given))
+        if unit == 'chat-data' and given.get('history_payload'):
+            emulator.seed({
+                'omi_flags_meta/state': {'fields': {'version': {'integerValue': '1'}}},
+                'omi_flags/free-history-30d': {'fields': {
+                    'active': {'booleanValue': True},
+                    'rollout_percentage': {'integerValue': '100'},
+                    'payload': {'stringValue': given['history_payload']},
+                }},
+            })
         _seed_side_stores(given, fake_redis)
         before = emulator.dump()
         run = Run(case=case, project=project, app=app, fake_redis=fake_redis, emulator=emulator)
@@ -381,6 +417,7 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         baseline = set(threading.enumerate())
         started = time.time()
         with ExitStack() as stack:
+            patch_chat_requests(stack, unit, given)
             if unit == 'task-provider' and given.get('deletion_at_expiry_check'):
                 from utils import task_integrations_ops
 

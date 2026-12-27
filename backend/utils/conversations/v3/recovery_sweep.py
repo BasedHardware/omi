@@ -3,12 +3,16 @@
 import asyncio
 import json
 import logging
-from datetime import datetime
-from functools import lru_cache
+from datetime import datetime, timezone
+from functools import lru_cache, partial
 
+from config.conversations_v3 import multipart_transcript_reclamation_enabled
 from database import conversations_v3 as store
+from database import transcript_part_retirement
+from database._client import get_data_plane_firestore_client
 from database.redis_connection import create_bounded_redis_client
 from utils.conversations.v3 import metrics
+from utils.executors import db_executor, run_blocking
 from utils.observability.fallback import record_fallback
 from utils.sync.stage import redis_key
 
@@ -63,6 +67,49 @@ async def run_phase(phase, run):
         return failure(phase, error)
     metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels(phase, 'finished').inc())
     return failures or 0
+
+
+class SweepIncomplete(RuntimeError):
+    """Failed work stays owed for the next sweep."""
+
+
+async def open_client(get_client):
+    try:
+        async with asyncio.timeout(CLIENT_SECONDS):
+            return await run_blocking(db_executor, get_client)
+    except Exception as error:
+        failure('client', error)
+        raise SweepIncomplete('v3 sweep could not open the store') from error
+
+
+async def _sweep_transcript_parts(now, *, firestore_client=None, raise_on_error=False):
+    if not multipart_transcript_reclamation_enabled():
+        if raise_on_error:
+            raise SweepIncomplete('transcript part reclamation is disabled')
+        return
+    # run_phase expects a failure count, so discard the number of retired parts.
+    await run_blocking(
+        db_executor,
+        transcript_part_retirement.sweep_due_parts,
+        now,
+        firestore_client=firestore_client,
+        raise_on_error=raise_on_error,
+    )
+
+
+async def retire_parts(now):
+    """The full sweep treats retirement as best effort."""
+    try:
+        await _sweep_transcript_parts(now)
+    except Exception as error:
+        logger.warning('event=v3_transcript_retirement outcome=retry exception_type=%s', type(error).__name__)
+
+
+async def sweep_transcript_parts():
+    client = await open_client(get_data_plane_firestore_client)
+    run = partial(_sweep_transcript_parts, datetime.now(timezone.utc), firestore_client=client, raise_on_error=True)
+    if await run_phase('transcript_parts', run):
+        raise SweepIncomplete('transcript part sweep failed')
 
 
 @lru_cache(maxsize=1)
