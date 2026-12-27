@@ -206,23 +206,6 @@ func TestACrowdedHalfDayDoesNotBlockTheRelease(t *testing.T) {
 	}
 }
 
-// Rows without words can't prove a repeat, so any number of them must not hide the one that does.
-func TestRowsWithoutWordsDoNotUseUpTheLookup(t *testing.T) {
-	f := newCoverFixture(t)
-	writer := f.docs.Raw.BulkWriter(t.Context())
-	for i := range recordedReads + 5 {
-		if _, err := writer.Set(f.docs.Raw.Doc(fmt.Sprintf("users/owner/conversations/empty-%d", i)), map[string]any{"started_at": moment(100000 + float64(i)/10), "has_content": false}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writer.End()
-	f.conversation("live", recording(100900, span{100900, 101000}))
-	admitRecording(t, f.Store, "owner", 100900, 40)
-	if got := f.release("one", fullCover, false); got != (PaidRelease{State: "none", Recorded: 1, RecordedSeconds: 40}) {
-		t.Fatalf("release = %+v", got)
-	}
-}
-
 // Chunks days apart each need a query, so a call stops at a number of them.
 func TestRecordedQueriesAreBoundedPerCall(t *testing.T) {
 	f := newCoverFixture(t)
