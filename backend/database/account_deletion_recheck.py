@@ -241,22 +241,17 @@ def record_t7_recheck(
             status = RECHECK_STATUS_ERROR
         else:
             status = RECHECK_STATUS_PENDING
-        transaction.update(
-            doc_ref,
-            {
-                'post_delete_t7_check': check_result,
-                'post_delete_t7_status': status,
-                'post_delete_t7_attempts': attempts,
-                **(
-                    {'post_delete_t7_pending_residual_since': firestore.DELETE_FIELD}
-                    if status != RECHECK_STATUS_PENDING
-                    else {}
-                ),
-                'post_delete_t7_due_at': (
-                    ts + RECHECK_RETRY_DELAY if status == RECHECK_STATUS_PENDING else firestore.DELETE_FIELD
-                ),
-            },
-        )
+        patch: dict[str, Any] = {
+            'post_delete_t7_check': check_result,
+            'post_delete_t7_status': status,
+            'post_delete_t7_attempts': attempts,
+            'post_delete_t7_due_at': (
+                ts + RECHECK_RETRY_DELAY if status == RECHECK_STATUS_PENDING else firestore.DELETE_FIELD
+            ),
+        }
+        if status != RECHECK_STATUS_PENDING:
+            patch['post_delete_t7_pending_residual_since'] = firestore.DELETE_FIELD
+        transaction.update(doc_ref, patch)
         return status
 
     return str(run_transactional(client, _write, transient=True))
