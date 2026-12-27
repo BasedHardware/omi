@@ -1332,6 +1332,8 @@ class TasksStore: ObservableObject {
       incompleteTasks = surfaceItems(refreshedSurface)
       incompleteSurfaceState.syncFrom(surface: refreshedSurface)
       hasMoreIncompleteTasks = refreshedSurface.hasMoreNoDeadline
+      incompleteError = nil
+      hasLoadedIncomplete = true
       log("TasksStore: Refreshed UI after full sync - \(incompleteTasks.count) incomplete tasks")
     } catch {
       if isCurrent(lease) {

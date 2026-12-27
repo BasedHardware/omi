@@ -230,6 +230,31 @@ final class TasksStoreOwnerBoundaryTests: XCTestCase {
   }
 
   @MainActor
+  func testFullSyncClearsUnfinishedFirstPageErrorAfterSuccessfulReload() async {
+    let store = TasksStore.shared
+    await prepareOwnerBoundaryTest(store: store)
+    var operations = TasksStore.OwnerBoundOperations(
+      fetchIncompleteSurface: { _ in
+        .init(datedTasks: [], noDeadlineTasks: [], hasMoreNoDeadline: true)
+      },
+      loadIncomplete: { _ in [] }
+    )
+    await store.loadIncompleteTasks(allowInitialReconciliation: false, operations: operations)
+    XCTAssertNotNil(store.incompleteError)
+
+    operations.loadIncomplete = { _ in throw APIError.invalidResponse }
+    await store.reloadIncompleteTaskSurfaceAfterFullSync(operations: operations)
+    XCTAssertNotNil(store.incompleteError)
+    XCTAssertFalse(store.hasLoadedIncompleteTasks)
+
+    operations.loadIncomplete = { _ in [] }
+    await store.reloadIncompleteTaskSurfaceAfterFullSync(operations: operations)
+    XCTAssertNil(store.incompleteError)
+    XCTAssertTrue(store.hasLoadedIncompleteTasks)
+    XCTAssertTrue(store.incompleteTasks.isEmpty)
+  }
+
+  @MainActor
   func testFullSyncReloadPreservesExpandedNoDeadlineWindowAndAllDatedRows() async {
     let store = TasksStore.shared
     await prepareOwnerBoundaryTest(store: store)
