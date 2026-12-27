@@ -47,9 +47,10 @@ Python's `_validate_static_capabilities` checks the capabilities of a serving re
 | Custody harness | On the integrated C1 buffer, C2 store, owner fence and writer: heap per private-cloud socket with a 59 s 16 kHz window open while 64 drains are retained; 12 fence reads per committed window with regional routing off on the emulator (`omi_pushd_firestore_reads_total{op="custody_<kind>"}`, the owner's ceiling), with C2's token reads metered apart (`custody_token_<kind>`); release and settled abandon on real rows. | `TestPrivateCloudCustodyMemoryHarness`, `TestIntegratedCustodyReadsPerWindowAndRelease` |
 | Custody gates | `PUSHD_CUSTODY=live` refuses to start until `RECORD_PRODUCER_PROOF_COVERAGE=pusher,pushd`, so record seal repair lists pushd pods before a pushd producer token can exist (custody C0, SCA-8598 rev 5; the key is set only after C0 SERVING, its 24 h readback and the permanent floor). It refuses `LIVE_PRIVACY_LEASE=serve` and reads the existing Python framing, compression, record-close and PCM admission settings. Regional raw-live requires both `PUSHD_REGIONAL_RAW_LIVE=on` (default off) and `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true`, with a distinct `BUCKET_AUDIO_CANONICAL_REGIONAL`. | `TestRegionalRawLiveOptInLiftsOnlyItsOwnGate`, `TestLiveCustodyIsRefusedUntilProducerProofCoversPushd`, `TestLiveCustodyRefusesPythonCustodyFlagsItDoesNotPort` |
 
-The chart scrapes `GET /metrics` without credentials in every mode. Setting
-`METRICS_SECRET` requires the scraper to send the matching bearer token.
-`TestPythonMetricsRoute` checks configured-secret FastAPI responses including status, media
+For serve mode, provision `METRICS_SECRET` and configure the scraper to send the
+matching bearer token before rollout. Shadow and mirror retain the chart's
+unauthenticated scrape when the variable is unset.
+`TestPythonMetricsRoute` checks eleven FastAPI responses including status, media
 type and error JSON. The process series differ. Python’s names are in parentheses.
 `omi_pushd_active_ws_connections` (`pusher_active_ws_connections`),
 `omi_pushd_queue_drops_total` and `omi_pushd_queue_dropped_bytes_total` (same `queue`
@@ -70,7 +71,7 @@ the reference trace. Both runs include a deliberate retry-state mismatch to
 check that the comparison detects it.
 
 The [ordered requests](testdata/routes.json) exercise readiness, rejected and
-repeated drains, and liveness. The runner compares HTTP status, JSON body and
+repeated drains, and liveness. The runner compares HTTP status, media type, body bytes, length and
 drain state after each request. It loads just the Python route definitions
 with an isolated readiness gate, and calls Go's router with `httptest`.
 This covers neither service startup and middleware nor WebSocket delivery.
@@ -368,3 +369,61 @@ not claimed here.
 ## Socket queries
 
 `TestSocketQueryPython` replays Python admission results from `testdata/socket/queries.json`.
+From backend-go, use fresh local stores and the backend Python 3.11 environment.
+The paired runner checks the same queries against Uvicorn and a shadow Go process
+with live settings. It compares close codes, reasons and binary replies, verifies
+unchanged Firestore and Redis contents and an empty Postgres database, then writes
+the Python admission results. Both read one user document and two Redis keys or
+sets for an admitted peer with no apps, webhook or private cloud. Invalid queries
+and pod probes read no stores. Live custody has separate owner and token costs.
+
+## Shutdown and frame sizing
+
+```sh
+go build -o /tmp/pushd ./cmd/pushd
+scripts/with-postgres.sh scripts/with-redis.sh scripts/with-firestore.sh env PYTHONPATH=.:../backend:../backend/testing/e2e ../backend/.venv/bin/python -Bu cmd/pushd/testdata/socket/compare.py /tmp/pushd
+go test -race -count=5 -run 'TestCloseScan|TestResume' ./cmd/pushd
+go test -race -v -run '^$' -bench PodShutdown -benchtime=1x -timeout=12m ./cmd/pushd
+../backend/.venv/bin/python cmd/pushd/testdata/socket/memory.py /tmp/pushd
+```
+
+The scan test holds Clear open through dispatch and peer disconnect. The opt-in
+Go benchmark skips in short mode. Five loopback sockets send distinct audio for
+360 s, then go quiet through the real preStop request. Cancelling the signal
+context runs the SIGTERM path. The test checks the earliest allowed time for
+each successive 1012 and exact delivery to a recording sink, including partial
+tails. It does not model a load balancer or external sink outages.
+
+The Linux sizing run starts a fresh shadow process per cell. Each client sends
+one uncompressed binary 101 message including the 12-byte prefix. A ping between
+fragments confirms the server has read each payload before any client sends FIN.
+The table gives server VmHWM in KiB and the increase over startup RSS divided
+by the socket count, measured on Go 1.27.0 amd64. Client memory is separate.
+
+| Message limit | One socket peak | Increase | 200 sockets peak | Increase per socket |
+| --- | ---: | ---: | ---: | ---: |
+| 4 MiB | 32,108 | 12,716 | 1,985,656 | 9,830.3 |
+| 16 MiB | 58,248 | 38,700 | 7,013,024 | 34,968.2 |
+
+Both bursts exceed the 512 MiB chart limit. The serve admission calculation in
+`adapters.go` reserves 128 MiB plus custody and optional buffers. It omits the
+inbound message and assembly copies. Size for concurrent reads as well as live
+adapters before routing traffic. These samples are workload measurements, not bounds.
+
+| Socket or shutdown limit | Go default | pushd chart | Python pusher |
+| --- | --- | --- | --- |
+| Message | 16 MiB | 4 MiB | Uvicorn 16 MiB |
+| Concurrent sockets | 1,000 | 1,000 | No application cap or Uvicorn concurrency flag |
+| Inbound buffering | One message at a time | Same | Uvicorn queue of 32 |
+| Keepalive | No server pings | Same | 20 s ping and 20 s timeout |
+| Pod memory | 512 MiB serve admission input | 512 MiB hard limit | Production limit 3.5 GiB |
+| Closed drains | 64 | 64 | 32 default, 64 production |
+| preStop client timeout | 230 s | 230 s | Production curl 240 s plus 15 s fallback |
+| SIGTERM | 0 s socket grace, 75 s overall deadline | 10 s socket grace, 85 s overall | Uvicorn closes sockets on TERM, 90 s graceful timeout then lifespan cleanup |
+| Pod termination | No pod timer | 360 s minimum | Production 360 s, LB draining 240 s |
+
+Receive timeout (300 s), background drain (30 s), deregistration (20 s), jitter
+(180 s), acknowledgement wait (25 s) and four concurrent abandons agree.
+See `config.go`, `main.go`, `drain.go`, `drain_registry.go`, `deploy/pushd`,
+Python's `pusher/Dockerfile`, `routers/pusher.py`, `utils/ws_drain.py`,
+`utils/pusher_record_finish.py` and `charts/pusher/prod_omi_pusher_values.yaml`.
