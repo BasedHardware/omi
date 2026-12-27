@@ -849,7 +849,11 @@ class _ConversationsPageState extends State<ConversationsPage>
     // A cached account-wide live row can outlive a reconnect or a recording
     // rotation. A new pendant must earn its own status and transcript.
     final useLocal = context.select<CaptureProvider, bool>((capture) {
-      if (source == 'phone' || checking) return true;
+      if (checking) return true;
+      if (source == 'phone') {
+        // A fresh microphone recording must not inherit the account's previous live title.
+        return live == null || live.structured.title.trim().isEmpty || !capture.capturesLiveWindow(live);
+      }
       if (source == null) return false;
       if (!capture.pendantCaptureVerified || capture.isPaused || capture.pendantCaptureActionRequired) return true;
       final verified = capture.verifiedLiveServerRecordingId;

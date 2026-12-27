@@ -931,6 +931,26 @@ void main() {
     await _dispose(tester, home);
   });
 
+  testWidgets('the phone microphone shows its own live title only when the server names its recording', (tester) async {
+    final home = await _pumpHome(tester, v3: true, prepare: (h) {
+      h.capture.source = 'phone';
+      h.liveRecordingIds = ['capture-1'];
+      h.liveTitle = '';
+    });
+    expect(_placeholder, findsOneWidget);
+    home.liveTitle = 'Party plans';
+    await home.conversationsV3.refresh();
+    await tester.pump();
+    expect(find.text('Party plans'), findsOneWidget);
+    expect(_placeholder, findsNothing);
+    home.liveTitle = 'My birthday list';
+    await home.conversationsV3.refresh();
+    await tester.pump();
+    expect(find.text('Party plans'), findsNothing);
+    expect(find.text('My birthday list'), findsOneWidget);
+    await _dispose(tester, home);
+  });
+
   testWidgets('Today shows one heading, then the phone alert, live conversation and saved conversations',
       (tester) async {
     await withClock(Clock.fixed(_now), () async {
@@ -980,15 +1000,14 @@ void main() {
 
       expect(home.episodeCalls, 0, reason: 'a v3 account makes no episode calls');
 
-      // The current window keeps counting while the last line remains visible.
+      // A named window keeps counting until it has a current gist.
       final length = tester.widget<Text>(find.byKey(const Key('conversation_row_live_length')));
-      expect(length.data, startsWith('20m 0s · Priya'));
+      expect(length.data, 'Listening · 20m 0s');
       final previousClock = LiveRunningLength.now;
       addTearDown(() => LiveRunningLength.now = previousClock);
       LiveRunningLength.now = () => _now.add(const Duration(minutes: 3));
       await tester.pump(const Duration(minutes: 3));
-      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data,
-          startsWith('23m 0s · Priya'));
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, 'Listening · 23m 0s');
 
       // Home stays uncluttered: End lives on the live conversation's detail page, not on its row.
       expect(find.byKey(const Key('live_conversation_end')), findsNothing);
@@ -2360,17 +2379,38 @@ void main() {
     });
   });
 
-  testWidgets('a live title stays visible on Home and detail even with a stale title_at_end flag', (tester) async {
-    ReliabilityExperiments.overrideForTesting({'title_at_end'});
-    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+  testWidgets('only fresh speech from the matching capture hides a live gist before the next poll', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final preview = _HeardOnPhone();
+      addTearDown(preview.dispose);
+      final home = await _pumpHome(tester, v3: true, prepare: (h) {
+        h.capture.heardOnPhone = preview;
+      });
+      final live = home.conversationsV3.live!;
+      live.structured.overview = 'Confirm the speaker list';
+      home.capture.ping();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Confirm the speaker list'), findsOneWidget);
+      preview.say('new', 'One more thing', _now);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Confirm the speaker list'), findsOneWidget, reason: 'another device');
+      home.capture.verifiedLiveServerRecordingId = 'rec-1';
+      home.capture.ping();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Launch checklist'), findsOneWidget);
+      expect(find.text('Listening · 20m 0s'), findsOneWidget);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('a live title stays visible on Home and detail', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final home = await _pumpHome(tester, v3: true);
       expect(home.liveTitle, 'Launch checklist');
 
       final live = find.byKey(const ValueKey('live-1'));
       expect(find.descendant(of: live, matching: find.text('Launch checklist')), findsOneWidget);
-      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data,
-          startsWith('20m 0s · Priya'));
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, 'Listening · 20m 0s');
 
       await tester.tap(live);
       await tester.pump();

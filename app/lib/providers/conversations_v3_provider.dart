@@ -348,11 +348,11 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   Stream<SummaryWaitAnswer> get summaryAnswers => _summaryAnswers.stream;
 
   /// The account's open conversation as of the last live read, whatever the finish bookkeeping shows.
-  String? get openConversationId => _live?.id;
+  String? get openConversationId => liveOrEnding?.id;
 
   /// The open conversation made from [recordingId], when the last live read knows it.
   String? liveWindowIdFor(String recordingId) {
-    final live = _live;
+    final live = liveOrEnding;
     if (live == null) return null;
     return live.id == recordingId || live.v3?.recordingIds.contains(recordingId) == true ? live.id : null;
   }
@@ -499,8 +499,10 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     _owner = uid;
     _endTitles.clear();
     _endedAt = null;
+    final hadLive = _live != null;
     _live = null;
     _reading = null;
+    if (hadLive) notifyListeners();
   }
 
   /// One read of the switch and the live conversation; concurrent callers share it.
@@ -509,6 +511,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   /// the in-flight one may finish, and the next visible frame refreshes once.
   Future<void> refresh() {
     _ensureOwner();
+    if (!v3) return Future.value();
     if (!_inForeground) {
       _ensureLifecycle();
       _refreshOnResume = true;
@@ -518,7 +521,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     }
     final pending = _reading;
     if (pending != null) return pending;
-    final read = _read();
+    final read = _read(_owner);
     _reading = read;
     // Only this read clears its slot: an account switch may already have started the next one.
     return read.whenComplete(() {
@@ -526,14 +529,21 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     });
   }
 
-  Future<void> _read() async {
-    final owner = _owner;
+  Future<void> _read(String owner) async {
     final result = await _fetchLive();
-    if (_disposed || owner != _uid()) return;
+    if (_disposed || owner != _owner || owner != _uid()) return;
     final wasLive = _live;
     switch (result) {
       case ApiSuccess(:final data):
-        _live = data.conversation;
+        final row = data.conversation;
+        _live = row != null &&
+                !row.isMergedDonor &&
+                !row.deleted &&
+                !row.discarded &&
+                (row.v3?.tileState == ConversationTileState.live ||
+                    (row.v3?.tileState == null && row.status == ConversationStatus.in_progress))
+            ? row
+            : null;
         if (_finishRow != null) _bindFinishToLive();
         if (_live != null &&
             _live!.id != _finishLiveId &&
@@ -556,6 +566,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     return a.id == b.id &&
         a.structured.title == b.structured.title &&
         a.structured.overview == b.structured.overview &&
+        a.isLocked == b.isLocked &&
         a.v3?.tileState == b.v3?.tileState &&
         a.v3?.homeHidden == b.v3?.homeHidden &&
         listEquals(a.v3?.recordingIds, b.v3?.recordingIds) &&

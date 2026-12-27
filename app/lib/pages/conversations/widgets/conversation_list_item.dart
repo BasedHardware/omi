@@ -33,6 +33,7 @@ import 'package:omi/pages/on_device/on_device_provenance_section.dart';
 import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/held_audio/processing_backlog_view.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversation_task_presence_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -195,6 +196,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   int _visualSignature(ServerConversation conversation) => Object.hashAll([
         conversation.structured.title,
+        if (widget.fromHomeLiveSlot) conversation.structured.overview,
         conversation.structured.emoji,
         conversation.structured.category,
         conversation.status,
@@ -765,6 +767,28 @@ class _ConversationListItemState extends State<ConversationListItem> {
   /// The same length the detail page shows (`OmiDuration.compact`, hub audit #15).
   bool get _isLive => conversationIsLiveIn(context, widget.conversation);
 
+  String? _livePreview(BuildContext context, ServerConversation conversation, String duration,
+      {required bool unnamed}) {
+    if (unnamed) {
+      final latest = conversation.transcriptSegments.reversed
+          .map((segment) => segment.text.trim())
+          .where((text) => text.isNotEmpty)
+          .firstOrNull;
+      return latest == null ? null : [if (duration.isNotEmpty) duration, latest].join(' · ');
+    }
+
+    // The server clears the gist on new words. This phone can hear them before the next
+    // live poll. Only its own recording can override the server's last-word clock.
+    final end = conversation.finishedAt;
+    final overview = conversation.structured.overview.trim();
+    if (overview.isEmpty || end == null) return null;
+    final cutoff = LiveRunningLength.now().subtract(const Duration(seconds: 5));
+    if (end.isAfter(cutoff)) return null;
+    final capture = context.read<CaptureProvider?>();
+    if (capture != null && capture.capturesLiveWindow(conversation) && capture.heardSpeechSince(cutoff)) return null;
+    return overview.replaceAll('\n', ' ');
+  }
+
   /// A v3 row that is not done shows one quiet line where its time goes: "Listening · 11m",
   /// "Transcribing…" or "Writing summary…". It cross-fades in place as the conversation moves on.
   Widget _buildMetaOrStatus(BuildContext context, {required bool paused}) {
@@ -785,21 +809,10 @@ class _ConversationListItemState extends State<ConversationListItem> {
             }
             Widget line(BuildContext context, String duration) {
               final conversation = widget.conversation;
+              final unnamed = awaitsLiveTitle(conversation, title: conversation.structured.title.decodeString);
               if (widget.fromHomeLiveSlot && !conversation.isLocked) {
-                final latest = conversation.transcriptSegments.reversed
-                    .map((segment) => segment.text.trim())
-                    .where((text) => text.isNotEmpty)
-                    .firstOrNull;
-                // An open window's finishedAt is the last speech time, even on a compact
-                // live read without transcript segments. The live clock already ticks in silence.
-                final end = conversation.finishedAt;
-                final overview = conversation.structured.overview.trim();
-                final quiet = end != null && LiveRunningLength.now().difference(end) >= const Duration(seconds: 5);
-                final showGist = quiet && overview.isNotEmpty && !awaitsLiveTitle(conversation);
-                if (showGist || latest != null) {
-                  final preview = showGist
-                      ? overview.replaceAll('\n', ' ')
-                      : [if (duration.isNotEmpty) duration, latest].join(' · ');
+                final preview = _livePreview(context, conversation, duration, unnamed: unnamed);
+                if (preview != null) {
                   return Text(preview,
                       key: const Key('conversation_row_live_length'),
                       style: style,
@@ -807,7 +820,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
                       overflow: TextOverflow.ellipsis);
                 }
               }
-              if (awaitsLiveTitle(widget.conversation, title: widget.conversation.structured.title.decodeString)) {
+              if (unnamed) {
                 return Text([l10n.live, if (duration.isNotEmpty) duration].join(' · '),
                     key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
               }

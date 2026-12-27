@@ -22,7 +22,6 @@ import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/widgets/transcript.dart';
 
 import '../../integration_test/visual_audit/fakes.dart';
@@ -70,7 +69,7 @@ ServerConversation _party(String state, {String overview = _gist}) {
     'v3_recording_ids': ['party-recording'],
     'structured': {
       'title': short || before ? '' : _title,
-      'overview': short || before ? '' : overview,
+      'overview': short || before || state == '2-talking' ? '' : overview,
       'emoji': done ? '🎂' : ''
     },
     'transcript_segments': [
@@ -99,7 +98,7 @@ ServerConversation _party(String state, {String overview = _gist}) {
 }
 
 Future<ConversationsV3Provider> _home(WidgetTester tester, ServerConversation item, Brightness theme, Size size,
-    {ServerConversation Function()? readLive}) async {
+    {ServerConversation? Function()? readLive}) async {
   final live = item.status == ConversationStatus.in_progress;
   final rows = [
     if (!live) item,
@@ -119,9 +118,18 @@ Future<ConversationsV3Provider> _home(WidgetTester tester, ServerConversation it
         'status': 'completed',
       }),
   ];
-  final v3 = ConversationsV3Provider(
-      fetchLive: () async =>
-          ApiSuccess(ConversationsLiveRead(v3: true, conversation: live ? readLive?.call() ?? item : null)));
+  // Home gets the compact live response. Only the detail request carries transcript text.
+  final v3 = ConversationsV3Provider(fetchLive: () async {
+    final current = readLive != null
+        ? readLive()
+        : live
+            ? item
+            : null;
+    return ApiSuccess(ConversationsLiveRead.fromGeneratedWireJson({
+      'v3': true,
+      'conversation': current?.toJson()?..remove('transcript_segments'),
+    }));
+  });
   await v3.refresh();
   final list = seededHomeConversationProvider(items: rows)..conversationDetailsFetcherOverride = (_) async => item;
   final apps = AppProvider();
@@ -177,19 +185,12 @@ void main() {
     AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => true));
   });
   tearDown(AgentCardGate.resetInstance);
-  tearDown(() => ReliabilityExperiments.overrideForTesting(null));
 
   for (final theme in [Brightness.light, Brightness.dark]) {
     for (final size in [_full, _small]) {
-      for (final state in [
-        if (size == _full) 'before',
-        '1-ended',
-        '2-talking',
-        if (size == _full) ...['3a-writing', '3b-finished', '4-short']
-      ]) {
+      for (final state in ['before', '1-ended', '2-talking', '3a-writing', '3b-finished', '4-short']) {
         final name = '$state${size == _small ? '-small' : ''}-${theme.name}';
         testWidgets(name, (tester) async {
-          ReliabilityExperiments.overrideForTesting(state == 'before' ? {'title_at_end'} : {});
           final item = _party(state);
           final now = _start.add(Duration(
               seconds: switch (state) {
@@ -211,14 +212,14 @@ void main() {
             await captureRenderFrame(tester, name);
             switch (state) {
               case 'before':
-                expect(find.text('12m 24s · $_last'), findsOneWidget);
+                expect(find.text('Live · 12m 24s'), findsOneWidget);
               case '1-ended':
                 expect(find.text(_gist), findsOneWidget);
                 final line = tester.renderObject<RenderParagraph>(find.text(_gist));
                 expect(line.didExceedMaxLines, size == _small);
                 expect(find.byKey(const Key('conversation_tile_live')), findsOneWidget);
               case '2-talking':
-                expect(find.text('13m 6s · $_more'), findsOneWidget);
+                expect(find.text('Listening · 13m 6s'), findsOneWidget);
               case '3a-writing':
                 expect(find.byKey(const Key('conversation_tile_writing')), findsOneWidget);
                 expect(find.text('Writing summary…'), findsOneWidget);
@@ -226,7 +227,7 @@ void main() {
                 expect(find.text('🎂'), findsOneWidget);
                 expect(find.textContaining(' · 13m'), findsOneWidget);
               case '4-short':
-                expect(find.text('20s · $_brief'), findsOneWidget);
+                expect(find.text('Live · 20s'), findsOneWidget);
             }
             await tester.pumpWidget(const SizedBox.shrink());
           });
@@ -245,7 +246,7 @@ void main() {
       final provider = await _home(tester, item, Brightness.light, _full, readLive: () => item);
       final row = find.byKey(const Key('conversation_row_live_length'));
       String? line() => tester.widget<Text>(row).data;
-      expect(line(), '12m 24s · $_last');
+      expect(line(), 'Listening · 12m 24s');
       item = _party('1-ended');
       await provider.refresh();
       await tester.pump();
@@ -256,29 +257,71 @@ void main() {
       now = _start.add(const Duration(minutes: 13, seconds: 6));
       await provider.refresh();
       await tester.pump();
-      expect(line(), '13m 6s · $_more');
-      now = now.add(const Duration(seconds: 4));
-      await tester.pump(const Duration(seconds: 4));
-      expect(line(), '13m 10s · $_more');
-      now = now.add(const Duration(seconds: 1));
+      expect(line(), 'Listening · 13m 6s');
+      now = now.add(const Duration(minutes: 1));
       await tester.pump(const Duration(seconds: 1));
-      expect(line(), _gist);
-      expect(find.text(_title), findsOneWidget);
+      expect(line(), 'Listening · 14m 6s', reason: 'the old gist is no longer current');
+      item = _party('2-talking')
+        ..structured.title = 'Party supplies'
+        ..structured.overview = 'Pick up the balloons on Friday';
+      await provider.refresh();
+      await tester.pump();
+      expect(line(), 'Pick up the balloons on Friday');
+      expect(find.text('Party supplies'), findsOneWidget);
+      expect(find.text(_title), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   });
 
-  testWidgets('a compact live read needs only the last speech time to show the gist', (tester) async {
-    await withClock(Clock.fixed(_start.add(const Duration(minutes: 12, seconds: 24))), () async {
-      var item = _party('before').withTranscriptSegments([]);
-      final provider = await _home(tester, item, Brightness.light, _full, readLive: () => item);
+  testWidgets('a remote gist waits for five quiet seconds on the live clock', (tester) async {
+    var now = _start.add(const Duration(minutes: 12, seconds: 23));
+    final oldNow = LiveRunningLength.now;
+    LiveRunningLength.now = () => now;
+    addTearDown(() => LiveRunningLength.now = oldNow);
+    await withClock(Clock(() => now), () async {
+      await _home(tester, _party('1-ended'), Brightness.light, _full);
+      expect(find.text('Listening · 12m 23s'), findsOneWidget);
+      now = now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text(_gist), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  testWidgets('the next live poll names the same card, then a listed successor beats a stale live read',
+      (tester) async {
+    await withClock(Clock.fixed(_start.add(const Duration(minutes: 13, seconds: 24))), () async {
+      ServerConversation? item = _party('before');
+      var reads = 0;
+      final provider = await _home(tester, item, Brightness.light, _full, readLive: () {
+        reads++;
+        return item;
+      });
+      final row = find.byKey(const ValueKey('party'));
+      final bounds = tester.getRect(row);
+      final list = tester.element(row).read<ConversationProvider>();
       expect(find.text('Listening'), findsOneWidget);
-      expect(find.text('Live · 12m 24s'), findsOneWidget);
-      item = _party('1-ended').withTranscriptSegments([]);
+      final initial = reads;
+      item = _party('1-ended');
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pump();
+      expect(reads, initial + 1);
+      expect(find.text(_gist), findsOneWidget);
+      expect(tester.getRect(row), bounds);
+      for (final state in ['3a-writing', '3b-finished']) {
+        list.upsertConversation(_party(state), preserveHomeStep: false);
+        await tester.pump();
+        await tester.pump();
+        expect(find.text(_gist), findsNothing);
+        expect(find.text(state == '3a-writing' ? 'Writing summary…' : '🎂'), findsOneWidget);
+        expect(find.text(_title), findsOneWidget);
+        expect(tester.getRect(row), bounds);
+      }
+      item = null;
       await provider.refresh();
       await tester.pump();
+      expect(tester.getRect(row), bounds);
       expect(find.text(_title), findsOneWidget);
-      expect(find.text(_gist), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   });
