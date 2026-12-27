@@ -40,7 +40,7 @@ type Store struct {
 	results            *redisx.Client
 	directory          *identitytoolkit.Service
 	shareBase, project string
-	HistoryHidden      func(docstore.TenantReadTx, map[string]any, string, string, string) bool
+	HistoryHidden      func(docstore.TenantReadTx, map[string]any, string, string, string, time.Time) bool
 	HistoryPayload     func(context.Context, apix.Call) string
 }
 
@@ -53,6 +53,10 @@ func New(docs *docstore.Store, clock clock.Clock, id func() string, codec *crypt
 func (s *Store) WithThumbnails(t *Thumbnails) *Store {
 	s.thumbs = t
 	return s
+}
+
+func internalFailure() error {
+	return &apix.Error{Status: 500, Reason: chatsessions.StoreFailed, Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
 }
 
 func storageError(err error) error {

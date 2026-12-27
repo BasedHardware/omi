@@ -18,5 +18,9 @@ func TestMessagingProofs(t *testing.T) {
 			seed[i] = byte(i)
 		}
 		return integrationstail.ProofUnit(integrationsstore.ProofMinter(e.Docs, e.Clock, func(key string) (string, bool) { value, ok := e.Variables[key]; return value, ok }, bytes.NewReader(seed)))
-	}, func(deps *apitest.Deps) { deps.RecordsActivity = records })
+	}, func(deps *apitest.Deps) {
+		deps.RecordsActivity = records
+		deps.Auth = make(apix.Authenticators)
+		deps.Auth[apix.AuthFirebaseUser] = memoryIdentity{}
+	})
 }

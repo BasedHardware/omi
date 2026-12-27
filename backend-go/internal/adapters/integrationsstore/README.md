@@ -33,7 +33,7 @@ switch and channel_capacity including members and lines. Grant writes to
 the line records, user channel_lines and channel_waitlist, and global and
 per-user channel_link_proofs. Match Python's messaging policy, environment,
 link targets and subscription settings. Resolve the outstanding plan alias
-flag review and the caller policy with the route owner first. The manifest
-specifies Firebase for link proofs. The replay kit accepts its synthetic
-admin fixture as Firebase. The separate settings route stays on Python
+flag review with the route owner first. Link proofs accept Firebase and
+admin-key UID bearers. The 38 cases exercise the admin mechanism with
+the Firebase verifier kept separate. The settings route stays on Python
 pending reconciliation of its write contract.

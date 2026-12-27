@@ -22,7 +22,7 @@ the batch cannot commit. Prompt and deferral acknowledgments schedule no work.
 
 Run `TestChatData` in cmd/apidreplay using the
 [comparison instructions](../memories/README.md#refresh-the-python-comparisons)
-with `unit=chat-data` and `-run '^TestChatData$'`. The archive includes all 238
+with `unit=chat-data` and `-run '^TestChatData$'`. The archive includes all 257
 inputs. Use the seeded owner for stable block and deferral IDs. The recording
 uses an isolated Python worker per request with the application preloaded.
 The Firebase directory and thumbnail signer have local doubles. Invalid
@@ -32,18 +32,39 @@ Postgres path.
 
 | Request | Cases | Maximum Go reads | Maximum Python reads |
 | --- | ---: | ---: | ---: |
-| Message history | 47 | 16 | 17 |
+| Message history | 48 | 16 | 17 |
 | Shared excerpts | 27 | 6 | 6 |
-| Create link | 19 | 7 | 7 |
-| Report | 20 | 5 | 6 |
-| Device result | 14 | 1 | 3 |
-| Validate blocks | 61 | 8 | 10 |
-| Deferrals | 16 | 3 | 4 |
-| Materialize prompts v1 | 17 | 3 | 4 |
-| Materialize prompts v2 | 17 | 3 | 4 |
+| Create link | 20 | 7 | 7 |
+| Report | 21 | 5 | 6 |
+| Device result | 15 | 3 | 4 |
+| Validate blocks | 72 | 27 | 28 |
+| Deferrals | 18 | 5 | 5 |
+| Materialize prompts v1 | 18 | 3 | 4 |
+| Materialize prompts v2 | 18 | 3 | 4 |
 
-The replay checks reads per request, including admission. A future rollout
-needs the session and message indexes on plugin_id and descending created_at,
+The replay checks reads per request, including admission. Its Firebase
+verifier rejects the synthetic admin bearer so only the declared admin
+mechanism can accept it. Validation and outbox budgets cover the largest
+bounded models including escaped Unicode. Share IDs have no model limit.
+The Go share and save handlers cap bodies at 1 MiB.
+
+Three recordings need extra setup during refresh. Keep them separate from
+the ordinary recorder batch, then rebuild the combined manifest with
+`parity.port_goldens.snapshot.write_manifest`.
+
+- For `blocks-history-old` and `blocks-history-boundary`, seed the local
+  emulator project `demo-chat-history` before recording. Set
+  `omi_flags_meta/state` to version 1 and `omi_flags/free-history-30d`
+  to active with rollout_percentage 100 and payload from
+  `given.history_payload`. Both clocks use the case instant. The first
+  capture is 31 days old and the second is exactly 30 days old.
+- For `blocks-read-error`, run `parity.port_goldens.app.run_case` in an
+  isolated process with an emitter that raises Firestore PermissionDenied
+  on DocumentReference.get when the path ends with `given.refuse_read`.
+  The Go replay refuses that path at the emulator proxy.
+
+A future rollout needs the session and message indexes on plugin_id and
+descending created_at,
 the message index on chat_session_id and descending created_at, and id lookup.
 Use the Python Firestore project, deletion and source markers, workflow
 control, history flags, Redis namespace, ENCRYPTION_SECRET, BUCKET_CHAT_FILES
@@ -53,7 +74,7 @@ grants, report updates and activity writes before allowing traffic.
 
 ## Desktop saves
 
-The 92 recordings used at most eight Firestore reads in Go and nine in Python.
+The 93 recordings used at most eight Firestore reads in Go and nine in Python.
 Each comparison includes admission and enforces its own Python read count.
 
 `POST /v2/desktop/messages` requires a full mount and the activity hook.
@@ -72,7 +93,8 @@ the product event labels and the Firestore read budget. Use a fresh
 local Redis instance for the process-wide activity marker.
 
 Refresh from backend-go with the emulator running and the backend
-virtual environment installed.
+virtual environment installed. Encrypted fields use fresh nonces, so a
+refresh changes archive bytes even when the decrypted records match.
 
 ```bash
 cases=$(mktemp -d)

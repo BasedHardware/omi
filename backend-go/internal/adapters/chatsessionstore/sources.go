@@ -3,7 +3,10 @@ package chatsessionstore
 import (
 	"maps"
 	"slices"
+	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -53,11 +56,25 @@ func sourceIDs(row map[string]any) []string {
 	return slices.Sorted(maps.Keys(ids))
 }
 
+// Python rejects a path in place of a conversation ID before any marker
+// lookup, even when the marker collection is empty.
+func validateSourceIDs(ids []string) error {
+	for _, id := range ids {
+		if strings.Contains(id, "/") {
+			return &apix.Error{Status: 503, Reason: chatsessions.StoreFailed, Detail: "Conversation temporarily unavailable", Header: map[string]string{"Retry-After": "2"}}
+		}
+	}
+	return nil
+}
+
 func filterSources(tx docstore.TenantReadTx, rows []docstore.ScanRow) error {
 	var ids []string
 	for _, row := range rows {
 		normalizeLinks(row.Fields)
 		ids = append(ids, sourceIDs(row.Fields)...)
+	}
+	if err := validateSourceIDs(ids); err != nil {
+		return err
 	}
 	slices.Sort(ids)
 	ids = slices.Compact(ids)

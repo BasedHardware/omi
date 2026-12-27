@@ -180,14 +180,15 @@ func (p Ports) messageRoutes() []apix.Route {
 	hook.Policy.Deletion = apix.GateNone
 	hook.Policy.Surface = apix.SurfaceWebhook
 	hook.Verify = p.verify
+	const linkPath = "/v1/messaging/links/{link_id}"
 	routes := []apix.Route{
 		proofRoute(p.mint),
-		route("DELETE", "/v1/messaging/links/{link_id}", apix.BodyNone, apix.Typed(linkID, p.unlink, body[result])),
-		route("PATCH", "/v1/messaging/links/{link_id}", 8192, apix.Typed(settings, p.patch, body[result])), hook,
+		route("DELETE", linkPath, apix.BodyNone, apix.Typed(linkID, p.unlink, body[result])),
+		route("PATCH", linkPath, 8192, apix.Typed(settings, p.patch, body[result])), hook,
 	}
 	for i := range routes {
 		routes[i].Policy.DataDomain = apix.DomainChat
-		if routes[i].Verify == nil {
+		if routes[i].Pattern == linkPath {
 			routes[i].Policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 		}
 	}
@@ -197,7 +198,6 @@ func (p Ports) messageRoutes() []apix.Route {
 // ProofUnit admits first-party link requests without accepting provider events.
 func ProofUnit(mint func(context.Context, apix.Call, LinkRequest) (Proof, error)) apix.Unit {
 	r := proofRoute(mint)
-	r.Policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 	r.Policy.AuthActivity = apix.AuthWithActivityHooks
 	return apix.Unit{Name: "messaging-proofs", Reasons: Reasons(), Routes: []apix.Route{r}}
 }

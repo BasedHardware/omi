@@ -14,7 +14,7 @@ import (
 
 // Journal checks the current account generation for retired desktop outboxes.
 type Journal interface {
-	CheckBlocks(context.Context, apix.Call, int64, []Subject, string, string) string
+	CheckBlocks(context.Context, apix.Call, int64, []Subject, string, string) (string, error)
 	Acknowledge(context.Context, apix.Call, Acknowledgment) (map[string]any, error)
 }
 
@@ -29,9 +29,7 @@ func journalRoute(store Journal, path string) apix.Route {
 	r := route(apix.EffectPureRead, "POST", path, true, func(in apix.Input) (Acknowledgment, *apix.Error) {
 		return decodeOutbox(in, strings.HasSuffix(path, "deferrals"), strings.HasPrefix(path, "/v1/"))
 	}, store.Acknowledge)
-	if path == "/v1/chat/deferrals" {
-		r.Policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
-	}
+	r.Policy.MaxBodyBytes = outboxBodyBytes
 	return r
 }
 

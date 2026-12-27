@@ -12,6 +12,7 @@ import (
 	"google.golang.org/api/identitytoolkit/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speakerstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
@@ -19,7 +20,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 func (b *batch) chatData() (apix.Unit, error) {
@@ -57,7 +57,7 @@ func (b *batch) chatData() (apix.Unit, error) {
 			}
 			return payload
 		}
-		store.HistoryHidden = chatHistoryHidden
+		store.HistoryHidden = conversationviews.ChatHistoryHidden
 	}
 	store.WithSharing(os.Getenv("OMI_SHARE_BASE_URL"), project, directory)
 	return chatsessions.Mobile(store, store, store), nil
@@ -88,29 +88,4 @@ func (b *batch) chatThumbnails() (*chatsessionstore.Thumbnails, error) {
 func signChatThumbnail(ctx context.Context, iam *iamcredentials.Service, email, bucket, path string) (string, error) {
 	objects := speakerstore.GCSObjects{IAM: iam, SignerEmail: email, Bucket: bucket, Clock: clock.System{}}
 	return objects.SignGET(ctx, path, 6*24*time.Hour)
-}
-
-func chatHistoryHidden(tx docstore.TenantReadTx, row map[string]any, payload, platform, version string) bool {
-	settings, ok := historygate.ParseSettings(payload)
-	now := clock.System{}.Now()
-	if !ok || !settings.Hide || !historygate.Old(settings, row, now) {
-		return false
-	}
-	client := historygate.ClientOf(settings, platform, version)
-	if client == historygate.ClientOld {
-		return false
-	}
-	var user map[string]any
-	if _, err := tx.Get(nil, &user); err != nil || !historygate.Applies(settings, user, now) {
-		return false
-	}
-	if client == historygate.ClientReady {
-		return true
-	}
-	ready := false
-	err := tx.StreamChildren(docstore.Stream{Collection: "client_devices", Fields: []string{"platform", "app_version"}, Limit: 200}, func(device docstore.ScanRow) (bool, error) {
-		ready = historygate.ClientOf(settings, device.Fields["platform"], device.Fields["app_version"]) == historygate.ClientReady
-		return !ready, nil
-	})
-	return err == nil && ready
 }

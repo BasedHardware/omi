@@ -11,6 +11,7 @@ import (
 	"google.golang.org/api/option"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -30,12 +31,18 @@ func TestChatData(t *testing.T) {
 		t.Helper()
 		codec := crypt.New("test-encryption-secret-for-e2e-testing-32chars!")
 		s := chatsessionstore.New(e.Docs, e.Clock, func() string { return "9e25de38-cfad-471e-92be-e68708bbe876" }, &codec).WithDeviceResults(e.Redis)
+		s.HistoryPayload = func(context.Context, apix.Call) string { return e.historyPayload }
+		s.HistoryHidden = conversationviews.ChatHistoryHidden
 		s.WithThumbnails(&chatsessionstore.Thumbnails{Bucket: "chat-files", Cache: chatsessionstore.RedisURLCache{Redis: e.Redis}, Sign: func(_ context.Context, bucket, path string) (string, error) {
 			return "https://fake-gcs.local/" + bucket + "/" + path + "?signed=1", nil
 		}})
 		s.WithSharing("", "demo-chat", chatDirectory(t, e.firebaseName))
 		return chatsessions.Mobile(s, s, s)
-	}, func(deps *apitest.Deps) { deps.RecordsActivity = records })
+	}, func(deps *apitest.Deps) {
+		deps.RecordsActivity = records
+		deps.Auth = make(apix.Authenticators)
+		deps.Auth[apix.AuthFirebaseUser] = memoryIdentity{}
+	})
 }
 
 func chatDirectory(t *testing.T, name string) *identitytoolkit.Service {

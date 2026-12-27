@@ -29,8 +29,8 @@ func validationRoute(store Journal) apix.Route {
 	r := route(apix.EffectPureRead, "POST", "/v1/chat-first/blocks/validate", true, decodeBlocks, func(ctx context.Context, c apix.Call, r validationRequest) (receipt, error) {
 		return validateBlocks(ctx, c, r, store)
 	})
+	r.Policy.MaxBodyBytes = validationBodyBytes
 	r.Policy.Headers = []string{"X-App-Platform", "X-App-Version"}
-	r.Policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 	return r
 }
 
@@ -40,7 +40,8 @@ func decodeBlocks(in apix.Input) (validationRequest, *apix.Error) {
 		_, err := bodyObject(in)
 		return r, err
 	}
-	if !decode(in.Body, &r, true) {
+	var input any
+	if !decode(in.Body, &input, false) || !exactKeys(input) || !decode(in.Body, &r, true) {
 		return validationRequest{}, nil
 	}
 	r.platform, r.version = in.Header("X-App-Platform"), in.Header("X-App-Version")
@@ -69,7 +70,11 @@ func validateBlocks(ctx context.Context, c apix.Call, r validationRequest, store
 	for _, b := range blocks {
 		refs = append(refs, b.refs...)
 	}
-	if code := store.CheckBlocks(ctx, c, generation, refs, r.platform, r.version); code != "" {
+	code, err := store.CheckBlocks(ctx, c, generation, refs, r.platform, r.version)
+	if err != nil {
+		return receipt{}, err
+	}
+	if code != "" {
 		return reject(code), nil
 	}
 	return blockReceipt(r.Owner, generation, blocks)
@@ -79,7 +84,7 @@ func blockReceipt(owner string, generation int64, blocks []block) (receipt, erro
 	seen := map[string]bool{}
 	out := receipt{Accepted: true, Code: "accepted"}
 	for _, b := range blocks {
-		raw, err := canonical(b.data)
+		raw, err := CanonicalJSON(b.data)
 		if err != nil {
 			return receipt{}, err
 		}
@@ -90,7 +95,7 @@ func blockReceipt(owner string, generation int64, blocks []block) (receipt, erro
 		}
 		seen[id] = true
 		var row map[string]any
-		if !decode([]byte(raw), &row, false) {
+		if !decode(raw, &row, false) {
 			return reject("invalid_request"), nil
 		}
 		row["id"] = id

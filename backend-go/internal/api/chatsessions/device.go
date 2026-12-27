@@ -17,8 +17,7 @@ type DeviceResult struct {
 
 func deviceRoute(store MobileStore) apix.Route {
 	r := route(apix.EffectMutation, "POST", "/v2/messages/device-tool/{call_id}/result", true, decodeDevice, store.Deliver)
-	r.Policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
-	r.Policy.MaxBodyBytes = 1 << 20
+	r.Policy.MaxBodyBytes = unboundedBodyBytes
 	r.Policy.RateLimit = apix.RateLimit{Name: "chat:device_tool_result", Subject: apix.SubjectUID, Max: 600, Window: time.Hour, Outage: apix.OutageRefuse}
 	return r
 }

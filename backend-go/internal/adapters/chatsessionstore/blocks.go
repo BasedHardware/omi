@@ -2,6 +2,7 @@ package chatsessionstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
@@ -11,19 +12,13 @@ import (
 )
 
 // CheckBlocks checks generation and every referenced entity in the same fenced snapshot.
-func (s *Store) CheckBlocks(ctx context.Context, c apix.Call, generation int64, refs []chatsessions.Subject, platform, version string) string {
+func (s *Store) CheckBlocks(ctx context.Context, c apix.Call, generation int64, refs []chatsessions.Subject, platform, version string) (string, error) {
 	owner := c.Tenant()
-	var payload string
-	if s.HistoryPayload != nil {
-		for _, ref := range refs {
-			if ref.Kind == "conversation" || ref.Kind == "capture" {
-				payload = s.HistoryPayload(ctx, c)
-				break
-			}
-		}
-	}
-	code := "capability_unavailable"
+	payload := s.historyForBlocks(ctx, c, refs)
+	var code string
 	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		// Eligibility fails closed in Python. Once eligible, failed entity
+		// reads escape the handler instead of rejecting the journal entry.
 		current, err := controlGeneration(tx)
 		if err != nil {
 			return err
@@ -33,7 +28,11 @@ func (s *Store) CheckBlocks(ctx context.Context, c apix.Call, generation int64, 
 			return nil
 		}
 		for _, ref := range refs {
-			if !s.available(tx, ref, owner, payload, platform, version) {
+			available, readErr := s.available(tx, ref, owner, payload, platform, version)
+			if readErr != nil {
+				return internalFailure()
+			}
+			if !available {
 				code = "entity_unavailable"
 				return nil
 			}
@@ -42,26 +41,41 @@ func (s *Store) CheckBlocks(ctx context.Context, c apix.Call, generation int64, 
 		return nil
 	})
 	if err != nil {
-		return "capability_unavailable"
+		if failure, ok := errors.AsType[*apix.Error](err); ok {
+			return "", failure
+		}
+		return "capability_unavailable", nil
 	}
-	return code
+	return code, nil
 }
 
-func (s *Store) available(tx docstore.TenantReadTx, ref chatsessions.Subject, owner, payload, platform, version string) bool {
+func (s *Store) historyForBlocks(ctx context.Context, c apix.Call, refs []chatsessions.Subject) string {
+	if s.HistoryPayload == nil {
+		return ""
+	}
+	for _, ref := range refs {
+		if ref.Kind == "conversation" || ref.Kind == "capture" {
+			return s.HistoryPayload(ctx, c)
+		}
+	}
+	return ""
+}
+
+func (s *Store) available(tx docstore.TenantReadTx, ref chatsessions.Subject, owner, payload, platform, version string) (bool, error) {
 	kind, id := ref.Kind, ref.ID
 	if kind == "memory" {
-		return s.memoryAvailable(tx, owner, id)
+		return s.memoryAvailable(tx, owner, id), nil
 	}
 	collection := map[string]string{"task": "action_items", "goal": "goals", "capture": "conversations", "conversation": "conversations"}[kind]
 	if collection == "" {
-		return false
+		return false, nil
 	}
 	var row map[string]any
 	found, err := tx.Get([]string{collection, id}, &row)
 	if err != nil || !found || !availableEntity(kind, row) {
-		return false
+		return false, err
 	}
-	return collection != "conversations" || s.HistoryHidden == nil || !s.HistoryHidden(tx, row, payload, platform, version)
+	return collection != "conversations" || s.HistoryHidden == nil || !s.HistoryHidden(tx, row, payload, platform, version, s.now()), nil
 }
 
 func quarantined(row map[string]any) bool {
@@ -82,7 +96,7 @@ func availableEntity(kind string, row map[string]any) bool {
 	if kind == "task" {
 		return true
 	}
-	if pyvalue.WithNumber(row["discarded"]) {
+	if pyvalue.WithNumber(row["recording"]) || pyvalue.WithNumber(row["discarded"]) {
 		return false
 	}
 	if kind == "capture" {

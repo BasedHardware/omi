@@ -34,7 +34,7 @@ func saveRoute(store MobileStore) apix.Route {
 	r := route(apix.EffectMutation, "POST", "/v2/desktop/messages", true, decodeSave, store.Save)
 	r.Policy.Headers = []string{"X-App-Platform", "User-Agent", "X-App-Build", "X-App-Version"}
 	r.Policy.AuthActivity = apix.AuthWithActivityHooks
-	r.Policy.MaxBodyBytes = 1 << 20
+	r.Policy.MaxBodyBytes = unboundedBodyBytes
 	return r
 }
 

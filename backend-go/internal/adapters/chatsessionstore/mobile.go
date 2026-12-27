@@ -10,6 +10,12 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
+func mobileScan(scope chatsessions.MessageScope) docstore.GroupScan {
+	scan := historyScan(scope)
+	scan.Fields = append(scan.Fields, "source_conversation_id", "provenance", "candidate", "evidence_set", "conversation_id", "source_type", "source_id")
+	return scan
+}
+
 // MobileMessages resolves the current session and hydrates its visible page in one snapshot.
 func (s *Store) MobileMessages(ctx context.Context, call apix.Call, req chatsessions.MessageQuery) ([]chatsessions.Message, error) {
 	var rows []docstore.ScanRow
@@ -18,8 +24,7 @@ func (s *Store) MobileMessages(ctx context.Context, call apix.Call, req chatsess
 		if err != nil {
 			return err
 		}
-		scan := historyScan(scope)
-		scan.Fields = append(scan.Fields, "source_conversation_id", "provenance", "candidate", "evidence_set", "conversation_id", "source_type", "source_id")
+		scan := mobileScan(scope)
 		rows, _, _, err = scanHistory(tx, scan, req, false, math.MaxInt)
 		if err != nil {
 			return err

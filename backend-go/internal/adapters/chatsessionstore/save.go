@@ -33,29 +33,11 @@ func fingerprint(r chatsessions.SaveRequest) (string, error) {
 		}
 		fields["content_blocks"] = r.Blocks
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(fields); err != nil {
+	raw, err := chatsessions.CanonicalJSON(fields)
+	if err != nil {
 		return "", err
 	}
-	// encoding/json always escapes line and paragraph separators. Preserve
-	// escaped backslashes in literal sequences while restoring those runes.
-	raw := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
-	var canonical bytes.Buffer
-	for i := 0; i < len(raw); i++ {
-		if raw[i] == '\\' && i+1 < len(raw) {
-			if bytes.HasPrefix(raw[i:], []byte("\\u2028")) || bytes.HasPrefix(raw[i:], []byte("\\u2029")) {
-				canonical.WriteRune('\u2028' + rune(raw[i+5]-'8'))
-				i += 5
-				continue
-			}
-			canonical.WriteByte(raw[i])
-			i++
-		}
-		canonical.WriteByte(raw[i])
-	}
-	return fmt.Sprintf("sha256:%x", sha256.Sum256(canonical.Bytes())), nil
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(raw)), nil
 }
 
 func isoformat(t time.Time) string {
@@ -82,11 +64,6 @@ func (s *Store) Save(ctx context.Context, call apix.Call, r chatsessions.SaveReq
 	hash, err := fingerprint(r)
 	if err != nil {
 		return chatsessions.Saved{}, storageError(err)
-	}
-	for _, block := range r.Blocks {
-		if _, convertErr := blockNumbers(block, false); convertErr != nil {
-			return chatsessions.Saved{}, storageError(convertErr)
-		}
 	}
 	cacheKey := "user:" + owner + ":data_protection_level"
 	cached, _, cacheErr := s.results.Get(ctx, cacheKey)
@@ -164,6 +141,9 @@ func (s *Store) cacheLevel(ctx context.Context, key, value string) {
 }
 
 func (s *Store) createMessage(tx *docstore.Tx, owner string, ref docstore.Ref, r chatsessions.SaveRequest, id, hash, level string, now time.Time) (chatsessions.Saved, error) {
+	if err := storageBlocks(r.Blocks); err != nil {
+		return chatsessions.Saved{}, err
+	}
 	text, err := s.sealChat(owner, r.Text, level)
 	if err != nil {
 		return chatsessions.Saved{}, err
@@ -256,10 +236,16 @@ func currentSessions(tx *docstore.Tx, owner string, app *string) ([]docstore.Sca
 	return tx.ScanChildren(parent, scan)
 }
 
-var errSaveInput = saveFailure()
+var errSaveInput = internalFailure()
 
-func saveFailure() error {
-	return &apix.Error{Status: 500, Reason: chatsessions.StoreFailed, Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+// Convert only when writing. Retries and conflicts compare the original fingerprint.
+func storageBlocks(blocks []map[string]any) error {
+	for _, block := range blocks {
+		if _, err := blockNumbers(block, false); err != nil {
+			return errSaveInput
+		}
+	}
+	return nil
 }
 
 func savedFields(r chatsessions.SaveRequest, id, session, hash, text, level string, now time.Time) map[string]any {
@@ -334,6 +320,9 @@ func (s *Store) revise(tx *docstore.Tx, owner string, ref docstore.Ref, row map[
 	session := textOr(row["chat_session_id"], textOr(row["session_id"], ""))
 	patch := map[string]any{"text": r.Text, "metadata": r.Metadata, "client_message_payload_hash": hash, "journal_revision": *r.Revision}
 	if r.Blocks != nil {
+		if blockErr := storageBlocks(r.Blocks); blockErr != nil {
+			return false, blockErr
+		}
 		patch["content_blocks"] = r.Blocks
 	}
 	return true, s.commitRevision(tx, owner, ref, session, patch)
@@ -361,7 +350,7 @@ func storedRevision(raw any) (int64, error) {
 			return n, nil
 		}
 	}
-	return 0, saveFailure()
+	return 0, internalFailure()
 }
 
 // FastAPI validates the response after the commit and product event.
@@ -372,7 +361,7 @@ func revisionResponse(out chatsessions.Saved, row map[string]any, revision *int6
 	case string, nil:
 		out.CreatedAt = textOr(v, isoformat(now))
 	default:
-		return out, saveFailure()
+		return out, internalFailure()
 	}
 	session := row["chat_session_id"]
 	if session == nil || session == "" {
@@ -381,7 +370,7 @@ func revisionResponse(out chatsessions.Saved, row map[string]any, revision *int6
 	if session != nil {
 		out.Session = optionalText(session)
 		if out.Session == nil {
-			return out, saveFailure()
+			return out, internalFailure()
 		}
 	}
 	if out.Updated {
@@ -389,10 +378,10 @@ func revisionResponse(out chatsessions.Saved, row map[string]any, revision *int6
 	} else if v := row["journal_revision"]; v != nil {
 		n, err := storedRevision(v)
 		if err != nil || v == "" {
-			return out, saveFailure()
+			return out, internalFailure()
 		}
 		if f, ok := v.(float64); ok && f != float64(n) {
-			return out, saveFailure()
+			return out, internalFailure()
 		}
 		out.Revision = &n
 	}
@@ -408,7 +397,7 @@ func (s *Store) commitRevision(tx *docstore.Tx, owner string, ref docstore.Ref, 
 	if exists, e := tx.Get(parent, &user); e != nil {
 		return e
 	} else if !exists {
-		return saveFailure()
+		return internalFailure()
 	}
 	level := textOr(user["data_protection_level"], "enhanced")
 	text, err := s.sealChat(owner, textOr(patch["text"], ""), level)
@@ -462,8 +451,8 @@ func blockNumbers(value any, canonical bool) (any, error) {
 		if canonical {
 			return json.Number(pyNumber(item)), nil
 		}
-		if n, err := item.Int64(); err == nil {
-			return n, nil
+		if !strings.ContainsAny(item.String(), ".eE") {
+			return item.Int64()
 		}
 		return item.Float64()
 	case map[string]any:

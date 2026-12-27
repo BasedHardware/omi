@@ -21,11 +21,14 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
@@ -42,12 +45,14 @@ const (
 type parityCase struct {
 	ID    string `json:"id"`
 	Given struct {
-		Variables    map[string]string          `json:"env"`
-		Clock        time.Time                  `json:"clock"`
-		Firestore    map[string]json.RawMessage `json:"firestore"`
-		Redis        map[string]string          `json:"redis"`
-		RedisDown    bool                       `json:"redis_down"`
-		FirebaseName string                     `json:"firebase_name"`
+		Variables      map[string]string          `json:"env"`
+		Clock          time.Time                  `json:"clock"`
+		Firestore      map[string]json.RawMessage `json:"firestore"`
+		Redis          map[string]string          `json:"redis"`
+		RedisDown      bool                       `json:"redis_down"`
+		RefuseRead     string                     `json:"refuse_read"`
+		HistoryPayload string                     `json:"history_payload"`
+		FirebaseName   string                     `json:"firebase_name"`
 	} `json:"given"`
 	When struct {
 		Method  string          `json:"method"`
@@ -72,12 +77,13 @@ type outcome struct {
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
-	firebaseName string
-	Variables    map[string]string
-	Docs         *docstore.Store
-	Redis        *redisx.Client
-	Clock        clock.Clock
-	Log          *slog.Logger
+	historyPayload string
+	firebaseName   string
+	Variables      map[string]string
+	Docs           *docstore.Store
+	Redis          *redisx.Client
+	Clock          clock.Clock
+	Log            *slog.Logger
 }
 
 type build func(t *testing.T, e env) apix.Unit
@@ -149,7 +155,11 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		want = c.ExpectGo
 	}
 	project := "demo-w1-" + strings.ToLower(rand.Text()[:10])
-	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, memoryCosts(t, c.ID, raw)...)
+	endpoint := host
+	if c.Given.RefuseRead != "" {
+		endpoint = docstoretest.RefusingEndpoint(t, host, codes.PermissionDenied, c.Given.RefuseRead)
+	}
+	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: endpoint}, memoryCosts(t, c.ID, raw)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +196,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{firebaseName: c.Given.FirebaseName, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
+	e := env{historyPayload: c.Given.HistoryPayload, firebaseName: c.Given.FirebaseName, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
 	for _, option := range options {
 		option(&deps)

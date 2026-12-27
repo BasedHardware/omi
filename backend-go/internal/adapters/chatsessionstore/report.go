@@ -57,6 +57,9 @@ func checkReport(rows []docstore.ScanRow) error {
 	if len(rows) == 0 {
 		return missing
 	}
+	if err := validateSourceIDs(sourceIDs(rows[0].Fields)); err != nil {
+		return err
+	}
 	normalizeLinks(rows[0].Fields)
 	msg, err := storedMessage(rows[0].Fields)
 	if err != nil {
@@ -85,7 +88,7 @@ func invalidateSession(tx *docstore.Tx, owner, id string) error {
 }
 
 func messageByID(id string) docstore.GroupScan {
-	return docstore.GroupScan{Collection: messages, Filters: []docstore.Filter{equal("id", id)}, Fields: historyScan(chatsessions.MessageScope{}).Fields, Limit: 1}
+	return docstore.GroupScan{Collection: messages, Filters: []docstore.Filter{equal("id", id)}, Fields: mobileScan(chatsessions.MessageScope{}).Fields, Limit: 1}
 }
 
 // Firestore Increment preserves floating point fields and saturates integer overflow.

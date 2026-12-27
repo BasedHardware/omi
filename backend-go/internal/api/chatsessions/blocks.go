@@ -198,14 +198,31 @@ func review(raw []byte) (block, bool) {
 	return b, true
 }
 
-func canonical(data any) (string, error) {
+// CanonicalJSON matches Python's compact, non-ASCII-escaped chat hashes.
+func CanonicalJSON(data any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(data); err != nil {
-		return "", err
+		return nil, err
 	}
-	return strings.TrimSuffix(buf.String(), "\n"), nil
+	// encoding/json always escapes line and paragraph separators. Preserve
+	// escaped backslashes in literal sequences while restoring those runes.
+	raw := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
+	var canonical bytes.Buffer
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '\\' && i+1 < len(raw) {
+			if bytes.HasPrefix(raw[i:], []byte("\\u2028")) || bytes.HasPrefix(raw[i:], []byte("\\u2029")) {
+				canonical.WriteRune('\u2028' + rune(raw[i+5]-'8'))
+				i += 5
+				continue
+			}
+			canonical.WriteByte(raw[i])
+			i++
+		}
+		canonical.WriteByte(raw[i])
+	}
+	return canonical.Bytes(), nil
 }
 
 type flag bool
@@ -253,6 +270,28 @@ func scalar(raw []byte) string {
 	}
 	return string(raw)
 }
+
+// Every validation model uses lower-case ASCII keys. DisallowUnknownFields
+// still folds case, even for nested structs, so check the decoded keys too.
+func exactKeys(value any) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		for name, child := range v {
+			if !modelKey.MatchString(name) || !exactKeys(child) {
+				return false
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if !exactKeys(child) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+var modelKey = regexp.MustCompile(`^[a-z_]+$`)
 
 func decode(data []byte, dst any, strict bool) bool {
 	d := json.NewDecoder(bytes.NewReader(data))
