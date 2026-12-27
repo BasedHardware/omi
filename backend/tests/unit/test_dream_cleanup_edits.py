@@ -243,14 +243,17 @@ def test_undo_blocks_verified_people_merge_after_rename_until_manual_merge(store
         assert ('users', UID, 'review_do_not_redo', review_store.safe_id(key)) not in store.rows
 
 
+@pytest.mark.parametrize('authority', ['user', 'dream'])
 @pytest.mark.parametrize('links', [[('c', 'left')], [('c', 'left'), ('d', 'c')], [('c', 'right'), ('d', 'left')]])
-def test_undo_follows_people_into_nested_groups_and_manual_merge_releases_them(store, links, monkeypatch):
+def test_undo_follows_people_into_nested_groups_and_manual_merge_releases_them(store, links, authority, monkeypatch):
+    def latest_change_id():
+        path = next(key for key in reversed(store.rows) if key[2:3] == ('review_changes',))
+        return review_store.decode_doc(UID, store.rows[path])['change']['change_id']
+
     seen = person_merge_records(store)
-    assert dream_tools.apply_edit(UID, person_merge(), seen) == 'applied'
-    [entry] = [
-        review_store.decode_doc(UID, row) for path, row in store.rows.items() if path[2:3] == ('review_changes',)
-    ]
-    review_changes.set_undone(UID, entry['change']['change_id'], True)
+    with review_store.user_request_authority(UID):
+        assert dream_tools.apply_edit(UID, person_merge(), seen, authority=authority) == 'applied'
+    review_changes.set_undone(UID, latest_change_id(), True)
     for key in ('c', 'd'):
         store.rows[('users', UID, 'people', key)] = {
             'name': key,
@@ -262,8 +265,10 @@ def test_undo_follows_people_into_nested_groups_and_manual_merge_releases_them(s
     def merge(left, right):
         return person_merge().model_copy(update={'target': 'people/' + left, 'other': 'people/' + right})
 
+    intermediate = []
     for parent, child in links:
         assert dream_tools.apply_edit(UID, merge(parent, child), records(store)) == 'applied'
+        intermediate.append(latest_change_id())
     root = links[-1][0]
     other = 'c' if links[0][1] == 'right' else 'right'
     seen = records(store)
@@ -278,6 +283,19 @@ def test_undo_follows_people_into_nested_groups_and_manual_merge_releases_them(s
         assert dream_tools.apply_edit(UID, merge(root, other), seen, authority='user') == 'applied'
     for key in review_people.keys(('person:left', 'person:right')):
         assert ('users', UID, 'review_do_not_redo', review_store.safe_id(key)) not in store.rows
+    final = latest_change_id()
+    for undone in (True, False, True):
+        review_changes.set_undone(UID, final, undone)
+        original = review_people.keys(('person:left', 'person:right'))[0]
+        assert (('users', UID, 'review_do_not_redo', review_store.safe_id(original)) in store.rows) == undone
+    for change_id in reversed(intermediate):
+        review_changes.set_undone(UID, change_id, True)
+    assert dream_tools.apply_edit(UID, merge('right', 'left'), records(store)) == 'suppressed'
+    # A different reference spelling selects a different Dream change ID.
+    alt = person_merge().model_copy(update={'target': 'entity/person:left', 'other': 'entity/person:right'})
+    fresh = records(store)
+    fresh.update({alt.target: fresh['people/left'], alt.other: fresh['people/right']})
+    assert dream_tools.apply_edit(UID, alt, fresh) == 'suppressed'
 
 
 @pytest.mark.parametrize(

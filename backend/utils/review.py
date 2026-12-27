@@ -4,7 +4,8 @@ from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timedelta, timezone
 from typing import Sequence
 
-from database import candidates, conversations, review_changes, review_people, review_store as store
+from database import candidates, conversations, review_changes, review_store as store
+from database.review_people import UnverifiedPair
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from database.transcript_part_retirement import TranscriptRetirementQueueFull
 from models.action_item import TaskCreatePayload
@@ -185,7 +186,7 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
             edit = item.agent_proposal.operation or item.agent_proposal.edit
             try:
                 allowed = review_changes.agent_change_allowed(uid, source['edit_key'], edit, source.get('records'))
-            except review_people.UnverifiedPair:
+            except UnverifiedPair:
                 continue
             if not allowed:
                 continue

@@ -173,7 +173,7 @@ def record_agent_change(
         if pair_markers and not explicit_merge:
             raise store.ReviewConflict('People merge was undone by the user')
         if edit_key in pair_keys:
-            if any(row.id == marker.id and not (row.to_dict() or {}).get('change_id') for row in pair_markers):
+            if edit_key in pair_markers and not (pair_markers[edit_key].to_dict() or {}).get('change_id'):
                 raise store.ReviewConflict('Agent edit is suppressed')
         elif marker.get(transaction=tx).exists and not store.is_user_request(uid):
             raise store.ReviewConflict('Agent edit was undone by the user')
@@ -209,6 +209,8 @@ def record_agent_change(
             'edits': records,
             'entity_merge': list(entity_merge) if entity_merge else None,
         }
+        if pair_markers:
+            journal['lifted_people_keys'] = sorted(pair_markers)
         if exact_undo:
             journal.update(
                 review_exact_undo.journal_fences(edits, rows, expected_records, witnesses=witness_records, uid=uid)
@@ -230,7 +232,7 @@ def record_agent_change(
                     bump_people_generation(transaction, target)
             transaction.set(ref, store.encode_doc(uid, journal))
             if explicit_merge:
-                for previous in pair_markers:
+                for previous in pair_markers.values():
                     transaction.delete(previous.reference)
 
         return {'mutations': mutations, 'projection_writer': write}
@@ -500,10 +502,12 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         result['change'] = change
         merge = data.get('entity_merge')
         pair_keys = review_people.keys(merge)
-        clear = []
+        clear = {}
+        update = {'change': change}
         if pair_keys and not undone:
             roots = {target.id: current for _, target, _, current in rows}
             clear = review_people.markers(uid, merge, tx=tx, roots=roots)
+            update['lifted_people_keys'] = sorted(clear)
         mutations = [memory_ledger.mutation('undo_agent_edit' if undone else 'redo_agent_edit', change_id=change_id)]
         if merge:
             if undone:
@@ -529,13 +533,15 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
                     transaction.set(target, exact_restores[identity])
                 else:
                     transaction.update(target, patch)
-            transaction.update(ref, store.encode_doc(uid, {'change': change}))
+            transaction.update(ref, store.encode_doc(uid, update))
             if undone:
-                # User-accepted edits have a random request key. Also block the stable pair.
-                for key in dict.fromkeys((data['edit_key'], *pair_keys[:1])):
+                # A later split can separate the groups again. Restore just the
+                # decisions this merge lifted, alongside its own request and pair.
+                lifted = data.get('lifted_people_keys', []) if pair_keys else []
+                for key in dict.fromkeys((data['edit_key'], *pair_keys[:1], *lifted)):
                     marker = store.user(uid).collection('review_do_not_redo').document(store.safe_id(key))
                     transaction.set(marker, {'edit_key': key, 'change_id': change_id, 'created_at': now})
-            for previous in clear:
+            for previous in clear.values():
                 transaction.delete(previous.reference)
 
         return {'mutations': mutations, 'projection_writer': write}

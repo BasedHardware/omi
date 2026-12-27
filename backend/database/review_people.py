@@ -57,11 +57,15 @@ def _groups(uid, pair, tx, roots):
             refs = [nodes.document(key) for key in frontier]
             rows = store.client().get_all(refs, transaction=tx, field_paths=['merged_entity_ids', 'redirect_entity_id'])
             roots = {snap.id: snap.to_dict() or {} for snap in rows}
+        # Report redirected roots before inspecting the other root's children,
+        # independent of the order in which Firestore returns the documents.
+        if any(
+            parent is None and roots.get(key, {}).get('redirect_entity_id') for key, (_, parent) in frontier.items()
+        ):
+            raise UnverifiedPair('agent_person_already_merged')
         children = {}
         for key, (side, parent) in frontier.items():
             row = roots.get(key, {})
-            if parent is None and row.get('redirect_entity_id'):
-                raise UnverifiedPair('agent_person_already_merged')
             if parent and row.get('redirect_entity_id') != parent:
                 raise UnverifiedPair('Person redirect changed')
             members = row.get('merged_entity_ids', [])
@@ -81,12 +85,14 @@ def _groups(uid, pair, tx, roots):
 
 def markers(uid, pair, *, tx=None, roots=None):
     if not keys(pair):
-        return []
+        return {}
     collection = store.user(uid).collection('review_do_not_redo')
     left, right = _groups(uid, pair, tx, roots)
-    refs = [collection.document(store.safe_id(key)) for link in product(left, right) for key in keys(link)]
-    result = []
+    # Use the keys we derived, never fields supplied by a marker, for an eventual Undo.
+    requested = {store.safe_id(key): key for link in product(left, right) for key in keys(link)}
+    refs = [collection.document(doc_id) for doc_id in requested]
+    result = {}
     for start in range(0, len(refs), 100):
         rows = store.client().get_all(refs[start : start + 100], transaction=tx)
-        result.extend(row for row in rows if row.exists)
+        result.update((requested[row.id], row) for row in rows if row.exists)
     return result

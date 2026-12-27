@@ -347,6 +347,7 @@ def release_failed_answer(uid: str, item_id: str) -> None:
 
 
 _CONTENT_FIELDS = {
+    'lifted_people_keys',
     'item',
     'source',
     'change',
