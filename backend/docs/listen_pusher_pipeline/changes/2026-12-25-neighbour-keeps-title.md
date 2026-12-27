@@ -20,14 +20,15 @@ It also checks nearby conversations on other devices. A merge skips this step: t
   if they contain a distinctive word spoken only in the deleted conversation, or two distinctive words from
   its notes. Only template results that repeat deleted content are removed when the transcript stays intact.
 
-**When.** A pending notes pass that could have read the deleted conversation must restart, even if its own
-transcript stayed intact. A live summary that began before the deletion is not stored either. After erasure the deletion wakes these conversations. The delayed purge retries
-a failed wake before it closes the job, up to `NEIGHBOUR_ATTEMPTS`. If a deletion stopped before the erasure and
-nobody repeats it, that purge wakes them too, and waits for the work: the deletion marker already keeps the deleted
-title, transcript, memories and tasks out of the prompts. A task that came from a deleted conversation can stay in the
-list, but no notes are written from it. `source_conversations` names every conversation a task came from, also when it
-was accepted from a suggestion. An unreadable line or section cannot interrupt the deletion. The marker keeps unfinished
-checks for the purge.
+**When.** A pending notes pass that could have read the deleted conversation must restart, even if its own transcript
+stayed intact. A live summary that began before the deletion is not stored either. One stored before it goes: it is
+encrypted and only a cache, so its words are not compared, and the open page asks for a new one. After erasure the
+deletion wakes these conversations. The delayed purge retries a failed wake before it closes the job, up to
+`NEIGHBOUR_ATTEMPTS`. If a deletion stopped before the erasure and nobody repeats it, that purge wakes them too, and
+waits for the work: the deletion marker already keeps the deleted title, transcript, memories and tasks out of the
+prompts. A task that came from a deleted conversation can stay in the list, but no notes are written from it.
+`source_conversations` names every conversation a task came from, also when it was accepted from a suggestion. An
+unreadable line or section cannot interrupt the deletion. The marker keeps unfinished checks for the purge.
 
 **Early recordings that are closed.** One under `pre_pairing_quarantine_hold` stays as it is. Any other loses the deleted
 lines like every neighbour and gets a title from its own first words, but no notes are owed: a notes pass skips a closed
@@ -43,6 +44,18 @@ and the delayed purge of the same deletion finishes what is still listed. The de
 conversation that could not be compared with them loses its title, its summary and all its template results. It gets a
 new title and summary; the template results are not made again.
 
+A pass visits no conversation that already names the deletion, and it writes down what is left even when its time is up,
+so the next one goes on from there. It follows a conversation that was merged in between to where its lines are now. A
+delete that is repeated keeps the unmarked lines of the first one: only its marker still knows them.
+
+**Words that come too late.** The request waits one second for the deleted words. Until they are read, the marker names
+the whole time of the deleted conversation. The work in the background reads them again and puts the exact lines there. If
+they cannot be read at all, a conversation on the same recording is not shown its part of that time. Its own lines stay
+stored.
+
+**Transcripts in parts.** They are not edited here. The conversation names the lines it would have lost, and readers leave
+them out together with title and summary.
+
 New fields, none of which holds readable text:
 
 | Field | On | Meaning |
@@ -51,7 +64,7 @@ New fields, none of which holds readable text:
 | `v3_notes_after_erasure` | conversation | Deletions its notes still wait for. `policy.processing_due` is false while it is set. |
 | `v3_notes_void_before` | conversation | The content revision at which a deletion invalidated an earlier notes pass. A pass that read an older one stores nothing. |
 | `v3_rewrite_was_quiet` | conversation | These notes replace earlier ones. Holds the value `v3_quiet_repair` gets back when they are stored. |
-| `v3_beside_unmarked` | conversation | Deleted lines whose recording has no room for a mark. The builder leaves them out, readers cut their time and withhold title and summary. |
+| `v3_beside_unmarked` | conversation | Deleted lines whose recording has no room for a mark, by id. The builder and the readers leave out exactly these lines; title and summary are withheld only while one of them is stored. An entry without ids is the whole time of a deleted conversation whose words nobody could read: readers cut it. |
 | `v3_beside_unchecked` | deletion marker | The recordings and the time whose conversations are still to be looked at, the lines without a mark, later the ids of those left. |
 | `v3_notes_beside` | deletion marker | The conversations to wake once the erasure is done. |
 | `v3_beside_deleted_spans` | recording | Deleted time on another recording of a neighbour. The outline skips it like `deleted_spans`. Sound and readers ignore it. |
@@ -65,9 +78,10 @@ gets marks with the id alone. Without room for those the conversation is not mar
 stay hidden, and the marker keeps it for another look.
 
 A line whose recording has no room for a mark is named on the conversation instead, with its id, its time and a keyed
-hash (`v3_beside_unmarked`). Every later builder pass leaves the line out, every reader cuts its time, and title and
-summary stay withheld. More than 100 such lines become one time around them all. The deletion marker keeps them for a
-look that comes later.
+hash (`v3_beside_unmarked`). Every later builder pass and every reader leaves out these lines and no other. Beyond 100
+of them the rest are named by their ids alone. A reader withholds title and summary only while a named line is stored,
+as an older builder could still store one. The deletion marker keeps the names for a look that comes later, and that
+look reaches any conversation in their time, also one a builder pass made in between.
 
 **Readers.** Lists, search, MCP, the Developer API and the shared chat read both marks and follow the same rule as the
 conversation page. A search result keeps a title that was written again.

@@ -101,7 +101,8 @@ func TestDetailServesNotesWrittenWithoutTheDeletedPart(t *testing.T) {
 	}{
 		{"not looked at", nil, false},
 		{"written again", map[string]any{"v3_clean_of_deletions": []any{"gone"}}, true},
-		{"can come back", map[string]any{"v3_beside_unmarked": []any{span(5*time.Second, 7*time.Second)}}, false},
+		{"named and not stored", map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{"b"}}}}, true},
+		{"never read", map[string]any{"v3_beside_unmarked": []any{span(5*time.Second, 7*time.Second)}}, false},
 	} {
 		set("card", tc.marks) // On top of the marks before it.
 		for _, query := range []string{poll, ""} {
@@ -115,6 +116,13 @@ func TestDetailServesNotesWrittenWithoutTheDeletedPart(t *testing.T) {
 					t.Errorf("%s %q: %q shown = %v: %s", tc.name, query, note, !tc.shown, body)
 				}
 			}
+		}
+	}
+	set("card", map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{"c"}}}})
+	for _, query := range []string{poll, ""} { // It is stored, so the title can hold its words.
+		body := f.detail("card", query).Body.String()
+		if !strings.Contains(body, "kept first") || strings.Contains(body, "kept last") || strings.Contains(body, "Synthetic") {
+			t.Errorf("named line %q: %s", query, body)
 		}
 	}
 	set("card", map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "start": at}}})

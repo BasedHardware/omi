@@ -185,6 +185,18 @@ class CardRead:
     needs_lines: bool = False
 
 
+def _unmarked(row: dict[str, Any]) -> tuple[set[str], list[_Window]]:
+    """The deleted lines the card itself names: by id, or a whole time when their words could not be read."""
+    ids: set[str] = set()
+    times: list[_Window] = []
+    for mark in row.get(UNMARKED) or []:
+        if isinstance(mark, dict) and (named := _ids(mark.get('ids'))):
+            ids |= named
+        else:
+            times.append(_interval(mark))
+    return ids, times
+
+
 def _windows(
     source: dict[str, Any],
     cid: str,
@@ -373,7 +385,9 @@ def _project(
     reach: list[_Window],
     elsewhere: list[dict[str, Any]],
     clean: list[_Window],
+    named: set[str],
 ) -> dict[str, Any] | None:
+    """``named``: the ids of deleted lines among those of the card."""
     if not allowed:
         return None
     start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
@@ -400,9 +414,12 @@ def _project(
         )
 
     segments = row.get('transcript_segments')
+    if named and isinstance(segments, list):
+        row = {**row, 'transcript_segments': [line for line in segments if line.get('id') not in named]}
     if (
         whole(intervals)
         and not cuts
+        and not named
         and (
             recorded_no_speech(row)
             or transcript_fits_card(segments, (end - start).total_seconds())
@@ -649,7 +666,11 @@ def read_card(
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
-        deleted.extend(_interval(span) for span in row.get(UNMARKED) or [])
+        ids_out, times_out = _unmarked(row)
+        stored = row.get('transcript_segments')
+        # Lines that were not read, or not decoded, could still hold a named one.
+        named = {line.get('id') for line in stored}.intersection(ids_out) if isinstance(stored, list) else ids_out
+        deleted.extend(times_out)
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
@@ -671,25 +692,25 @@ def read_card(
         if page and not owner:
             if withdrawn or missing:
                 return CardRead(None)
-            if not withheld and _nothing_removed(row, deleted, others):
+            if not withheld and not named and _nothing_removed(row, deleted, others):
                 return CardRead(row)
         if listed and withheld and not allowed:
             return CardRead(None, holds_deleted=bool(deleted))
         removed = [*deleted, *unavailable]
-        if listed and removed and 'transcript_segments' not in row:
+        if listed and (removed or ids_out) and 'transcript_segments' not in row:
             return CardRead(None, needs_lines=True)
         cuts, _ = _reaching(row, removed)
         _, holds_deleted = _reaching(row, deleted)
         # A deletion elsewhere in the same recording says nothing about this card.
-        clear = not withheld and not cuts
+        clear = not withheld and not cuts and not named
         if page and owner and clear:
             return CardRead(row)
         if uncertain:
             view = _owner_text(row) if owner and clear else None
         else:
-            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere, clean)
+            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere, clean, named)
         if view is not None and view is not row:
-            if cuts and (owner or page is None):
+            if (cuts or named) and (owner or page is None):
                 # A cut must supersede the cached full card, including on the owner's list.
                 _stamp(view, row, reads)
             elif page is None and owner and not uncertain:
@@ -697,7 +718,7 @@ def read_card(
                 _stamp(view, row, [])
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
-        return CardRead(view, bool(cuts), holds_deleted, releasing)
+        return CardRead(view, bool(cuts or named), bool(holds_deleted or named), releasing)
     except (*READ_ERRORS, KeyError) as error:
         raise CardUnreadable from error
     except (ValueError, OverflowError):

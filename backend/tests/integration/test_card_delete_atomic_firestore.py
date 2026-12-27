@@ -17,6 +17,7 @@ from database import conversation_batch_purge_jobs as jobs
 from database.conversation_disclosure import UNCHECKED, UNREAD_LINES, WAITING_NOTES
 from database import conversation_tombstones as tombstones
 from database import conversations_v3 as v3
+from database import conversations_v3_beside_deletion as beside_deletion
 from database import legal_holds
 from database import privacy_check_metrics as metrics
 from database import recording_cuts as cuts
@@ -954,6 +955,49 @@ def test_a_conversation_of_another_device_is_found_by_its_time(monkeypatch, talk
     assert _rows(plane).document('later').get().to_dict()['structured'] == kept['structured']
     assert owed[0]['recordings'] and 'left' not in owed[0], 'written with the mark'
     assert 'v3_beside_unchecked' not in _mark(plane).to_dict()
+
+
+@pytest.fixture
+def no_room(monkeypatch, talk_at_once):
+    """The recording has no room for the ids of deleted lines, so the conversation beside must name them."""
+    monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, *_: UNREAD_LINES in row)
+    monkeypatch.setattr('utils.conversations.v3.triggers.enqueue', lambda *_, **__: None)
+    return talk_at_once
+
+
+def _unmarked(plane, cid):
+    row = _rows(plane).document(cid).get().to_dict()
+    assert 'zebra' not in str(row)
+    return [mark['ids'] for mark in row['v3_beside_unmarked']]
+
+
+def test_a_second_delete_keeps_the_line_the_first_could_not_mark(monkeypatch, no_room):
+    """The first one ends after its commit. The recording is cut by then, so only its marker knows the line."""
+    with monkeypatch.context() as patch:
+        patch.setattr(beside_deletion, '_look', lambda *_: False)
+        tombstones.record_deletion(no_room.uid, 'gone')
+    owed = _mark(no_room).get(UNCHECKED)['unmarked']
+    assert [mark['ids'] for mark in owed] == [['b']]
+    tombstones.record_deletion(no_room.uid, 'gone')
+    assert _unmarked(no_room, 'kept') == [['b']]
+
+
+def test_a_conversation_merged_before_the_check_ends_is_checked_where_it_went(monkeypatch, no_room):
+    plane, rows = no_room, _rows(no_room)
+    kept = rows.document('kept').get().to_dict()
+    with monkeypatch.context() as patch:
+        patch.setattr(beside_deletion, '_clean', lambda *_: 1 / 0)
+        tombstones.record_deletion(plane.uid, 'gone')
+    assert _mark(plane).get(UNCHECKED)['left'] == ['kept']
+    joined = {**kept, 'id': 'joined', 'finished_at': _at(150)}
+    joined['transcript_segments'] = [*kept['transcript_segments'], _line('b', 2, 10, 'a zebra in between')]
+    rows.document('joined').set(joined)
+    v3.transfer_claims(plane.uid, [kept], joined, firestore_client=plane.client)
+    _mark(plane, 'kept').reference.set({'kept_by_merge': True, 'sync_merged_into': 'joined'})
+    rows.document('kept').delete()
+    _mark(plane).reference.update({f'{UNCHECKED}.until': _at(0)})
+    assert beside_deletion.finish_neighbours(plane.uid, ['gone'], firestore_client=plane.client) is True
+    assert _unmarked(plane, 'joined') == [['b']]
 
 
 @pytest.mark.parametrize('odd', [float('inf'), 'not a time', 'plain section'])

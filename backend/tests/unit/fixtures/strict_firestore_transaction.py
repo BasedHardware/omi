@@ -81,6 +81,8 @@ _BESIDE_DELETION_FIELDS = [
     'structured',
     'user_title',
     'user_overview',
+    'v3_clean_of_deletions',
+    'v3_claims_transferred_to',
     'apps_results',
     'plugins_results',
     'live_summary',
@@ -88,6 +90,8 @@ _BESIDE_DELETION_FIELDS = [
     'open_loop_extractions',
     'open_loop_extractions_compressed',
 ]
+# The same module: where a merge moved a conversation.
+_MOVED_FIELDS = ['deleted', 'v3_claims_transferred_to', 'sync_merged_into']
 _STT_DISPATCH_FIELDS = [
     'wipe_status',
     'deleted',
@@ -424,6 +428,7 @@ class StrictFirestoreDocument:
                 ],
                 ['started_at', 'finished_at', 'discarded', 'deleted', 'sync_merged_into'],
                 _BESIDE_DELETION_FIELDS,
+                _MOVED_FIELDS,
                 [
                     'started_at',
                     'finished_at',
@@ -914,6 +919,7 @@ class StrictFirestore:
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
             _BESIDE_DELETION_FIELDS,
+            _MOVED_FIELDS,
             ['id'],
             _CUT_FIELDS,
             *_EARLY_RECORDING_FIELDS,

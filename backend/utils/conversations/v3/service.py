@@ -2122,8 +2122,7 @@ async def reconcile(
         if on_open and existing.get(conversation_id, {}).get(policy.NATIVE_MANUAL_SETTLED):
             return 'stored'
         now = datetime.now(timezone.utc)
-        beside.name(recordings, existing.values())
-        eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
+        eligible = [r for r in beside.name(recordings, existing) if policy.builder_eligible(r)]
         if not derive and not on_open:
             # Trial telemetry (SCA-6161): age of the pending rows this live pass already loaded, from
             # v3_pending_since. Same rows, no extra read. Backfill/derive and single-conversation
@@ -2294,7 +2293,6 @@ async def reconcile(
             batched = {'batched': True} if lean else {}
             read = partial(run_blocking, db_executor, store.adoptable, uid, **batched)
             rows, adopt_rounds = await adoption.adopt(rows, existing, read, plan)
-        beside.carry(rows, existing.values())
         if not (derive or on_open):
             # Experiment end_open_conversation: an End with live words and no stored speech gets its
             # conversation written by this pass (end_record). Off, nothing is read and nothing is added.
@@ -2637,6 +2635,7 @@ def _commit(
 
     from utils.conversations import lifecycle
 
+    beside.carry(rows, existing)
     try:
         return lifecycle.commit_v3_projection(
             uid,

@@ -707,7 +707,7 @@ def record_deletion(
                     unchecked = unchecked_neighbours(row)
                     if unchecked:
                         gone = read_deleted(db, uid, row_snapshot, earlier)
-                        recordings = gone.marked(conversation_id, recordings)
+                        recordings = gone.marked(conversation_id, recordings, tombstone.to_dict() or {})
                         unchecked = unchecked_neighbours(row, gone)
                         beside = gone
             if not tombstone.exists:

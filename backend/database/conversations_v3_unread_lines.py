@@ -10,14 +10,14 @@ import hashlib
 import hmac
 from typing import Any
 
-from database.conversation_disclosure import UNMARKED, UNREAD_LINES
+from database.conversation_disclosure import UNREAD_LINES
 from utils.conversations.quality_text import tokens
 
 # Beyond this many a mark is the id alone, so that they never crowd out the recording itself.
 _FULL_MARKS = 1000
 # The marks of a deletion may use half of the space that ``conversation_headroom`` keeps free.
 RESERVE = 16 * 1024
-# Beyond this many lines a conversation beside a deletion names only the time around them all.
+# Beyond this many lines a conversation beside a deletion names the others by their ids alone.
 _MOST_BESIDE = 100
 # On a loaded recording: the lines that the conversations on it name, because it has no room to. Never stored.
 BESIDE = '_v3_unmarked_beside'
@@ -64,24 +64,31 @@ def marked(ref: Any, recording: Mapping[str, Any], lines: list[dict[str, Any]]) 
 
 
 def beside(deleted_id: str, lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """``UNMARKED`` entries for lines that got no mark: a reader cuts their times, a builder pass skips the lines."""
+    """``UNMARKED`` entries for lines that got no mark: a reader and a builder pass leave out these lines alone."""
     if not lines:
         return []
     least = timedelta(milliseconds=1)  # a reader refuses a time without length
     found = [
         {
             'conversation_id': deleted_id,
-            'id': line['id'],
+            'ids': [line['id']],
             'start': line['start'],
             'end': max(line['end'], line['start'] + least),
             'text': _said(deleted_id, line['text']),
         }
         for line in lines
     ]
-    if len(found) <= _MOST_BESIDE:
-        return found
-    start, end = min(mark['start'] for mark in found), max(mark['end'] for mark in found)
-    return [{'conversation_id': deleted_id, 'start': start, 'end': end}]
+    if rest := found[_MOST_BESIDE:]:
+        ids = [mark['ids'][0] for mark in rest]
+        reach = {'start': min(mark['start'] for mark in rest), 'end': max(mark['end'] for mark in rest)}
+        return [*found[:_MOST_BESIDE], {'conversation_id': deleted_id, 'ids': ids, **reach}]
+    return found
+
+
+def unknown(deleted_id: str, gone: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The entry for a conversation whose words could not be read: all of its time, living lines with it."""
+    start, end = gone.get('started_at'), gone.get('finished_at')
+    return [{'conversation_id': deleted_id, 'start': start, 'end': end}] if start and end and start < end else []
 
 
 def matcher(row: Mapping[str, Any]) -> Callable[[Mapping[str, Any], datetime, datetime], bool]:
@@ -89,9 +96,9 @@ def matcher(row: Mapping[str, Any]) -> Callable[[Mapping[str, Any], datetime, da
     marks, others = row.get(UNREAD_LINES) or (), row.get(BESIDE) or ()
     if not marks and not others:
         return lambda segment, start, end: False
-    ids = {mark['id'] for mark in (*marks, *others) if mark.get('id')}
+    ids = {mark['id'] for mark in marks}.union(*(mark.get('ids') or () for mark in others))
     timed = [(row['id'], mark) for mark in marks if mark.get('text')]
-    timed += [(mark['conversation_id'], mark) for mark in others]
+    timed += [(mark['conversation_id'], mark) for mark in others if mark.get('text') or not mark.get('ids')]
 
     def matches(segment: Mapping[str, Any], start: datetime, end: datetime) -> bool:
         if segment.get('id') in ids:

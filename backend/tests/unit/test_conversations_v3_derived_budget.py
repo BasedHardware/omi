@@ -8,6 +8,7 @@ import pytest
 from database import conversations_v3 as store, conversations_v3_leases as leases, memories
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from database.firestore_transaction_retry import FirestoreContentionExhausted
+from utils.conversations import lifecycle
 from utils.conversations.v3 import Conflict, UnlockedPage, planner, service, triggers
 from tests.unit.test_conversations_v3_claim_growth import T0, UID, path, strict  # noqa: F401
 from tests.unit.test_conversations_v3_lock_timing import _locked_pair
@@ -873,7 +874,7 @@ def test_park_with_indexed_unlocked_windows_spends_the_paging_attempt(strict):
 
 
 CHARGE = store._charge_locked_attempt
-REAL_COMMIT = service._commit
+REAL_COMMIT = lifecycle.commit_v3_projection
 REAL_BACKOFF_STATE = store.backoff_state
 REAL_LOAD = store.load
 REAL_PLAN = service._plan_projection
@@ -1683,7 +1684,7 @@ async def test_a_real_commit_over_the_batch_cap_at_two_seeds_retries_at_one_seed
 ):
     # F6: reconcile runs the real store.commit_projection. Four planned rows per seed, BATCH_MAX_WRITES 5: two seeds
     # (fixed writes 3) need 4 batches against a cap of 2, so nothing is written; one seed (fixed writes 2) needs 2.
-    monkeypatch.setattr(service, '_commit', REAL_COMMIT)
+    monkeypatch.setattr(lifecycle, 'commit_v3_projection', REAL_COMMIT)
     monkeypatch.setattr(leases, 'renew', lambda *a, **kw: None)  # the per-batch renewal has its own tests
     monkeypatch.setenv('CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', '*')
     monkeypatch.setattr(store, 'LOCKED_DERIVED_ALLOWANCE', 20)

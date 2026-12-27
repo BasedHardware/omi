@@ -4135,9 +4135,12 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
         stored_rows = {cid: snap.to_dict() or {} for cid, snap in source_rows}
         parts = [{**row, **{key: stored_rows[row['id']].get(key) for key in MARKS_BESIDE}} for row in sources]
         marks = merged_marks(target_row, parts, {rid: snap.to_dict() or {} for rid, snap in records})
-        if unlisted or marks:
-            listing = {'v3_recording_ids': [*named, *sorted(unlisted)]} if unlisted else {}
-            tx.update(target_ref, {**listing, **marks})
+        listing: dict[str, Any] = {'v3_recording_ids': [*named, *sorted(unlisted)]} if unlisted else {}
+        for field in MARKS_BESIDE:
+            if field in marks:
+                listing[field] = marks[field]
+        if listing:
+            tx.update(target_ref, listing)
         for cid, snapshot in source_rows:
             if snapshot.exists:
                 tx.update(coll.document(cid), {'v3_claims_transferred_to': target['id']})

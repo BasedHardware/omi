@@ -18,7 +18,8 @@ its delayed purge: by then its marker alone keeps its words out of every prompt.
 
 ``UNREAD`` marks the deleted time on the recordings of the neighbour the deletion did not name, and ``UNREAD_LINES``
 the deleted lines inside time a neighbour owns: no outline, line or title of a later builder pass takes them from there.
-A recording can have no room for that. The neighbour then names those lines itself (``UNMARKED``).
+A recording can have no room for that. The neighbour then names those lines itself (``UNMARKED``). It names the whole time
+of a deleted conversation whose words nobody could read.
 
 The commit of the deletion puts ``UNCHECKED`` on its marker, so none is forgotten: what the request does not get to is
 finished in the background, and what that leaves, by the delayed purge (``finish_neighbours``). ``CLEAN_OF`` then names
@@ -83,8 +84,11 @@ _WINDOW_FIELDS = [
     'structured',
     'user_title',
     'user_overview',
+    CLEAN_OF,
+    'v3_claims_transferred_to',
     *_RETOLD,
 ]
+_MOVED_FIELDS = ['deleted', 'v3_claims_transferred_to', 'sync_merged_into']
 # What the owner may have ticked, edited or exported stays as it is.
 _KEPT_LISTS = ('action_items', 'events')
 # A delete request waits this long for the step: before the erasure, and after it. The work has a thread of its own and
@@ -151,28 +155,58 @@ class Deleted:
     raw: dict[str, Any]
     row: dict[str, Any] | None  # decoded; None when its words are unknown
     seconds: float  # what is left of ``_SECONDS``
-    unmarked: list[dict[str, Any]] = field(default_factory=list)  # deleted lines the recording has no room to mark
+    snapshot: Any = None
+    unmarked: list[dict[str, Any]] = field(default_factory=list)  # ``UNMARKED`` entries: lines no recording marks
+    spans: list[dict[str, Any]] = field(default_factory=list)  # what the cut takes out of its recordings
 
-    def marked(self, cid: str, writes: list[tuple[Any, dict[str, Any], Any]]) -> list[tuple[Any, dict[str, Any], Any]]:
+    def marked(
+        self, cid: str, writes: list[tuple[Any, dict[str, Any], Any]], marker: Mapping[str, Any]
+    ) -> list[tuple[Any, dict[str, Any], Any]]:
         """The writes of ``recording_cuts.plan_cut``, with the deleted lines that no cut covers marked too.
 
         Such a line is rare and its recording can be long, so only then the whole recording is read. The version of
-        the cut still decides: when the recording has changed since, the deletion starts over.
+        the cut still decides: when the recording has changed since, the deletion starts over. ``marker`` is the one of
+        an earlier attempt: its recordings are cut already, and only it knows which lines have no mark.
         """
-        spans = [s for _, patch, _ in writes for s in patch['deleted_spans'] if s.get('conversation_id') == cid]
-        lines = unread_lines.uncovered(self.row or {}, spans)
-        self.unmarked = []
+        earlier = (marker.get(UNCHECKED) or {}).get('unmarked') or []
+        self.spans = [s for _, patch, _ in writes for s in patch['deleted_spans'] if s.get('conversation_id') == cid]
+        lines = unread_lines.uncovered(self.row or {}, self.spans) if writes else []
+        # Until every recording is seen to have room.
+        named = unread_lines.beside(cid, lines) if self.row or not writes else unread_lines.unknown(cid, self.raw)
+        self.unmarked = _once([*earlier, *named])
         if not lines:
             return writes
         started = rpc_deadline.now()
-        with rpc_deadline.rpc_deadline(started + self.seconds):
-            marks = [
-                unread_lines.marked(ref, {**(ref.get().to_dict() or {}), **patch}, lines) for ref, patch, _ in writes
-            ]
-        self.seconds -= rpc_deadline.now() - started
-        if None in marks:
-            self.unmarked = unread_lines.beside(cid, lines)
+        try:
+            with rpc_deadline.rpc_deadline(started + self.seconds):
+                marks = [
+                    unread_lines.marked(ref, {**(ref.get().to_dict() or {}), **patch}, lines)
+                    for ref, patch, _ in writes
+                ]
+        except Exception as error:
+            _log_error(error)
+            return writes
+        finally:
+            self.seconds -= rpc_deadline.now() - started
+        if None not in marks:
+            self.unmarked = earlier
         return [(ref, {**patch, **(mark or {})}, version) for (ref, patch, version), mark in zip(writes, marks)]
+
+    def read_again(self, uid: str, cid: str) -> None:
+        """Without the haste of the request. Broken notes do not keep the lines unknown; lines nobody can read stay
+        named by their time."""
+        for data in (None, {**self.raw, 'structured': {}}):
+            try:
+                row = decode_row(uid, self.snapshot, data=data) or {}
+            except Exception as error:
+                _log_error(error)
+                continue
+            if data is None:
+                self.row = row
+            if self.spans:
+                named = [mark for mark in self.unmarked if mark.get('ids')]
+                self.unmarked = _once([*named, *unread_lines.beside(cid, unread_lines.uncovered(row, self.spans))])
+            return
 
 
 def read_deleted(client, uid: str, snapshot, earlier: Deleted | None = None) -> Deleted:
@@ -187,7 +221,7 @@ def read_deleted(client, uid: str, snapshot, earlier: Deleted | None = None) -> 
         row = _start(lambda: decode_row(uid, snapshot), wait).result(timeout=wait)
     except Exception as error:
         logger.warning('event=v3_beside_deletion outcome=unread exception_type=%s', type(error).__name__)
-    return Deleted(raw, row, seconds - (rpc_deadline.now() - started))
+    return Deleted(raw, row, seconds - (rpc_deadline.now() - started), snapshot)
 
 
 def _notes(row: Mapping[str, Any], *, without: Iterable[str] = ()) -> list[Any]:
@@ -310,9 +344,11 @@ def _without(uid: str, raw: Mapping[str, Any], repeats: Callable[[Iterable[Any]]
         clean = [entry for entry in entries if not repeats(strings(entry))]
         if len(clean) != len(entries):
             patch[key] = clean or firestore.DELETE_FIELD
-    for key in ('live_summary', policy.LIVE_SUMMARY_FIELD):
-        if raw.get(key) is not None and repeats(strings(raw[key])):
-            patch[key] = firestore.DELETE_FIELD
+    if raw.get('live_summary') is not None and repeats(strings(raw['live_summary'])):
+        patch['live_summary'] = firestore.DELETE_FIELD
+    # This one is encrypted, and only a cache: it goes unread, and the open page asks for a new one.
+    if raw.get(policy.LIVE_SUMMARY_FIELD) is not None:
+        patch[policy.LIVE_SUMMARY_FIELD] = firestore.DELETE_FIELD
     loops = conversations.get_open_loop_extractions(uid, dict(raw))
     if loops and repeats(strings(loops)):
         patch[OPEN_LOOP_EXTRACTIONS_FIELD] = patch[OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD] = firestore.DELETE_FIELD
@@ -379,6 +415,15 @@ def _meeting(row: Mapping[str, Any], unchecked: Mapping[str, Any]) -> list[dict[
     return [time for time, cut in zip(times, cuts) if cut in reached]
 
 
+def _once(marks: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A step that runs again names the same line again."""
+    once: list[dict[str, Any]] = []
+    for mark in marks:
+        if mark not in once:
+            once.append(mark)
+    return once
+
+
 def merged_marks(
     target: Mapping[str, Any], sources: Iterable[Mapping[str, Any]], recordings: Mapping[str, Mapping[str, Any]]
 ) -> dict[str, Any]:
@@ -388,7 +433,7 @@ def merged_marks(
     """
     own = [target] if target.get(CLEAN_OF) or target.get(UNMARKED) else []  # a new one holds nothing of its own yet
     parts = [*own, *sources]
-    hidden = [mark for part in parts for mark in part.get(UNMARKED) or []]
+    hidden = _once(mark for part in parts for mark in part.get(UNMARKED) or [])
     clean = dict.fromkeys(cid for part in parts for cid in part.get(CLEAN_OF) or [])
     for part in parts if clean else ():
         cuts = [
@@ -441,9 +486,10 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
     known = list(raw.get(CLEAN_OF) or [])
     if deleted_id in known:
         return 'known'
+    if not raw or raw.get('deleted') or raw.get('v3_claims_transferred_to'):
+        return 'gone'  # Deleted since, or merged: another conversation can hold its lines by now (``_now_in``).
     if (
         not raw.get('v3_derived')
-        or raw.get('deleted')
         or raw.get('is_locked')
         or raw.get('backfilled')
         or raw.get('data_protection_level') == 'private'
@@ -475,6 +521,11 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
     bounds = [((a - origin).total_seconds(), (b - origin).total_seconds()) for _, a, b in touching if origin]
     # The reader's own rule (conversation_disclosure.project_intervals).
     kept = [s for s in lines if not any(s['start'] < right and s['end'] > left for left, right in bounds)]
+    # The next builder pass can put these lines into the conversation, and one since the deletion may have.
+    hidden = _meeting(row, unchecked)
+    named = unread_lines.matcher({unread_lines.BESIDE: [mark for mark in hidden if mark.get('ids')]})
+    if origin is not None:
+        kept = [s for s in kept if not named(s, *(origin + timedelta(seconds=s[key]) for key in ('start', 'end')))]
     recordings = set(row.get('v3_recording_ids') or [])
     other = recordings.difference(unchecked['recordings'])
     marked, homeless = [], []
@@ -492,17 +543,22 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
                 return 'kept'  # A separate copy the owner can delete in its own right.
             repeated, marked, homeless = _heard_elsewhere(tx, uid, ref, other, echoes, mixed=mixed)
             kept = [s for s in kept if s.get('id') not in repeated]
-    shorter = len(kept) != len(lines)
-    if shorter and not inline:
-        return 'skipped'
+    lost = len(kept) != len(lines)
+    shorter = lost and inline
+    if lost and not inline and origin is not None:
+        # They stay stored, so the conversation names them.
+        ids = {s.get('id') for s in kept}
+        homeless = [
+            {**s, **{key: origin + timedelta(seconds=s[key]) for key in ('start', 'end')}}
+            for s in lines
+            if s.get('id') and s['id'] not in ids
+        ]
     own = words(s.get('text') for s in kept)
 
     def repeats(texts: Iterable[Any]) -> bool:
         return said is None or said.named_in(texts, own)
 
     foreign = repeats(_written(row))
-    # The next builder pass can put these lines into the conversation, so their time is never shown there.
-    hidden = _meeting(row, unchecked)
     marked += _also_heard(tx, ref, row, touching)
     remade = bool(
         known
@@ -511,7 +567,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
         and row.get('summary_covers_through')
         and not row.get('v3_process_pending')
     )
-    if not shorter and not foreign and (remade or not touching):  # title and summary stay
+    if not lost and not foreign and (remade or not touching):  # title and summary stay
         patch = _without(uid, raw, repeats)
         if raw.get('v3_process_pending') or policy.live_summary_target(row):
             # A pass still at the model could have read the deleted title as context.
@@ -530,11 +586,11 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
             return 'kept'
     else:
         whole = {key: firestore.DELETE_FIELD for key in _RETOLD if raw.get(key) is not None}
-        retold = whole if shorter or touching else _without(uid, raw, repeats)
+        retold = whole if lost or touching else _without(uid, raw, repeats)
         patch = _rewrite(uid, ref.id, raw, row, kept, shorter, retold, deleted_id)
     hidden += unread_lines.beside(deleted_id, homeless)
     if hidden:
-        patch[UNMARKED] = [*(raw.get(UNMARKED) or []), *hidden]
+        patch[UNMARKED] = _once([*(raw.get(UNMARKED) or []), *hidden])
     waiting = None
     if policy.NOTES_AFTER_ERASURE in patch:
         waiting = (marker.get(field_paths=[WAITING_NOTES], transaction=tx).to_dict() or {}).get(WAITING_NOTES) or []
@@ -555,6 +611,29 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
 
 def _marker(client, uid: str, deleted_id: str) -> Any:
     return client.collection('users').document(uid).collection('deleted_conversations').document(deleted_id)
+
+
+def _now_in(client, collection, uid: str, cids: Iterable[str]) -> set[str] | None:
+    """Where those conversations are by now, as a merge moves one into another. None when nothing says where."""
+    found: set[str] = set()
+    ahead, seen = set(cids), set()
+    while ahead:
+        seen |= ahead
+        moved: set[str] = set()
+        for snapshot in client.get_all([collection.document(cid) for cid in ahead], field_paths=_MOVED_FIELDS):
+            row, cid = snapshot.to_dict() or {}, snapshot.reference.id
+            target = row.get('v3_claims_transferred_to') or row.get('sync_merged_into')
+            if not target and (not snapshot.exists or row.get('deleted')):
+                mark = _marker(client, uid, cid).get().to_dict() or {}
+                target = mark.get('sync_merged_into')
+                if not target and (mark.get('kept_by_merge') or not mark):
+                    return None
+            elif not target:
+                found.add(cid)
+            if target:
+                moved.add(target)
+        ahead = moved - seen
+    return found
 
 
 def _concerned(client, collection, uid, deleted_id, unchecked, said: Said | None) -> tuple[dict[str, list[_Cut]], bool]:
@@ -584,25 +663,33 @@ def _concerned(client, collection, uid, deleted_id, unchecked, said: Said | None
         for row in rows or []:
             if row['id'] != deleted_id:
                 cuts.setdefault(row['id'], [])
-    if (left := unchecked.get('left')) is not None:
-        cuts = {cid: spans for cid, spans in cuts.items() if cid in left}
+    left = None if unchecked.get('left') is None else _now_in(client, collection, uid, unchecked['left'])
     if not cuts:
         return {}, complete
     found = []
     for snapshot in client.get_all([collection.document(cid) for cid in cuts], field_paths=_WINDOW_FIELDS):
         row, cid = snapshot.to_dict() or {}, snapshot.reference.id
+        # A builder pass since then can have put an unmarked line into any conversation.
+        if left is not None and cid not in left and not _meeting(row, unchecked):
+            continue
         touched = any(cut[0] == deleted_id for cut in _touching(row, cuts[cid], _LAST_LINE))
-        if not row.get('deleted') and (
-            touched
-            or row.get('v3_process_pending')
-            or row.get('status') == 'in_progress'  # its live summary may be at the model
-            or _meeting(row, unchecked)
-            or (
-                _overlaps(row, unchecked) and set(row.get('v3_recording_ids') or []).difference(unchecked['recordings'])
+        if (
+            not row.get('deleted')
+            and not row.get('v3_claims_transferred_to')
+            and deleted_id not in (row.get(CLEAN_OF) or ())
+            and (
+                touched
+                or row.get('v3_process_pending')
+                or row.get('status') == 'in_progress'  # its live summary may be at the model
+                or _meeting(row, unchecked)
+                or (
+                    _overlaps(row, unchecked)
+                    and set(row.get('v3_recording_ids') or []).difference(unchecked['recordings'])
+                )
+                or said is None
+                or said.named_in(_written(row))
+                or _without(uid, row, said.named_in)
             )
-            or said is None
-            or said.named_in(_written(row))
-            or _without(uid, row, said.named_in)
         ):
             found.append((touched, cid))
     return {cid: cuts[cid] for _, cid in sorted(found)}, complete
@@ -639,12 +726,14 @@ def _look(client, uid, deleted_id, unchecked: Mapping[str, Any], said: Said | No
                 outcome = 'error'
                 _log_error(error)
             outcomes.append(outcome)
-            if outcome in {'error', 'held', 'unmarked'}:
+            if outcome in {'error', 'held', 'unmarked', 'gone'}:
                 left.append(cid)
             if outcome in {'cleared', 'hidden', 'unmarked'}:
                 submit_with_context(postprocess_executor, conversations.sync_conversation_search_index_public, uid, cid)
         if complete:
-            marker.update({UNCHECKED: {**unchecked, 'left': left} if left else firestore.DELETE_FIELD})
+            # Also when the time is up: the next pass goes on from here.
+            with rpc_deadline.override(rpc_deadline.now() + _SECONDS):
+                marker.update({UNCHECKED: {**unchecked, 'left': left} if left else firestore.DELETE_FIELD})
     except Exception as error:
         outcomes.append('error')
         _log_error(error)
@@ -658,11 +747,14 @@ def clean_neighbours(client, uid, deleted_id, gone: Deleted) -> None:
     The request waits for what is left of ``_SECONDS``. The rest is done without it, while the deleted words are still
     in memory; they are stored nowhere.
     """
-    if not (unchecked := unchecked_neighbours(gone.raw, gone).get(UNCHECKED)):
+    if not unchecked_neighbours(gone.raw):
         return
-    said = None if gone.row is None else Said.of(gone.row, _notes(gone.row))
 
     def work() -> None:
+        if gone.row is None:
+            gone.read_again(uid, deleted_id)
+        said = None if gone.row is None else Said.of(gone.row, _notes(gone.row))
+        unchecked = unchecked_neighbours(gone.raw, gone)[UNCHECKED]
         outcomes = ['error'] if gone.unmarked else []
         _look(client, uid, deleted_id, unchecked, said, outcomes)
         if said is None and set(outcomes) - {'known'}:

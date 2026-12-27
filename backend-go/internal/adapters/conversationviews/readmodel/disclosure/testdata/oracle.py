@@ -256,6 +256,14 @@ def beside(rng):
     if rng.random() < 0.2:
         a, b = rng.choice([(0, 5), (25, 35), (70, 80)])
         card[UNMARKED] = [{'conversation_id': 'gone', 'start': stamp(rng, a), 'end': stamp(rng, b)}]
+    if rng.random() < 0.3:
+        # Lines the card names by their ids, stored or not, now and then in no readable form.
+        ids = rng.choice(
+            [['s1'], ['s2', 's5'], ['gone-line'], ['s0', 's1', 's2', 's3', 's4', 's5'], [], [7], 's1', None]
+        )
+        a, b = rng.choice([(10, 20), (40, 45)])
+        named = {'conversation_id': 'gone', 'ids': ids, 'start': stamp(rng, a), 'end': stamp(rng, b)}
+        card[UNMARKED] = [*(card.get(UNMARKED) or []), named]
     return store, card
 
 
