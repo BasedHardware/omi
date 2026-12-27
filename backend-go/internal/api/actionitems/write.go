@@ -34,28 +34,27 @@ func (u unit) reorder(ctx context.Context, call apix.Call, entries []rules.Reord
 		return rules.Receipt{}, nil
 	}
 	now := u.cfg.Clock.Now()
-	byID := make(map[string]rules.Reorder, len(entries))
-	ids := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		byID[entry.ID] = entry
-		ids = append(ids, entry.ID)
-	}
 	var out rules.Receipt
-	pending := make(map[string]rules.Fields, len(ids))
-	updates := make([]string, 0, len(ids))
-	for _, id := range distinct(ids) {
-		fields, changes := rules.ReorderFields(byID[id], now)
+	pending := make(map[string]rules.Fields, len(entries))
+	updates := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		fields, changes := rules.ReorderFields(entry, now)
 		if !changes {
-			out.Noop = append(out.Noop, id)
+			out.Noop = append(out.Noop, entry.ID)
 			continue
 		}
-		pending[id] = fields
-		updates = append(updates, id)
+		if earlier := pending[entry.ID]; earlier != nil {
+			maps.Copy(earlier, fields)
+		} else {
+			pending[entry.ID] = fields
+		}
+		updates = append(updates, entry.ID)
 	}
 	if len(updates) == 0 {
 		return out, nil
 	}
-	writes, err := u.p.Writer.Mutate(ctx, call, rules.MutationReorder, updates, MutationOptions{},
+	ids := distinct(updates)
+	writes, err := u.p.Writer.Mutate(ctx, call, rules.MutationReorder, ids, MutationOptions{},
 		func(id string, found bool, current rules.Fields) (rules.Write, error) {
 			if !found || current.Hidden() {
 				return rules.Write{}, nil
@@ -65,25 +64,21 @@ func (u unit) reorder(ctx context.Context, call apix.Call, entries []rules.Reord
 	if err != nil {
 		return rules.Receipt{}, known(err)
 	}
+	// Python reports each entry in request order, even when one write covers several.
 	for i, write := range writes {
-		if write.Changed {
-			out.Updated = append(out.Updated, updates[i])
+		if !write.Changed {
+			delete(pending, ids[i])
+		}
+	}
+	for _, id := range updates {
+		if pending[id] != nil {
+			out.Updated = append(out.Updated, id)
 		} else {
-			out.Missing = append(out.Missing, updates[i])
+			out.Missing = append(out.Missing, id)
 		}
 	}
 	return out, nil
 }
-
-// syncOutcome is what the reminders sync did with one entry. The set is closed.
-type syncOutcome uint8
-
-const (
-	syncUpdated syncOutcome = iota + 1
-	syncMissing
-	syncLocked
-	syncEmpty
-)
 
 // syncBatch applies a reminders sync batch in one transaction. A missing or deleted item
 // is reported missing, a locked one locked, and an entry that sets nothing is left out of
