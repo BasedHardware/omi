@@ -594,7 +594,11 @@ def test_a_follow_up_in_the_list_carries_what_was_said_to_omi_before_it(client, 
     follow_up, clear = client.get('/v1/mcp/voice-inbox').json()['items']
     assert clear['text'] == 'Order coffee'
     assert follow_up['text'].splitlines()[0] == 'Send it'
-    assert follow_up['text'].splitlines()[-2:] == ['- Me: Draft a note to Ravi', '- Omi: Hi Ravi, we accept.']
+    said = [json.loads(line) for line in follow_up['text'].splitlines()[-2:]]
+    assert [(one['said_by'], one['text']) for one in said] == [
+        ('me', 'Draft a note to Ravi'),
+        ('Omi', 'Hi Ravi, we accept.'),
+    ]
 
 
 def test_ack_is_idempotent_and_hidden_from_other_keys(client, db, agent_key):

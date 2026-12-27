@@ -2,7 +2,8 @@
 
 A pendant press with a Lead Agent goes out before Omi answers; ``hand_off_press`` then adds Omi's line about it.
 In every other turn Omi's model calls ``send_to_agent`` when a request needs something Omi cannot do. The tool takes
-no text: the agent gets the person's own stored words, so nothing that Omi read or wrote can give it an order.
+no text: the request is the person's own stored words. A follow-up also carries up to 2,000 characters of Omi's last
+answer, which can repeat text from web pages or emails. ``with_earlier_words`` marks that as context, not as a request.
 
 The ``agentHandoff`` block names the person's message. That row holds the delivery state; the block keeps the state it
 was written with, for an app that does not know that row by its id yet.
