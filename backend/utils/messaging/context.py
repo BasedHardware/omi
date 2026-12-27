@@ -263,7 +263,7 @@ class ContextPreparation:
                 try:
                     assert self.store is not None
                     started = time.monotonic()
-                    checks = [(self.store.validate_for_turn, *self.identity, state, FENCE_SECONDS)]
+                    checks: list[tuple] = [(self.store.validate_for_turn, *self.identity, state, FENCE_SECONDS)]
                     digest = self.tasks[1]
                     if state.get('summary') or (digest.done() and not digest.cancelled() and digest.result()):
                         uid = self.identity[0]
