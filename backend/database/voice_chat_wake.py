@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 from time import monotonic
+from typing import Any, Optional
 
 from redis.exceptions import RedisError
 
@@ -18,7 +19,13 @@ end
 redis.call('EXPIRE',KEYS[1],120)
 return 1
 """
+# A chat wait blocks in Redis and holds one connection of the shared async pool, so few may run at once.
 _waiting: set[str] = set()
+_MAX_WAITING = 4
+# An agent that takes the button listens all day. It looks once a second and holds no connection in between.
+_listening: set[str] = set()
+_MAX_LISTENING = 40
+_LOOK_SECONDS = 1.0
 
 
 def _stream(uid: str) -> str:
@@ -76,41 +83,28 @@ def _is_closed_transport(error: RuntimeError) -> bool:
 
 
 async def wait_for_voice(uid: str, after: str, seconds: int) -> tuple[str, list[str]]:
-    return await _wait(_stream(uid), after, seconds)
+    # Reserve only a fraction of the existing shared async Redis connection pool.
+    return await _wait(_stream(uid), after, seconds, _waiting, _MAX_WAITING)
 
 
 async def wait_for_voice_inbox(uid: str, key_id: str, after: str, seconds: int) -> tuple[str, list[str]]:
-    return await _wait(_inbox_stream(uid, key_id), after, seconds)
+    return await _wait(_inbox_stream(uid, key_id), after, seconds, _listening, _MAX_LISTENING, _LOOK_SECONDS)
 
 
-async def _wait(key: str, after: str, seconds: int) -> tuple[str, list[str]]:
-    # Reserve only a fraction of the existing shared async Redis connection pool.
-    if key in _waiting or len(_waiting) >= 4:
+async def _wait(
+    key: str, after: str, seconds: int, active: set[str], limit: int, look_seconds: Optional[float] = None
+) -> tuple[str, list[str]]:
+    if key in active or len(active) >= limit:
         raise WaitUnavailable
-    _waiting.add(key)
+    active.add(key)
     try:
         deadline = monotonic() + seconds
         redis = await get_async_redis_client()
         async with asyncio.timeout(seconds + 2):
-            retried = False
-            while True:
-                async with redis.client() as client:
-                    try:
-                        await client.eval(_OPEN, 1, key)
-                        block_ms = int((deadline - monotonic()) * 1000)
-                        if block_ms <= 0:
-                            raise TimeoutError  # Redis BLOCK 0 waits forever.
-                        batches = await client.xread({key: after}, count=64, block=block_ms)
-                        break
-                    except RuntimeError as exc:
-                        if not _is_closed_transport(exc):
-                            raise
-                        # Evict before returning this slot to the shared pool, even on the last attempt.
-                        if client.connection is not None:
-                            await client.connection.disconnect(nowait=True)
-                        if retried or monotonic() >= deadline:
-                            raise
-                        retried = True
+            batches = await _read(redis, key, after, deadline, block=look_seconds is None)
+            while look_seconds is not None and not batches and monotonic() + look_seconds < deadline:
+                await asyncio.sleep(look_seconds)
+                batches = await _read(redis, key, after, deadline, block=False)
         ids = []
         for _, rows in batches:
             for cursor, fields in rows:
@@ -125,4 +119,27 @@ async def _wait(key: str, after: str, seconds: int) -> tuple[str, list[str]]:
     except (RedisError, TimeoutError) as exc:
         raise WaitUnavailable from exc
     finally:
-        _waiting.remove(key)
+        active.remove(key)
+
+
+async def _read(redis: Any, key: str, after: str, deadline: float, *, block: bool) -> Any:
+    retried = False
+    while True:
+        async with redis.client() as client:
+            try:
+                await client.eval(_OPEN, 1, key)
+                if not block:
+                    return await client.xread({key: after}, count=64)
+                block_ms = int((deadline - monotonic()) * 1000)
+                if block_ms <= 0:
+                    raise TimeoutError  # Redis BLOCK 0 waits forever.
+                return await client.xread({key: after}, count=64, block=block_ms)
+            except RuntimeError as exc:
+                if not _is_closed_transport(exc):
+                    raise
+                # Evict before returning this slot to the shared pool, even on the last attempt.
+                if client.connection is not None:
+                    await client.connection.disconnect(nowait=True)
+                if retried or monotonic() >= deadline:
+                    raise
+                retried = True
