@@ -549,10 +549,10 @@ its interval in the Firestore tombstone transaction. If the recording is
 full, the card is hidden and the erasure job still owes the cut
 (`test_card_delete_atomic_firestore.py`). Neither path needs a size retry.
 
-After a restart, only a non-fresh session with a prior flush attempt and at
-least 15 minutes of dirty time gets up to a minute of jitter. Even an
-unfinished first flush uses the ordinary lanes when fresh or recently dirty
-(`TestRestartExemptsFreshOrRecentlyDirty`). These recovery attempts
+After a restart, a session with a prior flush attempt and at least 15 minutes
+of dirty time gets up to a minute of jitter. Delivery lag measures freshness
+at intake. A fresh append keeps the same wait, while a new dirty window
+starts in the ordinary lanes (`TestRestartRecoveryDirtyWindow`). Recovery attempts
 and size retries together have one turn per replica every 10 seconds, after
 ordinary work (`TestRestartPacesUnfinishedFlushes`, `TestSizeRetriesSpreadAcrossReplicas`).
 

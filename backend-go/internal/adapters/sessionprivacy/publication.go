@@ -18,7 +18,7 @@ type PublicationCandidate struct {
 	Since time.Time
 	// Revision is the session's text revision when it was selected.
 	Revision int64
-	// Retrying hints at a prior flush only for non-fresh sessions dirty for at least 15 minutes.
+	// Retrying marks a prior flush attempt with at least 15 minutes of dirty time, regardless of delivery lag.
 	Retrying bool
 }
 
@@ -79,11 +79,11 @@ const publicationPageSQL = `WITH walk AS MATERIALIZED (
 	SELECT s.uid,s.session_id,EXTRACT(EPOCH FROM s.last_chunk_at)-s.capture_end_s BETWEEN 0 AND 600 AS fresh,
 		COALESCE(s.dirty_since,s.last_chunk_at) AS since,s.revision,
 		s.first_flush_started_at IS NOT NULL AND s.dirty_since IS NOT NULL
-			AND s.dirty_since <= as_of - interval '15 minutes' AS long_dirty
+			AND s.dirty_since <= as_of - interval '15 minutes' AS retrying
 	FROM candidates s JOIN queue_tenants q ON q.uid=s.uid COLLATE "default" CROSS JOIN (SELECT $1::timestamptz AS as_of) t
 	` + publicationEligibility + `
 )
-SELECT uid,session_id,fresh,since,revision,long_dirty AND NOT fresh AS retrying,false FROM eligible
+SELECT uid,session_id,fresh,since,revision,retrying,false FROM eligible
 UNION ALL (SELECT uid,session_id,false,$1::timestamptz,0,false,true FROM walk ORDER BY uid DESC,session_id DESC LIMIT 1)
 UNION ALL (SELECT '','',false,last_chunk_at,0,false,true FROM idle ORDER BY last_chunk_at DESC LIMIT 1)`
 

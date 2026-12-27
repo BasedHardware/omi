@@ -239,8 +239,11 @@ func TestRestartPacesUnfinishedFlushes(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `
 		UPDATE sessions SET last_chunk_at=to_timestamp(capture_end_s+1),first_flush_started_at=now();
 		INSERT INTO queue_tenants(uid) VALUES ('a');
-		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed,first_flush_started_at,dirty_since,last_result_at)
-			SELECT 'a',i::text,i::text,1,2,2,i%2,now()-interval '50 minutes',now()-interval '1 hour',now()-interval '1 minute' FROM generate_series(1,100) i;
+		INSERT INTO sessions(uid,session_id,conversation_id,live,capture_start_s,capture_end_s,last_chunk_at,
+			revision,flushed,first_flush_started_at,dirty_since,last_result_at)
+			SELECT 'a',i::text,i::text,true,extract(epoch FROM intake)-61,extract(epoch FROM intake)-1,intake,
+				2,i%2,now()-interval '50 minutes',intake,now()-interval '1 minute'
+			FROM generate_series(1,100) i, (SELECT now()-interval '1 hour' AS intake) t;
 	`); err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +257,8 @@ func TestRestartPacesUnfinishedFlushes(t *testing.T) {
 		if rows := p.selectPage(page, now); len(rows) != 1 || rows[0].ID != f.sid || !rows[0].Fresh {
 			t.Fatalf("first pass selected %v", rows)
 		}
-		if rows := p.selectPage(page, now.Add(time.Minute)); len(rows) != 2 || rows[0].ID != f.sid {
+		rows := p.selectPage(page, now.Add(time.Minute))
+		if len(rows) != 2 || rows[0].ID != f.sid || !rows[1].Fresh || !p.parked[rows[1].PublicationTarget].recovery {
 			t.Fatalf("recovery selected %v", rows)
 		}
 	}
@@ -267,34 +271,55 @@ func TestRestartPacesUnfinishedFlushes(t *testing.T) {
 	}
 }
 
-func TestRestartExemptsFreshOrRecentlyDirty(t *testing.T) {
+func TestRestartRecoveryDirtyWindow(t *testing.T) {
 	b := openRecordBench(t, true)
 	ctx := t.Context()
-	if _, err := b.pool.Exec(ctx, `
-		INSERT INTO queue_tenants(uid) VALUES ('a');
-		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,first_flush_started_at,dirty_since,last_result_at)
-			VALUES ('a','fresh','f',1,extract(epoch FROM now())-1,1,now(),now()-interval '1 hour',now()-interval '1 minute'),
-			       ('a','recent','r',1,2,1,now(),now()-interval '14 minutes',now()-interval '1 minute');
-	`); err != nil {
+	now := time.Now().Truncate(time.Second)
+	if _, err := b.pool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ('a')"); err != nil {
 		t.Fatal(err)
 	}
-	page, _, err := b.privacy.PublicationPage(ctx, time.Now(), sessionprivacy.PublicationCursor{})
-	if err != nil || len(page) != 2 || page[0].Retrying || page[1].Retrying {
-		t.Fatalf("ordinary candidates = %v, %v", page, err)
+	if _, err := b.pool.Exec(ctx, `
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,last_chunk_at,revision,
+			first_flush_started_at,dirty_since,last_result_at)
+		VALUES ('a','s','c',1,2,$1::timestamptz-interval '15 minutes',1,
+			$1-interval '14 minutes',$1-interval '15 minutes',$1-interval '1 minute')`, now); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestRecoveryHoldEndsWhenFresh(t *testing.T) {
-	now := time.Now()
+	pageAt := func(at time.Time) []sessionprivacy.PublicationCandidate {
+		t.Helper()
+		page, _, err := b.privacy.PublicationPage(ctx, at, sessionprivacy.PublicationCursor{})
+		if err != nil || len(page) != 1 {
+			t.Fatalf("candidates = %v, %v", page, err)
+		}
+		return page
+	}
 	p := recordPublisher{}
-	page := []sessionprivacy.PublicationCandidate{{UID: "a", ID: "s", Since: now.Add(-time.Hour), Retrying: true}}
-	if len(p.selectPage(page, now)) != 0 {
-		t.Fatal("old flush bypassed recovery")
+	before := now.Add(-time.Microsecond)
+	if rows := p.selectPage(pageAt(before), before); len(rows) != 1 || rows[0].Retrying {
+		t.Fatalf("young flush delayed: %v", rows)
 	}
-	p.nextHeavy = now.Add(heavyInterval)
-	page[0].Fresh, page[0].Retrying = true, false
-	if len(p.selectPage(page, now)) != 1 {
-		t.Fatal("fresh intake waited for recovery")
+	page := pageAt(now)
+	if page[0].Fresh || !page[0].Retrying || len(p.selectPage(page, now)) != 0 {
+		t.Fatalf("expected recovery at exactly 15 minutes: %v", page)
+	}
+	// A live append changes delivery lag and revision, but preserves dirty_since.
+	if _, err := b.pool.Exec(ctx, `
+		UPDATE sessions SET capture_end_s=extract(epoch FROM $1::timestamptz)-1,last_chunk_at=$1,live=true,
+			revision=revision+1,last_result_at=$1`, now); err != nil {
+		t.Fatal(err)
+	}
+	p.nextHeavy = now.Add(time.Minute)
+	appended := pageAt(now)
+	if !appended[0].Fresh || !appended[0].Retrying || len(p.selectPage(appended, now)) != 0 {
+		t.Fatalf("append bypassed recovery: %v", appended)
+	}
+	// A peer flushed the backlog and another result opened a new dirty window.
+	if _, err := b.pool.Exec(ctx, "UPDATE sessions SET flushed=revision,revision=revision+1,dirty_since=$1,last_result_at=$1", now); err != nil {
+		t.Fatal(err)
+	}
+	at := now.Add(10 * time.Second)
+	if rows := p.selectPage(pageAt(at), at); len(rows) != 1 || rows[0].Retrying {
+		t.Fatalf("new dirty window delayed: %v", rows)
 	}
 }
 
