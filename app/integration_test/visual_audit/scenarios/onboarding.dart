@@ -318,9 +318,9 @@ final onboardingScenarios = <AuditScenario>[
   ),
   AuditScenario(
     id: 'onboarding-first-memory-phone',
-    title: 'Omi is listening through the phone (no Omi paired)',
+    title: 'Offer a first recording by phone (no Omi paired)',
     page: 'lib/pages/onboarding/first_memory/first_memory_step.dart (FirstMemoryStep)',
-    state: 'No Omi; phone microphone not allowed yet',
+    state: 'No Omi. Recording requires a tap even with permission.',
     run: (a) async {
       await a.pump(
         OnboardingStepShell(
@@ -333,7 +333,8 @@ final onboardingScenarios = <AuditScenario>[
         ),
         scaffold: false,
       );
-      await a.shot('Phone path: asks for the microphone first');
+      await a.settle();
+      await a.shot('Phone idle before Start Recording');
     },
   ),
 ];

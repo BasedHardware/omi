@@ -16030,6 +16030,16 @@ class AppLocalizationsCa extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Parla i prou. De moment Omi t\'escolta a través del telèfon.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Quan estiguis a punt, toca «Comença la gravació». Després podràs desar o descartar la gravació.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Vols desar aquesta gravació?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'Desa la gravació per conservar-la o descarta-la per eliminar l’àudio.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Per exemple: en què treballes, què t\'agrada fer en el teu temps lliure o a qui veuràs aquesta setmana.';
 

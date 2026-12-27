@@ -16067,6 +16067,16 @@ class AppLocalizationsTa extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'பேசத் தொடங்குங்கள். இப்போதைக்கு Omi உங்கள் ஃபோன் மூலம் கேட்கிறது.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'தயாரானதும் “பதிவைத் தொடங்கவும்” என்பதைத் தட்டவும். பிறகு பதிவைச் சேமிக்கலாம் அல்லது நிராகரிக்கலாம்.';
+
+  @override
+  String get firstMemoryPhoneReview => 'இந்தப் பதிவைச் சேமிக்கவா?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'பதிவை வைத்திருக்கச் சேமிக்கவும் அல்லது ஆடியோவை நீக்க நிராகரிக்கவும்.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'எடுத்துக்காட்டாக: நீங்கள் என்ன செய்கிறீர்கள், பொழுதுபோக்காக என்ன செய்கிறீர்கள், இந்த வாரம் யாரைச் சந்திக்கப் போகிறீர்கள்.';
 

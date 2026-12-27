@@ -15947,6 +15947,17 @@ class AppLocalizationsFa extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'فقط صحبت کنید. فعلاً Omi از طریق گوشی‌تان گوش می‌دهد.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'وقتی آماده‌اید، روی «شروع ضبط» بزنید. بعد می‌توانید صدای ضبط‌شده را ذخیره کنید یا دور بیندازید.';
+
+  @override
+  String get firstMemoryPhoneReview => 'این ضبط ذخیره شود؟';
+
+  @override
+  String get firstMemoryPhoneSaveHint =>
+      'برای نگه داشتن صدای ضبط‌شده، آن را ذخیره کنید یا برای حذف صدا، آن را دور بیندازید.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'مثلاً: روی چه چیزی کار می‌کنید، برای سرگرمی چه می‌کنید یا این هفته چه کسی را می‌بینید.';
 

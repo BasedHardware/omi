@@ -22,6 +22,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart' show MicrophonePermissionDenied;
 import 'package:omi/services/capture/capture_mute_source.dart';
+import 'package:omi/services/capture/capture_controller.dart' show PhoneMicDraft;
 import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -140,8 +141,20 @@ abstract class ResumesPausedCapture {
   Future<bool> resumePausedCapture();
 }
 
+/// Stopping the microphone for a decision never publishes the first recording.
+abstract interface class PhoneActivationCapture {
+  ValueListenable<bool> get phoneStopped;
+  Future<bool> pauseForDecision();
+  Future<bool> savePhoneRecording();
+}
+
 class PipelineActivationCapture
-    implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress, ResumesPausedCapture {
+    implements
+        ActivationCapture,
+        PhoneActivationCapture,
+        VoiceSampleProgress,
+        EndsRecordingInProgress,
+        ResumesPausedCapture {
   factory PipelineActivationCapture(BuildContext context,
       {bool expectDevice = false, bool standalone = false, bool phone = false}) {
     final capture = context.read<CaptureProvider>();
@@ -379,10 +392,6 @@ class PipelineActivationCapture
   /// recogniser goes on. A roll to another Omi keeps the server's words only until its next start.
   void _onCaptureChange() {
     if (!_listening) return;
-    if (phone && !_ownsPhone) {
-      _stopListening();
-      return;
-    }
     final capturing = _capture.capturingForLiveWords;
     if (capturing != _screenCapturing) {
       _screenCapturing = capturing;
@@ -392,7 +401,7 @@ class PipelineActivationCapture
   }
 
   void _onCapture() {
-    if (!_listening || (phone && !_ownsPhone)) return;
+    if (!_listening) return;
     final segments = _capture.segments;
     // Fewer segments than when we started means the conversation was reset: all of them are new.
     if (segments.length < _startIndex) _startIndex = 0;
@@ -485,68 +494,62 @@ class PipelineActivationCapture
     }
   }
 
-  /// The phone microphone is running for this dictation, so [cancel] and [finish] must stop it.
-  String? _phoneSessionKey;
+  PhoneMicDraft? _phoneDraft;
+  final _phoneStopped = ValueNotifier(false);
 
-  bool get _ownsPhone => _phoneSessionKey != null && _capture.ownsPhoneMicSession(_phoneSessionKey!);
+  @override
+  ValueListenable<bool> get phoneStopped => _phoneStopped;
 
-  /// Listens through the phone. Reading the permission never asks: without it the reader is shown the
-  /// reason and an Allow or Open Settings button. The capture layer has the last word on whether
-  /// the phone may start (a kill switch, a call, another owner), also after the waits below.
   Future<ActivationStart> _startPhone() async {
     final status = await _microphoneStatus();
     if (status.isPermanentlyDenied) return ActivationStart.microphoneBlocked;
     if (!status.isGranted) return ActivationStart.needsMicrophone;
-    if (_cancelled) return ActivationStart.failed;
+    // The first phone take needs no live transcription or change to Transcribe Later.
+    if (_cancelled || _phoneDraft != null || !_capture.canStartPhoneMic) return ActivationStart.failed;
     _engaged = true;
-    // The phone starts only while Transcribe Later is off, as for the Omi.
-    _suspendedBatch = true;
-    _handedBack = false;
-    await _capture.suspendBatchModeForOnboarding();
-    if (_cancelled || !_capture.canStartPhoneMic) return ActivationStart.failed;
+    _phoneStopped.value = false;
+    var stopped = false;
     try {
-      _phoneSessionKey = await _capture.startPhoneMicSession();
+      final draft = await _capture.startPhoneDraft(
+        admits: () => !_cancelled,
+        onLevel: (value) {
+          if (!_cancelled && !stopped) _meter(value);
+        },
+        onStopped: () {
+          stopped = true;
+          if (!_cancelled && _phoneDraft != null) _phoneStopped.value = true;
+        },
+      );
+      if (_cancelled) {
+        await draft.discard();
+        return ActivationStart.failed;
+      }
+      _phoneDraft = draft;
+      if (stopped) _phoneStopped.value = true;
+      return ActivationStart.listening;
     } on MicrophonePermissionDenied {
       return (await _microphoneStatus()).isPermanentlyDenied
           ? ActivationStart.microphoneBlocked
           : ActivationStart.needsMicrophone;
     }
-    if (!_ownsPhone) return ActivationStart.failed;
-    if (_cancelled) {
-      // Skipped or left while the phone was starting: it must not keep recording behind the next screen.
-      await _stopPhone();
-      return ActivationStart.failed;
-    }
-    _device = false;
-    _capture.suppressShortCaptureNotice = true;
-    _startIndex = _capture.segments.length;
-    _listeningSince = DateTime.now();
-    _listening = true;
-    // omi-perf-allow: unselected-provider-listener -- Follow capture edges and in-place transcript updates.
-    _capture.addListener(_onCaptureChange);
-    _preview = _capture.livePreview?..addListener(_onCapture);
-    _screenCapturing = _capture.capturingForLiveWords;
-    _preview?.setScreenCapture(_screenCapturing, language: _language);
-    return ActivationStart.listening;
   }
 
-  /// The one Finish (ux-contract 17.7): stops the phone, seals its audio and processes it. Whatever was
-  /// said becomes a conversation as with any phone recording; a Finish that cannot run falls back to a
-  /// plain stop, so no phone capture is left running into Home.
-  Future<void> _stopPhone() async {
-    if (!_ownsPhone) return;
-    final key = _phoneSessionKey!;
-    _phoneSessionKey = null;
-    try {
-      await _capture.finishPhoneMicSession(key, liveConversationId: _ownedLiveId());
-    } on FinishMadeNoRequest {
-      // Nothing was left to process: the capture already stopped.
-    } catch (e) {
-      Logger.debug('Activation phone capture could not finish, stopping it: $e');
-      await _capture
-          .stopPhoneMicSession(key)
-          .catchError((Object e) => Logger.debug('Activation phone capture could not stop: $e'));
-    }
+  @override
+  Future<bool> pauseForDecision() async {
+    final draft = _phoneDraft;
+    if (_cancelled || draft == null) return false;
+    final paused = await draft.pause();
+    _level.value = 0;
+    return paused && !_cancelled;
+  }
+
+  @override
+  Future<bool> savePhoneRecording() async {
+    final draft = _phoneDraft;
+    if (_cancelled || draft == null) return false;
+    final saved = await draft.save();
+    _level.value = 0;
+    return saved;
   }
 
   bool get _isDeviceRecording => _capture.recordingState == RecordingState.deviceRecord;
@@ -723,8 +726,8 @@ class PipelineActivationCapture
     final transcript = _heard;
     _stopListening();
     if (phone) {
-      await _stopPhone();
-      return ActivationResult(transcript: transcript);
+      if (!await savePhoneRecording()) throw StateError('First recording was not saved');
+      return ActivationResult(transcript: transcript, notesPending: true);
     }
     final known = _conversations.conversations.map((c) => c.id).toSet();
     final created = Completer<ServerConversation>();
@@ -799,9 +802,11 @@ class PipelineActivationCapture
     _stopListening();
     _voice.clear();
     _handBack();
-    // Back can dispose this page while the widget tree is locked. Finish publishes a mute
-    // change synchronously, so detach now and recheck ownership after disposal returns.
-    if (phone) await Future<void>.microtask(_stopPhone);
+    // Disposal may lock the widget tree. Stop on the next microtask, scoped to
+    // this exact draft, and never treat an implicit exit as permission to save.
+    final draft = _phoneDraft;
+    _phoneDraft = null;
+    if (draft != null) await Future<void>.microtask(draft.discard);
   }
 }
 

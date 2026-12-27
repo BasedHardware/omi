@@ -16088,6 +16088,17 @@ class AppLocalizationsFr extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Parlez simplement. Pour le moment, Omi écoute via votre téléphone.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Quand vous êtes prêt, appuyez sur « Démarrer l\'enregistrement ». Vous pourrez ensuite enregistrer ou ignorer la prise de son.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Enregistrer cette prise de son ?';
+
+  @override
+  String get firstMemoryPhoneSaveHint =>
+      'Enregistrez cette prise de son pour la conserver ou ignorez-la pour supprimer l’audio.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Par exemple : ce sur quoi vous travaillez, vos loisirs ou les personnes que vous verrez cette semaine.';
 

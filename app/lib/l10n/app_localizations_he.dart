@@ -15834,6 +15834,15 @@ class AppLocalizationsHe extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'פשוט דברו. כרגע Omi מקשיב דרך הטלפון.';
 
   @override
+  String get firstMemoryPhoneReady => 'כשתהיה מוכן, לחץ על ״התחל הקלטה״. אחר כך תוכל לשמור את ההקלטה או למחוק אותה.';
+
+  @override
+  String get firstMemoryPhoneReview => 'לשמור את ההקלטה הזו?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'שמור את ההקלטה כדי להשאיר אותה או מחק אותה כדי להסיר את השמע.';
+
+  @override
   String get firstMemoryFreeTalkHints => 'לדוגמה: על מה אתם עובדים, מה אתם אוהבים לעשות או את מי תפגשו השבוע.';
 
   @override

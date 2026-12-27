@@ -15957,6 +15957,16 @@ class AppLocalizationsMr extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'फक्त बोला. आत्तासाठी Omi तुमच्या फोनद्वारे ऐकत आहे.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'तयार झाल्यावर “रेकॉर्डिंग सुरू करा” वर टॅप करा. नंतर तुम्ही रेकॉर्डिंग सेव्ह करू शकता किंवा टाकून देऊ शकता.';
+
+  @override
+  String get firstMemoryPhoneReview => 'हे रेकॉर्डिंग सेव्ह करायचे?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'रेकॉर्डिंग ठेवण्यासाठी ते सेव्ह करा किंवा ऑडिओ हटवण्यासाठी ते टाकून द्या.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'उदाहरणार्थ: तुम्ही कशावर काम करत आहात, मजेसाठी काय करता किंवा या आठवड्यात कोणाला भेटणार आहात.';
 

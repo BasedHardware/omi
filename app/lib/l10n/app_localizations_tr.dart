@@ -15965,6 +15965,16 @@ class AppLocalizationsTr extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Konuşmanız yeterli. Şimdilik Omi telefonunuz üzerinden dinliyor.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Hazır olduğunuzda “Kaydı başlat” düğmesine dokunun. Ardından kaydı kaydedebilir veya kayıttan vazgeçebilirsiniz.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Bu kayıt kaydedilsin mi?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'Kaydı saklamak için kaydedin veya sesi silmek için kayıttan vazgeçin.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Örneğin: ne üzerinde çalıştığınız, eğlenmek için ne yaptığınız veya bu hafta kiminle görüşeceğiniz.';
 

@@ -16008,6 +16008,17 @@ class AppLocalizationsHu extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Csak beszélj. Egyelőre az Omi a telefonodon keresztül hallgat.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Ha készen állsz, koppints a „Felvétel indítása” gombra. Utána mentheted vagy elvetheted a felvételt.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Mented ezt a felvételt?';
+
+  @override
+  String get firstMemoryPhoneSaveHint =>
+      'Ha meg szeretnéd tartani a felvételt, mentsd el. Ha elveted, a hang törlődik.';
+
+  @override
   String get firstMemoryFreeTalkHints => 'Például: min dolgozol, mit csinálsz szívesen, vagy kivel találkozol a héten.';
 
   @override

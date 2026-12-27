@@ -15987,6 +15987,17 @@ class AppLocalizationsHr extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Samo govorite. Zasad Omi sluša putem telefona.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Kad budete spremni, dodirnite „Započni snimanje”. Nakon toga snimku možete spremiti ili odbaciti.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Spremiti ovu snimku?';
+
+  @override
+  String get firstMemoryPhoneSaveHint =>
+      'Spremite snimku ako je želite zadržati ili je odbacite kako biste izbrisali zvuk.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Na primjer: na čemu radite, što radite u slobodno vrijeme ili koga ćete vidjeti ovaj tjedan.';
 

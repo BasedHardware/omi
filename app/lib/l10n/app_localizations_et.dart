@@ -15947,6 +15947,17 @@ class AppLocalizationsEt extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Lihtsalt räägi. Praegu kuulab Omi sinu telefoni kaudu.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Kui oled valmis, puuduta nuppu „Alusta salvestamist“. Seejärel saad salvestise alles jätta või sellest loobuda.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Kas salvestada see helisalvestis?';
+
+  @override
+  String get firstMemoryPhoneSaveHint =>
+      'Salvesta salvestis, kui soovid selle alles hoida, või loobu sellest, et heli kustutada.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Näiteks: millega tegeled, mida sulle vabal ajal teha meeldib või kellega sel nädalal kohtud.';
 

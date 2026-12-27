@@ -15717,6 +15717,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => '편하게 말씀하세요. 지금은 휴대폰을 통해 Omi가 듣고 있습니다.';
 
   @override
+  String get firstMemoryPhoneReady => '준비되면 ‘녹음 시작’을 누르세요. 녹음이 끝나면 저장하거나 삭제할 수 있어요.';
+
+  @override
+  String get firstMemoryPhoneReview => '이 녹음을 저장할까요?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => '녹음을 보관하려면 저장하세요. 삭제하면 오디오가 지워집니다.';
+
+  @override
   String get firstMemoryFreeTalkHints => '예를 들어, 진행 중인 일이나 취미, 이번 주에 만날 사람을 이야기해 보세요.';
 
   @override

@@ -15932,6 +15932,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Just talk. For now Omi listens through your phone.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Tap Start Recording when you’re ready. You can save or discard the recording afterward.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Save this recording?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'Save to keep this recording, or discard it to delete the audio.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'For example: what you\'re working on, what you do for fun, or who you\'ll see this week.';
 

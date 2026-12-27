@@ -15979,6 +15979,16 @@ class AppLocalizationsPt extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Fale à vontade. Por agora, o Omi ouve através do seu telemóvel.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Quando estiver pronto, toque em “Iniciar gravação”. Depois, você poderá salvar ou descartar a gravação.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Salvar esta gravação?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'Salve a gravação para mantê-la ou descarte-a para excluir o áudio.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Por exemplo: em que está a trabalhar, o que gosta de fazer ou quem vai encontrar esta semana.';
 

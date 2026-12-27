@@ -15705,6 +15705,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'そのまま話してください。今はスマートフォンを通してOmiが聞いています。';
 
   @override
+  String get firstMemoryPhoneReady => '準備ができたら「録音開始」をタップしてください。録音後に保存するか破棄するか選べます。';
+
+  @override
+  String get firstMemoryPhoneReview => 'この録音を保存しますか？';
+
+  @override
+  String get firstMemoryPhoneSaveHint => '保存すると録音が残ります。破棄すると音声が削除されます。';
+
+  @override
   String get firstMemoryFreeTalkHints => 'たとえば、取り組んでいること、趣味、今週会う人など。';
 
   @override

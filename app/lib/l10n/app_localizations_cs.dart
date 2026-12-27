@@ -15949,6 +15949,16 @@ class AppLocalizationsCs extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Prostě mluvte. Omi zatím naslouchá přes váš telefon.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Až budete připraveni, klepněte na „Spustit záznam“. Potom můžete záznam uložit nebo zahodit.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Uložit tento záznam?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'Pokud si chcete záznam ponechat, uložte ho. Zahozením se zvuk smaže.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Například: na čem pracujete, co rádi děláte ve volném čase nebo koho tento týden uvidíte.';
 

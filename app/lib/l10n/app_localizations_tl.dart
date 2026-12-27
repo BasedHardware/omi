@@ -16083,6 +16083,16 @@ class AppLocalizationsTl extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Magsalita ka lang. Sa ngayon, nakikinig ang Omi gamit ang phone mo.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'I-tap ang “Magsimula ng Recording” kapag handa ka na. Pagkatapos, puwede mong i-save o itapon ang recording.';
+
+  @override
+  String get firstMemoryPhoneReview => 'I-save ang recording na ito?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'I-save ang recording para manatili ito, o itapon ito para mabura ang audio.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Halimbawa: kung ano ang ginagawa mo, ano ang kinahihiligan mo, o sino ang makikita mo ngayong linggo.';
 

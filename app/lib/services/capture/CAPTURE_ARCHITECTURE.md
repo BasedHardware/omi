@@ -39,9 +39,11 @@ health can defer started telemetry until verification. Without a connected devic
 without opening a socket or BLE subscription.
 
 A phone recording starts only from idle, with microphone permission and a free input.
-The first-memory step can start with permission already granted, or after an explicit Allow tap.
-It retains the session key returned by Start. Both Finish and fallback Stop check that key inside
-the coordinator queue, so leaving onboarding cannot end a replacement recording.
+The first-memory phone path starts only on Start Recording, including after permission is granted.
+The microphone callback binds to one account and draft and buffers up to two minutes of Opus in memory.
+It bypasses live transport, speech recognition and the durable index. Stopping checks the original session
+key so a new recording cannot be ended by a late callback. Save commits one recording to the owner's
+local index, subject to existing storage and sync policy. Discard and unapproved disposal drop the buffer.
 A disconnect never starts recording automatically. The input supplies 16 kHz mono samples; each 10 ms
 frame is Opus-encoded once for the shared journal/WAL and socket consumer. A final short frame
 is padded for decoding and carries no sample-position claim. Android holds a microphone-type

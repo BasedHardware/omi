@@ -298,6 +298,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
         return FirstMemoryStep(
           deviceConnected: _deviceConnected,
           listensThroughPhone: _listensThroughPhone,
+          onPhoneBack: () => _show(kPairingPage),
           onDone: _leaveFirstMemory,
         );
       case kFoundOmiPage:
@@ -339,6 +340,9 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
 
   @override
   Widget build(BuildContext context) {
+    // Only one PopScope handles each back gesture. The phone step must stop and
+    // resolve its recording before pairing replaces it.
+    if (_index == kFirstMemoryPage && _listensThroughPhone) return _stepPage(context);
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {

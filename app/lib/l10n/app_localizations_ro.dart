@@ -16019,6 +16019,17 @@ class AppLocalizationsRo extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Vorbește pur și simplu. Deocamdată, Omi ascultă prin telefon.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Când sunteți gata, atingeți „Începeți înregistrarea”. Apoi puteți salva înregistrarea sau puteți renunța la ea.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Salvați această înregistrare?';
+
+  @override
+  String get firstMemoryPhoneSaveHint =>
+      'Salvați înregistrarea pentru a o păstra sau renunțați la ea pentru a șterge sunetul.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'De exemplu: la ce lucrezi, ce îți place să faci în timpul liber sau pe cine vei vedea săptămâna aceasta.';
 

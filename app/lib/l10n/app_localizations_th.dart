@@ -15878,6 +15878,16 @@ class AppLocalizationsTh extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'พูดได้เลย ตอนนี้ Omi กำลังฟังผ่านโทรศัพท์ของคุณ';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'เมื่อพร้อมแล้ว ให้แตะ “เริ่มการบันทึก” จากนั้นคุณจะเลือกบันทึกหรือทิ้งเสียงที่อัดไว้ได้';
+
+  @override
+  String get firstMemoryPhoneReview => 'ต้องการบันทึกเสียงนี้ไหม';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'เลือกบันทึกเพื่อเก็บเสียงที่อัดไว้ หรือเลือกทิ้งเพื่อลบเสียง';
+
+  @override
   String get firstMemoryFreeTalkHints => 'ตัวอย่างเช่น คุณกำลังทำอะไรอยู่ ทำอะไรสนุก ๆ หรือสัปดาห์นี้จะเจอใคร';
 
   @override

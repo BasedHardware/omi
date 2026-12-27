@@ -16062,6 +16062,17 @@ class AppLocalizationsEl extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Μίλησε απλώς. Προς το παρόν, το Omi ακούει μέσω του τηλεφώνου σου.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Όταν είστε έτοιμοι, πατήστε «Έναρξη καταγραφής». Μετά μπορείτε να αποθηκεύσετε ή να απορρίψετε την ηχογράφηση.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Να αποθηκευτεί αυτή η ηχογράφηση;';
+
+  @override
+  String get firstMemoryPhoneSaveHint =>
+      'Αποθηκεύστε την ηχογράφηση για να την κρατήσετε ή απορρίψτε την για να διαγραφεί ο ήχος.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Για παράδειγμα: με τι ασχολείσαι, τι σου αρέσει να κάνεις στον ελεύθερο χρόνο σου ή ποιον θα δεις αυτή την εβδομάδα.';
 

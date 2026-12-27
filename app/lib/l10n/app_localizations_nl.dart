@@ -15996,6 +15996,17 @@ class AppLocalizationsNl extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Praat gewoon. Voorlopig luistert Omi via je telefoon.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Tik op ‘Opname starten’ als je klaar bent. Daarna kun je de opname opslaan of verwerpen.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Deze opname opslaan?';
+
+  @override
+  String get firstMemoryPhoneSaveHint =>
+      'Sla de opname op om deze te bewaren of verwerp de opname om de audio te verwijderen.';
+
+  @override
   String get firstMemoryFreeTalkHints => 'Bijvoorbeeld: waar je aan werkt, wat je graag doet of wie je deze week ziet.';
 
   @override

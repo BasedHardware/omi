@@ -15860,6 +15860,16 @@ class AppLocalizationsAr extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'تحدّث فقط. يستمع Omi عبر هاتفك في الوقت الحالي.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'عندما تكون مستعدًا، اضغط على «بدء التسجيل». يمكنك بعد ذلك حفظ التسجيل أو تجاهله.';
+
+  @override
+  String get firstMemoryPhoneReview => 'هل تريد حفظ هذا التسجيل؟';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'احفظ التسجيل للاحتفاظ به، أو تجاهله لحذف الصوت.';
+
+  @override
   String get firstMemoryFreeTalkHints => 'مثلًا: ما تعمل عليه، أو ما تحب فعله في وقت فراغك، أو من ستقابله هذا الأسبوع.';
 
   @override

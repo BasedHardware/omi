@@ -28113,6 +28113,24 @@ abstract class AppLocalizations {
   /// **'Just talk. For now Omi listens through your phone.'**
   String get firstMemoryFreeTalkPhone;
 
+  /// First recording on a phone. Start Recording is the label on the button. Audio capture waits for this tap.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap Start Recording when you’re ready. You can save or discard the recording afterward.'**
+  String get firstMemoryPhoneReady;
+
+  /// Question before saving or discarding the first phone recording.
+  ///
+  /// In en, this message translates to:
+  /// **'Save this recording?'**
+  String get firstMemoryPhoneReview;
+
+  /// Explains that Save keeps the first phone recording and Discard deletes its audio.
+  ///
+  /// In en, this message translates to:
+  /// **'Save to keep this recording, or discard it to delete the audio.'**
+  String get firstMemoryPhoneSaveHint;
+
   /// Small grey example topics under the instruction on the first-run talking step.
   ///
   /// In en, this message translates to:

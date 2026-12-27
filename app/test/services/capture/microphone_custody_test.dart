@@ -10,17 +10,22 @@ import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
+import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/conversation_location_capture.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
+import 'package:omi/services/capture/local_stt_custody.dart';
+import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
+import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
@@ -33,12 +38,14 @@ class _Input implements MicrophoneInput {
   _Input({this.onStart});
   final Future<void> Function()? onStart;
   late void Function(WalFrame) emit;
+  late bool Function() admitted;
   bool stopped = false;
 
   @override
   Future<void> start(void Function(WalFrame) consume, void Function() interrupted,
       {required bool Function() admits}) async {
     emit = consume;
+    admitted = admits;
     await onStart?.call();
   }
 
@@ -62,6 +69,282 @@ class _Vad implements MobileBatchVad {
 
 void main() {
   const phone = CustomSttConfig(provider: SttProvider.onDeviceWhisper, sendRawAudioToOmi: false);
+
+  group('phone first recording', () {
+    late Directory directory;
+    late CaptureReplayWorld world;
+    late List<_Input> inputs;
+    late int interruptions;
+    late bool indexFailure;
+
+    Future<void> boot({bool local = false, Future<void> Function()? onStart}) async {
+      directory = await Directory.systemTemp.createTemp('phone-first-');
+      inputs = [];
+      interruptions = 0;
+      indexFailure = false;
+      world = await CaptureReplayWorld.boot(
+        tempDir: directory,
+        initialPrefs: {'uid': 'owner', if (local) 'customSttConfig': jsonEncode(phone.toJson())},
+        microphoneInput: () {
+          final input = _Input(onStart: onStart);
+          inputs.add(input);
+          return input;
+        },
+        phonePersistWals: (rows) async {
+          if (indexFailure) throw const FileSystemException('disk full');
+          await WalFileManager.saveWals(rows);
+        },
+      );
+      addTearDown(() async {
+        indexFailure = false;
+        await world.dispose();
+        await directory.delete(recursive: true);
+      });
+    }
+
+    start({bool Function()? admits}) => world.controller
+        .startPhoneDraft(admits: admits ?? () => true, onLevel: (_) {}, onStopped: () => interruptions++);
+
+    Future<void> expectPrivate() async {
+      await world.settle();
+      expect(world.sockets, isEmpty);
+      expect(world.processCalls, 0);
+      expect(world.uploads.attempts, isEmpty);
+      expect(await WalFileManager.loadIndexedWals(), isEmpty);
+      expect(await world.wal.syncs.phone.getAllWals(), isEmpty);
+      expect(directory.listSync().where((f) => f.path.endsWith('.bin')), isEmpty);
+    }
+
+    test('stopping for a decision and discarding leave no live or durable audio', () async {
+      await boot();
+      final draft = await start();
+      for (var i = 0; i < 1200; i++) {
+        inputs.single.frame(i * 160);
+      }
+      await expectPrivate();
+      expect(await draft.pause(), isTrue);
+      expect(inputs.single.stopped, isTrue);
+      expect(interruptions, 0);
+      await expectPrivate();
+      await draft.discard();
+      expect(await draft.save(), isFalse);
+      await expectPrivate();
+    });
+
+    test('empty or abandoned takes stop the microphone and create nothing', () async {
+      await boot();
+      final empty = await start();
+      expect(await empty.pause(), isFalse);
+      expect(await empty.save(), isFalse);
+      final active = await start();
+      inputs.last.frame(0);
+      await active.discard();
+      expect(inputs.every((input) => input.stopped), isTrue);
+      await expectPrivate();
+    });
+
+    for (final local in [false, true]) {
+      test('one durable owner-bound take on retried Save, local only = $local', () async {
+        await boot(local: local);
+        final draft = await start();
+        final recording = world.controller.activeRecordingId!;
+        inputs.single.frame(0);
+        inputs.single.frame(160);
+        expect(await draft.pause(), isTrue);
+        inputs.single.frame(320);
+        indexFailure = true;
+        expect(await draft.save(), isFalse);
+        await expectPrivate();
+        indexFailure = false;
+        expect(await Future.wait([draft.save(), draft.save()]), [true, true]);
+        expect(await draft.save(), isTrue);
+        await draft.discard();
+        final wal = (await WalFileManager.loadIndexedWals()).single;
+        expect(wal.recordingSessionId, recording);
+        expect(wal.ownerUid, 'owner');
+        expect(wal.totalFrames, 2);
+        expect(wal.syncedFrameOffset, 0);
+        expect(wal.canReviewPhoneAudio, local);
+        expect(wal.onDeviceOnly, local);
+        expect(wal.capturedOnDeviceOnly, local);
+        expect(wal.device, 'phone-mic');
+        expect(directory.listSync().where((f) => f.path.endsWith('.bin')), hasLength(1));
+        expect(world.sockets, isEmpty);
+        expect(world.processCalls, 0);
+      });
+    }
+
+    test('leaving during permission checks prevents native microphone admission', () async {
+      await boot();
+      var active = true;
+      final pending = start(admits: () => active);
+      active = false;
+      await expectLater(pending, throwsStateError);
+      expect(inputs, isEmpty);
+      await expectPrivate();
+    });
+
+    test('leaving during native start rejects late capture and closes input', () async {
+      final entered = Completer<void>();
+      final resume = Completer<void>();
+      await boot(onStart: () {
+        entered.complete();
+        return resume.future;
+      });
+      var active = true;
+      final pending = start(admits: () => active);
+      await entered.future;
+      expect(inputs.single.admitted(), isTrue);
+      active = false;
+      expect(inputs.single.admitted(), isFalse);
+      inputs.single.frame(0);
+      resume.complete();
+      await expectLater(pending, throwsA(anything));
+      expect(inputs.single.stopped, isTrue);
+      await expectPrivate();
+    });
+
+    test('a temporary local route without a preference write protects the entire take', () async {
+      await boot();
+      final revision = SharedPreferencesUtil().sttRevision;
+      final draft = await start();
+      inputs.single.frame(0);
+      try {
+        LocalSttCustody.selectedLocalRoute = true;
+        inputs.single.frame(160);
+      } finally {
+        LocalSttCustody.selectedLocalRoute = false;
+      }
+      inputs.single.frame(320);
+      expect(SharedPreferencesUtil().sttRevision, revision);
+      expect(await draft.save(), isTrue);
+      final saved = (await WalFileManager.loadIndexedWals()).single;
+      expect(saved.capturedOnDeviceOnly, isTrue);
+      expect(saved.canReviewPhoneAudio, isTrue);
+      addTearDown(TranscriptionAllowanceCache.clear);
+      TranscriptionAllowanceCache.replace(
+        const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'support_credit', remainingSeconds: 3600),
+        now: world.clock.now(),
+      );
+      expect(world.wal.syncs.phone.phoneReviewCandidates.single.id, saved.id);
+      await world.wal.syncs.phone.syncAll();
+      expect(world.uploads.attempts, isEmpty);
+    });
+
+    test('a saved take honors disabled automatic uploads', () async {
+      await boot();
+      await SharedPreferencesUtil().saveBool('autoSyncOfflineRecordings', false);
+      final draft = await start();
+      inputs.single.frame(0);
+      expect(await draft.save(), isTrue);
+      final saved = (await WalFileManager.loadIndexedWals()).single;
+      expect(saved.holdForUser, isTrue);
+      await world.wal.syncs.phone.syncAll();
+      expect(world.uploads.attempts, isEmpty);
+    });
+
+    test('Finish on a system card stops the take without processing or saving it', () async {
+      await boot();
+      final draft = await start();
+      inputs.single.frame(0);
+      await world.controller.performSystemSurfaceAction(
+        'finish',
+        recordingId: world.controller.activeRecordingId!,
+        conversationRevision: world.controller.systemSurfaceConversationRevision,
+      );
+      await expectPrivate();
+      expect(inputs.single.stopped, isTrue);
+      expect(interruptions, 1);
+      expect(await draft.pause(), isTrue);
+      await draft.discard();
+    });
+
+    test('only an explicitly saved take enters normal cloud sync', () async {
+      await boot();
+      final draft = await start();
+      for (var i = 0; i < 1200; i++) {
+        inputs.single.frame(i * 160);
+      }
+      expect(await draft.pause(), isTrue);
+      world.setConnected(true);
+      await world.wal.syncs.phone.syncAll();
+      await expectPrivate();
+      expect(await draft.save(), isTrue);
+      await world.wal.syncs.phone.syncAll();
+      await world.wal.syncs.phone.syncAll();
+      expect(world.uploads.attempts, hasLength(1));
+    });
+
+    test('a pending take is retired on sign-out even if the same account returns', () async {
+      await boot();
+      final draft = await start();
+      inputs.single.frame(0);
+      expect(await draft.pause(), isTrue);
+      await expectLater(start(), throwsStateError);
+      await world.controller.clearUserData();
+      expect(await draft.save(), isFalse);
+      await expectPrivate();
+    });
+
+    test('a replacement input is untouched by stale draft teardown', () async {
+      await boot();
+      final draft = await start();
+      inputs.single.frame(0);
+      await world.controller.stopPhoneMic();
+      await world.controller.startPhoneMic();
+      final replacement = world.controller.activeRecordingId!;
+      inputs.last.frame(0);
+      await draft.discard();
+      expect(inputs.last.stopped, isFalse);
+      expect(world.controller.activeRecordingId, replacement);
+      await world.controller.stopPhoneMic();
+      expect((await WalFileManager.loadIndexedWals()).single.recordingSessionId, replacement);
+    });
+
+    test('a paused take cannot be saved by a later account', () async {
+      await boot();
+      final draft = await start();
+      inputs.single.frame(0);
+      expect(await draft.pause(), isTrue);
+      await world.controller.clearUserData();
+      world.wal.syncs.phone.clearUserData();
+      SharedPreferencesUtil().uid = 'next-owner';
+      expect(await draft.save(), isFalse);
+      await draft.discard();
+      await expectPrivate();
+    });
+
+    test('a call stops the private microphone and offers a decision', () async {
+      await boot();
+      final draft = await start();
+      inputs.single.frame(0);
+      world.omiCall.value = PhoneCallState.ringing;
+      await world.controller.pendingSourceSwitch;
+      await world.settle();
+      expect(inputs.single.stopped, isTrue);
+      expect(interruptions, 1);
+      expect(await draft.pause(), isTrue);
+      await draft.discard();
+      await expectPrivate();
+    });
+
+    test('the two minute bound freezes exactly one take', () async {
+      await boot();
+      final draft = await start();
+      for (var i = 0; i < 12003; i++) {
+        inputs.single.frame(i * 160);
+      }
+      await world.controller.pendingSourceSwitch;
+      await world.settle();
+      expect(inputs.single.stopped, isTrue);
+      expect(interruptions, 1);
+      await expectPrivate();
+      expect(await draft.save(), isTrue);
+      final saved = (await WalFileManager.loadIndexedWals()).single;
+      expect(saved.totalFrames, 12000);
+      expect(saved.seconds, 120);
+    });
+  });
 
   test('offline mic protects the first frame and separates local audio across rapid switches', () async {
     final directory = await Directory.systemTemp.createTemp('mic-offline-route-');

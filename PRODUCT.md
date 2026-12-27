@@ -59,11 +59,12 @@ ledger lives in
 There is one voice-teaching experience (David, 2026-11-28): free talk. First
 run's "Tell Omi about your week" step, Home's "Teach Omi your voice" card and
 Settings > Voice Profile all show the same screen. The reader talks about
-anything while the live transcript comes in, through their Omi (the phone
-microphone no longer records, SCA-4440). First run shows the step only when an
-Omi is connected as it would open, so it never asks to pair a second time; Home
-and Settings ask to connect one first. Continue turns the talk into a real
-conversation on Home and uploads it as the voice sample; Skip is always there.
+anything while the live transcript comes in through their Omi. Only an Omi can
+teach the voice profile. Continue sends the talk for processing and enrollment.
+Home and Settings require a connected Omi. In Pocket onboarding without an Omi,
+the user can make a first conversation by phone if capture is available. Only
+Start Recording starts the microphone. Stop, Skip or Back stop it before the
+user chooses Save or Discard. Only Save commits the draft for transcription.
 Personal-life content is never an enrollment requirement. A successful upload,
 not Continue, is the enrollment outcome.
 The [approach and verification plan](.github/agent-docs/mobile-voice-enrollment.md)

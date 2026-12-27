@@ -16003,6 +16003,16 @@ class AppLocalizationsKn extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'ಮಾತನಾಡಲು ಪ್ರಾರಂಭಿಸಿ. ಸದ್ಯಕ್ಕೆ Omi ನಿಮ್ಮ ಫೋನ್ ಮೂಲಕ ಆಲಿಸುತ್ತದೆ.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'ನೀವು ಸಿದ್ಧರಾದಾಗ “ರೆಕಾರ್ಡಿಂಗ್ ಪ್ರಾರಂಭ ಮಾಡಿ” ಟ್ಯಾಪ್ ಮಾಡಿ. ನಂತರ ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಉಳಿಸಬಹುದು ಅಥವಾ ತ್ಯಜಿಸಬಹುದು.';
+
+  @override
+  String get firstMemoryPhoneReview => 'ಈ ರೆಕಾರ್ಡಿಂಗ್ ಉಳಿಸಬೇಕೇ?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'ರೆಕಾರ್ಡಿಂಗ್ ಇಟ್ಟುಕೊಳ್ಳಲು ಉಳಿಸಿ ಅಥವಾ ಆಡಿಯೊ ಅಳಿಸಲು ತ್ಯಜಿಸಿ.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'ಉದಾಹರಣೆಗೆ: ನೀವು ಮಾಡುತ್ತಿರುವ ಕೆಲಸ, ಮೋಜಿಗಾಗಿ ಏನು ಮಾಡುತ್ತೀರಿ ಅಥವಾ ಈ ವಾರ ಯಾರನ್ನು ಭೇಟಿಯಾಗುತ್ತೀರಿ.';
 

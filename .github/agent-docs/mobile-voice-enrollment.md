@@ -15,8 +15,8 @@ audio becomes their voice profile.
   it in the Pocket onboarding card. It listens through the connected Omi; with no Omi it listens
   through the phone microphone when the capture layer says the phone may record
   (`CaptureProvider.canStartPhoneMic`: not behind the kill switch, a call or another owner).
-  Only Allow microphone asks for permission. A permanent denial offers Open Settings.
-  Returning from Settings refreshes that button and waits for a tap. Skip always works.
+  Allow microphone and Open Settings only grant access. Start Recording is always a separate tap.
+  The phone path shows a level meter and keeps the recording in memory until the user decides.
   When the phone may not record either, first run goes past the step to the survey
   (it never asks to pair a second time).
 - Home's "Teach Omi your voice" card and Settings > Voice Profile open
@@ -26,18 +26,17 @@ audio becomes their voice profile.
 - Capture: `PipelineActivationCapture`
   (`app/lib/pages/voice_profile/activation_capture.dart`) records through the connected Omi using the app's own capture
   pipeline (live transport; Transcribe Later is suspended while it runs). With `phone: true`
-  (first run, no Omi) it starts the phone microphone through `CaptureProvider.startPhoneMicSession`.
-  It listens to and finishes only the returned session. If another recording replaces it, the
-  step ignores the new words and leaves that recording alone on every exit. The
-  phone's audio stays inside capture, so no voice sample is taught from it (Home's "Teach Omi
-  your voice" card offers that once an Omi is connected).
+  (first run, no Omi) it starts a bounded phone draft through `CaptureProvider.startPhoneDraft`.
+  Phone audio never supplies an enrollment sample. Home can offer that later with a connected Omi.
 
 ## What Continue does
 
 - The recording is closed with `forceProcessingCurrentConversation`, so the
-  conversation is summarized now and lands on Home. Continue does not wait for it. A phone
-  recording is closed by the one Finish instead (`finishPhoneMicSession`, ux-contract 17.7),
-  which stops the phone and seals its audio.
+  conversation is summarized now and lands on Home. Continue does not wait for it.
+- On the phone, Stop Recording, Skip, Back, an interruption or the two-minute limit stop input.
+  If there is audio, Save commits it to normal phone sync. Discard drops it. A failed Save keeps
+  the choice available. Forced removal discards an unapproved draft. A second Back on the
+  decision screen cannot choose for the user.
 - Only a connected Omi supplies voice enrollment audio. Its decoded PCM is uploaded
   to `POST /v3/upload-audio` in the background when it has at least 6 seconds of
   audio and 10 words. Only a 200 sets `hasSpeakerProfile` and fires
@@ -48,8 +47,7 @@ audio becomes their voice profile.
   restores Transcribe Later if it suspended it and reconnects live capture
   (`onRecordProfileSettingChanged`) once the upload succeeds.
 - Skip, Back and leaving the screen cancel the Omi dictation without a conversation.
-  On the phone they send the same Finish as Continue. The view detaches immediately,
-  then rechecks ownership after disposal before asking capture to finish that session.
+  Phone onboarding follows the explicit decision above.
 - The standalone page never stops, pauses or absorbs a recording the reader
   already has running (it may be a meeting): any phone recording, or an Omi
   conversation with words, photos or an open server conversation
@@ -68,6 +66,13 @@ audio becomes their voice profile.
   it would land in that recording's conversation and close it.
 
 ## Verification
+
+Phone checklist with a synthetic microphone and isolated storage
+
+- Check unasked, denied, allowed and returned-from-Settings states. None starts capture until Start Recording.
+- Check Stop Recording, Skip, Back and interruptions. Verify the microphone is off before deciding.
+- Check no upload or durable copy before Save, one indexed recording on Save and none on Discard.
+- Exercise a failed save, a repeated tap, backgrounding and a replacement session.
 
 From `app/`:
 

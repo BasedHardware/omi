@@ -15944,6 +15944,16 @@ class AppLocalizationsBn extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'শুধু কথা বলুন। আপাতত Omi আপনার ফোন দিয়ে শুনছে।';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'প্রস্তুত হলে “রেকর্ডিং শুরু করুন” চাপুন। পরে রেকর্ডিংটি সংরক্ষণ বা বাতিল করতে পারবেন।';
+
+  @override
+  String get firstMemoryPhoneReview => 'এই রেকর্ডিংটি সংরক্ষণ করবেন?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'রেকর্ডিংটি রাখতে সংরক্ষণ করুন, অথবা অডিও মুছতে বাতিল করুন।';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'যেমন: আপনি কী নিয়ে কাজ করছেন, অবসরে কী করতে ভালোবাসেন, বা এই সপ্তাহে কার সঙ্গে দেখা করবেন।';
 

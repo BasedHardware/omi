@@ -54,8 +54,8 @@ class TeachVoiceEvents {
 /// while the live transcript comes in. The talk becomes a real conversation on Home (the recording
 /// is closed on Continue so it is summarized now) and its audio becomes the voice profile. The words
 /// come from the reader's Omi; without one the page asks to connect it first, except on first run
-/// when the capture layer lets the phone record ([listensThroughPhone]): the page then listens through
-/// the phone microphone, and keeps no voice sample.
+/// when the capture layer lets the phone record ([listensThroughPhone]): the reader can start a local
+/// phone recording and choose whether to keep it. This never teaches a voice sample.
 ///
 /// Hosts give it a [frame]: first run puts it in the onboarding card (`FirstMemoryStep`), Home and
 /// Settings in a pushed page (`VoiceProfilePage`).
@@ -69,6 +69,7 @@ class TeachVoiceView extends StatefulWidget {
     this.capture,
     this.standalone = false,
     this.listensThroughPhone = false,
+    this.onPhoneBack,
   });
 
   /// An Omi is paired and should be streaming.
@@ -93,6 +94,7 @@ class TeachVoiceView extends StatefulWidget {
   /// The microphone is asked for only after the reader taps Allow, with the reason shown. The phone's
   /// audio stays inside capture, so no voice sample is taught from it.
   final bool listensThroughPhone;
+  final VoidCallback? onPhoneBack;
 
   /// Words heard before Continue appears when no voice sample is being learned: enough for a
   /// summary, not a speech.
@@ -109,7 +111,7 @@ class TeachVoiceView extends StatefulWidget {
   State<TeachVoiceView> createState() => _TeachVoiceViewState();
 }
 
-enum _Phase { starting, listening, needsMicrophone, needsDevice, failed, busy, paused }
+enum _Phase { starting, listening, needsMicrophone, needsDevice, failed, busy, paused, ready, review }
 
 class _TeachVoiceViewState extends State<TeachVoiceView> {
   late final ActivationCapture _capture = widget.capture ?? _defaultCapture();
@@ -128,7 +130,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
 
   _Phase _phase = _Phase.starting;
   bool _microphoneBlocked = false;
-  AppLifecycleListener? _settingsListener;
+  AppLifecycleListener? _phoneLifecycle;
   bool _left = false;
   late final bool _learnsVoice =
       !widget.listensThroughPhone && (widget.standalone || !SharedPreferencesUtil().hasSpeakerProfile);
@@ -145,7 +147,13 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   void initState() {
     super.initState();
     _voiceGoal?.addListener(_onVoiceProgress);
-    unawaited(_start());
+    if (widget.listensThroughPhone) {
+      _phone?.phoneStopped.addListener(_phoneStopped);
+      _phoneLifecycle = AppLifecycleListener(onResume: _refreshMicrophone, onHide: _pausePhone);
+      unawaited(_refreshMicrophone());
+    } else {
+      unawaited(_start());
+    }
   }
 
   /// A full bar is the finish moment: "Got your voice" shows, then the step continues on its own.
@@ -201,7 +209,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     }
     setState(() => _phase = _Phase.starting);
     final result = await _capture.start();
-    if (!mounted || _left) return;
+    if (!mounted || _left || _interrupted) return;
     setState(() {
       _microphoneBlocked = result == ActivationStart.microphoneBlocked;
       _phase = switch (result) {
@@ -212,6 +220,10 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         ActivationStart.paused => _Phase.paused,
       };
     });
+    if (widget.listensThroughPhone && result == ActivationStart.listening) {
+      // An interruption can land while the platform is still returning from start.
+      if (_phone?.phoneStopped.value == true) unawaited(_stopPhone());
+    }
     // Once per page: Allow after a microphone ask starts again, but it is the same session.
     if (_startTracked) return;
     _startTracked = true;
@@ -278,29 +290,193 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     await _start();
   }
 
-  // Returning from Settings only refreshes the button. Recording still needs a tap.
+  PhoneActivationCapture? get _phone {
+    if (!widget.listensThroughPhone) return null;
+    final Object capture = _capture;
+    return capture is PhoneActivationCapture ? capture : null;
+  }
+
+  bool _requesting = false;
+  bool _startingPhone = false;
+  bool _interrupted = false;
+  bool _working = false;
+  bool _goingBack = false;
+  bool _saveFailed = false;
+  int _permissionRead = 0;
+
+  // Granting access or returning from Settings only changes the available action.
   Future<void> _refreshMicrophone() async {
-    if (!_microphoneBlocked || _left) return;
-    final status = await Permission.microphone.status;
-    if (mounted && !_left && !status.isPermanentlyDenied) setState(() => _microphoneBlocked = false);
+    if (_left ||
+        _startingPhone ||
+        _requesting ||
+        _working ||
+        !const {_Phase.starting, _Phase.ready, _Phase.needsMicrophone}.contains(_phase)) {
+      return;
+    }
+    final turn = ++_permissionRead;
+    try {
+      final status = await Permission.microphone.status;
+      if (!mounted || _left || turn != _permissionRead) return;
+      _showPhonePermission(status);
+    } catch (_) {
+      if (mounted && !_left && turn == _permissionRead) setState(() => _phase = _Phase.failed);
+    }
+  }
+
+  void _showPhonePermission(PermissionStatus status) {
+    setState(() {
+      _microphoneBlocked = status.isPermanentlyDenied || status.isRestricted;
+      _phase = status.isGranted ? _Phase.ready : _Phase.needsMicrophone;
+    });
   }
 
   Future<void> _allowMicrophone() async {
+    if (_left || _requesting || _phase != _Phase.needsMicrophone) return;
     OmiHaptics.selection();
     if (_microphoneBlocked) {
-      _settingsListener ??= AppLifecycleListener(onResume: _refreshMicrophone);
       await openAppSettings();
       return;
     }
-    final status = await Permission.microphone.request();
-    if (!mounted || _left) return;
-    if (status.isGranted) {
-      await _start();
-    } else if (status.isPermanentlyDenied) {
-      setState(() => _microphoneBlocked = true);
-    } else {
-      await openAppSettings();
+    ++_permissionRead;
+    setState(() => _requesting = true);
+    try {
+      final status = await Permission.microphone.request();
+      if (!mounted || _left) return;
+      if (widget.listensThroughPhone) {
+        _showPhonePermission(status);
+      } else if (status.isGranted) {
+        await _start();
+      } else if (status.isPermanentlyDenied) {
+        setState(() => _microphoneBlocked = true);
+      } else {
+        await openAppSettings();
+      }
+    } catch (_) {
+      if (mounted && !_left) setState(() => _phase = _Phase.failed);
+    } finally {
+      if (mounted && !_left) setState(() => _requesting = false);
     }
+  }
+
+  Future<void> _record() async {
+    if (_phase != _Phase.ready || _left || _startingPhone) return;
+    ++_permissionRead;
+    _interrupted = false;
+    _startingPhone = true;
+    OmiHaptics.selection();
+    try {
+      await _start();
+    } finally {
+      _startingPhone = false;
+    }
+  }
+
+  void _pausePhone() {
+    // Invalidate the pending admission now, before a delayed native start can record
+    // in the background. A recording already in progress still gets a decision.
+    if (_startingPhone && _phase == _Phase.starting && !_interrupted) {
+      _interrupted = true;
+      unawaited(_capture.cancel());
+      setState(() => _phase = _Phase.failed);
+      return;
+    }
+    if (_phase == _Phase.listening) unawaited(_stopPhone());
+  }
+
+  void _phoneStopped() {
+    if (_phone?.phoneStopped.value != true) return;
+    scheduleMicrotask(() {
+      if (mounted && !_left && _phase == _Phase.listening) unawaited(_stopPhone());
+    });
+  }
+
+  Future<void> _stopPhone({bool back = false, bool skip = false}) async {
+    if (_left || _working || _phase != _Phase.listening) return;
+    _goingBack = back;
+    setState(() => _working = true);
+    var ready = false;
+    try {
+      ready = await _phone?.pauseForDecision() ?? true; // The visual demo owns no microphone.
+    } catch (_) {
+      ready = false;
+    }
+    if (!mounted || _left) return;
+    if (!ready) {
+      await _capture.cancel();
+      if (!mounted || _left) return;
+      if (back || skip) {
+        // Nothing was captured. Never force a second Skip or offer an empty Save.
+        _left = true;
+        _track(widget.events.skipped, {'phase': _phase.name});
+        _leaveStep(made: false);
+        return;
+      }
+      setState(() {
+        _working = false;
+        _phase = _Phase.failed;
+      });
+      return;
+    }
+    setState(() {
+      _phase = _Phase.review;
+      _working = false;
+    });
+  }
+
+  Future<void> _decide({required bool save}) async {
+    if (_left || _working || _phase != _Phase.review) return;
+    OmiHaptics.selection();
+    setState(() {
+      _working = true;
+      _saveFailed = false;
+    });
+    if (save) {
+      var saved = false;
+      try {
+        final phone = _phone;
+        if (phone != null) {
+          saved = await phone.savePhoneRecording();
+        } else {
+          await _capture.finish(timeout: const Duration(seconds: 60));
+          saved = true;
+        }
+      } catch (_) {
+        saved = false;
+      }
+      if (!mounted || _left) return;
+      if (!saved) {
+        setState(() {
+          _working = false;
+          _saveFailed = true;
+        });
+        return;
+      }
+      _track(widget.events.completed, {'source': 'phone', 'auto': false});
+    } else {
+      await _capture.cancel();
+      if (!mounted || _left) return;
+      _track(widget.events.skipped, {'phase': _phase.name});
+    }
+    _left = true;
+    _leaveStep(made: save);
+  }
+
+  void _leaveStep({required bool made}) {
+    if (_goingBack && widget.onPhoneBack != null) {
+      widget.onPhoneBack!();
+    } else {
+      widget.onDone(made: made);
+    }
+  }
+
+  void _phoneBack() {
+    if (_left || _working || _phase == _Phase.review) return;
+    if (_phase == _Phase.listening) {
+      unawaited(_stopPhone(back: true));
+      return;
+    }
+    _goingBack = true;
+    _skip();
   }
 
   void _continue({bool auto = false}) {
@@ -320,20 +496,25 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   }
 
   void _skip() {
-    if (_left) return;
+    if (_left || _working || _phase == _Phase.review) return;
+    if (widget.listensThroughPhone && _phase == _Phase.listening) {
+      unawaited(_stopPhone(skip: true));
+      return;
+    }
     _left = true;
     _autoAdvance?.cancel();
     _track(widget.events.skipped, {'phase': _phase.name});
     unawaited(_capture.cancel());
-    widget.onDone(made: false);
+    _leaveStep(made: false);
   }
 
   @override
   void dispose() {
-    _settingsListener?.dispose();
+    _phoneLifecycle?.dispose();
+    _phone?.phoneStopped.removeListener(_phoneStopped);
     _voiceGoal?.removeListener(_onVoiceProgress);
     _autoAdvance?.cancel();
-    // System back or a relaunch mid-step: never leave a microphone recording behind.
+    // Forced removal cannot ask a question. Stop and discard unapproved audio.
     if (!_left) unawaited(_capture.cancel());
     super.dispose();
   }
@@ -365,35 +546,50 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       }
     }
     final fresh = OmiFreshScope.of(context);
-    final instructions = widget.listensThroughPhone ? l10n.firstMemoryFreeTalkPhone : l10n.firstMemoryFreeTalkDevice;
+    final phone = widget.listensThroughPhone;
+    final review = _phase == _Phase.review;
+    final title = review ? l10n.firstMemoryPhoneReview : l10n.firstMemoryFreeTalkTitle;
+    final instructions = !phone
+        ? l10n.firstMemoryFreeTalkDevice
+        : switch (_phase) {
+            _Phase.ready => l10n.firstMemoryPhoneReady,
+            _Phase.review => l10n.firstMemoryPhoneSaveHint,
+            _Phase.listening => l10n.firstMemoryFreeTalkPhone,
+            _ => l10n.recordWithPhoneMicSubtitle,
+          };
     // While another recording runs or the Omi is paused, the talk instructions would contradict the notice below.
     final talk = _phase != _Phase.busy && _phase != _Phase.paused && _phase != _Phase.needsDevice;
-    return widget.frame(
+    final page = widget.frame(
       context,
       [
         // One instruction and a few example topics, never questions to read out: the reader just talks.
         if (fresh)
           OmiFreshHead(
             kicker: l10n.freshKickerFirstRecording,
-            title: l10n.firstMemoryFreeTalkTitle,
+            title: title,
             body: talk ? instructions : null,
           )
         else
-          Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
+          Semantics(header: true, child: Text(title, style: OmiType.title1)),
         if (talk && !fresh) ...[
           const SizedBox(height: OmiSpacing.xs),
           Text(
             instructions,
             style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
           ),
-          const SizedBox(height: OmiSpacing.xs),
-          Text(
-            l10n.firstMemoryFreeTalkHints,
-            style: OmiType.footnote.copyWith(color: OmiColors.textTertiary, height: 1.45),
-          ),
+          if (!review) const SizedBox(height: OmiSpacing.xs),
+          if (!review)
+            Text(
+              l10n.firstMemoryFreeTalkHints,
+              style: OmiType.footnote.copyWith(color: OmiColors.textTertiary, height: 1.45),
+            ),
         ],
         const SizedBox(height: OmiSpacing.lg),
-        if (_phase == _Phase.needsMicrophone)
+        if (review) ...[
+          if (_saveFailed) _Notice(text: l10n.phoneOnlySaveFailed),
+        ] else if (_phase == _Phase.ready || (phone && _phase == _Phase.starting))
+          const SizedBox.shrink()
+        else if (_phase == _Phase.needsMicrophone)
           _Notice(text: _microphoneBlocked ? l10n.micBlockedCannotRecord : l10n.firstMemoryMicrophoneNeeded)
         else if (_phase == _Phase.needsDevice)
           _Notice(key: const Key('voice_profile_needs_device'), text: l10n.firstCaptureConnectDescription)
@@ -412,9 +608,9 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             text: _endable != null ? l10n.voiceProfileEndToTeach : l10n.voiceProfileRecordingInProgress,
           )
         else
-          // Shown from the first moment, so the reader sees Omi is hearing them before words come back.
+          // Phone drafts have a level meter only. Speech services start after Save.
           _LiveTranscript(
-            text: _capture.liveText,
+            text: phone ? null : _capture.liveText,
             level: _capture.level,
             listening: _phase == _Phase.listening,
             source: widget.listensThroughPhone ? l10n.firstMemoryListeningPhone : l10n.firstMemoryListeningDevice,
@@ -424,12 +620,38 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         const SizedBox(height: OmiSpacing.md),
         if (_phase == _Phase.listening && _voiceGoal != null) _VoiceProgress(progress: _voiceGoal!),
         const SizedBox(height: OmiSpacing.md),
-        if (_phase == _Phase.needsMicrophone)
+        if (_phase == _Phase.ready || (phone && _phase == _Phase.starting))
+          OmiButton(
+            key: const Key('first_memory_start'),
+            label: l10n.startRecording,
+            expand: true,
+            maxLines: null,
+            isLoading: _phase == _Phase.starting,
+            onPressed: _phase == _Phase.ready ? _record : null,
+          )
+        else if (phone && _phase == _Phase.listening)
+          OmiButton(
+            key: const Key('first_memory_stop'),
+            label: l10n.stopRecording,
+            expand: true,
+            maxLines: null,
+            isLoading: _working,
+            onPressed: _working ? null : _stopPhone,
+          )
+        else if (review)
+          OmiButton(
+            key: const Key('first_memory_save'),
+            label: l10n.save,
+            expand: true,
+            isLoading: _working,
+            onPressed: _working ? null : () => _decide(save: true),
+          )
+        else if (_phase == _Phase.needsMicrophone)
           OmiButton(
             key: const Key('first_memory_allow_microphone'),
             label: _microphoneBlocked ? l10n.openSettings : l10n.firstMemoryAllowMicrophone,
             expand: true,
-            onPressed: _allowMicrophone,
+            onPressed: _requesting ? null : _allowMicrophone,
           )
         else if (_phase == _Phase.needsDevice)
           OmiButton(
@@ -472,13 +694,25 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
           ),
         const SizedBox(height: OmiSpacing.xxs),
         OmiButton.tertiary(
-          key: const Key('first_memory_skip'),
-          label: l10n.skip,
+          key: review ? const Key('first_memory_discard') : const Key('first_memory_skip'),
+          label: review ? l10n.discard : l10n.skip,
           expand: true,
           maxLines: null,
-          onPressed: _skip,
+          onPressed: _working
+              ? null
+              : review
+                  ? () => _decide(save: false)
+                  : _skip,
         ),
       ],
+    );
+    if (!phone) return page;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _phoneBack();
+      },
+      child: page,
     );
   }
 }
@@ -488,7 +722,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
 class _LiveTranscript extends StatelessWidget {
   const _LiveTranscript({required this.text, required this.level, required this.listening, required this.source});
 
-  final ValueListenable<String> text;
+  final ValueListenable<String>? text;
   final ValueListenable<double> level;
   final bool listening;
 
@@ -532,31 +766,32 @@ class _LiveTranscript extends StatelessWidget {
                     OmiFreshWave(color: listening ? OmiFresh.blue : OmiFresh.faint, level: value, height: 44),
               ),
             ),
-            const SizedBox(height: 18),
-            SizedBox(
-              height: 140,
-              child: ValueListenableBuilder<String>(
-                valueListenable: text,
-                builder: (context, value, _) {
-                  const style = OmiFresh.speech;
-                  final empty = value.trim().isEmpty;
-                  return Align(
-                    alignment: empty ? AlignmentDirectional.topStart : AlignmentDirectional.bottomStart,
-                    child: SingleChildScrollView(
-                      reverse: !empty,
-                      physics: const NeverScrollableScrollPhysics(),
-                      child: Semantics(
-                        liveRegion: !empty,
-                        child: Text(
-                          empty ? context.l10n.firstMemoryTranscriptPlaceholder : value,
-                          style: empty ? style.copyWith(color: OmiFresh.faint) : style,
+            if (text != null) const SizedBox(height: 18),
+            if (text != null)
+              SizedBox(
+                height: 140,
+                child: ValueListenableBuilder<String>(
+                  valueListenable: text!,
+                  builder: (context, value, _) {
+                    const style = OmiFresh.speech;
+                    final empty = value.trim().isEmpty;
+                    return Align(
+                      alignment: empty ? AlignmentDirectional.topStart : AlignmentDirectional.bottomStart,
+                      child: SingleChildScrollView(
+                        reverse: !empty,
+                        physics: const NeverScrollableScrollPhysics(),
+                        child: Semantics(
+                          liveRegion: !empty,
+                          child: Text(
+                            empty ? context.l10n.firstMemoryTranscriptPlaceholder : value,
+                            style: empty ? style.copyWith(color: OmiFresh.faint) : style,
+                          ),
                         ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
-            ),
           ],
         ),
       );
@@ -588,51 +823,52 @@ class _LiveTranscript extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: OmiSpacing.xs),
-          ValueListenableBuilder<String>(
-            valueListenable: text,
-            builder: (context, value, _) {
-              if (value.trim().isEmpty) {
-                return SizedBox(
-                  height: 96,
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: Text(
-                      context.l10n.firstMemoryTranscriptPlaceholder,
-                      style: OmiType.body.copyWith(color: OmiColors.textTertiary, height: 1.45),
-                    ),
-                  ),
-                );
-              }
-              return Semantics(
-                liveRegion: true,
-                label: value,
-                child: ExcludeSemantics(
-                  child: SizedBox(
+          if (text != null) const SizedBox(height: OmiSpacing.xs),
+          if (text != null)
+            ValueListenableBuilder<String>(
+              valueListenable: text!,
+              builder: (context, value, _) {
+                if (value.trim().isEmpty) {
+                  return SizedBox(
                     height: 96,
-                    width: double.infinity,
-                    child: ShaderMask(
-                      shaderCallback: (rect) => const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.transparent, Colors.white, Colors.white],
-                        stops: [0, 0.4, 1],
-                      ).createShader(rect),
-                      blendMode: BlendMode.dstIn,
-                      child: Align(
-                        alignment: Alignment.bottomLeft,
-                        child: SingleChildScrollView(
-                          reverse: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          child: Text(value, style: OmiType.body.copyWith(height: 1.45)),
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: Text(
+                        context.l10n.firstMemoryTranscriptPlaceholder,
+                        style: OmiType.body.copyWith(color: OmiColors.textTertiary, height: 1.45),
+                      ),
+                    ),
+                  );
+                }
+                return Semantics(
+                  liveRegion: true,
+                  label: value,
+                  child: ExcludeSemantics(
+                    child: SizedBox(
+                      height: 96,
+                      width: double.infinity,
+                      child: ShaderMask(
+                        shaderCallback: (rect) => const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.transparent, Colors.white, Colors.white],
+                          stops: [0, 0.4, 1],
+                        ).createShader(rect),
+                        blendMode: BlendMode.dstIn,
+                        child: Align(
+                          alignment: Alignment.bottomLeft,
+                          child: SingleChildScrollView(
+                            reverse: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            child: Text(value, style: OmiType.body.copyWith(height: 1.45)),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              );
-            },
-          ),
+                );
+              },
+            ),
         ],
       ),
     );

@@ -3,10 +3,11 @@
 part of 'capture_controller.dart';
 
 extension _MicrophoneCapture on CaptureController {
-  Future<String> _startPhoneMicSession() async {
+  Future<String> _startPhoneMicSession({_PhoneDraft? draft}) async {
     if (!canStartPhoneMic) throw StateError('Capture unavailable');
     _micIntent++;
     _micStarting = true;
+    _phoneDraft = draft;
     _micPermissionDenied = false;
     _requestedMicIntent = _micIntent;
     _micCallEpoch = _callCaptureEpoch;
@@ -24,6 +25,7 @@ extension _MicrophoneCapture on CaptureController {
       }
       return session!.sessionKey;
     } finally {
+      if (draft != null && draft.sessionKey == null && identical(_phoneDraft, draft)) _phoneDraft = null;
       _micStarting = false;
       _requestedMicIntent = null;
       if (!_captureControllerDisposed) _publishCaptureChange();
@@ -95,7 +97,9 @@ extension _MicrophoneCapture on CaptureController {
   Future<void> _startMicrophoneSession() async {
     final sync = _wal.getSyncs().phone;
     await sync.finalizeCurrentSession();
-    _bindSafetyWalRecordingSession();
+    // The private take writes no live safety copy. Binding it as the ongoing
+    // WAL session would hide its saved audio from the phone review picker.
+    if (_phoneDraft == null) _bindSafetyWalRecordingSession();
     _rollCaptureSession('phone-mic');
     await _abandonTranscriptionSocket(reason: 'microphone start');
     _localPreview.pendantCodec = BleAudioCodec.opus;
@@ -106,6 +110,7 @@ extension _MicrophoneCapture on CaptureController {
     await sync.onAudioCodecChanged(BleAudioCodec.opus, deviceInfo: (id: 'phone-mic', model: 'Phone Microphone'));
     final starting = _capture.stagedReadModel.state.active;
     try {
+      _phoneDraft?.bind(starting);
       await _openMicrophone();
       await _connectMicrophoneSocket();
       _reconcileTranscriptionKeepAlive();
@@ -117,7 +122,13 @@ extension _MicrophoneCapture on CaptureController {
   }
 
   Future<void> _connectMicrophoneSocket() async {
-    if (_microphone == null || !_auth.isSignedIn() || _omiCallActive || !_connectivity.isConnected) return;
+    if (_phoneDraft != null ||
+        _microphone == null ||
+        !_auth.isSignedIn() ||
+        _omiCallActive ||
+        !_connectivity.isConnected) {
+      return;
+    }
     await _initiateWebsocket(audioCodec: BleAudioCodec.opus, channels: 1, source: ConversationSource.phone.name);
   }
 
@@ -125,21 +136,28 @@ extension _MicrophoneCapture on CaptureController {
     final uid = _preferences.uid;
     final intent = _requestedMicIntent ?? _micIntent;
     final input = _makeMicrophone();
+    final draft = _phoneDraft;
     final session = activeRecordingId;
     bool owned() =>
+        draft?._current != false &&
         !_captureControllerDisposed &&
         uid.isNotEmpty &&
         uid == _preferences.uid &&
         activeRecordingId == session &&
         identical(_microphone, input);
-    if (intent != _micIntent ||
+    if (draft?._current == false ||
+        intent != _micIntent ||
         !_phoneEnabled ||
         _omiCallActive ||
         uid != _capture.stagedReadModel.state.active?.accountId) {
       throw StateError('Capture unavailable');
     }
     await _sessionOwner?.setForegroundRequired(true, microphone: true);
-    if (_captureControllerDisposed || intent != _micIntent || uid != _preferences.uid || _omiCallActive) {
+    if (draft?._current == false ||
+        _captureControllerDisposed ||
+        intent != _micIntent ||
+        uid != _preferences.uid ||
+        _omiCallActive) {
       await _setCaptureForegroundRequired(false);
       throw StateError('Capture superseded');
     }
@@ -149,6 +167,12 @@ extension _MicrophoneCapture on CaptureController {
     await input.start((frame) {
       if (!owned() || _deletingCaptureOwner == uid) return;
       _micLastBytes = _now();
+      // Capture the destination once. A late callback can never spill a draft
+      // into live routing, even if its page or account has already gone away.
+      if (draft != null) {
+        draft.accept(frame);
+        return;
+      }
       if (frame.payload.isNotEmpty) _socket?.observeSourceAudio();
       _recordingTelemetry.observeAudio(frame.payload.length);
       _consumeCaptureFrames(
@@ -188,6 +212,18 @@ extension _MicrophoneCapture on CaptureController {
   }
 
   Future<void> _finishMicrophoneInput(String reason, {String? owner, String? recording}) async {
+    final draft = _phoneDraft;
+    if (draft != null) {
+      _micStopReason = reason;
+      try {
+        await _drainMicrophone();
+      } finally {
+        _phoneDraft = null;
+        draft.stopped();
+        updateRecordingState(RecordingState.stop);
+      }
+      return;
+    }
     final retiringOwner = owner ?? _capture.state.active?.accountId;
     final retiringRecording = recording ?? activeRecordingId;
     try {

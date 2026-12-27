@@ -1793,6 +1793,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'firstMemoryListeningDevice',
     'firstMemoryListeningPhone',
     'firstMemoryMicrophoneNeeded',
+    'firstMemoryPhoneReady',
+    'firstMemoryPhoneReview',
+    'firstMemoryPhoneSaveHint',
     'firstMemoryTranscriptPlaceholder',
     'flashCustomFirmware',
     'flashCustomFirmwareDescription',
@@ -12893,6 +12896,18 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get firstMemoryMicrophoneNeeded =>
       RemoteCopy.active?.text('firstMemoryMicrophoneNeeded', localeName) ?? super.firstMemoryMicrophoneNeeded;
+
+  @override
+  String get firstMemoryPhoneReady =>
+      RemoteCopy.active?.text('firstMemoryPhoneReady', localeName) ?? super.firstMemoryPhoneReady;
+
+  @override
+  String get firstMemoryPhoneReview =>
+      RemoteCopy.active?.text('firstMemoryPhoneReview', localeName) ?? super.firstMemoryPhoneReview;
+
+  @override
+  String get firstMemoryPhoneSaveHint =>
+      RemoteCopy.active?.text('firstMemoryPhoneSaveHint', localeName) ?? super.firstMemoryPhoneSaveHint;
 
   @override
   String get firstMemoryTranscriptPlaceholder =>

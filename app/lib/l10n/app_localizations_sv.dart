@@ -15964,6 +15964,17 @@ class AppLocalizationsSv extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Bara prata. Just nu lyssnar Omi via din telefon.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Tryck på ”Starta inspelning” när du är redo. Därefter kan du spara eller förkasta inspelningen.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Vill du spara inspelningen?';
+
+  @override
+  String get firstMemoryPhoneSaveHint =>
+      'Spara inspelningen för att behålla den eller förkasta den för att radera ljudet.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Till exempel: vad du jobbar med, vad du gör på fritiden eller vem du ska träffa i veckan.';
 

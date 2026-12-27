@@ -15947,6 +15947,16 @@ class AppLocalizationsSk extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Jednoducho hovorte. Zatiaľ Omi počúva cez váš telefón.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Keď budete pripravení, ťuknite na „Spustiť záznam“. Potom môžete záznam uložiť alebo zahodiť.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Uložiť tento záznam?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'Ak si chcete záznam ponechať, uložte ho. Zahodením sa zvuk odstráni.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Napríklad: na čom pracujete, čo radi robíte vo voľnom čase alebo koho tento týždeň stretnete.';
 

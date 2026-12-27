@@ -15981,6 +15981,17 @@ class AppLocalizationsUk extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Просто говоріть. Поки що Omi слухає через ваш телефон.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Коли будете готові, натисніть «Почати запис». Потім можна буде зберегти або скасувати запис.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Зберегти цей запис?';
+
+  @override
+  String get firstMemoryPhoneSaveHint =>
+      'Якщо хочете залишити запис, збережіть його. У разі скасування аудіо буде видалено.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Наприклад: над чим ви працюєте, чим займаєтеся для задоволення або з ким зустрінетеся цього тижня.';
 

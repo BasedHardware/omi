@@ -156,6 +156,7 @@ part 'capture_phone_discard.dart';
 part 'capture_voice_questions.dart';
 part 'capture_conversation_custody.dart';
 part 'capture_microphone.dart';
+part 'capture_phone_draft.dart';
 part 'capture_pendant_mute.dart';
 part 'capture_frame_routing.dart';
 part 'capture_transcription_route.dart';
@@ -497,6 +498,8 @@ class CaptureController extends ChangeNotifier
   final MicrophoneInput Function() _makeMicrophone;
   final Future<bool> Function() _requestMicrophone;
   MicrophoneInput? _microphone;
+  _PhoneDraft? _phoneDraft;
+  _PhoneDraft? _reviewingPhoneDraft;
   bool _micStarting = false;
   bool _micPermissionDenied = false;
   String _micStopReason = 'user_stopped';
@@ -538,6 +541,26 @@ class CaptureController extends ChangeNotifier
 
   Future<void> startPhoneMic() async {
     await startPhoneMicSession();
+  }
+
+  /// The same permission, call and ownership gates as a normal Start. This first-run
+  /// microphone is private until the reader explicitly chooses Save.
+  Future<PhoneMicDraft> startPhoneDraft({
+    required bool Function() admits,
+    required void Function(double) onLevel,
+    required VoidCallback onStopped,
+  }) async {
+    if (!admits() || !canStartPhoneMic || _reviewingPhoneDraft != null) throw StateError('Capture unavailable');
+    final ledger = _wal.getSyncs().phone;
+    if (ledger is! LocalWalSyncImpl) throw StateError('Phone storage unavailable');
+    final draft = _PhoneDraft(this, ledger, admits, onLevel, onStopped);
+    try {
+      await _startPhoneMicSession(draft: draft);
+      return draft;
+    } catch (_) {
+      await draft.discard();
+      rethrow;
+    }
   }
 
   /// Keep the key returned by this exact Start. A later read can already belong to another recording.
@@ -1012,7 +1035,7 @@ class CaptureController extends ChangeNotifier
         if (!isPaused) return;
         event = ResumeCaptureRequested(target: target);
       case 'finish':
-        event = FinishRequested(target: target, tappedAt: DateTime.now());
+        event = _finishEvent(FinishRequested(target: target, tappedAt: DateTime.now()));
       default:
         throw ArgumentError.value(action, 'action');
     }
@@ -3395,6 +3418,8 @@ class CaptureController extends ChangeNotifier
 
   Future<bool> clearUserData({bool accountDeleted = false}) async {
     _micIntent++;
+    _phoneDraft?.retire();
+    _reviewingPhoneDraft?.retire();
     _retireConversationClosures(accountChanged: true);
     _sessionStartSeconds = 0;
     _conversationWindowRevision++;
@@ -3509,6 +3534,8 @@ class CaptureController extends ChangeNotifier
     _stopLimitlessCustomLiveWatch();
     _clearIngressByteObserver();
     _uplinkSilence.cancel();
+    _phoneDraft?.retire();
+    _reviewingPhoneDraft?.retire();
     if (_microphone != null) {
       unawaited(_drainMicrophone().catchError(
           (Object error, StackTrace stack) => _reportDetachedCaptureError('microphone disposal', error, stack)));
@@ -3608,8 +3635,18 @@ class CaptureController extends ChangeNotifier
   /// Finish the current device conversation.
   Future<void> finishCapture() => _requestFinish(FinishRequested(tappedAt: DateTime.now()));
 
+  // A notification or Live Activity can also ask to finish. A private take
+  // has no live conversation to process. Stop only its own input for review.
+  CaptureEvent _finishEvent(FinishRequested event) {
+    final key = _phoneDraft?.sessionKey;
+    if (key == null || (event.phoneSessionKey != null && key != event.phoneSessionKey) || !ownsPhoneMicSession(key)) {
+      return event;
+    }
+    return PhoneStopRequested(reason: 'user_stopped', userStop: true, sessionKey: key);
+  }
+
   Future<void> _requestFinish(FinishRequested event) async {
-    final outcome = await _capture.dispatch(event);
+    final outcome = await _capture.dispatch(_finishEvent(event));
     outcome.throwIfFailed();
   }
 
@@ -5106,12 +5143,14 @@ class CaptureController extends ChangeNotifier
         checkPhonePermission: () async {
           final intent = _micIntent;
           final uid = _preferences.uid;
-          if (!_phoneEnabled) return false;
+          final draft = _phoneDraft;
+          if (!_phoneEnabled || draft?._current == false) return false;
           if (!await _requestMicrophone()) {
             _micPermissionDenied = intent == _micIntent && uid == _preferences.uid;
             return false;
           }
-          return intent == _micIntent &&
+          return draft?._current != false &&
+              intent == _micIntent &&
               _micCallEpoch == _callCaptureEpoch &&
               !_captureControllerDisposed &&
               !_omiCallActive &&

@@ -132,6 +132,7 @@ part 'conversation_wal_snapshot.dart';
 part 'pendant_playback_copy.dart';
 part 'pendant_tail_schedule.dart';
 part 'wal_phone_first_custody.dart';
+part 'wal_phone_draft.dart';
 part 'phone_recording_review.dart';
 part 'phone_recording_handoff.dart';
 part 'cv1_wal_repair_pass.dart';

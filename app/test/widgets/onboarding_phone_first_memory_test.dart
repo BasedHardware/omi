@@ -9,9 +9,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/structured.dart';
-import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
@@ -25,8 +22,8 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
+import 'package:omi/services/capture/capture_controller.dart' show PhoneMicDraft;
 import 'package:omi/services/capture/capture_seams.dart';
-import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/services.dart';
@@ -70,6 +67,7 @@ class _PhoneCapture extends CaptureProvider {
         );
 
   bool mayStart;
+  void notifyStopped() => notifyListeners();
 
   /// What the phone start throws, when a test wants it to fail.
   Object? startError;
@@ -78,6 +76,11 @@ class _PhoneCapture extends CaptureProvider {
   Completer<void>? startGate;
   final List<String> calls = [];
   bool phoneRecording = false;
+  bool canSave = true;
+  bool hasAudio = true;
+  bool interruptOnStart = false;
+  Completer<void>? saveGate;
+  late VoidCallback interrupt;
   String activeSession = 'mic-1';
 
   @override
@@ -93,60 +96,68 @@ class _PhoneCapture extends CaptureProvider {
   Future<void> restoreBatchModeAfterOnboarding() async => calls.add('restoreBatch');
 
   @override
-  Future<String> startPhoneMicSession() async {
+  Future<PhoneMicDraft> startPhoneDraft({
+    required bool Function() admits,
+    required void Function(double) onLevel,
+    required VoidCallback onStopped,
+  }) async {
     calls.add('startPhoneMic');
     await Future<void>.delayed(Duration.zero);
     await startGate?.future;
+    if (!admits()) {
+      calls.add('cancelStart');
+      throw StateError('cancelled before native start');
+    }
     final error = startError;
     if (error != null) throw error;
     phoneRecording = true;
     recordingState = RecordingState.record;
-    return activeSession;
+    final draft = _Draft(this, activeSession);
+    interrupt = () {
+      phoneRecording = false;
+      onStopped();
+    };
+    if (interruptOnStart) interrupt();
+    return draft;
+  }
+}
+
+class _Draft implements PhoneMicDraft {
+  _Draft(this.owner, this.key);
+  final _PhoneCapture owner;
+  final String key;
+  bool stopped = false;
+  bool resolved = false;
+
+  @override
+  Future<bool> pause() async {
+    if (resolved) return false;
+    if (!stopped) {
+      stopped = true;
+      owner.calls.add('pause');
+      if (owner.ownsPhoneMicSession(key)) {
+        owner.phoneRecording = false;
+        owner.recordingState = RecordingState.stop;
+        owner.notifyStopped();
+      }
+    }
+    return owner.hasAudio;
   }
 
   @override
-  Future<InProgressProcessOutcome> finishPhoneMicSession(String key, {String? liveConversationId}) async {
-    expect(key, activeSession);
-    calls.add('finish');
-    phoneRecording = false;
-    recordingState = RecordingState.stop;
-    // The real Finish publishes the mute change before its first await.
-    notifyListeners();
-    return InProgressProcessOutcome(
-      response: CreateConversationResponse(
-        messages: const [],
-        conversation: ServerConversation(
-          id: 'ended',
-          createdAt: DateTime(2026, 12, 1),
-          structured: Structured('Ended', ''),
-          status: ConversationStatus.completed,
-        ),
-      ),
-    );
+  Future<bool> save() async {
+    if (!await pause()) return false;
+    owner.calls.add('save');
+    await owner.saveGate?.future;
+    return resolved = owner.canSave;
   }
 
   @override
-  Future<void> stopPhoneMicSession(String key) async {
-    if (!ownsPhoneMicSession(key)) return;
-    calls.add('stopPhoneMic');
-    phoneRecording = false;
-    recordingState = RecordingState.stop;
-  }
-
-  void hear(String text) {
-    segments = [
-      TranscriptSegment(
-        id: 's1',
-        text: text,
-        speaker: 'SPEAKER_00',
-        isUser: true,
-        personId: null,
-        translations: [],
-        start: 0,
-        end: 3,
-      ),
-    ];
-    notifyListeners();
+  Future<void> discard() async {
+    if (resolved) return;
+    await pause();
+    owner.calls.add('discard');
+    resolved = true;
   }
 }
 
@@ -247,6 +258,11 @@ Future<void> _openFlow(
   await _settle(tester);
 }
 
+Future<void> _tap(WidgetTester tester, String action) async {
+  await tester.tap(find.byKey(Key('first_memory_$action')));
+  await _settle(tester);
+}
+
 String get _allowKey => 'first_memory_allow_microphone';
 
 void main() {
@@ -271,8 +287,7 @@ void main() {
   tearDown(() => microphone.remove());
 
   group('no Omi connected, the phone may record', () {
-    testWidgets('the first-memory step is shown, listening through the phone, and asks for nothing yet',
-        (tester) async {
+    testWidgets('the first-memory step explains the microphone without asking or recording', (tester) async {
       final capture = _PhoneCapture();
       await _openFlow(tester, capture: capture);
 
@@ -286,7 +301,7 @@ void main() {
       // The reason is on screen, and the microphone was neither asked for nor started.
       final l10n = AppLocalizations.of(tester.element(find.byType(FirstMemoryStep)));
       expect(find.text(l10n.firstMemoryMicrophoneNeeded), findsOneWidget);
-      expect(find.text(l10n.firstMemoryFreeTalkPhone), findsOneWidget);
+      expect(find.text(l10n.recordWithPhoneMicSubtitle), findsOneWidget);
       expect(find.byKey(Key(_allowKey)), findsOneWidget);
       expect(find.byKey(const Key('voice_profile_connect_device')), findsNothing);
       expect(microphone.asked, 0);
@@ -297,70 +312,66 @@ void main() {
       final capture = _PhoneCapture();
       await _openFlow(tester, capture: capture, fresh: true);
       final l10n = AppLocalizations.of(tester.element(find.byType(FirstMemoryStep)));
-      expect(find.text(l10n.firstMemoryFreeTalkPhone), findsOneWidget);
+      expect(find.text(l10n.recordWithPhoneMicSubtitle), findsOneWidget);
       expect(find.text(l10n.firstMemoryFreeTalkDevice), findsNothing);
       expect(microphone.asked, 0);
       expect(capture.calls, isEmpty);
     });
 
-    testWidgets('Allow asks once, then the phone listens and the talk is the first conversation', (tester) async {
+    testWidgets('Allow asks once and requires a separate Start before recording', (tester) async {
       microphone = _SystemMicrophone(grantsOnRequest: true)..install();
       final capture = _PhoneCapture();
       await _openFlow(tester, capture: capture);
-
-      await tester.tap(find.byKey(Key(_allowKey)));
-      await _settle(tester);
+      await _tap(tester, 'allow_microphone');
       expect(microphone.asked, 1);
-      expect(capture.calls, ['suspendBatch', 'startPhoneMic']);
+      expect(capture.calls, isEmpty);
       final l10n = AppLocalizations.of(tester.element(find.byType(FirstMemoryStep)));
+      expect(find.text(l10n.firstMemoryPhoneReady), findsOneWidget);
+      await _tap(tester, 'start');
+      expect(capture.phoneRecording, isTrue);
       expect(find.text(l10n.firstMemoryListeningPhone), findsOneWidget);
-
-      // No voice bar: the phone's audio stays inside capture, so Continue waits for words alone.
+      expect(find.text(l10n.firstMemoryTranscriptPlaceholder), findsNothing);
       expect(find.byKey(const Key('first_memory_voice_progress')), findsNothing);
-      final continueButton = find.byKey(const Key('first_memory_continue'));
-      await tester.tap(continueButton);
-      await _settle(tester);
-      expect(find.byType(FirstMemoryStep), findsOneWidget, reason: 'nothing heard yet');
-
-      capture.hear('one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen');
-      await _settle(tester);
-      await tester.tap(continueButton);
-      await _settle(tester);
-      expect(capture.calls.where((c) => c == 'finish'), hasLength(1), reason: 'one Finish stops the phone');
+      await _tap(tester, 'stop');
       expect(capture.phoneRecording, isFalse);
+      expect(find.text(l10n.firstMemoryPhoneReview), findsOneWidget);
+      expect(capture.calls, ['startPhoneMic', 'pause']);
+      await _tap(tester, 'save');
+      expect(capture.calls, ['startPhoneMic', 'pause', 'save']);
       expect(find.byType(FoundOmiWidget), findsOneWidget);
       expect(SharedPreferencesUtil().getInt(_resume), _foundOmiStep);
     });
 
-    testWidgets('a microphone already allowed starts listening without asking', (tester) async {
-      microphone = _SystemMicrophone(granted: true)..install();
+    for (final back in [false, true]) {
+      testWidgets('an allowed microphone stays idle on entry and exit (back=$back)', (tester) async {
+        microphone = _SystemMicrophone(granted: true)..install();
+        final capture = _PhoneCapture();
+        await _openFlow(tester, capture: capture, fresh: true);
+        expect(microphone.asked, 0);
+        expect(capture.calls, isEmpty);
+        expect(find.byKey(const Key('first_memory_start')), findsOneWidget);
+        expect(find.byKey(Key(_allowKey)), findsNothing);
+        if (back) {
+          await tester.binding.handlePopRoute();
+          await _settle(tester);
+        } else {
+          await _tap(tester, 'skip');
+        }
+        expect(capture.calls, isEmpty);
+        expect(find.byType(back ? PocketPairingStep : FoundOmiWidget), findsOneWidget);
+      });
+    }
+
+    testWidgets('a soft denial does not open Settings automatically and still permits Skip', (tester) async {
       final capture = _PhoneCapture();
       await _openFlow(tester, capture: capture);
-      expect(microphone.asked, 0);
-      expect(capture.calls, ['suspendBatch', 'startPhoneMic']);
-      expect(find.byKey(Key(_allowKey)), findsNothing);
-      await tester.tap(find.byKey(const Key('first_memory_skip')));
-      await _settle(tester);
-    });
-
-    testWidgets('a denied microphone says so and offers Open Settings, and the step can still be skipped',
-        (tester) async {
-      final capture = _PhoneCapture();
-      await _openFlow(tester, capture: capture);
-
-      await tester.tap(find.byKey(Key(_allowKey)));
-      await _settle(tester);
+      await _tap(tester, 'allow_microphone');
       expect(microphone.asked, 1);
-      expect(microphone.settingsOpened, 1, reason: 'a refusal sends the reader to Settings');
-      expect(capture.calls, isNot(contains('startPhoneMic')));
-      final l10n = AppLocalizations.of(tester.element(find.byType(FirstMemoryStep)));
-      expect(find.text(l10n.firstMemoryMicrophoneNeeded), findsOneWidget);
+      expect(microphone.settingsOpened, 0);
       expect(find.byKey(Key(_allowKey)), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('first_memory_skip')));
-      await _settle(tester);
+      await _tap(tester, 'skip');
       expect(find.byType(FoundOmiWidget), findsOneWidget);
-      expect(capture.calls, isNot(contains('finish')), reason: 'nothing was recording');
+      expect(capture.calls, isEmpty);
     });
 
     for (final blockedAtOpen in [true, false]) {
@@ -390,66 +401,169 @@ void main() {
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         await _settle(tester);
         expect(capture.phoneRecording, isFalse, reason: 'returning from Settings must not start capture');
-        expect(find.text(l10n.firstMemoryAllowMicrophone), findsOneWidget);
-        await tester.tap(find.byKey(Key(_allowKey)));
-        await _settle(tester);
+        expect(find.text(l10n.startRecording), findsOneWidget);
+        await _tap(tester, 'start');
         expect(capture.phoneRecording, isTrue);
         expect(microphone.settingsOpened, 1);
-        expect(microphone.asked, blockedAtOpen ? 1 : 2);
-        await tester.tap(find.byKey(const Key('first_memory_skip')));
-        await _settle(tester);
+        expect(microphone.asked, blockedAtOpen ? 0 : 1);
+        await _tap(tester, 'skip');
+        await _tap(tester, 'discard');
       });
     }
 
-    testWidgets('Skip stops the recording and goes on', (tester) async {
-      microphone = _SystemMicrophone(granted: true)..install();
-      final capture = _PhoneCapture();
-      await _openFlow(tester, capture: capture);
-      expect(capture.phoneRecording, isTrue);
+    for (final direction in ['back', 'skip', 'stop']) {
+      for (final decision in ['save', 'discard']) {
+        testWidgets('$direction stops immediately, then requires $decision before leaving', (tester) async {
+          microphone = _SystemMicrophone(granted: true)..install();
+          final capture = _PhoneCapture();
+          await _openFlow(tester, capture: capture, fresh: true);
+          await _tap(tester, 'start');
+          expect(capture.phoneRecording, isTrue);
+          if (direction == 'back') {
+            await tester.binding.handlePopRoute();
+            await _settle(tester);
+          } else {
+            await _tap(tester, direction);
+          }
+          expect(capture.phoneRecording, isFalse);
+          await tester.binding.handlePopRoute();
+          await _settle(tester);
+          expect(capture.calls, ['startPhoneMic', 'pause']);
+          expect(find.byKey(const Key('first_memory_save')), findsOneWidget);
+          expect(find.byKey(const Key('first_memory_discard')), findsOneWidget);
+          expect(SharedPreferencesUtil().getInt(_resume), _firstMemoryStep);
+          await _tap(tester, decision);
+          expect(capture.calls, ['startPhoneMic', 'pause', decision]);
+          expect(find.byType(direction == 'back' ? PocketPairingStep : FoundOmiWidget), findsOneWidget);
+          expect(SharedPreferencesUtil().getInt(_resume), direction == 'back' ? 4 : _foundOmiStep);
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
 
-      await tester.tap(find.byKey(const Key('first_memory_skip')));
+    testWidgets('only one request is in flight, failed Save is retryable', (tester) async {
+      microphone = _SystemMicrophone(granted: true)..install();
+      final capture = _PhoneCapture()
+        ..canSave = false
+        ..saveGate = Completer<void>();
+      await _openFlow(tester, capture: capture);
+      await _tap(tester, 'start');
+      await _tap(tester, 'stop');
+      await _tap(tester, 'save');
+      await tester.binding.handlePopRoute();
       await _settle(tester);
-      expect(capture.phoneRecording, isFalse, reason: 'no orphan phone capture running into the next screen');
-      expect(capture.calls.where((c) => c == 'finish'), hasLength(1));
+      expect(capture.calls.where((e) => e == 'save'), hasLength(1));
+      capture.saveGate!.complete();
+      await _settle(tester);
+      final l10n = AppLocalizations.of(tester.element(find.byType(FirstMemoryStep)));
+      expect(find.text(l10n.phoneOnlySaveFailed), findsOneWidget);
+      capture.canSave = true;
+      await _tap(tester, 'save');
+      expect(capture.calls, ['startPhoneMic', 'pause', 'save', 'save']);
       expect(find.byType(FoundOmiWidget), findsOneWidget);
     });
 
-    testWidgets('Back finishes once outside the locked widget tree and returns to pairing', (tester) async {
-      microphone = _SystemMicrophone(granted: true)..install();
-      final capture = _PhoneCapture();
-      await _openFlow(tester, capture: capture);
-      expect(capture.phoneRecording, isTrue);
+    for (final reason in ['interruption', 'background', 'early stop']) {
+      testWidgets('$reason cannot submit audio or resume the mic', (tester) async {
+        microphone = _SystemMicrophone(granted: true)..install();
+        final capture = _PhoneCapture()..interruptOnStart = reason == 'early stop';
+        await _openFlow(tester, capture: capture);
+        await _tap(tester, 'start');
+        if (reason == 'interruption') capture.interrupt();
+        if (reason == 'background') {
+          for (final state in const [
+            AppLifecycleState.inactive,
+            AppLifecycleState.hidden,
+            AppLifecycleState.paused,
+            AppLifecycleState.hidden,
+            AppLifecycleState.inactive,
+            AppLifecycleState.resumed,
+          ]) {
+            tester.binding.handleAppLifecycleStateChanged(state);
+          }
+        }
+        await _settle(tester);
+        expect(capture.phoneRecording, isFalse);
+        expect(capture.calls, ['startPhoneMic', 'pause']);
+        await _tap(tester, 'discard');
+        expect(capture.calls.last, 'discard');
+      });
+    }
 
-      await tester.binding.handlePopRoute();
-      await _settle(tester);
-      expect(tester.takeException(), isNull, reason: 'Finish must not notify the provider during disposal');
-      expect(capture.phoneRecording, isFalse);
-      expect(capture.calls.where((c) => c == 'finish'), hasLength(1));
-      expect(find.byType(FirstMemoryStep), findsNothing);
-      expect(find.byType(PocketPairingStep), findsOneWidget);
-      expect(SharedPreferencesUtil().getInt(_resume), 4);
+    for (final exit in ['skip', 'back', 'background']) {
+      testWidgets('$exit revokes pending admission before late native startup', (tester) async {
+        microphone = _SystemMicrophone(granted: true)..install();
+        final capture = _PhoneCapture()..startGate = Completer<void>();
+        await _openFlow(tester, capture: capture);
+        await _tap(tester, 'start');
+        if (exit == 'skip') {
+          await _tap(tester, 'skip');
+        } else if (exit == 'back') {
+          await tester.binding.handlePopRoute();
+          await _settle(tester);
+        } else {
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        }
+        capture.startGate!.complete();
+        if (exit == 'background') {
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        }
+        await _settle(tester);
+        expect(capture.phoneRecording, isFalse);
+        expect(capture.calls, ['startPhoneMic', 'cancelStart']);
+        if (exit == 'background') await _tap(tester, 'skip');
+        expect(find.byType(exit == 'back' ? PocketPairingStep : FoundOmiWidget), findsOneWidget);
+      });
+    }
+
+    for (final reviewing in [false, true]) {
+      testWidgets('disposal discards unsaved speech (review=$reviewing)', (tester) async {
+        microphone = _SystemMicrophone(granted: true)..install();
+        final capture = _PhoneCapture();
+        await _openFlow(tester, capture: capture);
+        await _tap(tester, 'start');
+        if (reviewing) await _tap(tester, 'stop');
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _settle(tester);
+        expect(tester.takeException(), isNull);
+        expect(capture.phoneRecording, isFalse);
+        expect(capture.calls, ['startPhoneMic', 'pause', 'discard']);
+      });
+    }
+
+    testWidgets('skipping before any audio arrives never prompts or saves', (tester) async {
+      microphone = _SystemMicrophone(granted: true)..install();
+      final capture = _PhoneCapture()..hasAudio = false;
+      await _openFlow(tester, capture: capture);
+      await _tap(tester, 'start');
+      await _tap(tester, 'skip');
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(capture.calls, ['startPhoneMic', 'pause', 'discard']);
     });
 
-    testWidgets('leaving the screen any other way stops the recording too', (tester) async {
+    testWidgets('cannot save an empty take', (tester) async {
       microphone = _SystemMicrophone(granted: true)..install();
-      final capture = _PhoneCapture();
+      final capture = _PhoneCapture()..hasAudio = false;
       await _openFlow(tester, capture: capture);
-      expect(capture.phoneRecording, isTrue);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      await _settle(tester);
-      expect(capture.phoneRecording, isFalse);
+      await _tap(tester, 'start');
+      await _tap(tester, 'stop');
+      expect(find.byKey(const Key('first_memory_save')), findsNothing);
+      expect(capture.calls.last, 'discard');
+      await _tap(tester, 'skip');
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
     });
 
-    testWidgets('the capture layer refusing the phone after the step opened says it could not start', (tester) async {
+    testWidgets('refusal after opening the screen leaves the recording stopped', (tester) async {
       microphone = _SystemMicrophone(granted: true)..install();
       final capture = _PhoneCapture()..startError = StateError('Capture unavailable');
       await _openFlow(tester, capture: capture);
+      await _tap(tester, 'start');
       final l10n = AppLocalizations.of(tester.element(find.byType(FirstMemoryStep)));
       expect(find.text(l10n.firstMemoryCouldNotStart), findsOneWidget);
       expect(capture.phoneRecording, isFalse);
-      await tester.tap(find.byKey(const Key('first_memory_skip')));
-      await _settle(tester);
+      await _tap(tester, 'skip');
       expect(find.byType(FoundOmiWidget), findsOneWidget);
     });
   });
@@ -510,7 +624,7 @@ void main() {
       final capture = _PhoneCapture(mayStart: false);
       final page = phoneCapture(capture);
       expect(await page.start(), ActivationStart.failed);
-      expect(capture.calls, ['suspendBatch']);
+      expect(capture.calls, isEmpty);
       await page.cancel();
       expect(capture.calls, isNot(contains('finish')));
     });
@@ -522,109 +636,36 @@ void main() {
       expect(capture.phoneRecording, isFalse);
     });
 
-    test('Continue and cancel both end in the one Finish, and a second call sends nothing', () async {
+    test('a replacement session is never stopped or read on discard', () async {
       final capture = _PhoneCapture();
       final page = phoneCapture(capture);
       expect(await page.start(), ActivationStart.listening);
-      expect(page.usesDevice, isFalse);
-      expect(page.voiceProgress.value, 0);
-      await page.finish();
-      await page.cancel();
-      expect(capture.calls, ['suspendBatch', 'startPhoneMic', 'finish']);
-    });
-
-    for (final cancel in [false, true]) {
-      test('a replacement session keeps its words and its recording (cancel=$cancel)', () async {
-        final capture = _PhoneCapture();
-        final page = phoneCapture(capture);
-        expect(await page.start(), ActivationStart.listening);
-        capture.hear('my first memory');
-        capture.activeSession = 'mic-2';
-        capture.hear('other session');
-        expect(page.heardText.value, 'my first memory');
-        if (cancel) {
-          await page.cancel();
-        } else {
-          expect((await page.finish()).transcript, 'my first memory');
-        }
-        expect(capture.phoneRecording, isTrue);
-        expect(capture.calls, ['suspendBatch', 'startPhoneMic']);
-      });
-    }
-
-    test('a new owner before the deferred Finish keeps its recording', () async {
-      final capture = _PhoneCapture();
-      final page = phoneCapture(capture);
-      expect(await page.start(), ActivationStart.listening);
-      final cancelled = page.cancel();
       capture.activeSession = 'mic-2';
-      await cancelled;
+      await page.cancel();
       expect(capture.phoneRecording, isTrue);
-      expect(capture.calls, ['suspendBatch', 'startPhoneMic']);
+      expect(capture.calls, ['startPhoneMic', 'pause', 'discard']);
+      expect(page.heardText.value, isEmpty);
     });
 
-    test('an interrupted phone session cannot finish a different source', () async {
+    test('an interrupted session cannot stop a different source', () async {
       final capture = _PhoneCapture();
       final page = phoneCapture(capture);
       expect(await page.start(), ActivationStart.listening);
       capture.phoneRecording = false;
       capture.recordingState = RecordingState.deviceRecord;
       await page.cancel();
-      expect(capture.calls, ['suspendBatch', 'startPhoneMic']);
       expect(capture.recordingState, RecordingState.deviceRecord);
     });
 
-    test('a failed Finish cannot stop a newer session', () async {
-      final capture = _FailingFinishCapture()..replaced = true;
-      final page = phoneCapture(capture);
-      expect(await page.start(), ActivationStart.listening);
-      await page.cancel();
-      expect(capture.calls, ['suspendBatch', 'startPhoneMic', 'finish']);
-      expect(capture.phoneRecording, isTrue);
-    });
-
-    test('a cancel that arrives while the phone is starting stops it once it is up', () async {
-      final capture = _PhoneCapture()..startGate = Completer<void>();
-      final page = phoneCapture(capture);
-      final started = page.start();
-      while (!capture.calls.contains('startPhoneMic')) {
-        await Future<void>.delayed(Duration.zero);
-      }
-      final cancelled = page.cancel();
-      capture.startGate!.complete();
-      expect(await started, ActivationStart.failed);
-      await cancelled;
-      expect(capture.phoneRecording, isFalse);
-      expect(capture.calls.where((c) => c == 'finish'), hasLength(1));
-    });
-
-    test('a Finish that fails falls back to a plain stop', () async {
-      final capture = _FailingFinishCapture();
-      final page = phoneCapture(capture);
-      expect(await page.start(), ActivationStart.listening);
-      await page.cancel();
-      expect(capture.phoneRecording, isFalse);
-      expect(capture.calls, contains('stopPhoneMic'));
-    });
-
-    test('no voice sample is kept from the phone', () async {
+    test('no voice sample or live words are kept from the phone', () async {
       final capture = _PhoneCapture();
       final page = phoneCapture(capture);
       await page.start();
+      expect(page.usesDevice, isFalse);
+      expect(page.voiceProgress.value, 0);
       final result = await page.finish();
       expect(result.transcript, isEmpty);
-      expect(capture.calls, isNot(contains('forceProcessing')));
+      expect(capture.calls, ['startPhoneMic', 'pause', 'save']);
     });
   });
-}
-
-class _FailingFinishCapture extends _PhoneCapture {
-  bool replaced = false;
-
-  @override
-  Future<InProgressProcessOutcome> finishPhoneMicSession(String key, {String? liveConversationId}) async {
-    calls.add('finish');
-    if (replaced) activeSession = 'mic-2';
-    throw StateError('offline');
-  }
 }

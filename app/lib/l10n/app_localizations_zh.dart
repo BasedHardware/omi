@@ -15685,6 +15685,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => '直接说就好。目前 Omi 正通过手机收听。';
 
   @override
+  String get firstMemoryPhoneReady => '准备好后，轻点“开始录音”。录音结束后，你可以选择保存或放弃。';
+
+  @override
+  String get firstMemoryPhoneReview => '要保存这段录音吗？';
+
+  @override
+  String get firstMemoryPhoneSaveHint => '保存即可保留这段录音。选择放弃会删除音频。';
+
+  @override
   String get firstMemoryFreeTalkHints => '例如：您在忙什么、平时喜欢做什么，或这周要见谁。';
 
   @override

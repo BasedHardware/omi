@@ -15952,6 +15952,16 @@ class AppLocalizationsVi extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Cứ nói tự nhiên. Hiện Omi đang nghe qua điện thoại của bạn.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Khi đã sẵn sàng, hãy nhấn vào “Bắt đầu ghi âm”. Sau đó, bạn có thể lưu hoặc hủy bản ghi âm.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Lưu bản ghi âm này?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'Lưu để giữ lại bản ghi âm này hoặc hủy để xóa âm thanh.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Ví dụ: bạn đang làm gì, bạn thích làm gì lúc rảnh hoặc tuần này bạn sẽ gặp ai.';
 

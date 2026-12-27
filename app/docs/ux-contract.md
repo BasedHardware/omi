@@ -462,11 +462,11 @@ primary action (Finish: `test/widgets/finish_outcome_test.dart`).
    same feedback (Finish and Wrap Up; Share and the visibility menu). The phone mic has one Start
    (Record with Phone Mic in the sheet behind a disconnected or unpaired device pill, offered while
    the capture layer says it may start; while it records the pill reads Phone and its running length),
-   plus first run's voice step when no Omi is connected, which calls the same `startPhoneMic`,
-   and no Stop of its own: Finish on its Listening page, or End on its conversation, is one Finish request that
-   stops the phone, seals its audio and processes it, sent even when nothing was heard
-   (`finishLiveCapture`, `finishPhoneCapture`). A failed Finish reports failed; it never offers to
-   record again. A denied microphone says `micBlockedCannotRecord` with Open Settings.
+   and Finish or End stops the phone, seals audio and processes it in one request
+   (`finishLiveCapture`, `finishPhoneCapture`). A failed Finish reports failed.
+   In Pocket onboarding without an Omi, Start Recording begins a private draft. Granting access
+   alone leaves the mic off. Stop, Back or Skip stop input before Save or Discard. Only Save
+   sends the recording to the normal sync path. A blocked microphone offers Open Settings.
 8. **The message names the cause.** `somethingWentWrong` is the last resort for a cause the app
    does not know, and then it carries Try Again (`generic-error`). A known cause has its own
    sentence and its own next step: offline, mic blocked (Open Settings), locked, timed out, and a

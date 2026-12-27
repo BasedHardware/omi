@@ -15953,6 +15953,16 @@ class AppLocalizationsNo extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Bare snakk. Foreløpig lytter Omi gjennom telefonen.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Trykk på «Start opptak» når du er klar. Etterpå kan du lagre eller forkaste opptaket.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Vil du lagre dette opptaket?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'Lagre opptaket for å beholde det, eller forkast det for å slette lyden.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'For eksempel: hva du jobber med, hva du liker å gjøre på fritiden, eller hvem du skal møte denne uken.';
 

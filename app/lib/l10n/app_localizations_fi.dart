@@ -15957,6 +15957,16 @@ class AppLocalizationsFi extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Puhu vain. Omi kuuntelee toistaiseksi puhelimesi kautta.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Kun olet valmis, napauta ”Aloita tallennus”. Voit sen jälkeen tallentaa tai hylätä äänitteen.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Tallennetaanko tämä äänite?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'Tallenna äänite, jos haluat pitää sen, tai poista ääni hylkäämällä äänite.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Esimerkiksi: mitä työstät, mitä teet huviksesi tai kenet tapaat tällä viikolla.';
 

@@ -15968,6 +15968,16 @@ class AppLocalizationsId extends AppLocalizations {
   String get firstMemoryFreeTalkPhone => 'Langsung bicara saja. Untuk saat ini Omi mendengarkan melalui ponsel Anda.';
 
   @override
+  String get firstMemoryPhoneReady =>
+      'Ketuk “Mulai merekam” saat Anda siap. Setelah itu, Anda bisa menyimpan atau membuang rekaman.';
+
+  @override
+  String get firstMemoryPhoneReview => 'Simpan rekaman ini?';
+
+  @override
+  String get firstMemoryPhoneSaveHint => 'Simpan rekaman ini atau buang untuk menghapus audionya.';
+
+  @override
   String get firstMemoryFreeTalkHints =>
       'Contohnya: pekerjaan Anda, kegiatan yang Anda sukai, atau siapa yang akan Anda temui minggu ini.';
 

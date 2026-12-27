@@ -19624,6 +19624,18 @@
     "@firstMemoryFreeTalkPhone": {
         "description": "Instruction on the first-run talking step when audio comes from the phone microphone (no wearable)."
     },
+    "firstMemoryPhoneReady": "Tap Start Recording when you’re ready. You can save or discard the recording afterward.",
+    "@firstMemoryPhoneReady": {
+        "description": "First recording on a phone. Start Recording is the label on the button. Audio capture waits for this tap."
+    },
+    "firstMemoryPhoneReview": "Save this recording?",
+    "@firstMemoryPhoneReview": {
+        "description": "Question before saving or discarding the first phone recording."
+    },
+    "firstMemoryPhoneSaveHint": "Save to keep this recording, or discard it to delete the audio.",
+    "@firstMemoryPhoneSaveHint": {
+        "description": "Explains that Save keeps the first phone recording and Discard deletes its audio."
+    },
     "firstMemoryFreeTalkHints": "For example: what you're working on, what you do for fun, or who you'll see this week.",
     "@firstMemoryFreeTalkHints": {
         "description": "Small grey example topics under the instruction on the first-run talking step."
