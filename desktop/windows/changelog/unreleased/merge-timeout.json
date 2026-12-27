@@ -1,0 +1,1 @@
+{ "changes": ["When a merge takes longer than expected, the original conversations are visible again until the merge finishes."] }

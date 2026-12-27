@@ -254,9 +254,8 @@ export function Conversations(): React.JSX.Element {
   // Monotonic generation of loadAll() calls — a superseded (stale) fetch must not
   // overwrite fresher rows (fixes the concurrent-refetch clobber).
   const loadGenRef = useRef(0)
-  // Generation + timer for the post-merge poll, so a new merge (or unmount) cancels
-  // an in-flight poll and its pending setTimeout.
-  const mergePollGenRef = useRef(0)
+  // Only the current poll owns temporary suppression of its originals.
+  const pollingIds = useRef<string[]>([])
   const pollTimerRef = useRef<number | null>(null)
   const mountedRef = useRef(true)
   // Full local set (including hidden synced rows) — drives the backfill banner.
@@ -819,8 +818,10 @@ export function Conversations(): React.JSX.Element {
     setSelected(new Set())
     setSelectMode(false)
     if (ids.length < 2) return
-    // New generation cancels any in-flight poll from a previous merge.
-    const gen = ++mergePollGenRef.current
+    const originUid = getCacheUid()
+    // A superseded poll will never reach its timeout.
+    if (pollingIds.current.length) suppress(pollingIds.current, false)
+    pollingIds.current = ids
     // Optimistically remove ALL originals — the backend merges them into a new
     // conversation and deletes every one of them (no new id in the response).
     suppress(ids, true)
@@ -829,11 +830,25 @@ export function Conversations(): React.JSX.Element {
     } catch (e) {
       // The merge request itself failed — un-suppress and restore the originals.
       console.error('Merge failed:', e)
+      if (pollingIds.current !== ids) return
+      pollingIds.current = []
       suppress(ids, false)
       return
     }
+    if (!mountedRef.current || pollingIds.current !== ids) return
+    // Even if the merge finishes late, a synced local copy must not replace
+    // its deleted cloud twin when the merged conversation arrives.
+    const twins = locals.filter(
+      (c) => c.syncState === 'done' && c.cloudId && ids.includes(c.cloudId)
+    )
+    if (twins.length) {
+      suppress(
+        twins.map((c) => c.id),
+        true
+      )
+    }
     // Merge is async (returns status:merging, deletes originals later). Poll a bounded
-    // number of times until the server drops the originals, guarded by `gen` so a
+    // number of times until the server drops the originals, guarded by identity so a
     // stale poll (superseded by a new merge or unmount) can't act, and by loadAll()'s
     // own generation guard so a late refetch can't clobber fresher rows.
     // The first page alone can't tell: an original may simply be further down, and the
@@ -845,16 +860,23 @@ export function Conversations(): React.JSX.Element {
       await new Promise<void>((resolve) => {
         pollTimerRef.current = window.setTimeout(resolve, INTERVAL_MS)
       })
-      if (!mountedRef.current || gen !== mergePollGenRef.current) return
+      if (!mountedRef.current || pollingIds.current !== ids) return
       const cloudIds = await loadAll(false, oldest)
-      if (!mountedRef.current || gen !== mergePollGenRef.current) return
+      if (!mountedRef.current || pollingIds.current !== ids) return
       if (cloudIds && mergeApplied(ids, cloudIds)) {
+        pollingIds.current = []
         return // originals gone server-side
       }
     }
-    // Poll exhausted without confirming the merge — leave the originals optimistically
-    // removed (they stay suppressed so an in-flight refetch can't re-add them); the
-    // server is authoritative on the next real load.
+    // The last committed rows still contain any originals the server returned.
+    // Release them now and let later refreshes replace them if the merge finishes.
+    pollingIds.current = []
+    suppress(ids, false)
+    // The last poll cached the list while the originals were hidden. A warm
+    // remount would otherwise skip the read and keep showing that shorter list.
+    if (getCacheUid() === originUid && loadedViewRef.current?.key === viewKey) {
+      commitRows(rowsRef.current, nextRef.current)
+    }
   }
 
   // --- Folder dialog callbacks ---

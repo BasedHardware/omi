@@ -659,6 +659,38 @@ describe('changes to an older row', () => {
     expect(conversationsCache.loaded).toBe(false)
   })
 
+  it('restores originals after polling expires and follows a later successful merge', async () => {
+    server.rows = make(3)
+    locals = [local({ syncState: 'done', cloudId: 'c1' })]
+    await open()
+    const { omiApi } = await import('../lib/apiClient')
+    vi.mocked(omiApi.post).mockResolvedValueOnce({ data: { status: 'merging' } })
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByTitle('Select conversations'))
+      fireEvent.click(screen.getByText('Talk 1'))
+      fireEvent.click(screen.getByText('Talk 2'))
+      fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
+      fireEvent.click(screen.getAllByRole('button', { name: /merge/i }).pop()!)
+      expect(titles()).toEqual(['Talk 3'])
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(14_000)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(server.lists).toHaveLength(7)
+    expect(titles()).toEqual(['Talk 1', 'Talk 2', 'Talk 3'])
+    expect(conversationsCache.rows?.map((r) => r.id)).toEqual(['c1', 'c2', 'c3'])
+    act(() => refreshCloudConversations())
+    await waitFor(() => expect(server.lists).toHaveLength(8))
+    await settled()
+    expect(titles()).toEqual(['Talk 1', 'Talk 2', 'Talk 3'])
+    server.rows = [{ ...server.rows[1], id: 'merged', title: 'Merged talk' }, server.rows[2]]
+    act(() => refreshCloudConversations())
+    await waitFor(() => expect(titles()).toEqual(['Merged talk', 'Talk 3']))
+  })
+
   it('merging older rows shows the merged conversation', async () => {
     server.rows = make(150)
     await open()
