@@ -32,9 +32,10 @@ A person keeps `person:{people id}` and a project keeps its workstream id.
   enforces this too. For people merges, Undo also blocks the unordered pair of
   person IDs, including merges first accepted by the owner. A rename cannot
   lift the block. Check the two redirect trees before joining groups, including
-  pairs split across nested groups. A malformed tree or a merge requiring more
-  than 16 cross-group pairs returns a conflict. An explicit owner merge or Redo
-  clears the pair's markers in the merge transaction. Undo restores the specific
+  pairs split across nested groups. Dream skips a proposal above 16 cross-group
+  pairs. Owner merges and Redo instead allow up to 10,000 node and marker reads
+  and clear at most 350 existing markers in the merge transaction. A malformed
+  tree or an exceeded limit leaves all decisions in place. Undo restores the specific
   blocks that merge lifted. If its survivor has since merged into another
   person, undo the outer merge first. Other edits retain suppression after Redo.
 - Dream entity summaries write the derived `entity_pages` cache through the

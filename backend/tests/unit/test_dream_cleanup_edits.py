@@ -311,6 +311,67 @@ def test_empty_or_invalid_pair_does_not_create_an_undo_key(pair):
     assert review_people.keys(pair) == ()
 
 
+def _people_groups(store, left, right):
+    seen = person_merge_records(store)
+    nodes = ('users', UID, 'knowledge_nodes')
+    for name, size in [('left', left), ('right', right)]:
+        root = 'person:' + name
+        members = [root + str(i) for i in range(1, size)]
+        store.rows[(*nodes, root)] = {
+            'id': root,
+            'node_type': 'person',
+            'label': seen['people/' + name]['name'],
+            'merged_entity_ids': members,
+        }
+        for member in members:
+            store.rows[(*nodes, member)] = {'id': member, 'redirect_entity_id': root}
+    return seen
+
+
+@pytest.mark.parametrize('sizes', [(41, 1), (5, 5)])
+def test_owner_merges_large_groups_and_undo_restores_only_lifted_blocks(store, sizes):
+    seen = _people_groups(store, *sizes)
+    markers = ('users', UID, 'review_do_not_redo')
+    lifted = []
+    if sizes == (5, 5):
+        for i in (1, 2):
+            key = review_people.keys((f'person:left{i}', f'person:right{i}'))[0]
+            lifted.append(key)
+            store.rows[(*markers, review_store.safe_id(key))] = {'edit_key': key}
+    with pytest.raises(review_people.UnverifiedPair):
+        dream_tools.apply_edit(UID, person_merge(), seen)
+    with review_store.user_request_authority(UID):
+        assert dream_tools.apply_edit(UID, person_merge(), seen, authority='user') == 'applied'
+    [journal] = [
+        review_store.decode_doc(UID, row) for path, row in store.rows.items() if path[2:3] == ('review_changes',)
+    ]
+    assert sorted(lifted) == journal.get('lifted_people_keys', [])
+    assert not any(path[:3] == markers for path in store.rows)
+    for undone in (True, False, True):
+        review_changes.set_undone(UID, journal['change']['change_id'], undone)
+        actual = {row['edit_key'] for path, row in store.rows.items() if path[:3] == markers}
+        direct = review_people.keys(('person:left', 'person:right'))[0]
+        # Redo clears pair blocks, while the one-off request receipt stays.
+        assert actual == ({journal['edit_key'], direct, *lifted} if undone else {journal['edit_key']})
+
+
+@pytest.mark.parametrize('limit', ['reads', 'markers'])
+def test_manual_people_merge_limits_are_actionable_and_atomic(store, monkeypatch, limit):
+    seen = _people_groups(store, 5, 5)
+    if limit == 'reads':
+        monkeypatch.setattr(review_people, '_MAX_OWNER_READS', 480)
+    else:
+        monkeypatch.setattr(review_people, '_MAX_LIFTED_MARKERS', 1)
+        for key in review_people.keys(('person:left1', 'person:right2'))[:2]:
+            store.rows[('users', UID, 'review_do_not_redo', review_store.safe_id(key))] = {'edit_key': key}
+    before = deepcopy(store.rows)
+    with review_store.user_request_authority(UID), pytest.raises(
+        review_store.ReviewConflict, match='Undo a recent merge'
+    ):
+        dream_tools.apply_edit(UID, person_merge(), seen, authority='user')
+    assert store.rows == before
+
+
 def test_ambiguous_or_oversized_groups_never_admit_an_automatic_merge(store):
     seen = person_merge_records(store)
     edit = person_merge()

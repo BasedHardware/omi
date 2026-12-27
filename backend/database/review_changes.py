@@ -168,8 +168,8 @@ def record_agent_change(
             raise _Unchanged
         roots = {edit.document_id: data for edit, _, data in rows if edit.collection == 'knowledge_nodes' and data}
         pair_keys = review_people.keys(entity_merge)
-        pair_markers = review_people.markers(uid, entity_merge, tx=tx, roots=roots)
         explicit_merge = owner_merge and store.is_user_request(uid)
+        pair_markers = review_people.markers(uid, entity_merge, tx=tx, roots=roots, explicit=explicit_merge)
         if pair_markers and not explicit_merge:
             raise store.ReviewConflict('People merge was undone by the user')
         if edit_key in pair_keys:
@@ -511,7 +511,7 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
             if undone and (merge[0] not in roots or roots[merge[0]].get('redirect_entity_id')):
                 raise store.ReviewConflict('Undo the newer people merge first')
             if not undone:
-                clear = review_people.markers(uid, merge, tx=tx, roots=roots)
+                clear = review_people.markers(uid, merge, tx=tx, roots=roots, explicit=True)
                 update['lifted_people_keys'] = sorted(clear)
         mutations = [memory_ledger.mutation('undo_agent_edit' if undone else 'redo_agent_edit', change_id=change_id)]
         if merge:
