@@ -568,6 +568,8 @@ def test_the_rest_of_a_talk_is_read_in_pages_without_what_the_pass_had(real, mon
     assert look({'dead': {}}) == talks  # Known already.
     monkeypatch.setattr(store, 'WHOLE_TALK_PAGES', 1)
     assert look()['dead']['recordings'] == ['a', 'earlier']
+    monkeypatch.setattr(store, 'HEAD_PEERS_LIMIT', 32)
+    assert look()['dead']['recordings'] == ['a', 'earlier', 'n0', 'b']  # What goes on is in the first page.
     monkeypatch.setattr(store, '_pending_started_between', lambda *_: 1 / 0)
     assert look() == {} and look({'dead': {}}) == talks
 
