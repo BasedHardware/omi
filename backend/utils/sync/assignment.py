@@ -935,6 +935,7 @@ def assign_in_transaction(
             and sync_live_dedupe_active_for(user_ref.id)
         )
         survivors = new
+        verified: frozenset[int] = frozenset()
         if live_dedupe and plan_target is not None and live_row is not None:
             verified = capture_covered_indices(
                 new,

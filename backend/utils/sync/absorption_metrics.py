@@ -7,7 +7,7 @@ Like every process-local Prometheus counter, a crash after commit but before
 emission/scrape can lose an observation; this is not a durable billing ledger.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sized
 import logging
 from string import punctuation
 from typing import Any
@@ -159,6 +159,20 @@ _LATE_RESULTS = {
         'kept_other',
     )
 }
+
+
+def late_upload_assignment(assign: Callable, entry: dict, binding: Any, parts: Sized) -> Callable:
+    if entry.get('late_capture') is not True or binding.record_origin or len(parts) != 1:
+        return assign
+
+    def marked(owner_id: str, incoming: dict, **options: Any) -> Any:
+        incoming['_batch_late_upload'] = True
+        try:
+            return assign(owner_id, incoming, **options)
+        finally:
+            incoming.pop('_batch_late_upload', None)
+
+    return marked
 
 
 def record_late_upload(result: str | None) -> None:

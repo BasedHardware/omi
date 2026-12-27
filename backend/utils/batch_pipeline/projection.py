@@ -1258,8 +1258,6 @@ class Projector:
                         )
                         if ends is not None:
                             incoming[v3_manual_cuts.ATTACH_KEY] = ends
-                        if entry.get('late_capture') is True and not binding.record_origin and len(parts) == 1:
-                            incoming['_batch_late_upload'] = True
                         try:
                             assigned = missing_target_placement.assign_or_place(
                                 self.assign_conversation or conversations_db.assign_sync_conversation,
@@ -1267,6 +1265,7 @@ class Projector:
                                 job,
                                 entry,
                                 self,
+                                parts,
                             )(
                                 binding.owner_id,
                                 incoming,
@@ -1284,7 +1283,6 @@ class Projector:
                         finally:
                             incoming.pop(v3_manual_cuts.ATTACH_KEY, None)
                             incoming.pop('_sync_discovered_target', None)
-                            incoming.pop('_batch_late_upload', None)
                             self._mirror_assignment(session)
                         receipt = receipt_box[0]
                         # An unchanged live recording has no release content to reconcile.
