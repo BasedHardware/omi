@@ -230,6 +230,7 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 		return err
 	})
 	l.metrics.homeFaults(faults)
+	l.metrics.unreadable(result.Unreadable)
 	var refused refusal
 	if err != nil && !errors.As(err, &refused) && pastDeadline(ctx, err, l.clk, &b) {
 		// A read the deadline stops serves Python's prefix: the filled page, or none.
@@ -334,9 +335,6 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 	src = hiddenSource{src, hide}
 	facts := rowfacts.New(tx, owner, s.codec, l.clk, l.cfg.Zones, b)
 	facts.SuggestableVoices = voicefacts.New(tx, owner, s.codec, l.clk, b)
-	reveal := func(raw any, compressed bool) (any, error) {
-		return storedcodec.RevealJSON(s.codec, owner, raw, compressed)
-	}
 	capture := len(req.Statuses) == 1 && req.Statuses[0] == "in_progress"
 	hideHome := !req.IncludeDiscarded && !req.SourcesSent && req.FolderID == nil && req.Starred == nil &&
 		strings.Join(req.Statuses, ",") == "processing,completed"
@@ -353,28 +351,17 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 	if l.cfg.LeanSkip {
 		scout = pagefill.Scout(capture, hideHome)
 	}
+	var lost readmodel.Unreadable
 	prepare := func(st readmodel.Stored) (readmodel.Row, bool, error) {
 		hide.marked.add(st)
-		var spent error
-		t := storedcodec.Transcript(s.codec, owner, st.Fields, s.parts(ctx, tx, st.ID, b, &spent))
-		if spent != nil {
-			*loader = true
-			return nil, false, spent
+		t, damaged, err := s.listTranscript(ctx, tx, owner, st, b, loader)
+		if damaged {
+			lost.Transcripts++
 		}
-		if t.Outcome == "unavailable" {
-			// Python raises here (a multipart part missing or corrupt, a lake pointer): 500.
-			return nil, false, raise(reasonTranscript)
+		if damaged || err != nil {
+			return nil, false, err
 		}
-		// document_data_with_revision: the stored fields plus the revision as updated_at.
-		st.Fields = maps.Clone(st.Fields)
-		if !st.UpdateTime.IsZero() {
-			st.Fields["updated_at"] = st.UpdateTime
-		}
-		row, ok, err := rowprep.Prepare(st, t, owner, s.codec, reveal, facts, now)
-		if err != nil && !errors.Is(err, readmodel.ErrBudgetExhausted) && !errors.Is(err, readmodel.ErrUnprovable) {
-			err = raise(reasonRowprepRaises)
-		}
-		return row, ok, err
+		return s.row(st, t, owner, facts, now, &lost)
 	}
 	mint := func(p readmodel.Position, branch string) string {
 		// cursor_enabled = indexed_home or strict_cursor or the lever (conversations.py:1575).
@@ -388,7 +375,28 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 		return token
 	}
 	result, err := pagefill.Fill(src, req, mode, nil, cur, visible, scout, prepare, mint, b, l.clk)
+	result.Unreadable = lost
 	return result, mode, err
+}
+
+// row prepares a row whose transcript was read. Notes that do not decode are dropped and counted in lost.
+func (s *Store) row(st readmodel.Stored, t readmodel.Transcript, owner string, facts readmodel.OwnerFacts, now time.Time, lost *readmodel.Unreadable) (readmodel.Row, bool, error) {
+	reveal := func(raw any, compressed bool) (any, error) {
+		return storedcodec.RevealJSON(s.codec, owner, raw, compressed)
+	}
+	// document_data_with_revision: the stored fields plus the revision as updated_at.
+	st.Fields = maps.Clone(st.Fields)
+	if !st.UpdateTime.IsZero() {
+		st.Fields["updated_at"] = st.UpdateTime
+	}
+	if rowprep.DropUnreadableNotes(st.Fields, reveal) {
+		lost.Notes++
+	}
+	row, ok, err := rowprep.Prepare(st, t, owner, s.codec, reveal, facts, now)
+	if err != nil && !errors.Is(err, readmodel.ErrBudgetExhausted) && !errors.Is(err, readmodel.ErrUnprovable) {
+		err = raise(reasonRowprepRaises)
+	}
+	return row, ok, err
 }
 
 // scope is the cursor scope of the arm that serves: the legacy list scope, or the indexed

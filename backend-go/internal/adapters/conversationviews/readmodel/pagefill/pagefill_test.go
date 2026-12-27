@@ -63,8 +63,9 @@ func TestFillMatchesPython(t *testing.T) {
 			if x.budget.Charged != c.Expect.Charged {
 				t.Errorf("charged: got %d, want %d", x.budget.Charged, c.Expect.Charged)
 			}
-			if x.clk.n != c.Expect.Ticks {
-				t.Errorf("clock reads: got %d, want %d", x.clk.n, c.Expect.Ticks)
+			// Python's own clock reads are not comparable for a case recorded alone (RECORD).
+			if c.Expect.Ticks != nil && x.clk.n != *c.Expect.Ticks {
+				t.Errorf("clock reads: got %d, want %d", x.clk.n, *c.Expect.Ticks)
 			}
 			checkWindows(t, c, x.src)
 			var hydrates [][]string

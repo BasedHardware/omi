@@ -594,7 +594,7 @@ def conv_mod(monkeypatch):
 
     monkeypatch.setattr(conv, 'db', conv.db)  # _install_conv_db replaces it; put it back for the next file.
     # Skip the decrypt decorator's data-protection backfill network calls.
-    monkeypatch.setattr(conv, 'prepare_conversation_for_read', lambda data, uid: data)
+    monkeypatch.setattr(conv, 'prepare_conversation_for_read', lambda data, uid, **_: data)
     monkeypatch.setattr(conv.conversation_markers, 'deleted_ids', lambda *a, **kw: set())
     monkeypatch.setattr(conv, 'document_data_with_revision', lambda doc: doc.to_dict() | {'id': doc.id})
     return conv

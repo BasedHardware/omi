@@ -203,6 +203,14 @@ type PageResult struct {
 	Checkpoints []Checkpoint // one per row: a budget cut keeps a prefix
 	Checkpoint               // page totals: X-Omi-Conversation-Page-Size, Has-More, Next-Cursor
 	Truncated   bool         // X-Omi-List-Truncated
+	Unreadable               // what the page goes on without
+}
+
+// Unreadable counts what a list goes on without because the stored value does not decode, as
+// Python's prepare_listed_conversation does: one bad row must not fail the page.
+type Unreadable struct {
+	Transcripts int // rows left out: their multipart manifest or a part is missing or invalid
+	Notes       int // rows served without the owner's notes for the summary (user_corrections)
 }
 
 // Admission is a transcribing-hold admission state.

@@ -79,7 +79,7 @@ type oracleCase struct {
 		Page      map[string]any       `json:"page"`
 		Truncated bool                 `json:"truncated"`
 		Charged   int                  `json:"charged"`
-		Ticks     int                  `json:"ticks"`
+		Ticks     *int                 `json:"ticks"`
 	} `json:"expect"`
 }
 

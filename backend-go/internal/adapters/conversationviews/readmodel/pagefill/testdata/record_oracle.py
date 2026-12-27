@@ -5,7 +5,10 @@ Run from backend/ of a BasedHardware/omi checkout (synthetic rows only, no netwo
     .venv/bin/python -m pytest -q -p tests.unit.conftest \
         ../backend-go/internal/adapters/conversationviews/readmodel/pagefill/testdata/record_oracle.py
 
-It rewrites oracle.json beside this file. The readers run unchanged:
+It rewrites oracle.json beside this file. Since 2026-12-23 Python reads the deletion markers inside
+the page fill, which Go does outside pagefill (marked.go), so a new recording reads the clock more
+often than Go. ``RECORD=<case>,<case>`` records only these cases, without their clock reads, and
+keeps the others as they are. The readers run unchanged:
 get_conversations_without_photos and get_home_hybrid_conversations, through
 _collect_visible_conversation_page and _PageFill, against Python's own in-memory query fake
 (tests/unit/test_fsr_wq4_cursor.CountingQuery). Only the seams pagefill takes as functions are
@@ -240,12 +243,16 @@ case('lean-refill', build((30, V), (150, HIDDEN), (100, V)))
 case('lean-refill-full-predicate-hides', build((10, V), (80, HIDDEN), (5, V), (1, DUP), (100, V)))
 case('lean-refill-scout-cannot-explain', build((10, V), (150, DUP), (100, V)))
 case('lean-refill-tombstones', build((10, V), (150, GONE), (100, V)), lever=True)
+case('lean-prepare-none', build((10, V), (80, HIDDEN), (2, {'prep_none': True}), (100, V)), lever=True)
 case('lean-kill-switch', build((30, V), (150, HIDDEN), (100, V)), lean=False)
 case('lean-refill-cap-mid-window', build((10, V), (40, HIDDEN), (2, V), (600, HIDDEN), (50, V)), lever=True)
 # --- archive (include_discarded=true, offset 0) ------------------------------------------------
 archive = build((2, V), (1, TOSSED), (1, GONE), (2, V), (1, REC), (1, {'status': 'failed'}), (6, V))
 case('archive-page-one', archive, include_discarded=True, hide_home=False, show_held=False, limit=5)
 walk('archive-cursor', archive, 3, include_discarded=True, hide_home=False, show_held=False, limit=3, lever=True)
+lost = build((2, V), (2, {'prep_none': True}), (6, V))
+case('archive-prepare-none', lost, include_discarded=True, hide_home=False, show_held=False, limit=5)
+case('archive-prepare-none-cut', build((2, {'prep_none': True}), (6, V)), include_discarded=True, hide_home=False, show_held=False, limit=5, max_docs=2)
 case('archive-budget-cut', archive, include_discarded=True, hide_home=False, show_held=False, limit=8, max_docs=6)
 # --- document budget ---------------------------------------------------------------------------
 case('budget-cut-mid-page', build((60, V)), max_docs=30, lever=True)
@@ -301,7 +308,8 @@ case('home-recent-cursor-exhausted', recent_then_tail, cursor=f'recent|{micros(T
 
 
 def test_record(monkeypatch):
-    monkeypatch.setattr(db, 'prepare_conversation_for_read', lambda row, uid, read_budget=None: None if row.get('prep_none') else row)
+    monkeypatch.setattr(db, 'prepare_conversation_for_read', lambda row, uid, **_: None if row.get('prep_none') else row)
+    monkeypatch.setattr(db.conversation_markers, 'deleted_ids', lambda uid, ids, **_: set())
     monkeypatch.setattr(db, 'query_scope', lambda filters: filters.get('home_branch') or '')
     monkeypatch.setattr(db, 'encode_cursor', Token.encode)
     monkeypatch.setattr(db, 'decode_cursor', Token.decode)
@@ -345,8 +353,17 @@ def test_record(monkeypatch):
             page = result['expect']['page']
             cursors[chain] = page.get('next_cursor') if page.get('has_more') else None
         out.append(result)
+    datasets, names, kept = {}, {}, {}
+    only = set(filter(None, os.environ.get('RECORD', '').split(',')))
+    if only:
+        with open(OUT, encoding='utf-8') as handle:
+            old = json.load(handle)
+        kept = {item['name']: item for item in old['cases'] if item['name'] not in only}
+        assert only <= {item['name'] for item in out}
+        out = [item for item in out if item['name'] in only or item['name'] in kept]
+        for item in out:
+            item['expect']['ticks'] = None
     # Cases share row sets; each set is written once and named by its first case.
-    datasets, names = {}, {}
     for item in out:
         rows = item.pop('rows')
         key = json.dumps(enc(rows), sort_keys=True)
@@ -359,6 +376,7 @@ def test_record(monkeypatch):
         for window in item['expect']['windows']:
             ids = window.pop('ids')
             window['first'], window['pulled'] = (ids[0] if ids else None), len(ids)
+    out = [kept.get(item['name'], item) for item in out]
     with open(OUT, 'w', encoding='utf-8') as handle:
         handle.write('{"datasets": {\n')
         handle.write(',\n'.join(f'{json.dumps(name)}: {json.dumps(rows, sort_keys=True)}' for name, rows in datasets.items()))

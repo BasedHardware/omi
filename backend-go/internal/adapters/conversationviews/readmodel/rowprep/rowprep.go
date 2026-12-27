@@ -94,6 +94,23 @@ func prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 	return readmodel.Row(titled), true, nil
 }
 
+// DropUnreadableNotes takes the owner's notes for the summary (user_corrections) out of a list row
+// when they do not decode, as Python's prepare_listed_conversation does. A card shows nothing of
+// them, so they must not fail the page. A detail read still raises.
+func DropUnreadableNotes(fields map[string]any, reveal func(any, bool) (any, error)) bool {
+	stored := fields["user_corrections"]
+	if _, opaque := stored.(map[string]any); opaque || !truthy(fields["user_corrections_compressed"]) {
+		return false
+	}
+	notes, err := reveal(stored, true)
+	if _, list := notes.([]any); unprovable(err) || err == nil && list {
+		return false
+	}
+	delete(fields, "user_corrections")
+	delete(fields, "user_corrections_compressed")
+	return true
+}
+
 // PrepareSpeakers applies the grouping, privacy and assignment rules in order
 // to a private copy of the decoded row, before any wire projection.
 func PrepareSpeakers(data map[string]any, ends []int, owner string, c crypt.Codec, now time.Time,

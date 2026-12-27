@@ -3,6 +3,7 @@ package conversationviews
 import (
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 )
@@ -14,12 +15,19 @@ import (
 // answers without Python's row (503 or Python's 500); refused holds a rollout stage. A detail
 // read handed to Python instead (forwardedReasons) goes to neither: forwardedTotal counts it.
 type ReadMetrics struct {
-	refusedTotal   *prometheus.CounterVec
-	deferredTotal  *prometheus.CounterVec
-	truncatedTotal *prometheus.CounterVec
-	homeFaultTotal *prometheus.CounterVec
-	forwardedTotal *prometheus.CounterVec
+	refusedTotal    *prometheus.CounterVec
+	deferredTotal   *prometheus.CounterVec
+	truncatedTotal  *prometheus.CounterVec
+	homeFaultTotal  *prometheus.CounterVec
+	forwardedTotal  *prometheus.CounterVec
+	unreadableTotal *prometheus.CounterVec
 }
+
+// What a list goes on without: the values of omi_apid_conversation_list_unreadable_total.
+const (
+	unreadableTranscript = "transcript"       // the row is left out
+	unreadableNotes      = "user_corrections" // the row is served without them
+)
 
 // forwardedReasons are the refusals of a detail read or status poll that Python answers instead.
 func forwardedReasons() []string { return []string{reasonEnrichmentOwed, reasonPairingUnknown} }
@@ -85,8 +93,12 @@ func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 			Name: "omi_apid_conversation_detail_fallback_total",
 			Help: "Admitted detail reads and status polls handed to Python, by reason.",
 		}, []string{"reason"}),
+		unreadableTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_apid_conversation_list_unreadable_total",
+			Help: "Stored values that do not decode and that a conversation list went on without, by field.",
+		}, []string{"field"}),
 	}
-	for _, c := range []prometheus.Collector{m.refusedTotal, m.deferredTotal, m.truncatedTotal, m.homeFaultTotal, m.forwardedTotal} {
+	for _, c := range []prometheus.Collector{m.refusedTotal, m.deferredTotal, m.truncatedTotal, m.homeFaultTotal, m.forwardedTotal, m.unreadableTotal} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -102,6 +114,7 @@ func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 	for _, reason := range forwardedReasons() {
 		m.forwardedTotal.WithLabelValues(reason)
 	}
+	m.unreadable(readmodel.Unreadable{})
 	return m, nil
 }
 
@@ -136,6 +149,14 @@ func (m *ReadMetrics) homeFaults(faults []homemode.Fault) {
 		if m != nil {
 			m.homeFaultTotal.WithLabelValues(string(fault)).Inc()
 		}
+	}
+}
+
+// unreadable counts what a page went on without, as Python's record_fallback does.
+func (m *ReadMetrics) unreadable(lost readmodel.Unreadable) {
+	if m != nil {
+		m.unreadableTotal.WithLabelValues(unreadableTranscript).Add(float64(lost.Transcripts))
+		m.unreadableTotal.WithLabelValues(unreadableNotes).Add(float64(lost.Notes))
 	}
 }
 
