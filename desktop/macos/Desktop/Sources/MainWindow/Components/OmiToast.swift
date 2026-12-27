@@ -91,6 +91,8 @@ final class OmiToastCenter: ObservableObject {
   /// For every place that was about to show a conversation that can't be loaded any more.
   func conversationUnavailable() {
     notice("This conversation isn't available right now", systemImage: "exclamationmark.triangle")
+  }
+
   /// Set where nothing can be read yet: the main window stays invisible until its first load ends.
   var owesRecordingMode = false
 

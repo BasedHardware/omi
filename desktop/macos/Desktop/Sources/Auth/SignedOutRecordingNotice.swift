@@ -8,7 +8,7 @@ import Foundation
 /// closed. A sign-out the person chose never notifies.
 @MainActor
 final class SignedOutRecordingNotice {
-  static let shared = SignedOutRecordingNotice()
+  static var shared = SignedOutRecordingNotice()
 
   static let assistantID = "signed_out_recording"
   /// One fixed ID, so a repeated notice replaces the one still in Notification Center.

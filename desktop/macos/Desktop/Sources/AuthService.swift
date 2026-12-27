@@ -478,6 +478,7 @@ class AuthService {
               expiresIn: tokens.expiresIn,
               userId: tokens.localId)
             let defaults = UserDefaults.standard
+            SignInHistory(defaults: defaults).noteSignedIn(tokens.localId)
             defaults.set(true, forKey: .authIsSignedIn)
             defaults.set(email, forKey: .authUserEmail)
             defaults.set(tokens.localId, forKey: .authUserId)

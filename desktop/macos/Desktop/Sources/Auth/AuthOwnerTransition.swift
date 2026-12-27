@@ -149,6 +149,7 @@ extension AuthService {
             self.clearTokens()
             AuthState.shared.userEmail = preservedEmail
             AuthState.shared.transition(to: .needsReauth)
+            SignInHistory(defaults: defaults).noteLoginEnded(ownerID: defaults.string(forKey: .authUserId))
             defaults.set(false, forKey: .authIsSignedIn)
             defaults.synchronize()
             return true
@@ -174,6 +175,7 @@ extension AuthService {
         },
         { defaults in
           attemptFence.commitIfCurrent(attempt) {
+            if isSignedIn, let userId { SignInHistory(defaults: defaults).noteSignedIn(userId) }
             defaults.set(isSignedIn, forKey: .authIsSignedIn)
             defaults.set(email, forKey: .authUserEmail)
             defaults.set(userId, forKey: .authUserId)

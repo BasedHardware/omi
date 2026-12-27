@@ -66,9 +66,9 @@ actor ConversationFinalizationService {
     id sessionId: Int64, reason: TranscriptionFinalizationReason, allowCloudForceProcess: Bool
   ) async {
     do {
-      guard let session = try await TranscriptionStorage.shared.getSession(id: sessionId) else {
-        return
-      }
+      guard let session = try await TranscriptionStorage.shared.getSession(id: sessionId),
+        try await !TranscriptionStorage.shared.waitsForAnswer(id: sessionId)
+      else { return }
       await finalizeSession(session, reason: reason, allowCloudForceProcess: allowCloudForceProcess)
     } catch is CancellationError {
       return

@@ -154,8 +154,14 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
   private var ownerB = ""
   private lazy var state = AppState()
   private var client = APIClient()
+  // omi-test-quality: shared-defaults -- integration: a new recording reads who is signed in from standard defaults
+  private let defaults = UserDefaults.standard
+  private var wasSignedIn: Any?
 
   override func setUp() async throws {
+    wasSignedIn = defaults.object(forKey: .authIsSignedIn)
+    defaults.set(true, forKey: .authIsSignedIn)
+    defaults.removeObject(forKey: .signInHistory)
     ownerA = "recording-owner-a-\(UUID().uuidString)"
     ownerB = "recording-owner-b-\(UUID().uuidString)"
     UploadStub.reset()
@@ -183,6 +189,7 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
     await RewindDatabase.shared.close()
     await fixture.restore()
     RewindDatabase.currentUserId = nil
+    defaults.set(wasSignedIn, forKey: .authIsSignedIn)
     for owner in [ownerA, ownerB] {
       try? FileManager.default.removeItem(at: RewindStorageTestIsolation.userDirectory(for: owner))
     }

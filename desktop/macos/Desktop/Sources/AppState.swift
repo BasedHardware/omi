@@ -717,6 +717,7 @@ class AppState: ObservableObject {
   }
 
   nonisolated(unsafe) private var ownerChangeObserver: NSObjectProtocol?
+  nonisolated(unsafe) private var loginEndObserver: NSObjectProtocol?
 
   /// Bumped on every in-place account switch. Owner-scoped loads capture it
   /// before awaiting and drop their result if it moved — a previous account's
@@ -763,6 +764,7 @@ class AppState: ObservableObject {
         self?.resetOwnerScopedContent()
       }
     }
+    loginEndObserver = observeLoginEnd()
     conversationRepository.activeLocalCaptureIds = { [weak self] in
       guard let self, self.isLiveCapturing, self.currentSessionId != nil,
         let id = self.currentBackendConversationId, !id.isEmpty
@@ -1177,6 +1179,9 @@ class AppState: ObservableObject {
     servicesCoordinator.removeLifecycleObservers()
     if let ownerChangeObserver {
       NotificationCenter.default.removeObserver(ownerChangeObserver)
+    }
+    if let loginEndObserver {
+      NotificationCenter.default.removeObserver(loginEndObserver)
     }
   }
 }

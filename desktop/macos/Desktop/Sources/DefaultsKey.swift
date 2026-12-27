@@ -111,6 +111,8 @@ enum DefaultsKey: String {
   /// Skipping the microphone in this setup turned recording off. Allowing it later turns it on
   /// again; an off from before this setup stays.
   case onboardingMicTurnedRecordingOff = "onboardingMicTurnedRecordingOff"
+  /// See `SignInHistory`.
+  case signInHistory = "signInHistory"
   case screenAnalysisEnabled = "screenAnalysisEnabled"
   /// This Mac's user turned screen capture off. Account sync must not turn it back on.
   case screenAnalysisHeldOffByUser = "screenAnalysisHeldOffByUser"
