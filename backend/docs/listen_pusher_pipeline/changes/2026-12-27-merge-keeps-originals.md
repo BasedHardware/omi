@@ -16,10 +16,11 @@ versions of originals as `written` or `failed`, and as `unlisted` the cleanups t
 
 ## What a delete still owes
 
-An original waits while a link of it is `waiting`, `ready` or `unresolved`, however old. While the pause is on, the later
-look of an owner's delete erases nothing and asks again. Such a delete stays owed. When the owner deletes a conversation
-that merges had put words into, the records of its sources get `original_owed_at`. Nothing erases by it.
+An original waits while a link of it is `waiting`, `ready` or `unresolved`, however old. While the pause is on, the
+later look of an owner's delete erases nothing and asks again. Such a delete stays owed. When the owner deletes a
+conversation that merges had put words into, the records of its sources get `original_owed_at`. Nothing erases by it.
 `omi_sync_originals_owed_records{why}` and `omi_sync_originals_owed_oldest_seconds{why}` show both: `waiting` for the
 first two, or `held` while a legal hold is on, and `merged` for the last. A record can be in two of them. During the
-pause the age is shown only here: the overdue alert then counts late answers alone. `omi_sync_merge_originals_kept_total{record="uncounted"}` counts deletes that could not
-write the mark. An original that another conversation needs as well can be among `merged`.
+pause the age is shown only here: the overdue alert then counts late answers alone.
+`omi_sync_merge_originals_kept_total{record="uncounted"}` counts deletes that could not write the mark. An original that
+another conversation needs as well can be among `merged`.

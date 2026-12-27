@@ -324,6 +324,19 @@ def test_a_repeated_delete_keeps_what_is_owed(  # noqa: F811
     assert count == 1 and 9 * 86400 <= age < 10 * 86400
 
 
+@pytest.mark.parametrize('order', ['am', 'ma'])
+def test_the_record_goes_with_its_original(plane, bucket, sent, merge, app_deletes, order):  # noqa: F811
+    card(plane, 'm', external_data={'merge_metadata': {'source_conversation_ids': ['a']}})
+    job = dict(uid=plane.uid, kind='conversation_merge', status='completed', phase='done', merge_target_id='m')
+    plane.client.document('conversation_finalization_jobs/merge').set({**job, 'conversation_ids': ['a']})
+    blob = original(plane, bucket, cid='a')
+    merge.delete_merged_source(plane.uid, 'a', 'm')
+    for cid in order:
+        app_deletes(cid)
+    assert not blob.exists() and records(plane) == []
+    assert _pass(sent) == [] and owed() == (0, 0)
+
+
 @pytest.mark.parametrize('by', ['its owner', 'a merge'])
 def test_a_cleanup_after_the_delete_of_the_merged_conversation(plane, bucket, sent, merge, by):  # noqa: F811
     blob = original(plane, bucket, cid='a')
