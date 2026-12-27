@@ -618,7 +618,7 @@ void main() {
     expect(host.tasks.containsKey('completed-outside-filter'), isTrue);
   });
 
-  test('partial active task fetch preserves ids outside the loaded page', () async {
+  test('empty task page with more fails and preserves indexed tasks', () async {
     final host = hostForTest();
     final now = DateTime.now().millisecondsSinceEpoch;
     host.tasks['outside-page'] = SiriTask(id: 'outside-page', title: 'private', completed: false, createdAtMs: now);
@@ -637,7 +637,7 @@ void main() {
     );
     addTearDown(provider.dispose);
 
-    expect(await provider.fetchActionItems(), isTrue);
+    expect(await provider.fetchActionItems(), isFalse);
     await SiriIntegration.current.drainIndexForTest();
     expect(host.tasks.containsKey('outside-page'), isTrue);
   });

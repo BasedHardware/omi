@@ -1151,6 +1151,40 @@ def test_pulled_back_heads_do_not_use_up_the_heads_share_of_the_list(lease, swit
     assert counted(BUDGET, 'full') == full and store.size_quarantined('u') == {'a'}
 
 
+def window(cid, *sources):
+    return {'id': cid, 'v3_recording_ids': list(sources)}
+
+
+@pytest.mark.parametrize(
+    'gone,planned,existing,recordings,head',
+    [
+        # One pending recording alone feeds the new window that takes the deleted id.
+        ({'x'}, [window('x', 'a'), window('y', 'b')], {}, {'a': {'v3_pending': True}, 'b': {'v3_pending': True}}, 'a'),
+        # ... also when it feeds two such windows.
+        ({'x', 'z'}, [window('x', 'a'), window('z', 'a')], {}, {'a': {'v3_pending': True}}, 'a'),
+        # A second recording feeds the window: its speech would plan the same id without the head.
+        ({'x'}, [window('x', 'a', 'b')], {}, {'a': {'v3_pending': True}, 'b': {'v3_pending': True}}, None),
+        (
+            {'x'},
+            [{**window('x', 'a'), 'recording_pieces': [{'recording_id': 'b'}]}],
+            {},
+            {'a': {'v3_pending': True}},
+            None,
+        ),
+        # The tombstoned id is a stored row, or a patched neighbour that is no planned row: not the head's own.
+        ({'x'}, [window('x', 'a')], {'x': {'id': 'x'}}, {'a': {'v3_pending': True}}, None),
+        ({'x', 'n'}, [window('x', 'a')], {}, {'a': {'v3_pending': True}}, None),
+        # The only source is not owed: nothing to set aside.
+        ({'x'}, [window('x', 'a')], {}, {'a': {'v3_pending': False}}, None),
+        ({'x'}, [window('x')], {}, {}, None),
+    ],
+)
+def test_a_deleted_target_names_its_head_only_when_one_pending_recording_alone_feeds_the_new_window(
+    gone, planned, existing, recordings, head
+):
+    assert store._deleted_head(gone, planned, existing, recordings) == head
+
+
 def test_the_commit_pins_a_deleted_target_on_the_recording_that_alone_feeds_it(strict):
     recording = {'recording': True, 'v3_pending': True}
     strict.rows[R] = dict(recording)

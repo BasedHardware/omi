@@ -11,7 +11,7 @@ from google.cloud.firestore_v1 import _helpers
 
 from database import conversation_tombstones, conversations_v3 as store, home_feed_writer, memories
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
-from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, preview_wakes, refused_talks, service
+from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, preview_wakes, service
 from utils.observability import queue_flow_transaction
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
@@ -168,23 +168,6 @@ def test_a_rebuild_takes_in_what_the_old_conversation_had(deleted, unlinked, how
     deleted.rows[CARD] = card(backfilled=True)
     commit(deleted, card(id='n', backfilled=True), key='backfill-builder', **how)
     assert deleted.rows.get(CARD, {'deleted': True})['deleted'] and policy.OWNER_DELETED not in deleted.rows[R]
-
-
-@pytest.mark.parametrize('key', ['builder', 'backfill-builder'])
-def test_only_the_live_builder_looks_for_deleted_talks_inside_its_cards(strict, unlinked, key):
-    """A rebuild gives old conversations their v3 form, and does not ask what was deleted beside them."""
-    del strict.rows[MARKER]
-    began = AT + timedelta(seconds=30)
-    line = began, began + timedelta(seconds=5)
-    strict.rows[R] = {**RECORDING, 'started_at': began, refused_talks.BEGAN: {'dead': (began, line)}}
-    strict.rows[MARKER[:-1] + ('dead',)] = {}
-    planned = card(finished_at=AT + timedelta(seconds=60), backfilled=key != 'builder')
-    if key == 'builder':
-        with pytest.raises(Conflict, match='^target_deleted$'):
-            commit(strict, planned, key=key)
-    else:
-        commit(strict, planned, key=key)
-    assert (CARD in strict.rows) is (key != 'builder')
 
 
 @pytest.mark.parametrize('written_only', [False, True])

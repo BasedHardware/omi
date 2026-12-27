@@ -563,37 +563,14 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   It stays `v3_pending`. After the hold it is seeded again and stays listed, unheld; if it overflows the
   same way it is set aside on that attempt. Heads take at most 32 of the 64 slots. The skips and the
   pruning are the size quarantine's.
-- **Deleted target.** A `target_deleted` park is set aside the same way when every tombstoned id it met is a card this
-  plan would make. All pending recordings that say something in the minutes of the earliest refused conversation (or
-  of one that shares a recording with it) are held together, one head slot each, also when other words of theirs are
-  on a card. All or none: one that is still going on, is unreadable or was edited in the last 75 minutes leaves the
-  owner parked. Everything else is planned without them. Held recordings stay pending. The allowlist does not apply,
-  nor does `pulled_back`. A later recording that speaks in the same minutes is refused by itself and joins them after
-  five parks over 75 minutes. A set-aside clears the backoff so the next seed runs on the post-park wake.
-- **Refused conversations.** Each `target_deleted` park writes `v3_refused_talks` on the builder lease: per deleted
-  conversation its minutes, the first refusal and the pending recordings that speak in them, at most 64 ids, beyond
-  which the entries refused longest ago go. The minutes start with the refused card and end where the deletion marker
-  says the conversation ended (markers written since Dec 27 2026), else with the refused card, at the latest when it
-  was deleted; they do not change later. A deletion marker stops one id, and the same words planned with another first
-  line have another id. So a commit is also refused when a card under any other id would newly take what any recording
-  says in those minutes, for as long as the marker stands and one of the listed recordings waits. Words that
-  `deleted_spans` cover do not count, nor do minutes the card already has. Speech at other times is planned as usual.
-  Entries exist from the first refusal after this deploy on.
-- **Deleted minutes.** A load also reads `deleted_conversations` by `created_at`, from twelve hours before the first
-  waiting line that is on no card yet to the last one: one query per pass, none when nothing new waits, a further page
-  only when more was deleted there. A card that the builder made (`v3_derived`, or its id is the one of that start) counts.
-  Markers name its end (`finished_at`) since Dec 27 2026. A waiting recording that says anything in those minutes, or
-  starts to speak up to ten seconds before them, is refused and set aside like above, from the first pass on, whichever
-  recording the conversation came from. One that is still going on is planned without those lines and is refused when it
-  ends; its card does not claim them, so a link to that card shows the words without the notes. One that waits for
-  nothing is planned without them too. A held recording is planned with its claimed lines only. A marker without an end, or of a manual merge, counts only for recordings that start to speak within ten seconds
-  of its start. A recording whose `deleted_spans` name that conversation counts only inside its minutes.
-- **Long waits.** A deleted conversation refused again two days or more after its first refusal counts its waiting
-  recordings once a day in `omi_conversations_v3_deleted_talk_waits_total{sound}`, and one warning line
-  `event=v3_deleted_talk_waits` gives the number of recordings, the days and `sound_days_left`. `sound` is `kept` when
-  the recording has its stored audio files, else the time until the uploaded file is 14 days old and the bucket deletes
-  it. `under_3_days` needs somebody the same day: after that date the sound of the other speech in it is gone, and only
-  its words stay. Never release such a recording by hand; a complete deletion mark on it does.
+- **Deleted target.** A `target_deleted` park is set aside the same way when its commit names the head:
+  every tombstoned id in the plan is a new window and one pending recording alone feeds them. The head
+  and all completed pending recordings meeting its time in the bounded peer read are held together.
+  Each uses one head slot and the same loader fence. An open overlap, truncated read, conflicting hold
+  or insufficient room leaves the group parked. Held recordings stay pending and the deletion tombstone
+  continues to prevent publication under the deleted id. The allowlist does
+  not apply. A held head that feeds a deleted id again after a load pulled it back in is released as
+  `pulled_back`. A set-aside clears the backoff so the next seed runs on the post-park wake.
 - **Indirect size failures.** If direct quarantine cannot attribute a named oversized derived
   document, the builder checks whether the only pending seed loaded that document through
   stored claims, sources or time neighbours. All loaded rows must be complete and readable,
@@ -603,7 +580,7 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   `document_too_large`. Count these decisions under `reason="oversize_dependency"` on the
   set-aside counter. See the [change note](../listen_pusher_pipeline/changes/2026-12-22-v3-oversize-dependency.md).
 - **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
-  (a stored row or a patched neighbour).
+  (a stored row, a patched neighbour, or a window fed by more than one recording).
 - **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,
   `unproven` or `pulled_back`, one count per park; `reason="source_deleted"` is not a park and counts each
   recording its owner deleted while a pass was placing it) and
@@ -733,6 +710,10 @@ For recent unplaced speech, check `sum by (reason) (increase(omi_conversations_v
 The alert fires above zero for five minutes. This counts background park events, including retries.
 Failed loads and bounded pages can hide newer rows. Compare `omi_conversations_v3_park_decisions_total`
 by decision and rejected kind with the [last lease observation](../listen_pusher_pipeline/changes/2026-12-26-v3-background-park-evidence.md).
+
+For sustained back-off, check `sum by (reason) (increase(omi_conversations_v3_backoff_owners_total[75m]))`.
+A positive increase for five minutes signals a builder parked over two hours with speech from the last seven days.
+The [owner sampling window](../listen_pusher_pipeline/changes/2026-12-26-v3-backoff-owners.md) suppresses retries across reasons. Use the daily census for exact totals.
 
 The final commit remembers a successful smaller page on the builder lease. Before loading
 the projection, the builder can clear discarded or deleted markers within the oldest 50

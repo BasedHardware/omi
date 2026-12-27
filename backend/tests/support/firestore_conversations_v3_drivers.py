@@ -213,24 +213,10 @@ def entries():
             base={'uid': SHAPE_UID, 'head': 'source'},
             domains={'strict': [False, True], 'extend': [False, True]},
             neutrals={
-                'revisions': (None, 'collects revision stamps from this same bounded query for a BatchGet fence'),
+                'revisions': (None, 'collects revision stamps from this same bounded query for a BatchGet fence')
             },
             setup=_pending_head,
             patchers=(_decode,),
-        ),
-        DriverEntry(
-            'database.conversations_v3._mark_deleted_talks',
-            base={
-                'client': CLIENT,
-                'uid': SHAPE_UID,
-                'recordings': {
-                    'source': {
-                        'v3_pending': True,
-                        'started_at': FROZEN_NOW,
-                        'transcript_segments': [{'start': 0, 'end': 5, 'text': 'words'}],
-                    }
-                },
-            },
         ),
         DriverEntry(
             'database.conversations_v3._hold_for_pending_siblings',

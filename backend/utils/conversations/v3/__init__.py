@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from types import MappingProxyType
 from typing import Any, Iterator, Mapping
 
 from omi_logging import trace_context
@@ -33,16 +32,12 @@ class Conflict(RuntimeError):
     # (recordings, existing, planned rows) of a projection commit Firestore rejected for size (SCA-2918).
     size_commit: tuple[Mapping, Mapping, list] | None = None
     # The one pending recording the park is pinned on: its closure, loaded with nothing else, overflowed a closure
-    # budget, or it is the first that waits and speaks in the minutes of a deleted conversation (refused).
+    # budget, or it alone feeds the new window whose planned id holds a deletion tombstone.
     head: str | None = None
     # The set-aside heads the overflowing load pulled back in (UnlockedPage.fenced).
     pulled: tuple[str, ...] = ()
-    # All of those that wait and speak in such minutes.
+    # The recordings that feed the new windows a target_deleted commit planned under deleted ids.
     feeders: tuple[str, ...] = ()
-    # The deleted conversations a target_deleted commit would show, with their minutes and the recordings that wait and
-    # speak in them (refused_talks.refusal), and every recording that commit knew.
-    refused: Mapping = MappingProxyType({})
-    loaded: frozenset[str] = frozenset()
     # The recordings behind a source_changed commit that their owner deleted. The commit has set them aside.
     deleted_sources: tuple[str, ...] = ()
     # What the park log may say about the conflict (#27655): kinds and counts, never ids or content.
