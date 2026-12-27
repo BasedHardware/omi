@@ -226,6 +226,50 @@ def test_manifest_bound_is_independent_from_ttl():
     assert result.details['by_family_fault_offset']['subscription']['drop_invalidation']['50.0']['mismatches'] == 1
 
 
+@pytest.mark.parametrize('stale', [False, True])
+def test_concurrent_tombstone_orders_deletes_inside_overlapping_fences(monkeypatch, stale):
+    from threading import Lock
+
+    from database import conversation_tombstones as tombstones, fsr_read_cache as cache
+    from testing.replay_harness.stages.privacy_cache import PrivacyCacheDriver
+
+    commit_delete = tombstones._commit_delete
+    active = Lock()
+    commits = []
+
+    def checked_delete(*args, **kwargs):
+        assert active.acquire(blocking=False), 'competing same-document delete transactions'
+        try:
+            result = commit_delete(*args, **kwargs)
+            commits.append(kwargs['path'])
+            return result
+        finally:
+            active.release()
+
+    monkeypatch.setattr(tombstones, '_commit_delete', checked_delete)
+    if stale:
+        is_deleted = tombstones.is_deleted
+
+        def stale_negative(uid, cid):
+            deleted = is_deleted(uid, cid)
+            return deleted if cache._bypass.get() else False
+
+        monkeypatch.setattr(tombstones, 'is_deleted', stale_negative)
+
+    result = asyncio.run(PrivacyCacheDriver().run(single_case('create', fault='concurrent', family='tombstone')))
+    assert not result.details['errors'], result.details['errors']
+    assert commits == ['delete', 'delete']
+    evidence = result.details['transition_results'][0]['evidence']
+    assert evidence['synchronized_writers'] == 2 and evidence['overlap_reads'] == 1
+    assert evidence['writer_outcomes'] == ['committed', 'committed']
+    assert evidence['writer_retry_count'] == 0
+    if stale:
+        assert result.status == 'stopped' and result.reason == 'privacy_cache:staleness_bound_exceeded'
+        assert result.details['mismatches'] > 0
+    else:
+        assert result.status == 'pass' and result.details['verified_transitions'] == 1
+
+
 @pytest.mark.parametrize('family,kind', [('batch_privacy', 'advance'), ('data_protection', 'enhanced_to_e2ee')])
 @pytest.mark.parametrize('fault,writers', [('concurrent', 2), ('reader_during_writer', 1)])
 def test_unfenced_overlap_reaches_real_commit(family, kind, fault, writers):
@@ -289,9 +333,22 @@ def test_runtime_config_privacy_smoke(tmp_path, runtime_env):
     items = asyncio.run(run_cases([FIXTURE], runtime_env=runtime_env))
     write_report(items, tmp_path)
     item = items[0]
-    details = item['stages'][0]['details']
-    assert details['attempted_transitions'] == details['completed_transitions'] == 120
-    assert not details['errors'] and not details['unverified_transitions']
+    result = item['stages'][0]
+    details = result['details']
+    diagnostic = json.dumps(
+        {
+            'status': result['status'],
+            'reason': result['reason'],
+            'errors': details['errors'],
+            'failed_transitions': [
+                row
+                for row in details['transition_results']
+                if not row['completed'] or row['probe_errors'] or row['verification'] == 'unverified'
+            ],
+        }
+    )
+    assert details['attempted_transitions'] == details['completed_transitions'] == 120, diagnostic
+    assert not details['errors'] and not details['unverified_transitions'], diagnostic
     assert details['ttl_override_s'] is None  # Real runtime config, no monkeypatch.
     if runtime_env:
         assert item['expectation_met'] and details['mismatches'] == 0

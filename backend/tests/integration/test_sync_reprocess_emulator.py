@@ -7,6 +7,7 @@ credentials, accounts, or production documents are used.
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import os
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import Mock
 import uuid
@@ -17,6 +18,7 @@ import pytest
 
 from utils.sync import reprocess
 from utils.conversations import llm_input_dedupe as dedupe
+from utils.enrichment import row_cas
 
 pytestmark = pytest.mark.integration
 
@@ -111,11 +113,38 @@ def test_held_sync_create_checks_tombstone_on_append(store, monkeypatch):
 
 def test_concurrent_appends_claim_once_and_run_once(store):
     client, uid, tasks = store
+    # At a fixed clock, identical writes can be recognised as a lost reply.
+    # Give every append a distinct payload so each must advance the version.
+    languages = ('en', 'fr', 'de', 'es', 'it', 'ja', 'ko', 'pt')
     with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(lambda _: reprocess.mark(uid, 'c', 'en', now=0), range(8)))
+        list(pool.map(lambda language: reprocess.mark(uid, 'c', language, now=0), languages))
     assert len(tasks) == 1
     row = client.collection(reprocess.COLLECTION).document(reprocess.key(uid, 'c')).get().to_dict()
     assert row['version'] == 8
+    assert row['language'] in languages
+    process = Mock(return_value=None)
+    reprocess.run(reprocess.key(uid, 'c'), tasks[-1]['task_token'], process, now=600)
+    process.assert_called_once_with(uid, 'c', row['language'])
+    assert not client.collection(reprocess.COLLECTION).document(reprocess.key(uid, 'c')).get().exists
+
+
+def test_identical_appends_still_leave_one_delivery(store, monkeypatch):
+    client, uid, tasks = store
+    reprocess.mark(uid, 'c', 'en', now=0)
+    both_read = Barrier(2)
+    write = row_cas._write_live_binding
+
+    def race(client, ref, uid, row, update_time):
+        if row['version'] == 2:
+            both_read.wait(timeout=20)
+        write(client, ref, uid, row, update_time)
+
+    monkeypatch.setattr(row_cas, '_write_live_binding', race)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda _: reprocess.mark(uid, 'c', 'en', now=0), range(2)))
+    assert len(tasks) == 1
+    row = client.collection(reprocess.COLLECTION).document(reprocess.key(uid, 'c')).get().to_dict()
+    assert row['version'] == 2
     process = Mock(return_value=None)
     reprocess.run(reprocess.key(uid, 'c'), tasks[-1]['task_token'], process, now=600)
     process.assert_called_once_with(uid, 'c', 'en')

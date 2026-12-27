@@ -1,0 +1,1 @@
+{ "changes": ["A failed goal change no longer undoes changes to other goals on screen."] }

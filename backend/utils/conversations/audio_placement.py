@@ -28,7 +28,9 @@ from datetime import datetime, timezone
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
 from config.batch_conversation_speakers import BATCH_CONVERSATION_SCOPE
+from database import recording_cuts
 from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS, chunk_span_bounds
+from database.conversation_disclosure import instant
 from utils.audio_timeline import is_audio_timeline_v2
 from utils.text_utils import compute_text_containment
 
@@ -76,6 +78,15 @@ def _origin(conversation: Mapping[str, Any], *, allow_created_at: bool) -> Optio
     if started_at is None or (isinstance(started_at, str) and not started_at.strip()):
         return _seconds(conversation.get('created_at')) if allow_created_at else None
     return _seconds(started_at)
+
+
+def audio_window_present(row: Mapping[str, Any], start: float, end: float) -> bool:
+    """Check the actual cut on the audio clock, including any search padding."""
+    for key in ('deleted_spans', recording_cuts.SEND_BLOCKED):
+        for span in row.get(key) or []:
+            if start < instant(span['end']).timestamp() and end > instant(span['start']).timestamp():
+                return False
+    return True
 
 
 def provisional_window(conversation: Mapping[str, Any], start: float, end: float) -> Optional[Tuple[float, float]]:
