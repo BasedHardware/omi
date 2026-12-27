@@ -244,7 +244,11 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if strings.HasPrefix(c.ID, "convwrite-") {
 		checkSignals(t, ctx, rdb, uid, redisAfter, want.RedisChanged)
 	}
-	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
+	redisDiff := redisChanges(t, redisBefore, redisAfter)
+	if c.When.Path == "/v2/desktop/beta/breakglass" {
+		betaCacheJSON(t, redisDiff)
+	}
+	written := strings.ReplaceAll(compact(t, redisDiff), project, projectMark)
 	actual, expected := in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged)
 	if taskCase(id) {
 		actual, expected = taskVersions(t, actual), taskVersions(t, expected)
