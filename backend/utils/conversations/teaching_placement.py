@@ -25,10 +25,13 @@ import logging
 import math
 import os
 import time
-from typing import Any, Mapping, Optional, Tuple
+from typing import Any, Awaitable, Callable, Mapping, Optional, Tuple
 
 from prometheus_client import Counter
 
+from database import conversations, recording_cuts
+from database.conversation_disclosure import audio_window_present
+from database.speaker_profile_authority import present_segments
 from utils import speaker_sample
 from utils.conversations.audio_placement import (
     TEXT_ANCHOR_MAX_WORDS,
@@ -37,7 +40,7 @@ from utils.conversations.audio_placement import (
     locate_in_verified_words,
     provisional_window,
 )
-from utils.executors import run_blocking, sync_executor
+from utils.executors import db_executor, run_blocking, sync_executor
 from utils.observability.fallback import record_fallback
 from utils.other.audio_chunks import AudioChunkReadSession
 from utils.speaker_audio import legacy_speaker_clip_pcm
@@ -97,6 +100,34 @@ def _has_unplaced_overlap(conversation: Mapping[str, Any], start: float, end: fl
     return False
 
 
+def teaching_source(uid: str, conversation_id: str, row: dict, segment_ids: list[str]):
+    """Bind text selection and each subsequent send to the same recording cuts."""
+    segments = row.get('transcript_segments') or []
+    kept = present_segments(row, segments)
+    if kept is None:
+        return None, [], None
+    if kept is not segments:
+        removed = {s.get('id') for s in segments} - {s.get('id') for s in kept}
+        segment_ids = [sid for sid in segment_ids if sid not in removed]
+        if not segment_ids:
+            return None, [], None
+        row = {**row, 'transcript_segments': kept}
+
+    async def check():
+        fields = ['deleted', 'v3_audio_erased', 'v3_audio_purge_pending', 'deleted_spans', recording_cuts.SEND_BLOCKED]
+        if row.get('updated_at') is None:
+            # Unversioned readers use their original view for both sides of the comparison.
+            current = await run_blocking(db_executor, conversations.get_conversation, uid, conversation_id)
+        else:
+            current = await run_blocking(
+                db_executor, conversations.get_conversation_raw_snapshot, uid, conversation_id, field_paths=fields
+            )
+        if current is None or any(current.get(key) != row.get(key) for key in fields):
+            raise RuntimeError('Voice teaching source changed')
+
+    return row, segment_ids, check
+
+
 async def recover_teaching_clip(
     uid: str,
     conversation: Mapping[str, Any],
@@ -108,6 +139,7 @@ async def recover_teaching_clip(
     *,
     session: Optional[AudioChunkReadSession] = None,
     anchor_offset: float = 0.0,
+    check_source: Optional[Callable[[], Awaitable[None]]] = None,
 ) -> Optional[Tuple[bytes, str]]:
     """Re-cut a mis-verified teaching clip where its words actually are, or None."""
     outcome = 'disabled'
@@ -146,7 +178,7 @@ async def recover_teaching_clip(
         abs_start, abs_end = window
         search_start = max(abs_start - TEXT_SEARCH_PAD_SECONDS, timestamps[0])
         search_end = min(abs_end + TEXT_SEARCH_PAD_SECONDS, search_start + TEXT_SEARCH_MAX_SECONDS)
-        if search_end <= search_start:
+        if search_end <= search_start or not audio_window_present(conversation, search_start, search_end):
             outcome = 'no_audio'
             return None
 
@@ -184,6 +216,8 @@ async def recover_teaching_clip(
         pcm = pcm[: int(round(TEXT_SEARCH_MAX_SECONDS * sample_rate)) * 2]
         audio_seconds = len(pcm) / (sample_rate * 2)
 
+        if check_source:
+            await check_source()
         stt_deadline = time.monotonic() + 30.0
         try:
             OMI_SPEAKER_PLACEMENT_SEARCH_AUDIO_SECONDS.inc(audio_seconds)
@@ -231,6 +265,8 @@ async def recover_teaching_clip(
             return None
 
         wav = pcm_to_wav(recovered_pcm, sample_rate)
+        if check_source:
+            await check_source()
         OMI_SPEAKER_PLACEMENT_SEARCH_AUDIO_SECONDS.inc(len(recovered_pcm) / (sample_rate * 2))
         try:
             with speaker_sample.verification_stt_deadline(stt_deadline), server_text_send.sound_of(uid):

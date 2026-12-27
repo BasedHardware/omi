@@ -2,13 +2,33 @@
 
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
-from database import transcript_pointer
+from database import recording_cuts, transcript_pointer
 from utils.owner_voice_evidence import authorized_owner_segments
 from utils.speaker_learning_policy import authorized_teaching_segments
 
 
+def _unavailable(raw):
+    return raw.get('deleted') or raw.get('v3_audio_erased') or raw.get('v3_audio_purge_pending')
+
+
+def present_segments(raw, segments):
+    """Project positions so surviving segments retain their original speaker evidence."""
+    from database.conversation_disclosure import project_intervals
+
+    if _unavailable(raw):
+        return None
+    if recording_cuts.shows_deletion(raw):
+        indexed = [dict(s, id=i) for i, s in enumerate(segments)]
+        spans = [*(raw.get('deleted_spans') or []), *(raw.get(recording_cuts.SEND_BLOCKED) or [])]
+        visible = project_intervals({**raw, 'transcript_segments': indexed}, spans).row
+        if not visible:
+            return None
+        segments = [segments[s['id']] for s in visible['transcript_segments']]
+    return segments
+
+
 def current_source(
-    transaction: Any, user_ref: Any, uid: str, conversation_id: str, generation: Optional[int]
+    transaction: Any, user_ref: Any, uid: str, conversation_id: str, generation: Optional[int], *, require_whole=False
 ) -> Optional[Tuple[List[Mapping[str, Any]], Mapping[str, Any]]]:
     """The conversation's (segments, receipt) as of this transaction, or None when it may no longer teach."""
     # Deferred codec import breaks users -> this module -> conversations -> storage -> users.
@@ -17,7 +37,9 @@ def current_source(
     raw = user_ref.collection('conversations').document(conversation_id).get(transaction=transaction).to_dict()
     # A conversation locked or discarded after extraction left the retry coordinator's
     # scope; its speech must not publish either.
-    if not raw or raw.get('deleted') or raw.get('discarded') or raw.get('is_locked'):
+    if not raw or _unavailable(raw) or raw.get('discarded') or raw.get('is_locked'):
+        return None
+    if require_whole and recording_cuts.shows_deletion(raw):
         return None
     receipt = decode_manual_speaker_assignments(
         uid, raw.get('manual_speaker_assignments'), bool(raw.get('manual_speaker_assignments_compressed'))
@@ -47,6 +69,9 @@ def current_source(
         transcript_pointer.TranscriptBlobAbsent,
         transcript_pointer.TranscriptShredded,
     ):
+        return None
+    segments = present_segments(raw, segments)
+    if segments is None:
         return None
     return segments, receipt
 
@@ -82,7 +107,7 @@ def owner_teaching_authorized(
     generation: Optional[int],
     card_generation: Optional[int] = None,
 ) -> bool:
-    source = current_source(transaction, user_ref, uid, conversation_id, generation)
+    source = current_source(transaction, user_ref, uid, conversation_id, generation, require_whole=not segment_ids)
     if source is None:
         return False
     segments, receipt = source

@@ -9,6 +9,7 @@ import av
 import numpy as np
 
 from database import conversations as conversations_db
+from database.conversation_disclosure import audio_window_present
 from database import speaker_learning as speaker_learning_db
 from database import users as users_db
 from database import voice_profiles as voice_profiles_db
@@ -24,7 +25,11 @@ from utils.conversations.audio_placement import (
     locate,
     provisional_window,
 )
-from utils.conversations.teaching_placement import OMI_SPEAKER_CAPTURE_RETRY_TOTAL, recover_teaching_clip
+from utils.conversations.teaching_placement import (
+    OMI_SPEAKER_CAPTURE_RETRY_TOTAL,
+    recover_teaching_clip,
+    teaching_source,
+)
 from utils.executors import db_executor, storage_executor, sync_executor, run_blocking
 from utils.metrics import OMI_AUDIO_TIMELINE_COVERAGE_TOTAL, OMI_PERSON_VOICE_LEARNING_TOTAL
 from utils.speaker_learning_policy import (
@@ -851,6 +856,21 @@ async def _person_sample_embedding(
     return embedding_list, 'stored'
 
 
+def _teaching_window(conversation, start, end, contributors, timeline_v2, use_capture) -> Optional[Tuple[float, float]]:
+    placement = locate(conversation, start, end, segments=contributors)
+    if placement.reason in ('unplaced', 'invalid_window', 'missing_origin'):
+        return None
+    if timeline_v2:
+        window = placement.window if placement.reason == 'v2' else None
+    else:
+        window = (
+            placement.window
+            or (capture_window(conversation, start, end, segments=contributors) if use_capture else None)
+            or provisional_window(conversation, start, end)
+        )
+    return window if window and audio_window_present(conversation, *window) else None
+
+
 async def extract_speaker_samples(
     uid: str,
     person_id: str,
@@ -896,6 +916,10 @@ async def extract_speaker_samples(
         conversation = await run_blocking(db_executor, conversations_db.get_conversation, uid, conversation_id)
         if not conversation:
             outcome = 'conversation_missing'
+            return outcome
+        conversation, segment_ids, check_source = teaching_source(uid, conversation_id, conversation, segment_ids)
+        if not conversation or check_source is None:
+            outcome = 'stale_assignment'
             return outcome
         source_outcome = _audio_source_outcome(require_owner_exclusion, conversation, person_id)
         if source_outcome:
@@ -1020,21 +1044,10 @@ async def extract_speaker_samples(
                 if clip_start >= end:
                     continue
                 covered_end = end
-                placement = locate(conversation, clip_start, end, segments=contributors)
-                if placement.reason in ('unplaced', 'invalid_window', 'missing_origin'):
+                window = _teaching_window(conversation, clip_start, end, contributors, timeline_v2, use_capture)
+                if window is None:
                     continue
                 if not timeline_v2:
-                    window = (
-                        placement.window
-                        or (
-                            capture_window(conversation, clip_start, end, segments=contributors)
-                            if use_capture
-                            else None
-                        )
-                        or provisional_window(conversation, clip_start, end)
-                    )
-                    if window is None:
-                        continue
                     clip = await run_blocking(
                         sync_executor,
                         legacy_speaker_clip_pcm,
@@ -1057,9 +1070,7 @@ async def extract_speaker_samples(
                     if len(clip) == needed_bytes:
                         fully_decoded.append((clip_start, end, contributors))
                     continue
-                if placement.reason != 'v2' or placement.window is None:
-                    continue
-                abs_start, abs_end = placement.window
+                abs_start, abs_end = window
                 relevant_timestamps = v2_relevant_timestamps(conversation, abs_start, abs_end)
                 span_starts = [
                     bounds[0]
@@ -1121,6 +1132,7 @@ async def extract_speaker_samples(
 
             wav_bytes = _pcm_to_wav_bytes(sample_audio, sample_rate)
 
+            await check_source()
             with server_text_send.sound_of(uid):
                 transcript, is_valid, reason = await verify_and_transcribe_sample(
                     wav_bytes, sample_rate, expected_text, language=sample_language
@@ -1152,6 +1164,7 @@ async def extract_speaker_samples(
                             sample_language,
                             sample_rate,
                             session=read_session,
+                            check_source=check_source,
                             anchor_offset=rec_start - float(ordered_rec[0].get('start') or 0.0),
                         )
                         if recovered is not None:
@@ -1168,10 +1181,12 @@ async def extract_speaker_samples(
 
         # Complete embedding work before replacing anything. A failed provider
         # call leaves the prior profile intact and allows a later retry.
+        await check_source()
         embedding_list, embedding_outcome = await _person_sample_embedding(wav_bytes, enrollment_guard)
         if embedding_list is None:
             outcome = embedding_outcome
             return outcome
+        await check_source()
         path = await run_blocking(
             storage_executor, upload_person_speech_sample_from_bytes, sample_audio, uid, person_id, sample_rate
         )

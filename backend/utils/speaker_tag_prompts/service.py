@@ -62,7 +62,11 @@ from utils.executors import (
     sync_executor,
 )
 from utils.conversations.audio_placement import CAPTURE_RETRY_MIN_SHIFT_SECONDS, capture_shift
-from utils.conversations.teaching_placement import OMI_SPEAKER_CAPTURE_RETRY_TOTAL, recover_teaching_clip
+from utils.conversations.teaching_placement import (
+    OMI_SPEAKER_CAPTURE_RETRY_TOTAL,
+    recover_teaching_clip,
+    teaching_source,
+)
 from utils.manual_speaker_assignments import teaching_segment_ids
 from utils.speaker_learning_jobs import run_authorized_owner_learning, run_authorized_person_learning
 from utils.speaker_sample import verify_and_transcribe_sample, verify_and_transcribe_sample_in_worker
@@ -1104,6 +1108,10 @@ async def store_owner_voice_sample(
         if not conversation:
             outcome = 'clip_not_clean'
             return outcome
+        conversation, segment_ids, check_source = teaching_source(uid, conversation_id, conversation, segment_ids)
+        if not conversation or check_source is None:
+            outcome = 'stale_assignment'
+            return outcome
         authorized = authorized_owner_segments(conversation, segment_ids, card_generation=card_generation)
         if set(authorized) != set(segment_ids) or not authorized:
             outcome = 'stale_assignment'
@@ -1147,6 +1155,7 @@ async def store_owner_voice_sample(
             if len(pcm) < int(MIN_CLIP_SECONDS * CLIP_SAMPLE_RATE) * 2:
                 return 'clip_not_clean', b'', ''
             clip_wav = pcm_to_wav(pcm)
+            await check_source()
             with server_text_send.sound_of(uid):
                 _, clip_valid, clip_reason = await verify_and_transcribe_sample(
                     clip_wav, CLIP_SAMPLE_RATE, text, language=language
@@ -1176,6 +1185,7 @@ async def store_owner_voice_sample(
                     text,
                     language,
                     CLIP_SAMPLE_RATE,
+                    check_source=check_source,
                     anchor_offset=start - min(float(s.get('start') or 0) for s in run_contributors),
                 )
                 if recovered is not None:
@@ -1195,10 +1205,12 @@ async def store_owner_voice_sample(
         if failure:
             outcome = failure
             return outcome
+        await check_source()
         embedding = await run_blocking(sync_executor, extract_embedding_from_bytes, wav, 'owner_confirmation.wav')
         if not np.isfinite(embedding).all() or not np.any(embedding):
             outcome = 'rejected_embedding'
             return outcome
+        await check_source()
         stored = await run_blocking(
             db_executor,
             voice_profiles_db.add_owner_voice_confirmation,

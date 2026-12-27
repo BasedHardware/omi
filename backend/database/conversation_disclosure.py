@@ -8,7 +8,7 @@ from typing import Any
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 
-from database import conversation_tombstones
+from database import conversation_tombstones, recording_cuts
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 # The title of the row a Finish without speech leaves (utils/conversations/v3/silent_finish.py).
@@ -109,6 +109,15 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
     if spans == [] and not pending:
         return Disclosure(row)
     return project_intervals(row, spans, claims=claims if pending else None)
+
+
+def audio_window_present(row: Mapping[str, Any], start: float, end: float) -> bool:
+    """Check the actual cut on the audio clock, including any search padding."""
+    for key in ('deleted_spans', recording_cuts.SEND_BLOCKED):
+        for span in row.get(key) or []:
+            if start < _instant(span['end']).timestamp() and end > _instant(span['start']).timestamp():
+                return False
+    return True
 
 
 def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None) -> Disclosure:
