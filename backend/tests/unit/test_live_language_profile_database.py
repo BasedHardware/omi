@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+from utils.stt.language_policy import learned_expected
 from database.live_language_profile import (
     FIELD,
     MAX_SESSIONS,
@@ -62,3 +63,13 @@ def test_old_and_new_field_writers_are_isolated():
     assert _append_transaction.to_wrap(transaction, ref, {'en': 12})
     row[legacy].append({'ja': 33})
     assert get_live_language_sessions('u', firestore_client=client) == [{'en': 12}]
+
+
+def test_one_legacy_session_does_not_hide_learned_language_hints():
+    sessions = [{'pt': 7, 'en': 3}, {' PT ': 7, 'EN': 3}, {'pt': 7, 'en': 3}]
+    snapshot = SimpleNamespace(to_dict=lambda: {FIELD: sessions})
+    reference = SimpleNamespace(get=lambda *_: snapshot)
+    client = SimpleNamespace(collection=lambda *_: SimpleNamespace(document=lambda *_: reference))
+    profile = get_live_language_sessions('u', firestore_client=client)
+    assert learned_expected('en', profile) == ('pt', 'en')
+    assert _clean_counts({'PT': 9999, 'pt': 2, ' pt ': True, 'pt-BR': 4}) == {'pt': 10000}

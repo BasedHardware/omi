@@ -20,11 +20,13 @@ _CACHE = CachePolicy(namespace='live_stt_language_sessions', version=2, ttl_seco
 def _clean_counts(value: Any) -> dict[str, int]:
     if not isinstance(value, dict):
         return {}
-    counts = {
-        code: min(count, MAX_COUNT)
-        for code, count in value.items()
-        if isinstance(code, str) and re.fullmatch(r'[a-z]{2,3}', code) and type(count) is int and count > 0
-    }
+    counts: dict[str, int] = {}
+    for code, count in value.items():
+        if not isinstance(code, str) or type(count) is not int or count <= 0:
+            continue
+        code = code.strip().lower()
+        if re.fullmatch(r'[a-z]{2,3}', code):
+            counts[code] = min(counts.get(code, 0) + count, MAX_COUNT)
     return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:MAX_CODES])
 
 
