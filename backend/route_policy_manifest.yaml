@@ -182,7 +182,7 @@ routes:
     path: /v1/users/release-channel
     policy:
       review_status: reviewed
-      auth: {mechanisms: [firebase_id_token], placement: dependency, scopes: []}
+      auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}
       byok: validated_when_headers_present
       rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}
       timeout_class: default_method
@@ -3542,6 +3542,7 @@ routes:
       auth:
         mechanisms:
           - firebase_id_token
+          - admin_key_uid_prefix
         placement: dependency
         scopes: []
       byok: not_applicable
