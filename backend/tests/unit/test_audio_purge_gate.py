@@ -177,6 +177,7 @@ def test_live_sweep_renews_across_every_prefix(db, monkeypatch):
 @pytest.mark.parametrize('kept', [True, False])
 def test_a_delete_can_leave_an_original_that_other_conversations_are_linked_to(db, monkeypatch, kept):
     """Without the option, as account erasure and operator erasures call it, every linked original goes."""
+    monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', 'false')
     links = {
         'chunks/owner/c/pack': None,
         'chunks/owner/other/pack': None,
