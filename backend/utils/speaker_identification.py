@@ -9,7 +9,6 @@ import av
 import numpy as np
 
 from database import conversations as conversations_db
-from database.conversation_disclosure import audio_window_present
 from database.speaker_profile_authority import publication_fields
 from database import speaker_learning as speaker_learning_db
 from database import users as users_db
@@ -21,6 +20,7 @@ from utils.audio_timeline import (
 )
 from utils.conversations.audio_placement import (
     CAPTURE_RETRY_MIN_SHIFT_SECONDS,
+    audio_window_present,
     capture_shift,
     capture_window,
     locate,

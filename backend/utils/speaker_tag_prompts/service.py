@@ -1248,14 +1248,16 @@ async def store_owner_voice_sample(
             outcome = 'rejected_embedding'
             return outcome
         await run_blocking(db_executor, check_source)
+
+        def store(**kwargs):
+            return voice_profiles_db.add_owner_voice_confirmation(
+                uid, embedding.flatten().tolist(), _pool, **publication_fields(conversation), **kwargs
+            )
+
         stored = await run_blocking(
             db_executor,
-            voice_profiles_db.add_owner_voice_confirmation,
-            uid,
-            embedding.flatten().tolist(),
-            _pool,
+            store,
             conversation_id=conversation_id,
-            **publication_fields(conversation),
             expected_receipt_generation=(conversation.get('manual_speaker_assignments') or {}).get('generation', 0),
             card_generation=card_generation,
             # Record every consented segment inside the selected run's window: the

@@ -17,9 +17,8 @@ import wave
 from typing import Any, List, Mapping, Optional
 
 from database.audio_timeline import chunk_span_bounds
-from database.conversation_disclosure import audio_window_present
 from utils.audio_timeline import coverage_outcome
-from utils.conversations.audio_placement import capture_window, locate, provisional_window
+from utils.conversations.audio_placement import audio_window_present, capture_window, locate, provisional_window
 from utils.speaker_tag_prompts.coverage import prompt_window_covered
 from utils.metrics import OMI_AUDIO_TIMELINE_COVERAGE_TOTAL
 from utils.other.storage import download_audio_chunks_and_merge

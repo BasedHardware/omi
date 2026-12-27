@@ -31,7 +31,6 @@ from prometheus_client import Counter
 
 from database import conversations
 from database._client import get_firestore_client
-from database.conversation_disclosure import audio_window_present
 from database.speaker_profile_authority import (
     RECORDING_FIELDS,
     present_segments,
@@ -44,6 +43,7 @@ from utils.conversations.audio_placement import (
     TEXT_ANCHOR_MAX_WORDS,
     TEXT_SEARCH_MAX_SECONDS,
     TEXT_SEARCH_PAD_SECONDS,
+    audio_window_present,
     locate_in_verified_words,
     provisional_window,
 )
