@@ -17,9 +17,6 @@ from tests.unit.test_prepaid_code_refusal_log import output  # noqa: F401
 from utils import prepaid_code_redemption, promotion_redemption
 from utils.log_sanitizer import sanitize
 
-# These two lookups do not use the guard yet: an offline error is cleaned by the log formatter, a refusal is not.
-UNGUARDED = {'checkout', 'upgrade'}
-UNGUARDED_FILES = ['routers/payment.py'] * 2
 BACKEND = pathlib.Path(__file__).resolve().parents[2]
 
 
@@ -60,15 +57,8 @@ def _entries(case):
     }
 
 
-@pytest.mark.parametrize(
-    'entry,outcome',
-    [
-        (entry, outcome)
-        for entry in ('prepaid', 'redeem', 'checkout', 'upgrade')
-        for outcome in ('answered', 'refused', 'offline')
-        if outcome != 'refused' or entry not in UNGUARDED
-    ],
-)
+@pytest.mark.parametrize('entry', ['prepaid', 'redeem', 'checkout', 'upgrade'])
+@pytest.mark.parametrize('outcome', ['answered', 'refused', 'offline'])
 @pytest.mark.parametrize('text', ['jane.doe@example.com', '+14155550132', 'OMIYEAR199'])
 def test_the_typed_text_is_not_logged(case, output, monkeypatch, entry, outcome, text):
     session = Session(outcome)
@@ -127,5 +117,5 @@ def test_every_code_lookup_uses_the_guard():
         }
         lookups = [node for node in ast.walk(tree) if is_lookup(node)]
         found += len(lookups)
-        bare += [str(path.relative_to(BACKEND)) for node in lookups if id(node) not in guarded]
-    assert found >= 4 and bare == UNGUARDED_FILES
+        bare += [f'{path.relative_to(BACKEND)}:{node.lineno}' for node in lookups if id(node) not in guarded]
+    assert found >= 4 and bare == []
