@@ -96,6 +96,7 @@ def test_future_start_alert_uses_latest_fresh_count_or_a_day_without_measurement
     assert b.seconds(rule['for']) == 1800
     expr = rule['data'][0]['model']['expr']
     assert 'topk by (project_id) (1,' in expr and ' < 1500)' in expr
-    assert f"> bool {86400 - int(b.seconds(rule['for']))}) or vector(0)" in expr
+    # A count that never succeeded reads as zero, so it is stale from the start and stays so.
+    assert f"[1d])) or vector(0)) < bool (time() - {86400 - int(b.seconds(rule['for']))}))" in expr
     assert b.evaluate(rule, {'A': {(): [0]}}) == {(): 0}
     assert b.evaluate(rule, {'A': {(): [1]}}) == {(): 1}
