@@ -41,11 +41,13 @@ type dueFile struct {
 	settled   time.Time
 	period    string
 	pastGrace bool
+	expired   bool
 }
 
 const dueSQL = `SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,
  COALESCE(NULLIF(c.metadata->>'source',''),'omi'),c.metadata->>'client_device_id',
- c.settled_at,c.metadata->>'free_period',c.settled_at<=statement_timestamp()-interval '2 hours'
+ c.settled_at,c.metadata->>'free_period',c.settled_at<=statement_timestamp()-interval '2 hours',
+ c.settled_at<=statement_timestamp()-interval '24 hours'
  FROM session_chunks c WHERE c.uid=$1 AND c.state='complete' AND c.metadata ? 'speech_due'` + oldestFirst
 
 // A monthly reservation is required for speech_due. Keep the scan clock
@@ -76,7 +78,7 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 		}
 		due, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (d dueFile, err error) {
 			d.dated = true
-			return d, row.Scan(&d.key, &d.at.start, &d.at.end, &d.by.source, &d.by.device, &d.settled, &d.period, &d.pastGrace)
+			return d, row.Scan(&d.key, &d.at.start, &d.at.end, &d.by.source, &d.by.device, &d.settled, &d.period, &d.pastGrace, &d.expired)
 		})
 		if err != nil || len(due) == 0 {
 			return err
@@ -85,14 +87,19 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 		// vendor pool as well. Only the erasure barrier spans Firestore.
 		scan := New(pool, s.queue)
 		scan.Plans, scan.observeRepeat = s.Plans, s.observeRepeat
-		recorded, err := scan.compareDue(ctx, sc.Admitting(), due)
+		pending, err := scan.expireSpeech(ctx, uid, due)
+		if err != nil {
+			return err
+		}
+		// The last refund may fund a waiting file in this same pass.
+		recorded, err := scan.compareDue(ctx, sc.Admitting(), pending)
 		if errors.Is(err, errReadTaken) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		return scan.applyDue(ctx, uid, due, recorded)
+		return scan.applyDue(ctx, uid, pending, recorded)
 	}
 	if s.DueTenants == nil {
 		return s.queue.Tenant(ctx, uid, run)
@@ -104,8 +111,25 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 	return err
 }
 
+// Return expired reservations before any document read, even when another
+// worker owns this minute's lookup or Firestore is down.
+func (s *Store) expireSpeech(ctx context.Context, uid string, due []dueFile) ([]dueFile, error) {
+	pending := due[:0]
+	var expired []dueFile
+	for _, d := range due {
+		if d.expired {
+			expired = append(expired, d)
+		} else {
+			pending = append(pending, d)
+		}
+	}
+	return pending, s.applyDue(ctx, uid, expired, nil)
+}
+
 func (d dueFile) outcome(repeat float64, checked bool) string {
 	switch {
+	case d.expired:
+		return "expired"
 	case repeat > 0:
 		return "repeat"
 	case checked && d.pastGrace:
@@ -198,7 +222,8 @@ func (s *Store) decideSpeech(ctx context.Context, uid string, d dueFile, repeat 
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
 		}
-		if repeat > 0 {
+		refund := repeat > 0 || d.expired
+		if refund {
 			if _, err := tx.Exec(ctx, settleReservedSQL, uid, d.period, grantKey+d.period); err != nil {
 				return err
 			}
@@ -208,12 +233,13 @@ func (s *Store) decideSpeech(ctx context.Context, uid string, d dueFile, repeat 
 		err := tx.QueryRow(ctx, `UPDATE session_chunks SET metadata=(metadata-'speech_due')||
  CASE WHEN $4::float8>0 THEN jsonb_build_object('live_overlap_seconds',$4::float8) ELSE '{}'::jsonb END
  WHERE uid=$1 AND chunk_key=$2 AND settled_at=$3 AND state='complete' AND metadata ? 'speech_due'
+ AND ($5 OR settled_at>statement_timestamp()-interval '24 hours')
  RETURNING speech_seconds,COALESCE(metadata->'fresh'='true'::jsonb,false),
- LEAST((metadata->>'free_reserved')::float8,speech_seconds)`, uid, d.key, d.settled, repeat).Scan(&seconds, &fresh, &kept)
+ LEAST((metadata->>'free_reserved')::float8,speech_seconds)`, uid, d.key, d.settled, repeat, refund).Scan(&seconds, &fresh, &kept)
 		if err != nil {
 			return err
 		}
-		if repeat == 0 {
+		if !refund {
 			return recordSpeech(ctx, tx, uid, d.period, seconds, fresh, true)
 		}
 		_, err = tx.Exec(ctx, `UPDATE session_audio_reservations SET seconds=GREATEST(0,seconds-$3)

@@ -209,7 +209,7 @@ func TestPurgeReturnsReservedSecondsTheConversationDidNotUse(t *testing.T) {
  INSERT INTO queue_tenants(uid) VALUES ('owner');
  INSERT INTO owner_usage(uid) VALUES ('owner');
  INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES
- ('owner','monthly:2026-12','2026-12','processing',7510+30+40),('owner','speech:2026-12','2026-12','none',50);
+ ('owner','monthly:2026-12','2026-12','processing',7510+30+40+30+40),('owner','speech:2026-12','2026-12','none',50);
  INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','conv',0,20000);
  INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,speech_seconds,metadata) VALUES
  ('owner','spoken','s',0,3600,'complete',360,'{"free_period":"2026-12","free_reserved":3600,"speech_due":true,"fresh":true}'),
@@ -217,17 +217,21 @@ func TestPurgeReturnsReservedSecondsTheConversationDidNotUse(t *testing.T) {
  ('owner','settled','s',8000,8100,'complete',50,'{"free_period":"2026-12","free_reserved":100,"free_settled":true}'),
  ('owner','odd','s',9000,9100,'pending',0,'{"free_period":"2026-12","free_reserved":"x"}'),
  ('owner','plain','s',9200,9300,'pending',0,NULL),
+ ('owner','expired','s',9600,9640,'complete',30,'{"free_period":"2026-12","free_reserved":40,"speech_due":true}'),
+ ('owner','expired-settled','s',9700,9740,'complete',30,'{"free_period":"2026-12","free_reserved":40,"free_settled":true,"speech_due":true}'),
  ('owner','unverified','s',9400,9420,'complete',30,'{"free_period":"2026-12","free_reserved":40,"speech_due":true}'),
  ('owner','unverified-settled','s',9500,9540,'complete',30,'{"free_period":"2026-12","free_reserved":40,"free_settled":true,"speech_due":true}');
- UPDATE session_chunks SET settled_at=now()-interval '25 hours' WHERE chunk_key LIKE 'unverified%';`); err != nil {
+ UPDATE session_chunks SET settled_at=now()-interval '23 hours' WHERE chunk_key LIKE 'unverified%';
+ UPDATE session_chunks SET settled_at=now()-interval '24 hours' WHERE chunk_key LIKE 'expired%';`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
 		t.Fatal(err)
 	}
-	var files int
+	var files, expired int
 	var seconds float64
 	e := noHold(func(context.Context, string, string) error { return nil })
+	e.Expired = func(n int) { expired += n }
 	e.Counted = func(n int, v float64) { files += n; seconds += v }
 	for range 2 {
 		if worked, err := s.Purge(ctx, e); !worked || err != nil {
@@ -235,8 +239,8 @@ func TestPurgeReturnsReservedSecondsTheConversationDidNotUse(t *testing.T) {
 		}
 	}
 	assertPurgeRows(t, s, 0)
-	if files != 3 || seconds != 410 {
-		t.Fatalf("counted %d files, %.1f seconds", files, seconds)
+	if expired != 2 || files != 3 || seconds != 410 {
+		t.Fatalf("expired %d, counted %d files, %.1f seconds", expired, files, seconds)
 	}
 	var reserved, speech, fresh, metered float64
 	if err := s.pool.QueryRow(ctx, `SELECT max(seconds) FILTER (WHERE request_key='monthly:2026-12'),

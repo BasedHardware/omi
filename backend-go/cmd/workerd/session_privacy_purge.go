@@ -24,16 +24,19 @@ type sessionPurger struct {
 }
 
 type purgeMetrics struct {
-	countedFiles, countedSeconds prometheus.Counter
-	age                          prometheus.Gauge
-	byKind                       *prometheus.GaugeVec
-	rows                         *prometheus.GaugeVec
-	waiting                      *prometheus.GaugeVec
-	failures                     *prometheus.CounterVec
+	countedFiles, countedSeconds, expiredFiles prometheus.Counter
+	age                                        prometheus.Gauge
+	byKind                                     *prometheus.GaugeVec
+	rows                                       *prometheus.GaugeVec
+	waiting                                    *prometheus.GaugeVec
+	failures                                   *prometheus.CounterVec
 }
 
 func newPurgeMetrics(reg *prometheus.Registry) purgeMetrics {
 	m := purgeMetrics{
+		expiredFiles: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "omi_go_batch_purge_expired_files_total", Help: "Pending files waived after 24 hours on conversation deletion.",
+		}),
 		countedFiles: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "omi_go_batch_purge_counted_files_total", Help: "Files with pending speech counted on conversation deletion.",
 		}),
@@ -61,7 +64,7 @@ func newPurgeMetrics(reg *prometheus.Registry) purgeMetrics {
 			Help: "Failed cleanup attempts, including age read errors. Legal holds and open account deletions are not failures.",
 		}, []string{"stage", "cause"}),
 	}
-	reg.MustRegister(m.age, m.byKind, m.rows, m.waiting, m.failures, m.countedFiles, m.countedSeconds)
+	reg.MustRegister(m.age, m.byKind, m.rows, m.waiting, m.failures, m.countedFiles, m.countedSeconds, m.expiredFiles)
 	return m
 }
 
@@ -102,6 +105,7 @@ func (p sessionPurger) eraser() sessionprivacy.Eraser {
 		Begin:   p.gate,
 		Verify:  p.verify,
 		Remove:  p.remove,
+		Expired: func(n int) { p.expiredFiles.Add(float64(n)) },
 		Counted: func(n int, v float64) { p.countedFiles.Add(float64(n)); p.countedSeconds.Add(v) },
 		Failed: func(err error) {
 			p.failures.WithLabelValues("cleanup", sessionFailureCause(err)).Inc()

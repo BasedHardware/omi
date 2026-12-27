@@ -9,7 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// Every test states the wanted rule: undecided speech stays due, reserved and unpublished.
+// Before expiry, undecided speech stays reserved and unpublished.
 func (f coverFixture) wantDeferred() {
 	const due, reserved = 1.0, 30.0
 	f.t.Helper()
@@ -18,15 +18,22 @@ func (f coverFixture) wantDeferred() {
 	}
 }
 
+const beforeExpiry = `UPDATE session_chunks SET settled_at=statement_timestamp()-interval '23 hours' WHERE metadata ? 'speech_due'`
+
 const age24 = `UPDATE session_chunks SET settled_at=statement_timestamp()-interval '25 hours' WHERE metadata ? 'speech_due'`
 
-// L1: the first check ever made happens after a day and one Firestore read fails.
-func TestDueScanFirstReadFailsAfterADay(t *testing.T) {
+// The first pass after a day must return the reservation even without access to the recording.
+func TestDueScanFirstPassAfterADayNeedsNoProof(t *testing.T) {
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
 	f.exec(age24)
 	f.docs.Mark(t, "owner", map[string]any{})
-	f.wantDeferred()
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.one(dueCount) != 0 || f.one(monthlyReserved) != 0 || f.one(countedSpeech) != 0 {
+		t.Fatal("expiry depended on a successful recording read")
+	}
 }
 
 func (f coverFixture) phoneFiles(n int, first float64) {
@@ -104,7 +111,7 @@ func TestDueScanResolvesWhenRecordingAnswers(t *testing.T) {
 		f := newCoverFixture(t)
 		f.conversation("live", with(final, "record_units_landed_seal_at", nil))
 		settlePhone(t, f, freshPhone)
-		f.exec(age24)
+		f.exec(beforeExpiry)
 		f.wantDeferred()
 		f.conversation("live", final)
 		f.exec(nextMinute)

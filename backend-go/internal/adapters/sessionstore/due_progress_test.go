@@ -212,7 +212,7 @@ func TestDueScanDefersUnprovenOfflineAudio(t *testing.T) {
 			f.conversation("previous", card)
 			f.Plans.Clock = clock.System{}
 			dueAt(t, f, 1080)
-			f.exec(age24)
+			f.exec(beforeExpiry)
 			f.wantDeferred()
 		})
 		if lane != "" {
@@ -223,7 +223,7 @@ func TestDueScanDefersUnprovenOfflineAudio(t *testing.T) {
 				f.conversation("previous", card)
 				f.Plans.Clock = clock.System{}
 				dueAt(t, f, 1020)
-				f.exec(age24)
+				f.exec(beforeExpiry)
 				f.wantDeferred()
 			})
 		}
@@ -246,7 +246,7 @@ func TestDueScanLegacySyncTail(t *testing.T) {
 			dueAt(t, f, 1400)
 			dueAt(t, f, 2750)
 			dueAt(t, f, 2801)
-			f.exec(age24)
+			f.exec(beforeExpiry)
 			if s := publishMinutes(t, f, 3); s != 30 || f.one(dueCount) != 2 || f.one(monthlyReserved) != 90 {
 				t.Fatalf("published %v due %v reserved %v", s, f.one(dueCount), f.one(monthlyReserved))
 			}
@@ -273,7 +273,7 @@ func TestDueScanDefersOpenOrOverlappingFailures(t *testing.T) {
 			f := newCoverFixture(t)
 			f.conversation("live", card)
 			settlePhone(t, f, freshPhone)
-			f.exec(age24)
+			f.exec(beforeExpiry)
 			f.wantDeferred()
 		})
 	}
@@ -299,7 +299,7 @@ func TestDueScanWaitsThroughLastAudio(t *testing.T) {
 			f := newCoverFixture(t)
 			f.conversation("live", c)
 			settlePhone(t, f, freshPhone)
-			f.exec(age24)
+			f.exec(beforeExpiry)
 			f.wantDeferred()
 			f.exec(nextMinute)
 			var refunds int

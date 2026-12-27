@@ -95,7 +95,7 @@ func (s *Store) RegisterAudioEvents(reg *prometheus.Registry) error {
 
 func (s *Store) registerRepeatChecks(reg *prometheus.Registry) error {
 	decisions, err := registerOnce(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "omi_go_batch_repeat_checks_total", Help: "Pending file speech checks at usage publication.",
+		Name: "omi_go_batch_repeat_checks_total", Help: "Pending speech checks by outcome. Expired files release their reservation without a charge.",
 	}, []string{"outcome"}))
 	if err != nil {
 		return err
@@ -106,6 +106,7 @@ func (s *Store) registerRepeatChecks(reg *prometheus.Registry) error {
 	if err != nil {
 		return err
 	}
+	decisions.WithLabelValues("expired")
 	s.observeRepeat = func(outcome string, seconds float64) {
 		decisions.WithLabelValues(outcome).Inc()
 		if outcome == "repeat" {

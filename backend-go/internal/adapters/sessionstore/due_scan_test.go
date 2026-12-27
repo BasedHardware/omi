@@ -85,7 +85,7 @@ func TestDueScanFinishesTruncatedHistoryOnNextPass(t *testing.T) {
 			&session.AllowanceClaim{Period: thisMonth(), Seconds: 40 * files})
 		settleNext(t, f.Store, "owner", session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)})
 	}
-	f.exec("UPDATE session_chunks SET settled_at=statement_timestamp()-interval '24 hours'")
+	f.exec(beforeExpiry)
 	if got := speechOf(t, f.Store, "owner"); got != recordedWindows*30 || f.one(dueCount) != 5 || f.one(monthlyReserved) != files*30 {
 		t.Fatalf("first pass: speech %v pending %v reserved %v", got, f.one(dueCount), f.one(monthlyReserved))
 	}
@@ -139,7 +139,7 @@ func TestDueScanCrowdedWindowKeepsOnlyUnprovedReservation(t *testing.T) {
 	for i := 1; i < 5; i++ {
 		dueAt(t, f, 100000+float64(i)*10*86400)
 	}
-	f.exec("UPDATE session_chunks SET settled_at=statement_timestamp()-interval '25 hours'")
+	f.exec(beforeExpiry)
 	for range 2 {
 		if got := speechOf(t, f.Store, "owner"); got != 120 || f.one(dueCount) != 1 || f.one(monthlyReserved) != 150 {
 			t.Fatalf("speech %v pending %v reserved %v", got, f.one(dueCount), f.one(monthlyReserved))
@@ -156,7 +156,7 @@ func TestDueScanPrioritizesOverdueFiles(t *testing.T) {
 			for i := 40; i < 45; i++ {
 				dueAt(t, f, 1000+float64(i)*86400)
 			}
-			f.exec("UPDATE session_chunks SET settled_at=statement_timestamp()-interval '25 hours'")
+			f.exec(beforeExpiry)
 			pending := 0
 			for i := range recordedWindows {
 				at := 1000 + float64(i)*86400

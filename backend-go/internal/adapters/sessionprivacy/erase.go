@@ -58,6 +58,8 @@ type Eraser struct {
 	Remove func(ctx context.Context, uid, chunk string) error
 	// Counted observes only committed pending speech on conversation deletion.
 	Counted func(files int, seconds float64)
+	// Expired observes committed waivers on conversation deletion.
+	Expired func(files int)
 	// Failed observes each failed row, after the row has been backed off.
 	Failed func(error)
 }
@@ -85,6 +87,7 @@ type slice struct {
 	cancel         context.CancelFunc
 	release        func(context.Context) error
 	unknown        bool
+	expiredFiles   int
 	countedFiles   int
 	countedSeconds float64
 }

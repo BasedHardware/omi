@@ -184,7 +184,7 @@ func TestDueScanV3UploadIsNotLive(t *testing.T) {
 		f.exec(`INSERT INTO owner_usage(uid) VALUES ('owner') ON CONFLICT DO NOTHING;
  INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES
  ('owner','monthly:2026-12','2026-12','processing',6);
- UPDATE session_chunks SET state='complete',speech_seconds=6,settled_at=now()-interval '25 hours',
+ UPDATE session_chunks SET state='complete',speech_seconds=6,settled_at=now()-interval '23 hours',
  metadata=metadata||'{"speech_due":true,"free_settled":true,"free_period":"2026-12","free_reserved":10,"client_device_id":"ios_0123abcd"}'`)
 		if _, err = f.pool.Exec(ctx, "UPDATE session_chunks SET capture_start_s=$1,capture_end_s=$2", start, start+10); err != nil {
 			t.Fatal(err)
