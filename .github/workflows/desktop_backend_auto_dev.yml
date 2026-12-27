@@ -7,7 +7,6 @@ on:
       - 'backend/Dockerfile.desktop_backend'
       - 'backend/**/*.py'
       - 'backend/deploy/cloud_run_gmp_sidecar.yaml'
-      - 'backend/deploy/cloud_run_gmp_sidecar.d/**'
       - 'backend/pylock.runtime.toml'
       - 'backend/runtime_images.json'
       - '.github/workflows/desktop_backend_auto_dev.yml'

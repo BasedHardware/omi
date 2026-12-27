@@ -644,6 +644,18 @@ def freeze_size_held(row):
     return owed
 
 
+def _observe_backoff_owner(row, since, finish, now):
+    if now - since <= timedelta(hours=2) or not isinstance(finish, datetime) or finish.tzinfo is None:
+        return False
+    if not timedelta(0) <= now - finish <= timedelta(days=7):
+        return False
+    # Persist across reason changes and commits. Two workers must share the same alert window.
+    last = row.get('v3_backoff_owner_observed_at')
+    return not (
+        isinstance(last, datetime) and last.tzinfo is not None and timedelta(0) <= now - last < timedelta(minutes=75)
+    )
+
+
 def record_blocked(
     uid,
     token,
@@ -655,6 +667,7 @@ def record_blocked(
     head=None,
     size_head=None,
     rejected_kind=None,
+    speech_finish=None,
     pulled=(),
     firestore_client=None,
 ):
@@ -685,6 +698,7 @@ def record_blocked(
     pruning = heading or pulling or (reason == 'document_too_large' and size_quarantine_filters())
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     stopped_since = None
+    observed_owner = False
     observation: dict[str, str] = {}
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
@@ -699,7 +713,8 @@ def record_blocked(
 
     @firestore.transactional
     def park(tx):
-        nonlocal stopped_since
+        nonlocal stopped_since, observed_owner
+        observed_owner = False
         observation.clear()
         row = ref.get(transaction=tx).to_dict() or {}
         now = datetime.now(timezone.utc)
@@ -790,6 +805,9 @@ def record_blocked(
         elif added and pruning:  # Only set aside what live seeding will actually skip.
             outcome = 'set_aside' if len({*held, *lapsed, *added}) <= SIZE_QUARANTINE_MAX else 'full'
         if not on_open:
+            if reason != 'account_deletion' and _observe_backoff_owner(row, stopped_since, speech_finish, now):
+                update['v3_backoff_owner_observed_at'] = now
+                observed_owner = True
             decision = outcome
             if not decision:
                 if head and reasons.get(head) == PULLED_BACK:
@@ -844,6 +862,8 @@ def record_blocked(
         return outcome or True
 
     result = run_preloaded_transaction_with_contention_retry(client, park)
+    if result and observed_owner:
+        metrics.safe_metric(lambda: metrics.BACKOFF_OWNERS.labels(reason).inc())
     if result and observation:
         metrics.safe_metric(lambda: metrics.PARK_DECISIONS.labels(**observation).inc())
     if isinstance(result, str):
@@ -2942,10 +2962,10 @@ def commit_projection(
             if photo_marker and row['id'] in created:
                 # This transaction proved the document absent (target_exists above), so it has no photos yet.
                 row.setdefault('has_photos', False)
-            row.pop(PROJECTED_ORIGINAL_IDS_FIELD, None)
-            projected = (observed.get(row['id']) or {}).get(PROJECTED_ORIGINAL_IDS_FIELD)
-            if projected:
-                row[PROJECTED_ORIGINAL_IDS_FIELD] = projected
+            for field in (PROJECTED_ORIGINAL_IDS_FIELD, session_audio_purge_jobs.UNRESOLVED_SOURCES):
+                row.pop(field, None)
+                if stored := (observed.get(row['id']) or {}).get(field):
+                    row[field] = stored
             # Planner reads omit the task receipt. Only the transaction knows its current value.
             row.pop('action_item_refresh', None)
             current = observed.get(row['id']) or {}
@@ -4017,8 +4037,8 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
                 # live upload and merge publication refuse a tombstoned donor.
                 tx.set(tombstones.document(donor), deletion_metadata(donor, donor_row, now))
             stale = _custody_clear(donor_row)
-            if snapshot.exists and (stale or not donor_row.get('v3_audio_erased')):
-                tx.update(conversations_ref.document(donor), {**stale, 'v3_audio_erased': True})
+            if snapshot.exists and (stale or not (donor_row.get('deleted') and donor_row.get('v3_audio_erased'))):
+                tx.update(conversations_ref.document(donor), {**stale, 'deleted': True, 'v3_audio_erased': True})
         lineage = {}
         retained_lineage = successor.get(RETAINED_DONORS_FIELD) or []
         if rid in retained_lineage:

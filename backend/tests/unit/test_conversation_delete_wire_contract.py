@@ -344,7 +344,11 @@ def test_cascade_retry_preserves_canonical_audio_donors_after_partial_lake_purge
 
     decoded.assert_not_called()
     conversations.delete_privacy_conversation_audio.assert_called_once_with(
-        'uid-delete-contract', 'conversation-1', source_ids=['donor-a', 'donor-b'], keep_shared_originals=True
+        'uid-delete-contract',
+        'conversation-1',
+        source_ids=['donor-a', 'donor-b'],
+        owner_delete=True,
+        keep_shared_originals=True,
     )
 
 
@@ -357,7 +361,7 @@ def test_cascade_donor_inventory_read_failure_is_retryable_503(monkeypatch):
     assert response.status_code == 503
     assert response.json()['detail'] == 'Conversation storage deletion is busy, please retry'
     assert read.call_count == 2
-    assert read.call_args.kwargs == {'field_paths': ['sync_merged_from']}
+    assert read.call_args.kwargs == {'field_paths': ['sync_merged_from', 'unresolved_source_ids']}
     conversations.delete_privacy_conversation_audio.assert_not_called()
     conversations.delete_conversation_and_frame_evidence.assert_not_called()
 
@@ -380,7 +384,11 @@ def test_non_cascade_purges_primary_audio_with_canonical_donors_and_retries_read
         ok = client.delete('/v1/conversations/conversation-1?cascade=false')
     assert ok.status_code == 204 and ok.content == b''
     conversations.delete_privacy_conversation_audio.assert_called_once_with(
-        'uid-delete-contract', 'conversation-1', source_ids=['donor-a', 'donor-b'], keep_shared_originals=True
+        'uid-delete-contract',
+        'conversation-1',
+        source_ids=['donor-a', 'donor-b'],
+        owner_delete=True,
+        keep_shared_originals=True,
     )
     conversations.delete_conversation_and_frame_evidence.assert_called_once_with(
         'uid-delete-contract', 'conversation-1'

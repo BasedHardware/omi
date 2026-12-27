@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location(
@@ -54,7 +54,7 @@ def test_repeat_counter_and_paid_generation_grade_metrics_leave_both_gmp_profile
         'omi_fsr_leader_lease_total',
     )
     for name in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
-        profile = load_cloud_run_gmp(ROOT / 'backend/deploy' / name)
+        profile = yaml.safe_load((ROOT / 'backend/deploy' / name).read_text())
         rules = profile['spec']['endpoints'][0]['metricRelabeling']
         keep = [rule['regex'] for rule in rules if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']]
         assert all(any(re.fullmatch(pattern, metric) for pattern in keep) for metric in metrics)
@@ -69,3 +69,30 @@ def reader(client):
     assert audit.changes({}, reviewed)['new'] == ['reader']
     changed = audit.fingerprints(source.replace("['name']", "['name', 'is_dismissed']"))
     assert audit.changes(reviewed, changed)['changed'] == ['reader']
+
+
+def test_independently_reviewed_writers_compose_but_drift_still_fails(tmp_path):
+    directory = tmp_path / 'backend/database'
+    directory.mkdir(parents=True)
+    first = directory / 'first.py'
+    second = directory / 'second.py'
+    writer = "def save(client):\n    client.collection('people').document('p').update({'name': 'A'})\n"
+    first.write_text(writer)
+    reviewed_first = audit.inventory(tmp_path)
+    first.unlink()
+    second.write_text(writer)
+    reviewed_second = audit.inventory(tmp_path)
+
+    first.write_text(writer)
+    combined = audit.inventory(tmp_path)
+    reviewed = reviewed_first | reviewed_second
+    assert not any(audit.changes(reviewed, combined).values())
+    assert audit.changes(reviewed_first, combined)['new'] == ['backend/database/second.py:save']
+
+    first.write_text(writer.replace("'A'", "'B'"))
+    second.unlink()
+    assert audit.changes(reviewed, audit.inventory(tmp_path)) == {
+        'new': [],
+        'changed': ['backend/database/first.py:save'],
+        'removed': ['backend/database/second.py:save'],
+    }

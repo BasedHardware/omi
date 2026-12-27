@@ -5062,6 +5062,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingNotNearbyCount': ['count'],
     'participantsSummaryUncounted': ['name'],
     'paymentDeclinedAutoMonthlyMessage': ['yearly', 'date', 'monthly', 'settings'],
+    'paymentDeclinedKeepPlanMessage': ['plan'],
     'paymentDeclinedMessage': ['plan'],
     'paymentDeclinedMonthlyMessage': ['plan', 'price'],
     'paywallMonthlyFallbackTrialBody': ['days', 'price'],
@@ -17345,6 +17346,11 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) =>
       RemoteCopy.active?.format('paymentDeclinedAutoMonthlyMessage', localeName, [yearly, date, monthly, settings]) ??
       super.paymentDeclinedAutoMonthlyMessage(yearly, date, monthly, settings);
+
+  @override
+  String paymentDeclinedKeepPlanMessage(String plan) =>
+      RemoteCopy.active?.format('paymentDeclinedKeepPlanMessage', localeName, [plan]) ??
+      super.paymentDeclinedKeepPlanMessage(plan);
 
   @override
   String paymentDeclinedMessage(Object plan) =>

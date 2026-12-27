@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import type { BrowserWindow, WebContents, WebContentsDidStartNavigationEventParams } from 'electron'
 import { resolveAudioHelperPath } from './resolveHelperPath'
 import { encodeRequest, FrameDecoder } from '../ocr/helperProtocol'
 import { OP_MUTE, OP_RESTORE, OP_HELLO, PROTOCOL_VERSION } from './protocol'
@@ -55,6 +56,7 @@ class SystemAudioMuteBridge {
   // Set on app quit — stops the recovery path from re-spawning a helper into a
   // shutting-down app (the graceful stdin close already makes it self-unmute).
   private disposed = false
+  private detachOwner?: () => void
 
   private ensureStarted(): void {
     if (this.child || this.unavailable || this.disposed) return
@@ -166,6 +168,7 @@ class SystemAudioMuteBridge {
   }
 
   private handleExit(): void {
+    this.detachOwner?.()
     this.child = null
     while (this.queue.length) {
       const p = this.queue.shift()!
@@ -253,10 +256,38 @@ class SystemAudioMuteBridge {
     return this.heldDeviceId !== null
   }
 
+  // Listen before sending MUTE. The helper handles requests FIFO, so even a
+  // close during its audio-level check queues RESTORE immediately behind MUTE.
+  private watchOwner(owner: WebContents, window: BrowserWindow | null): () => void {
+    const restore = (): void => {
+      void this.restoreSystemAudio()
+    }
+    const navigate = (event: WebContentsDidStartNavigationEventParams): void => {
+      if (event.isMainFrame && !event.isSameDocument) restore()
+    }
+    // The bar intercepts close and parks the window without destroying it.
+    window?.once('close', restore)
+    owner.once('destroyed', restore)
+    owner.once('render-process-gone', restore)
+    owner.on('did-start-navigation', navigate)
+    const detach = (): void => {
+      window?.removeListener('close', restore)
+      owner.removeListener('destroyed', restore)
+      owner.removeListener('render-process-gone', restore)
+      owner.removeListener('did-start-navigation', navigate)
+      if (this.detachOwner === detach) this.detachOwner = undefined
+    }
+    this.detachOwner = detach
+    return detach
+  }
+
   /** Mute the default output device (gated helper-side on audio-is-playing +
    *  not-already-user-muted, idempotent). Fire-and-forget: never throws, never
    *  blocks PTT — a missing/dead helper is swallowed. */
-  async muteSystemAudio(): Promise<void> {
+  async muteSystemAudio(owner?: WebContents, window: BrowserWindow | null = null): Promise<void> {
+    if (owner?.isDestroyed()) return
+    this.detachOwner?.()
+    const detach = owner && this.watchOwner(owner, window)
     try {
       const json = await this.request(OP_MUTE, '{}')
       // A refusal is a legitimate no-op (nothing playing / the user muted the
@@ -277,7 +308,9 @@ class SystemAudioMuteBridge {
         // evidence the 2026-07-18 muted-reply failure needed (device id only —
         // an opaque endpoint GUID, no PII).
         recordVoiceFlight('main', 'system_audio', { action: 'mute', engaged: true })
-      } else if (!res.muted && res.reason) {
+      } else {
+        detach?.()
+        if (!res.reason) return
         console.log(`[win-audio-helper] mute skipped: ${res.reason} (peak=${res.peak ?? 0})`)
         recordVoiceFlight('main', 'system_audio', {
           action: 'mute',
@@ -286,6 +319,7 @@ class SystemAudioMuteBridge {
         })
       }
     } catch {
+      detach?.()
       /* helper missing / dead / slow — muting is best-effort, never blocks PTT */
     }
   }
@@ -294,6 +328,7 @@ class SystemAudioMuteBridge {
    *  the held device id so a FRESH helper (the previous one having been killed
    *  mid-mute) can still unmute the exact endpoint we muted. */
   async restoreSystemAudio(): Promise<void> {
+    this.detachOwner?.()
     const deviceId = this.heldDeviceId
     try {
       await this.request(OP_RESTORE, JSON.stringify(deviceId ? { deviceId } : {}))

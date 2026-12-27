@@ -2875,6 +2875,7 @@ workflows:
               --header 'Content-Type: application/json' \
               --data "{\"tag\":\"${CM_TAG}\"}"
             gh release create "$CM_TAG" \
+              --latest=false \
               --repo "$GITHUB_REPO" \
               --title "Omi Desktop v${VERSION} (candidate)" \
               --notes "$RELEASE_NOTES" \
