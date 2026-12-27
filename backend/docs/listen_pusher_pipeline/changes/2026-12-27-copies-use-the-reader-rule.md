@@ -7,8 +7,8 @@ What is made from a conversation asks the same rule as the page of that conversa
   title and no summary left it is a 404, and a conversation made private meanwhile is a 409.
 - A conversation that is sent to an app or to the developer webhook is read again right before each send, each
   retry and before it is put in the queue of failed sends (`utils/conversations/outgoing.py`). It carries what an
-  app can read with its key at that moment. One that no app can read is not sent. A check that fails is retried like
-  a send that failed.
+  app can read with its key at that moment. One that no app can read is not sent. When the check fails, a delivery to
+  an app is owed like a send that failed; the webhook is not sent, as before.
 - A persona is built from what an app could read, in the daily refresh too. A refresh that could not read the
   conversations does not count as today's.
 - A recap is made from what an app could read (`utils/conversations/recap_cards.py`), because it can be shared and
