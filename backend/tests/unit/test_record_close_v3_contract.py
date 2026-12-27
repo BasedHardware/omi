@@ -210,3 +210,40 @@ async def test_cloud_tasks_close_signal_is_sent_for_completed_row(monkeypatch, e
     await controller.lifecycle_loop()
     assert notify.await_count == int(enabled)
     controller.create_new_in_progress_conversation.assert_awaited_once_with(rollover=True)
+
+
+@pytest.mark.asyncio
+async def test_prepare_replay_after_seal(inline_session, monkeypatch):
+    monkeypatch.setenv('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED', 'true')
+    monkeypatch.setenv('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT', '100')
+    client, path, barrier, _ = inline_session
+    retired = asyncio.Event()
+    retire = barrier.retire_close
+
+    def on_retire(cid):
+        retire(cid)
+        if cid == 'conversation':
+            retired.set()
+
+    monkeypatch.setattr(barrier, 'retire_close', on_retire)
+
+    def control(phase):
+        return (
+            struct.pack('<I', 104)
+            + json.dumps(
+                dict(conversation_id='conversation', record_close_only=True, request_id='q', phase=phase, watermark=4)
+            ).encode()
+        )
+
+    class Replay(Socket):
+        async def receive_bytes(self):
+            if len(self.frames) == 1:
+                await asyncio.wait_for(retired.wait(), 5)
+            return await super().receive_bytes()
+
+    frames = _audio_frames('conversation', [b'\x01\x00' * 2]) + _audio_frames('next', [])
+    sock = Replay(frames + [control('prepare'), control('commit'), control('prepare')])
+    await pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1, record_close_protocol=3)
+    replies = [json.loads(frame[4:])['status'] for frame in sock.sent if struct.unpack('<I', frame[:4])[0] == 206]
+    assert replies == ['prepared', 'accepted', 'prepared']
+    assert client.rows[path]['record_audio_closed'] and not client.rows[path]['record_upload_sessions']

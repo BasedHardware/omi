@@ -2962,10 +2962,10 @@ def commit_projection(
             if photo_marker and row['id'] in created:
                 # This transaction proved the document absent (target_exists above), so it has no photos yet.
                 row.setdefault('has_photos', False)
-            row.pop(PROJECTED_ORIGINAL_IDS_FIELD, None)
-            projected = (observed.get(row['id']) or {}).get(PROJECTED_ORIGINAL_IDS_FIELD)
-            if projected:
-                row[PROJECTED_ORIGINAL_IDS_FIELD] = projected
+            for field in (PROJECTED_ORIGINAL_IDS_FIELD, session_audio_purge_jobs.UNRESOLVED_SOURCES):
+                row.pop(field, None)
+                if stored := (observed.get(row['id']) or {}).get(field):
+                    row[field] = stored
             # Planner reads omit the task receipt. Only the transaction knows its current value.
             row.pop('action_item_refresh', None)
             current = observed.get(row['id']) or {}
@@ -4037,8 +4037,8 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
                 # live upload and merge publication refuse a tombstoned donor.
                 tx.set(tombstones.document(donor), deletion_metadata(donor, donor_row, now))
             stale = _custody_clear(donor_row)
-            if snapshot.exists and (stale or not donor_row.get('v3_audio_erased')):
-                tx.update(conversations_ref.document(donor), {**stale, 'v3_audio_erased': True})
+            if snapshot.exists and (stale or not (donor_row.get('deleted') and donor_row.get('v3_audio_erased'))):
+                tx.update(conversations_ref.document(donor), {**stale, 'deleted': True, 'v3_audio_erased': True})
         lineage = {}
         retained_lineage = successor.get(RETAINED_DONORS_FIELD) or []
         if rid in retained_lineage:

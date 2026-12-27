@@ -109,6 +109,7 @@ from typing import Optional
 from datetime import datetime, time, timedelta
 
 from models.users import (
+    AIUserProfileResponse,
     TranscriptionAllowanceSnapshot,
     ChatUsageQuota,
     ChatQuotaUnit,
@@ -2782,14 +2783,6 @@ class UpdateAIUserProfileRequest(BaseModel):
     data_sources_used: int | None = Field(None, ge=0)
     # Current clients say who wrote the text; the backend folds it into the next refresh.
     source: Literal['user_edit', 'exploration'] | None = None
-
-
-class AIUserProfileResponse(BaseModel):
-    profile_text: str | None = None
-    generated_at: Optional[str] = None
-    data_sources_used: int | None = None
-    source: Optional[str] = None
-    refreshed_at: Optional[str] = None
 
 
 @router.get('/v1/users/ai-profile', tags=['users'], response_model=AIUserProfileResponse | None)
