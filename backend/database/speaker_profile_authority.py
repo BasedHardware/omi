@@ -55,8 +55,11 @@ def _unavailable(raw):
 
 
 def refuses_teaching(raw) -> bool:
-    """True when the row's own state rules out teaching. Shared by the check before a send and by publication."""
-    return not raw or any(raw.get(key) for key in TEACHING_STATE_FIELDS)
+    """True when a stored row's state rules out teaching. Shared by the check before a send and by publication.
+
+    A row with none of these fields may teach. Callers handle a missing row.
+    """
+    return any(raw.get(key) for key in TEACHING_STATE_FIELDS)
 
 
 def present_segments(raw, segments):
@@ -94,7 +97,7 @@ def current_source(
     raw = user_ref.collection('conversations').document(conversation_id).get(transaction=transaction).to_dict()
     # A conversation locked or discarded after extraction left the retry coordinator's
     # scope; its speech must not publish either.
-    if refuses_teaching(raw):
+    if not raw or refuses_teaching(raw):
         return None
     if checked_recording is not None and not same_recording(raw, checked_recording):
         raise RuntimeError('Voice teaching source changed')

@@ -4,11 +4,14 @@ import asyncio
 from datetime import timedelta
 
 from fastapi import BackgroundTasks
+from google.cloud import firestore
 import numpy as np
 import pytest
 
 from database import conversation_tombstones as tomb, conversations as conversations_db, conversations_v3
 from database import speaker_learning_jobs as jobs
+from database.conversation_markers import ConversationMarkersUnavailable
+from database.speaker_profile_authority import RECORDING_FIELDS, TEACHING_STATE_FIELDS
 from routers import conversations as api
 from tests.integration.test_merge_own_audio_firestore import world  # noqa: F401
 from tests.integration.test_voice_recording_firestore import recording  # noqa: F401
@@ -39,6 +42,13 @@ def save(w, cid, starts, **extra):
         **extra,
     )
     w.documents.document(cid).set(conversations_v3.encode_row(w.uid, row, allow_offload=False))
+
+
+def without_state(w, cid):
+    """Leave none of the fields that the source checks read."""
+    fields = (*TEACHING_STATE_FIELDS, *RECORDING_FIELDS)
+    w.documents.document(cid).update({field: firestore.DELETE_FIELD for field in fields})
+    assert conversations_db.get_conversation_raw_snapshot(w.uid, cid, field_paths=list(fields)) == {}
 
 
 class Models:
@@ -136,6 +146,47 @@ def test_source_state_is_checked_before_each_request(recording, monkeypatch, tar
     asyncio.run(learning._execute_job(w.uid, 'plain', job))
     assert models.heard == (['first'] if field else ['first', 'embedding'])
     assert bool(taught(w, target)) is (field is None)
+
+
+@pytest.mark.parametrize('target', ['owner', 'person'])
+@pytest.mark.parametrize('cid', ['plain', 'rec'])
+@pytest.mark.parametrize('missing', [False, True])
+def test_a_row_without_state_fields_teaches_and_a_missing_row_does_not(recording, monkeypatch, target, cid, missing):
+    w = recording
+    w.ordinary('plain', (0, 40, 7))
+    files = w.rows[cid].pop('audio_files')
+    save(w, cid, [0], audio_files=[], status='in_progress' if cid == 'rec' else 'completed')
+    models = Models(monkeypatch, target)
+    label(w, cid, target, ['0'])
+    job, state = claim(w, cid)
+    assert state == 'claimed'
+    w.documents.document(cid).update({'audio_files': files})
+    without_state(w, cid)
+    if missing:
+        models.on_verify = w.documents.document(cid).delete
+    asyncio.run(learning._execute_job(w.uid, cid, job))
+    assert models.heard == (['first'] if missing else ['first', 'embedding'])
+    assert bool(taught(w, target)) is not missing
+
+
+@pytest.mark.parametrize('cid', ['plain', 'rec'])
+@pytest.mark.parametrize('missing', [False, True])
+def test_tag_prompt_check_of_a_row_without_state_fields(recording, monkeypatch, cid, missing):
+    w = recording
+    w.ordinary('plain', (0, 40, 7))
+    save(w, cid, [0], audio_files=w.rows[cid]['audio_files'])
+    without_state(w, cid)
+    models = Models(monkeypatch, 'owner')
+    row = conversations_db.get_conversation(w.uid, cid)
+    if missing:
+        w.documents.document(cid).delete()
+    text = owner.clip_expected_text(row, 1, 9)
+    if missing and cid == 'rec':
+        with pytest.raises(ConversationMarkersUnavailable):  # a recording's check is repeated later
+            owner.verified_clip_pcm(w.uid, row, 1, 9, text)
+    else:
+        owner.verified_clip_pcm(w.uid, row, 1, 9, text)
+    assert bool(models.heard) is not missing
 
 
 @pytest.mark.parametrize('target', ['owner', 'person'])

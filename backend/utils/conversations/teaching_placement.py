@@ -110,10 +110,9 @@ def _has_unplaced_overlap(conversation: Mapping[str, Any], start: float, end: fl
 
 
 def source_refuses_teaching(uid: str, conversation_id: str) -> bool:
-    """Whether the stored row's own state rules out teaching now. A failed read raises."""
-    return refuses_teaching(
-        conversations.get_conversation_raw_snapshot(uid, conversation_id, field_paths=list(TEACHING_STATE_FIELDS))
-    )
+    """Whether the row is missing or its state rules out teaching now. A failed read raises."""
+    current = conversations.get_conversation_raw_snapshot(uid, conversation_id, field_paths=list(TEACHING_STATE_FIELDS))
+    return current is None or refuses_teaching(current)
 
 
 def require_same_source(uid: str, conversation_id: str, row: Mapping[str, Any]) -> None:
