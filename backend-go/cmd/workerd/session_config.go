@@ -201,10 +201,13 @@ func (s *sessionConfig) readAudio(lookup lookupEnv) error {
 		if s.saverKey == "" {
 			return errors.New("pull_listed requires GO_BATCH_AUDIO_SAVER_KEY")
 		}
-		s.audioLeaveOutFile, _ = lookup("GO_BATCH_AUDIO_LEAVE_OUT_FILE")
 		s.saveAudio = false
 	} else if s.saveAudio, err = sessionSwitch(lookup, mode); err != nil {
 		return err
+	}
+	s.audioLeaveOutFile, _ = lookup("GO_BATCH_AUDIO_LEAVE_OUT_FILE")
+	if s.saveAudio && s.audioLeaveOutFile != "" {
+		return errors.New("GO_BATCH_AUDIO_LEAVE_OUT_FILE requires " + mode + " off or pull_listed")
 	}
 	return nil
 }

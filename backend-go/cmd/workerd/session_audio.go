@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -69,9 +71,8 @@ func (s sessionHTTP) audio(w http.ResponseWriter, r *http.Request, uid string) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	list, _, reason := s.audioList.read(s.clock.Now())
-	if reason != "" {
-		batchComputeError(w, http.StatusServiceUnavailable)
+	list, valid := s.leaveOut(w)
+	if !valid {
 		return
 	}
 	var row session.Session
@@ -135,23 +136,24 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 		Pieces   map[string][]string `json:"pieces"`
 		Finished bool                `json:"finished"`
 		HandBack bool                `json:"hand_back"`
+		// Into is the conversation the audio is saved in, when a merge made that another one.
+		Into string `json:"into"`
 	}
-	if !decodeSessionRequest(w, r, &request) || !batchOpaqueID(request.Session, 256) {
+	if !decodeSessionRequest(w, r, &request) || !batchOpaqueID(request.Session, 256) || request.Into != "" && !batchOpaqueID(request.Into, 256) {
 		batchComputeError(w, http.StatusUnprocessableEntity)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	list, _, reason := s.audioList.read(s.clock.Now())
-	if reason != "" {
-		batchComputeError(w, http.StatusServiceUnavailable)
+	list, valid := s.leaveOut(w)
+	if !valid {
 		return
 	}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		if request.HandBack {
 			return s.store.HandBackAudio(ctx, sc.Admitting(), request.Session, s.clock.Now(), list)
 		}
-		return s.store.SettleAudio(ctx, sc.Admitting(), request.Session, request.Pieces, request.Finished, s.clock.Now(), list)
+		return s.store.SettleAudio(ctx, sc.Admitting(), request.Session, request.Into, request.Pieces, request.Finished, s.clock.Now(), list)
 	})
 	switch {
 	case errors.Is(err, session.ErrInvalid):
@@ -226,33 +228,41 @@ func (t *audioTasks) OfferAudio(ctx context.Context, g queue.Admitting, target s
 	t.offered.WithLabelValues(outcome).Inc()
 }
 
-// The staging rule deletes copies after 14 days. Leave five days to save them.
-const audioPromotionAge = 9 * 24 * time.Hour
+// audioPromotionLead is the time left to save a copy when it moves forward.
+const audioPromotionLead = 5
+
+// audioPromotionWindow is when the copies worth moving were uploaded: the staging rule still keeps them, not for long.
+func audioPromotionWindow(now time.Time) (from, before time.Time) {
+	least, most := batchobjects.StagingDays(now)
+	return now.AddDate(0, 0, -most), now.AddDate(0, 0, audioPromotionLead-least)
+}
 
 func (s *sessionRuntime) promoteAudio(ctx context.Context) error {
 	if !s.ages.leader.Acquire(ctx) {
 		return nil
 	}
 	now := s.ages.now()
-	// Without a valid list no claim is answered either. The claims count and alert on it.
+	// Without a valid list no claim is answered either, and those count it.
 	list, _, reason := s.audioList.read(now)
 	if s.audioList == nil || reason != "" {
 		return nil
 	}
 	pass, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	n, err := s.store.PromoteExpiringAudio(pass, now, now.Add(-audioPromotionAge), list)
+	from, before := audioPromotionWindow(now)
+	n, err := s.store.PromoteExpiringAudio(pass, now, from, before, list)
+	s.audio.promoted.Add(float64(n))
 	if err != nil {
 		s.audio.promotionFailures.Inc()
-		return err
 	}
-	s.audio.promoted.Add(float64(n))
-	return nil
+	return err
 }
 
 // saveAudio repeats the requests Python never answered. Switched off, it only counts.
 func (s *sessionRuntime) saveAudio(ctx context.Context) error {
-	owed, oldest, err := s.store.OwedAudio(ctx)
+	// Without a valid list everything counts as owed.
+	list, _, _ := s.audioList.read(time.Now())
+	owed, oldest, err := s.store.OwedAudio(ctx, list)
 	if err != nil {
 		return err
 	}
@@ -274,4 +284,17 @@ func (s *sessionRuntime) saveAudio(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// startAudio counts owed saves each minute. When the saver may claim, expiring copies move forward now and hourly.
+func (s *sessionRuntime) startAudio(ctx context.Context, logger *slog.Logger, group *sync.WaitGroup) {
+	group.Go(func() { s.tick(ctx, logger, "session_audio", time.Minute, s.saveAudio) })
+	if s.store.AudioPull {
+		group.Go(func() {
+			if err := s.promoteAudio(ctx); err != nil && ctx.Err() == nil {
+				logger.Warn("session log pass failed", "operation", "promote_audio")
+			}
+			s.tick(ctx, logger, "promote_audio", time.Hour, s.promoteAudio)
+		})
+	}
 }

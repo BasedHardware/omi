@@ -635,8 +635,12 @@ def unit_evidence(uid, keys, *, results=False, timeout):
     return reply.get('pieces') or []
 
 
-def settle_audio(uid, session, states, *, finished):
-    """Record ``{piece key: state}``. ``finished`` frees the session for its next save."""
+def settle_audio(uid, session, states, *, finished, into=None):
+    """Record ``{piece key: state}``. ``finished`` frees the session for its next save.
+
+    False: workerd recorded nothing, because the session is deleted or its owner, it or ``into``, the conversation a
+    merge moved it to, is on the leave-out list. Without states it only answers that.
+    """
     keys = sorted(states)
     batches = [keys[i : i + AUDIO_PIECES_PER_CALL] for i in range(0, len(keys), AUDIO_PIECES_PER_CALL)] or [[]]
     for number, batch in enumerate(batches, 1):
@@ -644,7 +648,10 @@ def settle_audio(uid, session, states, *, finished):
         for key in batch:
             pieces.setdefault(states[key], []).append(key)
         done = finished and number == len(batches)
-        _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'pieces': pieces, 'finished': done})
+        body = {'session': session, 'pieces': pieces, 'finished': done, **({'into': into} if into else {})}
+        if not _session_call(AUDIO_SAVED_PATH, uid, body).get('saved'):
+            return False
+    return True
 
 
 REPEATS_PATH = '/internal/batch/session-repeats'

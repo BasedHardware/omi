@@ -149,6 +149,10 @@ for fragment in 'fsGroup: 65532' 'secretName: "test-list"' 'defaultMode: 0440' '
   [[ "$listed" == *"$fragment"* ]] || { echo "missing $fragment" >&2; exit 1; }
 done
 [[ "$listed" != *subPath:* && "$listed" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "off"'* ]]
+for mode in on ''; do  # Both ask Python for every session. workerd would refuse to start.
+  ! render "${intake[@]}" --set-string intake.audioLeaveOutSecret=test-list,intake.saveSessionAudio="$mode" >/dev/null 2>&1 ||
+    { echo "the leave-out list rendered with saving '$mode'" >&2; exit 1; }
+done
 pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull_listed,intake.audioSaverSecret=saver)
 [[ "$pull" == *'GO_BATCH_AUDIO_SAVER_KEY'* && "$pull" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "pull_listed"'* ]] ||
   { echo 'pull configuration missing' >&2; exit 1; }

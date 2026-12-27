@@ -89,7 +89,7 @@ func newListedSaver(t *testing.T) listedSaver {
 	list := newAudioList(reg, filepath.Join(t.TempDir(), "entries"), clock.Fixed{T: f.now}.Now)
 	key := []byte(strings.Repeat("s", 32))
 	f.mux = http.NewServeMux()
-	sessionHTTP{store: f.s, queue: f.q, secret: []byte(strings.Repeat("e", 32)), clock: clock.Fixed{T: f.now}, saverKey: key, audioList: list}.mount(f.mux)
+	sessionHTTP{store: f.s, queue: f.q, secret: []byte(strings.Repeat("e", 32)), clock: clock.Fixed{T: f.now}, saverKey: key, pullAudio: true, audioList: list}.mount(f.mux)
 	return listedSaver{f, list, reg, key}
 }
 
@@ -100,6 +100,9 @@ func (s listedSaver) claim(limit, status int) []string {
 		s.t.Fatal(w.Code)
 	}
 	if status != 200 {
+		if strings.Count(w.Body.String(), "version") != 1 {
+			s.t.Fatal("a refused claim went on: ", w.Body)
+		}
 		return nil
 	}
 	var reply struct {

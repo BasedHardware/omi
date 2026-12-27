@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,10 +36,19 @@ func newAudioList(reg *prometheus.Registry, path string, now func() time.Time) *
 	l := &audioList{path: path, now: now,
 		lines:   prometheus.NewDesc("omi_go_batch_audio_leave_out_lines", "Validated audio leave-out entries, zero on error.", nil, nil),
 		age:     prometheus.NewDesc("omi_go_batch_audio_leave_out_age_seconds", "Age of the mounted audio leave-out file.", nil, nil),
-		refused: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_audio_claim_refused_total", Help: "Pull claims refused by file validation."}, []string{"reason"}),
+		refused: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_audio_claim_refused_total", Help: "Playback claims, pages, hand-backs and settlements refused by file validation."}, []string{"reason"}),
 	}
 	reg.MustRegister(l, l.refused)
 	return l
+}
+
+// openAudioList returns nil only when no list is mounted and the saver may not claim. A mounted one counts in every mode:
+// a save that Python was already handed still asks for its pages and settles here after a switch to off.
+func (s *sessionConfig) openAudioList(reg *prometheus.Registry, now func() time.Time) *audioList {
+	if !s.pullAudio && s.audioLeaveOutFile == "" {
+		return nil
+	}
+	return newAudioList(reg, s.audioLeaveOutFile, now)
 }
 
 func (l *audioList) Describe(ch chan<- *prometheus.Desc) {
@@ -63,6 +73,16 @@ func (l *audioList) read(now time.Time) (sessionstore.AudioLeaveOut, time.Durati
 		return sessionstore.AudioLeaveOut{}, 0, "unavailable"
 	}
 	return parseAudioList(data, now)
+}
+
+// leaveOut returns the current list. Without a valid one it answers 503 and counts why.
+func (s sessionHTTP) leaveOut(w http.ResponseWriter) (sessionstore.AudioLeaveOut, bool) {
+	list, _, reason := s.audioList.read(s.clock.Now())
+	if reason != "" {
+		s.audioList.refused.WithLabelValues(reason).Inc()
+		batchComputeError(w, http.StatusServiceUnavailable)
+	}
+	return list, reason == ""
 }
 
 func readAudioList(path string) ([]byte, error) {

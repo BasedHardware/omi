@@ -271,13 +271,13 @@ class _ResentSave(go_session_audio.Save):
                 return refusal, ''
         return refusal, level
 
-    def check_owner(self) -> tuple[str | None, str]:
+    def erase(self, written) -> None:
         for wait in GATE_WAITS:
             try:
-                return super().check_owner()
+                return super().erase(written)
             except DestructiveOperationInProgress:
                 time.sleep(wait)  # Nobody comes back for this sound if it can't be erased now.
-        return super().check_owner()
+        super().erase(written)
 
     def _recording_changed(self) -> str | None:
         """Whether the owner deleted, hid, merged or cut the recording since this save read it, and what then becomes of

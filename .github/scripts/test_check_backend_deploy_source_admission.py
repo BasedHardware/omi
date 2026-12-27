@@ -1192,7 +1192,7 @@ class WorkflowContractTests(unittest.TestCase):
                     "summaryInvoker": "fixture@based-hardware.iam.gserviceaccount.com"}
         config = yaml.safe_load((chart / "values-prod.yaml").read_text())
         config["image"] = {"digest": "sha256:" + "a" * 64}
-        config["intake"] = {**config["intake"], **listener, "chunkRecovery": "off", "saveSessionAudio": ""}
+        config["intake"] = {**config["intake"], **listener, "chunkRecovery": "off", "saveSessionAudio": "", "audioLeaveOutSecret": ""}
         manifest = subprocess.run(["helm", "template", release, str(chart), "--namespace", namespace, "-f", "-"],
                                   input=json.dumps(config), capture_output=True, text=True, check=True).stdout
 

@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-
 	"sync"
 	"time"
 
@@ -125,16 +124,14 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		ownerPending: func(ctx context.Context, uid string) (bool, error) {
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
-		nativeRecord:   s.nativeRecord,
-		saverKey:       []byte(s.saverKey),
+		nativeRecord: s.nativeRecord,
+		saverKey:     []byte(s.saverKey), pullAudio: s.pullAudio,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
 		observeCustody: func(reason string) { custodyFailures.WithLabelValues(reason).Inc() },
 		observeRelease: func(state string) { paidReleases.WithLabelValues(state).Inc() }}
-	if s.pullAudio {
-		edge.audioList = newAudioList(registry, s.audioLeaveOutFile, edge.clock.Now)
-	}
+	edge.audioList = s.openAudioList(registry, edge.clock.Now)
 	compute := batchComputeEndpoint{compute: gpu,
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
@@ -393,15 +390,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
 	group.Go(func() { s.tick(ctx, logger, "retention_seed", 10*time.Second, s.retentionPass) })
 	if s.audio != nil {
-		group.Go(func() { s.tick(ctx, logger, "session_audio", time.Minute, s.saveAudio) })
-		if s.store.AudioPull {
-			group.Go(func() {
-				if err := s.promoteAudio(ctx); err != nil && ctx.Err() == nil {
-					logger.Warn("session log pass failed", "operation", "promote_audio")
-				}
-				s.tick(ctx, logger, "promote_audio", time.Hour, s.promoteAudio)
-			})
-		}
+		s.startAudio(ctx, logger, &group)
 	}
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })

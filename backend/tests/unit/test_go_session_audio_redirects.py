@@ -62,6 +62,14 @@ def test_a_merged_conversation_saves_into_its_survivor_with_the_survivors_settin
     assert uploads.finished == 1 and uploads.projected == [(UID, SURVIVOR)]
 
 
+def test_nothing_is_written_into_a_survivor_on_the_leave_out_list(uploads):
+    _merge(uploads)
+    uploads.listed = {SURVIVOR}
+    assert save() == {'left_out': 1}
+    assert uploads.checked == [SURVIVOR]  # workerd itself knows only the session's own conversation.
+    assert uploads.uploads == [] and uploads.states == {} and uploads.finished == 0
+
+
 def test_a_chain_of_merges_is_followed(uploads):
     _merge(uploads)
     _rows(uploads)[('users', UID, 'conversations', SURVIVOR)].update({'deleted': True, 'sync_merged_into': 'final'})

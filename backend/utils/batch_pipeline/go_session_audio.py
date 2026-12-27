@@ -76,7 +76,8 @@ SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'sta
 # The owed outcomes are asked for again; the others are final. ``merging``: a merge is running on the target.
 # ``target_changed``: the target was merged away or deleted while the audio was written.
 # ``handed_back``: the saver stored the pieces, and Cloud Run is asked to list them with the conversation's raw audio.
-OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed', 'handed_back')
+# ``left_out``: workerd takes no more audio of this session, and nothing this save wrote is kept.
+OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed', 'handed_back', 'left_out')
 # Nothing may be saved: every piece of the session takes the outcome as its state.
 # ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played. Also one
 # that is hidden as from before pairing (``before_pairing``): a hidden recording is not saved.
@@ -345,8 +346,10 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         if refusal:
             return refusal
         save.level = level
+        if save.obligation is None and not save.settle({}):
+            return 'left_out'
         save.owe()
-        created = lambda blob: save.unchecked.append((key, blob))
+        created = lambda blob: [written.append((key, blob)) for written in (save.unchecked, save.unsettled)]
         results = [save.store(at, pcm, created) for at, pcm in cuts]
     except Exception as error:
         if transient(error):
@@ -384,6 +387,7 @@ class Save:
         self.obligation: str | None = None
         self.states: dict[str, str] = {}  # What is still to be recorded.
         self.unchecked: list[tuple[str, Any]] = []  # Written since the owner's settings were last read.
+        self.unsettled: list[tuple[str, Any]] = []  # Written, and not yet recorded by workerd.
 
     def lines_of(self, row: dict) -> list[dict]:
         return _segments(self.uid, row)
@@ -409,24 +413,39 @@ class Save:
 
     def check_owner(self) -> tuple[str | None, str]:
         """``policy`` now. The owner may have turned sync off while the last piece was uploaded, so what this save
-        wrote since the previous look is then erased: those generations only, never an object it found."""
+        wrote since the previous look is then erased."""
         refusal, level = self.policy()
         if refusal == 'sync_off' and self.unchecked:
-            with storage.audio_purge_gate(self.uid):
-                for _, blob in self.unchecked:
-                    try:
-                        audio_purge.delete_generation(blob)
-                    except NotFound:
-                        pass  # Another erasure was first.
-            relist = self._relist()
-            erased = {key for key, _ in self.unchecked}  # A piece can have written several objects.
-            PIECES.labels('erased').inc(len(erased))
-            logger.info('event=go_session_audio outcome=erased pieces=%d relist=%s', len(erased), relist)
-            for key in erased:
-                if self.states.pop(key, None) == 'saved':
-                    self.counts['stored'] -= 1
+            self.erase(self.unchecked)
         self.unchecked = []
         return refusal, level
+
+    def settle(self, states: dict[str, str]) -> bool:
+        """Have workerd record these states. When it takes no more, what it never recorded of this save is erased."""
+        into = None if self.target == self.origin else self.target
+        if go_session.settle_audio(self.uid, self.session, states, finished=False, into=into):
+            self.unsettled = [(key, blob) for key, blob in self.unsettled if key not in states]
+            return True
+        if self.unsettled:
+            self.erase(self.unsettled)
+        return False
+
+    def erase(self, written: list[tuple[str, Any]]) -> None:
+        """Erase what this save wrote for these pieces: those generations only, never an object it found."""
+        with storage.audio_purge_gate(self.uid):
+            for _, blob in written:
+                try:
+                    audio_purge.delete_generation(blob)
+                except NotFound:
+                    pass  # Another erasure was first.
+        relist = self._relist()
+        erased = {key for key, _ in written}  # A piece can have written several objects.
+        PIECES.labels('erased').inc(len(erased))
+        logger.info('event=go_session_audio outcome=erased pieces=%d relist=%s', len(erased), relist)
+        for key in erased:
+            if self.states.pop(key, None) == 'saved':
+                self.counts['stored'] -= 1
+        self.unsettled = [(key, blob) for key, blob in self.unsettled if key not in erased]
 
     def _relist(self) -> str:
         """A save running beside this one may have listed what was just erased, and one listed object that is gone
@@ -474,7 +493,7 @@ class Save:
         # The shorter of two pieces with one start goes first: the longer then adds only the rest, if it is the same sound.
         for piece in sorted(pieces, key=lambda p: (p['capture_start'], p['capture_end'])):
             result = _save_piece(self, piece)
-            if result in REFUSED:
+            if result in REFUSED or result == 'left_out':
                 return self._moved() or result
             self.counts[result] += 1
             if result != 'failed':
@@ -485,7 +504,8 @@ class Save:
             if len(ready) >= BATCH and not self.dry_run:
                 if moved := self._moved():
                     return moved
-                go_session.settle_audio(self.uid, self.session, ready, finished=False)
+                if not self.settle(ready):
+                    return 'left_out'
                 self.states = {key: state for key, state in self.states.items() if key in waiting}
             advanced = advanced or result in FINAL
             if advanced and not self.dry_run and time.monotonic() >= self.deadline:
@@ -498,6 +518,12 @@ class Save:
             return moved
         if refusal:
             return refusal
+        # Before anything is listed: the person may have been put on the leave-out list during this save.
+        unsettled = {key for key, _ in self.unsettled}
+        written = {key: state for key, state in self.states.items() if key in unsettled}
+        if written and not self.settle(written):
+            return 'left_out'
+        self.states = {key: state for key, state in self.states.items() if key not in written}
         if self.obligation is not None and not self.counts['failed']:
             session_audio_purge_jobs.retire(self.obligation)
         published = self._publish()

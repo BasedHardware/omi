@@ -162,8 +162,10 @@ The pods share the limit by `audioSaver.replicas`: change the chart value, never
 `sum(increase(omi_go_audio_saver_spent_usd_total[1d]))` is the estimate; compare it with billing after the first day.
 
 A full claim reserves 48 of 64 places for sessions published in the last 24 hours. The rest go in retry order.
-At startup and hourly the sampler leader moves due retries forward to the oldest unsaved, unheld staging write
-over nine days old. That leaves five days under the 14-day rule. At the spending limit saves wait and stay owed.
+At startup and hourly the sampler leader moves due retries forward to the oldest unsaved, unheld staging write that has
+at most five days left under the staging rule (`batchobjects.StagingDays`). The first to expire move first, 10,000 at
+most per pass. A save that ended without an answer rests six hours first, so a few that never succeed can't take
+every place. At the spending limit saves wait and stay owed.
 
 **Prepare the leave-out Secret.** Refresh the approved file every 12 hours. Use UTF-8 with LF, at most 1 MiB.
 Start with `# version=1 generated_at=<UTC RFC3339> count=<N> body_sha256=<64 lowercase hex>`.
@@ -181,11 +183,23 @@ kubectl -n prod-omi-backend get secret playback-leave-out -o jsonpath='{.data.en
 ```
 
 Only workerd mounts the directory, read-only with mode 0440 for group 65532. Wait for projection on every pod.
-Compare `omi_go_batch_audio_leave_out_lines` and `omi_go_batch_audio_leave_out_age_seconds` across replicas.
-Each claim, page, hand-back and settlement reopens the file. A missing path, empty or invalid file, time over
-five minutes ahead or age over 36 hours means HTTP 503 and no new lease. Alerts warn above 30 hours and after
+Before the switch to `pull_listed`, with saving still `off`, every pod must already show the same
+`omi_go_batch_audio_leave_out_lines` and an `omi_go_batch_audio_leave_out_age_seconds` that matches the file.
+Each claim, page, hand-back and settlement reopens the file, in every mode. A missing path, empty or invalid file, time
+over five minutes ahead or age over 36 hours means HTTP 503 and no new lease, and counts in
+`omi_go_batch_audio_claim_refused_total` whichever of the four asked. Alerts warn above 30 hours and after
 10 minutes of continuing refusals. Pause the saver and replace the file if validation fails.
-Workerd accepts the saver's key only while it checks the list, so after a switch to `off` the calls of a running saver
+
+Keep refreshing the file as long as the chart names the Secret, also after a switch to `off`: saves handed to Python and
+sound a phone sends again still ask for their pages and settle here. Take the name out of `audioLeaveOutSecret` only when
+no lease and no such task is left. With the name set, saving can only be `off` or `pull_listed`.
+
+A recording is left out when its owner, its session, its conversation or the conversation a merge moved it to is
+listed. The save asks before its first upload and again before anything is listed for playback. If someone was put on the
+list meanwhile, it erases what it wrote and `workerd` had not recorded yet, and reports `left_out`. Under a legal hold
+nothing is erased. What an earlier save had recorded stays.
+
+Workerd accepts the saver's key only in `pull_listed`, so after a switch to `off` the calls of a running saver
 fail with 401 and count in its error metrics. Its sessions stay owed. Scale the saver to 0 first to avoid that.
 
 **Access of its service account, and nothing wider:**
@@ -213,9 +227,10 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    - a read of any database but `omi-uc1`
    - another Kubernetes account using this one
    - the new key on any other `workerd` route, and a wrong key on the four allowed ones
-2. Apply migration 025 first for builds containing #31000. Install `workerd`: `values-prod.yaml` names both Secrets
-   and leaves `intake.saveSessionAudio` at `off`, so nothing is claimed. The pods also start without the list. Wait for
-   all pods to use the new image.
+2. Apply migration 025 first for builds containing #31000. Install `workerd` before the Python services and the saver:
+   an older one refuses the field that names a merged conversation, and such a save fails and stays owed.
+   `values-prod.yaml` names both Secrets and leaves `intake.saveSessionAudio` at `off`, so nothing is claimed. The pods
+   also start without the list. Wait for all pods to use the new image.
 3. Trial: let the saver claim work by changing the running Deployment, not by an install. Without a saver nothing is
    claimed, as with `off`. This rolls the pods: go on only when they are healthy.
 

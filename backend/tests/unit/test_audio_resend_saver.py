@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from database.legal_holds import DestructiveOperationInProgress
+from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
 from tests.unit.test_audio_resend import SECOND, _deleted, _sound, phone  # noqa: F401
 from tests.unit.test_go_session_audio import CID, START, UID, world  # noqa: F401
 from utils.batch_pipeline import go_session_audio, resent_audio
@@ -39,6 +39,35 @@ def test_an_erasure_that_is_running_is_waited_for(phone, monkeypatch):
 
     monkeypatch.setattr(storage, 'owner_storage_write_gate', busy)
     assert phone.send() == 'later' and phone.asked == 1 and phone.world.stored == {}
+
+
+def test_sound_of_a_person_left_out_is_kept_on_the_phone(phone):
+    """workerd takes no more audio of the session. The phone keeps its files, because the person can leave the list."""
+    phone.world.listed = {CID}
+    assert phone.send() == 'later' and phone.asked == 1
+    assert phone.world.stored == {} and phone.world.projected == []
+    phone.world.listed = set()
+    assert phone.send() == 'stored' and len(phone.world.stored) == 2
+
+
+@pytest.mark.parametrize('held', [False, True])
+def test_a_person_put_on_the_list_during_the_upload(phone, held):
+    """What the save wrote is taken back. Under a legal hold nothing is erased, and the phone tries again."""
+    asked = iter([None, lambda: phone.world.listed.add(CID)])  # Before the first upload, and before the listing.
+
+    def settle():
+        if put := next(asked, None):
+            put()
+            if held:
+                rule = {'schema_version': 'legal_hold.v1', 'issuer': 'admin', 'active': True}
+                phone.world.client.rows[('legal_holds', UID)] = rule
+
+    phone.world.on_settle = settle
+    if held:
+        with pytest.raises(LegalHoldActive):
+            phone.send()
+    assert phone.send() == 'later' and phone.asked == 1
+    assert len(phone.world.stored) == (2 if held else 0) and phone.world.projected == []
 
 
 @pytest.mark.parametrize('busy, left', [(3, 0), (99, 1)])

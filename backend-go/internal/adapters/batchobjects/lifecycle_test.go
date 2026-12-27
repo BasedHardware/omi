@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,5 +51,24 @@ func TestStagingIncidentWindow(t *testing.T) {
 				t.Fatalf("want accepted=%t, got %v", tc.ok, err)
 			}
 		})
+	}
+}
+
+func TestStagingDaysMatchTheRule(t *testing.T) {
+	t.Parallel()
+	const bucket, prefix = "based-hardware-batch-pipeline-staging", "batch-pipeline/batch_pipeline_prod/session-staging/"
+	for _, now := range []time.Time{time.Date(2026, time.December, 21, 0, 0, 0, 0, time.UTC), time.Date(2026, time.December, 29, 0, 0, 0, 0, time.UTC), time.Date(2027, time.January, 27, 0, 0, 0, 0, time.UTC)} {
+		least, most := StagingDays(now)
+		longest := 0
+		for age := 1; age <= 60; age++ {
+			body := `{"lifecycle":{"rule":[{"action":{"type":"Delete"},"condition":{"age":` + strconv.Itoa(age) + `,"matchesPrefix":["` + prefix + `"]}}]}}`
+			resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
+			if validateStagingLifecycle(resp, bucket, prefix, now) == nil {
+				longest = age
+			}
+		}
+		if most != longest || least > most || least < 7 {
+			t.Fatalf("%s: %d to %d, the rule accepts at most %d", now, least, most, longest)
+		}
 	}
 }
