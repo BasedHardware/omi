@@ -14,7 +14,9 @@ from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgumen
 from google.cloud import firestore
 
 from config.firestore_size_limit import firestore_size_limit
+from database import rpc_deadline
 from database.people_generation import bump_people_generation
+from utils.other.portability_read import current_portability_read
 from database.document_ids import document_id_from_seed
 from database.firestore_transaction_retry import (
     FirestoreAborted,
@@ -303,6 +305,9 @@ def get_firestore_client() -> Any:
         with _firestore_client_lock:
             if _firestore_client is None:
                 _firestore_client = _build_firestore_client()
+    # Apply the export's deadline lazily, only when it actually needs a Firestore call.
+    if rpc_deadline.current() is not None and current_portability_read() is not None:
+        return rpc_deadline.bind_firestore_client(_firestore_client)
     return _firestore_client
 
 

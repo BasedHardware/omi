@@ -43,7 +43,7 @@ from database.firestore_read_origin import read_origin
 from database.go_queue_erase import ERASE_LEASE_SECONDS
 from services.users.go_queue_erase import go_queue_erase_required
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
-from services.users.data_export import iter_user_data_export, iter_user_data_export_streaming
+from services.users.data_export import ExportReadUnavailable, iter_user_data_export, iter_user_data_export_streaming
 from services.users.data_export_response import DataExportStreamingResponse
 from services.users.account_deletion import run_deletion_wipe_with_lease
 from routers.account_deletion import router as account_deletion_router
@@ -116,6 +116,7 @@ from models.users import (
     WebhookType,
     webhook_url_from_setting,
     UserSubscriptionResponse,
+    USER_DATA_EXPORT_RESPONSES,
     Subscription,
     SubscriptionPlan,
     SubscriptionStatus,
@@ -266,24 +267,6 @@ class UserWebhooksStatusResponse(BaseModel):
 
 class UserWebhookUrlResponse(BaseModel):
     url: Optional[str] = None
-
-
-class UserDataExportResponse(BaseModel):
-    profile: Dict[str, Any] = Field(default_factory=dict)
-    conversations: List[Dict[str, Any]] = Field(default_factory=list)
-    conversation_photo_manifest: List[Dict[str, Any]] = Field(default_factory=list)
-    frame_requests: List[Dict[str, Any]] = Field(default_factory=list)
-    frame_vision_receipts: List[Dict[str, Any]] = Field(default_factory=list)
-    conversation_keyframe_jobs: List[Dict[str, Any]] = Field(default_factory=list)
-    memories: List[Dict[str, Any]] = Field(default_factory=list)
-    memory_review_data: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
-    memory_ledger_data: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
-    jit_data: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
-    people: List[Dict[str, Any]] = Field(default_factory=list)
-    action_items: List[Dict[str, Any]] = Field(default_factory=list)
-    task_data: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
-    chat_messages: List[Dict[str, Any]] = Field(default_factory=list)
-    export_complete: Optional[bool] = None
 
 
 class OnboardingStateResponse(BaseModel):
@@ -2622,7 +2605,7 @@ class LlmUsageRecordResponse(BaseModel):
 
 # response_model omitted: this streams a chunked JSON document via StreamingResponse (not a single JSON object);
 # the responses= override documents the streamed shape in OpenAPI without enforcing response_model validation.
-@router.get('/v1/users/export', tags=['v1'], responses={200: {'model': UserDataExportResponse}})
+@router.get('/v1/users/export', tags=['v1'], responses=USER_DATA_EXPORT_RESPONSES)
 def export_all_user_data(
     stream: Annotated[
         bool,
@@ -2636,7 +2619,14 @@ def export_all_user_data(
     ] = False,
     uid: str = Depends(auth.get_current_user_uid),
 ):
-    """Export all user data for GDPR/CCPA compliance."""
+    """Export all user data for GDPR/CCPA compliance.
+
+    A complete stream ends with export_complete=true. A successful non-streaming file may omit that
+    field. export_omissions counts deliberate exclusions. With export_complete=false, export_issues
+    counts affected conversations and missing image files by reason. Each missing file counts
+    once even if several sections reference it. Never treat an incomplete file as a full download.
+    If export_error is present, discard the file and retry after retry_after_seconds.
+    """
     headers = {
         'Content-Disposition': 'attachment; filename="omi-export.json"',
         'Cache-Control': 'private, no-store',
@@ -2651,12 +2641,19 @@ def export_all_user_data(
         )
     # Iterator construction eagerly validates and spools the complete export,
     # including retained image bytes, before HTTP 200 and headers are committed.
-    return DataExportStreamingResponse(
-        uid,
-        iterator_factory=iter_user_data_export,
-        media_type='application/json',
-        headers=headers,
-    )
+    try:
+        return DataExportStreamingResponse(
+            uid,
+            iterator_factory=iter_user_data_export,
+            media_type='application/json',
+            headers=headers,
+        )
+    except ExportReadUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail='Could not verify conversation availability. Please try again.',
+            headers={'Retry-After': str(exc.retry_after), 'Cache-Control': 'private, no-store'},
+        ) from exc
 
 
 # ============================================================================

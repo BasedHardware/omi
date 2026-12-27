@@ -271,7 +271,9 @@ def test_memories_action_items_and_dsar_export_exclude_quarantined_and_suppresse
     monkeypatch.setattr(
         data_export,
         '_iter_user_subcollection',
-        lambda uid, coll: iter([{'id': f'{coll}-q', QUARANTINE_FIELD: True}, {'id': f'{coll}-ok'}]),
+        lambda uid, coll, *, marker_after=None: iter(
+            [{'id': f'{coll}-q', QUARANTINE_FIELD: True}, {'id': f'{coll}-ok'}]
+        ),
     )
     monkeypatch.setattr(data_export, '_iter_user_nested_subcollection', lambda uid, p, c: iter(()))
     monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])

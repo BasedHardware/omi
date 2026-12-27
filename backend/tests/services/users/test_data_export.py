@@ -48,7 +48,7 @@ def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
-        MagicMock(side_effect=lambda _uid, name: iter([{"id": f"{name}-1"}])),
+        MagicMock(side_effect=lambda _uid, name, *, marker_after=None: iter([{"id": f"{name}-1"}])),
     )
     monkeypatch.setattr(
         data_export,
@@ -123,7 +123,9 @@ def test_iter_user_data_export_includes_all_jit_history_collections(monkeypatch)
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
-        lambda _uid, name: iter([{"id": f"{name}-1"}]) if name in registry.section("jit_data") else iter([]),
+        lambda _uid, name, *, marker_after=None: (
+            iter([{"id": f"{name}-1"}]) if name in registry.section("jit_data") else iter([])
+        ),
     )
 
     payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
@@ -146,7 +148,7 @@ def test_iter_user_data_export_includes_review_and_correction_history(monkeypatc
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
-        lambda _uid, name: (
+        lambda _uid, name, *, marker_after=None: (
             iter([{"id": f"{name}-1", "status": "expired", "candidate": {"content": "portable"}}])
             if name in registry.section("memory_review_data")
             else iter([])
@@ -174,7 +176,7 @@ def test_iter_user_data_export_includes_retained_ledger_history(monkeypatch):
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
-        lambda _uid, name: (
+        lambda _uid, name, *, marker_after=None: (
             iter([{"id": f"{name}-1"}]) if name in registry.section("memory_ledger_data") else iter([])
         ),
     )
@@ -219,7 +221,7 @@ def test_iter_user_data_export_includes_frame_metadata_and_photo_bytes(monkeypat
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
-        lambda _uid, name: iter(
+        lambda _uid, name, *, marker_after=None: iter(
             [
                 {
                     "request_id": "frame-1",
@@ -374,7 +376,7 @@ def test_referenced_image_failure_is_raised_before_export_stream_is_returned(mon
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
-        lambda _uid, name: iter(
+        lambda _uid, name, *, marker_after=None: iter(
             [{"request_id": "frame-1", "state": "attached", "storage_id": "storage-1"}]
             if name == "frame_requests"
             else []
@@ -405,7 +407,9 @@ def test_retained_frame_without_storage_reference_fails_before_stream(monkeypatc
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
-        lambda _uid, name: iter([{"request_id": "frame-1", "state": state}]) if name == "frame_requests" else iter([]),
+        lambda _uid, name, *, marker_after=None: (
+            iter([{"request_id": "frame-1", "state": state}]) if name == "frame_requests" else iter([])
+        ),
     )
 
     with pytest.raises(data_export.PortabilityExportIncomplete, match="reference is missing or malformed"):
@@ -430,7 +434,7 @@ def test_terminal_frame_with_converged_cleanup_exports_metadata_despite_audit_st
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
-        lambda _uid, name: iter(
+        lambda _uid, name, *, marker_after=None: iter(
             [
                 {
                     "request_id": "frame-cleaned",
@@ -773,7 +777,7 @@ def test_frame_export_pulls_incrementally_instead_of_materializing_collection(mo
     monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
     pulled = 0
 
-    def rows(_uid, name):
+    def rows(_uid, name, *, marker_after=None):
         nonlocal pulled
         if name != "frame_requests":
             return iter([])

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import IO, Any, Collection, Iterable, Iterator, Mapping
 
-from database import _client as database_client
+from database import _client as database_client, rpc_deadline
 from utils.other.portability_read import (
     PortabilityReadContext,
     check_portability_read,
@@ -82,16 +82,32 @@ class PortabilityScopedIterator:
                 close()
 
 
+MARKER_PAGE_SIZE = 200
+
+
 def iter_user_subcollection(
     uid: str,
     collection_name: str,
     *,
     firestore_client: Any | None = None,
+    marker_after: str | None = None,
 ) -> Iterator[Mapping[str, Any]]:
     """Stream one user-owned primary collection without loading it in memory."""
 
     client = firestore_client if firestore_client is not None else database_client.get_firestore_client()
     collection = client.collection('users').document(uid).collection(collection_name)
+    if collection_name == 'deleted_conversations' and marker_after is not None:
+        left = rpc_deadline.remaining()
+        # Only a bounded account export requests marker pages. The cursor is the document name,
+        # independent of any id stored inside an older marker.
+        if left is None or left <= 0:
+            raise rpc_deadline.RpcDeadlineExceeded('Marker page deadline expired')
+        query = collection.select(['id']).order_by('__name__').limit(MARKER_PAGE_SIZE)
+        if marker_after:
+            query = query.start_after({'__name__': collection.document(marker_after)})
+        for snapshot in iter_portability_guarded(query.stream(retry=None, timeout=left)):
+            yield {'id': (snapshot.to_dict() or {}).get('id', snapshot.id), 'marker_cursor': snapshot.id}
+        return
     stream = iter_portability_guarded(collection.stream())
     try:
         for snapshot in stream:
