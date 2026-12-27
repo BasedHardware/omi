@@ -393,3 +393,19 @@ def test_plain_calendar_stops_at_page_cap_with_partial_note(calendar_tools, stor
 
     assert 'Device calendar search is partial' in result
     assert len(store.list_calls) == 10
+
+
+@pytest.mark.parametrize('recent', [False, True])
+def test_past_calendar_list_reports_unsearched_months(calendar_tools, recent):
+    events = [_google_event('Outside scan', _hour(-200 * 24))]
+    if recent:
+        events.append(_google_event('Recent meeting', _hour(-48)))
+    _google_connected(calendar_tools, events)
+
+    result = _run(calendar_tools, start_date=_hour(-365 * 24).isoformat(), end_date=_hour(-24).isoformat())
+
+    if recent:
+        assert 'Recent meeting' in result
+        assert '1 shown; more may exist' in result
+    else:
+        assert 'No calendar events found in the scanned portion of the range' in result
