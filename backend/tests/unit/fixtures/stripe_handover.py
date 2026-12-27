@@ -88,6 +88,7 @@ def owner(lane, store, monkeypatch):
     monkeypatch.setattr(payment.time, 'time', lambda: lane.now)
     lane.live = {sid: _event(name)['data']['object'] for sid, name in [('sub-a', 'update-a'), ('sub-b', 'renew-b')]}
     lane.reads = []
+    lane.read_timeout = False
     lane.listed = []
     lane.customers = {}
     lane.row = row
@@ -137,6 +138,8 @@ def owner(lane, store, monkeypatch):
 
     def retrieve(sid):
         lane.reads.append(sid)
+        if lane.read_timeout:
+            raise TimeoutError()
         return stripe.Subscription.construct_from(deepcopy(lane.live[sid]), 'fixture')
 
     def send(name, *, created=NOW):

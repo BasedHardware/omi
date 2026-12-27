@@ -486,22 +486,22 @@ def test_live_customer_must_agree_with_the_subscription(owner, invalid, monkeypa
     assert not owner.jobs
 
 
-def test_unverified_renewal_during_outage_cannot_extend_access_and_can_recover_via_task(owner, monkeypatch):
+def test_unverified_renewal_during_outage_cannot_extend_access_and_can_recover_via_task(owner):
     original = owner.row['subscription']['current_period_end']
-    with monkeypatch.context() as patch:
-        patch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
-        assert owner.send('renew-b') == 503
-        owner.now += 600
-        assert owner.send('delete-a') == 503
-        assert len(owner.jobs) == 2
-        assert owner.row['subscription']['current_period_end'] == original
-        assert not owner.row[HANDOVER_FIELD].get('hold')
+    owner.read_timeout = True
+    assert owner.send('renew-b') == 503
+    owner.now += 600
+    assert owner.send('delete-a') == 503
+    assert len(owner.jobs) == 2
+    assert owner.row['subscription']['current_period_end'] == original
+    assert not owner.row[HANDOVER_FIELD].get('hold')
+    owner.read_timeout = False
     assert owner.retry() == 200
     _assert_b(owner)
 
 
 @pytest.mark.parametrize('mode', ['unpaid', 'revoked', 'timeout', 'duplicate'])
-def test_hold_requires_unrevoked_payment_and_never_moves_forward(owner, monkeypatch, mode):
+def test_hold_requires_unrevoked_payment_and_never_moves_forward(owner, mode):
     if mode == 'unpaid':
         owner.live['sub-b']['latest_invoice']['status'] = 'open'
     assert owner.send('renew-b') == 200
@@ -511,7 +511,7 @@ def test_hold_requires_unrevoked_payment_and_never_moves_forward(owner, monkeypa
         owner.event['data']['object']['status'] = 'canceled'
         assert _post_webhook().status_code == 200
     owner.now = NOW + 600
-    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    owner.read_timeout = True
     assert owner.send('delete-a') == 503
     end = owner.row['subscription']['current_period_end']
     assert end == (NOW + 100 if mode in ('unpaid', 'revoked') else NOW + 86400)
@@ -521,16 +521,16 @@ def test_hold_requires_unrevoked_payment_and_never_moves_forward(owner, monkeypa
     assert len(owner.jobs) == 1
 
 
-def test_late_update_does_not_undo_hold_or_invalidate_queued_recovery(owner, monkeypatch):
+def test_late_update_does_not_undo_hold_or_invalidate_queued_recovery(owner):
     assert owner.send('renew-b') == 200
     owner.now += 600
     owner.live['sub-a'] = _event('delete-a')['data']['object']
-    with monkeypatch.context() as patch:
-        patch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
-        assert owner.send('delete-a') == 503
-        snapshot = deepcopy(owner.row)
-        assert owner.send('update-a', created=NOW - 1) == 200
-        assert owner.row == snapshot
+    owner.read_timeout = True
+    assert owner.send('delete-a') == 503
+    snapshot = deepcopy(owner.row)
+    assert owner.send('update-a', created=NOW - 1) == 200
+    assert owner.row == snapshot
+    owner.read_timeout = False
     assert owner.retry() == 200
     _assert_b(owner)
 
@@ -538,9 +538,9 @@ def test_late_update_does_not_undo_hold_or_invalidate_queued_recovery(owner, mon
 def test_task_does_not_write_if_disabled_during_provider_reads(owner, monkeypatch):
     assert owner.send('renew-b') == 200
     owner.live['sub-a'] = _event('delete-a')['data']['object']
-    with monkeypatch.context() as patch:
-        patch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
-        assert owner.send('delete-a', created=NOW - 600) == 503
+    owner.read_timeout = True
+    assert owner.send('delete-a', created=NOW - 600) == 503
+    owner.read_timeout = False
     before = deepcopy(owner.row)
 
     def disable(cid):
@@ -647,18 +647,18 @@ def test_schedule_arrives_before_terminal_notification(owner, monkeypatch, statu
         {'post_payment_credit_notes_amount': 100},
     ],
 )
-def test_unproven_payment_cannot_support_continuity(owner, monkeypatch, invalid):
+def test_unproven_payment_cannot_support_continuity(owner, invalid):
     owner.live['sub-b']['latest_invoice'].update(invalid)
     assert owner.send('renew-b') == 200
     assert owner.row[HANDOVER_FIELD]['candidates'][0]['paid_until'] == 0
     owner.now += 600
-    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    owner.read_timeout = True
     assert owner.send('delete-a') == 503
     assert len(owner.jobs) == 1 and not owner.row[HANDOVER_FIELD].get('hold')
 
 
 @pytest.mark.parametrize('status', ['past_due', 'unpaid', 'paused', 'incomplete'])
-def test_negative_renewal_removes_continuity_proof(owner, monkeypatch, status):
+def test_negative_renewal_removes_continuity_proof(owner, status):
     assert owner.send('renew-b') == 200
     owner.event = _event('renew-b', created=NOW + 20)
     owner.event['id'] = 'evt-unpaid'
@@ -666,7 +666,7 @@ def test_negative_renewal_removes_continuity_proof(owner, monkeypatch, status):
     assert _post_webhook().status_code == 200
     assert owner.row[HANDOVER_FIELD]['candidates'][0]['paid_until'] == 0
     owner.now += 600
-    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    owner.read_timeout = True
     assert owner.send('delete-a') == 503
     assert owner.row['subscription']['current_period_end'] == NOW + 100
 
@@ -700,13 +700,13 @@ def test_invoice_and_charge_are_retrieved_and_matched(owner, monkeypatch, invali
 
 
 @pytest.mark.parametrize('when', ['before', 'after'])
-def test_evidence_does_not_carry_across_a_change_to_a_higher_tier(owner, monkeypatch, when):
+def test_evidence_does_not_carry_across_a_change_to_a_higher_tier(owner, when):
     if when == 'before':
         owner.row['subscription']['plan'] = PlanType.architect
     assert owner.send('renew-b') == 200
     owner.row['subscription']['plan'] = PlanType.architect
     owner.now += 600
-    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    owner.read_timeout = True
     assert owner.send('delete-a') == 503
     assert owner.row['subscription']['current_period_end'] == NOW + 100
 
@@ -750,14 +750,14 @@ def _holds():
     }
 
 
-def _begin_hold(owner, monkeypatch, duration=172800):
+def _begin_hold(owner, duration=172800):
     owner.live['sub-b']['current_period_end'] = NOW + duration
     assert owner.send('renew-b') == 200
     owner.now = NOW + 600
     owner.live['sub-a'] = _event('delete-a')['data']['object']
-    with monkeypatch.context() as patch:
-        patch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
-        assert owner.send('delete-a') == 503
+    owner.read_timeout = True
+    assert owner.send('delete-a') == 503
+    owner.read_timeout = False
     return sorted(owner.checks.values(), key=lambda x: x['due'])
 
 
@@ -765,7 +765,7 @@ def _begin_hold(owner, monkeypatch, duration=172800):
 def test_hold_alarm_and_expiry_are_independent_of_stripe_delivery(owner, monkeypatch, guarded):
     owner.checkout_store.rows[BINDING]['enabled'] = guarded
     before = _holds()
-    hour, expiry = _begin_hold(owner, monkeypatch)
+    hour, expiry = _begin_hold(owner)
     started = owner.now
 
     class Clock(datetime):
@@ -777,7 +777,7 @@ def test_hold_alarm_and_expiry_are_independent_of_stripe_delivery(owner, monkeyp
     assert (hour['due'], expiry['due']) == (started + 3600, started + 86400)
     assert owner.row['subscription']['current_period_end'] == started + 86400
     assert _holds()['started'] == before['started'] + 1
-    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    owner.read_timeout = True
     owner.now = started + 3599
     assert owner.send('delete-a') == 503
     assert owner.retry(check=hour) == 503
@@ -808,9 +808,9 @@ def test_hold_alarm_and_expiry_are_independent_of_stripe_delivery(owner, monkeyp
 
 
 @pytest.mark.parametrize('delay', [30, 3600, 86401])
-def test_hold_observer_never_pages_a_recovered_binding(owner, monkeypatch, delay):
+def test_hold_observer_never_pages_a_recovered_binding(owner, delay):
     before = _holds()
-    hour, expiry = _begin_hold(owner, monkeypatch)
+    hour, expiry = _begin_hold(owner)
     owner.now += delay
     assert owner.retry() == 200
     _assert_b(owner)
@@ -820,9 +820,9 @@ def test_hold_observer_never_pages_a_recovered_binding(owner, monkeypatch, delay
     assert _holds() == {**before, 'started': before['started'] + 1, final: before[final] + 1}
 
 
-def test_short_paid_term_only_queues_its_actual_expiry(owner, monkeypatch):
+def test_short_paid_term_only_queues_its_actual_expiry(owner):
     before = _holds()
-    (expiry,) = _begin_hold(owner, monkeypatch, 1900)
+    (expiry,) = _begin_hold(owner, 1900)
     assert expiry['due'] == NOW + 1900 == owner.row['subscription']['current_period_end']
     owner.now += 1300
     assert owner.retry(check=expiry) == 200
@@ -830,8 +830,8 @@ def test_short_paid_term_only_queues_its_actual_expiry(owner, monkeypatch):
 
 
 @pytest.mark.parametrize('change', ['disabled', 'deletion', 'transfer', 'replay', 'binding'])
-def test_hold_observation_is_bound_to_the_original_term(owner, monkeypatch, change):
-    hour, _ = _begin_hold(owner, monkeypatch)
+def test_hold_observation_is_bound_to_the_original_term(owner, change):
+    hour, _ = _begin_hold(owner)
     before = _holds()
     if change == 'disabled':
         owner.checkout_store.rows[HANDOVER]['disabled'] = True
@@ -849,9 +849,9 @@ def test_hold_observation_is_bound_to_the_original_term(owner, monkeypatch, chan
     assert _holds() == before and owner.row == state
 
 
-def test_lost_at_downgrade_and_expiration_cannot_be_counted_twice(owner, monkeypatch):
+def test_lost_at_downgrade_and_expiration_cannot_be_counted_twice(owner):
     before = _holds()
-    hour, expiry = _begin_hold(owner, monkeypatch)
+    hour, expiry = _begin_hold(owner)
     owner.live['sub-b']['status'] = 'canceled'
     assert owner.retry() == 200
     assert owner.row['subscription']['plan'] == PlanType.basic
@@ -871,7 +871,7 @@ def test_missing_checkpoint_is_repaired_without_moving_first_deadline(owner, mon
 
     with monkeypatch.context() as patch:
         patch.setattr(cloud_tasks, 'enqueue_named_task', failed)
-        queued = _begin_hold(owner, monkeypatch)
+        queued = _begin_hold(owner)
         assert [c['due'] - owner.now for c in queued] == ([t for t in (3600, 86400) if t != missing] if missing else [])
     first = owner.now
     assert (
@@ -879,7 +879,7 @@ def test_missing_checkpoint_is_repaired_without_moving_first_deadline(owner, mon
     )
     assert len(owner.jobs) == 1
     owner.now += 120
-    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    owner.read_timeout = True
     assert owner.send('delete-a') == 503
     assert sorted(c['due'] for c in owner.checks.values()) == [first + 3600, first + 86400]
 
@@ -898,13 +898,13 @@ def test_hold_alert_rule_is_staged_and_has_no_account_dimension():
         assert {s.labels['reason'] for s in metric.samples} == {'overdue', 'lost', 'enqueue_error'}
 
 
-def test_shortened_evidence_replaces_expiry_but_cannot_restart_the_hold(owner, monkeypatch):
+def test_shortened_evidence_replaces_expiry_but_cannot_restart_the_hold(owner):
     before = _holds()
-    hour, old_expiry = _begin_hold(owner, monkeypatch)
+    hour, old_expiry = _begin_hold(owner)
     started = owner.now
     candidate = owner.row[HANDOVER_FIELD]['candidates'][0]
     candidate['paid_until'] = started + 7200
-    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    owner.read_timeout = True
     owner.now += 60
     assert owner.send('delete-a') == 503
     assert owner.row['subscription']['current_period_end'] == started + 7200
