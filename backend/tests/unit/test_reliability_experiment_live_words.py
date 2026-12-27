@@ -636,9 +636,16 @@ async def test_fallback_short_sessions_accumulate_daily_budget_on_shutdown(fallb
 
 
 async def test_fallback_daily_budget_redis_read_error_fails_closed(fallback, monkeypatch):
-    broken = AsyncMock()
-    broken.get = AsyncMock(side_effect=RuntimeError('redis down'))
-    monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=broken))
+    redis = FakeAsyncRedis()
+    real_eval = redis.eval
+
+    async def broken_eval(script, numkeys, *args):
+        if script == module._DAILY_BUDGET_ADMIT:
+            raise RuntimeError('redis down')
+        return await real_eval(script, numkeys, *args)
+
+    monkeypatch.setattr(redis, 'eval', broken_eval)
+    monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=redis))
 
     phone = Phone()
     with pytest.raises(WebSocketException) as error:
@@ -646,3 +653,25 @@ async def test_fallback_daily_budget_redis_read_error_fails_closed(fallback, mon
     assert error.value.code == 1013
     assert not phone.accepted
     fallback.dial.assert_not_awaited()
+
+
+async def test_fallback_daily_budget_charge_error_stops_session_fail_closed(fallback, monkeypatch):
+    redis = FakeAsyncRedis()
+    real_eval = redis.eval
+
+    async def fail_on_consume(script, numkeys, *args):
+        if script == module._DAILY_BUDGET_CONSUME:
+            raise RuntimeError('redis write failed')
+        return await real_eval(script, numkeys, *args)
+
+    monkeypatch.setattr(redis, 'eval', fail_on_consume)
+    monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=redis))
+
+    phone = Phone()
+    task = start(phone)
+    phone.audio()
+    await until(lambda: fallback.raw.send.called)
+    session = module._sessions[('owner', module.device_key(phone))]
+    session.provider_opened_at -= 12
+    await asyncio.wait_for(task, timeout=2)
+    assert phone.closed == (1013, 'budget_unavailable')
