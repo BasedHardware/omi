@@ -195,13 +195,13 @@ def _unplaced(line, allocator):
     """A kept line without a named speaker shows no numbered voice beside the final transcript's own."""
     if line.get('is_user') or line.get('person_id') or line.get('speaker_label_source') in {'manual', 'carried'}:
         return line
-    line = {
-        **line,
-        'speaker': f"BATCH_UNASSIGNED_{line['id']}",
-        'speaker_id': -1,
-        'speaker_identity_status': 'ambiguous',
-        'speaker_match_source': 'batch_abstention',
-    }
+    line = dict(line)
+    line.update(
+        speaker=f"BATCH_UNASSIGNED_{line['id']}",
+        speaker_id=-1,
+        speaker_identity_status='ambiguous',
+        speaker_match_source='batch_abstention',
+    )
     allocator.assign(line)
     return line
 
