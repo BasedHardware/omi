@@ -208,7 +208,7 @@ void main() {
   bool? pendingSaid; // Instead of what goes with the status.
   late void Function() onErase; // "Erase my account now" is accepted.
   var onlyFirstQuestions = false; // The question right before erasing gets no answer.
-  Completer<void>? holdStatus, holdRestore;
+  Completer<void>? holdStatus, holdRestore, holdErase;
   var restoreFails = false;
   void Function()? afterStatus; // Once, when an answer is on its way.
 
@@ -309,6 +309,7 @@ void main() {
             {'pending_deletion': pending, 'status': said, 'wipe_at': pending ? wipeAt.toIso8601String() : null}));
       } else if (request.uri.path == '/v1/users/delete-account') {
         expectSync(jsonDecode(await utf8.decodeStream(request)), {'erase_now': true});
+        await holdErase?.future;
         onErase();
         if (standing[_asked] == _held) response.statusCode = 403;
         response.write(jsonEncode({'status': 'ok', 'message': '', 'pending_deletion': false, 'wipe_at': null}));
@@ -346,7 +347,7 @@ void main() {
       requests = [];
       expiredSent = 0;
       onlyFirstQuestions = false;
-      holdStatus = holdRestore = null;
+      holdStatus = holdRestore = holdErase = null;
       restoreFails = false;
       afterStatus = null;
       deletionAnswerClock = DateTime.now;
@@ -842,6 +843,54 @@ void main() {
       });
     }
 
+    for (final redrawn in [false, true]) {
+      check(
+          '"Restore my account" tapped while the deletion is being finished: only that${redrawn ? ', also redrawn' : ''}',
+          (tester) async {
+        await openApp(tester);
+        await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+        await tester.tap(find.byKey(const Key('finish_deleting')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('finish_deleting_confirm')));
+        await tester.pumpAndSettle();
+        final erasing = holdErase = Completer<void>();
+        await tester.tap(find.text('Erase my account now').last);
+        final restore = find.byKey(const Key('restore_my_account'));
+        var taps = 0;
+        Future<bool> tapped(bool Function() done) async {
+          if (done()) return true;
+          if (restore.evaluate().isNotEmpty) {
+            await tester.tap(restore, warnIfMissed: false);
+            taps++;
+          }
+          return false;
+        }
+
+        for (var i = 0; i < 400 && !await tapped(() => requests.last.endsWith('delete-account')); i++) {
+          await until(tester, () => false, tries: 1);
+        }
+        expect(requests.last, endsWith('delete-account'));
+        if (redrawn) await openApp(tester, again: true);
+        final before = taps;
+        for (var i = 0; i < 60; i++) {
+          await tapped(() => false);
+          await until(tester, () => false, tries: 1);
+        }
+        expect(taps - before, 60);
+        await expectKept(tester); // The server has not answered yet.
+        erasing.complete();
+        final answered = taps;
+        for (var i = 0; i < 600 && !await tapped(() => finished > 0); i++) {
+          await until(tester, () => false, tries: 1);
+        }
+        expect(taps, greaterThan(answered));
+        await until(tester, () => false, tries: 40);
+        expect([finished, ...let], [1]);
+        expect(requests.where((request) => request.endsWith('restore-account')), isEmpty);
+        await expectErased(tester);
+      });
+    }
+
     check('the account works again while a question is open: it opens only once the question is closed',
         (tester) async {
       final held = await openWithAnswerOnItsWay(tester, 'cancelled');
@@ -1113,6 +1162,54 @@ void main() {
       await until(tester, () => finished > 0);
       await expectErased(tester);
     });
+
+    for (final (said, restarted) in [('pending_deletion', true), ('pending', false), (null, false), (null, true)]) {
+      check(
+          '"Restore my account", then deleted again ${restarted ? 'after a start' : 'at once'}, '
+          'the server says ${said ?? 'nothing before the next start'}: finished once', (tester) async {
+        await drive(tester, () => putOffDeletion(_asked, SharedPreferencesUtil().authToken, _first));
+        standing[_asked] = 'failed'; // Unclear: the restore page.
+        await openApp(tester);
+        await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('restore_my_account')));
+        await until(tester, () => let.isNotEmpty);
+        expect([finished, ...let], [0, 'restored']);
+        expect(requests.where((request) => request.endsWith('restore-account')), hasLength(1));
+        await expectKept(tester);
+        if (restarted) {
+          await drive(tester, coldStart);
+          await openApp(tester);
+          await until(tester, () => find.text('product').evaluate().isNotEmpty);
+          expect((finished, deletionPutOff), (0, false));
+          await expectKept(tester);
+        }
+
+        // The same sign-in, another request.
+        date = _second;
+        standing[_asked] = said;
+        await ask(tester);
+        await drive(tester, () async => token = await tokenToDelete()); // As the page does; it can be gone by then.
+        asked = accountToDelete();
+        accept(_second);
+        if (said == null) {
+          await until(tester, () => cleared && statusAsked.length > 3);
+          expect(deletionPutOff, isTrue);
+          await expectKept(tester);
+          await drive(tester, coldStart);
+          await openApp(tester);
+          await until(tester, () => find.byKey(const Key('deletion_status_retry')).evaluate().isNotEmpty);
+          await expectKept(tester);
+          standing[_asked] = 'pending_deletion';
+          await tester.pump(putOffDeletionRepeat);
+          await until(tester, () => finished > 0);
+          expect([finished, ...let], [1]);
+        } else {
+          await until(tester, () => cleared);
+        }
+        await expectErased(tester);
+      });
+    }
 
     check('put off, then active: the app opens, and a later deletion is the person\'s choice again', (tester) async {
       await drive(tester, () => putOffDeletion(_asked, SharedPreferencesUtil().authToken, _first));
