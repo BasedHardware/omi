@@ -202,7 +202,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
           (chunk: MessageChunk) => {
             // Chunks that arrive after the reader moved to another thread
             // belong to the thread they were requested for, not this one.
-            if (!isCurrent() || !sameAccount()) return;
+            if (!isCurrent() || !sameAccount() || completed) return;
             switch (chunk.type) {
               case 'think':
                 setCurrentThinking((prev) => prev + chunk.text);
@@ -254,6 +254,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
         }
       } catch (err) {
         if (!isCurrent() || !sameAccount()) return false;
+        if (completed) return !failed;
         failed = true;
         console.error('Failed to send message:', err);
         setError(err instanceof Error ? err.message : 'Failed to send message');

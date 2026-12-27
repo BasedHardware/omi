@@ -329,6 +329,20 @@ describe('useChat sendMessage acceptance', () => {
     expect(result.current.error).toBeNull();
   });
 
+  it('keeps a completed reply accepted if the connection resets after done', async () => {
+    vi.mocked(sendMessageStream).mockImplementationOnce(async (_, emit) => {
+      emit({ type: 'data', text: 'draft' });
+      emit({ type: 'done', text: '', message: aiMessage('reply', 'final') });
+      throw new Error('reset');
+    });
+    const { result } = renderHook(() => useChat());
+    await act(async () => {
+      expect(await result.current.sendMessage('hello')).toBe(true);
+    });
+    expect(result.current.messages.map((row) => row.text)).toEqual(['hello', 'final']);
+    expect(result.current.error).toBeNull();
+  });
+
   it('resolves true when the stream completes without an error chunk', async () => {
     vi.mocked(sendMessageStream).mockImplementation((async (
       _text: string,
