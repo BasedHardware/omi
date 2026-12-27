@@ -802,13 +802,17 @@ def test_retained_version_owner_and_record_type_fences(retained_case):
     assert c.objects
 
 
-def test_daily_recheck_resumes_after_interrupted_owner_pass(retained_case, monkeypatch):
+def test_daily_recheck_resumes_after_interrupted_owner_pass(retained_case, monkeypatch, authority):
     c = retained_case
     c.disabled.return_value = True
     c.fault.path = c.row['audio_path']
     c.module._check([c.snap], 'synthetic')
     assert c.fault.path in c.objects
     c.fault.path = None
+    # A lost GCS response keeps the gate until the original request can no longer land.
+    c.module._check([c.snap])
+    assert c.row['audio_path'] in c.objects
+    _expire(authority)
     client = Mock()
     cursor = client.collection.return_value.document.return_value
     progress = cursor.get.return_value
@@ -823,3 +827,37 @@ def test_daily_recheck_resumes_after_interrupted_owner_pass(retained_case, monke
     assert progress.to_dict()['completed']
     c.module.daily_page()
     page.assert_called_once()
+
+
+def test_owner_recheck_uses_only_own_sources_and_retries_unknown_choices(retained_case, monkeypatch):
+    c = retained_case
+    query = Mock()
+    query.where.return_value.limit.return_value.stream.return_value = [c.snap]
+    monkeypatch.setattr(c.module.cap_hold, 'holds', lambda uid: query)
+    c.disabled.side_effect = RuntimeError('unreadable')
+    c.module.recheck_owner('synthetic')
+    assert c.objects
+    assert query.where.call_args.kwargs['filter'].field_path == 'state'
+    c.disabled.side_effect = None
+    c.deleted.return_value = {'a', 'b'}
+    c.module.recheck_owner('other', 'b')
+    assert c.objects
+    c.module.recheck_owner('synthetic', 'b')
+    assert not c.objects
+    f = query.where.call_args.kwargs['filter']
+    assert (f.field_path, f.op_string, f.value) == ('retained_conversation_ids', 'array_contains', 'b')
+
+
+def test_daily_cursor_does_not_skip_unvisited_rows(retained_case, monkeypatch):
+    c = retained_case
+    client = Mock()
+    cursor = client.collection.return_value.document.return_value
+    cursor.get.return_value.to_dict.return_value = {}
+    second = Mock()
+    second.reference.path = 'users/synthetic/stt_cap_holds/h2'
+    monkeypatch.setattr(c.module, 'SECONDS', 0)
+    monkeypatch.setattr(c.module.store, 'page', lambda *a, **kw: [c.snap, second])
+    monkeypatch.setattr(c.module.cap_hold, 'get_firestore_client', lambda: client)
+    c.module.daily_page()
+    assert cursor.update.call_args.args[0] == {'after': c.snap.reference.path, 'completed': None}
+    second.to_dict.assert_not_called()

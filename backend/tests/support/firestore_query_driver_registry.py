@@ -4949,6 +4949,13 @@ _add(
 
 _add(
     DriverEntry(
+        'utils.sync.retained_sources.owner_rows',
+        base={'uid': UID},
+        domains={'conversation_id': [None, 'c1']},
+    )
+)
+_add(
+    DriverEntry(
         'utils.sync.cap_hold.pending_holds',
         base={'uid': UID},
         neutrals={'limit': (10, 'bounded recovery page; does not affect filters')},
@@ -5354,7 +5361,7 @@ _add(
         'database.cap_hold_redrive.page',
         neutrals={'limit': _LIMIT},
         domains={
-            'kind': ['choices', 'staging', 'cleanup', 'handoff'],
+            'kind': ['choices', 'staging', 'cleanup', 'handoff', 'retained'],
             'after': [None, 'users/synthetic/processing_backlog/current'],
         },
     )
@@ -5363,7 +5370,7 @@ _add(
     DriverEntry(
         'database.cap_hold_redrive.discover',
         neutrals={'limit': _LIMIT},
-        domains={'kind': ['choices', 'staging', 'cleanup', 'handoff']},
+        domains={'kind': ['choices', 'staging', 'cleanup', 'handoff', 'retained']},
     )
 )
 _add(

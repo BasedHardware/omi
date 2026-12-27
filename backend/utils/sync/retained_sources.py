@@ -110,14 +110,17 @@ def _check(rows, owner=None):
     return last
 
 
+def owner_rows(uid, conversation_id):
+    field = firestore.FieldFilter('state', '==', 'retained')
+    if conversation_id:
+        field = firestore.FieldFilter('retained_conversation_ids', 'array_contains', conversation_id)
+    return list(cap_hold.holds(uid).where(filter=field).limit(50).stream(timeout=10))
+
+
 def recheck_owner(uid, conversation_id=None):
     """Best effort after the response. The daily rotation catches failures and overflow."""
     try:
-        field = firestore.FieldFilter('state', '==', 'retained')
-        if conversation_id:
-            field = firestore.FieldFilter('retained_conversation_ids', 'array_contains', conversation_id)
-        rows = cap_hold.holds(uid).where(filter=field).limit(50).stream(timeout=10)
-        _check(rows, uid)
+        _check(owner_rows(uid, conversation_id), uid)
     except Exception:
         logger.warning('event=cap_retained_recheck trigger=owner outcome=deferred')
 
