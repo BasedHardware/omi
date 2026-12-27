@@ -77,7 +77,11 @@ func TestRepeatedPrivacyNoticeSkipsPublishedHistory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = tx.Rollback(ctx) }()
+			t.Cleanup(func() {
+				if rollbackErr := tx.Rollback(context.Background()); rollbackErr != nil {
+					t.Error(rollbackErr)
+				}
+			})
 			var key string
 			if err = tx.QueryRow(ctx, "SELECT chunk_key FROM session_chunks WHERE staging_purge_at IS NOT NULL FOR UPDATE").Scan(&key); err != nil {
 				t.Fatal(err)
