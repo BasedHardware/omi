@@ -17,6 +17,7 @@ import 'package:omi/services/experiments/watch_copy_dedupe.dart';
 import 'package:omi/utils/batch_recording.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+import 'android_recording_publication.dart';
 import 'legacy_recording_owners.dart';
 import 'native_custody_diagnostics.dart';
 import 'native_recording_directory.dart';
@@ -135,6 +136,11 @@ Future<File?> recoverLegacyBatchPart(File part, LegacyRecordingOwners owners, St
       return null;
     }
     if (prefix.bytes < after.size) {
+      if (Platform.isAndroid || Platform.isLinux) {
+        final published =
+            await publishAndroidRecording(part, target, verifiedOwner: uid, torn: (bytes: prefix.bytes, stat: before));
+        return published ? target : null;
+      }
       final handle = await part.open(mode: FileMode.append);
       try {
         if (await handle.length() != after.size) return null;
@@ -144,7 +150,7 @@ Future<File?> recoverLegacyBatchPart(File part, LegacyRecordingOwners owners, St
         await handle.close();
       }
     }
-    return await available() && await publishNativeFile(part, target) ? target : null;
+    return await available() && await publishNativeFile(part, target, verifiedOwner: uid) ? target : null;
   } on FileSystemException {
     return null;
   }

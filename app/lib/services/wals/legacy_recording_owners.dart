@@ -7,26 +7,24 @@ import 'package:uuid/uuid.dart';
 
 import 'package:omi/utils/off_ui_isolate.dart';
 
+import 'android_recording_publication.dart';
 import 'native_custody_diagnostics.dart';
 import 'native_recording_sign_in.dart';
 
-// A plain File.rename can replace another scan's winner. Darwin has an
-// exclusive rename. On Android link the same inode first to retain birth time.
+// A plain File.rename can replace another scan's winner.
 final _renameExclusive = DynamicLibrary.process().lookupFunction<Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Uint32),
     int Function(Pointer<Utf8>, Pointer<Utf8>, int)>('renamex_np');
-final _link = DynamicLibrary.process()
-    .lookupFunction<Int32 Function(Pointer<Utf8>, Pointer<Utf8>), int Function(Pointer<Utf8>, Pointer<Utf8>)>('link');
 
-Future<bool> publishNativeFile(File source, File destination) async {
-  final darwin = Platform.isIOS || Platform.isMacOS;
+Future<bool> publishNativeFile(File source, File destination, {String? verifiedOwner}) async {
+  if (!Platform.isIOS && !Platform.isMacOS) {
+    return publishAndroidRecording(source, destination, verifiedOwner: verifiedOwner);
+  }
   try {
-    final published = using((arena) {
+    return using((arena) {
       final from = source.path.toNativeUtf8(allocator: arena), to = destination.path.toNativeUtf8(allocator: arena);
       const renameExcl = 0x04;
-      return darwin ? _renameExclusive(from, to, renameExcl) == 0 : _link(from, to) == 0;
+      return _renameExclusive(from, to, renameExcl) == 0;
     });
-    if (published && !darwin) await source.delete();
-    return published;
   } on ArgumentError {
     return false;
   }
