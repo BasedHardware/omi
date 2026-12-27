@@ -175,6 +175,39 @@ def test_a_text_whose_job_started_since_it_was_read_is_not_erased(user, no_hold,
     assert words(user) == ['opening', 'ending']
 
 
+def test_a_text_sent_long_after_its_recording_changes_nothing_its_owner_did(user, monkeypatch):
+    """One conversation of the recording was deleted since, one corrected, and one left alone."""
+    for name in ('_sync_search', 'sync_conversations', 'sync_transcript_chunks'):
+        monkeypatch.setattr(review_transcript_changes, name, lambda *_, **__: None)
+    client, rows = _client.get_firestore_client(), user.collection('conversations')
+    parts = {'card': 0, 'corrected': 60, 'kept': 120}
+    spans = {
+        key: {'start': START + timedelta(seconds=at), 'end': START + timedelta(seconds=at + 60)}
+        for key, at in parts.items()
+    }
+    claims = [{'conversation_id': key, **span} for key, span in spans.items()]
+    rows.document('recording').update({'claims': claims, 'finished_at': spans['kept']['end']})
+    for key in ('corrected', 'kept'):
+        times = {'started_at': spans[key]['start'], 'finished_at': spans[key]['end']}
+        rows.document(key).set({**stored(user, 'card'), 'id': key, **times})
+    delete_card(user)
+    edited = review_transcript_changes.edit_user_segment(
+        user.id, 'corrected', 'first', 'Hi John', firestore_client=client
+    )
+    assert edited == 'ok'
+    heard = [{'id': key, 'text': key, 'start': at + 5.0, 'end': at + 9.0} for key, at in parts.items()]
+
+    removed = removed_speech(client, user.id, 'recording')
+    untouched = [passage for passage in heard if removed.spares(passage)]
+    assert [passage['text'] for passage in untouched] == ['kept']
+    with pytest.raises(RecordingTextRefused):
+        upload(user, *heard)
+    assert upload(user, *untouched) and not upload(user, *untouched)
+    assert words(user) == ['kept']
+    [line] = conversations_db.get_conversation(user.id, 'corrected')['transcript_segments']
+    assert line['text'] == 'Hi John'
+
+
 def test_a_respelled_word_counts_until_its_owner_takes_it_back(user, monkeypatch):
     for name in ('_sync_search', 'sync_conversations', 'sync_transcript_chunks'):
         monkeypatch.setattr(review_transcript_changes, name, lambda *_, **__: None)

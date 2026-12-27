@@ -491,6 +491,35 @@ def test_words_nobody_removed_are_stored_and_the_client_is_never_told_that_all_w
     assert caplog.text.count('from_segments_text_partial') == 2 + inline
 
 
+@pytest.mark.parametrize('inline', [True, False], ids=['inline', 'durable'])
+def test_a_text_sent_long_after_its_recording_changes_nothing_its_owner_did(store, client, request, inline):
+    """A Mac that had given up sends again after an update. Since then one part was deleted and one corrected."""
+    if inline:
+        request.getfixturevalue('byok')
+        developer.process_conversation.side_effect = lambda _uid, _language, conversation, **_kwargs: conversation
+    store.after_admit = lambda _conversation_id: store.finish()
+    claims = [_claim('corrected', 40, 80), _claim('kept', 80, 120)]
+    corrected = {'transcript_segments': [_passage('as its owner wrote it', 0.0, 5.0)], **CORRECTED}
+    store.rows = {
+        'session-1': _recording(claims=claims, deleted_spans=[_claim('removed', 0, 40)]),
+        'corrected': corrected,
+    }
+    store.tombstones = {'removed': {}}
+    before = copy.deepcopy(store.rows)
+    heard = [_passage('deleted', 0.0, 5.0), _passage('as it was heard', 45.0, 50.0), _passage('untouched', 85.0, 90.0)]
+
+    assert _not_stored(client.post(PATH, json=_body(transcript_segments=heard)))
+    after = copy.deepcopy(store.rows)
+    [upload] = [after[key] for key in after.keys() - before.keys()]
+    assert _words(upload) == ['untouched']
+    assert {key: after[key] for key in before} == before
+
+    if inline:
+        store.rows[upload['id']]['status'] = after[upload['id']]['status'] = ConversationStatus.completed
+    assert all(_not_stored(client.post(PATH, json=_body(transcript_segments=heard))) for _ in range(3))
+    assert store.rows == after
+
+
 def test_a_passage_that_crosses_the_edge_of_a_cut_stays_with_the_client(store, client):
     """Its words can't be told apart, and one that only touches the edge has none of them."""
     store.rows['session-1'] = CUT
