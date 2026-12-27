@@ -135,6 +135,32 @@ final class TasksStoreOwnerBoundaryTests: XCTestCase {
   }
 
   @MainActor
+  func testEmptyUnfinishedNoDeadlinePageOffersRetry() async {
+    let store = TasksStore.shared
+    await prepareOwnerBoundaryTest(store: store)
+    var operations = TasksStore.OwnerBoundOperations(
+      fetchIncompleteSurface: { _ in
+        .init(datedTasks: [], noDeadlineTasks: [], hasMoreNoDeadline: true)
+      },
+      syncPage: { _, _, _ in },
+      loadIncomplete: { _ in [] }
+    )
+
+    await store.loadIncompleteTasks(allowInitialReconciliation: false, operations: operations)
+
+    XCTAssertNotNil(store.incompleteError)
+    XCTAssertFalse(store.hasLoadedIncompleteTasks)
+
+    operations.fetchIncompleteSurface = { _ in
+      .init(datedTasks: [], noDeadlineTasks: [], hasMoreNoDeadline: false)
+    }
+    await store.loadIncompleteTasks(allowInitialReconciliation: false, operations: operations)
+
+    XCTAssertNil(store.incompleteError)
+    XCTAssertTrue(store.hasLoadedIncompleteTasks)
+  }
+
+  @MainActor
   func testNoDeadlinePaginationUsesAPIConsumptionOffsetInsteadOfLocalPresentationCount() async {
     let store = TasksStore.shared
     await prepareOwnerBoundaryTest(store: store)

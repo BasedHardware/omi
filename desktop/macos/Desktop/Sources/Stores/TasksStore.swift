@@ -1840,8 +1840,13 @@ class TasksStore: ObservableObject {
     do {
       let surface = try await fetchIncompleteTaskSurface(lease: lease, operations: operations)
       guard isCurrent(lease) else { return }
-      hasLoadedIncomplete = true
       let datedTasks = surface.activeDatedTasks
+      // With no visible rows, scrolling cannot resume an unfinished first page.
+      if incompleteTasks.isEmpty, datedTasks.isEmpty, surface.hasMoreNoDeadline, surface.apiConsumedNoDeadlineCount == 0
+      {
+        throw APIError.invalidResponse
+      }
+      hasLoadedIncomplete = true
       let noDeadlineTasks = surface.activeNoDeadlineTasks
       incompleteSurfaceState.recordInitialFetch(
         surface: surface,
