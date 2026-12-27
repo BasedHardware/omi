@@ -790,20 +790,3 @@ def test_account_purge_propagates_retained_copy_verification_failure(monkeypatch
     )
     with pytest.raises(RuntimeError, match='retained copy is not empty'):
         vector_db.delete_all_user_vector_copies('owner-1')
-
-
-@pytest.mark.parametrize("stop_at", ["embedding", "delete", "upsert"])
-def test_canonical_vector_request_refusal(recording_vector_db, stop_at):
-    vector_db, fake_index = recording_vector_db
-    calls = []
-
-    def admit(operation):
-        calls.append(operation)
-        if operation == stop_at:
-            raise RuntimeError("refused")
-
-    with pytest.raises(RuntimeError, match="refused"):
-        vector_db.upsert_canonical_memory_vector(_item(), admit=admit)
-    order = ["embedding", "delete", "upsert"]
-    assert calls == order[: order.index(stop_at) + 1]
-    assert fake_index.upserts == []

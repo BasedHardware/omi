@@ -19,18 +19,20 @@ from google.cloud.firestore_v1 import FieldFilter, transactional
 
 from config.llm_spend import pinecone_enabled
 from database.legal_holds import DestructiveOperationInProgress, external_write_fence
+from database.conversation_sources import memory_conversation_ids
+from database import knowledge_graph as kg_db
+from database.review_queue import purge_stale_review_conflicts_for_memories
 from database.memory_collections import MemoryCollections
 from database import memory_outbox_worker as worker
-from models.memory_apply import MemoryControlState, MemoryOutboxEvent
+from models.memory_apply import MemoryControlState, MemoryOutboxEvent, MemoryOutboxEventType
 from models.product_memory import MemoryItem
-from utils.memory.atom_keyword_index import delete_atom_keyword_doc, typesense_configured
-from utils.memory.short_term_promotion import _canonical_outbox_side_effects
+from utils.memory import atom_keyword_index as keyword
 
 CONTROL = "memory_outbox_drain/backlog"
 PAGE = 32
 FIRST = 10000
-BACKLOG = 4370522
-DAY_READS = 9000000
+BACKLOG = 5_000_000  # Planning ceiling, not a measurement.
+DAY_READS = 10_000_000
 # Nanodollars. Pricing assumptions and sources in the runbook.
 READ, WRITE, REQUEST = 600, 1800, 1000
 TOTAL, DAILY = 60000000000, 15000000000
@@ -62,6 +64,8 @@ def projection(counts, rows):
 
 def reserve(state, size, stamp):
     day = stamp.date().isoformat()
+    if day < state.get('day', ''):
+        raise Stop
     if state.get('day') != day:
         state.update(day=day, daily_reads=0, daily_cost=0)
     if state.get('reserved'):
@@ -220,7 +224,6 @@ def event_for(snap):
         or not event.memory_id
         or "/" in event.memory_id
         or event.memory_id != event.payload.get("memory_id")
-        or not event.payload.get("content_hash")
         or not event.payload.get("item_revision")
     ):
         raise Deferred
@@ -239,33 +242,39 @@ def authority(client, tx, event):
         return None
     snap = read(client.document(f"{paths.memory_items}/{event.memory_id}"), tx)
     item = MemoryItem.model_validate(snap.to_dict()) if snap.exists else None
-    blocked = False
+    user = read(client.document(f"users/{uid}"), tx)
+    blocked = not user.exists or (user.to_dict() or {}).get("data_protection_level") == "e2ee"
     versions = [snap.update_time]
     if item:
-        if item.uid != uid or item.memory_id != event.memory_id or len(item.evidence) > 4:
+        if item.uid != uid or item.memory_id != event.memory_id:
             raise Deferred
-        blocked = bool(item.superseded_by or (item.expires_at and item.expires_at <= now()))
+        blocked |= bool(item.superseded_by or (item.expires_at and item.expires_at <= now()))
+        blocked |= item.account_generation != control.account_generation or not worker._is_search_projection_indexable(
+            item
+        )
+    if item and not blocked:
+        if len(item.evidence) > 4:
+            raise Deferred
         for evidence in item.evidence:
             blocked |= (
                 evidence.source_state != "active"
                 or evidence.redaction_status != "active"
                 or evidence.encryption_or_redaction_status != "active"
             )
-            source = evidence.conversation_id or (
-                evidence.source_id if evidence.source_type == "conversation" else None
-            )
-            if evidence.source_type == "conversation" and not source:
+            if evidence.source_type == "conversation" and not (evidence.conversation_id or evidence.source_id):
                 raise Deferred
-            if not source:
-                continue
+        # visible_records uses nontransactional reads. Keep the same references
+        # and read both authorities under the lease transaction.
+        sources = sorted({key for key in memory_conversation_ids(item) if key})
+        if len(sources) > 4:
+            raise Deferred
+        for source in sources:
             if '/' in source:
                 raise Deferred
             marker = read(client.document(f"users/{uid}/deleted_conversations/{source}"), tx)
             conversation = read(client.document(f"users/{uid}/conversations/{source}"), tx)
             versions.extend([marker.update_time, conversation.update_time])
-            blocked |= marker.exists or not conversation.exists or bool((conversation.to_dict() or {}).get("deleted"))
-    user = read(client.document(f"users/{uid}"), tx)
-    blocked |= not user.exists or (user.to_dict() or {}).get("data_protection_level") == "e2ee"
+            blocked |= marker.exists or bool((conversation.to_dict() or {}).get("deleted"))
     state = worker._AuthoritativeProjectionState(control.account_generation, item, blocked)
     return state, versions, control.source_generation
 
@@ -278,7 +287,13 @@ class Run:
         self.counts = Counter()
 
     def atomic(self, fn, *args):
-        return transactional(fn)(self.client.transaction(max_attempts=1), *args)
+        try:
+            return transactional(fn)(self.client.transaction(max_attempts=1), *args)
+        except ValueError as error:
+            # A failed begin leaves no transaction for the SDK to roll back.
+            if error.__context__ is not None and error.__cause__ is None:
+                raise error.__context__ from None
+            raise
 
     def owned(self, tx):
         state = read(self.ref, tx).to_dict() or {}
@@ -337,10 +352,36 @@ class Run:
         row = current.to_dict()
         event = event_for(current)
         stamp = now()
-        if not worker._is_claimable(row, now=stamp):
+        vector = event.event_type == MemoryOutboxEventType.vector_sync
+        claimable = worker._is_claimable(row, now=stamp)
+        if vector and (row["status"] != "processing" or not claimable):
+            return "vector_left"
+        if not claimable:
             raise Deferred
         if row.get("lease_expires_at") and row["lease_expires_at"] > stamp:
             raise Deferred
+        epoch = row.get("lease_epoch", 0) + 1
+        if row["status"] == "processing":
+            try:
+                with external_write_fence(event.uid, firestore_client=self.client, transaction=tx):
+                    pass
+            except DestructiveOperationInProgress:
+                # Account purge waits for every processing lease to drain.
+                tx.update(
+                    snap.reference,
+                    dict(
+                        status="retryable_failure",
+                        repair_required=True,
+                        lease_epoch=epoch,
+                        lease_owner=None,
+                        lease_expires_at=None,
+                        available_at=stamp + timedelta(seconds=30),
+                        updated_at=stamp,
+                    ),
+                )
+                return "vector_left" if vector else "released"
+        if vector:
+            return "vector_left"
         if not event.memory_id:
             if row.get("repair_required") or row.get("last_error_code") in worker._PROVIDER_REPAIR_REQUIRED_ERROR_CODES:
                 raise Deferred
@@ -370,7 +411,6 @@ class Run:
                 tx.update(snap.reference, delivered(stamp))
                 return "superseded"
         initial = authority(self.client, tx, event)
-        epoch = row.get("lease_epoch", 0) + 1
         tx.update(
             snap.reference,
             dict(
@@ -458,15 +498,32 @@ class Run:
             pending = operation
             sent |= operation == "upsert"
 
+        def remove(cleanup=False):
+            documents = keyword._typesense_search_client().collections[keyword.memories_collection_name()].documents
+            where = keyword._provider_identity_delete_filter(event.uid, event.memory_id)
+            admit("delete", cleanup)
+            documents.delete({"filter_by": where})
+            return documents
+
         try:
-            worker._perform_authoritative_side_effect(
-                event=event,
-                side_effects=_canonical_outbox_side_effects(db_client=self.client, admit=admit),
-                uid=event.uid,
-                memory_id=event.memory_id,
-                state=initial[0],
-                use_event_commit_id=False,
-            )
+            state = initial[0]
+            item = state.item
+            if item and not state.projection_writes_blocked:
+                document = keyword.build_atom_keyword_document(item)
+                documents = remove()
+                admit("upsert")
+                documents.upsert(document)
+            else:
+                remove()
+                complete()
+                kg_db.prune_memory_citations_from_kg(event.uid, [event.memory_id], db_client=self.client)
+                purge_stale_review_conflicts_for_memories(
+                    event.uid,
+                    [event.memory_id],
+                    reason="memory_outbox_projection_deleted",
+                    db_client=self.client,
+                    keep_live=True,
+                )
             complete()
             self.atomic(check, "ack")
             return "delivered"
@@ -476,9 +533,7 @@ class Run:
             if sent:
                 pending = None
                 try:
-                    delete_atom_keyword_doc(
-                        event.uid, event.memory_id, db_client=self.client, admit=lambda op: admit(op, True)
-                    )
+                    remove(cleanup=True)
                     complete()
                 except Exception:
                     self.counts["unconfirmed_cleanup"] += 1
@@ -511,7 +566,7 @@ class Run:
         }
 
     def page(self, first):
-        if pinecone_enabled() or not typesense_configured():
+        if pinecone_enabled() or not keyword.typesense_configured():
             raise Stop
         started = now()
         size, after = self.atomic(self.begin, first)
@@ -547,8 +602,7 @@ class Run:
             self.meter.remaining = Counter(reads=2, writes=1)
             return self.atomic(self.checkpoint, size, page), len(page) < size or bool(self.counts["failed"])
         finally:
-            self.meter.deadline = started + LEASE
-        self.client._firestore_api_internal = self.meter.api
+            self.client._firestore_api_internal = self.meter.api
 
 
 def dry(client, limit):

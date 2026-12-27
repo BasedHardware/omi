@@ -125,7 +125,7 @@ def _account_external_data_write(func: Callable[..., R]) -> Callable[..., R]:
         uid = account.uid if isinstance(account, MemoryItem) else account
         if not isinstance(uid, str) or not uid:
             raise ValueError("provider mutation requires an account identity")
-        with external_write_fence(uid, firestore_client=kwargs.get("db_client", default_db_client)):
+        with external_write_fence(uid, firestore_client=default_db_client):
             return func(account, *args, **kwargs)
 
     return wrapped
@@ -651,37 +651,12 @@ def find_similar_memories(
     return results
 
 
-class _AdmittedIndex:
-    """Fence each namespace separately, including the rollback copy."""
-
-    def __init__(self, target, admit):
-        self.target, self.admit = target, admit
-
-    def __getattr__(self, name):
-        request = getattr(self.target, name)
-
-        def send(*args, **kwargs):
-            if self.admit(name) is False:
-                raise RuntimeError("provider admission refused")
-            return request(*args, **kwargs)
-
-        return send
-
-
-def _canonical_index(uid, db_client, admit):
-    target = index if admit is None else _AdmittedIndex(index, admit)
-    options = {} if db_client is None else {"firestore_client": db_client}
-    return owner_index(target, uid, index_name=_pinecone_index_name, **options)
-
-
 @_off_when_pinecone_disabled(_none)
 @_account_external_data_write
 def upsert_canonical_memory_vector(
     item: MemoryItem,
     *,
     projection_commit_id: str | None = None,
-    db_client: Any = None,
-    admit: Any = None,
 ) -> List[float] | None:
     """Upsert one canonical memory vector using a user-scoped provider id."""
     if index is None:
@@ -700,8 +675,6 @@ def upsert_canonical_memory_vector(
         )
         return None
 
-    if admit is not None and admit("embedding") is False:
-        return None
     vector = embeddings.embed_query(content)
     vector_updated_at = datetime.now(timezone.utc)
     metadata = build_memory_vector_metadata(
@@ -717,20 +690,19 @@ def upsert_canonical_memory_vector(
     # Migration cleanup is metadata-fenced: remove both the former bare
     # ``memory_id`` row and any prior ``memproj:`` row for this user only.
     # A failed cleanup must abort the upsert so the durable outbox retries.
-    _canonical_index(item.uid, db_client, admit).delete(
+    owner_index(index, item.uid, index_name=_pinecone_index_name).delete(
         filter=build_canonical_memory_vector_delete_filter(item.uid, item.memory_id),
         namespace=MEMORIES_NAMESPACE,
     )
-    res = _canonical_index(item.uid, db_client, admit).upsert(vectors=[data], namespace=MEMORIES_NAMESPACE)
-    if admit is None:
-        logger.info('upsert_canonical_memory_vector %s %s', item.memory_id, res)
+    res = owner_index(index, item.uid, index_name=_pinecone_index_name).upsert(
+        vectors=[data], namespace=MEMORIES_NAMESPACE
+    )
+    logger.info('upsert_canonical_memory_vector %s %s', item.memory_id, res)
     return vector
 
 
 @_off_when_pinecone_disabled(_true)
-def delete_canonical_memory_vectors(
-    uid: str, memory_id: str | None = None, *, db_client: Any = None, admit: Any = None
-) -> bool:
+def delete_canonical_memory_vectors(uid: str, memory_id: str | None = None) -> bool:
     """Delete canonical vectors by authoritative UID metadata, including legacy bare-ID rows."""
     if index is None:
         # No vector store is configured, so no vector copy can exist: the desired
@@ -741,13 +713,12 @@ def delete_canonical_memory_vectors(
         logger.warning('Pinecone index not initialized, nothing to purge for canonical memory vector delete')
         return True
     delete_filter = build_canonical_memory_vector_delete_filter(uid, memory_id)
-    _canonical_index(uid, db_client, admit).delete(filter=delete_filter, namespace=MEMORIES_NAMESPACE)
-    if admit is None:
-        logger.info(
-            'delete_canonical_memory_vectors uid=%s memory_id=%s',
-            uid,
-            memory_id or '*',
-        )
+    owner_index(index, uid, index_name=_pinecone_index_name).delete(filter=delete_filter, namespace=MEMORIES_NAMESPACE)
+    logger.info(
+        'delete_canonical_memory_vectors uid=%s memory_id=%s',
+        uid,
+        memory_id or '*',
+    )
     return True
 
 

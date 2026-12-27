@@ -28,8 +28,11 @@ the collection-group ascending status index, the existing Typesense write
 bindings and both schemas already provisioned. Verify the deployed SDK has
 zero retries for the keyword client. Require the existing Pinecone Exit
 setting to be off for Pinecone RPCs (`OMI_PINECONE_ENABLED=false`).
-Do not change a live deployment's setting to qualify. The canonical vector
-path then performs no RPC. This job refuses an enabled index because the
+Do not change a live deployment's setting to qualify. The operator leaves vector upserts
+and deletes waiting, including superseded entries. The cumulative
+`counts.vector_left` counts encounters, so another pass can count the
+same row again. Existing vectors remain until separately purged. Verify
+purge or rebuild before reactivation. This job refuses an enabled index because the
 partition probes, filter deletes and transport retries have no verified
 fixed charge. Pause other drains. Record the read budget and obtain any
 required shared-budget clearance before running.
@@ -41,7 +44,7 @@ counters. Verify the prices below against the provisioned region and contract
 before enabling. Require fixed capacity, no incremental compute, network
 or storage charges, and no separately billable retries. Otherwise hold.
 
-| Operation | Reserved USD | Offline pricing basis, 2026-12-27 |
+| Operation | Reserved USD | Offline pricing basis |
 | --- | ---: | --- |
 | Firestore document read including empty query | 0.06 per 100,000 | [Firestore](https://cloud.google.com/firestore/pricing), UNVERIFIED multi-region ceiling, twice the regional example in batch-pipeline-shadow.md |
 | Firestore write or delete | 0.18 per 100,000 | [Firestore](https://cloud.google.com/firestore/pricing), UNVERIFIED multi-region write rate also charged for deletes |
@@ -63,7 +66,9 @@ Read aggregate `counts`, `confirmed`, `unknown`, `reserved`, `daily_reads`,
 nanodollars. Keep the cursor private. Check failures, skips and unconfirmed
 cleanup, compare a fresh dry sample and independently verify search presence
 and deletion with authorized fixtures. The projection scales charged sample
-operations to 4,370,522 rows. A crash charges the full outstanding page and
+operations to a planning ceiling of five million rows. Hold if this
+ceiling does not cover the proposed pass. Compare confirmed operation
+counts and unknown charges against independent billing before continuation. A crash charges the full outstanding page and
 counts its slots against the sample. Resume with the same command after the
 five-minute lease. If the sample ends on a crash, the next invocation seals
 the projection. Require a representative sample before approving. At most
@@ -79,10 +84,11 @@ and processing rows. A completed pass clears the cursor. Repeat for arrivals
 behind the cursor and recovered leases. Each page prepays 32 rows or fewer,
 129 reads, 12 writes and three requests per row plus four reads and two
 writes per page. The gate includes confirmed, unknown and open reservations.
-The $15 and 9,000,000-read UTC daily limits reset together. The $60 lifetime
+The $15 and 10,000,000-read UTC daily limits reset together. The $60 lifetime
 limit never resets. No new page starts in the last five minutes UTC.
 A denied launcher still needs a control read outside the page budget.
-Budget manual readback and dry runs separately. Do not loop on refusal.
+Reserve headroom for manual readback, denied launches and dry runs
+within the shared daily allowance. Do not loop on refusal.
 Stop and investigate slow RPCs (over two seconds), high failure or skip
 counts, throttling, or an expired reservation. Failed deliveries back off
 before exit. More than 16 siblings, four evidence links, clipped graph,
@@ -107,7 +113,6 @@ seven-day `expires_at` timestamps. The checked-in manifest declares no
 `memory_outbox.expires_at` TTL policy. Verify live policy separately and
 propose a reviewed registry and manifest change before relying on expiry.
 
-A later five-minute invocation needs capacity above 143 completed rows per
-tick at 41,000 daily arrivals, a separately funded budget and evidence of
-convergence and headroom. Keep the singleton lease and stop controls. No
-scheduler or alert is installed here.
+A blocked, expired processing lease moves to retryable failure so account
+purge can proceed. The repair obligation remains if the account returns.
+No scheduler or alert is installed here.
