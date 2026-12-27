@@ -68,7 +68,9 @@ export async function reprocessConversation(id: string, appId?: string): Promise
   })
 }
 
-/** Admission reserves merged_conversation_id. The target is processed asynchronously. */
+/** Merge ≥2 conversations into one. FIRE-AND-FORGET: the backend returns
+ *  {status:'merging', conversation_ids} and does NOT return the new conversation's
+ *  id — the caller must refetch the list to see the result. */
 export async function mergeConversations(ids: string[]): Promise<MergeConversationsResponse> {
   const r = await omiApi.post<MergeConversationsResponse>('/v1/conversations/merge', {
     conversation_ids: ids,

@@ -24,12 +24,17 @@ describe('removeRows (delete undo window)', () => {
 })
 
 describe('mergeApplied (merge poll early-stop)', () => {
-  it('waits for the reserved target to complete even when no sources are listed', () => {
-    const other = { id: 'other', status: 'completed' }
-    expect(mergeApplied('target', [other])).toBe(false)
-    expect(mergeApplied('target', [{ id: 'target', status: 'processing' }])).toBe(false)
-    expect(mergeApplied(null, [other])).toBe(false)
-    expect(mergeApplied('target', [{ id: 'target', status: 'completed' }])).toBe(true)
+  it('is false while any original still exists server-side', () => {
+    expect(mergeApplied(['a', 'b'], new Set(['a', 'x', 'y']))).toBe(false)
+  })
+
+  it('is true once all originals are gone (merge landed)', () => {
+    expect(mergeApplied(['a', 'b'], new Set(['merged', 'x']))).toBe(true)
+  })
+
+  it('the un-merged 0s fetch (originals still present) does NOT count as applied', () => {
+    // M2: the immediate refetch returns the originals — the poll must keep going.
+    expect(mergeApplied(['a', 'b'], new Set(['a', 'b']))).toBe(false)
   })
 })
 

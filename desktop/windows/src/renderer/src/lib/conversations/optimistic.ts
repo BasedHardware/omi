@@ -13,12 +13,13 @@ export function removeRows(rows: ConversationRow[], ids: Iterable<string>): Conv
   return rows.filter((r) => !set.has(r.id))
 }
 
-/** The list omits merging sources and includes processing targets that may roll back. */
-export function mergeApplied(
-  targetId: string | null | undefined,
-  cloud: { id: string; status?: string | null }[]
-): boolean {
-  return cloud.some((row) => row.id === targetId && row.status === 'completed')
+/** A merge has landed once NONE of the merged originals remain in a freshly-fetched
+ *  set of cloud conversation ids (the backend deletes the originals asynchronously).
+ *  Drives the merge poll's early-stop. Pure. */
+export function mergeApplied(originalIds: Iterable<string>, cloudIds: Iterable<string>): boolean {
+  const set = cloudIds instanceof Set ? cloudIds : new Set(cloudIds)
+  for (const id of originalIds) if (set.has(id)) return false
+  return true
 }
 
 /** A load/poll response may commit its result only if it is still the newest one
