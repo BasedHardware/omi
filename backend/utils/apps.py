@@ -1038,7 +1038,7 @@ async def _recent_conversations(uid: str) -> List[Dict[str, Any]]:
     Raises ConversationMarkersUnavailable when they cannot be read now.
     """
     with ask_again_if_unread():
-        rows = await run_blocking(db_executor, get_conversations, uid, limit=10)
+        rows = [row for row in await run_blocking(db_executor, get_conversations, uid, limit=10) if row.get('id')]
         # The rule leaves a locked row to its caller, so it is asked about each one as if it were not.
         asked = [{**row, 'is_locked': False} for row in rows]
         cards = await run_blocking(db_executor, visible_cards, uid, asked, budget=read_budget())
@@ -1201,20 +1201,25 @@ def update_personas_async(uid: str):
     personas = get_omi_personas_by_uid_db(uid)
     if personas:
         mark = set_persona_update_timestamp(uid, _persona_gate_zone(uid))
+        if mark is None:
+            logger.info(f"[PERSONAS] Another update has started for uid={uid}")
+            return
 
         async def _batch():
             # Read once, before anything is generated: a failed read then costs no generation and not the day.
             private = any(persona.get('private_sources') != 'public_only' for persona in personas)
-            recent = await _recent_conversations(uid) if private else None
+            try:
+                recent = await _recent_conversations(uid) if private else None
+            except ConversationMarkersUnavailable:
+                clear_persona_update_timestamp(uid, mark)
+                logger.warning(f"[PERSONAS] Conversations could not be read for uid={uid}")
+                return
             await asyncio.gather(*[update_persona_prompt(persona, recent=recent) for persona in personas])
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
             loop.run_until_complete(_batch())
-        except ConversationMarkersUnavailable:
-            clear_persona_update_timestamp(uid, mark)
-            logger.warning(f"[PERSONAS] Conversations could not be read for uid={uid}")
         except Exception as e:
             logger.error(f"Error in persona batch update for uid={uid}: {str(e)}")
         finally:

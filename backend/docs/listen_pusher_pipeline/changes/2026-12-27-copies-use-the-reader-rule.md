@@ -9,7 +9,8 @@ What is made from a conversation asks the same rule as the page of that conversa
   retry and before it is put in the queue of failed sends (`utils/conversations/outgoing.py`). It carries what an
   app can read with its key at that moment. One that no app can read is not sent, nor one that was discarded, hidden,
   made private or put under repair while the send waited. A read that fails, or a stored field that cannot be decoded,
-  is tried again like a send that failed. After the last try the queue keeps the id of the conversation.
+  is tried again like a send that failed. After the last try the queue keeps the id of the conversation. A send to
+  an app that nobody repeats (Finish on request, a conversation made by an integration) reads up to three times.
 - A persona is built from what an app could read, in the daily refresh too. The refresh reads the conversations once
   for all personas of an account and before it generates anything. One that could not read them does not count as
   today's.

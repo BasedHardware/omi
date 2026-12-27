@@ -20,7 +20,7 @@ def ttl(monkeypatch):
 
     class _Redis:
         @staticmethod
-        def set(key, value, ex=None):
+        def set(key, value, ex=None, nx=False):
             captured['key'] = key
             captured['ttl'] = ex
 
@@ -82,6 +82,7 @@ def test_a_refresh_that_failed_frees_only_the_gate_it_closed(monkeypatch):
     redis_db.clear_persona_update_timestamp('uid_1')
     rebuilt = redis_db.set_persona_update_timestamp('uid_1')
 
+    assert redis_db.set_persona_update_timestamp('uid_1') is None
     redis_db.clear_persona_update_timestamp('uid_1', failed)
     assert not redis_db.can_update_persona('uid_1')
 

@@ -132,6 +132,13 @@ def test_a_locked_conversation_in_a_persona_is_checked_too(condensed, store, ref
     assert condensed == [read]
 
 
+def test_a_row_that_does_not_hold_its_id_does_not_stop_a_persona(condensed, store):
+    store._rows['gone']['is_locked'] = True
+    del store._rows['gone']['id']
+    asyncio.run(apps._persona_sources(UID, {}))
+    assert condensed == [[CUT, UNCUT]]
+
+
 def test_a_persona_is_not_built_from_conversations_that_cannot_be_checked(condensed, unreadable):
     with pytest.raises(ConversationMarkersUnavailable):
         asyncio.run(apps._persona_sources(UID, {}))
@@ -145,7 +152,7 @@ def test_a_persona_is_not_built_when_that_needs_too_many_reads(condensed, monkey
     assert condensed == []
 
 
-def _refresh(monkeypatch, *personas, update=None):
+def _refresh(monkeypatch, *personas, update=None, mark='its mark'):
     """What the daily refresh of these personas did, in order."""
     seen, build = [], apps._persona_sources
 
@@ -159,7 +166,7 @@ def _refresh(monkeypatch, *personas, update=None):
         'generated_compute_allowed': lambda *_, **__: True,
         'can_update_persona': lambda _: True,
         'get_omi_personas_by_uid_db': lambda _: list(personas),
-        'set_persona_update_timestamp': lambda *_: seen.append('set') or 'its mark',
+        'set_persona_update_timestamp': lambda *_: seen.append('set') or mark,
         'clear_persona_update_timestamp': lambda _, mark: seen.append('clear' if mark == 'its mark' else mark),
         '_persona_gate_zone': lambda _: None,
         'update_persona_prompt': built,
@@ -207,5 +214,10 @@ def test_a_persona_of_public_facts_reads_no_conversation(condensed, unreadable, 
     assert _refresh(monkeypatch, {'id': 'open', **PUBLIC}) == ['set', 'open']
 
 
-def test_a_refresh_that_failed_otherwise_waits_for_tomorrow(condensed, monkeypatch):
-    assert _refresh(monkeypatch, FIRST, update=RuntimeError()) == ['set', 'first']
+@pytest.mark.parametrize('error', [RuntimeError(), ConversationMarkersUnavailable()])
+def test_a_refresh_that_failed_after_the_read_waits_for_tomorrow(condensed, monkeypatch, error):
+    assert _refresh(monkeypatch, FIRST, update=error) == ['set', 'first']
+
+
+def test_only_one_of_two_refreshes_that_start_together_goes_on(condensed, monkeypatch):
+    assert _refresh(monkeypatch, FIRST, mark=None) == ['set'] and condensed == []

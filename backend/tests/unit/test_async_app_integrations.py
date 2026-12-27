@@ -343,6 +343,7 @@ class TestDurableExternalIntegrationFanout:
     @pytest.mark.asyncio
     @pytest.mark.parametrize('durable', [False, True])
     async def test_internal_check_failure_releases_probe_and_only_retries_durable(self, monkeypatch, durable):
+        monkeypatch.setattr(app_integrations, 'READ_AGAIN_SECONDS', 0)
         app = _make_app('app-1', 'https://app.test/hook')
         app.triggers_on_conversation_creation.return_value = True
         conv = types.SimpleNamespace(id='c', discarded=False, is_locked=False, source=None, client_platform='ios')
@@ -364,7 +365,7 @@ class TestDurableExternalIntegrationFanout:
                 await result
         else:
             assert await result == []
-        cb.release_unused_probe.assert_called_once_with()
+        assert cb.release_unused_probe.call_count == (1 if durable else 3)  # Nobody else asks again.
         cb.record_failure.assert_not_called()
         client.post.assert_not_called()
 
