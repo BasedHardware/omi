@@ -268,7 +268,7 @@ final class TranscriptionRetryService {
 
   /// Process the retry queue (called periodically by timer).
   func processRetryQueue() async {
-    await SignedOutRecordingNotice.shared.check()
+    SignedOutRecordingNotice.shared.check()
     await RecordingOwnerScope.withSignedInOwner { await processSignedInQueue() }
   }
 
