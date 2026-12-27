@@ -220,7 +220,7 @@ jobs:
         env:
           POSTGRES_PASSWORD: test
         ports:
-          - '127.0.0.1:55432:5432'
+          - '127.0.0.1:15432:5432'
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s

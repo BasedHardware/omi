@@ -193,7 +193,7 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
   # Only use the job's loopback service or the fixture's temporary Unix socket.
   local proof_dsn=''
   if [[ "${OMI_PROOF_POSTGRES_16:-}" == 1 && "$shard_index" =~ ^[1-6]$ ]]; then
-    proof_dsn="host=127.0.0.1 port=55432 user=postgres password=test dbname=proof_$shard_index"
+    proof_dsn="host=127.0.0.1 port=15432 user=postgres password=test dbname=proof_$shard_index"
   fi
   run_proof "job-store deletion and held primary copies" \
     env -u OMI_TEST_POSTGRES_IAM -u OMI_TEST_POSTGRES_DSN -u OMI_TEST_POSTGRES_ALLOW_REMOTE \
