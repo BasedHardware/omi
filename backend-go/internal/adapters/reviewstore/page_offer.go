@@ -18,16 +18,8 @@ import (
 )
 
 // WithAudience uses the existing Dream rollout settings when a matching identity question needs them.
-func (s *Store) WithAudience(getenv func(string) string) *Store {
+func (s *Store) WithAudience(getenv func(string) string, percent int) *Store {
 	mode := strings.ToLower(strings.TrimSpace(getenv("DREAM_AGENT_ELIGIBILITY")))
-	percent := 100
-	if raw := strings.TrimSpace(getenv("DREAM_AGENT_PAID_PERCENT")); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || strings.Trim(raw, "0123456789") != "" {
-			n = 0
-		}
-		percent = n
-	}
 	s.audience = DreamAudience{Mode: mode, PaidPercent: percent, PaidPlan: func(name string) bool {
 		switch name {
 		case "architect", "operator", "unlimited", "plus", "unlimited_v2":
@@ -222,70 +214,70 @@ func (a *page) proposals(s *Store, p *projection) error {
 	return nil
 }
 
-type pageOffer struct {
-	ref  docstore.Ref
-	data map[string]any
-	item map[string]any
-}
-
-func (a *page) offer(s *Store, p *projection, row map[string]any) (pageOffer, error) {
+func (a *page) question(s *Store, p *projection, row map[string]any) (map[string]any, error) {
 	raw := asObject(row["item"])
 	kind, exists := raw["kind"]
 	if !exists {
-		return pageOffer{}, review.MalformedProjection()
+		return nil, review.MalformedProjection()
 	}
 	if kind != "same_person" {
-		return pageOffer{}, nil
+		return map[string]any{}, nil
 	}
 	item, err := identityItem(raw)
 	if err != nil {
-		return pageOffer{}, err
+		return nil, err
 	}
 	pair := asObject(item["same_person"])
 	if !slices.Contains(a.identities, text(asObject(pair["left"])["entity_id"])) && !slices.Contains(a.identities, text(asObject(pair["right"])["entity_id"])) {
-		return pageOffer{}, nil
+		return map[string]any{}, nil
 	}
 	if dreamQuestion(a.uid, row) {
 		if a.dream == nil {
 			visible, e := s.visibleDream(a.uid, p.tx)
 			if e != nil {
-				return pageOffer{}, e
+				return nil, e
 			}
 			a.dream = &visible
 		}
 		if !*a.dream {
-			return pageOffer{}, nil
+			return map[string]any{}, nil
 		}
 	}
-	return a.prepareOffer(s, p, row, item)
+	return item, nil
 }
 
-func (a *page) prepareOffer(s *Store, p *projection, row, item map[string]any) (pageOffer, error) {
-	uid := a.uid
+// Only the answer is compared and replaced in the owner-fenced write transaction.
+func (s *Store) publish(write docstore.OfferWrite, uid string, row, item map[string]any) (bool, error) {
 	version, exists := row["evidence_version"]
 	if !exists {
-		return pageOffer{}, review.MalformedProjection()
+		return false, review.MalformedProjection()
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(text(item["item_id"]))))
 	ref, err := docstore.Doc("users", uid, "review_answers", key)
 	if err != nil {
-		return pageOffer{}, err
+		return false, err
 	}
-	var previous map[string]any
-	if _, e := p.tx.Get([]string{"review_answers", key}, &previous); e != nil {
-		return pageOffer{}, e
-	}
-	if _, e := (&ChangesStore{codec: s.codec}).decodeJournal(uid, previous); e != nil {
-		return pageOffer{}, e
-	}
-	if previous["state"] == "applying" || (previous["state"] == "answered" || previous["state"] == "uncertain") && previous["version"] == version {
-		return pageOffer{}, nil
-	}
-	data, e := s.encodeOffer(uid, row, item, version)
-	if e != nil {
-		return pageOffer{}, e
-	}
-	return pageOffer{ref, data, item}, nil
+	offered := false
+	err = write(func(tx *docstore.Tx) error {
+		offered = false
+		var previous map[string]any
+		if _, e := tx.Get(ref, &previous); e != nil {
+			return e
+		}
+		if _, e := (&ChangesStore{codec: s.codec}).decodeJournal(uid, previous); e != nil {
+			return e
+		}
+		if previous["state"] == "applying" || (previous["state"] == "answered" || previous["state"] == "uncertain") && previous["version"] == version {
+			return nil
+		}
+		data, e := s.encodeOffer(uid, row, item, version)
+		if e != nil {
+			return e
+		}
+		offered = true
+		return tx.Set(ref, data)
+	})
+	return offered && err == nil, err
 }
 
 func tagDates(value any) any {

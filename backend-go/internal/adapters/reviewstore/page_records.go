@@ -99,7 +99,13 @@ func (a *page) hydrate(s *Store, p *projection, keys map[string]bool) error {
 		return ErrEntityBudget
 	}
 	p.remaining -= len(missing)
-	docs, err := p.tx.GetMany("conversations", missing)
+	// The by-ID lookup selects the card fields used by presentation and history.
+	docs, err := p.tx.GetMasked("conversations", missing, []string{
+		"recording", "status", "discarded", "deleted", "dream_duplicate_of", "sync_bridge_pending",
+		"pre_pairing_quarantined", "home_hidden_reason", "relevance_decision", "sync_relevance_user_kept",
+		"has_photos", "starred", "folder_user_set", "created_at", "started_at", "finished_at",
+		"record_lane_owner", "record_projection_revision", "record_upload_failed", "is_locked", "user_title", "structured.title",
+	})
 	if err != nil {
 		return err
 	}
@@ -110,15 +116,14 @@ func (a *page) hydrate(s *Store, p *projection, keys map[string]bool) error {
 		}
 		id := missing[i]
 		row.Fields["id"] = id
-		delete(row.Fields, "transcript_segments")
-		delete(row.Fields, "transcript_segments_compressed")
-		prepared, e := p.prepareRow(s, a.uid, id, row.Fields)
+		// The by-ID card read preserves the stored title.
+		ok, e := s.CardVisible(row.Fields)
 		if e != nil {
-			return e
+			return review.MalformedProjection()
 		}
-		if prepared != nil {
+		if ok {
 			visible = append(visible, id)
-			a.cache[id] = prepared
+			a.cache[id] = row.Fields
 		}
 	}
 	removed, err := p.removed(visible)
@@ -188,7 +193,7 @@ func (a *page) taskRefs(candidates []docstore.ScanRow, removed docstore.DeletedS
 			return review.MalformedProjection()
 		}
 		var due any
-		if dt, ok := wireDate(fields["due_at"], true); ok {
+		if dt, ok := wireDateUTC(fields["due_at"]); ok {
 			due = dt
 		}
 		tasks = append(tasks, map[string]any{"task_id": path.Base(row.Path), "description": fields["description"], "owner_label": owner, "due_at": due, "waiting_on": fields["waiting_on"]})

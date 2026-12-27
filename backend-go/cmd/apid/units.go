@@ -138,11 +138,16 @@ func (b *batch) integrations() (apix.Unit, error) {
 
 func (b *batch) memories() (apix.Unit, error) { return memories.Unit(memorystore.New(b.docs)), nil }
 
-func (b *batch) review() (apix.Unit, error) {
-	c := clock.System{}
+func reviewSettings() (bool, bool) {
 	enabled := strings.EqualFold(strings.TrimSpace(os.Getenv("REVIEW_SURFACE_MODE")), "on")
 	spaces := strings.EqualFold(os.Getenv("SPACES_SYNC_API_ENABLED"), "true")
-	u := review.Unit(reviewstore.New(b.docs, c, b.secret, nil), enabled, true)
+	return enabled, spaces
+}
+
+func (b *batch) review() (apix.Unit, error) {
+	enabled, spaces := reviewSettings()
+	c := clock.System{}
+	u := review.Unit(reviewstore.New(b.docs, c, b.secret, nil), enabled, func() bool { return review.OpenLoopsEnabled(os.Getenv("OPEN_LOOPS_ENABLED")) })
 	changes := review.ChangesUnit(reviewstore.NewChanges(b.docs, c, b.secret, reviewstore.DreamAudience{}), reviewstore.NewSpaces(nil, nil, c), enabled, spaces)
 	u.Routes = append(u.Routes, changes.Routes...)
 	u.Reasons = review.Reasons()

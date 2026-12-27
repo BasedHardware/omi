@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/cmd/internal/reviewwire"
+	"github.com/BasedHardware/omi/backend-go/cmd/apid/reviewwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
@@ -16,7 +16,7 @@ import (
 )
 
 func (b *batch) conversationEntities() (apix.Unit, error) {
-	enabled := strings.EqualFold(strings.TrimSpace(os.Getenv("REVIEW_SURFACE_MODE")), "on")
+	enabled, _ := reviewSettings()
 	limit := listMaxDocuments(os.Getenv("OMI_LIST_READ_MAX_DOCUMENTS"))
 	budget := listReadBudget("", os.Getenv("HTTP_GET_TIMEOUT"))
 	// The projection uses the uncapped list budget override.

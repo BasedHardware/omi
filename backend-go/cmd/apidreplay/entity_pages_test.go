@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/cmd/internal/reviewwire"
+	"github.com/BasedHardware/omi/backend-go/cmd/apid/reviewwire"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -32,7 +32,16 @@ func TestEntityPages(t *testing.T) {
 			reader.PageHistory = reviewwire.History(e.Clock, "")
 			reader.HistoryPayload = func(context.Context, apix.Call) (string, bool) { return payload, true }
 		}
-		return review.Pages(reader.WithAudience(func(key string) string { return e.Variables[key] }), enabled)
+		// Exercise historical audience settings offline, including non-production percentages.
+		percent := 100
+		if raw, ok := e.Variables["DREAM_AGENT_PAID_PERCENT"]; ok {
+			n, parseErr := strconv.Atoi(strings.TrimSpace(raw))
+			if parseErr != nil {
+				n = 0
+			}
+			percent = n
+		}
+		return review.Pages(reader.WithAudience(func(key string) string { return e.Variables[key] }, percent), enabled)
 	}, func(deps *apitest.Deps) {
 		deps.RecordsActivity = records
 		deps.Auth = make(apix.Authenticators)

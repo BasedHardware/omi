@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/cmd/internal/reviewwire"
+	"github.com/BasedHardware/omi/backend-go/cmd/apid/reviewwire"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"

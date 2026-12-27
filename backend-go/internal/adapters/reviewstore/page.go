@@ -29,50 +29,63 @@ type page struct {
 // EntityPage preserves a partial page after resolution, including the offer
 // transaction when the later graph scan exhausts its budget.
 func (s *Store) EntityPage(ctx context.Context, c apix.Call, id, platform, version string) (map[string]any, bool, error) {
+	if s.UnsupportedAudience {
+		return nil, false, entityError(503, "entity_audience_unavailable")
+	}
 	ctx, cancel := context.WithTimeout(ctx, s.readTime)
 	defer cancel()
 	deadline := s.clock.Now().Add(s.readTime)
 	uid := c.Tenant()
 	var body map[string]any
-	var edgeErr error
 	var payload string
 	if s.HistoryPayload != nil {
 		if value, on := s.HistoryPayload(ctx, c); on {
 			payload = value
 		}
 	}
-	err := s.docs.Fenced(ctx, c, uid, func(write *docstore.Tx) error {
-		tx := write.TenantReader(ctx)
+	var projectionErr error
+	err := s.docs.ReadForOffer(ctx, c, func(tx docstore.TenantReadTx, write docstore.OfferWrite) error {
 		result := page{uid: uid, cache: map[string]map[string]any{}, withheld: map[string]bool{}, recent: map[string]bool{}}
-		body, edgeErr = nil, nil
 		if s.PageHistory != nil && payload != "" {
 			result.hides = s.PageHistory(tx, uid, platform, version, payload)
 		}
 		p := projection{tx: tx, remaining: s.pageLimit, deadline: deadline, now: s.clock.Now, nodes: map[string]map[string]any{}, terminals: map[string]review.Entity{}}
-		loadErr := result.load(s, &p, id)
-		body = result.body
-		if loadErr != nil {
-			return loadErr
-		}
-		for _, row := range result.questions {
-			offer, e := result.offer(s, &p, row)
-			if e != nil {
+		// Keep partial results private until the owner fence succeeds.
+		projectionErr = result.load(s, &p, id)
+		if projectionErr == nil {
+			if e := result.offerQuestion(write, s, &p); e != nil {
 				return e
 			}
-			if offer.data != nil {
-				body["pending_question"] = offer.item
-				// Firestore requires reads before writes. Preserve the offer
-				// even if the final edge scan produces only a partial page.
-				edgeErr = result.edges(&p)
-				return write.Set(offer.ref, offer.data)
-			}
+			projectionErr = result.edges(&p)
 		}
-		return result.edges(&p)
+		body = result.body
+		return nil
 	})
-	if err == nil {
-		err = edgeErr
+	if err != nil {
+		return pageResult(nil, err)
 	}
-	return pageResult(body, err)
+	return pageResult(body, projectionErr)
+}
+
+func (a *page) offerQuestion(write docstore.OfferWrite, s *Store, p *projection) error {
+	for _, row := range a.questions {
+		item, e := a.question(s, p, row)
+		if e != nil {
+			return e
+		}
+		if len(item) == 0 {
+			continue
+		}
+		offered, offerErr := s.publish(write, a.uid, row, item)
+		if offerErr != nil {
+			return offerErr
+		}
+		if offered {
+			a.body["pending_question"] = item
+			break
+		}
+	}
+	return nil
 }
 
 func pageResult(body map[string]any, err error) (map[string]any, bool, error) {

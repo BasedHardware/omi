@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowvisible"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/voicefacts"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -23,7 +24,12 @@ import (
 func Reader(docs *docstore.Store, clk clock.Clock, secret string, limit int, duration time.Duration) *reviewstore.Store {
 	codec := crypt.New(secret)
 	zones := rowfacts.NewZoneCache(10000)
-	return reviewstore.New(docs, clk, secret, nil).WithConversation(limit, duration, func(tx docstore.TenantReadTx, owner, id string, raw map[string]any, remaining int, deadline time.Time, parts func(map[string]any) ([]any, error)) (map[string]any, int, error) {
+	store := reviewstore.New(docs, clk, secret, nil)
+	store.DecodeMemory = memorystore.DecodeStoredMemory
+	store.CardVisible = func(row map[string]any) (bool, error) {
+		return rowvisible.Visible(row, readmodel.Visibility{Now: clk.Now()})
+	}
+	return store.WithConversation(limit, duration, func(tx docstore.TenantReadTx, owner, id string, raw map[string]any, remaining int, deadline time.Time, parts func(map[string]any) ([]any, error)) (map[string]any, int, error) {
 		b := &readmodel.Budget{MaxDocuments: remaining, ReadDeadline: deadline}
 		facts := rowfacts.New(tx, owner, codec, clk, zones, b)
 		facts.SuggestableVoices = voicefacts.New(tx, owner, codec, clk, b)

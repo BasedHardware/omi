@@ -4,6 +4,7 @@ package review
 import (
 	"context"
 	"path"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -23,8 +24,18 @@ func Reasons() []apix.Reason {
 	}
 }
 
+// OpenLoopsEnabled follows config/open_loops.py, including the default for an unset switch.
+func OpenLoopsEnabled(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "0", "false", "off", "no":
+		return false
+	default:
+		return true
+	}
+}
+
 // Unit binds the implemented Review reads to the API shell.
-func Unit(reader Reader, enabled, openLoops bool) apix.Unit {
+func Unit(reader Reader, enabled bool, openLoops func() bool) apix.Unit {
 	const projects = "/v1/entities"
 	const loops = "/v1/review/open-loops"
 	unit := apix.Unit{Name: "review", Reasons: []apix.Reason{disabled, malformedProjection}}
@@ -67,7 +78,7 @@ func Unit(reader Reader, enabled, openLoops bool) apix.Unit {
 				return ParseZone(value), nil
 			},
 			func(ctx context.Context, call apix.Call, zone *time.Location) ([]Card, error) {
-				if !openLoops {
+				if !openLoops() {
 					return []Card{}, nil
 				}
 				return reader.OpenLoops(ctx, call, zone)

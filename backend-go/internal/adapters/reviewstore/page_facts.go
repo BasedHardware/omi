@@ -58,7 +58,7 @@ func historicalFact(s *Store, p *projection, uid, id string) (map[string]any, er
 	if v, ok := row["visibility"]; ok && v != "private" && v != "public" && v != "shared" {
 		return map[string]any{}, nil
 	}
-	if _, ok := row["content"].(string); !ok {
+	if !s.DecodeMemory(s.codec, uid, row) {
 		return map[string]any{}, nil
 	}
 	return row, nil

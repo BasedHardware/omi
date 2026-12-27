@@ -17,13 +17,20 @@
 
 The full-mode `entity-pages` unit stays separate from Review reads. The GET
 can publish an encrypted identity question under `review_answers`. It reads
-the page and answer in one owner-fenced transaction, scans edges before
-staging the offer, and returns the partial page on document exhaustion
-after resolution. The ceiling is 1,536 documents.
+the page in a read-only owner snapshot. A separate owner-fenced transaction
+checks and writes the answer before the edge scan (`TestPageOfferCommitsBeforeEdges`).
+The shell checks account deletion on admission. The offer rechecks the
+marker in its write transaction. Without an offer, the read snapshot
+checks the marker before returning (`TestReadForOfferFencesOwner`).
+Document exhaustion after resolution returns a partial page. The ceiling is 1,536 documents.
 
 The unit uses `REVIEW_SURFACE_MODE=on`, `ENCRYPTION_SECRET`, Redis for
 `review:read`, and the same flags project and database as conversation
-history. Match the Python Dream cohort, plan and history settings. Verify
+history. The production overlay requires `DREAM_AGENT_PAID_PERCENT`
+to be absent (all eligible paid owners). Any binding, including an empty
+value, refuses enabled page requests with 503, counted under
+`review_entity_read`. The offline replay also exercises historical cohorts.
+Match the Python Dream cohort, plan and history settings. Verify
 the existing indexes before rollout. The ordered queries use these pairs
 with a descending time field.
 
@@ -75,9 +82,9 @@ Run from backend-go with the emulator scripts.
 scripts/with-firestore.sh scripts/with-redis.sh go test -count=1 -v ./cmd/apidreplay -run 'TestConversationEntities|TestReviewReads'
 ```
 
-The 51 conversation cases used 1,153 Firestore reads in Go and 1,199
-in Python. The 21 existing open-loop cases used 68 and 86. The ten
-spaces cases used 7 and 19. The existing apid constructor passes nil
+The unrouted open-loop handler reads `OPEN_LOOPS_ENABLED` per request.
+The values `0`, `false`, `off` and `no` return empty cards after trimming
+and ignoring case. An absent switch leaves cards enabled. The existing apid constructor passes nil
 directory and cell pools, so the spaces cases cover admission and errors
 only. None of these requests reaches PostgreSQL. The two graduated
 Review GETs have no Python handler at this revision.

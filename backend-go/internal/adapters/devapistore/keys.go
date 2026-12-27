@@ -220,8 +220,9 @@ func timestamp(value any) *time.Time {
 		stamp := value.UTC()
 		return &stamp
 	case string:
-		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02 15:04:05", time.DateOnly} {
-			if stamp, err := time.Parse(layout, strings.TrimSpace(value)); err == nil {
+		value = strings.Replace(strings.TrimSpace(value), " ", "T", 1)
+		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05", time.DateOnly} {
+			if stamp, err := time.Parse(layout, value); err == nil {
 				stamp = stamp.UTC()
 				return &stamp
 			}
