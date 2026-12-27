@@ -264,6 +264,10 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
     try {
       await clearMessagesApi(appId, chatSessionId);
       if (!isCurrent()) return;
+      claimStream();
+      setIsStreaming(false);
+      setStreamingText('');
+      setCurrentThinking('');
       setMessages([]);
       historyOffset.current = 0;
       setHistoryStatus('complete');
@@ -274,7 +278,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
     } finally {
       if (isCurrent()) setIsLoading(false);
     }
-  }, [appId, chatSessionId, claimHistory]);
+  }, [appId, chatSessionId, claimHistory, claimStream]);
 
   const appendRealtimeExchange = useCallback(
     async (humanText: string, aiText: string) => {

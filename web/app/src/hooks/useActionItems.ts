@@ -167,10 +167,13 @@ export function useActionItems(): UseActionItemsReturn {
       if (append) setLoadingMore(true);
       const changes = changesRef.current;
       const changePending = pendingChangesRef.current > 0;
-      let page = await getActionItems({ limit: PAGE_SIZE, offset });
+      // Reserve the last raw row for server lookahead. A short visible
+      // page alone cannot prove completeness after visibility filtering.
+      const limit = Math.min(PAGE_SIZE, Math.max(1, SERVER_SCAN_LIMIT - offset - 1));
+      let page = await getActionItems({ limit, offset });
       const rows = [...page.items];
       // Offsets count storage rows, before the server filters invisible tasks.
-      let next = offset + PAGE_SIZE;
+      let next = offset + limit;
       if (
         !append &&
         page.status === 'more' &&
@@ -200,7 +203,7 @@ export function useActionItems(): UseActionItemsReturn {
       const interrupted = page.status === 'unavailable';
       // At the scan ceiling the server has no lookahead, even when
       // has_more is false. Keep these rows, but suppress definitive totals.
-      const capped = offset + page.items.length >= SERVER_SCAN_LIMIT;
+      const capped = next >= SERVER_SCAN_LIMIT;
       retryRead.current = interrupted || capped ? read : 'refresh';
       setLoadError(interrupted || capped ? 'Failed to load tasks' : null);
       // Keep a previously loaded list across a failed refresh. A truncated

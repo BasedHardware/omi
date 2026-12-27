@@ -596,22 +596,20 @@ it('does not claim that nothing matches beyond the task scan limit', async () =>
   vi.stubGlobal('innerWidth', 390);
   taskPage = (offset) =>
     Response.json({
-      action_items:
-        offset === 1500
-          ? Array.from({ length: 500 }, (_, i) => task(String(i)))
-          : partial,
-      has_more: offset < 1500,
+      action_items: offset === 1999 ? [] : partial,
+      has_more: offset < 1999,
     });
   render(<TaskHub />);
   await screen.findByText('Known task');
   fireEvent.change(screen.getByRole('textbox', { name: 'Search tasks...' }), {
     target: { value: 'missing' },
   });
-  for (const offset of [1000, 1500]) {
+  for (const offset of [1000, 1500, 1999]) {
     await act(async () => {
       fireEvent.click(screen.getByText('Load more results'));
     });
     expect(requests.at(-1)).toContain('offset=' + offset);
+    if (offset === 1500) expect(requests.at(-1)).toContain('limit=499');
   }
   expect(screen.queryByText(/No tasks match/)).toBeNull();
   expect(screen.queryByText('Load more results')).toBeNull();

@@ -72,7 +72,7 @@ describe('useChat session ownership', () => {
     expect(result.current.messages[0]?.text).toBe('from session B');
   });
 
-  it('drops stream chunks that arrive after the reader switched sessions', async () => {
+  it.each(['switch', 'clear'])('drops late stream chunks after %s', async (action) => {
     let emit: (chunk: {
       type: string;
       text: string;
@@ -96,7 +96,9 @@ describe('useChat session ownership', () => {
       void result.current.sendMessage('hello');
     });
 
-    rerender({ sessionId: 'sess-b' });
+    if (action === 'clear') await act(() => result.current.clearHistory());
+    else rerender({ sessionId: 'sess-b' });
+    expect(result.current.isStreaming).toBe(false);
 
     await act(async () => {
       emit({ type: 'data', text: 'late answer for A' });
