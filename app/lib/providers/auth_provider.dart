@@ -151,7 +151,7 @@ class AuthenticationProvider extends BaseProvider {
           'DEBUG AuthProvider: authStateChanges fired - user=${user?.uid}, isAnonymous=${user?.isAnonymous}',
         );
         this.user = user;
-        if (user == null) _deletionChecks = null;
+        if (user?.uid != _deletionChecks?.uid) _deletionChecks = null;
         // Only update SharedPreferences if Firebase has a user
         // Don't clear cached credentials - allows fallback for dev builds
         if (user != null) {
