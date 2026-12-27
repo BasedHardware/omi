@@ -131,14 +131,6 @@ def _not_stored(outcome: str, conversation_id: str) -> NoReturn:
     raise RecordingTextNotStored
 
 
-def _count_doubt(outcome: str, doubt: RecordingTextUnclear, conversation_id: str) -> None:
-    OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(
-        outcome=outcome, reason=reason_label(ReasonFamily.RECORDING_TEXT, doubt.reason, RecordingTextReason)
-    ).inc()
-    upload = hash_log_identifier(conversation_id)
-    logger.warning('from_segments_text_%s reason=%s upload=%s', outcome, doubt.reason, upload)
-
-
 @contextmanager
 def _checked(conversation_id: str) -> Iterator[None]:
     """A refusal and a doubt store nothing, and a failed read asks for a retry."""
@@ -148,7 +140,11 @@ def _checked(conversation_id: str) -> Iterator[None]:
         OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='refused', reason='none').inc()
         _not_stored('refused', conversation_id)
     except RecordingTextUnclear as doubt:
-        _count_doubt('unclear', doubt, conversation_id)
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(
+            outcome='unclear', reason=reason_label(ReasonFamily.RECORDING_TEXT, doubt.reason, RecordingTextReason)
+        ).inc()
+        upload = hash_log_identifier(conversation_id)
+        logger.warning('from_segments_text_unclear reason=%s upload=%s', doubt.reason, upload)
         raise RecordingTextNotStored from doubt
     except READ_ERRORS as error:
         OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='unclear', reason='unreadable').inc()
@@ -192,7 +188,11 @@ def _used_by_owner(client: Any, uid: str, conversation_id: str, row: Mapping[str
     try:
         corrected = corrected_by_owner(client, uid, conversation_id, row)
     except RecordingTextUnclear as doubt:
-        _count_doubt('left_alone', doubt, conversation_id)
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(
+            outcome='left_alone', reason=reason_label(ReasonFamily.RECORDING_TEXT, doubt.reason, RecordingTextReason)
+        ).inc()
+        upload = hash_log_identifier(conversation_id)
+        logger.warning('from_segments_text_left_alone reason=%s upload=%s', doubt.reason, upload)
         return True
     if corrected or row.get('sync_merged_from') or row.get('calendar_event') or shows_deletion(row):
         return True
