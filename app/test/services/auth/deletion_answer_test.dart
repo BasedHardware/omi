@@ -16,6 +16,7 @@ import 'package:omi/services/wals/wal_service.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/settings/restore_account.dart';
@@ -457,6 +458,80 @@ void main() {
       await until(tester, () => find.text('product').evaluate().isNotEmpty);
       expect(find.text('product'), findsOneWidget);
       expect(deletionPutOff, isFalse);
+    });
+
+    for (final (how, said) in [('restores it', 'pending_deletion'), ('finds it restored', 'cancelled')]) {
+      check('deleted, erased, the person comes back and $how: what the account records then stays', (tester) async {
+        await ask(tester);
+        accept();
+        await until(tester, () => cleared);
+        await expectErased(tester);
+
+        signIn(_asked, signedIn: 2000);
+        standing[_asked] = said;
+        await openApp(tester);
+        if (said == 'pending_deletion') {
+          await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('restore_my_account')));
+        }
+        await until(tester, () => let.isNotEmpty || find.text('product').evaluate().isNotEmpty);
+        expect(finished, 0);
+        final file = File('${dir.path}/${name(2)}');
+        await drive(tester, () async {
+          expectSync(await readDeletedAccountUids(), isEmpty);
+          await audio(2);
+          await phone.addExternalWal(
+              Wal(
+                codec: BleAudioCodec.opusFS320,
+                timerStart: _start + 2,
+                seconds: 1,
+                totalFrames: 50,
+                filePath: name(2),
+                storage: WalStorage.disk,
+                status: WalStatus.miss,
+                ownerUid: _asked,
+                device: 'pendant',
+              ),
+              admittedGeneration: phone.sessionGeneration);
+        });
+        for (var start = 0; start < 2; start++) {
+          await drive(tester, coldStart);
+          expect(phone.testWals.map((wal) => wal.fileBasename), contains(name(2)));
+          expect(await tester.runAsync(file.exists), isTrue);
+        }
+      });
+    }
+
+    check('deleted, the person comes back without a network: what the account records then stays', (tester) async {
+      await ask(tester);
+      accept();
+      await until(tester, () => cleared);
+      await expectErased(tester);
+
+      signIn(_asked, signedIn: 2000);
+      final file = File('${dir.path}/${name(2)}');
+      await drive(tester, () async {
+        await coldStart();
+        await audio(2);
+        await phone.addExternalWal(
+            Wal(
+              codec: BleAudioCodec.opusFS320,
+              timerStart: _start + 2,
+              seconds: 1,
+              totalFrames: 50,
+              filePath: name(2),
+              storage: WalStorage.disk,
+              status: WalStatus.miss,
+              ownerUid: _asked,
+              device: 'pendant',
+            ),
+            admittedGeneration: phone.sessionGeneration);
+        await coldStart();
+        await coldStart();
+      });
+      expect(await tester.runAsync(file.exists), isTrue);
+      expect(phone.testWals.map((wal) => wal.fileBasename), contains(name(2)));
     });
 
     check('deleted again after a restore: the second request counts', (tester) async {

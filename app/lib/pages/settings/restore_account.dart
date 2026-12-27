@@ -5,9 +5,12 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/auth/finish_account_deletion.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/auth/deletion_answer.dart';
 
 class RestoreAccount extends StatefulWidget {
@@ -19,6 +22,7 @@ class RestoreAccount extends StatefulWidget {
     this.askAgain,
     this.restore,
     this.finish,
+    this.phone,
   });
 
   final AccountDeletionStatus status;
@@ -29,6 +33,8 @@ class RestoreAccount extends StatefulWidget {
   final Future<void> Function(bool Function() idle)? askAgain;
   final Future<ApiResult<bool>> Function()? restore;
   final Future<ApiResult<bool>> Function()? finish;
+  @visibleForTesting
+  final LocalWalSync? phone;
 
   @override
   State<RestoreAccount> createState() => _RestoreAccountState();
@@ -62,7 +68,11 @@ class _RestoreAccountState extends State<RestoreAccount> {
       final token = restoring ? '' : await tokenToDelete();
       if (accountToDelete().uid != asked.uid) return;
       asked = accountToDelete(); // Getting the token can be what makes this sign-in known.
-      if (restoring) await chooseToRestore();
+      // From here the server's word decides about recordings, also if the app closes before it has used the answer.
+      if (restoring) {
+        await chooseToRestore();
+        await endUnfinishedDeletion(asked.uid);
+      }
       final result = restoring
           ? await (widget.restore ?? const AccountDeletionApi().restore)()
           : await (widget.finish ?? const AccountDeletionApi().finishDeleting)();
@@ -72,8 +82,12 @@ class _RestoreAccountState extends State<RestoreAccount> {
           // An answer to an earlier sign-in must not end what the current one has asked for.
           if (accountToDelete() != asked) return;
           AuthService.instance.accountReturned(asked.uid);
-          _left = true;
-          widget.onRestored();
+          final restored = accountToDelete();
+          await settleDeletedAccount(asked.uid, AccountStanding.active, phone: widget.phone);
+          if (mounted && accountToDelete() == restored) {
+            _left = true;
+            widget.onRestored();
+          }
         } else {
           await clearFinishedDeletion(context, asked, token: token);
           if (stillHere()) {

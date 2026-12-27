@@ -20,6 +20,7 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/auth/clear_deleted_account_session.dart';
 import 'package:omi/utils/auth/deletion_answer.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 /// How long the per-device forget phase may run before moving on to the native sweep.
@@ -124,7 +125,7 @@ Future<bool> hasRecordingsNotUploaded() async {
 
 /// Shared with the normal deletion flow: erase local audio only after the server accepts deletion. [asked] is
 /// [accountToDelete] from before the request. If the account has signed in again or was restored since, the answer is out
-/// of date: the account check decides, and nothing is erased here.
+/// of date: the account check (`settleDeletedAccount`) decides, and nothing is erased here.
 ///
 /// Erases only when the server says that the account of [token] (from before the request) is being deleted by the request
 /// that was answered with [wipeAt], or when the caller has just heard that ([confirmed]). Otherwise the deletion is put
@@ -150,13 +151,14 @@ Future<void> clearFinishedDeletion(BuildContext context, AccountToDelete asked,
   if (!accountToDeleteReplaced(asked)) onConfirmed?.call();
   // It checks the context itself.
   // ignore: use_build_context_synchronously
-  await _clearFinishedDeletion(context, asked, phone);
+  await whileFinishingDeletion(asked.uid, () => _clearFinishedDeletion(context, asked, phone));
   // Back during the clean-up: what the account records from now on stays.
   if (_returned(asked)) {
     await saveDeletedAccountUids([
       for (final other in await readDeletedAccountUids())
         if (other != asked.uid) other
     ]);
+    await endUnfinishedDeletion(asked.uid);
   }
 }
 

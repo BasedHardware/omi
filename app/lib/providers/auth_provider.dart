@@ -24,6 +24,7 @@ import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -113,6 +114,7 @@ class AuthenticationProvider extends BaseProvider {
         if (changed) AuthService.instance.accountReturned(uid);
         await dropPutOffDeletion(uid);
       }
+      await settleDeletedAccount(uid, data.standing);
     }
     return result;
   }
