@@ -101,6 +101,7 @@ func registeredUnits() registry {
 		full((*batch).captureEnd),
 		full((*batch).captureManifest),
 		full((*batch).captureReceipts),
+		full((*batch).captureUpload),
 		reads((*batch).heldManifest),
 		receiptsWait(),
 		statusPoll(),

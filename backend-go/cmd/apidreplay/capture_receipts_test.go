@@ -32,23 +32,28 @@ type receiptCase struct {
 				Query map[string]string `json:"query"`
 			} `json:"match"`
 			Respond struct {
-				JSON json.RawMessage `json:"json"`
+				Bytes []byte          `json:"base64"`
+				JSON  json.RawMessage `json:"json"`
 			} `json:"respond"`
 		} `json:"providers"`
 	} `json:"given"`
 	Then struct {
 		Effects []struct {
-			Lane string `json:"lane"`
-			Path string `json:"path"`
+			Lane   string `json:"lane"`
+			Path   string `json:"path"`
+			Digest string `json:"body_sha256"`
 		} `json:"effects"`
 	} `json:"then"`
 }
 
-func (f receiptCase) server(t *testing.T) *httptest.Server {
+func (f receiptCase) server(t *testing.T, onMedia func()) *httptest.Server {
 	t.Helper()
 	var mu sync.Mutex
 	var calls, want []string
 	for _, effect := range f.Then.Effects {
+		if effect.Lane == "sync.intake" {
+			continue
+		}
 		want = append(want, effect.Lane+" "+effect.Path)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +62,9 @@ func (f receiptCase) server(t *testing.T) *httptest.Server {
 		path := r.URL.EscapedPath()
 		if r.URL.Query().Get("alt") == "media" {
 			path = "/download" + path
+			if onMedia != nil {
+				onMedia()
+			}
 		}
 	match:
 		for _, row := range f.Given.Providers {
@@ -70,7 +78,9 @@ func (f receiptCase) server(t *testing.T) *httptest.Server {
 			}
 			calls = append(calls, row.Lane+" "+path)
 			body := row.Respond.JSON
-			if row.Lane == "receipt.download" {
+			if row.Respond.Bytes != nil {
+				body = row.Respond.Bytes
+			} else if row.Lane == "receipt.download" {
 				name := strings.TrimPrefix(r.URL.Path, "/storage/v1/b/demo-receipt/o/")
 				body = []byte(f.Given.Media[name])
 			}
@@ -109,7 +119,7 @@ func receiptReader(t *testing.T, e env) syncstore.Receipts {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := f.server(t)
+	srv := f.server(t, nil)
 	client, err := gcs.NewService(t.Context(), option.WithoutAuthentication(), option.WithEndpoint(srv.URL+"/storage/v1/"))
 	if err != nil {
 		t.Fatal(err)

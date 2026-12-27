@@ -81,6 +81,12 @@ func receiptFields(data []byte) (Sparse, output) {
 	q.Epoch = m.receiptNumber("epoch", 0, 1<<53-1)
 	q.First = m.receiptNumber("first", 0, 1<<53-1)
 	q.Count = int(*m.receiptNumber("count", 1, 16384))
+	if value, ok := m.data["name"].(string); ok {
+		q.Name = value
+	}
+	if value, ok := m.data["sha256"].(string); ok {
+		q.SHA256 = value
+	}
 	return q, m.result()
 }
 

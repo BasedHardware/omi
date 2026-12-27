@@ -43,6 +43,11 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 		t.Fatal(err)
 	}
 	var reads atomic.Int64
+	if strings.HasPrefix(id, "synchttp-capture-upload-") {
+		if control := intakeControl(t, raw); control != nil {
+			reads.Add(int64(control.Then.Cost.Reads))
+		}
+	}
 	t.Cleanup(func() {
 		if ownerCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("Firestore reads exceed Python on %s", id)

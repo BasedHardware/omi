@@ -23,31 +23,39 @@ var errPack = errors.New("invalid custody pack")
 
 func (r Receipts) list(ctx context.Context, uid string, q synchttp.Sparse) ([][2]int64, error) {
 	var ranges [][2]int64
+	err := r.candidates(ctx, uid, q, func(item *gcs.Object, span [2]int64) (bool, error) {
+		match, err := r.committed(ctx, uid, item, q, span)
+		ranges = append(ranges, match...)
+		return false, err
+	})
+	return ranges, err
+}
+
+func (r Receipts) candidates(ctx context.Context, uid string, q synchttp.Sparse, visit func(*gcs.Object, [2]int64) (bool, error)) error {
 	prefix := fmt.Sprintf("raw-live/%s/%s/%d/0/", uid, q.Conversation, *q.Hour)
 	remaining, checked, token := int64(512), 0, ""
 	for remaining > 0 {
 		page, err := r.Objects.List(r.Bucket).Prefix(prefix).MaxResults(remaining).PageToken(token).Context(ctx).Do()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, item := range page.Items[:min(len(page.Items), int(remaining))] {
 			span, ok, err := candidate(item, prefix, q)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if !ok {
 				continue
 			}
 
 			if checked == 16 {
-				return ranges, nil
+				return nil
 			}
 			checked++
-			match, err := r.committed(ctx, uid, item, q, span)
-			if err != nil {
-				return nil, err
+			done, err := visit(item, span)
+			if err != nil || done {
+				return err
 			}
-			ranges = append(ranges, match...)
 		}
 		if page.NextPageToken == "" {
 			break
@@ -55,7 +63,7 @@ func (r Receipts) list(ctx context.Context, uid string, q synchttp.Sparse) ([][2
 		token = page.NextPageToken
 		remaining -= int64(len(page.Items))
 	}
-	return ranges, nil
+	return nil
 }
 
 func candidate(item *gcs.Object, prefix string, q synchttp.Sparse) ([2]int64, bool, error) {
@@ -87,18 +95,22 @@ func (r Receipts) manifest(ctx context.Context, uid, path string) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	if meta.Generation <= 0 || meta.Size == 0 || meta.Size > maxManifest {
+	return r.readVerified(ctx, uid, path, meta, maxManifest)
+}
+
+func (r Receipts) readVerified(ctx context.Context, uid, path string, meta *gcs.Object, limit int64) ([]byte, error) {
+	if meta.Size == 0 || limit < 0 || meta.Generation <= 0 || meta.Size > uint64(limit) {
 		return nil, errPack
 	}
 	response, err := r.Objects.Get(r.Bucket, path).IfGenerationMatch(meta.Generation).Context(ctx).Download()
 	if err != nil {
 		return nil, err
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxManifest+1))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err = errors.Join(err, response.Body.Close()); err != nil {
 		return nil, err
 	}
-	if len(raw) > maxManifest {
+	if int64(len(raw)) > limit {
 		return nil, errPack
 	}
 	if meta.Metadata["encrypted"] == "true" {
@@ -114,10 +126,13 @@ func (r Receipts) manifest(ctx context.Context, uid, path string) ([]byte, error
 }
 
 type frame struct {
-	Start    *float64 `json:"start"`
-	Samples  *int64   `json:"samples"`
-	Sequence *int64   `json:"sequence"`
-	Gap      *bool    `json:"gap_before"`
+	Offset   json.RawMessage `json:"byte_offset"`
+	Bytes    json.RawMessage `json:"bytes"`
+	SHA256   json.RawMessage `json:"sha256"`
+	Start    *float64        `json:"start"`
+	Samples  *int64          `json:"samples"`
+	Sequence *int64          `json:"sequence"`
+	Gap      *bool           `json:"gap_before"`
 	Source   struct {
 		Root  string `json:"capture_root"`
 		Epoch *int64 `json:"clock_epoch"`
@@ -125,10 +140,10 @@ type frame struct {
 	} `json:"source"`
 }
 
-func (r Receipts) table(ctx context.Context, uid string, item *gcs.Object) ([]frame, error) {
+func (r Receipts) table(ctx context.Context, uid string, item *gcs.Object) ([]frame, int64, error) {
 	raw, err := r.manifest(ctx, uid, item.Metadata["custody_manifest_path"])
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var pack struct {
 		Schema  string `json:"schema"`
@@ -140,20 +155,20 @@ func (r Receipts) table(ctx context.Context, uid string, item *gcs.Object) ([]fr
 		Frames []frame           `json:"frames"`
 	}
 	if json.Unmarshal(raw, &pack) != nil || pack.Schema != "audio_custody_v1" || pack.Capture.Schema != "audio_frames_v1" {
-		return nil, errPack
+		return nil, 0, errPack
 	}
 	media := pack.Media
 	if len(media) != 4 || media["bucket"] != r.Bucket || media["path"] != item.Name || media["generation"] != strconv.FormatInt(item.Generation, 10) || media["sha256"] != item.Metadata["sha256"] {
-		return nil, errPack
+		return nil, 0, errPack
 	}
 	if !validFrames(pack.Frames, pack.Capture.Rate) {
-		return nil, errPack
+		return nil, 0, errPack
 	}
-	return pack.Frames, nil
+	return pack.Frames, pack.Capture.Rate, nil
 }
 
 func (r Receipts) committed(ctx context.Context, uid string, item *gcs.Object, q synchttp.Sparse, span [2]int64) ([][2]int64, error) {
-	frames, err := r.table(ctx, uid, item)
+	frames, _, err := r.table(ctx, uid, item)
 	if err != nil {
 		return nil, err
 	}

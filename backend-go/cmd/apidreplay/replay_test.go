@@ -69,6 +69,9 @@ type parityCase struct {
 }
 
 type outcome struct {
+	Cost struct {
+		Reads int `json:"firestore_reads"`
+	} `json:"cost"`
 	Status         int               `json:"status"`
 	Headers        map[string]string `json:"headers"`
 	Body           any               `json:"body"`
@@ -150,7 +153,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		uid = caseUID
 	}
 	// Storage object names and checksums are bound to the recorded owner.
-	if route == "/v2/capture-receipts" {
+	if route == "/v2/capture-receipts" || route == "/v2/capture-receipts/upload" {
 		uid = "uid-test-receipt"
 	}
 	if strings.HasPrefix(route, "/v1/sync/audio/") {
@@ -247,7 +250,18 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
 	diffKeyed(t, "document", opaqueTokens(in.mask(changed(t, before, after))), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
-	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
+	changes := redisChanges(t, redisBefore, redisAfter)
+	if route == "/v2/capture-receipts/upload" {
+		if control := intakeControl(t, raw); control != nil {
+			for k, v := range control.Then.RedisChanged {
+				if _, exists := changes[k]; exists {
+					t.Fatal("duplicate intake effect")
+				}
+				changes[k] = v
+			}
+		}
+	}
+	written := strings.ReplaceAll(compact(t, changes), project, projectMark)
 	diffKeyed(t, "redis key", in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged), sameRedisEntry)
 	if t.Failed() {
 		t.Logf("shell log:\n%s", kit.Logs())

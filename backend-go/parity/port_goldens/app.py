@@ -314,7 +314,7 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
         # Sign for the ordinary URL host while routing the actual reads to loopback.
         storage.iam_signing_kwargs = lambda client: {"api_access_endpoint": "https://storage.googleapis.com"}
         storage.storage_client._connection.API_BASE_URL = stub.url
-    if unit == 'synchttp-capture-receipts':
+    if unit in {'synchttp-capture-receipts', 'synchttp-capture-upload'}:
         from google.cloud.storage.client import Client
         from utils.other import storage
 
@@ -354,6 +354,12 @@ def _seed_side_stores(given: dict, fake_redis) -> None:
         if not isinstance(value, str):
             raise ValueError(f'given.redis[{key!r}] must be a string value')
         fake_redis.set(key, value)
+    for key, entry in given.get('intake_refusals', {}).items():
+        if entry['type'] == 'hash':
+            fake_redis.hset(key, mapping=entry['value'])
+            fake_redis.expire(key, entry['ttl'])
+        elif entry['type'] == 'zset':
+            fake_redis.zadd(key, dict(entry['value']))
     for key, members in (given.get('redis_sets') or {}).items():
         if not isinstance(members, list) or any(not isinstance(member, str) for member in members):
             raise ValueError(f'given.redis_sets[{key!r}] must be a list of strings')
@@ -640,6 +646,20 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         _count_query_shape(cost)
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
 
+        if unit in {'synchttp-capture-upload', 'synchttp-capture-intake'}:
+            from routers import sync
+
+            prepare = sync.prepare_sync_uploads
+
+            def observe(files, uid):
+                for member in files:
+                    pos = member.file.tell()
+                    digest = hashlib.sha256(member.file.read()).hexdigest()
+                    member.file.seek(pos)
+                    stub.calls.append(dict(lane='sync.intake', method='POST', path=member.filename, body_sha256=digest))
+                return prepare(files, uid)
+
+            sync.prepare_sync_uploads = observe
         if unit.startswith('synchttp-audio-') and given.get('rule'):
             from utils import omi_flags
 

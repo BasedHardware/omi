@@ -161,3 +161,34 @@ renditions use the playback worker's 256 MiB bound. Inventory is limited to
 10,000 objects per prefix. Qualify these bounds and regional archive layouts
 before enabling the route. Held recordings and sparse uploads retain their
 current handlers.
+
+## Sparse capture upload
+
+`synchttp-capture-upload` owns reconstruction on POST
+`/v2/capture-receipts/upload`. It checks access before and after reading
+private packs. A verified original goes to the existing backend-sync
+`/v2/sync-local-files` handler. Python retains job admission and custody.
+Go has no storage write or deletion grant.
+
+Run the capture checks above with `u=capture-upload` and `u=capture-intake`.
+The second archive holds independent full-file controls. TestCaptureUpload
+checks the submitted name and bytes, the ordered storage reads, the response,
+the local store deltas and the control's downstream effects. The read budget
+includes both hops. Examples in Go/Python order are 6/9 for a miss, 14/15
+for a reconstructed file in standby, 16/16 with a cold platform write and
+19/20 with legacy admission warming. The controls cover refusals and query
+validation. Verify accepted jobs against the intended intake before rollout.
+
+Keep this unit off deployed allowlists. Route-scoped service needs the
+receipt probe grants, Redis, Firebase and activity access, a direct
+backend-sync origin, ffmpeg and unlinked temporary storage. Match
+`OMI_FLAGS_FIRESTORE_PROJECT`, `AUDIO_CUSTODY_FRAMED_PERCENT`,
+`BUCKET_PRIVATE_CLOUD_SYNC`, `ENCRYPTION_SECRET` and sync stage to Python.
+No new index or SQL grant is required. Qualify private-bucket frame layouts
+and the decoded PCM bound of 256 MiB before enabling.
+
+Keep requests outside syncCandidate on Python at ingress. They include
+unknown lengths, requests above 9 MiB, evidence and unsigned recording
+sessions. The safety fallback forwards the original sparse body after
+Go admission, including on scratch failure. That path repeats admission
+and needs a separate read-budget check before traffic.

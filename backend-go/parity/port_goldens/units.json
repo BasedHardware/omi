@@ -183,6 +183,20 @@
         "POST /v2/sync-capture-end"
       ]
     },
+    "synchttp-capture-intake": {
+      "python_sources": [
+        "backend/routers/sync.py",
+        "backend/utils/other/raw_audio.py",
+        "backend/utils/capture/shared_receipt_http.py",
+        "backend/utils/capture/shared_receipts.py",
+        "backend/utils/capture/coverage_endpoint.py",
+        "backend/utils/other/audio_frame_table.py",
+        "backend/database/batch_pipeline_privacy.py"
+      ],
+      "routes": [
+        "POST /v2/sync-local-files"
+      ]
+    },
     "synchttp-capture-manifest": {
       "python_sources": [
         "backend/routers/sync.py",
@@ -205,6 +219,20 @@
       ],
       "routes": [
         "POST /v2/capture-receipts"
+      ]
+    },
+    "synchttp-capture-upload": {
+      "python_sources": [
+        "backend/routers/sync.py",
+        "backend/utils/other/raw_audio.py",
+        "backend/utils/capture/shared_receipt_http.py",
+        "backend/utils/capture/shared_receipts.py",
+        "backend/utils/capture/coverage_endpoint.py",
+        "backend/utils/other/audio_frame_table.py",
+        "backend/database/batch_pipeline_privacy.py"
+      ],
+      "routes": [
+        "POST /v2/capture-receipts/upload"
       ]
     },
     "memory-search": {
