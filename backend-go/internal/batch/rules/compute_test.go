@@ -140,7 +140,7 @@ func TestComputeRetryQuarantineAndRefund(t *testing.T) {
 		{"expiry uses separate serving cap", ComputeExpire, func(i *ComputeInput) {
 			i.LeaseUntil, i.ExpiryMaxAttempts = i.Now, 1
 		}, ComputeQuarantine, "worker_failed", 0, false, 0},
-		{"Go release retries a charged attempt independently of expiry", ComputeRelease, func(i *ComputeInput) {
+		{"release spends attempt and bypasses expiry cap", ComputeRelease, func(i *ComputeInput) {
 			i.Attempt, i.ExpiryMaxAttempts = 2, 1
 		}, ComputeRetry, "lease_released", 10 * time.Second, false, 0},
 		{"defer refunds attempt", ComputeDefer, func(i *ComputeInput) { i.RetryAfter = -time.Second }, ComputeWait, "", time.Second, true, 0},

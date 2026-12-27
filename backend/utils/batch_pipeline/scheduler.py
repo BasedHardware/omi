@@ -1227,33 +1227,15 @@ class Scheduler:
         a stale token is fenced like every other transition.
         """
 
-        candidates, observations = {}, []
-
         def commit(tx):
-            observations.clear()
             job = tx.get('jobs', segment_id)
             if not owns_lease(job, token, now):
-                return None
-            _, seconds, decision = expire_lease(
-                tx,
-                job,
-                now,
-                stage_policy=stage_in_transaction,
-                candidates=candidates,
-                observations=observations,
-                defer=_defer,
-            )
-            if job['state'] == 'retry':
-                job['failure'] = 'lease_released'
+                return False
+            _defer(job, now, 'lease_released')
             tx.put('jobs', segment_id, job)
-            return job['state'], seconds, decision
+            return True
 
-        outcome = self.store.run(commit)
-        record_policy_observations(observations)
-        if outcome is None:
-            return False
-        observe_recovery(outcome, self.metrics)
-        return True
+        return self.store.run(commit)
 
     def recover(self, now: float, limit: int = 100, *, caller: RecoveryCaller | None = None) -> int:
         with RecoveryQuery(self.store, now, limit, caller if caller is not None else self.recovery_caller) as query:
