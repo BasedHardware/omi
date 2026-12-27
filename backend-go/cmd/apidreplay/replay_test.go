@@ -55,7 +55,7 @@ type parityCase struct {
 		Redis                 map[string]string          `json:"redis"`
 		RedisSets             map[string][]string        `json:"redis_sets"`
 		RedisDown             bool                       `json:"redis_down"`
-		RedisZSets            map[string]map[string]int  `json:"redis_zsets"`
+		RedisZSets            json.RawMessage            `json:"redis_zsets"`
 		IDSeed                int                        `json:"id_seed"`
 		Objects               map[string]any             `json:"objects"`
 		DeletionAtExpiryCheck map[string]json.RawMessage `json:"deletion_at_expiry_check"`
@@ -95,6 +95,8 @@ type outcome struct {
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
+	Emulator       restEmulator
+	Raw            []byte
 	historyPayload string
 	firebaseName   string
 	HistoryRule    string
@@ -191,10 +193,12 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	emulator.seed(t, c.Given.Firestore)
 	seedReplayRedis(t, rdb, uid, c)
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{historyPayload: c.Given.HistoryPayload, firebaseName: c.Given.FirebaseName, HistoryRule: c.Given.HistoryRule, IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
+	e := env{Emulator: emulator, Raw: raw, historyPayload: c.Given.HistoryPayload, firebaseName: c.Given.FirebaseName, HistoryRule: c.Given.HistoryRule, IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
 	configureProviders(t, e, c, uid, raw)
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
-	if firebaseRead {
+	if supportCase(c.ID) || strings.HasPrefix(c.ID, "dream-cohort-") {
+		deps.Auth = supportAuth(t, c)
+	} else if firebaseRead {
 		deps.Auth = make(apix.Authenticators)
 		deps.Auth[apix.AuthFirebaseUser] = memoryIdentity{}
 	}

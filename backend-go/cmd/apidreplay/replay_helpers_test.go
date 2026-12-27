@@ -3,6 +3,7 @@ package apidreplay
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -64,7 +65,15 @@ func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid string, c parityCase)
 			t.Fatal(setErr)
 		}
 	}
-	for key, set := range c.Given.RedisZSets {
+	// Fair-use scores are strings. seedSpeech seeds and checks those counters.
+	if len(c.Given.RedisZSets) == 0 || strings.HasPrefix(c.ID, "fair-use-") {
+		return
+	}
+	var sets map[string]map[string]int
+	if err := json.Unmarshal(c.Given.RedisZSets, &sets); err != nil {
+		t.Fatal(err)
+	}
+	for key, set := range sets {
 		for member, score := range set {
 			if _, setErr := rdb.Do(ctx, "ZADD", key, strconv.Itoa(score), member); setErr != nil {
 				t.Fatal(setErr)
