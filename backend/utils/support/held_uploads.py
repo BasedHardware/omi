@@ -265,7 +265,7 @@ def cancel(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
     store = _legacy_store()
     listing = held_uploads(args.uid)
     selected = _selected(args, listing, store=store)
-    plan = [
+    plan: list[dict[str, Any]] = [
         {
             'job_id': upload['job_id'],
             'holds': upload['holds'],
