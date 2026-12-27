@@ -19,6 +19,7 @@ activated. `commit` in `write.go` is the only place that order is written.
 | A shared task whose source conversation is deleted is left out of the preview and the accept, as one that no longer exists; a preview with none left is answered as an expired link, and a marker that cannot be read shows nothing. | `TestASharedTaskWithADeletedSourceIsAnsweredAsOneThatDoesNotExist`, `TestASharedLinkStaysGoneWhileADeleteRemovesItsTasks` |
 | An update decides "exists, not deleted, not locked" inside its own transaction. | `TestAnUpdateRacingARetirementNeverWritesOntoTheRetiredItem`, `TestCompleteRacingDeleteLeavesNoDocumentAndNoError` |
 | A batch is one transaction: every write or none; a missing id is never created. | `TestMutateAppliesABatchAtomicallyOrNotAtAll`, `TestBatchReorderIsAllOrNothingAndReportsWhatItDidNotChange` |
+| Reminders sync applies each edit in order and queues one description refresh per task. | `TestSyncBatchKeepsEarlierEditsToTheSameTask` |
 | A patch that changes nothing writes nothing. | `TestMutateDecidesAgainstTheStoredRowAndWritesOnlyWhatChanged` |
 | Create stamps the account generation it read in its transaction. | `TestCreateStampsTheAccountGenerationItReadInItsOwnTransaction` |
 | A create with an `Idempotency-Key` returns the first row; same title without a key is a second task. | `TestCreateWithAnIdempotencyKeyReturnsTheFirstRowAndWritesNoSecond`, `TestAKeyedCreateRetryAnswersWithTheFirstItemAndRecordsNoSecondJob` |

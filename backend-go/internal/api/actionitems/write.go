@@ -2,6 +2,7 @@ package actionitems
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -92,53 +93,60 @@ func (u unit) syncBatch(ctx context.Context, call apix.Call, entries []rules.Syn
 		return rules.Receipt{}, nil
 	}
 	now := u.cfg.Clock.Now()
-	byID := make(map[string]rules.SyncEntry, len(entries))
+	byID := make(map[string][]rules.Fields, len(entries))
 	ids := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		byID[entry.ID] = entry
-		ids = append(ids, entry.ID)
-	}
-	ids = distinct(ids)
-	// The decision runs again when the transaction is retried; each run overwrites every entry.
-	outcomes := make(map[string]syncOutcome, len(ids))
+	var updates []string
 	var options MutationOptions
-	for _, id := range ids {
-		if byID[id].Description != nil {
-			options.VectorIDs = append(options.VectorIDs, id)
+	for _, entry := range entries {
+		ids = append(ids, entry.ID)
+		patch := rules.SyncPatch(entry, now)
+		if len(patch) == 0 {
+			continue
+		}
+		byID[entry.ID] = append(byID[entry.ID], patch)
+		updates = append(updates, entry.ID)
+		if entry.Description != nil {
+			options.VectorIDs = append(options.VectorIDs, entry.ID)
 		}
 	}
+	ids = distinct(ids)
+	options.VectorIDs = distinct(options.VectorIDs)
+	access := make(map[string]rules.Access, len(ids))
 	_, err := u.p.Writer.Mutate(ctx, call, rules.MutationSync, ids, options,
 		func(id string, found bool, current rules.Fields) (rules.Write, error) {
-			access := rules.Admit(found, current)
-			if access == rules.AccessMissing {
-				outcomes[id] = syncMissing
+			access[id] = rules.Admit(found, current)
+			if access[id] == rules.AccessMissing {
 				return rules.Write{}, nil
 			}
-			if access == rules.AccessLocked {
-				outcomes[id] = syncLocked
+			if access[id] == rules.AccessLocked {
 				return rules.Write{After: current}, nil
 			}
-			patch := rules.SyncPatch(byID[id], now)
-			if len(patch) == 0 {
-				outcomes[id] = syncEmpty
-				return rules.Write{After: current}, nil
+			// Apply each patch to its predecessor, so reopening then completing
+			// a task stamps a new completion time even within one transaction.
+			write := rules.Write{After: current, Fields: rules.Fields{}}
+			for _, patch := range byID[id] {
+				next := rules.SyncWrite(write.After, patch, now)
+				maps.Copy(write.Fields, next.Fields)
+				write.After, write.Changed = next.After, true
 			}
-			outcomes[id] = syncUpdated
-			return rules.SyncWrite(current, patch, now), nil
+			return write, nil
 		})
 	if err != nil {
 		return rules.Receipt{}, known(err)
 	}
 	var out rules.Receipt
-	for _, id := range ids {
-		switch outcomes[id] {
-		case syncUpdated:
+	for _, id := range updates {
+		if access[id] == rules.AccessAllowed {
 			out.Updated = append(out.Updated, id)
-		case syncMissing:
+		}
+	}
+	for _, id := range ids {
+		switch access[id] {
+		case rules.AccessMissing:
 			out.Missing = append(out.Missing, id)
-		case syncLocked:
+		case rules.AccessLocked:
 			out.Locked = append(out.Locked, id)
-		case syncEmpty:
+		case rules.AccessAllowed:
 		}
 	}
 	slices.Sort(out.Missing)

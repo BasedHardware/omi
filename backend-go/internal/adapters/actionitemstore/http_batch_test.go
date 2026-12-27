@@ -153,3 +153,23 @@ func TestBatchCreateWritesEveryItemOrNone(t *testing.T) {
 		t.Errorf("empty batch = %v", empty)
 	}
 }
+
+func TestSyncBatchKeepsEarlierEditsToTheSameTask(t *testing.T) {
+	t.Parallel()
+	a := serve(t, options{})
+	a.seed(t, "a", map[string]any{"description": "old", "completed": false, "sync_requested": true})
+	got := a.ok(t, "PATCH /v1/action-items/sync-batch", request{body: `{"items":[
+		{"id":"a","description":"first","exported":true},
+		{"id":"a","description":"final"},
+		{"id":"a","completed":true},{"id":"a"}]}`})
+	row := a.stored(t, "a")
+	if row["description"] != "final" || row["completed"] != true || row["status"] != "completed" || row["sync_requested"] != false {
+		t.Errorf("stored task = %v", row)
+	}
+	if got["updated_count"] != float64(3) {
+		t.Errorf("receipt = %v", got)
+	}
+	if _, meta, found := a.job(t, actionitemstoreEffectsKey(a.call, "a")); !found || !slices.Equal(meta.VectorIDs, []string{"a"}) {
+		t.Errorf("expected one description refresh, got %v", meta)
+	}
+}
