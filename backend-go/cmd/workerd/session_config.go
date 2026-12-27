@@ -218,6 +218,7 @@ func (cfg *config) configureSessionStore(store *sessionstore.Store, logger *slog
 	store.DisableRepeatCheck = cfg.session.disableRepeatCheck
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	store.SecondTranscriber = cfg.session.secondTranscriber
+	store.FinishUnavailable = cfg.session.finishUnavailable
 	store.KeepStagedAudio = cfg.session.keepStagedAudio
 	cfg.session.parts.log(logger)
 	if stall := cfg.postFenceStall; stall > 0 {

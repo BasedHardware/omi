@@ -29,6 +29,7 @@ func retryRecording(t *testing.T) *recordFixture {
 func retryPartFixture(t *testing.T, finish bool) *recordFixture {
 	t.Helper()
 	f := openRecordFixture(t, nil)
+	f.store.FinishUnavailable = true
 	f.store.SecondTranscriber = true
 	f.edit("recording", map[string]any{"recording": true, "record_audio_closed": true, "private_cloud_sync_enabled": true, "record_upload_revision": 1, "record_sealed_at": f.finish.SealedAt, "v3_manual_end_requested": true, "finalization_job_id": f.finish.JobID, "finalization_revision": 1,
 		"v3_native_manual_stop": map[string]any{"job_id": f.finish.JobID, "revision": 1, "finished_at": time.Unix(recordCapture+6, 0).UTC()}})

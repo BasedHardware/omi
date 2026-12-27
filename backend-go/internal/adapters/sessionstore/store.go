@@ -53,6 +53,8 @@ type Store struct {
 	// lets a new upload reopen such a chunk, or one whose allowance hold ran
 	// out. apid leaves it off: its login may not write what reopening changes.
 	SecondTranscriber bool
+	// FinishUnavailable couples withholding native GPU answers to the notice writer.
+	FinishUnavailable bool
 	// KeepStagedAudio leaves a settled chunk's source audio in staging. Off
 	// deletes it at settlement.
 	KeepStagedAudio bool

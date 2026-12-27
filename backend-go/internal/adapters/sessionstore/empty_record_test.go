@@ -16,6 +16,7 @@ import (
 // taking the session before usage would now deadlock with its sibling.
 func TestNativeRecordConcurrentEmptyAndWords(t *testing.T) {
 	s, q := testStore(t)
+	s.FinishUnavailable = true
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	d := session.UploadDetails{Kind: session.NativeRecord, Files: 2, Lane: "fresh", RecordRanges: []session.RecordRange{{Start: 100, End: 120, Revision: 1}}}
@@ -110,6 +111,7 @@ func TestNativeTerminalReportWaitsBeforeTakingTheRepeatedPart(t *testing.T) {
 func checkAdmissionBarrier(t *testing.T, kind string) {
 	t.Helper()
 	s, q := testStore(t)
+	s.FinishUnavailable = true
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	d := session.UploadDetails{Kind: session.NativeRecord, Files: 1, Lane: "fresh", RecordRanges: []session.RecordRange{{Start: 100, End: 120, Revision: 1}}}

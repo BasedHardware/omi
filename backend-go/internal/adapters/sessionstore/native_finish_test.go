@@ -36,7 +36,7 @@ func TestFinishRequiresEverySibling(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			chunks, _, err := publishable(t.Context(), tx, &row)
+			chunks, _, err := b.s.publishable(t.Context(), tx, &row)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -44,7 +44,7 @@ func TestFinishRequiresEverySibling(t *testing.T) {
 				t.Fatalf("drained %v, chunks %d", row.Drained, len(chunks))
 			}
 			var promote bool
-			if err := tx.QueryRow(t.Context(), "SELECT "+promotionDue+" FROM sessions s").Scan(&promote); err != nil || promote != tc.ready {
+			if err := tx.QueryRow(t.Context(), "SELECT "+promotionDue(b.s.FinishUnavailable)+" FROM sessions s").Scan(&promote); err != nil || promote != tc.ready {
 				t.Fatalf("promotion %v: %v", promote, err)
 			}
 		})

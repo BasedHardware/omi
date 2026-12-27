@@ -180,6 +180,9 @@ func initialFinishCursor() sessionstore.FinishCursor {
 
 // Take the same subject lock and privacy checks as ordinary publication.
 func (s *sessionRuntime) repairFinishes(ctx context.Context) error {
+	if !s.store.FinishUnavailable {
+		return nil
+	}
 	targets, next, err := s.store.FinishPage(ctx, s.finishCursor)
 	if err != nil {
 		return err

@@ -95,16 +95,16 @@ func unavailableUpdate(row session.Session, m rules.AssignmentRow, now time.Time
 	if count < 0 || count == math.MaxInt64 || (attempt == 0 && count >= session.InitialFinishChecks && now.Before(value[time.Time](check, "retry_at"))) {
 		return 0, nil
 	}
-	observed, request := finishTimes(m, check, now)
-	switch {
-	case request.IsZero() || request.After(now.Add(-24*time.Hour)):
-		if attempt != 0 || check != nil || !request.IsZero() {
-			return 0, nil
-		}
-	case attempt == 0:
+	request := value[time.Time](value[map[string]any](m, "v3_finish_requested"), "at")
+	// Older Finish requests have no timestamp. The current seal and content
+	// revision still have to match on both sides of the copy inspection.
+	if request.After(now) {
+		return 0, nil
+	}
+	if attempt == 0 {
 		count++
 		result = count
-	default:
+	} else {
 		if count != attempt || !value[time.Time](check, "requested_at").Equal(request) || !session.IntOf(check["content_revision"]).Is(value[int64](m, "sync_content_revision")) {
 			return 0, nil
 		}
@@ -118,24 +118,10 @@ func unavailableUpdate(row session.Session, m rules.AssignmentRow, now time.Time
 	}
 
 	return result, map[string]any{finishCheck: map[string]any{
-		"revision": rev, "sealed_at": seal, "observed_at": observed, "requested_at": request, "content_revision": value[int64](m, "sync_content_revision"), "attempts": count,
+		"revision": rev, "sealed_at": seal, "requested_at": request, "content_revision": value[int64](m, "sync_content_revision"), "attempts": count,
 		// Keep the attempt monotonic so a late worker cannot confirm a newer reservation.
 		"retry_at": now.Add(time.Hour),
 	}}
-}
-
-func finishTimes(m rules.AssignmentRow, check map[string]any, now time.Time) (time.Time, time.Time) {
-	observed := value[time.Time](check, "observed_at")
-	request := value[time.Time](value[map[string]any](m, "v3_finish_requested"), "at")
-	// Not every legacy request has a timestamp. In that case wait a full
-	// day from the first eligible observation, even across restarts.
-	if request.IsZero() {
-		request = observed
-	}
-	if observed.IsZero() {
-		observed = now
-	}
-	return observed, request
 }
 
 func (w RecordWriter) noticeSource(tx *docstore.Tx, row session.Session) (rules.AssignmentRow, error) {

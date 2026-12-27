@@ -108,7 +108,7 @@ func (s *Store) SettleWithRetry(ctx context.Context, a queue.Admitting, key sess
 	uid := a.Tenant()
 	var handles []string
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := shareNativeAdmission(ctx, tx, uid, key); err != nil {
+		if err := s.shareNativeAdmission(ctx, tx, uid, key); err != nil {
 			return err
 		}
 		updated, err := s.settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio, &retry)
@@ -141,14 +141,14 @@ const matchingSettlement = `state=$4 AND
 // keepNoAudio is true for a chunk whose audio must go once it is transcribed: its owner has cloud sync off.
 const keepNoAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=c.uid AND o.purge_staging))`
 
-const withheldGPU = `(` + retriedEmptyGPU + ` OR ($11 AND c.kind='native_record' AND COALESCE(c.route,'')='gpu' AND c.result IS NULL))`
+const withheldGPU = `($12 AND (` + retriedEmptyGPU + ` OR ($11 AND c.kind='native_record' AND COALESCE(c.route,'')='gpu' AND c.result IS NULL)))`
 
 // A positive VAD receipt can withhold a first answer even when the payload
 // has no measured speech. Keep that decision off the phone receipt.
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
 		ready_at=CASE WHEN $10 AND ` + secondError + ` THEN statement_timestamp()+interval '24 hours' ELSE c.ready_at END,
 		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
-			WHEN $11 AND c.kind='native_record' AND c.route='gpu' AND $4='complete' AND $5::jsonb IS NULL
+			WHEN $12 AND $11 AND c.kind='native_record' AND c.route='gpu' AND $4='complete' AND $5::jsonb IS NULL
 				THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('gpu_held_generation',c.object_generation)
 			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text)
 			|| CASE WHEN $10 AND ` + secondError + ` THEN '{"second_error_due":true}'::jsonb ELSE '{}'::jsonb END ELSE metadata END,
@@ -182,7 +182,7 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 	var byok, ordinary, fresh, counted, dated, publish bool
 	var due bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result), result.GPUHeard).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, retry, &audio.extra)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result), result.GPUHeard, s.FinishUnavailable).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, retry, &audio.extra)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, verifySettlement(ctx, tx, uid, key, token, state, result.Payload != nil)
 	}

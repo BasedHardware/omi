@@ -145,6 +145,10 @@ func TestSessionPiecesNameWhatHappenedToEachPiece(t *testing.T) {
 	f.exec("UPDATE sessions SET closed_at=NULL")
 	// A corrected native recording keeps its own line, and nothing here says so.
 	f.exec("UPDATE sessions SET kind='native_record'")
+	if got := f.states(f.pieces("owner"), names...); got["text"] != "unknown" || got["no_words"] != "no_words" || got["speech_no_text"] != "speech_no_text" || got["working pending"] != "working" {
+		t.Fatalf("a native recording with notices off = %v", got)
+	}
+	f.s.FinishUnavailable = true
 	if got := f.states(f.pieces("owner"), names...); got["text"] != "unknown" || got["no_words"] != "unknown" || got["speech_no_text"] != "unknown" || got["working pending"] != "working" {
 		t.Fatalf("a native recording = %v", got)
 	}

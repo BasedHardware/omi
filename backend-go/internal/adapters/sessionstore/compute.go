@@ -307,14 +307,14 @@ func (s *Store) DeferMeasuredGPU(ctx context.Context, a queue.Admitting, key ses
 		return false, err
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET
-        metadata=CASE WHEN c.kind='native_record' AND c.object_generation>0
+        metadata=CASE WHEN $6 AND c.kind='native_record' AND c.object_generation>0
           THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object(
             CASE WHEN $5 THEN 'gpu_heard_generation' ELSE 'gpu_deferred_generation' END,c.object_generation)
           ELSE c.metadata END, state='pending',reservation=NULL,reserved_at=NULL,
 		lease_until=NULL,authorized_at=NULL,attempts=c.attempts-1,
 		ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		FROM sessions s WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND `+liveComputeReservation,
-		a.Tenant(), key, token, after.Microseconds(), heard)
+		a.Tenant(), key, token, after.Microseconds(), heard, s.FinishUnavailable)
 	return tag.RowsAffected() == 1, err
 }
 
@@ -337,6 +337,9 @@ func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.Idem
 func (s *Store) FailMeasuredGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool, heard *float64) (session.State, error) {
 	if err := a.Err(); err != nil {
 		return "", err
+	}
+	if !s.FinishUnavailable {
+		heard = nil
 	}
 	var state session.State
 	var seconds float64

@@ -26,16 +26,26 @@ const retriedEmptyGPU = `(c.kind='native_record' AND COALESCE(c.route,'')='gpu' 
  OR COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false)))`
 
 // A successful native result has text or a settlement revision for silence.
-const publishableRecord = `c.state='complete' AND (c.result IS NOT NULL OR c.result_revision IS NOT NULL)
- AND NOT ` + retriedEmptyGPU + ` AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)`
+func publishableRecord(notices bool) string {
+	const settled = `c.state='complete' AND (c.result IS NOT NULL OR c.result_revision IS NOT NULL)
+ AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)`
+	if notices {
+		return settled + ` AND NOT ` + retriedEmptyGPU
+	}
+	return settled
+}
 
-const allReplaced = `NOT EXISTS(SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND NOT (` + publishableRecord + `))`
+func allReplaced(notices bool) string {
+	return `NOT EXISTS(SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND NOT (` + publishableRecord(notices) + `))`
+}
 
 // promotionDue is a finished native recording whose every chunk settled and
 // whose latest revision is published, but whose Finish is not yet promoted.
-const promotionDue = `s.kind='native_record' AND s.finish IS NOT NULL AND s.finished_at IS NULL
+func promotionDue(notices bool) string {
+	return `s.kind='native_record' AND s.finish IS NOT NULL AND s.finished_at IS NULL
  AND s.deleted_at IS NULL AND s.empty_at IS NULL AND s.conversation_id IS NOT NULL
- AND s.dirty_since IS NULL AND s.revision=s.flushed AND s.revision>0 AND ` + allReplaced
+ AND s.dirty_since IS NULL AND s.revision=s.flushed AND s.revision>0 AND ` + allReplaced(notices)
+}
 
 // PromotionTarget is a finished recording due for promotion, with the Finish
 // it was listed under.
@@ -44,13 +54,15 @@ type PromotionTarget struct {
 	Finish  session.Finish
 }
 
-const promotionTargetsSQL = `SELECT uid,session_id,finish FROM sessions s WHERE ` + promotionDue + " AND " + recordEligible + `
+func promotionTargetsSQL(notices bool) string {
+	return `SELECT uid,session_id,finish FROM sessions s WHERE ` + promotionDue(notices) + " AND " + recordEligible + `
 		ORDER BY last_chunk_at,uid,session_id LIMIT $1`
+}
 
 // PromotionTargets lists finished, drained and published native recordings
 // whose Finish has not been promoted.
 func (s *Store) PromotionTargets(ctx context.Context, limit int) ([]PromotionTarget, error) {
-	rows, err := s.pool.Query(ctx, promotionTargetsSQL, limit)
+	rows, err := s.pool.Query(ctx, promotionTargetsSQL(s.FinishUnavailable), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -79,19 +91,19 @@ func (s *Store) PromoteFinished(ctx context.Context, a queue.Admitting, id strin
 		return false, err
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE sessions s SET finished_at=clock_timestamp()
-		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND `+promotionDue+` AND `+recordPermission, a.Tenant(), id, string(raw))
+		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND `+promotionDue(s.FinishUnavailable)+` AND `+recordPermission, a.Tenant(), id, string(raw))
 	return tag.RowsAffected() == 1, err
 }
 
 // Native silence carries a publication revision but no text. Only a fully
 // publishable set of siblings proves a Finish under the session lock.
-func publicationFilter(ctx context.Context, tx pgx.Tx, row *session.Session) (string, error) {
+func (s *Store) publicationFilter(ctx context.Context, tx pgx.Tx, row *session.Session) (string, error) {
 	if row.Kind != session.NativeRecord {
 		return transcribed, nil
 	}
 	if row.Drained {
-		err := tx.QueryRow(ctx, `SELECT `+allReplaced+` FROM sessions s WHERE s.uid=$1 AND s.session_id=$2`, row.UID, row.ID).Scan(&row.Drained)
-		return publishableRecord, err
+		err := tx.QueryRow(ctx, `SELECT `+allReplaced(s.FinishUnavailable)+` FROM sessions s WHERE s.uid=$1 AND s.session_id=$2`, row.UID, row.ID).Scan(&row.Drained)
+		return publishableRecord(s.FinishUnavailable), err
 	}
-	return publishableRecord, nil
+	return publishableRecord(s.FinishUnavailable), nil
 }

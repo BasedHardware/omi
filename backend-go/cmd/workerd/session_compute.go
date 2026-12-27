@@ -296,7 +296,7 @@ func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session
 		// The GPU worker rejects result_ready as the answer to a failure report.
 		receipt.Disposition = rules.ComputeDeadLetter
 		// A final failure leaves a native Finish unresolved, even at zero seconds.
-		if chunk.Kind != session.NativeRecord {
+		if !s.store.FinishUnavailable || chunk.Kind != session.NativeRecord {
 			s.reportCleanup(s.releaseStaged(ctx, a, chunk))
 		}
 	}

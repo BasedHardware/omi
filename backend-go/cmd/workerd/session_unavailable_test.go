@@ -135,7 +135,7 @@ func lateNoticeWords(t *testing.T, reseal bool) {
 }
 
 func TestUnavailableStillWaiting(t *testing.T) {
-	for _, mode := range []string{"recent", "missing timestamp", "disabled cloud", "already has words", "hold", "new seal", "privacy", "lost copy check", "owner delete", "changed copy"} {
+	for _, mode := range []string{"future", "disabled cloud", "already has words", "hold", "new seal", "privacy", "lost copy check", "owner delete", "changed copy"} {
 		t.Run(mode, func(t *testing.T) {
 			f := pendingFinish(t, true)
 			ctx := t.Context()
@@ -146,10 +146,8 @@ func TestUnavailableStillWaiting(t *testing.T) {
 				}
 			}
 			switch mode {
-			case "recent":
-				sql("UPDATE session_chunks SET settled_at=now()")
-			case "missing timestamp":
-				f.edit("recording", map[string]any{"v3_finish_requested": nil})
+			case "future":
+				sql("UPDATE session_chunks SET settled_at=now()+interval '1 day'")
 			case "disabled cloud":
 				f.edit("recording", map[string]any{"private_cloud_sync_enabled": false})
 			case "already has words":
@@ -182,7 +180,7 @@ func TestUnavailableStillWaiting(t *testing.T) {
 				t.Fatal("notice issued", mode)
 			}
 			switch mode {
-			case "recent", "missing timestamp", "disabled cloud", "already has words":
+			case "future", "disabled cloud", "already has words":
 				if calls != 0 || err != nil {
 					t.Fatal("unexpected lookup", calls, err)
 				}

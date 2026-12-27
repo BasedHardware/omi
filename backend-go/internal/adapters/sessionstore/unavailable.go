@@ -164,7 +164,7 @@ func inspectParts(ctx context.Context, tx pgx.Tx, a queue.Admitting, t FinishTar
 		if err = rows.Scan(&p.sessionID, &p.key, &p.object.URI, &p.object.Generation, &p.settled, &p.revision, &p.unknown, &eligible); err != nil {
 			return err
 		}
-		if !eligible || p.settled.IsZero() || p.settled.After(now.Add(-24*time.Hour)) {
+		if !eligible || p.settled.IsZero() || p.settled.After(now) {
 			return nil
 		}
 		if p.sessionID == t.ID && p.unknown {

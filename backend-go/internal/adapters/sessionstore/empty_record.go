@@ -18,7 +18,10 @@ const shareNativeAdmissionSQL = `SELECT FROM queue_tenants t
  WHERE t.uid=$1 AND EXISTS (SELECT FROM session_chunks c
   WHERE c.uid=$1 AND c.chunk_key=$2 AND c.kind='native_record') FOR SHARE OF t`
 
-func shareNativeAdmission(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey) error {
+func (s *Store) shareNativeAdmission(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey) error {
+	if !s.FinishUnavailable {
+		return nil
+	}
 	_, err := tx.Exec(ctx, shareNativeAdmissionSQL, uid, key)
 	return err
 }
@@ -54,7 +57,7 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 	if err != nil || !row.DrainedEmpty || !row.DeletedAt.IsZero() || row.Empty {
 		return err
 	}
-	held, err := keepUnresolvedRecording(ctx, tx, row)
+	held, err := s.keepUnresolvedRecording(ctx, tx, row)
 	if err != nil {
 		return err
 	}
@@ -86,8 +89,8 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 
 // An older pod can settle a final GPU failure without a revision.
 // Preserve that session for the next part of the same recording.
-func keepUnresolvedRecording(ctx context.Context, tx pgx.Tx, row session.Session) (bool, error) {
-	if row.Kind != session.NativeRecord {
+func (s *Store) keepUnresolvedRecording(ctx context.Context, tx pgx.Tx, row session.Session) (bool, error) {
+	if !s.FinishUnavailable || row.Kind != session.NativeRecord {
 		return false, nil
 	}
 	var pending bool

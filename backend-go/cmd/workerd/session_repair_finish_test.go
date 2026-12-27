@@ -16,6 +16,7 @@ import (
 func legacySilence(t *testing.T, zero, stop bool) *recordFixture {
 	t.Helper()
 	f := openRecordFixture(t, nil)
+	f.store.FinishUnavailable = true
 	fields := map[string]any{"recording": true, "record_audio_closed": true, "private_cloud_sync_enabled": true, "record_upload_revision": 1, "record_sealed_at": f.finish.SealedAt, "v3_manual_end_requested": true, "transcript_segments": []any{}}
 	wire := sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges}
 	if stop {
@@ -159,6 +160,7 @@ func TestFinishRepairReachesTailAfterRestart(t *testing.T) {
 // Two parts: words published by the old worker, silence settled without a revision.
 func TestFinishRepairMixed(t *testing.T) {
 	f := openRecordFixture(t, nil)
+	f.store.FinishUnavailable = true
 	f.edit("recording", map[string]any{"recording": true, "record_audio_closed": true, "private_cloud_sync_enabled": true, "record_upload_revision": 1, "record_sealed_at": f.finish.SealedAt,
 		"v3_manual_end_requested": true, "v3_finish_no_pointer_recording": true, "has_content": true, "record_projection_revision": 1, "sync_batch_session_revision": 1})
 	wire := recordAdmission(f.audio, sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges})
