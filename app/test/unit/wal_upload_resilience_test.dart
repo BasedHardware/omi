@@ -13,6 +13,7 @@ import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/capture/capture_end.dart';
@@ -1447,6 +1448,47 @@ void main() {
       answer = () => recordWait;
     });
 
+    for (final kind in ['confirmed', 'daily conflict', 'unexplained', 'group only', 'other owner', 'other file']) {
+      test('an older index without a refusal bit respects the saved file wait ($kind)', () async {
+        final row = await seed(ledger());
+        row
+          ..conversationId = 'linked'
+          ..ownerUid = kind == 'other owner' ? 'different' : 'record-wait-owner';
+        await WalFileManager.saveWals([row]);
+        final prefs = SharedPreferencesUtil();
+        final key = kind == 'group only'
+            ? RecordingWaitDeferrals.key(recordingGroup: 'copy-session')!
+            : RecordingWaitDeferrals.key(filePath: kind == 'other file' ? 'other.bin' : row.filePath)!;
+        final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+        if (kind == 'unexplained') {
+          // 1.0.619 kept no reason for a permanent park.
+          final hash = sha256.convert(utf8.encode(key)).toString();
+          await prefs.saveString(
+              recordingWaitsKey,
+              jsonEncode({
+                'owner': prefs.uid,
+                'waits': {
+                  hash: [-1, 30, now.millisecondsSinceEpoch]
+                },
+              }));
+        } else if (kind == 'daily conflict') {
+          await waits.defer({key}, null, park: true, allowDailyRetry: true);
+        } else {
+          await waits.parkRefusal(prefs.uid, {key});
+        }
+        final store = await SharedPreferences.getInstance();
+        Map<String, Object?> saved() => {for (final k in store.getKeys().where(isRecordingWaitsKey)) k: store.get(k)};
+        final before = saved();
+        expect(before, isNotEmpty);
+        final loaded = (await WalFileManager.loadWals()).single;
+        expect(loaded.refusedByServer, kind == 'confirmed' || kind == 'daily conflict');
+        expect(loaded.unresolvedFileWait, kind == 'unexplained');
+        expect(saved(), before);
+        expect(RecordingWaitDeferrals(DateTime.now, persist: true).isWaiting(key), isTrue);
+        expect(posts, isEmpty);
+      });
+    }
+
     test('the first three answers double from 30 minutes, the fourth waits six hours', () async {
       final sync = ledger();
       final copy = await seed(sync);
@@ -1485,6 +1527,54 @@ void main() {
       expect(copy.recordWaitCopy, isFalse);
       expect(copy.recordWaitLongAnswers, 0);
       expect(copy.recordWaitUntil, 0);
+    });
+
+    SyncUploadHttpException conflict(String code) =>
+        SyncUploadHttpException.refused(http.Response('{"code":"$code"}', 409));
+
+    for (final code in ['record_capture_conflict', 'record_capture_privacy_blocked', 'record_capture_byok_conflict']) {
+      test('409 $code keeps the file and reads as refused, also after a restart', () async {
+        final sync = ledger();
+        final copy = await seed(sync);
+        answer = () => conflict(code);
+        await sync.syncAll();
+        expect(posts, hasLength(1));
+        expect(copy.status, WalStatus.miss, reason: 'the gate still owns when it is offered again');
+        expect(copy.syncDisplayState, WalSyncDisplayState.uploadRejected);
+        expect((await WalFileManager.loadWals()).single.syncDisplayState, WalSyncDisplayState.uploadRejected);
+        expect(File('${tempDir.path}/copy.bin').readAsBytesSync(), [1, 0, 0, 0, 42]);
+      });
+    }
+
+    test('a refused conflict is offered again after a day and ends only when it is accepted', () async {
+      final sync = ledger();
+      final copy = await seed(sync);
+      answer = () => conflict('record_capture_conflict');
+      await sync.syncAll();
+      now = now.add(const Duration(hours: 23));
+      await sync.syncAll();
+      expect(posts, hasLength(1));
+
+      answer = () => const SyncUploadHttpException(500, 'unavailable');
+      now = now.add(const Duration(hours: 1));
+      await sync.syncAll();
+      expect(posts, hasLength(2));
+      expect(copy.syncDisplayState, WalSyncDisplayState.uploadRejected, reason: 'an outage takes no refusal back');
+
+      answer = () => null;
+      now = now.add(const Duration(days: 1));
+      await sync.syncAll();
+      expect(copy.status, WalStatus.uploaded);
+      expect(copy.refusedByServer, isFalse);
+    });
+
+    test('a 409 without a code that keeps the file is not a refusal', () async {
+      final sync = ledger();
+      final copy = await seed(sync);
+      answer = () => conflict('capture_manifest_mismatch');
+      await sync.syncAll();
+      expect(posts, hasLength(1));
+      expect(copy.refusedByServer, isFalse);
     });
 
     test('repeated missing-job 503s preserve the only local copy across restarts and daily retries', () async {

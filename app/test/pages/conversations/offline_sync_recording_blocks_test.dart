@@ -35,6 +35,8 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
+import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
 
 class _EnvFields implements EnvFields {
   const _EnvFields();
@@ -95,12 +97,32 @@ class _Review extends Fake implements PhoneRecordingReview {
   int get count => 1;
 }
 
-/// Offline Sync lists recordings, not the 75 s / 3 min files capture writes. A customer's day of
-/// recording read as dozens of identical rows, and ten "too old" files from one afternoon were ten
-/// Delete buttons.
+class _OfflineGate extends Fake implements SyncUploadGate {
+  @override
+  Future<bool> reconcileFairUseStatus() async => true;
+}
 
-class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
-  _Sync(this.wals, {this.removeOnDelete = true, this.relistOnDiscover = const []});
+// Run the provider's group selection, session checks and refresh against the
+// same synthetic device inventory as the rest of the screen.
+class _Store extends Fake implements IWalService {
+  late _Sync provider;
+
+  @override
+  void subscribe(IWalServiceListener subscription, Object context) => provider = subscription as _Sync;
+  @override
+  void unsubscribe(Object context) {}
+  @override
+  dynamic getSyncs() => this;
+
+  Future<List<Wal>> getAllWals() async => List.of(provider.wals);
+  Future<SyncJobCancelResult?> deleteWal(Wal wal) => provider.deleteWal(wal);
+  Future<void> refreshWalsFromDevice({String? firmwareVersion}) =>
+      provider.discoverDeviceWals(firmwareVersion: firmwareVersion);
+}
+
+class _Sync extends SyncProvider with WalDerivedSyncViews {
+  _Sync(this.wals, {this.removeOnDelete = true, this.relistOnDiscover = const []})
+      : super(walService: _Store(), uploadGate: _OfflineGate(), startBackgroundSync: false);
 
   PhoneRecordingReview? review;
   List<Wal> candidates = const [];
@@ -222,8 +244,6 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   List<Wal> get pendingLocalTranscriptionWals => const [];
   @override
   List<SyncedConversationPointer> get syncedConversationsPointers => const [];
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _Device extends ChangeNotifier implements DeviceProvider {
@@ -275,6 +295,8 @@ Future<_Sync> _pump(
   final sync = _Sync(wals, removeOnDelete: removeOnDelete, relistOnDiscover: relistOnDiscover)
     ..syncState = syncState
     ..readyRingSeconds = readyRingSeconds;
+  addTearDown(sync.dispose);
+  await sync.initialized;
   tester.view.physicalSize = render ? size : const Size(1170, 4000);
   tester.view.devicePixelRatio = render ? 1 : 3;
   addTearDown(tester.view.reset);
@@ -848,9 +870,11 @@ void main() {
 
   testWidgets('a persisted HTTP refusal hides Retry and keeps Share Recording reachable', (tester) async {
     final wals = _tooOldAfternoon().take(2).toList();
-    wals.first
-      ..status = WalStatus.uploadRejected
-      ..filePath = 'audio_refused.bin';
+    for (final (i, wal) in wals.indexed) {
+      wal
+        ..status = WalStatus.uploadRejected
+        ..filePath = 'audio_refused_$i.bin';
+    }
     final sync = await _pump(tester, wals);
 
     expect(find.text('Delete'), findsOneWidget);
@@ -861,6 +885,26 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Share Recording'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing, reason: 'automatic recovery owns deterministic refusals');
+  });
+
+  testWidgets('deleting refused files claims nothing about copies on the server or on the Omi', (tester) async {
+    final wals = _tooOldAfternoon().take(2).toList();
+    for (final (i, wal) in wals.indexed) {
+      wal
+        ..status = WalStatus.uploadRejected
+        ..filePath = 'audio_refused_$i.bin'
+        ..originalStorage = WalStorage.sdcard;
+    }
+    final sync = await _pump(tester, wals);
+    final before = tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).toSet();
+    await tester.tap(find.text('Delete'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('This deletes all 2 audio files in this recording.\n\nThis cannot be undone.'), findsOneWidget);
+    await tester.tap(find.text('Delete').last);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(sync.deleted, hasLength(2));
+    final added = tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).toSet().difference(before);
+    expect(added.where((t) => RegExp('server|erase|copy|Omi').hasMatch(t ?? '')), isEmpty);
   });
 
   testWidgets('swiping a grouped recording row confirms once and deletes every file in the block', (tester) async {
@@ -1036,7 +1080,7 @@ void main() {
       await _pump(tester, [phoneWal(10, WalStatus.uploaded), phoneWal(11, WalStatus.miss)]);
       expect(find.byType(Dismissible), findsOneWidget);
       await swipe(tester);
-      expect(find.text(en.thisCannotBeUndone), findsOneWidget);
+      expect(find.text('${en.syncDeleteWholeRecording(2)}\n\n${en.thisCannotBeUndone}'), findsOneWidget);
       expect(find.text(uploadedCopy), findsNothing);
     });
 

@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_history_summary.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
@@ -328,13 +329,36 @@ class WalFileManager {
   }
 
   static Future<List<Wal>> loadWals() async {
+    final prefs = SharedPreferencesUtil();
+    final owner = prefs.uid, session = prefs.accountSession;
+    bool current() => prefs.uid == owner && prefs.accountSession == session;
+
     // A sign-out stamp needs the index slot: wait for it before taking the slot, never inside it.
     await _ownerStamp;
     // A sign-out whose stamp never committed: every ownerless row (warm, resident or cold) is the
     // outgoing account's. One transaction stamps them all, then the marker clears ([stampOwnerlessCold]).
     final pending = pendingOwnerStamp;
     if (pending.isNotEmpty) await stampOwnerlessCold(pending, everywhere: true);
-    return _withIndex(_loadWals);
+    final rows = await _withIndex(_loadWals);
+    if (owner.isEmpty || !current()) return rows;
+    final unstamped = pendingOwnerStamp;
+    final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+    for (final row in rows) {
+      if (row.storage != WalStorage.disk || row.onDeviceOnly || walNeedsBatchOwner(row)) continue;
+      // Unstamped rows still belong to the outgoing account, including on the JSON fallback.
+      if (row.ownerUid == null && _ownerStampFailed) continue;
+      if ((row.ownerUid ?? (unstamped.isEmpty ? owner : unstamped)) != owner) continue;
+      if (row.status == WalStatus.miss && !row.refusedByServer && !row.recordWaitCopy) {
+        final wait = waits.savedFileWait(row.filePath);
+        if (wait != null) row.restoreFileWait(refused: wait.refused);
+      }
+      if (!row.needsAudioProofForCleanup &&
+          (row.status == WalStatus.uploadRejected || row.refusedByServer || row.unresolvedFileWait)) {
+        await row.verifyRefusalCopy(sessionCurrent: current);
+        if (!current()) break;
+      }
+    }
+    return rows;
   }
 
   /// Custody must never mistake a replayed, unindexed journal for an index

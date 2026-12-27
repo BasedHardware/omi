@@ -1,16 +1,21 @@
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/sync_upload_batch.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -41,6 +46,11 @@ class _LocalSyncs {
   Future<void> refreshWalsFromDevice({String? firmwareVersion}) async {}
 
   Future<List<Wal>> getAllWals() => phone.getAllWals();
+  void Function()? onDelete;
+  Future<dynamic> deleteWal(Wal wal) async {
+    onDelete?.call();
+    return phone.deleteWal(wal);
+  }
 
   Future<dynamic> syncAll({IWalSyncProgressListener? progress}) {
     passes++;
@@ -80,10 +90,34 @@ void main() {
   late Directory tempDir;
   late List<List<String>> uploads;
   Object? uploadFailure;
+  late Duration ahead;
   late SyncUploadGate gate;
+  late RecordingWaitDeferrals waits;
   late LocalWalSyncImpl localSync;
   late _LocalSyncs stores;
   SyncProvider? provider;
+
+  void openPhone({bool persist = false}) {
+    gate = SyncUploadGate(
+      limiter: SyncRateLimiter.instance,
+      recordingWaits: waits = RecordingWaitDeferrals(() => DateTime.now().add(ahead), persist: persist),
+      uploader: (files,
+          {onUploadProgress,
+          conversationId,
+          captureEvidence,
+          recordingSessionId,
+          audioStartSeconds,
+          audioEndSeconds,
+          claimLiveCapture = false,
+          geolocation}) async {
+        uploads.add([for (final file in files) file.uri.pathSegments.last]);
+        if (uploadFailure != null) throw uploadFailure!;
+        return UploadFilesResult.queued('job-${uploads.length}');
+      },
+      fairUseStatusLoader: () async => {'stage': 'none'},
+    );
+    localSync = LocalWalSyncImpl(_Listener(), uploadGate: gate);
+  }
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -102,28 +136,13 @@ void main() {
 
     uploads = [];
     uploadFailure = null;
-    gate = SyncUploadGate(
-      limiter: SyncRateLimiter.instance,
-      uploader: (files,
-          {onUploadProgress,
-          conversationId,
-          captureEvidence,
-          recordingSessionId,
-          audioStartSeconds,
-          audioEndSeconds,
-          claimLiveCapture = false,
-          geolocation}) async {
-        uploads.add([for (final file in files) file.uri.pathSegments.last]);
-        if (uploadFailure != null) throw uploadFailure!;
-        return UploadFilesResult.queued('job-${uploads.length}');
-      },
-      fairUseStatusLoader: () async => {'stage': 'none'},
-    );
-    localSync = LocalWalSyncImpl(_Listener(), uploadGate: gate);
+    ahead = Duration.zero;
+    openPhone();
   });
 
   tearDown(() async {
     provider?.dispose();
+    provider = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       null,
@@ -155,6 +174,103 @@ void main() {
     provider = syncProvider;
     await syncProvider.initialized;
     return syncProvider;
+  }
+
+  for (final (code, sentAgain) in [
+    ('record_capture_conflict', true),
+    ('record_capture_privacy_blocked', false),
+    ('record_capture_byok_conflict', false),
+  ]) {
+    test('with Auto-Sync off, 409 $code ${sentAgain ? 'is sent by Sync after a day' : 'stays held'}', () async {
+      SharedPreferencesUtil().uid = 'owner';
+      SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+      final wal = await diskWal('refused.bin', timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 900);
+      final syncProvider = await start([wal]);
+      uploadFailure = SyncUploadHttpException.refused(http.Response('{"code":"$code"}', 409));
+      await syncProvider.syncWal(wal);
+      expect(uploads, hasLength(1));
+      expect(wal.syncDisplayState, WalSyncDisplayState.uploadRejected);
+      expect(syncProvider.terminallyFailedWalsCount, 1);
+      expect(syncProvider.needsAttentionWalsCount, 0);
+      expect(syncProvider.dueRefusals, isEmpty, reason: 'the gate would stop it now');
+      await syncProvider.syncWalsAfterConfirmation();
+      expect(uploads, hasLength(1));
+
+      ahead = const Duration(hours: 25);
+      expect(syncProvider.dueRefusals, sentAgain ? [wal] : isEmpty);
+      uploadFailure = null;
+      await syncProvider.syncWalsAfterConfirmation();
+      expect(uploads, hasLength(sentAgain ? 2 : 1));
+      expect(wal.status, sentAgain ? WalStatus.uploaded : WalStatus.miss);
+      expect(syncProvider.dueRefusals, isEmpty);
+    });
+  }
+
+  for (final status in [401, 403]) {
+    test('Sync respects a $status stop after a conflict while sending new audio', () async {
+      SharedPreferencesUtil().uid = 'owner';
+      SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final row = await diskWal('conflict.bin', timerStart: now - 1800);
+      final sync = await start([row]);
+      uploadFailure = SyncUploadHttpException.refused(http.Response('{"code":"record_capture_conflict"}', 409));
+      await sync.syncWal(row);
+      ahead = const Duration(hours: 25);
+      expect(sync.dueRefusals, [row]);
+      uploadFailure = SyncUploadHttpException(status, 'sign in');
+      await sync.syncWalsAfterConfirmation();
+      expect(row.retryCount, walMaxAutoRetries);
+      expect(sync.needsAttentionWalsCount, 1);
+      expect(sync.dueRefusals, isEmpty);
+
+      expect(sync.retryableAttentionWals, isEmpty);
+      final reloaded = (await WalFileManager.loadWals()).single;
+      reloaded.prepareManualRetry();
+      expect(reloaded.retryCount, walMaxAutoRetries);
+      await sync.retryNeedsAttentionWals();
+      await sync.syncWal(row);
+      expect(uploads, hasLength(2));
+      final fresh = await diskWal('fresh.bin', timerStart: now - 600);
+      localSync.testWals = [row, fresh];
+      await sync.refreshWals();
+      uploadFailure = null;
+      await sync.syncWalsAfterConfirmation();
+      expect(uploads, [
+        ['conflict.bin'],
+        ['conflict.bin'],
+        ['fresh.bin']
+      ]);
+      expect(row.retryCount, walMaxAutoRetries);
+    });
+  }
+
+  for (final guard in ['group wait', 'coverage pacing', 'user hold']) {
+    test('a $guard alone stops a refused file from becoming due', () async {
+      final prefs = SharedPreferencesUtil()..uid = 'owner-$guard';
+      final row = (await diskWal('held.bin', timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 900))
+        ..recordingSessionId = 'recording'
+        ..clearRecordWait(refused: true);
+      if (guard == 'coverage pacing') {
+        final coverage = WalCoverageWaits(DateTime.now, (key) => prefs.getString(key), prefs.saveString);
+        await coverage.remember(
+            prefs.uid,
+            [
+              {'name': row.filePath!, 'sha256': 'a' * 64}
+            ],
+            'bundle',
+            null,
+            1800);
+      }
+      final sync = await start([row]);
+      expect(sync.derivedWals.listedFailed, [row]);
+      if (guard != 'coverage pacing') expect(sync.dueRefusals, [row]);
+      if (guard == 'group wait') {
+        await waits.defer({RecordingWaitDeferrals.key(recordingGroup: recordingWaitGroupKey(row))!}, 1800);
+      }
+      if (guard == 'user hold') row.holdForUser = true;
+      expect(gate.isRecordingWaiting(filePath: row.filePath), isFalse);
+      expect(sync.dueRefusals, isEmpty);
+    });
   }
 
   test('Use this month’s minutes reaches the allowance ledger through the real provider', () async {
@@ -227,6 +343,81 @@ void main() {
       ['private.bin']
     ]);
     expect(copy.onDeviceOnly, isTrue);
+  });
+
+  test('saved wait ends when a single upload fails without a response', () async {
+    final row = await diskWal('failed.bin', timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 600)
+      ..restoreFileWait(refused: false);
+    final sync = await start([row]);
+    uploadFailure = const SocketException('offline');
+    await sync.syncWal(row);
+    expect(uploads, hasLength(1));
+    expect(row.retryCount, 1);
+    expect(row.syncDisplayState, WalSyncDisplayState.retrying);
+    row.retryCount = 0;
+    expect(row.unresolvedFileWait, isFalse, reason: 'a new retry budget cannot revive the old display wait');
+  });
+
+  for (final code in [401, 403]) {
+    test('saved wait does not cover a $code stop on index reload', () async {
+      SharedPreferencesUtil().uid = 'owner';
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final row = await diskWal('paused.bin', timerStart: now - 600)
+        ..ownerUid = 'owner'
+        ..pauseForAuthentication(now);
+      await WalFileManager.saveWals([row]);
+      final saved = RecordingWaitDeferrals(DateTime.now, persist: true);
+      await saved.defer({'wal:paused.bin'}, null, park: true, allowDailyRetry: true);
+      final loaded = (await WalFileManager.loadWals()).single;
+      expect(loaded.refusedByServer, isFalse);
+      expect(loaded.unresolvedFileWait, isFalse);
+      expect(loaded.syncDisplayState, WalSyncDisplayState.failed);
+      expect(saved.isWaiting('wal:paused.bin'), isTrue);
+    });
+  }
+
+  test('saved wait cannot hide a spent row after restart and Retry sends it once', () async {
+    final prefs = SharedPreferencesUtil();
+    prefs.uid = 'owner';
+    prefs.autoSyncOfflineRecordings = false;
+    final now = DateTime.now();
+    final row = await diskWal('spent.bin', timerStart: now.millisecondsSinceEpoch ~/ 1000 - 600)
+      ..ownerUid = prefs.uid
+      ..retryCount = walMaxAutoRetries
+      ..lastRetryAt = now.millisecondsSinceEpoch ~/ 1000;
+    var clock = now.subtract(const Duration(days: 6));
+    final saved = RecordingWaitDeferrals(() => clock, persist: true);
+    await saved.defer({'wal:spent.bin'}, 30);
+    clock = now.subtract(const Duration(days: 2));
+    await saved.defer({'wal:spent.bin'}, null, park: true, allowDailyRetry: true);
+    expect(row.syncDisplayState, WalSyncDisplayState.failed);
+    await WalFileManager.saveWals([row]);
+
+    // Reopen the durable index, wait ledger and provider with normal startup recovery.
+    await WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.init();
+    openPhone(persist: true);
+    localSync.start();
+    addTearDown(() async => localSync.stop());
+    await localSync.walReady;
+    final sync = provider = SyncProvider(
+      walService: _WalService(stores = _LocalSyncs(localSync)),
+      uploadGate: gate,
+      startRecovery: () async {},
+    );
+    await sync.initialized;
+    final loaded = sync.allWals.single;
+    expect(loaded, isNot(same(row)));
+    expect(loaded.syncDisplayState, WalSyncDisplayState.failed);
+    expect(sync.attentionWals, [loaded]);
+    expect(sync.retryableAttentionWals, [loaded]);
+    expect(uploads, isEmpty);
+    await sync.retryNeedsAttentionWals();
+    expect(uploads, [
+      ['spent.bin']
+    ]);
+    expect(loaded.status, WalStatus.uploaded);
+    expect(sync.attentionWals, isEmpty);
   });
 
   test('the Needs Attention retry uploads a recording whose automatic budget is spent', () async {
@@ -361,6 +552,116 @@ void main() {
     expect(invalidDate.status, WalStatus.uploadRejected);
     expect(tooLarge.status, WalStatus.uploadRejected, reason: 'a retry cannot change the bytes');
   });
+  test('a verified copy cannot follow a change of owner', () async {
+    final row = await diskWal('one.bin', timerStart: 1700000000);
+    row
+      ..ownerUid = 'first'
+      ..clearRecordWait(refused: true)
+      ..audioEvidence = WalAudioEvidence.serverAudio
+      ..custodyDigest = sha256.convert(List.filled(64, 1)).toString();
+    await row.verifyRefusalCopy();
+    expect(row.verifiedRefusal, isTrue);
+    row.ownerUid = 'second';
+    expect(row.verifiedRefusal, isFalse);
+  });
+
+  test('a later deletion failure refreshes the list and reports incomplete', () async {
+    final first = await diskWal('one.bin', timerStart: 1700000000);
+    final second = await diskWal('two.bin', timerStart: 1700000060);
+    final sync = await start([first, second]);
+    var calls = 0;
+    stores.onDelete = () {
+      if (++calls == 2) throw StateError('second deletion failed');
+    };
+    final result = await sync.deleteRecordingFiles([RecordingDeleteTarget(first), RecordingDeleteTarget(second)]);
+    expect(calls, 2);
+    expect(result.complete, isFalse);
+    expect(sync.allWals, [second]);
+    expect(await File('${tempDir.path}/two.bin').exists(), isTrue);
+  });
+
+  test('a grouped delete cannot report success in a new session', () async {
+    SharedPreferencesUtil().uid = 'owner';
+    final row = await diskWal('one.bin', timerStart: 1700000000);
+    final sync = await start([row]);
+    stores.onDelete = () {
+      SharedPreferencesUtil().uid = '';
+      SharedPreferencesUtil().uid = 'owner';
+    };
+    final result = await sync.deleteRecordingFiles([RecordingDeleteTarget(row)]);
+    expect(result.complete, isFalse);
+    expect(result.answers, isEmpty);
+  });
+
+  for (final newJob in [true, false]) {
+    test('provider cannot delete a replacement row even with the same file and id (job: $newJob)', () async {
+      final row = (await diskWal('same.bin', timerStart: 1700000000))..clearRecordWait(refused: true);
+      final sync = await start([row]);
+      final confirmed = sync.allWals.single;
+      final replacement = Wal.fromJson(row.toJson());
+      if (newJob) {
+        replacement
+          ..status = WalStatus.uploaded
+          ..jobId = 'new-job';
+      }
+      localSync.testWals = [replacement];
+      await sync.deleteWal(confirmed);
+      expect(sync.allWals.single, same(replacement));
+      expect(await File('${tempDir.path}/same.bin').exists(), isTrue);
+    });
+  }
+
+  for (final status in [400, 409, 413]) {
+    test('only current bytes confirm a refused $status after index reload', () async {
+      SharedPreferencesUtil().uid = 'owner';
+      final row = await diskWal('same.bin', timerStart: 1700000000);
+      if (status == 409) {
+        row.clearRecordWait(refused: true);
+      } else {
+        row.markUploadRejected(statusCode: status);
+      }
+      row.audioEvidence = WalAudioEvidence.serverAudio;
+      final file = File('${tempDir.path}/same.bin');
+      row.custodyDigest = sha256.convert(await file.readAsBytes()).toString();
+      await WalFileManager.saveWals([row]);
+      final verified = (await WalFileManager.loadWals()).single;
+      expect(verified.syncDisplayState, WalSyncDisplayState.waiting);
+      expect(verified.verifiedRefusal, isTrue);
+      final sync = await start([verified]);
+      expect(sync.derivedWals.listedFailed, isEmpty);
+      await file.writeAsBytes([...List.filled(63, 1), 2]);
+      await sync.refreshWals();
+      expect(sync.derivedWals.listedFailed, [verified]);
+      expect(verified.syncDisplayState, WalSyncDisplayState.uploadRejected);
+      final stale = (await WalFileManager.loadWals()).single;
+      expect(stale.syncDisplayState, WalSyncDisplayState.uploadRejected);
+      stale.custodyDigest = '?' * 64;
+      await stale.verifyRefusalCopy();
+      expect(stale.syncDisplayState, WalSyncDisplayState.uploadRejected);
+    });
+  }
+
+  test('manual Sync includes due generic 400 only and keeps final or paced refusals out', () async {
+    SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final due = (await diskWal('due.bin', timerStart: now - 900))..markUploadRejected(nowSeconds: now - 90000);
+    final recent = (await diskWal('recent.bin', timerStart: now - 600))..markUploadRejected(nowSeconds: now - 3600);
+    final large = (await diskWal('large.bin', timerStart: now - 400))
+      ..markUploadRejected(statusCode: 413, reasonCode: WalUploadRejection.tooLarge, nowSeconds: now - 90000);
+    final finalRow = (await diskWal('decode.bin', timerStart: now - 200))
+      ..markUploadRejected(reasonCode: WalUploadRejection.audioDecodeFailed, nowSeconds: now - 90000);
+    final sync = await start([due, recent, large, finalRow]);
+    expect(sync.dueRefusals, [due]);
+    await waits.defer({RecordingWaitDeferrals.key(filePath: due.filePath)!}, 1800);
+    expect(sync.dueRefusals, isEmpty);
+    ahead = const Duration(hours: 1);
+    expect(sync.dueRefusals, [due]);
+    await sync.syncWalsAfterConfirmation();
+    expect(uploads, [
+      ['due.bin']
+    ]);
+  });
+
   test('daily eligible refusal is picked up by the provider drain with no other work', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final refused = (await diskWal('daily.bin', timerStart: now - 600))..markUploadRejected(nowSeconds: now - 86401);

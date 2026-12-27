@@ -11,6 +11,34 @@ import 'package:omi/backend/preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('saved wait expires at the daily deadline even after restart', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'owner'});
+    await SharedPreferencesUtil.init();
+    var now = DateTime.utc(2026);
+    RecordingWaitDeferrals open() => RecordingWaitDeferrals(() => now, persist: true);
+    final waits = open();
+    await waits.defer({'wal:one.bin'}, null, park: true, allowDailyRetry: true);
+    now = now.add(const Duration(days: 1)).subtract(const Duration(milliseconds: 1));
+    expect(open().savedFileWait('one.bin')?.refused, isTrue);
+    now = now.add(const Duration(milliseconds: 1));
+    expect(open().savedFileWait('one.bin'), isNull);
+    expect(waits.savedFileWait('one.bin'), isNull);
+    expect(open().isDailyProbe('wal:one.bin'), isTrue, reason: 'retain pacing history for the next answer');
+  });
+
+  for (final seconds in [30, 1800]) {
+    test('ordinary file wait of $seconds seconds stays ordinary on restart', () async {
+      SharedPreferences.setMockInitialValues({'uid': 'owner'});
+      await SharedPreferencesUtil.init();
+      final now = DateTime.utc(2026);
+      RecordingWaitDeferrals open() => RecordingWaitDeferrals(() => now, persist: true);
+      await open().defer({'wal:one.bin'}, seconds);
+      final restarted = open();
+      expect(restarted.isWaiting('wal:one.bin'), isTrue);
+      expect(restarted.savedFileWait('one.bin'), isNull);
+    });
+  }
+
   test('a recording wait holds only its own conversation until it expires', () async {
     var now = DateTime.utc(2026, 11, 7, 12);
     final waits = RecordingWaitDeferrals(() => now);

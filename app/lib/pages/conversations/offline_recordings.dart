@@ -13,7 +13,7 @@ enum RecordingSection { phone, device, processing, backups }
 
 RecordingSection _section(Wal w) {
   if (walIsOnDevice(w)) return RecordingSection.device;
-  if (walIsConversationCopy(w)) return RecordingSection.backups;
+  if (walIsConversationCopy(w) && !w.unresolvedFileWait) return RecordingSection.backups;
   if (w.status == WalStatus.uploaded) return RecordingSection.processing;
   return RecordingSection.phone;
 }

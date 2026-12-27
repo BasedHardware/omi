@@ -85,8 +85,9 @@ class WalListItem extends StatelessWidget {
       destructive: true,
     );
     if (!confirmed || !context.mounted) return;
+    if (!identical(context.read<SyncProvider>(), sync) || !selection.any((target) => target.unchanged)) return;
     final result = await sync.deleteRecordingFiles(selection, firmwareVersion: firmware);
-    if (!feedback.mounted) return;
+    if (!feedback.mounted || !selection.first.sessionCurrent) return;
     for (final answer in result.answers) {
       showWalServerDeleteNotice(feedback, answer, l);
     }
@@ -225,6 +226,7 @@ class WalListItem extends StatelessWidget {
     final uploadRefusal = state == WalSyncDisplayState.uploadRejected;
     if (!wal.onDeviceOnly &&
         !uploadRefusal &&
+        !wal.refusalAuthPaused &&
         (hasError || walRetryCanHelp(wal) || state == WalSyncDisplayState.retrying)) {
       return OmiButton.secondary(
         label: context.l10n.tryAgain,
@@ -382,6 +384,9 @@ class WalListItem extends StatelessWidget {
   }
 }
 
+// The history pager keeps one merged list per filter, so the card's count needs its own.
+bool _coldAttention(Wal w) => walListedFailed(w);
+
 enum _UploadedHeading { uploaded, waiting, held }
 
 class SyncPage extends StatefulWidget {
@@ -408,7 +413,7 @@ class _RecordingTab {
       count = phoneCount = 0;
       final last = <Object, int>{};
       for (final w in source) {
-        if (pending && walIsConversationCopy(w)) continue;
+        if (pending && !w.unresolvedFileWait && walIsConversationCopy(w)) continue;
         final start = w.timerStart;
         if (deviceCaptureTimePlausible(start, now)) {
           final key = walRecordingKey(w);
@@ -444,6 +449,8 @@ class _SyncPageState extends State<SyncPage> {
   });
   final _synced = _RecordingTab();
   final _failed = _RecordingTab();
+  // Counts the card's "Needs attention"; refused recordings are listed, not counted there.
+  final _attention = _RecordingTab();
   // Held recordings: confirmed on this phone, read only, before the page says so.
   final _held = HeldOnPhone();
   void _heldChanged() {
@@ -648,7 +655,7 @@ class _SyncPageState extends State<SyncPage> {
     if (process) syncProvider.syncWalsAfterConfirmation();
   }
 
-  Widget _buildProcessCard(SyncProvider syncProvider) {
+  Widget _buildProcessCard(SyncProvider syncProvider, List<Wal> dueRefusals) {
     final l = context.l10n;
     final s = syncProvider.syncState;
 
@@ -750,19 +757,22 @@ class _SyncPageState extends State<SyncPage> {
           ? '${l.syncSectionUploaded} · ${dur(audio.transcribingSeconds)}'
           : l.syncCardProcessing;
       subtitle = l.syncProcessingBackgroundHint;
-    } else if (syncProvider.needsAttentionWalsCount > 0) {
-      // Failed lists every grouped attention recording, so it is the one count (Pending lists them too).
-      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_failed.count)}';
+    } else if (syncProvider.needsAttentionWalsCount > 0 && dueRefusals.isEmpty) {
+      // Failed lists every one of these grouped recordings (Pending lists them too).
+      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_attention.count)}';
     } else if (audio.hasWaiting && pipeline.state == AudioPipelineState.notUploading) {
       // A server or account error, named as one; Sync stays available for a deliberate retry.
       title = l.uploadsNotGoingThrough;
       subtitle = l.uploadsSafeOnPhone(_pending.phoneCount);
       action = pill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
-    } else if (audio.hasWaiting) {
-      final seconds = audio.waitingSeconds;
+    } else if (audio.hasWaiting || dueRefusals.isNotEmpty) {
+      // A refusal that may be sent again is ready too.
+      final seconds = audio.waitingSeconds + walSeconds(dueRefusals);
+      final now = clock.now().millisecondsSinceEpoch ~/ 1000;
       title = seconds > 0
           ? l.syncCardReadyAmount(dur(seconds))
-          : l.syncCardReadyCount(audio.waitingRecordings(nowSeconds: clock.now().millisecondsSinceEpoch ~/ 1000));
+          : l.syncCardReadyCount(
+              audio.waitingRecordings(nowSeconds: now) + groupOfflineRecordings(dueRefusals, nowSeconds: now).length);
       // Recordings kept for the owner are not in the ready amount; name them once, apart.
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
@@ -903,7 +913,11 @@ class _SyncPageState extends State<SyncPage> {
   Widget _buildEmptyFilterState(BuildContext context, WalStatusFilter filter) {
     final isPending = filter == WalStatusFilter.pending;
     final isCorrupted = filter == WalStatusFilter.corrupted;
-    final needsAttention = isPending && context.read<SyncProvider>().needsAttentionWalsCount > 0;
+    final sync = context.read<SyncProvider>();
+    final needsAttention = isPending &&
+        (sync.needsAttentionWalsCount > 0 ||
+            sync.terminallyFailedWalsCount > 0 ||
+            sync.derivedWals.hasUnresolvedFileWait);
     return OmiEmptyState(
       glyph: FaIcon(
         (isPending && !needsAttention) || isCorrupted ? FontAwesomeIcons.circleCheck : FontAwesomeIcons.clockRotateLeft,
@@ -965,6 +979,7 @@ class _SyncPageState extends State<SyncPage> {
       builder: (context, syncProvider, child) {
         final views = syncProvider.derivedWals;
         _held.watch(views);
+        final dueRefusals = syncProvider.dueRefusals;
         final now = clock.now().millisecondsSinceEpoch ~/ 1000;
         _pending.update(views.legacyPending, now,
             visible: syncProvider.statusFilter == WalStatusFilter.pending, pending: true);
@@ -972,9 +987,10 @@ class _SyncPageState extends State<SyncPage> {
         final history = syncProvider.syncedHistory;
         _synced.update(history?.merge(views.synced, walListedSynced) ?? views.synced, now,
             visible: syncProvider.statusFilter == WalStatusFilter.synced);
-        // Exhausted uploads stay stored as missing; Failed reads the same attention view as the heading.
-        // Cold rows are terminal, so their attention states are exactly walListedFailed.
-        _failed.update(history?.merge(views.attention, walListedFailed) ?? views.attention, now,
+        // Exhausted uploads stay stored as missing; Failed lists them with every refused recording.
+        // Cold rows are terminal and never a refusal, so theirs are exactly walListedFailed.
+        _attention.update(history?.merge(views.attention, _coldAttention) ?? views.attention, now, visible: false);
+        _failed.update(history?.merge(views.listedFailed, walListedFailed) ?? views.listedFailed, now,
             visible: syncProvider.statusFilter == WalStatusFilter.corrupted);
         return Scaffold(
           appBar: AppBar(
@@ -1002,10 +1018,11 @@ class _SyncPageState extends State<SyncPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const SizedBox(height: 16),
-                      _buildProcessCard(syncProvider),
+                      _buildProcessCard(syncProvider, dueRefusals),
                       AutoUploadOffLine(
                           wals: views.pendingMembers,
-                          off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
+                          off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing),
+                          dueRefusals: dueRefusals),
                       PhoneRecordings(syncProvider),
                       const OnDeviceChargerWaitLine(),
                       const SizedBox(height: 16),

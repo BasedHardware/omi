@@ -6,19 +6,26 @@ part of 'sync_provider.dart';
 /// or upload state afterwards is no longer covered by that confirmation.
 class RecordingDeleteTarget {
   RecordingDeleteTarget(this.wal)
-      : id = wal.id,
+      : account = SharedPreferencesUtil().uid,
+        session = SharedPreferencesUtil().accountSession,
+        id = wal.id,
         storage = wal.storage,
         status = wal.status,
         job = wal.jobId,
         owner = wal.ownerUid,
         path = wal.filePath;
   final Wal wal;
-  final String id;
+  final String id, account;
+  final int session;
   final WalStorage storage;
   final WalStatus status;
   final String? job, owner, path;
 
+  bool get sessionCurrent =>
+      account == SharedPreferencesUtil().uid && session == SharedPreferencesUtil().accountSession;
+
   bool get unchanged =>
+      sessionCurrent &&
       !wal.isSyncing &&
       wal.id == id &&
       wal.storage == storage &&
@@ -26,6 +33,11 @@ class RecordingDeleteTarget {
       wal.jobId == job &&
       wal.ownerUid == owner &&
       wal.filePath == path;
+
+  bool stillListedBy(SyncProvider provider) =>
+      unchanged &&
+      (provider.derivedWals.rowsForIds({id}).any((row) => identical(row, wal)) ||
+          provider.syncedHistory?.holds(wal) == true);
 }
 
 extension SyncRecordingActions on SyncProvider {
@@ -52,6 +64,9 @@ extension SyncRecordingActions on SyncProvider {
     String? firmwareVersion,
   }) async {
     final generation = _sessionGeneration;
+    bool current() => _isCurrent(generation) && selection.first.sessionCurrent;
+    const interrupted = (complete: false, answers: <SyncJobCancelResult>[]);
+    if (selection.isEmpty || !current()) return interrupted;
     final answers = <SyncJobCancelOutcome, SyncJobCancelResult>{};
     final remaining = <(String, WalStorage)>{};
     var complete = true;
@@ -76,7 +91,7 @@ extension SyncRecordingActions on SyncProvider {
     }
 
     for (final entry in groupedUploaded.entries) {
-      if (!_isCurrent(generation)) return (complete: false, answers: const <SyncJobCancelResult>[]);
+      if (!current()) return interrupted;
       final confirmed = <Wal>[];
       for (final target in entry.value) {
         final wal = target.wal;
@@ -98,12 +113,10 @@ extension SyncRecordingActions on SyncProvider {
     }
 
     for (final target in standalone) {
-      if (!_isCurrent(generation)) return (complete: false, answers: const <SyncJobCancelResult>[]);
+      if (!current()) return interrupted;
       final wal = target.wal;
       // A loaded history row lives only in SQLite; deleteWal reads it in and matches it there.
-      final listed =
-          derivedWals.rowsForIds({target.id}).any((w) => identical(w, wal)) || syncedHistory?.holds(wal) == true;
-      if (!target.unchanged || !listed) {
+      if (!target.stillListedBy(this)) {
         complete = false;
         continue;
       }
@@ -116,7 +129,8 @@ extension SyncRecordingActions on SyncProvider {
         complete = false;
       }
     }
-    if (_isCurrent(generation) && selection.any((item) => walIsOnDevice(item.wal))) {
+    if (!current()) return interrupted;
+    if (selection.any((item) => walIsOnDevice(item.wal))) {
       try {
         await syncs.refreshWalsFromDevice(firmwareVersion: firmwareVersion);
       } catch (error) {
@@ -124,8 +138,9 @@ extension SyncRecordingActions on SyncProvider {
         complete = false;
       }
     }
+    if (!current()) return interrupted;
     await _refreshWals(generation);
-    if (!_isCurrent(generation)) return (complete: false, answers: const <SyncJobCancelResult>[]);
+    if (!current()) return interrupted;
     if (allWals.any((w) => remaining.contains((w.id, w.storage)))) complete = false;
     return (complete: complete, answers: answers.values);
   }

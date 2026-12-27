@@ -198,6 +198,9 @@ class SyncUploadHttpException implements Exception {
   /// [reasonCode] stays the closed token the ledger and the cooldown read.
   final String? serverCode;
 
+  /// A 409 that refuses the file and leaves it on the phone ([_retainLocalCodes]).
+  bool get keepsAudioOnPhone => statusCode == 409 && reasonCode == 'retain_local_audio';
+
   const SyncUploadHttpException(this.statusCode, this.message,
       {this.retryAfterSeconds,
       this.reasonCode,

@@ -626,6 +626,7 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
       wal.ownerUid ??= _currentWalOwnerUid();
     }
     wal.markUploadRejected(reasonCode: empty ? 'empty_clip' : reason, statusCode: statusCode, nowSeconds: now);
+    if (!empty && !wal.needsAudioProofForCleanup) await wal.verifyRefusalCopy();
     _backlogTelemetry.uploadRefused(reason: empty ? 'empty_clip' : reason, statusCode: statusCode);
     if (empty) {
       // A four-byte length prefix without payload contains no audio frames.

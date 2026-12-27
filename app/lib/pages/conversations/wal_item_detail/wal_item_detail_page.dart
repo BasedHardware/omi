@@ -585,6 +585,8 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
   }
 
   void _showDeleteDialog(BuildContext context) async {
+    final provider = context.read<SyncProvider>();
+    final target = RecordingDeleteTarget(widget.wal);
     final copy =
         walDeleteConfirmation(context.l10n, [widget.wal], notUploadedMessage: context.l10n.deleteRecordingConfirmation);
     final confirmed = await showOmiConfirm(
@@ -596,10 +598,22 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
     );
 
     if (confirmed && context.mounted) {
-      final result = await context.read<SyncProvider>().deleteWal(widget.wal);
-      if (!context.mounted) return;
-      showWalServerDeleteNotice(context, result, context.l10n);
-      omiPop(context);
+      if (!identical(context.read<SyncProvider>(), provider) ||
+          !identical(widget.wal, target.wal) ||
+          !target.stillListedBy(provider)) {
+        return;
+      }
+      try {
+        final result = await provider.deleteWal(target.wal);
+        if (!context.mounted || !target.sessionCurrent || !identical(context.read<SyncProvider>(), provider)) return;
+        showWalServerDeleteNotice(context, result, context.l10n);
+        omiPop(context);
+      } catch (error) {
+        Logger.debug('Recording delete failed: $error');
+        if (context.mounted && target.sessionCurrent && identical(context.read<SyncProvider>(), provider)) {
+          OmiFeedback.error(context, context.l10n.failedToDeleteSomeItems);
+        }
+      }
     }
   }
 

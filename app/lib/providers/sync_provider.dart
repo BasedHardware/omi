@@ -22,6 +22,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/http/api/conversations.dart' show syncWalCoverageIsPaced;
 import 'package:omi/backend/http/api/sync_job_cancel.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -46,6 +47,7 @@ import 'package:omi/utils/conversation_sync_utils.dart';
 import 'package:omi/utils/sync/offline_processing_display.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
+import 'package:omi/services/wals/sync_upload_batch.dart' show recordingWaitGroupKey;
 import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/utils/waveform_utils.dart';
 
@@ -365,7 +367,28 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// Count-only operator feedback for the UI lane; no per-row repair gesture.
   WalRefusalSummary get refusalSummary => derivedWals.refusalSummary();
 
-  int get terminallyFailedWalsCount => derivedWals.statusCounts[WalStatus.uploadRejected] ?? 0;
+  /// Whether an upload pass has anything to do. A refused recording leaves the pending list, so the
+  /// list of failures is asked too: without that, a refusal alone would never wake its daily retry.
+  @visibleForTesting
+  static bool hasTransferWork(WalDerivedViews views) =>
+      views.legacyPending.any((wal) => !wal.holdForUser && wal.movingToCloud) ||
+      views.uploaded.isNotEmpty ||
+      views.listedFailed.any(isAutoUploadEligible);
+
+  /// Refused recordings that the upload gate would take again now. Automatic passes send them
+  /// only while Auto-Sync is on, so both Offline Sync screens offer Sync for them.
+  List<Wal> get dueRefusals => derivedWals.listedFailed.where((wal) {
+        if (wal.isSyncing || !isAutoUploadEligible(wal)) return false;
+        if (!wal.refusedByServer && (wal.status != WalStatus.uploadRejected || wal.uploadRejectionStatusCode != 400)) {
+          return false;
+        }
+        final group = recordingWaitGroupKey(wal);
+        return !syncWalCoverageIsPaced(wal.filePath) &&
+            !_uploadGate.isRecordingWaiting(filePath: wal.filePath) &&
+            (group == null || !_uploadGate.isRecordingWaiting(recordingGroup: group));
+      }).toList();
+
+  int get terminallyFailedWalsCount => derivedWals.displayCounts[WalSyncDisplayState.uploadRejected] ?? 0;
 
   int get retryingWalsCount => _countWhere((s) => s == WalSyncDisplayState.retrying);
 
@@ -683,7 +706,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       // recordings that spent their transient retry budget: without this they
       // strand on disk until the next network flap. Refused (4xx) WALs keep
       // their persisted refusal clock and are untouched by the reset.
-      await phone.resetExhaustedAutoRetries();
+      await phone.resetExhaustedAutoRetries(startup: true);
       final coordinator = RecordingTransferCoordinator.instance;
       _backlogPacing.listen();
       coordinator.charging = () => _backlogPacing.charging;
@@ -711,10 +734,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         },
         networkChanges: ConnectivityService().onNetworkChange,
         hasAcceptedJobs: () => _isCurrent(generation) && phone.hasUploadedWals,
-        hasPendingWork: () =>
-            pendingWals.any((wal) => !wal.holdForUser && wal.movingToCloud) ||
-            uploadedWals.isNotEmpty ||
-            refusedWals.any(isAutoUploadEligible),
+        hasPendingWork: () => hasTransferWork(derivedWals),
         onPassTimedOut: _onTransferPassTimedOut,
         backlogPaced: _backlogPaced,
       );
@@ -887,7 +907,20 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   double? get ringDownloadSpeedKBps => _deviceSyncs?.ring.currentSpeedKBps;
 
-  Future<void> refreshWals() => _refreshWals(_sessionGeneration);
+  Future<void> refreshWals() => _refreshRecordingList(_sessionGeneration);
+
+  // Both Offline Sync entry points refresh the list. Recheck receipts here
+  // too, in case the same path was reused while the index stayed in memory.
+  Future<void> _refreshRecordingList(int generation) async {
+    await _refreshWals(generation);
+    if (!_isCurrent(generation)) return;
+    final copies = _allWals.where((row) => row.verifiedRefusal).toList();
+    for (final row in copies) {
+      if (!_isCurrent(generation)) return;
+      await row.verifyRefusalCopy();
+    }
+    if (_isCurrent(generation) && copies.any((row) => !row.verifiedRefusal)) notifyListeners();
+  }
 
   /// A phone recording can stall only when its next step is an upload.
   static bool _isUploadStallCandidate(Wal wal) => wal.processing == WalProcessing.cloud && wal.movingToCloud;
@@ -1043,7 +1076,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     } catch (e) {
       Logger.debug('SyncProvider: device WAL discovery failed: $e');
     }
-    await _refreshWals(generation);
+    await _refreshRecordingList(generation);
   }
 
   Future<WalStats> getWalStats() async => _walService.getSyncs().getWalStats();
@@ -1262,6 +1295,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// never blocks the Sync.
   Future<void> syncWalsAfterConfirmation() async {
     DrainedAudioCustody.confirmCloudSync();
+    // Sync respects the authentication stop. Only an explicit retry re-arms a spent budget.
     // A failed release is logged, not shown: the Sync below still runs and reports its own errors.
     await _walService
         .getSyncs()
@@ -1330,7 +1364,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       }
       return;
     }
-    if (wal.status == WalStatus.uploadRejected) return;
+    if (wal.status == WalStatus.uploadRejected || wal.refusalAuthPaused) return;
     final generation = _sessionGeneration;
     wal.prepareManualRetry();
     // UI Sync/Auto Sync still call syncWal for a single row, but must not

@@ -81,6 +81,7 @@ Object walRecordingKey(Wal w) => (
       w.recordingSessionId,
       w.clockRun,
       w.recordWaitCopy,
+      w.unresolvedFileWait,
       w.onDeviceOnly,
       w.holdForUser,
       w.serverHeld,
@@ -344,6 +345,8 @@ class WalDerivedViews {
   int _phoneCount = 0, _keptCount = 0, _reviewCount = 0, _backupCount = 0;
   int _phoneSeconds = 0, _keptSeconds = 0, _backupSeconds = 0, _linkedKeptSeconds = 0;
   bool get hasPhoneOnlyPending => _phoneCount > 0;
+  int _unresolvedWaits = 0;
+  bool get hasUnresolvedFileWait => _unresolvedWaits > 0;
   bool get hasPhoneKeptWaiting => _keptCount > 0;
   bool get hasReviewCandidates => _reviewCount > 0;
   int get phoneOnlyPendingSeconds => _phoneSeconds;
@@ -361,6 +364,7 @@ class WalDerivedViews {
   int get phoneBackupSeconds => _backupSeconds;
 
   void _countPhone(_ViewEntry entry, int delta) {
+    if (entry.unresolvedWait) _unresolvedWaits += delta;
     if (!entry.processing.isPhonePending) return;
     final seconds = max(0, entry.seconds) * delta;
     if (entry.processing == WalProcessing.phoneAllowance) {
@@ -379,7 +383,7 @@ class WalDerivedViews {
 
   final displayCounts = <WalSyncDisplayState, int>{};
   final statusCounts = <WalStatus, int>{};
-  final _buckets = List.generate(11, (_) => _ViewBucket());
+  final _buckets = List.generate(12, (_) => _ViewBucket());
 
   /// Moves only when a [walIsUserHeldCandidate] row joins, leaves, or changes its file, owner or
   /// length; byte progress leaves it alone, so held-audio totals are recomputed only then.
@@ -479,6 +483,7 @@ class WalDerivedViews {
       if (next.membership[1]) _buckets[1].invalidate();
       if (next.membership[2]) _buckets[2].invalidate();
       if (next.membership[6]) _buckets[6].invalidate();
+      if (next.membership[11]) _buckets[11].invalidate();
     }
     // Byte progress must not rebuild the status card's pending totals either.
     // A renewed server handle still moves its expiry even if the row looks identical.
@@ -543,6 +548,11 @@ class WalDerivedViews {
   List<Wal> get attention => _list(6, newest: true);
   List<Wal> get retryable => _list(7);
   List<Wal> get refused => _list(8, newest: true);
+
+  /// The Failed list of the single-file sync page: [attention] and every recording the server refused.
+  /// A refusal recovers by itself or not at all, so it is listed with its reason and stays out of
+  /// [attention], its counts and the Settings dot.
+  List<Wal> get listedFailed => _list(11, newest: true);
   bool get hasForwardMoving => _buckets[9].members.isNotEmpty;
 
   List<Wal>? _syncing;
@@ -679,6 +689,7 @@ class _ViewEntry {
   _ViewEntry._(Wal w, this.display, bool moving)
       : processing = w.processing,
         reviewable = w.canReviewPhoneAudio,
+        unresolvedWait = w.unresolvedFileWait,
         linkedKept = w.isLinkedAudioKept,
         id = w.id,
         status = w.status,
@@ -693,7 +704,7 @@ class _ViewEntry {
         membership = [
           // The Pending and Synced lists of the single-file sync page. A server-held upload is listed as synced.
           w.status != WalStatus.synced &&
-              w.status != WalStatus.uploadRejected &&
+              display != WalSyncDisplayState.uploadRejected &&
               w.status != WalStatus.corrupted &&
               w.status != WalStatus.outsideRecoveryWindow &&
               w.status != WalStatus.unsupportedAudio &&
@@ -710,9 +721,11 @@ class _ViewEntry {
           w.status == WalStatus.uploadRejected,
           moving,
           walIsUserHeldCandidate(w),
+          isAttentionSyncState(display) || display == WalSyncDisplayState.uploadRejected,
         ];
   final WalProcessing processing;
   final bool reviewable;
+  final bool unresolvedWait;
   final bool linkedKept;
   final String id;
   final WalStatus status;

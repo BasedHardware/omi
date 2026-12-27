@@ -93,6 +93,7 @@ bool walDeletionAllowed(Wal wal) =>
 /// retryable state keeps its Retry.
 bool walRetryCanHelp(Wal wal) =>
     !wal.onDeviceOnly &&
+    !wal.refusalAuthPaused &&
     isRetryableSyncState(wal.syncDisplayState) &&
     wal.uploadRejectionReason != WalUploadRejection.tooLarge;
 

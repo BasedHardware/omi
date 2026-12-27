@@ -153,6 +153,24 @@ class RecordingWaitDeferrals {
     return _hasParked && _waits[_storageKey(key)]?.deadlineMs == _parked;
   }
 
+  /// Reconstruct display only for an older index. A file wait can outlive the
+  /// app version that wrote it. A group wait says nothing about an unsent sibling.
+  ({bool refused})? savedFileWait(String? path) {
+    _loadOwner();
+    if (_waits.isEmpty) return null;
+    final file = key(filePath: path);
+    if (file == null) return null;
+    final id = _storageKey(file);
+    final wait = _waits[id];
+    if (wait == null) return null;
+    final daily = _daily.contains(id);
+    // Keep expired probes in the pacing history, but never restore them as a current wait.
+    if (!isParked(file) && (!daily || !isWaiting(file))) return null;
+    // A 503 can also park or start daily retries, but only after 72 hours.
+    final earlyDaily = daily && wait.deadlineMs - wait.firstMs == _maxBaseSeconds * 1000;
+    return (refused: !_failedHolds.contains(id) && !_refusals.has(id) && (isExplainedPark(file) || earlyDaily));
+  }
+
   /// Parked for a reason this ledger knows, or one a check confirmed.
   bool isExplainedPark(String? key) => isParked(key) && !isUnexplainedPark(key);
 

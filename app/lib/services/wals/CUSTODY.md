@@ -601,6 +601,25 @@ bounded reason and status. `SyncProvider.refusalSummary` exposes count, seconds,
 reported count and `userActionCanHelp=false`; refused rows do not enter user
 attention or offer Retry. Original audio remains in the full inventory.
 
+Both Offline Sync screens list recordings refused with 400, 409 or 413 until the server confirms
+the audio with `server_audio` and a `custody_sha256` verified against the current file.
+Verification runs off the UI thread. Its result is never saved in the index. A 409 that leaves the file on the phone keeps the
+row `miss`. The row remembers the refusal in `refused_by_server`, even for a linked backup copy.
+A record wait, acceptance or change of status clears that flag. A later 5xx does not.
+Older rows can recover the refusal from the signed-in owner's saved file wait. An ambiguous
+wait shows a neutral on-phone row and suppresses both success messages without assigning a reason. Reading never releases a wait.
+
+The three-tab screen lists refusals under Failed. A refusal alone does not count as needing
+attention. Files refused for different reasons have separate rows. Delete covers only the files,
+owners, states and jobs shown at confirmation. The server may keep the original after a 409,
+and the Omi may still have a copy. No delete message claims either copy was removed.
+
+`SyncProvider.hasTransferWork` keeps automatic passes awake for refusals. Both screens offer
+Sync for eligible 400 and 409 retries when the gate permits them, including with Auto-Sync off. A subsequent 401
+or 403 stops that file until the existing startup or connectivity recovery resets the budget.
+Neither Sync nor Retry clears that stop.
+Guard: `test/unit/refused_recording_views_test.dart`, `test/widgets/offline_sync_refused_rows_test.dart`.
+
 The Catching up dates cover the latest contiguous pending run on one local day.
 Old uploaded handles contribute dates only after a recent authoritative pending
 reply. Completion acknowledges custody; confirmed absence requeues intact audio
@@ -626,7 +645,7 @@ copy is a cloud copy being checked (`walIsConversationCopy`: linked to a saved c
 by `record_capture_pending`) or a phone-only copy linked to one (`WalProcessing.phoneBackup`). When
 on the pendant, waiting to upload, transcribing and untranscribed phone-only audio are all zero,
 Offline Sync and On the Way show the synced state even with backup copies on disk; neither lists
-them as pending. Sync details shows only Your Omi, On your Omi, Waiting to upload, Transcribing and,
+them as pending. A backup copy the server refused is the exception (see Upload refusals and attention). Sync details shows only Your Omi, On your Omi, Waiting to upload, Transcribing and,
 when untranscribed phone-only audio exists, On-device only (never `phoneBackup`); backup-copy
 duration goes only into "Copy details for support". Display only: disk custody, retention,
 deletion, `WalProcessing`, upload eligibility and the record-wait pacing above are unchanged, and

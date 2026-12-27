@@ -789,16 +789,19 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   bool _recordWaitHolds(Wal wal, int nowSeconds, [WalCoverageTurn? coverage]) =>
       wal.recordWaitHolds(nowSeconds) && !(coverage ?? syncWalCoverageTurn()).recoveryDue(_coverageName(wal));
 
-  /// Keeps each recording's record-wait streak in step with the answer its upload just got.
+  /// Keeps each recording's record-wait streak and refusal in step with the answer its upload just got.
   /// The gate's own pre-dispatch wait is not an answer and changes nothing.
-  void _noteUploadAnswer(Iterable<Wal> wals, SyncUploadHttpException e) {
+  Future<void> _noteUploadAnswer(Iterable<Wal> wals, SyncUploadHttpException e) async {
     if (e is SyncRecordingWaitException) return;
     final recordWait = isRecordingScopedSyncWaitReasonCode(e.reasonCode);
     final longest = (e.recordingWaitSeconds ?? 0) >= RecordingWaitDeferrals.maxServerWaitSeconds;
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     for (final wal in wals) {
       if (wal.status != WalStatus.miss) continue;
-      recordWait ? wal.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: longest) : wal.clearRecordWait();
+      recordWait
+          ? wal.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: longest)
+          : wal.clearRecordWait(refused: e.keepsAudioOnPhone);
+      if (e.keepsAudioOnPhone && !wal.needsAudioProofForCleanup) await wal.verifyRefusalCopy();
     }
   }
 
@@ -3474,6 +3477,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         break;
       }
     }
+    // A formerly tracked row is stale. Never resolve its successor by name.
+    if (target == null && _indexInventory.tokenOf(wal) != null) return null;
     // A row from an Offline Sync history page lives only in SQLite: read it in to delete it. Read by its
     // stored row key, never by id: an SD-card copy and its phone copy share an id, and a recovered
     // orphan's id is not its wal_id. The read skips rows the ledger holds; the match below picks the row.
@@ -3485,6 +3490,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         .where(
           (w) =>
               w.id == wal.id &&
+              w.status == wal.status &&
+              w.jobId == wal.jobId &&
               w.storage == wal.storage &&
               w.codec == wal.codec &&
               w.ownerUid == wal.ownerUid &&
@@ -3832,7 +3839,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// Re-arm recordings that spent their transient retry budget when the
   /// network returns. Permanent audio/lookback failures use terminal statuses
   /// and are intentionally untouched.
-  Future<int> resetExhaustedAutoRetries() async {
+  Future<int> resetExhaustedAutoRetries({bool startup = false}) async {
     final generation = _sessionGeneration;
     var reset = 0;
     for (final wal in _wals) {
@@ -3842,6 +3849,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           wal.retryCount < walMaxAutoRetries) {
         continue;
       }
+      // A file on a daily probe or parked at failure still needs attention on restart.
+      // A later connectivity recovery retains its normal reset.
+      if (startup && (_uploadGate.isDailyProbe(wal.filePath) || _uploadGate.blocksFileRecovery(wal.filePath))) continue;
       wal.retryCount = 0;
       wal.lastRetryAt = 0;
       reset++;
@@ -5009,7 +5019,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         }
         final scopedWait = isRecordingScopedSyncWaitReasonCode(e.reasonCode);
         if (e is SyncRecordingWaitException) clockRecoveryAttempted = false;
-        _noteUploadAnswer(batchWals, e);
+        await _noteUploadAnswer(batchWals, e);
+        if (!_isCurrent(generation)) return null;
         if (!definitive && !scopedWait) batchesFailed++;
         final authenticationFailed = e.statusCode == 401 || e.statusCode == 403;
         _observeUploadHealth(e, definitive: definitive, scopedWait: scopedWait);
@@ -5018,10 +5029,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         } else {
           for (final wal in batchWals) {
             if (authenticationFailed) {
-              // Do not repeat the same denied credentials. A deliberate retry
-              // or connectivity recovery can supply fresh authentication.
-              wal.retryCount = walMaxAutoRetries;
-              wal.lastRetryAt = _now().millisecondsSinceEpoch ~/ 1000;
+              wal.pauseForAuthentication(_now().millisecondsSinceEpoch ~/ 1000);
             }
             wal.isSyncing = false;
             wal.syncStartedAt = null;
@@ -5210,6 +5218,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // auto-upload budget a previous failure spent. It costs at most one extra
     // upload for a permanently refused recording: the reconciler spends the
     // whole budget again on the same verdict.
+    if (walToSync.refusalAuthPaused) return null;
     walToSync.prepareManualRetry();
 
     var resp = SyncLocalFilesResponse(
@@ -5442,10 +5451,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         definitive: false,
         scopedWait: isRecordingScopedSyncWaitReasonCode(e.reasonCode),
       );
-      _noteUploadAnswer([walToSync], e);
+      await _noteUploadAnswer([walToSync], e);
+      if (!_isCurrent(generation)) return null;
       if (e.statusCode == 401 || e.statusCode == 403) {
-        walToSync.retryCount = walMaxAutoRetries;
-        walToSync.lastRetryAt = _now().millisecondsSinceEpoch ~/ 1000;
+        walToSync.pauseForAuthentication(_now().millisecondsSinceEpoch ~/ 1000);
       }
       walToSync.isSyncing = false;
       walToSync.syncStartedAt = null;

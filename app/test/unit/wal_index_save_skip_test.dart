@@ -75,6 +75,7 @@ Wal _fullyPopulated() => Wal(
       audioEvidence: WalAudioEvidence.serverAudio,
       keptForTranscriptRecovery: true,
       clockRun: 'run',
+      refusedByServer: true,
       recordWaitCopy: true,
       recordWaitLongAnswers: 4,
       recordWaitUntil: 6,
@@ -138,6 +139,7 @@ final _mutations = <String, void Function(Wal)>{
   'audio_evidence': (w) => w.audioEvidence = WalAudioEvidence.transcriptOnly,
   'kept_for_transcript_recovery': (w) => w.keptForTranscriptRecovery = false,
   'clock_run': (w) => w.clockRun = 'run-2',
+  'refused_by_server': (w) => w.noteRecordWait(nowSeconds: 1, longestServerHint: true),
   'record_wait_copy': (w) => w.clearRecordWait(),
   'record_wait_long_answers': (w) => w.noteRecordWait(nowSeconds: 1, longestServerHint: false),
   // The count is already at its cap, so another long answer moves only the deadline.
@@ -201,6 +203,20 @@ void main() {
       ..syncSpeedKBps = 12.5
       ..deviceDownloadFraction = 0.5;
     expect(base.persistentFingerprint, basePrint);
+  });
+
+  test('the refusal alone changes the index fingerprint', () {
+    final row = Wal(
+        timerStart: 1754300000,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.miss,
+        storage: WalStorage.disk);
+    final before = row.persistentFingerprint, saved = row.toJson();
+    expect(row.persistentFingerprint, before);
+    row.clearRecordWait(refused: true);
+    expect(row.toJson(), {...saved, 'refused_by_server': true});
+    expect(row.persistentFingerprint, isNot(before));
   });
 
   test('an unchanged snapshot skips the periodic re-encode; a change or a failure writes', () async {

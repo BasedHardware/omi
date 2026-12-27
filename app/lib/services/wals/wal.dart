@@ -7,6 +7,7 @@
 // decodes as the wrong codec (still HTTP 200), so naming schemes here must
 // stay in sync with backend/utils/sync (CUSTODY.md).
 import 'custody_index.dart';
+import 'package:omi/utils/wal_cleanup_worker.dart' show matchesWalReceipt;
 import 'dart:math';
 import 'dart:convert';
 import 'package:omi/services/wals/wal_ring_position.dart';
@@ -269,6 +270,7 @@ class Wal implements CustodyIndexRow {
   set status(WalStatus value) {
     if (_status == value) return;
     _changing();
+    _invalidateRefusalProof();
     _status = value;
     if (value != WalStatus.uploaded) {
       _serverHeld = false;
@@ -277,6 +279,9 @@ class Wal implements CustodyIndexRow {
     // A row that returns to custody is no longer released by its transcript; the next release decides.
     if (value != WalStatus.synced && _audioEvidence == WalAudioEvidence.transcriptOnly) _audioEvidence = null;
     if (value != WalStatus.miss) {
+      _refusalAuthPaused = false;
+      _unresolvedFileWait = false;
+      _refusedByServer = false;
       _recordWaitCopy = false;
       _recordWaitLongAnswers = 0;
       _recordWaitUntil = 0;
@@ -290,6 +295,7 @@ class Wal implements CustodyIndexRow {
   set storage(WalStorage value) {
     if (_storage == value) return;
     _changing();
+    _invalidateRefusalProof();
     _storage = value;
     _changed();
   }
@@ -442,6 +448,7 @@ class Wal implements CustodyIndexRow {
     filePathWrites++;
     _changing();
     _audioReclaimed = false;
+    _invalidateRefusalProof();
     _filePath = value;
     _changed();
   }
@@ -591,6 +598,7 @@ class Wal implements CustodyIndexRow {
   set ownerUid(String? value) {
     if (_ownerUid == value) return;
     _changing();
+    _invalidateRefusalProof();
     _ownerUid = value;
     _changed();
   }
@@ -800,6 +808,9 @@ class Wal implements CustodyIndexRow {
     if (_retryCount == value) return;
     _changing();
     _retryCount = value;
+    // A failed attempt, even without an HTTP answer, supersedes the restored display wait.
+    if (value > 0) _unresolvedFileWait = false;
+    if (value < walMaxAutoRetries) _refusalAuthPaused = false;
     _changed();
   }
 
@@ -949,6 +960,7 @@ class Wal implements CustodyIndexRow {
   set custodyDigest(String? value) {
     if (_custodyDigest == value) return;
     _changing();
+    _invalidateRefusalProof();
     _custodyDigest = value;
     _changed();
   }
@@ -958,6 +970,7 @@ class Wal implements CustodyIndexRow {
   set audioEvidence(WalAudioEvidence? value) {
     if (_audioEvidence == value) return;
     _changing();
+    _invalidateRefusalProof();
     _audioEvidence = value;
     _changed();
   }
@@ -1007,6 +1020,62 @@ class Wal implements CustodyIndexRow {
   bool _recordWaitCopy;
   bool get recordWaitCopy => _recordWaitCopy;
 
+  /// The server refused this recording's upload (409) and asked the phone to keep the file. The row
+  /// stays `miss`, because the upload gate may offer it again. Until the server takes it or answers with
+  /// the record wait, it reads as refused ([WalSyncDisplayState.uploadRejected]), never as waiting its
+  /// turn, unless the current bytes match the receipt ([verifiedRefusal]). Display only:
+  /// custody, deletion, retention and retries never read it.
+  bool _refusedByServer;
+  bool get refusedByServer => _refusedByServer;
+
+  // Display only. An ambiguous wait is never written back as a refusal.
+  bool _unresolvedFileWait = false;
+  bool get unresolvedFileWait => _unresolvedFileWait && !_verifiedRefusal;
+
+  // Deliberately absent from the index. A saved receipt alone cannot prove
+  // which bytes now occupy this path.
+  bool _verifiedRefusal = false;
+  bool get verifiedRefusal => _verifiedRefusal;
+  int _proofRevision = 0;
+
+  void _invalidateRefusalProof() {
+    _verifiedRefusal = false;
+    _proofRevision++;
+  }
+
+  Future<void> verifyRefusalCopy({bool Function()? sessionCurrent}) async {
+    final revision = ++_proofRevision;
+    final digest = custodyDigest, file = filePath;
+    final previous = _verifiedRefusal;
+    var matches = false;
+    try {
+      if (!needsAudioProofForCleanup && digest != null && storage == WalStorage.disk) {
+        final path = await getFilePath(file);
+        if (path != null) matches = await matchesWalReceipt(path, digest);
+      }
+    } catch (_) {
+      // Unavailable evidence leaves the file visible.
+    }
+    if (sessionCurrent?.call() == false ||
+        revision != _proofRevision ||
+        file != filePath ||
+        digest != custodyDigest ||
+        needsAudioProofForCleanup) {
+      return;
+    }
+    _verifiedRefusal = matches;
+    if (previous != matches) _viewChanged();
+  }
+
+  void restoreFileWait({required bool refused}) {
+    if (retryCount > 0) return;
+    if (refused && !recordWaitCopy) {
+      clearRecordWait(refused: true);
+    } else {
+      _unresolvedFileWait = true;
+    }
+  }
+
   /// How many of those answers in a row carried the server's longest hint. An answer
   /// with a shorter hint (a fresh check that can still pass) starts the count again.
   int _recordWaitLongAnswers;
@@ -1032,15 +1101,28 @@ class Wal implements CustodyIndexRow {
     final until = longAnswers > walRecordWaitLongAfterAnswers ? nowSeconds + walRecordWaitLongSeconds : 0;
     if (_recordWaitCopy && longAnswers == _recordWaitLongAnswers && until == _recordWaitUntil) return;
     _changing();
+    _refusedByServer = false;
+    _unresolvedFileWait = false;
     _recordWaitCopy = true;
     _recordWaitLongAnswers = longAnswers;
     _recordWaitUntil = until;
     _changed();
   }
 
-  void clearRecordWait() {
-    if (!_recordWaitCopy && _recordWaitLongAnswers == 0 && _recordWaitUntil == 0) return;
+  /// Any other answer ends the record wait. [refused] marks the 409 that leaves the file on the phone; a
+  /// later 5xx or sign-in error does not take that refusal back.
+  void clearRecordWait({bool refused = false}) {
+    refused = refused || _refusedByServer;
+    if (refused == _refusedByServer &&
+        !_unresolvedFileWait &&
+        !_recordWaitCopy &&
+        _recordWaitLongAnswers == 0 &&
+        _recordWaitUntil == 0) {
+      return;
+    }
     _changing();
+    _unresolvedFileWait = false;
+    _refusedByServer = refused;
     _recordWaitCopy = false;
     _recordWaitLongAnswers = 0;
     _recordWaitUntil = 0;
@@ -1165,7 +1247,9 @@ class Wal implements CustodyIndexRow {
     if (status == WalStatus.corrupted) return WalSyncDisplayState.corrupted;
     if (status == WalStatus.outsideRecoveryWindow) return WalSyncDisplayState.outsideRecoveryWindow;
     if (status == WalStatus.unsupportedAudio) return WalSyncDisplayState.unsupportedAudio;
-    if (status == WalStatus.uploadRejected) return WalSyncDisplayState.uploadRejected;
+    if (status == WalStatus.uploadRejected) {
+      return verifiedRefusal ? WalSyncDisplayState.waiting : WalSyncDisplayState.uploadRejected;
+    }
     if (isSyncing) return WalSyncDisplayState.syncing;
     switch (status) {
       case WalStatus.uploaded:
@@ -1182,6 +1266,10 @@ class Wal implements CustodyIndexRow {
       case WalStatus.uploadRejected:
         return WalSyncDisplayState.uploadRejected;
       case WalStatus.miss:
+        if (_refusedByServer && !onDeviceOnly) {
+          if (verifiedRefusal) return WalSyncDisplayState.waiting;
+          return retryCount >= walMaxAutoRetries ? WalSyncDisplayState.failed : WalSyncDisplayState.uploadRejected;
+        }
         if (retryCount >= walMaxAutoRetries) return WalSyncDisplayState.failed;
         if (retryCount > 0) return WalSyncDisplayState.retrying;
         return WalSyncDisplayState.waiting;
@@ -1239,8 +1327,22 @@ class Wal implements CustodyIndexRow {
     syncSpeedKBps = null;
   }
 
+  // A subsequent 401/403 stops a refused file even after its daily wait
+  // expires. Only the existing recovery reset can re-arm it.
+  bool _refusalAuthPaused;
+  bool get refusalAuthPaused => _refusalAuthPaused;
+  void pauseForAuthentication(int nowSeconds) {
+    _changing();
+    _unresolvedFileWait = false;
+    _refusalAuthPaused = refusedByServer;
+    _retryCount = walMaxAutoRetries;
+    _lastRetryAt = nowSeconds;
+    _changed();
+  }
+
   /// Fresh budget for transient failures. Refusals use their separate clock.
   void prepareManualRetry() {
+    if (refusalAuthPaused) return;
     retryCount = 0;
     lastRetryAt = 0;
   }
@@ -1312,6 +1414,8 @@ class Wal implements CustodyIndexRow {
     String? custodyDigest,
     bool keptForTranscriptRecovery = false,
     String? clockRun,
+    bool refusedByServer = false,
+    bool refusalAuthPaused = false,
     bool recordWaitCopy = false,
     int recordWaitLongAnswers = 0,
     int recordWaitUntil = 0,
@@ -1382,6 +1486,8 @@ class Wal implements CustodyIndexRow {
         _custodyDigest = custodyDigest,
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
+        _refusedByServer = status == WalStatus.miss && refusedByServer,
+        _refusalAuthPaused = status == WalStatus.miss && refusalAuthPaused && retryCount >= walMaxAutoRetries,
         _recordWaitCopy = status == WalStatus.miss && recordWaitCopy,
         _recordWaitLongAnswers =
             status == WalStatus.miss && recordWaitCopy && recordWaitLongAnswers > 0 ? recordWaitLongAnswers : 0,
@@ -1474,6 +1580,8 @@ class Wal implements CustodyIndexRow {
       custodyDigest: json['custody_sha256'] is String ? json['custody_sha256'] as String : null,
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
+      refusedByServer: json['refused_by_server'] == true,
+      refusalAuthPaused: json['refusal_auth_paused'] == true,
       recordWaitCopy: json['record_wait_copy'] == true,
       recordWaitLongAnswers: json['record_wait_long_answers'] is int ? json['record_wait_long_answers'] as int : 0,
       recordWaitUntil: json['record_wait_until'] is int ? json['record_wait_until'] as int : 0,
@@ -1564,6 +1672,8 @@ class Wal implements CustodyIndexRow {
       if (custodyDigest != null) 'custody_sha256': custodyDigest,
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
+      if (refusedByServer) 'refused_by_server': true,
+      if (refusalAuthPaused) 'refusal_auth_paused': true,
       if (recordWaitCopy) 'record_wait_copy': true,
       if (recordWaitLongAnswers > 0) 'record_wait_long_answers': recordWaitLongAnswers,
       if (recordWaitUntil > 0) 'record_wait_until': recordWaitUntil,
@@ -1653,6 +1763,8 @@ class Wal implements CustodyIndexRow {
     if (custodyDigest != null) h = _mixFingerprint(h, custodyDigest.hashCode);
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
+    h = _mixFingerprint(h, refusedByServer ? 1 : 0);
+    h = _mixFingerprint(h, refusalAuthPaused ? 1 : 0);
     h = _mixFingerprint(h, recordWaitCopy ? 1 : 0);
     h = _mixFingerprint(h, recordWaitLongAnswers);
     h = _mixFingerprint(h, recordWaitUntil);
