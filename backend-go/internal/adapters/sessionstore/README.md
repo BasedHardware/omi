@@ -2,6 +2,7 @@
 
 | Rule | Test |
 | --- | --- |
+| A covered replacement starts with a new reservation after the missing copy was refunded. Funded replacements charge no monthly seconds. | `TestCoveredReplacementUsesOnlyItsNewReservation` |
 | Concurrent retries share one chunk. Tenant scopes cannot read or write each other's chunks. | `TestAdmitIdempotentAndOwnerScoped` |
 | VAD silence records a receipt without a session or work for compute. | `TestSilentIntakeRecordsWithoutCreatingSession` |
 | A silent GPU handover returns unused seconds to held recordings in the charged month. | `TestSilentGPUHandoverReleasesHeldAudio` |
