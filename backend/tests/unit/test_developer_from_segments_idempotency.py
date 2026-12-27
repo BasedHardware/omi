@@ -50,7 +50,7 @@ def _passthrough_resolve_geolocation(monkeypatch):
     monkeypatch.setattr(developer, 'resolve_geolocation', lambda g: g)
     monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     monkeypatch.setattr(developer.conversation_tombstones, 'read_mark', lambda uid, cid: {})
-    monkeypatch.setattr(developer, 'forget_outdated_text', lambda *_: False)
+    monkeypatch.setattr(developer, 'without_removed_words', lambda _uid, conversation, _recording_id: conversation)
     monkeypatch.setattr(
         developer, 'untouched_passages', lambda _uid, _conversation_id, _recording_id, passages: passages
     )

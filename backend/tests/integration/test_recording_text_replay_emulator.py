@@ -13,12 +13,13 @@ from uuid import uuid4
 from fastapi import HTTPException
 import pytest
 
-from database import _client, conversation_tombstones, review_store, review_transcript_changes
+from database import _client, conversation_tombstones, folders, legal_holds, review_store, review_transcript_changes
 from database import conversations as conversations_db
 from database.recording_text_replay import RecordingTextRefused, removed_speech
 from models.agent_edit import HarnessEdit
 from utils.agent_capabilities import tools
-from utils.conversations import deleted_upload
+from utils.conversations import deleted_upload, lifecycle
+from utils.speaker_assignment_teaching import commit_manual_assignment
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 SPAN = {'start': START, 'end': START + timedelta(seconds=60)}
@@ -45,11 +46,11 @@ def user():
         client.recursive_delete(user)
 
 
-OPENING = {'id': 'one', 'text': 'opening', 'start': 0.0, 'end': 5.0}
-ENDING = {'id': 'two', 'text': 'ending', 'start': 70.0, 'end': 75.0}
+OPENING = {'id': 'one', 'text': 'opening', 'start': 0.0, 'end': 5.0, 'is_user': False}
+ENDING = {'id': 'two', 'text': 'ending', 'start': 70.0, 'end': 75.0, 'is_user': False}
 
 
-def upload(user, *passages, status='processing'):
+def upload(user, *passages, status='processing', **fields):
     return conversations_db.create_conversation_if_absent_with_lifecycle(
         user.id,
         {
@@ -60,7 +61,11 @@ def upload(user, *passages, status='processing'):
             'finished_at': SPAN['end'],
             'data_protection_level': 'standard',
             'transcript_segments': [dict(passage) for passage in passages or (OPENING, ENDING)],
-            'external_data': {'from_segments_client_session_id': 'recording'},
+            'external_data': {
+                'from_segments_client_session_id': 'recording',
+                'from_segments_claimed_at': datetime.now(timezone.utc),
+            },
+            **fields,
         },
     )
 
@@ -116,7 +121,7 @@ def test_deleting_one_card_never_touches_the_other_card_of_the_same_sound(user):
     row = stored(user)
     assert (row['status'], row['user_title'], row.get('deleted')) == ('completed', 'Edited', None)
     assert words(user) == ['opening', 'ending']
-    assert deleted_upload.forget_outdated_text(user.id, row, 'recording') is False
+    assert deleted_upload.without_removed_words(user.id, row, 'recording') is row
 
 
 def test_a_delete_between_the_check_and_the_write_is_never_missed(user, monkeypatch):
@@ -146,33 +151,187 @@ def test_a_delete_between_the_check_and_the_write_is_never_missed(user, monkeypa
     assert not written or row.update_time <= marked
 
 
+def by_hand(user, change):
+    """What a person can do to a conversation that the phone shows before its notes are written."""
+    uid, client = user.id, _client.get_firestore_client()
+    if change == 'title':
+        conversations_db.update_conversation_title(uid, 'upload', 'Mine')
+    elif change == 'word':
+        edited = review_transcript_changes.edit_user_segment(uid, 'upload', 'two', 'Mine', firestore_client=client)
+        assert edited == 'ok'
+    elif change == 'speaker':
+        assert commit_manual_assignment(uid, 'upload', person_id=None, is_user=True, segment_ids=['two'])
+    elif change == 'folder':
+        user.collection('folders').document('work').set({'id': 'work', 'name': 'Work'})
+        assert folders.move_conversation_to_folder(uid, 'upload', 'work', firestore_client=client)
+    elif change == 'star':
+        conversations_db.set_conversation_starred(uid, 'upload', True)
+    elif change == 'link':
+        conversations_db.set_conversation_visibility(uid, 'upload', 'shared')
+    elif change == 'task':
+        conversations_db.update_conversation_action_items(uid, 'upload', [{'description': 'Mine', 'completed': False}])
+    elif change == 'event':
+        conversations_db.update_conversation_events(uid, 'upload', [])
+
+
+CHANGES = ['title', 'word', 'speaker', 'folder', 'star', 'link', 'task', 'event']
+
+
 @pytest.fixture
-def no_hold(monkeypatch):
-    monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', lambda _uid: None)
-    monkeypatch.setattr(deleted_upload, 'sync_conversation_index_after_write', lambda *_: None)
+def quiet(monkeypatch):
+    for name in ('_sync_search', 'sync_conversations', 'sync_transcript_chunks'):
+        monkeypatch.setattr(review_transcript_changes, name, lambda *_, **__: None)
+    monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda *_: None)
+    monkeypatch.setattr(conversations_db, 'invalidate_people_stats_cache', lambda *_: None)
 
 
-def test_a_text_that_never_came_into_the_list_is_erased_once_it_is_outdated(user, no_hold):
-    assert upload(user, status='in_progress')
+def retry(user):
+    """The next attempt at a text whose job didn't start."""
     row = conversations_db.get_conversation(user.id, 'upload')
-    assert deleted_upload.forget_outdated_text(user.id, row, 'recording') is False
+    return row, deleted_upload.without_removed_words(user.id, row, 'recording')
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+def test_a_text_nobody_used_yet_only_loses_the_words_removed_since(user, quiet, level):
+    user.update({'data_protection_level': level})
+    assert upload(user, status='in_progress', data_protection_level=level, language='en')
+    before = stored(user)
+    row, same = retry(user)
+    assert same is row and stored(user) == before
 
     delete_card(user)
-    assert deleted_upload.forget_outdated_text(user.id, row, 'recording') is True
-    assert stored(user) is None
+    row, left = retry(user)
+
+    assert left['transcript_segments'] == [row['transcript_segments'][1]]
+    assert words(user) == ['ending']
+    after = stored(user)
+    flags = {'from_segments_held_back': True, 'from_segments_trimmed': True}
+    assert after['external_data'] == {**before['external_data'], **flags}
+    changed = {key for key in {*before, *after} if before.get(key) != after.get(key)}
+    derived = {'recorded_start', 'has_content', 'home_source_version'}
+    assert changed == {'transcript_segments', 'external_data', *derived}
+
+    row, same = retry(user)
+    assert same is row and stored(user) == after
+    assert lifecycle.admit_processing(user.id, 'upload') and publish(user)
+    assert (words(user), stored(user)['status']) == (['ending'], 'completed')
+
+
+@pytest.mark.parametrize('change', CHANGES)
+def test_a_text_its_owner_changed_stays_as_it_is(user, quiet, change):
+    assert upload(user, status='in_progress')
+    by_hand(user, change)
+    changed = stored(user)
+    delete_card(user)
+
+    row, same = retry(user)
+
+    assert same is row and stored(user) == changed
+    assert words(user) == ['opening', 'Mine' if change == 'word' else 'ending']
+
+
+@pytest.mark.parametrize('change', CHANGES)
+def test_a_change_between_the_retrys_read_and_its_write_wins(user, quiet, monkeypatch, change):
+    assert upload(user, status='in_progress')
+    delete_card(user)
+    real = conversations_db.update_conversation_segments
+
+    def later(*args, **kwargs):
+        by_hand(user, change)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(conversations_db, 'update_conversation_segments', later)
+    with pytest.raises(HTTPException) as answer:
+        retry(user)
+    assert answer.value.status_code == 503
+    assert words(user) == ['opening', 'Mine' if change == 'word' else 'ending']
+    row, same = retry(user)
+    assert same is row
+
+
+@pytest.mark.parametrize('change', CHANGES)
+def test_a_change_during_the_write_is_never_lost(user, quiet, monkeypatch, change):
+    """It starts once the transaction has read the row, and either waits for it or makes it start over."""
+    assert upload(user, status='in_progress')
+    delete_card(user)
+    real, changes = deleted_upload.removed_speech, []
+
+    def checked(client, uid, recording_id, transaction=None):
+        removed = real(client, uid, recording_id, transaction)
+        if transaction is not None and not changes:
+            changes.append(threading.Thread(target=by_hand, args=(user, change)))
+            changes[0].start()
+            changes[0].join(0.3)
+        return removed
+
+    monkeypatch.setattr(deleted_upload, 'removed_speech', checked)
+    try:
+        retry(user)
+        trimmed = True
+    except HTTPException as answer:
+        assert answer.status_code == 503
+        trimmed = False
+    changes[0].join(60)
+    assert not changes[0].is_alive()
+
+    ending = 'Mine' if change == 'word' else 'ending'
+    assert words(user) == ([ending] if trimmed else ['opening', ending])
+    row = stored(user)
+    kept_change = {
+        'title': row.get('user_title') == 'Mine',
+        'word': row.get('has_user_transcript_corrections') is True,
+        'speaker': bool(row.get('manual_speaker_assignments')),
+        'folder': row.get('folder_id') == 'work',
+        'star': row.get('starred') is True,
+        'link': row.get('visibility') == 'shared',
+        'task': bool((row.get('structured') or {}).get('action_items')),
+        'event': (row.get('structured') or {}).get('events') == [],
+    }
+    assert kept_change[change]
 
 
 @pytest.mark.parametrize('started', [{'status': 'processing'}, {'processing_admitted_at': START}])
-def test_a_text_whose_job_started_since_it_was_read_is_not_erased(user, no_hold, started):
+def test_a_text_whose_job_started_since_it_was_read_stays(user, quiet, started):
     assert upload(user, status='in_progress')
     read_earlier = conversations_db.get_conversation(user.id, 'upload')
     delete_card(user)
     user.collection('conversations').document('upload').update(started)
 
-    with pytest.raises(HTTPException) as answer:
-        deleted_upload.forget_outdated_text(user.id, read_earlier, 'recording')
-    assert answer.value.status_code == 503
+    assert deleted_upload.without_removed_words(user.id, read_earlier, 'recording') is read_earlier
     assert words(user) == ['opening', 'ending']
+
+
+def test_a_job_that_cannot_start_leaves_no_trace_on_the_row(user, quiet, monkeypatch):
+    """So the row still counts as unused, and the retry takes out what was removed since."""
+    monkeypatch.setenv('LISTEN_FINALIZATION_DISPATCH_MODE', 'cloud_tasks')
+    assert upload(user, status='in_progress')
+    with pytest.raises(lifecycle.FinalizationDispatchUnavailable):
+        lifecycle.request_finalization(user.id, 'upload', has_byok_keys=False, require_cloud_tasks=True)
+    row = user.collection('conversations').document('upload').get()
+    assert row.create_time == row.update_time
+
+    delete_card(user)
+    retry(user)
+    assert words(user) == ['ending']
+
+
+def test_a_text_without_any_word_left_stays_empty_and_refused(user, quiet):
+    assert upload(user, OPENING, status='in_progress')
+    delete_card(user)
+    for _attempt in range(2):
+        with pytest.raises(deleted_upload.RecordingTextNotStored):
+            retry(user)
+        assert words(user) == []
+
+
+def test_nothing_is_taken_out_during_a_legal_hold(user, quiet):
+    assert upload(user, status='in_progress')
+    delete_card(user)
+    before = stored(user)
+    legal_holds.place_legal_hold(user.id, issuer='admin', firestore_client=_client.get_firestore_client())
+    with pytest.raises(deleted_upload.RecordingTextNotStored):
+        retry(user)
+    assert stored(user) == before
 
 
 def test_a_text_sent_long_after_its_recording_changes_nothing_its_owner_did(user, monkeypatch):

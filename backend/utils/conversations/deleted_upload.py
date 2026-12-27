@@ -1,24 +1,30 @@
 """Uploads of a recording that its owner deleted, in whole or in part.
 
 The recording's marks are read when its text is stored, and in the same transaction. Once the conversation
-is in its owner's list, a delete somewhere else no longer touches it.
+is in its owner's list, or was changed, a delete somewhere else no longer touches it.
 """
 
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 import logging
 from typing import Any, Literal, NoReturn, TypeVar
 
 from fastapi import HTTPException
+from google.cloud import firestore
 
 import database.conversations as conversations_db
-from database import conversation_tombstones, go_conversation_purge
+from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.conversation_tombstones import HELD_BACK
-from database.legal_holds import LegalHoldActive, LegalHoldAuthorityUnavailable, assert_account_deletion_permitted
+from database.legal_holds import (
+    LegalHoldActive,
+    LegalHoldAuthorityUnavailable,
+    assert_account_deletion_permitted,
+    assert_legal_hold_inactive_transaction,
+)
 from database.recording_text_replay import RecordingTextRefused, RecordingTextUnclear, removed_speech
 from utils.conversations.media_disclosure import READ_ERRORS
-from utils.conversations.typesense_index import sync_conversation_index_after_write
 from utils.llm.gateway_error_contract import retryable_processing_response
 from utils.log_sanitizer import hash_log_identifier
 from utils.metrics import OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL
@@ -28,6 +34,10 @@ from utils.speech_profile_deletion import delete_voice_samples_taught_from
 Passage = TypeVar('Passage')
 
 logger = logging.getLogger(__name__)
+
+# Words that were removed after the text was stored were taken out of it again.
+TRIMMED = 'from_segments_trimmed'
+_LONGEST_STORE = timedelta(minutes=10)
 
 
 def remove_deleted_upload(uid: str, conversation_id: str) -> None:
@@ -167,43 +177,72 @@ def confirm_stored(conversation_id: str, external_data: Mapping[str, Any] | None
         _not_stored('partial', conversation_id)
 
 
-class _NeverListed:
-    """Lets a removal go on only while no job ever started for the row, so nobody saw or edited it."""
+def _as_stored(row: Any, stored_at: Any, transaction: Any = None) -> bool:
+    """Whether nobody wrote to the row since it was stored. Otherwise the conversation is its owner's.
 
-    def check(self, _client: Any, _transaction: Any, _uid: str, _conversation_id: str, row: Mapping[str, Any]) -> None:
-        if was_listed(row):
-            raise retryable_processing_response('from_segments_processing_in_flight')
-
-
-def was_listed(row: Mapping[str, Any]) -> bool:
-    return bool(
-        row.get('status') != 'in_progress' or row.get('processing_admitted_at') or row.get('finalization_job_id')
+    Every edit, merge and started job writes to it, and the database keeps the time of the last write. A row that
+    was copied into this database later has the time of the copy, so nothing tells what happened to it before.
+    """
+    found = row.get(field_paths=['status'], transaction=transaction)
+    return (
+        (found.to_dict() or {}).get('status') == 'in_progress'
+        and found.update_time == found.create_time
+        and isinstance(stored_at, datetime)
+        and found.create_time - stored_at < _LONGEST_STORE
     )
 
 
-def forget_outdated_text(uid: str, conversation: Mapping[str, Any], recording_id: str) -> bool:
-    """Remove a stored text that never came into the list and whose recording has lost words since.
+def without_removed_words(uid: str, conversation: Mapping[str, Any], recording_id: str) -> Mapping[str, Any]:
+    """The stored conversation to go on with after a job that didn't start.
 
-    The request brings the whole text again, so it is stored anew without them.
+    Its recording may have lost words since. They leave a row that is as it was stored, and any other stays as it is.
     """
-    if was_listed(conversation):
-        return False
     conversation_id = conversation['id']
-    with _checked(conversation_id):
-        client = get_firestore_client()
+    external = conversation.get('external_data') or {}
+    stored_at = external.get('from_segments_claimed_at')
+    segments = conversation.get('transcript_segments') or []
+    client = get_firestore_client()
+    row = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+
+    def untouched(transaction: Any = None) -> list[Any]:
         try:
-            removed = removed_speech(client, uid, recording_id)
-            if all(map(removed.spares, conversation.get('transcript_segments') or [])):
-                return False
+            return list(filter(removed_speech(client, uid, recording_id, transaction).spares, segments))
         except RecordingTextRefused:
-            pass
+            return []
+
+    def still_right(transaction: Any) -> None:
+        assert_legal_hold_inactive_transaction(transaction, client, uid=uid)
+        if not _as_stored(row, stored_at, transaction) or untouched(transaction) != kept:
+            raise retryable_processing_response('from_segments_text_changed')
+
+    started = conversation.get('processing_admitted_at') or conversation.get('finalization_job_id')
+    trimmed = external.get(TRIMMED) and not started
+    with _checked(conversation_id):
+        if not trimmed and not _as_stored(row, stored_at):
+            return conversation
+        kept = untouched()
+        if kept == segments and (kept or not trimmed):
+            return conversation
+        if trimmed:
+            # An earlier attempt wrote to the row, and nothing tells whether its owner did as well.
+            raise RecordingTextRefused
+        flags = {HELD_BACK: True, TRIMMED: True}
+        updates = {f'external_data.{name}': value for name, value in flags.items()}
         try:
-            assert_account_deletion_permitted(uid)
+            written = conversations_db.update_conversation_segments(
+                uid,
+                conversation_id,
+                kept,
+                firestore_client=client,
+                guard=still_right,
+                row_updates={**updates, 'external_data.capture_evidence': firestore.DELETE_FIELD},
+            )
         except LegalHoldActive as hold:
             raise RecordingTextRefused from hold
         except LegalHoldAuthorityUnavailable as error:
             raise retryable_processing_response('from_segments_processing_in_flight') from error
-        ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
-        go_conversation_purge.delete_document(client, ref, uid, conversation_id, merge_claim=_NeverListed())
-    sync_conversation_index_after_write(uid, conversation_id)
-    return True
+        if not written:
+            raise retryable_processing_response('from_segments_text_changed')
+        if not kept:
+            raise RecordingTextRefused
+    return {**conversation, 'transcript_segments': kept, 'external_data': {**external, **flags}}

@@ -31,9 +31,20 @@ sent again every hour, would keep every new one waiting.
 The passages are checked again inside the transaction that creates the row, so a delete cannot slip in between. When one
 does, the answer is the retryable 503 `from_segments_text_changed`. From then on the conversation is its owner's: it is
 in the list while its notes are written, can be read and edited, and a delete or a correction of another card no longer
-touches it. Only a delete of this conversation, or of the whole recording, removes it. A row whose job never started is
-in no list. A retry checks it again, and when its recording has lost words since, the row is erased in one transaction
-and the text is stored anew.
+touches it. Only a delete of this conversation, or of the whole recording, removes it.
+
+A row whose job never started isn't in the default list, but the phone asks for such rows and can edit them. A retry
+goes on with the stored row. It never removes or replaces it, and never compares it with the text it brings.
+
+- **Something was written to the row since it was stored**: a title, a word, a speaker, a folder, a star, a merge, a
+  job. It is its owner's and stays as it is. No list of fields decides this. The database keeps when a row was created
+  and last written. A row copied from another database has the time of the copy, so it counts as written to.
+- **Nothing was written to it.** Words that were removed from the recording since are taken out of it. The transaction
+  checks both things again. If either changed, the answer is the retryable 503 and the next attempt decides anew.
+- **No word is left, or a legal hold covers the account.** No job starts, and the answer is 422.
+
+A row that lost words this way is marked `external_data.from_segments_trimmed`. That was a write as well, so if even more
+words are removed before its job starts, nothing tells whether its owner has used it. It stays as it is, with a 422.
 
 `deleted` now stands only for a delete by the owner. A merge leaves a marker too, and its words live on. An upload that
 a merge absorbed is answered `completed`, or 422 when passages were left out of it. A save that did not happen is no

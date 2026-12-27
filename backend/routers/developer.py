@@ -130,10 +130,10 @@ from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import (
     confirm_stored,
     deleted_or_merged,
-    forget_outdated_text,
     remove_deleted_upload_or_retry,
     store_text,
     untouched_passages,
+    without_removed_words,
 )
 from config.conversations_v3 import released_audio_purge_paused
 from config.home import home_transcription_presentation_gate_enabled
@@ -2193,10 +2193,9 @@ def _prepare_conversation_from_segments(
         return _ingest_conversation_from_segments(uid, request, **kwargs)
 
     conversation_id = _from_segments_conversation_id(uid, request.client_session_id)
-    if conversation_tombstones.is_deleted(uid, conversation_id) or conversation_tombstones.is_deleted(
-        uid, request.client_session_id
-    ):
-        return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
+    gone = _answer_if_gone(uid, conversation_id, request.client_session_id)
+    if gone is not None and gone.status == 'deleted':
+        return gone
     # Chunked continuation uploads are retired and no released client sends them. This is
     # the refusal the server gave while the continuation mode was off, so a client never
     # treats a first chunk as the whole recording.
@@ -2332,12 +2331,12 @@ def _ingest_conversation_from_segments(
                 existing_conversation.get('status') == ConversationStatus.in_progress
                 and metadata.get('from_segments_client_session_id') == request.client_session_id
             ) or (stale_claim is not None and resumable):
-                if not forget_outdated_text(uid, existing_conversation, request.client_session_id):
-                    # The persisted projection is display data. Strip it before
-                    # model validation so it cannot block or drive transcript reuse.
-                    resumable_conversation = OmiConversation.model_validate(
-                        strip_client_processing(dict(existing_conversation))
-                    )
+                existing_conversation = without_removed_words(uid, existing_conversation, request.client_session_id)
+                # The persisted projection is display data. Strip it before
+                # model validation so it cannot block or drive transcript reuse.
+                resumable_conversation = OmiConversation.model_validate(
+                    strip_client_processing(dict(existing_conversation))
+                )
             elif stale_claim is None:
                 if resumable and existing_conversation.get('status') == ConversationStatus.processing:
                     return _FromSegmentsUpload(request, conversation_id)

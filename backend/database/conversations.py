@@ -5820,6 +5820,7 @@ def update_conversation_segments(
     owner_recognition_diagnostics: Optional[dict] = None,
     require_row: Optional[Callable[[dict], bool]] = None,
     guard: Optional[Callable[[Any], None]] = None,
+    row_updates: Optional[dict] = None,
     on_end_tail: Optional[Callable[[str], None]] = None,
 ):
     """Merge live speech transactionally against the current receipt and pinned timeline.
@@ -5828,6 +5829,7 @@ def update_conversation_segments(
     writes nothing and returns False, so a caller's earlier read cannot go stale.
     ``guard`` is called with the transaction after that check and before any write, so its
     reads join this transaction's conflict set; an exception from it writes nothing and propagates.
+    ``row_updates`` are other fields to commit with the segments.
 
     Field-only writes preserve stored text/spans. Live writes return the durable
     merge and clear any hash-bound client projection that the new transcript
@@ -6003,6 +6005,7 @@ def update_conversation_segments(
             update_payload[owner_diagnostics.FIELD] = owner_recognition_diagnostics
         if capture_evidence is not None:
             update_payload['capture_evidence'] = capture_evidence
+        update_payload.update(row_updates or {})
         if remap:
             update_payload['manual_speaker_assignments'] = receipt
             update_payload['live_transcript_replay_receipt'] = _protect_json_value(

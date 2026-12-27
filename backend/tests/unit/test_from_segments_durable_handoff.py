@@ -12,11 +12,12 @@ import fakeredis
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import ServiceUnavailable
+from google.cloud import firestore
 import pytest
 from redis.exceptions import RedisError
 
 import database.conversations as conversations_db
-from database import conversation_tombstones, go_conversation_purge, legal_holds, redis_db
+from database import conversation_tombstones, legal_holds, redis_db
 from database.recording_text_replay import require_untouched
 import routers.developer as developer
 from models.conversation_enums import ConversationStatus
@@ -67,8 +68,9 @@ class Store(Ref):
         self.unavailable = None
         self.unreadable = False
         self.before_create = lambda: None
-        self.before_erase = lambda: None
-        self.erased = []
+        self.as_stored = {}  # Any difference from it is a later write, which the database keeps the time of.
+        self.stored_at = datetime.now(timezone.utc)
+        self.before_trim = lambda: None
         self.after_admit = lambda conversation_id: None
         self.on_read = lambda: None
         self.hold = 'none'
@@ -83,7 +85,13 @@ class Store(Ref):
             _users, _uid, collection, key = ref.path.split('/')
             rows = self.rows if collection == 'conversations' else self.tombstones
             row = {k: v for k, v in rows[key].items() if k in field_paths} if key in rows else None
-            yield SimpleNamespace(reference=ref, exists=row is not None, to_dict=lambda row=row: copy.deepcopy(row))
+            yield SimpleNamespace(
+                reference=ref,
+                exists=row is not None,
+                to_dict=lambda row=row: copy.deepcopy(row),
+                create_time=self.stored_at,
+                update_time=self.stored_at + timedelta(rows.get(key) != self.as_stored.get(key)),
+            )
 
     def create(self, uid, data, **_kwargs):
         self.before_create()
@@ -91,6 +99,7 @@ class Store(Ref):
         if data['id'] in self.rows:
             return False
         self.rows[data['id']] = copy.deepcopy(data)
+        self.as_stored[data['id']] = copy.deepcopy(data)
         return True
 
     def get(self, _uid, conversation_id, **_kwargs):
@@ -110,15 +119,24 @@ class Store(Ref):
     def is_deleted(self, _uid, identity):
         return identity in self.tombstones
 
-    def check_hold(self, _uid):
+    def check_hold(self, *_args, **_kwargs):
         if HOLD_ERRORS[self.hold]:
             raise HOLD_ERRORS[self.hold]
 
-    def erase(self, _client, ref, _uid, conversation_id, *, merge_claim):
-        self.before_erase()
-        merge_claim.check(self, None, _uid, conversation_id, self.rows.get(conversation_id) or {})
-        self.erased.append(conversation_id)
-        del self.rows[ref.path.split('/')[-1]]
+    def trim(self, _uid, conversation_id, segments, *, firestore_client, guard, row_updates):
+        self.before_trim()
+        guard(None)
+        if conversation_id not in self.rows:
+            return False
+        row = self.rows[conversation_id]
+        row['transcript_segments'] = copy.deepcopy(segments)
+        for path, value in row_updates.items():
+            parent, name = path.split('.')
+            if value is firestore.DELETE_FIELD:
+                row[parent].pop(name, None)
+            else:
+                row[parent][name] = value
+        return True
 
     def erases_voice_samples(self, _uid, *marker_ids):
         return self.tapped and any(marker_id in self.tombstones for marker_id in marker_ids)
@@ -170,9 +188,9 @@ def store(monkeypatch):
     monkeypatch.setattr(conversation_tombstones, 'read_mark', store.read_mark)
     monkeypatch.setattr(conversation_tombstones, 'erases_voice_samples', store.erases_voice_samples)
     monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', store.check_hold)
+    monkeypatch.setattr(deleted_upload, 'assert_legal_hold_inactive_transaction', store.check_hold)
     monkeypatch.setattr(deleted_upload, 'get_firestore_client', lambda: store)
-    monkeypatch.setattr(deleted_upload, 'sync_conversation_index_after_write', lambda *_: None)
-    monkeypatch.setattr(go_conversation_purge, 'delete_document', store.erase)
+    monkeypatch.setattr(conversations_db, 'update_conversation_segments', store.trim)
     store.voices = []
     monkeypatch.setattr(
         deleted_upload,
@@ -861,6 +879,12 @@ def _stored_without_a_job(store, client):
     return upload
 
 
+def _finished(store, client, body=None):
+    """The answer once the job has written the notes."""
+    store.finish()
+    return client.post(PATH, json=body or _both())
+
+
 @pytest.mark.parametrize('hold', list(HOLD_ERRORS))
 @pytest.mark.parametrize(
     ('recording', 'left'),
@@ -872,46 +896,201 @@ def _stored_without_a_job(store, client):
     ],
     ids=['no_recording', 'lost_nothing', 'lost_a_part', 'lost_all'],
 )
-def test_a_text_that_never_came_into_the_list_is_checked_again_before_it_does(store, client, hold, recording, left):
+def test_a_text_whose_job_never_started_loses_the_words_removed_since(store, client, hold, recording, left):
     before = _stored_without_a_job(store, client)
     store.hold = hold
     store.rows.update({'session-1': copy.deepcopy(recording)} if recording else {})
 
-    answer = client.post(PATH, json=_both())
+    answers = [client.post(PATH, json=_both()) for _ in range(3)]
 
+    [row] = _uploads(store)
     outdated = len(left) < 2
     if outdated and hold != 'none':
         # Nothing may be erased now. The text stays out of the list.
-        assert _not_stored(answer) if hold == 'active' else answer.status_code == 503
-        assert (_uploads(store), store.jobs) == ([before], [])
+        assert all(_not_stored(answer) if hold == 'active' else answer.status_code == 503 for answer in answers)
+        assert (row, store.jobs) == (before, [])
         return
-    assert [_words(row) for row in _uploads(store)] == ([left] if left else [])
-    assert len(store.jobs) == bool(left)
-    assert answer.status_code == (503 if left else 422)
-    assert store.erased == ([before['id']] if outdated else [])
+    assert (_words(row), len(store.jobs)) == (left, bool(left))
+    assert row['external_data'].get('from_segments_held_back', False) is outdated
+    assert ('capture_evidence' in row['external_data']) is not outdated
+    if not left:
+        assert all(map(_not_stored, answers))
+        return
+    assert [answer.status_code for answer in answers] == [503] * 3
+    answer = _finished(store, client)
+    assert _not_stored(answer) if outdated else answer.json()['status'] == 'completed'
+    assert _words(_uploads(store)[0]) == left
 
 
-@pytest.mark.parametrize('started', [{'processing_admitted_at': AT}, {'finalization_job_id': 'job'}])
-def test_a_conversation_that_was_in_the_list_is_its_owners(store, client, started):
-    """A failed job puts the row back to ``in_progress``, and by then it may have been read and edited."""
+@pytest.mark.parametrize('recording', [CUT, _recording(deleted=True), _recording(claims='x')])
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'user_title': 'Mine'},
+        {'has_user_transcript_corrections': True},
+        {'manual_speaker_assignments': {'one': {}}},
+        {'folder_id': 'work'},
+        {'starred': True},
+        {'visibility': 'shared'},
+        {'structured': {'title': '', 'overview': 'My note'}},
+        {'sync_merged_from': ['other']},
+        {'processing_admitted_at': AT},
+        {'finalization_job_id': 'job'},
+        {'something_new': 1},
+    ],
+    ids=lambda change: next(iter(change)),
+)
+def test_a_conversation_that_anything_was_written_to_is_its_owners(store, client, change, recording):
+    """The phone shows it before its job starts. No list of fields has to name what can be changed there."""
     before = _stored_without_a_job(store, client)
-    store.rows[before['id']].update(started)
-    store.rows['session-1'] = copy.deepcopy(CUT)
+    store.rows[before['id']].update(change)
+    store.rows['session-1'] = copy.deepcopy(recording)
 
     assert client.post(PATH, json=_both()).status_code == 503
-    assert _words(store.rows[before['id']]) == ['opening', 'ending']
-    assert (store.jobs, store.erased) == ([before['id']], [])
+    assert store.jobs == [before['id']]
+    assert _finished(store, client).json()['status'] == 'completed'
+    row = store.rows[before['id']]
+    assert _words(row) == ['opening', 'ending']
+    assert {key: row[key] for key in change} == change or 'finalization_job_id' in change
 
 
-def test_a_text_whose_job_starts_meanwhile_is_not_erased(store, client):
+@pytest.mark.parametrize(
+    'change',
+    [{'user_title': 'Mine'}, {'status': ConversationStatus.processing, 'finalization_job_id': 'job'}],
+    ids=['edited', 'started'],
+)
+def test_a_change_during_the_retry_wins(store, client, change):
     before = _stored_without_a_job(store, client)
     store.rows['session-1'] = copy.deepcopy(CUT)
-    store.before_erase = lambda: store.rows[before['id']].update(status='processing', processing_admitted_at=AT)
+    store.before_trim = lambda: store.rows[before['id']].update(change)
 
     answer = client.post(PATH, json=_both())
 
     assert answer.status_code == 503 and answer.headers['Retry-After']
+    assert store.rows[before['id']] == {**before, **change} and store.jobs == []
+    client.post(PATH, json=_both())
     assert _words(store.rows[before['id']]) == ['opening', 'ending']
+
+
+def test_words_removed_during_the_retry_are_taken_out_by_the_next(store, client):
+    before = _stored_without_a_job(store, client)
+    store.rows['session-1'] = copy.deepcopy(CUT)
+    store.before_trim = lambda: store.rows.update({'session-1': _recording(deleted=True)})
+
+    assert client.post(PATH, json=_both()).status_code == 503
+    assert (store.rows[before['id']], store.jobs) == (before, [])
+    assert _not_stored(client.post(PATH, json=_both()))
+    assert (_words(store.rows[before['id']]), store.jobs) == ([], [])
+
+
+@pytest.mark.parametrize('stored_at', ['long_before', 'unknown'])
+def test_a_text_copied_from_another_database_counts_as_its_owners(store, client, stored_at):
+    """The copy is the first write its new database knows of, and nothing tells what was changed before."""
+    before = _stored_without_a_job(store, client)
+    store.rows['session-1'] = copy.deepcopy(CUT)
+    if stored_at == 'unknown':
+        for rows in (store.rows, store.as_stored):
+            del rows[before['id']]['external_data']['from_segments_claimed_at']
+    store.stored_at += timedelta(hours=1)
+
+    client.post(PATH, json=_both())
+    assert _finished(store, client).json()['status'] == 'completed'
+    assert _words(store.rows[before['id']]) == ['opening', 'ending']
+
+
+def test_a_conversation_whose_notes_were_cut_short_is_its_owners(store, client, monkeypatch):
+    """It was in the list from the start, also when the request that wrote its notes died before any other write."""
+    before = _stored_without_a_job(store, client)
+    long_ago = datetime.now(timezone.utc) - timedelta(hours=1)
+    for rows in (store.rows, store.as_stored):
+        rows[before['id']].update(status='processing', processing_admitted_at=long_ago)
+        rows[before['id']]['external_data']['from_segments_claimed_at'] = long_ago
+    store.stored_at = long_ago
+    store.rows['session-1'] = copy.deepcopy(CUT)
+    monkeypatch.setattr(
+        developer.lifecycle_service,
+        'rollback_processing_admission',
+        lambda _uid, conversation_id: store.rows[conversation_id].update(status='in_progress'),
+    )
+
+    client.post(PATH, json=_both())
+    assert _finished(store, client).json()['status'] == 'completed'
+    assert _words(store.rows[before['id']]) == ['opening', 'ending']
+
+
+def test_a_text_that_could_not_be_changed_asks_for_a_retry(store, client, monkeypatch):
+    before = _stored_without_a_job(store, client)
+    store.rows['session-1'] = copy.deepcopy(CUT)
+    monkeypatch.setattr(conversations_db, 'update_conversation_segments', lambda *_, **__: False)
+
+    assert client.post(PATH, json=_both()).status_code == 503
+    assert (store.rows[before['id']], store.jobs) == (before, [])
+
+
+@pytest.mark.parametrize(
+    'passages',
+    [
+        [_passage('opening', 0, 5)],
+        [_passage('ending', 70, 75)],
+        [_passage('Opening!', 1, 6), _passage('the ending', 69, 76)],
+    ],
+    ids=['only_the_removed', 'only_the_untouched', 'heard_differently'],
+)
+@pytest.mark.parametrize(('recording', 'left'), [(_recording(), ['opening', 'ending']), (CUT, ['ending'])])
+def test_what_a_retry_brings_never_replaces_the_stored_text(store, client, passages, recording, left):
+    """The stored text is only compared with what was removed. Its last untouched words can't be lost to a retry."""
+    _stored_without_a_job(store, client)
+    store.rows['session-1'] = copy.deepcopy(recording)
+    body = _both(transcript_segments=passages)
+
+    assert client.post(PATH, json=body).status_code == 503
+    answer = _finished(store, client, body)
+
+    assert answer.status_code == (422 if recording == CUT else 200)
+    [row] = _uploads(store)
+    assert (_words(row), len(store.jobs)) == (left, 1)
+
+
+def test_words_removed_after_a_text_was_trimmed_never_come_into_the_list(store, client):
+    """The row was written to by then, and nothing tells whether by its owner as well."""
+    before = _stored_without_a_job(store, client)
+    store.rows['session-1'] = copy.deepcopy(CUT)
+    store.unavailable = developer.lifecycle_service.FinalizationDispatchUnavailable('contended')
+    assert client.post(PATH, json=_both()).status_code == 503
+    store.unavailable = None
+    trimmed = copy.deepcopy(store.rows[before['id']])
+    assert _words(trimmed) == ['ending']
+
+    store.rows['session-1'] = _recording(deleted=True)
+    assert _not_stored(client.post(PATH, json=_both()))
+    assert (store.rows[before['id']], store.jobs) == (trimmed, [])
+
+    # Once its job started it was in the list, and then it is its owner's like any other.
+    store.rows[before['id']]['processing_admitted_at'] = AT
+    client.post(PATH, json=_both())
+    assert _not_stored(_finished(store, client))
+    assert (_words(store.rows[before['id']]), len(store.jobs)) == (['ending'], 1)
+
+
+@pytest.mark.parametrize(
+    ('mark', 'status'),
+    [
+        ({'deletion_origin': 'device_gesture'}, 200),
+        ({'sync_merged_into': 'whole'}, 409),
+        ({'kept_by_merge': True, 'sync_merged_into': 'whole'}, 409),
+        ({'sync_merged_into': 'whole', 'from_segments_held_back': True}, 422),
+    ],
+)
+def test_a_retired_chunk_upload_is_told_deleted_only_after_the_owners_delete(store, client, mark, status):
+    client.post(PATH, json=_both())
+    [upload] = _uploads(store)
+    store.tombstones[upload['id']] = mark
+    finished = (AT + timedelta(seconds=120)).isoformat()
+
+    answer = client.post(PATH, json=_both(chunk_index=0, chunk_count=2, finished_at=finished))
+
+    assert answer.status_code == status
+    assert status != 200 or answer.json()['status'] == 'deleted'
 
 
 @pytest.mark.parametrize('inline', [True, False], ids=['inline', 'durable'])

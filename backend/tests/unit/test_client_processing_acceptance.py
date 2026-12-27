@@ -301,7 +301,7 @@ def _add_developer_fakes(fakes: dict[str, ModuleType]) -> None:
     add('utils.conversations.mcp_transcript_search', AutoMockModule('utils.conversations.mcp_transcript_search'))
     deleted_upload = add('utils.conversations.deleted_upload', AutoMockModule('utils.conversations.deleted_upload'))
     deleted_upload.deleted_or_merged = lambda *_, **__: None
-    deleted_upload.forget_outdated_text = lambda *_: False
+    deleted_upload.without_removed_words = lambda _uid, conversation, _recording_id: conversation
     deleted_upload.untouched_passages = lambda _uid, _conversation_id, _recording_id, passages: passages
     deleted_upload.store_text = lambda create, uid, payload, **options: create(uid, payload, **options)
     add('utils.conversations.meeting_receipt', AutoMockModule('utils.conversations.meeting_receipt'))
