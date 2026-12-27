@@ -167,6 +167,7 @@
 {"method": "GET", "path": "/v1/review/changes", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/review/open-loops", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/spaces/{sid}/changes", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/screen-task/admission", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/conversations/{conversation_id}/screenshots", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/conversations/{conversation_id}/screenshots/{frame_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/conversations/{conversation_id}/photos/{photo_id}/image", "python": "served", "records": "get_current_user_uid"}
@@ -310,6 +311,10 @@
 {"method": "PUT", "path": "/v1/users/location-context-consent", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/me/subscription", "python": "served", "records": "get_current_user_uid_no_byok_validation"}
 {"method": "POST", "path": "/v1/users/processing-backlog/process", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/config/api-keys", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/tts/voices", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/users/voice", "python": "served", "records": "get_current_user_uid"}
+{"method": "PATCH", "path": "/v1/users/voice", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/focus-sessions/{session_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/attention-items", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/focus-sessions", "python": "served", "records": "get_current_user_uid"}

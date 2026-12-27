@@ -24,7 +24,7 @@ func memoryCase(id string) bool {
 // explicit loopback endpoint supplied to docstore.Open.
 func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 	t.Helper()
-	if !memoryCase(id) && !taskIntegrationCase(id) {
+	if !memoryCase(id) && !taskIntegrationCase(id) && !desktopCase(id) {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -46,6 +46,9 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 		if taskIntegrationCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("task integration reads exceed Python budget")
 		}
+		if (taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
+			t.Errorf("Firestore reads exceed Python budget for %s", id)
+		}
 		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
 	})
 	return []docstore.Accounting{{
@@ -59,7 +62,7 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 // headers and decoding both JSON responses through float64.
 func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.ResponseRecorder, want *outcome, in window) {
 	t.Helper()
-	if !memoryCase(id) && !taskIntegrationCase(id) {
+	if !memoryCase(id) && !taskIntegrationCase(id) && !desktopCase(id) {
 		return
 	}
 	if taskIntegrationCase(id) {
@@ -69,7 +72,7 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 			}
 		}
 	}
-	for _, h := range []string{"cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
+	for _, h := range []string{"x-omi-retryable", "location", "cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
 		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
 			t.Errorf("unexpected header %s", h)
 		}

@@ -91,6 +91,7 @@ func registeredUnits() registry {
 		full((*batch).memorySearch),
 		full((*batch).phone),
 		reads((*batch).review),
+		full((*batch).screenAdmission),
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
 		mixed((*batch).speakers, "/v3/speech-profile/status"),
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
@@ -118,6 +119,7 @@ func registeredUnits() registry {
 		full((*batch).notifications),
 		mixed((*batch).users, "/v1/users/language", "/v1/users/transcription-preferences"),
 		full((*batch).userAudio),
+		full((*batch).voiceProxy),
 		full((*batch).workstreams),
 		full((*batch).xAccount),
 	}

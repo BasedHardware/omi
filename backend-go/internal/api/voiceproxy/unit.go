@@ -23,23 +23,53 @@ const (
 
 type empty struct{}
 
-// Unit returns the six core routes, plus V4 with Approval A and a model port.
-func Unit(ports Ports) (apix.Unit, error) {
-	if ports.Voices == nil || ports.Releases == nil {
-		return apix.Unit{}, errors.New("voiceproxy: voice and release stores are required")
-	}
-	uid := apix.Policy{
-		Effect:   apix.EffectPureRead,
+// ClientKeys preserves Python's distinction between unset and empty values.
+type ClientKeys struct {
+	Firebase *string `json:"firebase_api_key,omitempty"`
+	Calendar *string `json:"google_calendar_api_key,omitempty"`
+}
+
+// ClientUnit mounts only authenticated desktop settings and preferences.
+func ClientUnit(voices VoicePrefs, keys ClientKeys) apix.Unit {
+	uid := voicePolicy(apix.AuthWithActivityHooks)
+	routes := Ports{Voices: voices}.voiceRoutes(uid)
+	return apix.Unit{Name: Name, Reasons: []apix.Reason{VoiceStoreUnavailable}, Routes: append(routes, apix.Route{
+		Method: "GET", Pattern: "/v1/config/api-keys", Policy: uid,
+		Handle: apix.NoInputJSON(func(context.Context, apix.Call) (ClientKeys, error) { return keys, nil }),
+	})}
+}
+
+func voicePolicy(activity apix.AuthActivityMode) apix.Policy {
+	return apix.Policy{
+		Effect: apix.EffectPureRead, AuthActivity: activity,
 		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(),
 		Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
 	}
+}
+
+func (p Ports) voiceRoutes(uid apix.Policy) []apix.Route {
 	write := uid
 	write.Effect = apix.EffectMutation
 	write.Headers = []string{"Content-Type"}
 	write.MaxBodyBytes = 1 << 20
 	write.JSONBody = true
+	return []apix.Route{
+		{Method: "GET", Pattern: "/v1/tts/voices", Policy: uid,
+			Handle: apix.Typed(nothing, catalogue, jsonOutput)},
+		{Method: "GET", Pattern: "/v1/users/voice", Policy: uid,
+			Handle: apix.Typed(nothing, p.getVoice, jsonOutput)},
+		{Method: "PATCH", Pattern: "/v1/users/voice", Policy: write,
+			Handle: apix.Typed(decodeVoice, p.setVoice, jsonOutput)},
+	}
+}
+
+// Unit returns the six core routes, plus V4 with Approval A and a model port.
+func Unit(ports Ports) (apix.Unit, error) {
+	if ports.Voices == nil || ports.Releases == nil {
+		return apix.Unit{}, errors.New("voiceproxy: voice and release stores are required")
+	}
 	public := apix.Policy{
 		Effect: apix.EffectReadWithCache,
 		Auth:   []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone,
@@ -47,20 +77,16 @@ func Unit(ports Ports) (apix.Unit, error) {
 		MaxBodyBytes: apix.BodyNone, Surface: apix.SurfaceDesktopUpdate,
 		DataDomain: apix.DomainDesktopUpdates,
 	}
-	routes := []apix.Route{
-		{Method: "GET", Pattern: "/v1/tts/voices", Policy: uid,
-			Handle: apix.Typed(nothing, catalogue, jsonOutput)},
-		{Method: "GET", Pattern: "/v1/users/voice", Policy: uid,
-			Handle: apix.Typed(nothing, ports.getVoice, jsonOutput)},
-		{Method: "PATCH", Pattern: "/v1/users/voice", Policy: write,
-			Handle: apix.Typed(decodeVoice, ports.setVoice, jsonOutput)},
-		{Method: "GET", Pattern: "/appcast.xml", Policy: public,
+	uid := voicePolicy(apix.AuthReadOnly)
+	routes := ports.voiceRoutes(uid)
+	routes = append(routes,
+		apix.Route{Method: "GET", Pattern: "/appcast.xml", Policy: public,
 			Handle: apix.Typed(decodePlatform, ports.appcast, rawOutput)},
-		{Method: "GET", Pattern: "/updates/latest", Policy: public,
+		apix.Route{Method: "GET", Pattern: "/updates/latest", Policy: public,
 			Handle: apix.Typed(nothing, ports.latest, jsonOutput)},
-		{Method: "GET", Pattern: "/download", Policy: public,
+		apix.Route{Method: "GET", Pattern: "/download", Policy: public,
 			Handle: apix.Typed(nothing, ports.download, rawOutput)},
-	}
+	)
 	if ports.ApprovalA && ports.Models != nil {
 		model := uid
 		model.Effect = apix.EffectReadWithCache

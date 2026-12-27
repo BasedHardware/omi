@@ -167,6 +167,7 @@
 {"unit":"review","method":"GET","path":"/v1/review/changes","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"review","method":"GET","path":"/v1/review/open-loops","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"review","method":"GET","path":"/v1/spaces/{sid}/changes","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"screen-admission","method":"GET","path":"/v1/screen-task/admission","effect":"read_with_cache","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"screen-frames","method":"DELETE","path":"/v1/conversations/{conversation_id}/screenshots","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"screen-frames","method":"DELETE","path":"/v1/conversations/{conversation_id}/screenshots/{frame_id}","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"screen-frames","method":"GET","path":"/v1/conversations/{conversation_id}/photos/{photo_id}/image","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
@@ -310,6 +311,10 @@
 {"unit":"users","method":"PUT","path":"/v1/users/location-context-consent","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"userstail","method":"GET","path":"/v1/users/me/subscription","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"userstail","method":"POST","path":"/v1/users/processing-backlog/process","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
+{"unit":"voice-proxy","method":"GET","path":"/v1/config/api-keys","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"voice-proxy","method":"GET","path":"/v1/tts/voices","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"voice-proxy","method":"GET","path":"/v1/users/voice","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"voice-proxy","method":"PATCH","path":"/v1/users/voice","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"workstreams","method":"DELETE","path":"/v1/focus-sessions/{session_id}","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"workstreams","method":"GET","path":"/v1/attention-items","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"workstreams","method":"GET","path":"/v1/focus-sessions","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}

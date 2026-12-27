@@ -138,6 +138,7 @@ allowlist before any client opens.
 | memory-search | 1 | 1 | 1 | 0 | 0 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
+| screen-admission | 1 | 1 | 1 | 0 | 0 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | speakers | 5 | 4 | 4 | 4 | 4 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
@@ -162,6 +163,7 @@ allowlist before any client opens.
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
+| voice-proxy | 4 | 3 | 3 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
 | x-account | 2 | 0 | 0 | 0 | 0 |
 
