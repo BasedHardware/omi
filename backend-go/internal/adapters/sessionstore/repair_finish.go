@@ -56,34 +56,35 @@ type FinishWriter interface {
 }
 
 // RepairFinish uses the publication locks and never settles a lease again.
-func (s *Store) RepairFinish(ctx context.Context, a queue.Admitting, id string, writer FinishWriter) (err error) {
+// A nonempty ID needs a separate check before offering a transcript notice.
+func (s *Store) RepairFinish(ctx context.Context, a queue.Admitting, id string, writer FinishWriter) (held string, err error) {
 	if err = a.Err(); err != nil {
-		return err
+		return "", err
 	}
 	uid := a.Tenant()
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer rollbackSession(ctx, tx, &err)
 	if err = lockPublication(ctx, tx, session.Session{UID: uid, ID: id, Kind: session.NativeRecord}); err != nil {
-		return err
+		return "", err
 	}
 	row, _, err := readSession(ctx, tx, uid, id, true)
 	if err != nil || row.Kind != session.NativeRecord || !row.Drained || !row.DeletedAt.IsZero() || row.Revision != row.Flushed || !row.DirtySince.IsZero() {
-		return err
+		return "", err
 	}
 	if row.Metadata.ConversationID == "" || row.ConversationID != "" && row.ConversationID != row.Metadata.ConversationID {
-		return nil
+		return "", nil
 	}
 	row.ConversationID = row.Metadata.ConversationID
 	chunks, err := finishParts(ctx, tx, row)
 	if err != nil || len(chunks) == 0 {
-		return err
+		return row.ConversationID, err
 	}
 	done, err := writer.RepairFinish(ctx, a, row, chunks)
 	if err != nil || !done {
-		return err
+		return "", err
 	}
 	// A legacy silent result never advanced the session. A matching Finish
 	// in Firestore is also the receipt after a lost SQL commit.
@@ -94,9 +95,9 @@ func (s *Store) RepairFinish(ctx context.Context, a queue.Admitting, id string, 
  UPDATE session_chunks SET result_revision=GREATEST($3::bigint,1)
  WHERE uid=$1 AND session_id=$2 AND result_revision IS NULL AND state='complete' AND result IS NULL`, uid, id, row.Revision)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return tx.Commit(ctx)
+	return "", tx.Commit(ctx)
 }
 
 func finishParts(ctx context.Context, tx pgx.Tx, row session.Session) ([]session.FinishPart, error) {

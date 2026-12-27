@@ -22,6 +22,7 @@ type sessionConfig struct {
 	audience, subject, privacySubject string
 	modulateKey, sonioxKey            string
 	byok, nativeRecord                bool
+	finishUnavailable                 bool
 	disableAmbientIdleOnly            bool
 	disableRepeatCheck                bool
 	routeMetrics                      bool
@@ -114,6 +115,8 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	if err != nil {
 		return err
 	}
+	mode, _ := lookup("GO_BATCH_FINISH_UNAVAILABLE")
+	s.finishUnavailable = mode == "on"
 	s.parts = readParts(lookup)
 	if err = s.readSwitches(lookup); err != nil {
 		return err

@@ -196,7 +196,7 @@ func (s *sessionRuntime) repairFinishes(ctx context.Context) error {
 			if err != nil || refused {
 				return err
 			}
-			return s.store.RepairFinish(work, scope.Admitting(), target.ID, s.records.writer)
+			return s.repairRecording(work, scope.Admitting(), target)
 		})
 		cancel()
 		if !errors.Is(err, queue.ErrDeferred) && !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) && !errors.Is(err, session.ErrRetained) {

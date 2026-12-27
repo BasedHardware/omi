@@ -44,6 +44,7 @@ type sessionRuntime struct {
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
 	nativeRecord  bool
 	finishCursor  sessionstore.FinishCursor
+	finishCopies  sessionstore.CopyLookup
 	nativeSummary *batchEnrichment
 	// Only the single promotion ticker advances the scan. A restart rechecks from the beginning.
 	outbox            batchfollow.SessionOutbox
@@ -158,6 +159,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, ages: ages, writer: writer, records: records,
+		finishCopies: unavailableCopies(s, objects),
 		finishCursor: initialFinishCursor(), nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
 }
 
