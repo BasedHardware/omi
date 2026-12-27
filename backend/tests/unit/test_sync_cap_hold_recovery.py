@@ -1043,7 +1043,7 @@ async def test_sweep_shares_ten_seconds_of_optional_status_wait_and_resets(monke
 
         def owner_work():
             assert recovery.status_budget.get() is not None
-            return recovery._retained_links('synthetic', {'batch_job_id': job}, {'segments': 1})
+            return recovery.retained_links('synthetic', {'batch_job_id': job}, {'segments': 1})
 
         for _ in range(3):
             results = await asyncio.gather(*(run_blocking(storage_executor, owner_work) for _ in range(16)))

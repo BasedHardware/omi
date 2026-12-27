@@ -16,6 +16,7 @@ from database import (
     conversation_sources,
     conversation_tombstones,
 )
+from database import rpc_deadline
 from database.audio_erasure_debt import add_cap_window
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.batch_pipeline import go_session
@@ -115,8 +116,10 @@ def _retry_link(uid: str, snap: Any, row: dict, now: datetime) -> Any:
     count = row.get('retained_link_attempts')
     receipt = row.get('retained_link_receipt')
     day = now.date().isoformat()
+    left = rpc_deadline.remaining()
     if (
-        type(count) is not int
+        (left is not None and left < 1)
+        or type(count) is not int
         or not 0 <= count < LINK_DAYS
         or not timedelta() <= now - row['retained_at'] < timedelta(days=LINK_DAYS)
         or (row.get('retained_link_day') or '') >= day
@@ -134,7 +137,7 @@ def _retry_link(uid: str, snap: Any, row: dict, now: datetime) -> Any:
         retry=None,
     )
     LINK_ATTEMPTS.inc()
-    links = cap_hold_recovery._retained_links(uid, row, receipt)
+    links = cap_hold_recovery.retained_links(uid, row, receipt)
     if not _links({**row, **links}) or links.get('retained_links_complete') is not True:
         return snap
     ref.update(
@@ -183,15 +186,16 @@ def _check(rows: list[Any], owner: str | None = None) -> Any:
     last = None
     for snap in rows:
         try:
-            outcome = _visit(snap, choices, deleted, owner)
+            with rpc_deadline.rpc_deadline(deadline):
+                outcome = _visit(snap, choices, deleted, owner)
         except Exception:
             outcome = 'deferred'
         counts[outcome] += 1
         if owner is None and outcome in ('unknown_link', 'deferred', 'changed'):
             row = snap.to_dict() or {}
             if row.get('retained_link_pending') is True and isinstance(row.get('retained_at'), datetime):
-                at = row['retained_at'].timestamp()
-                counts['oldest'] = min(counts.get('oldest', at), at)
+                at = int(row['retained_at'].timestamp())
+                counts['oldest'] = min(counts['oldest'] or at, at)
         last = snap
         if time.monotonic() >= deadline:
             break
@@ -230,7 +234,7 @@ def _publish_age(oldest: float | None, now: datetime) -> None:
 def daily_page():
     """Share the existing sweep cadence, one independent bounded page at a time."""
     try:
-        client = cap_hold.get_firestore_client()
+        client = rpc_deadline.bind_firestore_client(cap_hold.get_firestore_client())
         cursor = client.collection('cap_hold_redrive').document('retained')
         progress = cursor.get(timeout=5, retry=None)
         previous = progress.to_dict() or {}
@@ -257,7 +261,7 @@ def daily_page():
         after = None if done else {'path': last.reference.path, 'at': last.to_dict()['retained_at']}
         start = previous.get('window_start') or before - timedelta(days=1)
         oldest = min((t for t in (previous.get('oldest'), counts.get('oldest')) if t), default=None)
-        fields = {
+        fields: dict[str, Any] = {
             'oldest': None if done else oldest,
             'last_oldest': oldest if done else previous.get('last_oldest'),
             'after': after,

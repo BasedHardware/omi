@@ -529,7 +529,7 @@ def _optional_status(uid: str, job: str) -> dict[str, Any] | None:
             lookup.cancel()
 
 
-def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
+def retained_links(uid: str, row: dict, receipt: dict) -> dict:
     # Capture identity and time stay in the original encrypted metadata. A target
     # can differ from the final conversations. Never infer the latter from time.
     job = row.get('batch_job_id') or ''
@@ -598,7 +598,7 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
 
 def _retain_source(uid: str, snapshot: Any, row: dict, receipt: dict, reason: str) -> None:
     # Settlement can race a purge, another sweep or owner cancellation.
-    links = _retained_links(uid, row, receipt)
+    links = retained_links(uid, row, receipt)
     job = row.get('batch_job_id')
     if (
         links.get('retained_links_complete') is not True
@@ -716,7 +716,7 @@ def _settle_and_erase(uid: str, snapshot: Any, row: dict) -> None:
         # Preserve any known legacy destinations as evidence only. A partial
         # receipt can never authorize automatic erasure of the whole source.
         if not row.get('batch_job_id'):
-            update.update(_retained_links(uid, row, {}))
+            update.update(retained_links(uid, row, {}))
         update['retained_links_complete'] = False
         snapshot.reference.update(update, option=firestore.LastUpdateOption(fresh.update_time))
         UNDATED_RETENTION.labels('failed_reconciliation' if failed else 'retain_audio').inc()
