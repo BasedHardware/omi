@@ -160,6 +160,44 @@ func TestAccountGateStopsRemoval(t *testing.T) {
 	}
 }
 
+// The removal holds the erase gate from its first object to its last write, so a legal hold
+// cannot land in between. It waits its turn, refuses under a hold and always lets go.
+func TestRemovalHoldsTheEraseGate(t *testing.T) {
+	const gate, hold = "go_session_erase_gates/" + owner, "legal_holds/" + owner
+	for name, url := range map[string]string{"profile": retractURL, "single": "/v1/users/people/person/speech-samples/0", "person": "/v1/users/people/person"} {
+		t.Run(name, func(t *testing.T) {
+			b := docstoretest.Open(t)
+			var held, open int
+			objects := &sampleObjects{after: func(string) {
+				if b.Exists(t, gate) && stored(t, b, gate)["state"] == "running" {
+					held++
+				} else {
+					open++
+				}
+			}}
+			kit := sampleKit(t, b, objects, []string{firstSample, lastSample})
+			seed(t, b, gate, fields{"token": "other", "state": "running", "expires_at": frozenTime().Add(10 * time.Second)})
+			if got := request(t, kit, "DELETE", url, ""); got.Code != 409 || len(objects.calls) != 0 || stored(t, b, gate)["token"] != "other" {
+				t.Fatalf("another removal's gate: %d, calls %v", got.Code, objects.calls)
+			}
+			seed(t, b, gate, fields{"token": "other", "state": "running", "expires_at": frozenTime().Add(-time.Second)})
+			seed(t, b, hold, fields{"active": true, "schema_version": "legal_hold.v1", "issuer": "admin"})
+			if got := request(t, kit, "DELETE", url, ""); got.Code != 409 || len(objects.calls) != 0 {
+				t.Fatalf("an active hold: %d, calls %v", got.Code, objects.calls)
+			}
+			seed(t, b, hold, fields{"active": false, "schema_version": "legal_hold.v1", "issuer": "admin"})
+			objects.fail = firstSample
+			if got := request(t, kit, "DELETE", url, ""); got.Code != 500 || b.Exists(t, gate) {
+				t.Fatalf("a failed removal returned %d or kept the gate", got.Code)
+			}
+			objects.fail, held = "", 0
+			if got := request(t, kit, "DELETE", url, ""); got.Code >= 300 || held == 0 || open != 0 || b.Exists(t, gate) {
+				t.Fatalf("removal returned %d with %d deletes under the gate and %d outside", got.Code, held, open)
+			}
+		})
+	}
+}
+
 func TestSampleStorageRetry(t *testing.T) {
 	for _, tc := range []struct {
 		name, url string

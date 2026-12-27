@@ -36,7 +36,7 @@ func decodeSample(in apix.Input) (sampleRequest, *apix.Error) {
 }
 
 func deleteSample(s MountedMetadata, p Profiles) apix.HandlerFunc {
-	return apix.Typed(decodeSample, func(ctx context.Context, c apix.Call, r sampleRequest) (map[string]any, error) {
+	return apix.Typed(decodeSample, underGate(s, func(ctx context.Context, c apix.Call, r sampleRequest) (map[string]any, error) {
 		path, err := s.SampleAt(ctx, c, r.person, r.index)
 		switch {
 		case errors.Is(err, ErrPersonMissing):
@@ -57,7 +57,7 @@ func deleteSample(s MountedMetadata, p Profiles) apix.HandlerFunc {
 			return nil, deleteError(err, "invalid_state")
 		}
 		return map[string]any{"status": "ok", "message": nil}, nil
-	}, jsonOutput[map[string]any])
+	}), jsonOutput[map[string]any])
 }
 
 type extraRequest struct{ person, memory, file string }
@@ -94,7 +94,7 @@ func decodeExtra(in apix.Input) (extraRequest, *apix.Error) {
 }
 
 func deleteExtra(s MountedMetadata, p Profiles) apix.HandlerFunc {
-	return apix.Typed(decodeExtra, func(ctx context.Context, c apix.Call, r extraRequest) (map[string]string, error) {
+	return apix.Typed(decodeExtra, underGate(s, func(ctx context.Context, c apix.Call, r extraRequest) (map[string]string, error) {
 		if r.person == "" {
 			if err := p.DeleteAdditional(ctx, c, r.file, s.MayDelete); err != nil {
 				return nil, deleteError(err, "profile_unavailable")
@@ -115,7 +115,7 @@ func deleteExtra(s MountedMetadata, p Profiles) apix.HandlerFunc {
 			}
 		}
 		return map[string]string{"status": "ok"}, nil
-	}, jsonOutput[map[string]string])
+	}), jsonOutput[map[string]string])
 }
 
 // ErrAccountBusy marks an active or unavailable destructive gate.
@@ -128,8 +128,21 @@ func deleteError(err error, reason apix.Reason) error {
 	return internalError(reason)
 }
 
+// underGate holds the account from before the first lookup until the last write.
+func underGate[I, O any](s personRemover, remove func(context.Context, apix.Call, I) (O, error)) func(context.Context, apix.Call, I) (O, error) {
+	return func(ctx context.Context, c apix.Call, in I) (O, error) {
+		work, release, err := s.HoldAccount(ctx, c)
+		if err != nil {
+			var none O
+			return none, deleteError(err, "invalid_state")
+		}
+		defer release()
+		return remove(work, c, in)
+	}
+}
+
 func deletePerson(s MountedMetadata, p Profiles) apix.HandlerFunc {
-	return apix.Typed(func(in apix.Input) (string, *apix.Error) { return in.Path("person_id"), nil }, func(ctx context.Context, c apix.Call, id string) (struct{}, error) {
+	return apix.Typed(func(in apix.Input) (string, *apix.Error) { return in.Path("person_id"), nil }, underGate(s, func(ctx context.Context, c apix.Call, id string) (struct{}, error) {
 		err := s.DeletePerson(ctx, c, id, func(call apix.Call) error {
 			return p.DeleteDirectory(ctx, call, id, s.MayDelete)
 		})
@@ -137,7 +150,7 @@ func deletePerson(s MountedMetadata, p Profiles) apix.HandlerFunc {
 			return struct{}{}, deleteError(err, "invalid_state")
 		}
 		return struct{}{}, nil
-	}, func(struct{}) apix.Output {
+	}), func(struct{}) apix.Output {
 		return apix.Output{Status: 204, Header: map[string]string{"Content-Type": "application/json"}}
 	})
 }

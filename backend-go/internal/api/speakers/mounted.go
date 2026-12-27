@@ -27,6 +27,8 @@ type Profiles interface {
 }
 
 type personRemover interface {
+	// HoldAccount keeps a legal hold out until release runs. The work uses the returned context.
+	HoldAccount(context.Context, apix.Call) (work context.Context, release func(), err error)
 	MayDelete(context.Context, apix.Call) error
 	DeletePerson(context.Context, apix.Call, string, func(apix.Call) error) error
 }

@@ -18,11 +18,12 @@ func ownerCase(id string) bool {
 
 // removalChecks is what a removal route may read beyond Python: Go looks at the owner's
 // deletion marker and account gate before each stored object (at most four in these cases),
-// and at the gate again in the final write.
+// and at the gate again in the final write. Holding the erase gate reads the legal hold and
+// the gate, then the gate again on release.
 func removalChecks(id string) int {
 	for _, prefix := range []string{"speakers-sample-", "speakers-delete-", "speakers-unexpand-"} {
 		if strings.HasPrefix(id, prefix) {
-			return 2*4 + 1
+			return 2*4 + 1 + 3
 		}
 	}
 	return 0

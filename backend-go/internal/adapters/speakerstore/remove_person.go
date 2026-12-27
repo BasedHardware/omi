@@ -2,6 +2,8 @@ package speakerstore
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -81,6 +83,51 @@ func (s *Store) revokePerson(ctx context.Context, c apix.Call, id string, ref, g
 		return commit, err
 	}
 	return version, err
+}
+
+const (
+	// removalLife leaves the gate time for a storage call that is still running when it ends.
+	removalLife = 12 * time.Second
+	gateCall    = 3 * time.Second
+	gateRetry   = 250 * time.Millisecond
+	gateTries   = 8
+)
+
+// HoldAccount keeps a legal hold from landing until release runs. The returned context ends well
+// before the gate expires, and an unfinished removal can be repeated. It waits briefly for
+// another removal of the same owner, then reports ErrAccountBusy. An active hold does so at once.
+func (s *Store) HoldAccount(ctx context.Context, c apix.Call) (context.Context, func(), error) {
+	uid, token := c.Tenant(), rand.Text()
+	work, stop := context.WithTimeout(ctx, removalLife)
+	release := func() {
+		stop()
+		// The client may have left.
+		late, cancel := context.WithTimeout(context.WithoutCancel(ctx), gateCall)
+		defer cancel()
+		if err := s.docs.ReleaseEraseGate(late, uid, token); err != nil {
+			return // The gate expires on its own.
+		}
+	}
+	for try := 1; ; try++ {
+		held, err := s.docs.AcquireEraseGate(work, uid, token, s.Clock.Now())
+		switch {
+		case err == nil && !held:
+			return work, release, nil
+		case held || errors.Is(err, docstore.ErrEraseGateBusy) && try == gateTries:
+			stop()
+			return nil, nil, speakers.ErrAccountBusy
+		case !errors.Is(err, docstore.ErrEraseGateBusy):
+			// The commit may have landed without an answer.
+			release()
+			return nil, nil, err
+		}
+		select {
+		case <-work.Done():
+			stop()
+			return nil, nil, work.Err()
+		case <-s.Clock.After(gateRetry):
+		}
+	}
 }
 
 // MayDelete reports ErrAccountBusy while an account-wide deletion or hold has the account.
