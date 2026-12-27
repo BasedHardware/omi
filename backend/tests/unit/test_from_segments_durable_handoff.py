@@ -1030,6 +1030,33 @@ def test_a_mark_that_cannot_be_read_keeps_the_conversation_whole_and_is_counted(
     assert _words(store.rows[before['id']]) == ['opening', 'ending']
 
 
+@pytest.mark.parametrize(('error', 'counted'), [(ValueError('damaged'), 1), (ServiceUnavailable('later'), 0)])
+def test_a_stored_text_that_nobody_can_open_is_counted(store, client, monkeypatch, error, counted):
+    _stored_without_a_job(store, client)
+    before = _checks('left_alone', 'unreadable')
+    monkeypatch.setattr(developer.conversations_db, 'get_conversation', MagicMock(side_effect=error))
+
+    with pytest.raises(type(error)):
+        client.post(PATH, json=_both())
+
+    assert (_checks('left_alone', 'unreadable') - before, store.jobs) == (counted, [])
+
+
+@pytest.mark.parametrize('touch', [{'user_title': 'Mine'}, {'processing_admitted_at': AT}], ids=['edited', 'started'])
+def test_words_that_a_conversation_kept_go_when_its_owner_deletes_it(store, client, touch):
+    """It kept words that they deleted in another conversation. Deleting this one takes them along for good."""
+    before = _stored_without_a_job(store, client)
+    store.rows[before['id']].update(touch)
+    store.rows['session-1'] = copy.deepcopy(CUT)
+    client.post(PATH, json=_both())
+    assert _finished(store, client).json()['status'] == 'completed'
+    assert _words(store.rows.pop(before['id'])) == ['opening', 'ending']
+    store.tombstones[before['id']] = {}
+
+    assert [client.post(PATH, json=_both()).json()['status'] for _ in range(2)] == ['deleted', 'deleted']
+    assert _uploads(store) == []
+
+
 @pytest.mark.parametrize(
     'change',
     [{'user_title': 'Mine'}, {'status': ConversationStatus.processing, 'finalization_job_id': 'job'}],
