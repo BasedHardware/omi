@@ -63,6 +63,8 @@ export interface UseActionItemsReturn {
   error: string | null;
   /** The last read failed, so an empty `items` does not mean there are none. */
   loadError: string | null;
+  /** Whether the displayed list reached the end, even if a later read failed. */
+  complete: boolean;
   loadMore: (() => Promise<void>) | null;
   loadingMore: boolean;
 
@@ -112,13 +114,19 @@ export interface UseActionItemsReturn {
 }
 
 const PAGE_SIZE = 500;
+const SERVER_SCAN_LIMIT = 2000;
+type Read = 'refresh' | 'more';
 
 export function useActionItems(): UseActionItemsReturn {
   const [items, setItems] = useState<ActionItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [listStatus, setListStatus] = useState<'complete' | 'more' | 'unavailable'>(
+    'unavailable',
+  );
+  const nextOffset = useRef(0);
+  const paged = useRef(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const retryOffset = useRef(0);
+  const retryRead = useRef<Read>('refresh');
   const [loadError, setLoadError] = useState<string | null>(null);
   // The last change that failed. It stands until the next change is tried.
   const [actionError, setActionError] = useState<string | null>(null);
@@ -134,14 +142,14 @@ export function useActionItems(): UseActionItemsReturn {
   // won, even one that predated a later delete, so deleted tasks came back. A
   // reload requested while one is in flight now shares it and queues one more read.
   const fetchInFlightRef = useRef<Promise<void> | null>(null);
-  const refetchQueuedRef = useRef(false);
+  const refetchQueuedRef = useRef<Read | null>(null);
 
   // A list read that overlaps a change may have been answered before it, and would
   // put the old value back on screen. Such an answer is dropped and read again
   // once no change is pending. Deletes ask for that themselves, by invalidating.
   const changesRef = useRef(0);
   const pendingChangesRef = useRef(0);
-  const rereadRef = useRef(false);
+  const rereadRef = useRef<Read | null>(null);
 
   // Tasks whose delete has not been answered yet. A list read that answers in the
   // meantime still has them, and must not put them back on screen.
@@ -149,13 +157,14 @@ export function useActionItems(): UseActionItemsReturn {
 
   // Read at most two pages on open or refresh. Further pages are explicit:
   // the list endpoint allows only twelve reads per minute.
-  const loadItems = useCallback(async (offset: number) => {
+  const loadItems = useCallback(async (read: Read) => {
+    const append = read === 'more';
+    const offset = append ? nextOffset.current : 0;
     try {
       if (!hasLoadedRef.current) {
         setLoading(true);
       }
-      if (offset) setLoadingMore(true);
-      retryOffset.current = 0;
+      if (append) setLoadingMore(true);
       const changes = changesRef.current;
       const changePending = pendingChangesRef.current > 0;
       let page = await getActionItems({ limit: PAGE_SIZE, offset });
@@ -163,7 +172,7 @@ export function useActionItems(): UseActionItemsReturn {
       // Offsets count storage rows, before the server filters invisible tasks.
       let next = offset + PAGE_SIZE;
       if (
-        !offset &&
+        !append &&
         page.status === 'more' &&
         !refetchQueuedRef.current &&
         changes === changesRef.current
@@ -179,8 +188,9 @@ export function useActionItems(): UseActionItemsReturn {
         next += PAGE_SIZE;
       }
       if (changePending || changes !== changesRef.current) {
-        if (pendingChangesRef.current > 0) rereadRef.current = true;
-        else refetchQueuedRef.current = true;
+        // Retry the page the person asked for, at the adjusted offset.
+        if (pendingChangesRef.current > 0) rereadRef.current = read;
+        else refetchQueuedRef.current ??= read;
         if (hasLoadedRef.current) return;
       }
       // Another reload was requested while this read was in flight, usually
@@ -188,24 +198,27 @@ export function useActionItems(): UseActionItemsReturn {
       // Keep what is shown; the queued read replaces it.
       if (refetchQueuedRef.current && hasLoadedRef.current) return;
       const interrupted = page.status === 'unavailable';
-      setLoadError(interrupted ? 'Failed to load tasks' : null);
+      // At the scan ceiling the server has no lookahead, even when
+      // has_more is false. Keep these rows, but suppress definitive totals.
+      const capped = offset + page.items.length >= SERVER_SCAN_LIMIT;
+      retryRead.current = interrupted || capped ? read : 'refresh';
+      setLoadError(interrupted || capped ? 'Failed to load tasks' : null);
       // Keep a previously loaded list across a failed refresh. A truncated
       // page is not safe to continue from, even when it contains some rows.
-      if (interrupted && hasLoadedRef.current) {
-        retryOffset.current = offset;
-        return;
-      }
-      setNextOffset(page.status === 'more' ? next : null);
+      if (interrupted && hasLoadedRef.current) return;
+      paged.current = append || next > PAGE_SIZE;
+      nextOffset.current = capped ? offset : next;
+      setListStatus(capped ? 'unavailable' : page.status);
       const visible = rows.filter((item) => !deletingRef.current.has(item.id));
       setItems((previous) => {
-        const byId = new Map((offset ? previous : []).map((item) => [item.id, item]));
+        const byId = new Map((append ? previous : []).map((item) => [item.id, item]));
         for (const item of visible) if (!byId.has(item.id)) byId.set(item.id, item);
         return [...byId.values()];
       });
       hasLoadedRef.current = true;
     } catch (err) {
       console.error('Failed to fetch action items:', err);
-      retryOffset.current = offset;
+      retryRead.current = read;
       setLoadError(err instanceof Error ? err.message : 'Failed to load tasks');
       if (!hasLoadedRef.current) {
         setItems([]);
@@ -218,18 +231,19 @@ export function useActionItems(): UseActionItemsReturn {
 
   // Fetch action items
   const fetchItems = useCallback(
-    (offset = 0): Promise<void> => {
+    (read: Read = 'refresh'): Promise<void> => {
       if (fetchInFlightRef.current) {
-        if (!offset) refetchQueuedRef.current = true;
+        if (read === 'refresh') refetchQueuedRef.current = read;
         return fetchInFlightRef.current;
       }
       const run = (async () => {
         try {
-          do {
-            refetchQueuedRef.current = false;
-            await loadItems(offset);
-            offset = 0;
-          } while (refetchQueuedRef.current);
+          let next: Read | null = read;
+          while (next) {
+            refetchQueuedRef.current = null;
+            await loadItems(next);
+            next = refetchQueuedRef.current;
+          }
         } finally {
           fetchInFlightRef.current = null;
         }
@@ -240,28 +254,37 @@ export function useActionItems(): UseActionItemsReturn {
     [loadItems],
   );
 
+  // A task may move out of the prefix we read. Overlap is safe because
+  // appended pages are merged by id, keeping the edited row.
+  const rewind = useCallback((count: number) => {
+    nextOffset.current = Math.max(0, nextOffset.current - count);
+  }, []);
+
   // Send a change to the server
   const change = useCallback(
-    async <T>(request: () => Promise<T>): Promise<T> => {
+    async <T>(request: () => Promise<T>, moved = 0): Promise<T> => {
       setActionError(null);
       changesRef.current += 1;
       pendingChangesRef.current += 1;
       try {
-        return await request();
+        const result = await request();
+        rewind(moved);
+        return result;
       } finally {
         pendingChangesRef.current -= 1;
         if (pendingChangesRef.current === 0 && rereadRef.current) {
-          rereadRef.current = false;
-          void fetchItems();
+          const read = rereadRef.current;
+          rereadRef.current = null;
+          void fetchItems(read);
         }
       }
     },
-    [fetchItems],
+    [fetchItems, rewind],
   );
 
   const refresh = useCallback(() => {
     setActionError(null);
-    return fetchItems(retryOffset.current);
+    return fetchItems(retryRead.current);
   }, [fetchItems]);
 
   // Initial fetch
@@ -273,6 +296,9 @@ export function useActionItems(): UseActionItemsReturn {
   useEffect(() => {
     const unsubscribe = onCacheInvalidation((pattern) => {
       if (pattern === invalidationPatterns.actionItems) {
+        // Our delete already removed the rows. Reloading would discard
+        // every extra page and spend two more reads per deletion.
+        if (paged.current && deletingRef.current.size) return;
         fetchItems();
       }
     });
@@ -451,7 +477,7 @@ export function useActionItems(): UseActionItemsReturn {
       );
 
       try {
-        await change(() => toggleActionItemCompleted(id, completed));
+        await change(() => toggleActionItemCompleted(id, completed), 1);
       } catch (err) {
         console.error('Failed to toggle completion:', err);
         // Revert on error to the values this toggle replaced, so a task that
@@ -481,7 +507,7 @@ export function useActionItems(): UseActionItemsReturn {
           prev.map((i) => (i.id === id ? { ...i, due_at: null, due } : i)),
         );
         try {
-          await change(() => updateActionItemDueDate(id, null, due));
+          await change(() => updateActionItemDueDate(id, null, due), 1);
         } catch (err) {
           setItems((prev) =>
             prev.map((i) =>
@@ -511,7 +537,7 @@ export function useActionItems(): UseActionItemsReturn {
       setItems((prev) => prev.map((i) => (i.id === id ? { ...i, due_at: newDueAt } : i)));
 
       try {
-        await change(() => updateActionItemDueDate(id, newDueAt));
+        await change(() => updateActionItemDueDate(id, newDueAt), 1);
       } catch (err) {
         console.error('Failed to snooze task:', err);
         // Revert on error
@@ -539,7 +565,7 @@ export function useActionItems(): UseActionItemsReturn {
       );
 
       try {
-        await change(() => updateActionItemDueDate(id, newDueAt, due));
+        await change(() => updateActionItemDueDate(id, newDueAt, due), 1);
       } catch (err) {
         console.error('Failed to update due date:', err);
         // Revert on error
@@ -596,7 +622,11 @@ export function useActionItems(): UseActionItemsReturn {
 
       // One failure must not hide the others: reading the list while some are
       // still being saved would show tasks that are about to change.
-      const results = await change(() => Promise.allSettled(ids.map(request)));
+      const results = await change(async () => {
+        const saved = await Promise.allSettled(ids.map(request));
+        rewind(saved.filter((result) => result.status === 'fulfilled').length);
+        return saved;
+      });
       const failed = new Map(
         results.flatMap((result, index) =>
           result.status === 'rejected' ? [[ids[index], result.reason] as const] : [],
@@ -621,7 +651,7 @@ export function useActionItems(): UseActionItemsReturn {
       const [reason] = failed.values();
       setActionError(reason instanceof Error ? reason.message : failure);
     },
-    [change, fetchItems, items],
+    [change, fetchItems, items, rewind],
   );
 
   // Remove item
@@ -636,7 +666,8 @@ export function useActionItems(): UseActionItemsReturn {
       setItems((prev) => prev.filter((i) => i.id !== id));
 
       try {
-        await deleteActionItem(id);
+        if (paged.current) await change(() => deleteActionItem(id), 1);
+        else await deleteActionItem(id);
       } catch (err) {
         console.error('Failed to delete task:', err);
         // Revert on error
@@ -646,7 +677,7 @@ export function useActionItems(): UseActionItemsReturn {
         deletingRef.current.delete(id);
       }
     },
-    [items],
+    [items, change],
   );
 
   // Bulk complete
@@ -674,13 +705,16 @@ export function useActionItems(): UseActionItemsReturn {
         selected.forEach((id) => deletingRef.current.add(id));
         setItems((prev) => prev.filter((item) => !selected.has(item.id)));
         try {
-          await deleteActionItemsBatch([...selected]).finally(() =>
+          const remove = () => deleteActionItemsBatch([...selected]);
+          const saving = paged.current ? change(remove, selected.size) : remove();
+          await saving.finally(() =>
             selected.forEach((id) => deletingRef.current.delete(id)),
           );
         } catch {
           // The batch invalidates even on failure. Wait through any older
           // list read and its queued refresh instead of restoring stale rows.
-          await fetchInFlightRef.current;
+          if (paged.current) await fetchItems();
+          else await fetchInFlightRef.current;
           setActionError('Failed to delete some tasks');
           return;
         }
@@ -690,7 +724,7 @@ export function useActionItems(): UseActionItemsReturn {
         setActionError('Locked tasks were not deleted');
       }
     },
-    [items],
+    [items, change, fetchItems],
   );
 
   // Bulk snooze
@@ -739,7 +773,8 @@ export function useActionItems(): UseActionItemsReturn {
     loading,
     error: actionError,
     loadError,
-    loadMore: nextOffset === null ? null : () => fetchItems(nextOffset),
+    complete: listStatus === 'complete',
+    loadMore: listStatus === 'more' ? () => fetchItems('more') : null,
     loadingMore,
     sortedFlatList,
     stats,

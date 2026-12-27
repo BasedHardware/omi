@@ -1192,10 +1192,11 @@ export async function getMessages(
   chatSessionId?: string | null,
   offset = 0,
 ): Promise<ListPage<ServerMessage>> {
-  // This endpoint has no continuation flag. Look ahead by one visible row.
+  // This endpoint has no continuation flag. Allow for one malformed row
+  // skipped by the server after paging, plus one visible lookahead row.
   const limit = 100;
   const queryParams = new URLSearchParams({
-    limit: String(limit + 1),
+    limit: String(limit + 2),
     offset: String(offset),
   });
   if (appId) {

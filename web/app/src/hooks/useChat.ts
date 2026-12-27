@@ -92,9 +92,20 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
         // New turns may arrive during a read, and can shift the next offset.
         // Prepend only unseen ids; never replace the live end of the thread.
         setMessages((current) => {
-          const seen = new Set(current.map((message) => message.id));
+          // A send returns the reply's id, but the question still has a
+          // temporary id. Match it to the question before that same reply,
+          // so repeated questions and unsaved turns stay distinct.
+          const byReply = new Map(
+            page.items.map((row, i) => [row.id, page.items[i + 1]]),
+          );
+          const live = current.map((row, i) => {
+            if (!row.id.startsWith('temp-')) return row;
+            const saved = byReply.get(current[i + 1]?.id);
+            return saved?.sender === 'human' && saved.text === row.text ? saved : row;
+          });
+          const seen = new Set(live.map((message) => message.id));
           const older = page.items.filter((message) => !seen.has(message.id));
-          return [...older.reverse(), ...current];
+          return [...older.reverse(), ...live];
         });
       } catch (err) {
         if (!isCurrent()) return;

@@ -70,7 +70,8 @@ export function useHomeTasks(): UseHomeTasksReturn {
     refresh,
     completeError,
     complete,
-    hasMore: data?.status === 'more',
+    // Open tasks come first. Further pages after a completed row are all done.
+    hasMore: data?.status === 'more' && !data.items.some((item) => item.completed),
     error: error ?? (data?.status === 'unavailable' ? 'Failed to load tasks' : null),
   };
 }

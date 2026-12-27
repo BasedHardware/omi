@@ -44,6 +44,7 @@ export function TaskHub() {
     loading,
     error,
     loadError,
+    complete,
     loadMore,
     loadingMore,
     refresh,
@@ -75,14 +76,14 @@ export function TaskHub() {
       sortedFlatList.completed,
       pendingHighlight,
     );
-    if (!focus && (loadMore || loadError)) return;
+    if (!focus && !complete) return;
     setPendingHighlight(null);
     if (!focus) return;
     setViewMode('list');
     setSearchQuery('');
     if (focus.completed) setShowCompleted(true);
     setFocusedIndex(focus.index);
-  }, [pendingHighlight, loading, sortedFlatList, loadMore, loadError]);
+  }, [pendingHighlight, loading, sortedFlatList, complete]);
 
   // Set chat context when a single task is selected
   useEffect(() => {
@@ -434,7 +435,6 @@ export function TaskHub() {
   });
 
   // Filter tasks based on view mode and selected date
-  const complete = !loadError && !loadMore && !loading;
   const isEmpty = complete && items.length === 0;
 
   return (
@@ -442,7 +442,10 @@ export function TaskHub() {
       <PageToolbar
         search={{
           value: searchQuery,
-          onChange: setSearchQuery,
+          onChange: (query) => {
+            setPendingHighlight(null);
+            setSearchQuery(query);
+          },
           placeholder: 'Search tasks...',
         }}
         controls={

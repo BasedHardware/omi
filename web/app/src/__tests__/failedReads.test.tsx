@@ -71,6 +71,8 @@ import { ConversationPreviewPanel } from '@/components/recaps/ConversationPrevie
 import { RecapDetailPanel } from '@/components/recaps/RecapDetailPanel';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { useChat } from '@/hooks/useChat';
+import { useActionItems } from '@/hooks/useActionItems';
+import { invalidateCache, invalidationPatterns } from '@/lib/cache';
 import { TaskHub } from '@/components/tasks/TaskHub';
 
 const app = {
@@ -429,13 +431,11 @@ it.each([
       expect(offsets).toEqual([0, 500]);
       fireEvent.change(search, { target: { value: 'Later still' } });
       expect(screen.queryByText(/No tasks match/)).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Load more results' }));
-      expect(await screen.findByText('Later still')).toBeInTheDocument();
-      await waitFor(() => expect(search).toHaveValue(''));
-      expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({
-        behavior: 'smooth',
-        block: 'nearest',
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Load more results' }));
       });
+      expect(screen.getByText('Later still')).toBeInTheDocument();
+      expect(search).toHaveValue('Later still');
       expect(offsets).toEqual([0, 500, 1000]);
       expect(screen.queryByText('Load more results')).toBeNull();
     } else {
@@ -447,6 +447,26 @@ it.each([
     }
   },
 );
+
+it('focuses a highlighted task on a later page when the user has not started searching', async () => {
+  const location = window.location.href;
+  window.history.replaceState(null, '', '?highlight=Later-still');
+  taskPage = (offset) =>
+    Response.json({
+      action_items: offset === 1000 ? [task('Later still')] : partial,
+      has_more: offset < 1000,
+    });
+  render(<TaskHub />);
+  window.history.replaceState(null, '', location);
+  fireEvent.click(await screen.findByText('Load more results'));
+  await screen.findByText('Later still');
+  await waitFor(() =>
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({
+      behavior: 'smooth',
+      block: 'nearest',
+    }),
+  );
+});
 
 it('reads one older chat page on demand, retaining newer rows across failure and retry', async () => {
   const rows = Array.from({ length: 101 }, (_, i) => ({ id: String(101 - i) }));
@@ -477,4 +497,154 @@ it('reads one older chat page on demand, retaining newer rows across failure and
     expect(url).toContain('chat_session_id=session');
     expect(url).toContain('offset=100');
   }
+});
+
+it.each([
+  [0, "Nothing's waiting on you."],
+  [6, '2 more in Tasks'],
+] as const)(
+  'Home knows the open count after %i open tasks followed by completed ones',
+  async (open, label) => {
+    taskPage = () =>
+      Response.json({
+        action_items: Array.from({ length: 20 }, (_, i) => ({
+          ...task(String(i)),
+          completed: i >= open,
+        })),
+        has_more: true,
+      });
+    render(<HomePage />);
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(screen.queryByText('Load more results')).toBeNull();
+  },
+);
+
+it('keeps a complete dashboard and calendar when refresh fails', async () => {
+  vi.stubGlobal('innerWidth', 1280);
+  taskPage = () => Response.json({ action_items: partial, has_more: false });
+  render(<TaskHub />);
+  await screen.findByText('1 pending');
+  const calendar = screen.getByText('Sun');
+  failing = ['/v1/action-items'];
+  act(() => invalidateCache(invalidationPatterns.actionItems));
+  await screen.findByText('Couldn’t load your tasks');
+  expect(screen.getByText('1 pending')).toBeVisible();
+  expect(calendar).toBeVisible();
+});
+
+function pagedTasks(count: number) {
+  const rows = Array.from({ length: count }, (_, i) => task(String(i)));
+  taskPage = (offset) =>
+    Response.json({
+      action_items: rows.slice(offset, offset + 500),
+      has_more: rows.length > offset + 500,
+    });
+  return rows;
+}
+
+it.each(['complete', 'snooze'] as const)(
+  'does not skip tasks moved past the page boundary by %s',
+  async (action) => {
+    const rows = pagedTasks(1200);
+    const { result } = renderHook(() => useActionItems());
+    await waitFor(() => expect(result.current.items).toHaveLength(1000));
+    const ids = rows.splice(0, 3);
+    rows.push(...ids);
+    await act(() =>
+      action === 'complete'
+        ? result.current.bulkComplete(ids.map((i) => i.id))
+        : result.current.bulkSnooze(
+            ids.map((i) => i.id),
+            3,
+          ),
+    );
+    await act(() => result.current.loadMore!());
+    expect(requests.at(-1)).toContain('offset=997');
+    expect(new Set(result.current.items.map((i) => i.id)).size).toBe(1200);
+  },
+);
+
+it('keeps extra pages across deletes without reloading and continues from the shifted boundary', async () => {
+  const rows = pagedTasks(1700);
+  const { result } = renderHook(() => useActionItems());
+  await waitFor(() => expect(result.current.items).toHaveLength(1000));
+  await act(() => result.current.loadMore!());
+  for (const row of rows.splice(0, 7)) await act(() => result.current.removeItem(row.id));
+  expect(requests.filter((r) => r.startsWith('GET'))).toHaveLength(3);
+  expect(result.current.items).toHaveLength(1493);
+  await act(() => result.current.loadMore!());
+  expect(requests.at(-1)).toContain('offset=1493');
+  expect(result.current.items).toEqual(rows);
+});
+
+it('keeps the requested page and a tick that overlapped it', async () => {
+  const rows = pagedTasks(1200);
+  const { result } = renderHook(() => useActionItems());
+  await waitFor(() => expect(result.current.items).toHaveLength(1000));
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetchPage = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementationOnce(async (...args) => {
+    const page = await fetchPage(...args);
+    await held;
+    return page;
+  });
+  let reading!: Promise<void>;
+  act(() => {
+    reading = result.current.loadMore!();
+  });
+  await waitFor(() => expect(requests.at(-1)).toContain('offset=1000'));
+  await act(() => result.current.toggleComplete('0', true));
+  rows.push({ ...rows.shift()!, completed: true });
+  await act(async () => {
+    release();
+    await reading;
+  });
+  expect(result.current.items).toHaveLength(1200);
+  expect(result.current.items.find((i) => i.id === '0')?.completed).toBe(true);
+});
+
+it('does not claim that nothing matches beyond the task scan limit', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  taskPage = (offset) =>
+    Response.json({
+      action_items:
+        offset === 1500
+          ? Array.from({ length: 500 }, (_, i) => task(String(i)))
+          : partial,
+      has_more: offset < 1500,
+    });
+  render(<TaskHub />);
+  await screen.findByText('Known task');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search tasks...' }), {
+    target: { value: 'missing' },
+  });
+  for (const offset of [1000, 1500]) {
+    await act(async () => {
+      fireEvent.click(screen.getByText('Load more results'));
+    });
+    expect(requests.at(-1)).toContain('offset=' + offset);
+  }
+  expect(screen.queryByText(/No tasks match/)).toBeNull();
+  expect(screen.queryByText('Load more results')).toBeNull();
+});
+
+it('looks past one malformed message skipped by the server', async () => {
+  const rows = Array.from({ length: 102 }, (_, i) => ({ id: String(i) }));
+  vi.stubGlobal('fetch', async (input: string) => {
+    const params = new URL(input, 'https://example.test').searchParams;
+    const start = Number(params.get('offset'));
+    return Response.json(
+      rows
+        .slice(start, start + Number(params.get('limit')))
+        .filter((row) => row.id !== '5'),
+    );
+  });
+  const { result } = renderHook(() => useChat());
+  await act(() => result.current.loadHistory());
+  expect(result.current.historyStatus).toBe('more');
+  await act(() => result.current.loadOlder());
+  expect(result.current.messages).toHaveLength(101);
 });

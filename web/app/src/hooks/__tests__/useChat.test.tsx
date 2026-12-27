@@ -293,3 +293,24 @@ describe('useChat sendMessage acceptance', () => {
     expect(accepted).toBe(false);
   });
 });
+
+it('reconciles a sent turn on history retry without dropping an older identical question', async () => {
+  const human = { ...aiMessage('saved', 'Hello'), sender: 'human' as const };
+  const reply = aiMessage('answer', 'Hi back');
+  vi.mocked(getMessages)
+    .mockResolvedValueOnce({ items: [], status: 'unavailable' })
+    .mockResolvedValueOnce({
+      items: [reply, human, { ...human, id: 'older' }],
+      status: 'complete',
+    });
+  vi.mocked(sendMessageStream).mockImplementationOnce(async (_, emit) => {
+    emit({ type: 'done', text: '', message: reply });
+  });
+  const { result } = renderHook(() => useChat());
+  await act(() => result.current.loadHistory());
+  await act(async () => {
+    await result.current.sendMessage('Hello');
+  });
+  await act(() => result.current.loadHistory());
+  expect(result.current.messages.map((m) => m.id)).toEqual(['older', 'saved', 'answer']);
+});
