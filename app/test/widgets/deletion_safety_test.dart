@@ -18,7 +18,10 @@ import 'package:omi/utils/auth/finish_account_deletion.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Widget deletionTestHost(Widget child) => MaterialApp(
+Widget deletionTestHost(Widget child, {GlobalKey<NavigatorState>? navigatorKey, double textScale = 1}) => MaterialApp(
+      navigatorKey: navigatorKey,
+      builder: (context, child) =>
+          MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)), child: child!),
       theme: buildOmiTheme(brightness: Brightness.light),
       localizationsDelegates: const [
         AppLocalizations.delegate,
@@ -87,6 +90,54 @@ void main() {
     expect(await readDeletedAccountUids(), isEmpty);
     expect(SharedPreferencesUtil().uid, 'next');
   });
+
+  for (final (scale, held) in [(1.0, true), (1.35, true), (53 / 17, true), (53 / 17, false)]) {
+    testWidgets('restore page on a 320 pt phone, text x${scale.toStringAsFixed(2)}, held: $held: buttons stay usable',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({'uid': 'owner'});
+      await SharedPreferencesUtil.init();
+      await tester.pumpWidget(deletionTestHost(
+          RestoreAccount(
+            status: held
+                ? const AccountDeletionStatus(standing: AccountStanding.onHold)
+                : AccountDeletionStatus(
+                    pendingDeletion: true,
+                    standing: AccountStanding.deleting,
+                    wipeAt: DateTime.now().add(const Duration(days: 12, hours: 3))),
+            restore: () async => const ApiFailure(ApiProblem(ApiProblemKind.server)),
+            onRestored: () {},
+            onFinished: () {},
+          ),
+          textScale: scale));
+      final restore = find.byKey(const Key('restore_my_account'));
+      final signOut = find.byKey(const Key('restore_page_sign_out'));
+      expect(signOut, held ? findsOneWidget : findsNothing);
+      for (final button in [restore, find.byKey(const Key('finish_deleting')), if (held) signOut]) {
+        expect(button.hitTestable(), findsOneWidget);
+        expect(tester.getRect(button).bottom, lessThanOrEqualTo(568));
+      }
+
+      await tester.tap(restore);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(SnackBar), findsOneWidget);
+      // The message can be closed, and goes away by itself after eight seconds.
+      expect(
+          find.descendant(of: find.byType(SnackBar), matching: find.byType(IconButton)).hitTestable(), findsOneWidget);
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      if (!held) return;
+      await tester.tap(signOut);
+      await tester.pump(); // The button turns while its question is open, so nothing settles.
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Sign Out?'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('grace keeps server recordings and delays erasure; only phone audio warns of loss', (tester) async {
     await confirmStep(tester, const DeletionPendingData(processingCount: 14, notUploadedCount: 3, gracePeriodDays: 14));
