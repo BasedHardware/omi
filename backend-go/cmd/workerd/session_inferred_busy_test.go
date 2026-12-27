@@ -1,7 +1,11 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 )
@@ -23,7 +27,11 @@ func TestConfirmedDeletionWhileOwnerBusyInvalidatesReturn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	t.Cleanup(func() {
+		if rollbackErr := tx.Rollback(context.Background()); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
+			t.Error(rollbackErr)
+		}
+	})
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", f.uid); err != nil {
 		t.Fatal(err)
 	}
