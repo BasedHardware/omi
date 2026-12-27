@@ -24,6 +24,7 @@ from utils.speakers.person_pool import (
 )
 from config.firestore_read_levers import lever_enabled
 import hashlib
+import time
 import uuid
 from database.fsr_read_cache import cache_writer, cached_read, memo, plane_id, ttl, user_snapshot, writing
 from collections.abc import Collection
@@ -103,7 +104,7 @@ from database.redis_db import (
 )
 from utils.other.request_deadline import request_deadline_remaining_seconds
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_get_all
-from models.stripe_subscription_write import StripeSubscriptionWrite
+from models.stripe_subscription_write import HANDOVER_FIELD, StripeSubscriptionWrite
 from models.users import (
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
     LOCATION_CONTEXT_PURPOSE,
@@ -2305,6 +2306,7 @@ def update_user_subscription(
         return None
 
     guard = check_stripe_write if expected_stripe_grace is not None or stripe_write is not None else None
+    handover = stripe_write.handover if stripe_write else None
     invalidate_subscription(uid)
     try:
         if not (feature_enabled or guard or checkout_token or go_paid_release.above_free(subscription_data_to_store)):
@@ -2316,6 +2318,8 @@ def update_user_subscription(
             fields = ['subscription']
             if stripe_write is not None:
                 fields.extend([STRIPE_RENEWAL_FIELD, 'stripe_customer_id'])
+            if handover:
+                fields.append(HANDOVER_FIELD)
             if checkout_token:
                 fields.append(stripe_checkout.FIELD)
             if feature_enabled:
@@ -2329,6 +2333,22 @@ def update_user_subscription(
             stored = data.get('subscription')
             if guard is not None and (refusal := guard(transaction, data)) is not None:
                 return refusal
+            if handover:
+                # A renewal racing a terminal lookup must either be seen by it or force a retry.
+                if data.get(HANDOVER_FIELD) != handover.expected:
+                    return 'changed'
+                if handover.remember:
+                    transaction.update(user_ref, {HANDOVER_FIELD: handover.remember})
+                    return 'applied'
+                if (
+                    stripe_write
+                    and stripe_write.customer
+                    and stripe_write.customer != stripe_write.previous_customer
+                    and (subscription_data_to_store.get('current_period_end') or 0) <= time.time()
+                ):
+                    return 'changed'
+                if handover.expected is not None:
+                    checkout_patch[HANDOVER_FIELD] = None
             if stripe_write is not None and stripe_write.customer:
                 checkout_patch['stripe_customer_id'] = stripe_write.customer
             paid_patch = {}
