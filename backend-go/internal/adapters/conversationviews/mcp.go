@@ -91,6 +91,7 @@ func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) 
 		return nil, mcpoauth.ReadError(400, "Use a smaller limit and page with cursor instead of offset.")
 	}
 	var result mcpDoc
+	var unreadable int
 	err = s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		list := s.newMCPList(tx, uid, budget)
 		page, e := list.page(scan, q, nil)
@@ -98,6 +99,7 @@ func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) 
 			return e
 		}
 		result = page.result(q)
+		unreadable = page.unreadable
 		if page.more {
 			resume := mcpPosition(page.last)
 			if page.skip > 0 {
@@ -107,7 +109,7 @@ func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) 
 		}
 		return nil
 	})
-	return result, mcpListError(err)
+	return result, s.finishMCPList(unreadable, err)
 }
 
 func listedMCP(r docstore.ScanRow, q mcpoauth.ReadQuery) bool {

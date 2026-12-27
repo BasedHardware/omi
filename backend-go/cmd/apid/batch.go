@@ -68,6 +68,7 @@ type batch struct {
 	redis             *redisx.Client
 	voiceRedis        *redisx.Client
 	mcpIndex          *httpx.Client
+	addMCPUnreadable  func(float64)
 	redisRequired     bool
 	metrics           *prometheus.Registry
 	flags             *edgestore.Flags

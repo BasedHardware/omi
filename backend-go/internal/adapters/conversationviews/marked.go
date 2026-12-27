@@ -2,12 +2,10 @@ package conversationviews
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -59,7 +57,7 @@ func (m markers) check(tx docstore.TenantReadTx) (bool, error) {
 // nor fail the page, so a page that met one is filled again without it, reading markers ahead of
 // the rows; it is charged as the one page it replaces. A page whose markers cannot be read is
 // refused: an empty page would tell the phone that its live conversation is gone.
-func (s *Store) fillUnmarked(ctx context.Context, tx docstore.TenantReadTx, req readmodel.ListRequest, mode readmodel.HomeMode, b *viewBudget, loader *bool) (readmodel.PageResult, readmodel.HomeMode, error) {
+func (s *Store) fillUnmarked(ctx context.Context, tx docstore.TenantReadTx, req readmodel.ListRequest, mode readmodel.HomeMode, b *readmodel.Budget, loader *bool) (readmodel.PageResult, readmodel.HomeMode, error) {
 	hide, charged := &hidden{tx: tx, marked: markers{}}, b.Charged
 	for {
 		b.Charged, *loader = charged, false
@@ -147,38 +145,4 @@ func (h hiddenSource) hide(st readmodel.Stored) readmodel.Stored {
 		st.Fields["deleted"] = true
 	}
 	return st
-}
-
-func preparedListRow(cards *disclosure.Cards, id string, row readmodel.Row, ok bool, err error) (readmodel.Row, bool, error) {
-	if err != nil && !errors.Is(err, readmodel.ErrBudgetExhausted) && !errors.Is(err, readmodel.ErrUnprovable) {
-		return nil, false, raise(reasonRowprepRaises)
-	}
-	if err != nil || !ok {
-		return row, ok, err
-	}
-	return ownerListRow(cards, id, row)
-}
-
-// Home and folder rows already contain the prepared lines. Use the
-// snapshot's document ID for source claims, as for the deletion marker.
-func ownerListRow(cards *disclosure.Cards, id string, row readmodel.Row) (readmodel.Row, bool, error) {
-	if !truthy(row["v3_recording_ids"]) {
-		return row, true, nil
-	}
-	if stored := row["id"]; stored != nil && stored != id {
-		return nil, false, nil
-	}
-	row["id"] = id
-	allowed, err := cards.Allowed(row)
-	if err != nil || !allowed {
-		return nil, false, err
-	}
-	view, reduced, err := cards.Project(row)
-	if errors.Is(err, disclosure.ErrHidden) {
-		return nil, false, nil
-	}
-	if reduced && row["is_locked"] == true {
-		view["is_locked"] = true
-	}
-	return view, err == nil, err
 }

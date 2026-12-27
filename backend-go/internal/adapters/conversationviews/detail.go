@@ -30,6 +30,9 @@ var (
 
 // Store reads a tenant's conversation documents through their deletion fence.
 type Store struct {
+	// CountUnreadableMCP counts cards returned without verifiable speech.
+	CountUnreadableMCP func(float64)
+
 	speechCursor  pagecursor.Codec
 	speechHistory func(context.Context, apix.Call) (string, bool)
 	docs          *docstore.Store

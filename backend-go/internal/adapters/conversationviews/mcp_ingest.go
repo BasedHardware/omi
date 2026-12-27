@@ -33,6 +33,7 @@ func (s *Store) mcpIngest(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery
 		return nil, err
 	}
 	var out mcpDoc
+	var unreadable int
 	err = s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		list := s.newMCPList(tx, uid, budget)
 		current := pos
@@ -41,6 +42,7 @@ func (s *Store) mcpIngest(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery
 			return e
 		}
 		out = page.result(q)
+		unreadable = page.unreadable
 		if len(page.pending) > 0 {
 			out["pending_ids"] = page.pending
 		}
@@ -49,7 +51,7 @@ func (s *Store) mcpIngest(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery
 		}
 		return s.finishIngest(out, current, page.more, *q.Ingested, aad)
 	})
-	return out, mcpListError(err)
+	return out, s.finishMCPList(unreadable, err)
 }
 
 func ingestAudience(uid string, q mcpoauth.ReadQuery) ([]byte, error) {

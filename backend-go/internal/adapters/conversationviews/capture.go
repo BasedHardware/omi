@@ -208,13 +208,13 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 		return listPage(readmodel.PageResult{HasMore: true, Truncated: true}, nil, mode), "deadline", nil
 	}
 	asked := mode
-	b := viewBudget{clk: l.clk}
+	var b readmodel.Budget
 	var result readmodel.PageResult
 	var admissions map[string]readmodel.Admission
 	var loader, filled bool
 	var faults []homemode.Fault
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		b.Budget, loader, mode, faults = fresh, false, asked, nil
+		b, loader, mode, faults = fresh, false, asked, nil
 		var err error
 		if defaultHome(f) {
 			// read_page's negotiation, in the page's own fenced read.
@@ -226,12 +226,12 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 			return err
 		}
 		filled = true
-		admissions, err = s.listAdmissions(tx, result.Rows, &b.Budget, &result.Truncated, now)
+		admissions, err = s.listAdmissions(tx, result.Rows, &b, &result.Truncated, now)
 		return err
 	})
 	l.metrics.homeFaults(faults)
 	var refused refusal
-	if err != nil && !errors.As(err, &refused) && pastDeadline(ctx, err, l.clk, &b.Budget) {
+	if err != nil && !errors.As(err, &refused) && pastDeadline(ctx, err, l.clk, &b) {
 		// A read the deadline stops serves Python's prefix: the filled page, or none.
 		if !filled {
 			result = readmodel.PageResult{HasMore: true}
@@ -325,10 +325,8 @@ func listPage(result readmodel.PageResult, body json.RawMessage, mode readmodel.
 // the mode that served: an indexed cursor no scope accepts restarts legacy at page one, as
 // Python's HomeCursorInvalid does. It hides the rows hide knows to be deleted and adds each
 // row it prepares to hide, unchecked.
-func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmodel.ListRequest, mode readmodel.HomeMode, hide *hidden, budget *viewBudget, loader *bool) (readmodel.PageResult, readmodel.HomeMode, error) {
+func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmodel.ListRequest, mode readmodel.HomeMode, hide *hidden, b *readmodel.Budget, loader *bool) (readmodel.PageResult, readmodel.HomeMode, error) {
 	l, owner, now := s.list, req.Owner, req.Now
-	b := &budget.Budget
-	cards := disclosure.OwnerPage(speechReader{tx, budget, pageMarkers{}}, owner)
 	src := convstore.New(tx, owner, b)
 	if l.source != nil {
 		src = l.source(src)
@@ -373,7 +371,10 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 			st.Fields["updated_at"] = st.UpdateTime
 		}
 		row, ok, err := rowprep.Prepare(st, t, owner, s.codec, reveal, facts, now)
-		return preparedListRow(cards, st.ID, row, ok, err)
+		if err != nil && !errors.Is(err, readmodel.ErrBudgetExhausted) && !errors.Is(err, readmodel.ErrUnprovable) {
+			err = raise(reasonRowprepRaises)
+		}
+		return row, ok, err
 	}
 	mint := func(p readmodel.Position, branch string) string {
 		// cursor_enabled = indexed_home or strict_cursor or the lever (conversations.py:1575).
@@ -424,6 +425,47 @@ func (s *Store) position(req readmodel.ListRequest, mode readmodel.HomeMode) (*r
 	}
 	mode.Arm, mode.Cutoff, mode.Restart = "legacy", nil, true
 	return nil, mode
+}
+
+// parts is the multipart pointer loader (transcript_multipart.Manifest.load_parts): each part's
+// stored blob in manifest order, nil for a part that does not exist. Like Python it refuses
+// before any read when the manifest holds more parts than the budget has left, then charges
+// every part, misses included. Preserve read errors separately from invalid or missing data
+// so a failed lookup cannot be mistaken for an unreadable row.
+func (s *Store) parts(ctx context.Context, tx docstore.TenantReadTx, id string, b *readmodel.Budget, spent *error) func(map[string]any) ([]any, error) {
+	return func(manifest map[string]any) ([]any, error) {
+		var keys []any
+		if list, isList := manifest["parts"].([]any); isList {
+			keys = list
+		}
+		if len(keys) > b.MaxDocuments-b.Charged {
+			*spent = readmodel.ErrBudgetExhausted
+			return nil, *spent
+		}
+		b.Charged += len(keys)
+		blobs := make([]any, 0, len(keys))
+		for _, raw := range keys {
+			key, ok := raw.(string)
+			if !ok {
+				return nil, storedcodec.ErrUndecodable
+			}
+			var part map[string]any
+			found, err := tx.Get([]string{"conversations", id, "transcript_parts", key}, &part)
+			if err != nil {
+				*spent = err
+				if s.list != nil && pastDeadline(ctx, err, s.list.clk, b) {
+					*spent = readmodel.ErrBudgetExhausted
+				}
+				return nil, err
+			}
+			if !found {
+				blobs = append(blobs, nil)
+				continue
+			}
+			blobs = append(blobs, part["blob"])
+		}
+		return blobs, nil
+	}
 }
 
 // pastDeadline is a failed read that counts as budget exhaustion: one at or past the read

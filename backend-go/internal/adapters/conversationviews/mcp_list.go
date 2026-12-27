@@ -1,23 +1,27 @@
 package conversationviews
 
 import (
+	"context"
 	"errors"
 	"path"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // Share the snapshot, source cache and document allowance across refills.
 type mcpList struct {
 	speechReader
-	store  *Store
-	uid    string
-	cards  *disclosure.Cards
-	speech *storedDetail
+	store      *Store
+	uid        string
+	cards      *disclosure.Cards
+	speech     *storedDetail
+	unreadable bool
 }
 
 func (s *Store) newMCPList(tx docstore.TenantReadTx, uid string, b *viewBudget) *mcpList {
@@ -26,8 +30,13 @@ func (s *Store) newMCPList(tx docstore.TenantReadTx, uid string, b *viewBudget) 
 	return &mcpList{speechReader: reader, store: s, uid: uid, cards: disclosure.OwnerPage(reader, uid)}
 }
 
-func mcpListError(err error) error {
-	if errors.Is(err, readmodel.ErrBudgetExhausted) || errors.Is(err, disclosure.ErrUnread) || errors.Is(err, docstore.ErrDeletionsUnread) {
+func (s *Store) finishMCPList(unreadable int, err error) error {
+	if err == nil && unreadable > 0 && s.CountUnreadableMCP != nil {
+		s.CountUnreadableMCP(float64(unreadable))
+	}
+	call, isCall := errors.AsType[*docstore.CallError](err)
+	if errors.Is(err, readmodel.ErrBudgetExhausted) || errors.Is(err, disclosure.ErrUnread) || errors.Is(err, docstore.ErrDeletionsUnread) ||
+		errors.Is(err, context.DeadlineExceeded) || isCall && call.Kind == docstore.KindTransient {
 		return mcpoauth.ReadError(503, "Conversation list temporarily unavailable. Retry shortly.")
 	}
 	return err
@@ -36,12 +45,12 @@ func mcpListError(err error) error {
 // Commit a row only after its source checks and any requested transcript
 // fit. Both orders can then resume immediately before an unfinished row.
 type mcpPage struct {
-	cards             []mcpDoc
-	last              docstore.ScanRow
-	skip, remaining   int
-	pending           []string
-	ingest            *ingestPosition
-	more, sizeLimited bool
+	cards                       []mcpDoc
+	last                        docstore.ScanRow
+	skip, remaining, unreadable int
+	pending                     []string
+	ingest                      *ingestPosition
+	more, sizeLimited           bool
 }
 
 func (p *mcpPage) result(q mcpoauth.ReadQuery) mcpDoc {
@@ -150,6 +159,9 @@ func (l *mcpList) admit(p *mcpPage, r docstore.ScanRow, id string, q mcpoauth.Re
 		return nil
 	}
 	p.cards = append(p.cards, card)
+	if l.unreadable {
+		p.unreadable++
+	}
 	return nil
 }
 
@@ -183,7 +195,16 @@ func (l *mcpList) project(r docstore.ScanRow, id string) (readmodel.Row, error) 
 		}
 		return lines, nil
 	})
-	if err != nil {
+	l.unreadable = errors.Is(err, crypt.ErrUnreadable) || errors.Is(err, storedcodec.ErrUndecodable)
+	if l.unreadable {
+		// As in visible_cards, keep only the owner's card metadata. A title
+		// (including a user override) may describe speech we cannot check.
+		view = readmodel.Row{
+			"id": id, "created_at": r.Fields["created_at"], "started_at": r.Fields["started_at"],
+			"finished_at": r.Fields["finished_at"], "status": r.Fields["status"],
+			"source": r.Fields["source"], "discarded": r.Fields["discarded"],
+		}
+	} else if err != nil {
 		return nil, err
 	}
 	// Reuse the decoded projection, including when the entire card fits.
@@ -235,6 +256,9 @@ func (l *mcpList) render(r docstore.ScanRow, q mcpoauth.ReadQuery) (mcpDoc, erro
 func (l *mcpList) listSpeech(q mcpoauth.ReadQuery, r docstore.ScanRow, card mcpDoc) error {
 	if r.Fields["is_locked"] == true {
 		card["transcript_error"] = mcpDoc{"code": "paid_plan_required", "message": "A paid plan is required to access this conversation."}
+		return nil
+	}
+	if l.unreadable {
 		return nil
 	}
 	q.Cursor, q.Offset, q.ID = "", 0, mcpValue[string](card["id"])
