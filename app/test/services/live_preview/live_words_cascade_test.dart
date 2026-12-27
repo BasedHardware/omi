@@ -4,7 +4,10 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/capture/stt_mode_resolver.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -619,10 +622,12 @@ void main() {
             if (message is String) jsonDecode(message),
         ];
 
-    setUp(() {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({'uid': 'owner'});
+      await SharedPreferencesUtil.init();
       cascade = true;
       clock = t0;
-      capture = FakeCapture();
+      capture = FakeCapture()..resolve(SttResolvedPath.managed);
       engine = FakeLivePreviewEngine();
       sockets = [];
       logged = [];
