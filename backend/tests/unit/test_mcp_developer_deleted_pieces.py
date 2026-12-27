@@ -4,9 +4,10 @@ import json
 import operator
 import re
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 
@@ -409,6 +410,29 @@ def test_list_failure_counts_only_the_final_cause(monkeypatch, cause, reason):
         handlers.get_conversations(UID, {})
     assert (error.value.code, error.value.http_status) == (-32009, 503)
     assert failures.get() == before + 1
+
+
+def test_unexpected_page_key_error_is_counted_once_and_reraised(monkeypatch):
+    failure = KeyError('private detail')
+    monkeypatch.setattr(handlers, '_list_conversations', Mock(side_effect=failure))
+    counter = Mock()
+    monkeypatch.setattr(list_failures, 'FAILURES', counter)
+    with pytest.raises(KeyError) as caught:
+        handlers.get_conversations(UID, {})
+    assert caught.value is failure
+    counter.labels.assert_called_once_with('error', 'missing_key')
+    counter.labels.return_value.inc.assert_called_once_with()
+
+
+@pytest.mark.parametrize('failure', [HTTPException(400), ToolExecutionError('bad parameter', code=-32602)])
+def test_list_parameter_errors_are_not_counted(monkeypatch, failure):
+    monkeypatch.setattr(handlers, '_list_conversations', Mock(side_effect=failure))
+    observe = Mock()
+    monkeypatch.setattr(list_failures, 'observe', observe)
+    with pytest.raises(type(failure)) as caught:
+        handlers.get_conversations(UID, {})
+    assert caught.value is failure
+    observe.assert_not_called()
 
 
 def test_fully_unreadable_list_counts_one_error_and_no_partial(store):

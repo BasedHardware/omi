@@ -10,7 +10,7 @@ from hashlib import sha256
 from typing import Any, Callable, Dict, Iterator, List, Optional, cast
 
 from fastapi import HTTPException
-from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition, GoogleAPICallError, RetryError
+from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition
 
 from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
@@ -476,7 +476,9 @@ def get_conversations(
         raise ToolExecutionError(
             'Conversation list temporarily unavailable. Retry shortly.', code=-32009, http_status=503
         ) from exc
-    except (GoogleAPICallError, RetryError, TimeoutError, transcript_multipart.InvalidMultipartTranscript) as exc:
+    except HTTPException:
+        raise
+    except Exception as exc:
         list_failures.observe(exc)
         raise
 
