@@ -184,6 +184,32 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum by (reason) (increase(omi_sync_conversation_erasure_passes_total{result=~\"overdue|error\"}[30m])) or vector(0)",
+      "file": "alerts/backend-sync.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_conversation_erasure_passes_total"
+      ],
+      "owner_title": "A deleted conversation still owes its erasure after three hours",
+      "owner_uid": "omi-conversation-erasure-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_sync_conversation_erasure_passes_total{result=~\"overdue|error\",reason!=\"held_merge\"}[30m])) or vector(0)",
+      "file": "alerts/backend-sync.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_conversation_erasure_passes_total"
+      ],
+      "owner_title": "A deleted conversation still owes its erasure after three hours",
+      "owner_uid": "omi-conversation-erasure-overdue",
+      "panel": null,
+      "pointer": "/data/1/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "(sum(max_over_time(omi_sync_second_audio_disagreements_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])) or vector(0)) + (sum(max_over_time(omi_sync_second_audio_stop_failed_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])) or vector(0))",
       "file": "alerts/backend-sync.json",
       "issues": [],
@@ -7890,7 +7916,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 512
+    "query_consumers": 514
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

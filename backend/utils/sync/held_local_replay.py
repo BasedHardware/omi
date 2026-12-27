@@ -46,6 +46,7 @@ from models.transcript_segment import TranscriptSegment
 from utils.batch_pipeline.contracts import WorkItem
 from utils.conversations import lifecycle as conversation_lifecycle
 from utils.conversations.cloud_sync import setting_at_creation
+from utils.conversations.lifecycle_clocks import utc
 from utils.conversations.recorded_time import write_span
 from utils.observability.fallback import record_fallback
 from utils.other.owned_paths import is_sync_path_segment
@@ -218,11 +219,11 @@ def _segment_dedupe_key(segment: dict[str, Any]) -> tuple[float, float, str]:
 
 def dedupe_and_merge_segments(existing: list[Any], incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Deterministically merge and deduplicate transcript segments in chronological order."""
-    seen: set[tuple[float, float, str]] = set()
-    merged: list[dict[str, Any]] = []
-    for raw in (*existing, *incoming):
-        if not isinstance(raw, dict):
-            continue
+    # Only incoming lines are replay candidates. Two stored speakers can
+    # already have separate lines with the same words and rounded times.
+    merged = [dict(line) for line in existing if isinstance(line, dict)]
+    seen = {_segment_dedupe_key(line) for line in merged}
+    for raw in incoming:
         text = str(raw.get('text') or '').strip()
         if not text:
             continue
@@ -323,6 +324,7 @@ def _prepare_rejoin(
     started_at: datetime | None,
     finished_at: datetime | None,
     firestore_client: Any,
+    group_start: datetime | None = None,
 ) -> _ReplayWrite:
     """Prepare a patch from one snapshot. No writes or lifecycle effects before settlement."""
     conv = conversations_db.get_conversation(
@@ -340,6 +342,18 @@ def _prepare_rejoin(
         or not conv.get('_recovery_transcript_decoded')
     ):
         raise HeldUnitConflict('replay_not_persisted')
+    # The phone measures every batch from the replay group's first capture.
+    # Without an explicit origin, legacy offsets already use the target clock.
+    live_start = utc(conv.get('started_at'))
+    group_start = utc(group_start)
+    if group_start is not None and live_start is not None:
+        offset = (group_start - live_start).total_seconds()
+        for line in incoming_segments:
+            line['start'] += offset
+            line['end'] += offset
+            if line['start'] < 0:
+                line['audio_alignment'] = 'unplaced'
+                line['audio_capture_run'] = None
     existing_units = set(conv.get('local_replay_unit_ids') or [])
     merged = dedupe_and_merge_segments(conv.get('transcript_segments') or [], incoming_segments)
     patch: dict[str, Any] = {
@@ -356,8 +370,11 @@ def _prepare_rejoin(
         patch['language'] = language
     if started_at and not conv.get('started_at'):
         patch['started_at'] = started_at
-    if finished_at:
-        patch['finished_at'] = finished_at
+    # A replay batch can end before speech already saved by another batch.
+    prior_end = utc(conv.get('finished_at'))
+    replay_end = utc(finished_at)
+    if replay_end and (not prior_end or replay_end > prior_end):
+        patch['finished_at'] = replay_end
     return _ReplayWrite(target_conversation_id, len(merged), conv, patch)
 
 
@@ -653,6 +670,8 @@ def commit_held_local_transcript(
                 normalized_segments,
                 unique_ids,
                 language=language,
+                # Older phones dated the group at first speech, but counted offsets from the first unit.
+                group_start=None if client_session_id.startswith('held-live-') else started_at,
                 started_at=effective_start,
                 finished_at=effective_end,
                 firestore_client=store.client,

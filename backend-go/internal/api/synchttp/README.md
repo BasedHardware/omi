@@ -9,6 +9,9 @@ The upload lease uses the owner and original WAL content HMAC. Its committed
 `syncreceipts.Admission` checks the complete owner-bound manifest. A staging-only
 reply cannot acknowledge custody. Replays and exact-file PUT lookups reread session
 status. A missing session keeps the phone responsible for the original audio.
+TestReceiptAfterCollisionUpload in cmd/apid checks that a phone can use the original
+collision suffix to recover the same job after a lost POST reply. Only receipt
+lookups use the staged spelling. Signed retry claims keep their wire names.
 
 The [Go upload integration test](testdata/wiring/session_test.go) uses a known silent
 decoder output, real session admission in Postgres, the Firestore emulator and Redis.

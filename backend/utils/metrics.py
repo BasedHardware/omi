@@ -1466,6 +1466,11 @@ OMI_SYNC_INTAKE_TOTAL = Counter(
     ['outcome', 'projected_size_bucket'],
 )
 
+# DELETE /v2/sync-local-files/{job_id}: uploads in workerd's queue (queue=go) whose request must be repeated.
+OMI_SYNC_OWNER_CANCEL_TOTAL = Counter(
+    'omi_sync_owner_cancel_total', 'Owner deletions of uploaded recordings', ['queue', 'outcome']
+)
+
 # One decision per safety-WAL upload that carries a recording id and audio
 # bounds (utils/sync/recording_lineage.py). Emitted from backend-sync, so the
 # matching `event=sync_lineage_resolve` log line is the queryable backup.
