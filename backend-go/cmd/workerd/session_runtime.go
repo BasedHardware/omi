@@ -130,7 +130,8 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
 		observeCustody: func(reason string) { custodyFailures.WithLabelValues(reason).Inc() },
-		observeRelease: func(state string) { paidReleases.WithLabelValues(state).Inc() }}
+		observeRelease: func(state string) { paidReleases.WithLabelValues(state).Inc() },
+		observePieces:  newPiecesTimes(registry)}
 	compute := batchComputeEndpoint{compute: gpu,
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
