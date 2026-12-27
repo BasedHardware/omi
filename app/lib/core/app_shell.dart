@@ -31,6 +31,7 @@ import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/account_cutover/account_cutover_gate.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/time_zone_sync.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/devices/models.dart';
@@ -95,7 +96,7 @@ class _AppShellState extends State<AppShell> {
     if (signedInOwner != null) {
       final deletion = await auth.checkAccountDeletion();
       if (!mounted || SharedPreferencesUtil().uid != signedInOwner) return;
-      if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return;
+      if (deletion is! ApiSuccess<AccountDeletionStatus> || !opensAccount(deletion.data)) return;
     }
     final externalHapticResult = await runExternalHapticTrigger(
       uri,
@@ -476,7 +477,7 @@ class _AppShellState extends State<AppShell> {
       if (!admitted) {
         final deletion = await context.read<AuthenticationProvider>().checkAccountDeletion();
         if (!mounted || SharedPreferencesUtil().uid != owner) return false;
-        if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return false;
+        if (deletion is! ApiSuccess<AccountDeletionStatus> || !opensAccount(deletion.data)) return false;
       }
       if (_setUpOwner == owner) return false;
       _setUpOwner = owner;

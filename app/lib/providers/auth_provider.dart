@@ -164,13 +164,9 @@ class AuthenticationProvider extends BaseProvider {
       final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
       final changed = opensAccount(data) ? pending.remove(uid) : pending.add(uid);
       if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
-      // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
-      if (changed &&
-          !data.pendingDeletion &&
-          !const {AccountStanding.deleting, AccountStanding.onHold}.contains(data.standing)) {
-        AuthService.instance.accountReturned(uid);
-      }
       if (const {AccountStanding.active, AccountStanding.billingFailed}.contains(data.standing)) {
+        // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
+        if (changed) AuthService.instance.accountReturned(uid);
         await dropPutOffDeletion(uid);
       }
       await settleDeletedAccount(uid, data.standing);
@@ -525,7 +521,7 @@ class AuthenticationProvider extends BaseProvider {
       }
       final deletion = await checkAccountDeletion(refresh: true);
       if (_auth.currentUser?.uid != newUid) return;
-      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when !status.pendingDeletion) {
+      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when opensAccount(status)) {
         NotificationService.instance.saveNotificationToken();
         try {
           final timeZone = (await FlutterTimezone.getLocalTimezone()).identifier;

@@ -43,8 +43,8 @@ const _held = 'blocked_operational_hold'; // The status of an account that the s
 const _next = 'next'; // Signs in while the phone waits.
 final _first = DateTime.utc(2027, 1, 10, 9, 30, 0, 0, 123), _second = DateTime.utc(2027, 1, 12); // Two requests.
 
-String _token(String uid, {int signedIn = 1000}) {
-  final exp = DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000;
+String _token(String uid, {int signedIn = 1000, bool expired = false}) {
+  final exp = DateTime.now().add(Duration(hours: expired ? -1 : 1)).millisecondsSinceEpoch ~/ 1000;
   final claims = jsonEncode({'sub': uid, 'exp': exp, 'auth_time': signedIn});
   return 'header.${base64Url.encode(utf8.encode(claims))}.signature';
 }
@@ -125,6 +125,13 @@ String? _of(HttpRequest request) {
   return (jsonDecode(utf8.decode(base64Url.decode(parts[1]))) as Map)['sub'] as String;
 }
 
+bool _expired(HttpRequest request) {
+  final parts = (request.headers.value('authorization') ?? '').split('.');
+  if (parts.length != 3) return false;
+  final exp = (jsonDecode(utf8.decode(base64Url.decode(parts[1]))) as Map)['exp'] as int;
+  return exp * 1000 < DateTime.now().millisecondsSinceEpoch;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final local = _Local();
@@ -139,8 +146,10 @@ void main() {
   late DateTime date; // Of the deletion that the server has now.
   var signedOff = false; // The server takes no sign-in of anybody.
   late List<String?> statusAsked;
+  var expiredSent = 0; // Requests with a token whose time is over.
   bool? pendingSaid; // Instead of what goes with the status.
   late void Function() onErase; // "Erase my account now" is accepted.
+  var onlyFirstQuestions = false; // The question right before erasing gets no answer.
   Completer<void>? holdStatus;
   void Function()? afterStatus; // Once, when an answer is on its way.
 
@@ -223,6 +232,7 @@ void main() {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       final response = request.response..persistentConnection = false;
+      if (_expired(request)) expiredSent++;
       if (request.uri.path == '/v1/users/deletion-status') {
         final uid = _of(request);
         statusAsked.add(uid);
@@ -232,7 +242,7 @@ void main() {
         afterStatus = null;
         final held = holdStatus;
         if (held != null) await held.future;
-        if (said == null) response.statusCode = 503;
+        if (said == null || onlyFirstQuestions && request.uri.hasQuery) response.statusCode = 503;
         if (signedOff) response.statusCode = 401;
         final pending = pendingSaid ?? said == 'pending_deletion';
         response.write(jsonEncode(
@@ -272,6 +282,8 @@ void main() {
       pendingSaid = null;
       onErase = () => standing[_asked] = 'pending';
       statusAsked = [];
+      expiredSent = 0;
+      onlyFirstQuestions = false;
       holdStatus = afterStatus = null;
       deletionAnswerClock = DateTime.now;
       local.apiBaseUrl = 'http://${server.address.host}:${server.port}/';
@@ -583,6 +595,94 @@ void main() {
       await tester.tap(find.text('Sign Out').last);
       await until(tester, () => session.uid == null && SharedPreferencesUtil().uid.isEmpty);
       await expectKept(tester, signedIn: null);
+    });
+
+    check('the token expired while the app slept: a new one is fetched before the last question', (tester) async {
+      standing[_asked] = null;
+      await ask(tester);
+      accept();
+      await until(tester, () => cleared);
+      standing[_asked] = 'pending';
+      // Between the answer that leads to the finishing page and its own question.
+      afterStatus = () => SharedPreferencesUtil().authToken = _token(_asked, expired: true);
+      await openApp(tester);
+      await until(tester, () => finished > 0);
+      expect((finished, shown), (1, 0));
+      expect(expiredSent, 0);
+      await expectErased(tester);
+    });
+
+    check('no last answer: the finishing page asks less and less often', (tester) async {
+      await ask(tester);
+      standing[_asked] = null;
+      accept();
+      await until(tester, () => cleared);
+      standing[_asked] = 'pending';
+      onlyFirstQuestions = true;
+      await openApp(tester);
+      await until(tester, () => find.byType(FinishPutOffDeletion).evaluate().isNotEmpty);
+      statusAsked.clear();
+      await until(tester, () => false, tries: 900, step: 200); // Three minutes.
+      expect(statusAsked.length, inInclusiveRange(8, 32), reason: 'every four seconds it would be 180');
+      expect((finished, shown), (0, 0));
+      await expectKept(tester);
+      onlyFirstQuestions = false;
+      await until(tester, () => finished > 0, step: 200);
+      expect(finished, 1);
+    });
+
+    for (final said in [_held, 'failed', 'some later status']) {
+      check('$said on the restore page: it is asked again every minute, never under the finger', (tester) async {
+        await ask(tester);
+        standing[_asked] = said;
+        accept();
+        await until(tester, () => cleared);
+        await openApp(tester);
+        await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+        await tester.pumpAndSettle();
+
+        // No answer leaves the page as it is.
+        standing[_asked] = null;
+        statusAsked.clear();
+        await tester.pump(putOffDeletionRepeat);
+        await until(tester, () => statusAsked.isNotEmpty);
+        await until(tester, () => false, tries: 100);
+        expect(find.byType(RestoreAccount), findsOneWidget);
+
+        // With a question open nothing is asked, and nothing changes.
+        standing[_asked] = 'pending';
+        await tester.tap(find.byKey(const Key('finish_deleting')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('finish_deleting_confirm')));
+        await tester.pumpAndSettle();
+        statusAsked.clear();
+        await tester.pump(putOffDeletionRepeat);
+        await until(tester, () => false, tries: 100);
+        expect(statusAsked, isEmpty);
+        expect(find.byType(RestoreAccount), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        await expectKept(tester);
+
+        await tester.pump(putOffDeletionRepeat);
+        await until(tester, () => finished > 0);
+        expect((finished, shown), (1, 0));
+        await expectErased(tester);
+      });
+    }
+
+    check('an unclear answer does not say that the account is back', (tester) async {
+      await drive(tester, () async {
+        final before = accountToDelete();
+        for (final (said, back) in [('some later status', false), ('billing_failed', true), ('cancelled', true)]) {
+          await SharedPreferencesUtil().saveStringList('pendingDeletionOwnerUids', [_asked]);
+          standing[_asked] = said;
+          final asked = accountToDelete();
+          await auth.checkAccountDeletion(refresh: true);
+          expectSync(accountToDelete() != asked, back, reason: said);
+        }
+        expectSync(accountToDelete().uid, before.uid);
+      });
     });
 
     check('erasing is not offered while nobody can say what it loses', (tester) async {

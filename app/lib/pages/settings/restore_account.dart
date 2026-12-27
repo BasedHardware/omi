@@ -21,6 +21,7 @@ class RestoreAccount extends StatefulWidget {
     required this.status,
     required this.onRestored,
     required this.onFinished,
+    this.askAgain,
     this.restore,
     this.finish,
     this.phone,
@@ -29,6 +30,9 @@ class RestoreAccount extends StatefulWidget {
   final AccountDeletionStatus status;
   final VoidCallback onRestored;
   final VoidCallback onFinished;
+
+  /// Asks the server again while a deletion waits for it. The answer may only change the page while it is `idle`.
+  final Future<void> Function(bool Function() idle)? askAgain;
   final Future<ApiResult<bool>> Function()? restore;
   final Future<ApiResult<bool>> Function()? finish;
   @visibleForTesting
@@ -43,6 +47,26 @@ class _RestoreAccountState extends State<RestoreAccount> {
   bool _restoring = true;
   bool _confirmFinish = false;
   bool _notUploaded = false;
+  Timer? _next;
+
+  /// Nothing the person asked for is under way or done, and no question to them is open.
+  bool _idle() => mounted && !_busy && (_next?.isActive ?? false) && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  @override
+  void initState() {
+    super.initState();
+    final askAgain = widget.askAgain;
+    if (askAgain == null) return;
+    _next = Timer.periodic(putOffDeletionRepeat, (_) {
+      if (deletionPutOff && _idle()) unawaited(askAgain(_idle));
+    });
+  }
+
+  @override
+  void dispose() {
+    _next?.cancel();
+    super.dispose();
+  }
 
   Future<void> _act(bool restoring) async {
     if (_busy) return;
@@ -71,12 +95,18 @@ class _RestoreAccountState extends State<RestoreAccount> {
           AuthService.instance.accountReturned(asked.uid);
           final restored = accountToDelete();
           await settleDeletedAccount(asked.uid, AccountStanding.active, phone: widget.phone);
-          if (mounted && accountToDelete() == restored) widget.onRestored();
+          if (mounted && accountToDelete() == restored) {
+            _next?.cancel();
+            widget.onRestored();
+          }
         } else {
           // An accepted deletion is finished on the phone, also when the page is gone. It checks the context itself.
           // ignore: use_build_context_synchronously
           await clearFinishedDeletion(page, asked, token: token);
-          if (stillHere()) widget.onFinished();
+          if (stillHere()) {
+            _next?.cancel();
+            widget.onFinished();
+          }
         }
       } else if (mounted && stillHere()) {
         OmiFeedback.error(context, restoring ? context.l10n.somethingWentWrong : context.l10n.deleteAccountFailed);
@@ -274,6 +304,15 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
     setState(() => _watch(newer, admits: true));
   }
 
+  /// Unlike [_retry] it leaves the page as it is when there is no answer.
+  Future<void> _askAgain(bool Function() idle) async {
+    final next = widget.check(refresh: true);
+    final result = await next;
+    if (!mounted || !idle() || result is! ApiSuccess<AccountDeletionStatus>) return;
+    setState(() => _watch(next));
+    if (opensAccount(result.data)) widget.onRestored();
+  }
+
   Future<void> _retry() async {
     final next = widget.check(refresh: true);
     setState(() => _watch(next));
@@ -303,6 +342,7 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
                 widget.onRestored();
               },
               onFinished: widget.onFinished,
+              askAgain: _askAgain,
             );
           }
           return Scaffold(
