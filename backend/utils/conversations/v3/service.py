@@ -3346,8 +3346,9 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
                 return
             failed = False
             try:
-                if await _process_leased(uid, row, token) == DELETION_WAIT:
-                    counts[DELETION_WAIT] = counts.get(DELETION_WAIT, 0) + 1
+                result = await _process_leased(uid, row, token)
+                if result == DELETION_WAIT or (result == NOT_BEGUN and not policy.awaiting_end_transcript(row)):
+                    counts[result] = counts.get(result, 0) + 1
                     return
             except models.BackfillNotesDeletionBlocked:
                 counts['account_deletion'] = 1
