@@ -3,6 +3,7 @@ package convwritestore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -18,13 +19,51 @@ import (
 // starred response uses that revision and Firestore's commit time, so it needs
 // no second read of the row, markers, entitlement, or photo collection.
 func (s *Polls) Edit(ctx context.Context, c apix.Call, e convwrite.Edit) (json.RawMessage, error) {
-	uid := c.Tenant()
-	before, err := s.load(ctx, c, e, e.Visibility == "" && !e.Unlink)
+	var before record
+	var committed time.Time
+	var err error
+	for attempt := 1; ; attempt++ {
+		before, err = s.load(ctx, c, e, e.Visibility == "" && !e.Unlink)
+		if err != nil {
+			return nil, err
+		}
+		committed, err = s.commitEdit(ctx, c, e, before)
+		if !retryConflict(err, attempt) {
+			break
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	fields := row{"starred": e.Starred}
+	if e.Visibility != "" {
+		return nil, (Redis{Client: s.Redis}).Visibility(ctx, c, e.ID, e.Visibility != "private")
+	}
+	if e.Unlink {
+		s.invalidate(ctx, c.Tenant())
+		return nil, nil
+	}
+	if e.Title != nil {
+		s.syncIndex(ctx, c, e.ID)
+	}
+	before.data["updated_at"] = committed
+	if s.Repeats {
+		asServed(before.data)
+	}
+	return s.Render(before.data, s.Clock.Now(), e.Title == nil)
+}
+
+// Restart from the guarded read only when Firestore rejected the commit.
+func retryConflict(err error, attempt int) bool {
+	var failure *docstore.CallError
+	return attempt < 3 && errors.As(err, &failure) && failure.Code == "FailedPrecondition"
+}
+
+func (s *Polls) commitEdit(ctx context.Context, c apix.Call, e convwrite.Edit, before record) (time.Time, error) {
+	uid := c.Tenant()
+	fields := row{}
 	switch {
+	case e.Starred != nil:
+		fields["starred"] = *e.Starred
 	case e.Title != nil:
 		fields = row{"structured.title": *e.Title, "user_title": *e.Title, "summary_due_at": nil}
 	case e.Visibility != "":
@@ -35,39 +74,33 @@ func (s *Polls) Edit(ctx context.Context, c apix.Call, e convwrite.Edit) (json.R
 	case e.Unlink:
 		fields = row{"calendar_event": nil}
 		if v, ok := before.data["calendar_event"]; ok && v == nil {
-			s.invalidate(ctx, uid)
-			return nil, nil
+			return time.Time{}, nil
 		}
 	}
-	committed, err := s.Docs.FencedCommitTime(ctx, c, uid, func(tx *docstore.Tx) error {
-		if e.Unlink {
-			return s.update(tx, uid, e.ID, fields, before)
-		}
-		return s.StageEdit(tx, uid, e.ID, fields, before.version)
+	return s.Docs.FencedCommitTime(ctx, c, uid, func(tx *docstore.Tx) error {
+		return s.update(tx, uid, e.ID, fields, before, e.Unlink)
 	})
-	if err != nil {
-		return nil, err
-	}
-	if e.Visibility != "" {
-		return nil, (Redis{Client: s.Redis}).Visibility(ctx, c, e.ID, e.Visibility != "private")
-	}
-	if e.Unlink {
-		s.invalidate(ctx, uid)
-		return nil, nil
-	}
-	if e.Title != nil {
-		s.syncIndex(ctx, c, e.ID)
-	} else {
-		before.data["starred"] = e.Starred
-	}
-	before.data["updated_at"] = committed
-	if s.Repeats {
-		asServed(before.data)
-	}
-	return s.Render(before.data, s.Clock.Now(), e.Title == nil)
 }
 
 func (s *Polls) load(ctx context.Context, c apix.Call, e convwrite.Edit, render bool) (record, error) {
+	for attempt := 1; ; attempt++ {
+		rec, err := s.checked(ctx, c, e, render)
+		if err != nil || !truthy(rec.data["is_locked"]) {
+			return rec, err
+		}
+		rec.version, err = s.unlock(ctx, c, e.ID, rec)
+		if retryConflict(err, attempt) {
+			continue
+		}
+		if err != nil {
+			return record{}, convwrite.ErrRecovery
+		}
+		rec.data["is_locked"] = false
+		return rec, nil
+	}
+}
+
+func (s *Polls) checked(ctx context.Context, c apix.Call, e convwrite.Edit, render bool) (record, error) {
 	uid, now := c.Tenant(), s.Clock.Now()
 	var rec record
 	var raw string
@@ -89,10 +122,6 @@ func (s *Polls) load(ctx context.Context, c apix.Call, e convwrite.Edit, render 
 		rec = record{data: data, version: version}
 		return nil
 	})
-	if err == nil && truthy(rec.data["is_locked"]) {
-		rec.version, err = s.unlock(ctx, c, e.ID, rec)
-		rec.data["is_locked"] = false
-	}
 	return rec, err
 }
 
@@ -114,10 +143,10 @@ func (s *Polls) unlock(ctx context.Context, c apix.Call, id string, rec record) 
 		if err != nil || found && !clearGate(fields, s.Clock.Now()) {
 			return convwrite.ErrRecovery
 		}
-		return s.update(tx, uid, id, patch, rec)
+		return s.update(tx, uid, id, patch, rec, true)
 	})
 	if err != nil {
-		return time.Time{}, convwrite.ErrRecovery
+		return time.Time{}, err
 	}
 	rec.data["home_source_version"] = patch["home_source_version"]
 	s.invalidate(ctx, uid)
@@ -195,10 +224,12 @@ func token() string { return strings.ReplaceAll(uuid.NewString(), "-", "") }
 
 // update_conversation may skip a receipt which is already dirty. Direct
 // reference updates (starred and visibility) always write both receipts.
-func (s *Polls) update(tx *docstore.Tx, uid, id string, fields row, rec record) error {
+func (s *Polls) update(tx *docstore.Tx, uid, id string, fields row, rec record, allowDirtySkip bool) error {
+	fields["home_list_transcript"] = docstore.DeleteField
+	fields["home_list_transcript_source_version"] = docstore.DeleteField
 	version := str(rec.data["home_source_version"])
 	parsed, err := uuid.Parse(version)
-	if !s.SkipDirty || id == "home_feed_control" || err != nil || parsed.Version() != 4 || parsed.Variant() != uuid.RFC4122 || strings.ReplaceAll(parsed.String(), "-", "") != version || rec.data["home_prepared_source_version"] == version {
+	if !allowDirtySkip || !s.SkipDirty || id == "home_feed_control" || err != nil || parsed.Version() != 4 || parsed.Variant() != uuid.RFC4122 || strings.ReplaceAll(parsed.String(), "-", "") != version || rec.data["home_prepared_source_version"] == version {
 		return s.StageEdit(tx, uid, id, fields, rec.version)
 	}
 	source, err := ref(uid, id)

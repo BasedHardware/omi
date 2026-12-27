@@ -12,7 +12,8 @@ import (
 type Edit struct {
 	Title                             *string
 	ID, Platform, Version, Visibility string
-	Starred, Unlink                   bool
+	Starred                           *bool
+	Unlink                            bool
 }
 
 // Guard failures preserve distinct Python responses.
@@ -38,7 +39,9 @@ func decodeEdit(in apix.Input, action string) (Edit, *apix.Error) {
 			issues = []apix.Issue{{Type: "enum", Loc: []any{"query", "value"}, Msg: "Input should be " + choices, Input: e.Visibility, Context: map[string]any{"expected": choices}}}
 		}
 	case "starred":
-		e.Starred, issues = apix.QueryBool(in, "starred")
+		var starred bool
+		starred, issues = apix.QueryBool(in, "starred")
+		e.Starred = &starred
 	}
 	if len(issues) > 0 {
 		return Edit{}, apix.Invalid(issues...)

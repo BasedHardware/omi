@@ -42,6 +42,11 @@ func editReader(clk clock.Clock, codec crypt.Codec, zones *rowfacts.ZoneCache) f
 				return time.Time{}, nil, err
 			}
 		}
+		// A star is user curation. Apply it before row preparation derives
+		// discarded, using the raw revision fenced by the eventual write.
+		if e.Starred != nil {
+			r.Fields["starred"] = *e.Starred
+		}
 		data, err := prepare(tx, uid, r, clk, codec, zones)
 		if err == nil && e.Title != nil {
 			// Prepare the new title from the same raw revision as the versioned patch.
