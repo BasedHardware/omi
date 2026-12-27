@@ -458,6 +458,45 @@ def test_a_repeated_request_replays_without_a_second_charge(monkeypatch):
     assert fake.names().count('void') == 1  # the voided invoice is left alone afterwards
 
 
+def test_old_offer_is_not_confirmed_after_a_different_monthly_plan_takes_effect(monkeypatch):
+    fake = _Stripe(monkeypatch)
+    ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+    # A later plan change replaces the price but leaves the earlier switch metadata.
+    fake.sub['items']['data'][0]['price'] = dict(MONTHLY_PRICE, id='price_um', unit_amount=2999)
+
+    with pytest.raises(ms.Refused, match='price_changed'):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-2')
+
+    assert fake.names().count('modify') == 1
+
+
+def test_retry_after_a_crash_before_void_only_finishes_the_void(monkeypatch, lock):
+    fake = _Stripe(monkeypatch, void_error=SystemExit())
+    with pytest.raises(SystemExit):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert fake.auto_advance() is False
+    lock.expire(ms.lock_key(UID), 0)  # the crashed worker never released its lock
+    fake.void_error = None
+    assert ms.try_acquire_lock(UID, 'attempt-2')
+    assert ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-2')['status'] == 'active'
+    assert fake.names().count('modify') == 1
+    assert fake.invoices['in_yearly']['status'] == 'void'
+
+
+def test_second_tap_cannot_acquire_the_lock_during_the_charge(monkeypatch):
+    fake = _Stripe(monkeypatch)
+
+    def charge(sub_id, **params):
+        assert not ms.try_acquire_lock(UID, 'attempt-2')
+        return fake.modify(sub_id, **params)
+
+    monkeypatch.setattr(ms.stripe.Subscription, 'modify', charge)
+    assert ms.try_acquire_lock(UID, 'attempt-1')
+    ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+    assert fake.names().count('modify') == 1
+
+
 def test_a_failed_void_still_reports_the_switch_and_the_replay_voids_it(monkeypatch):
     fake = _Stripe(monkeypatch, void_error=stripe.error.APIConnectionError('down'))
 

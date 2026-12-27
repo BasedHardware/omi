@@ -447,6 +447,8 @@ def switch(
         raise Refused('disabled')
     sub = stripe.Subscription.retrieve(subscription_id).to_dict()
     if already_switched(sub, uid):
+        if _price_id(sub) != price_id:
+            raise Refused('price_changed')
         try:
             void_superseded(sub)
         except Exception as error:  # noqa: BLE001 - the invoice.paid webhook retries the void
