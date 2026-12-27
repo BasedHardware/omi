@@ -14,8 +14,8 @@ from google.cloud.firestore import Client
 from config import listen_producer_wait, listen_reconnect
 from database import conversations, listen_batch_reconnect, recording_sessions, server_batch_audio
 from routers.listen import conversations as listen
-from tests.unit.test_conversation_quiet_finalization import NOW, ROW, store  # noqa: F401
-from tests.unit.test_listen_batch_reconnect_grace import batch, claim  # noqa: F401
+from tests.unit.test_conversation_quiet_finalization import NOW, ROW, store as store
+from tests.unit.test_listen_batch_reconnect_grace import batch as batch, claim
 from tests.unit.test_listen_generation_limit import setup_rotation
 from utils.conversations import lifecycle, typesense_index
 
@@ -29,14 +29,26 @@ async def finish_cleanup():
         assert not pending
 
 
-async def reject(monkeypatch):
+async def timeout_split(monkeypatch):
     rotation = await setup_rotation(monkeypatch)
+    host = rotation[0].host
+    host.state.last_audio_received_time = None
+    host.wait = AsyncMock(side_effect=[False, True])
+    monkeypatch.setenv('LISTEN_LIFECYCLE_EPOCH', 'off')
+    monkeypatch.setattr(
+        listen, 'decide_lifecycle_action', lambda **_: listen.ConversationLifecycleAction.process_and_create_new
+    )
+    return rotation
+
+
+async def reject(monkeypatch):
+    rotation = await timeout_split(monkeypatch)
     monkeypatch.setattr(listen, 'server_batch_capture_compatible', lambda *_: False)
     return rotation
 
 
 async def test_split_switches_without_waiting_for_either_rejected_row(monkeypatch):
-    controller, current, sealed, calls, written, harness = await setup_rotation(monkeypatch)
+    controller, current, sealed, calls, written, harness = await timeout_split(monkeypatch)
     monkeypatch.setattr(listen, 'server_batch_capture_compatible', lambda *_: len(written) == 3)
     release = asyncio.Event()
     call = controller.host.persistence.call
@@ -48,7 +60,7 @@ async def test_split_switches_without_waiting_for_either_rejected_row(monkeypatc
 
     controller.host.persistence.call = delay
     try:
-        await asyncio.wait_for(controller._rotate_recording(current), timeout=2)
+        await asyncio.wait_for(controller.lifecycle_loop(), timeout=2)
         assert sealed == [current] and controller.host.state.current_conversation_id == written[2]['id']
         assert not harness.deleted
     finally:
@@ -63,7 +75,7 @@ async def test_split_switches_without_waiting_for_either_rejected_row(monkeypatc
 async def test_rejection_outside_split(monkeypatch, entry):
     controller, current, _, calls, written, harness = await reject(monkeypatch)
     host = controller.host
-    controller._continuation = AsyncMock(return_value=None)
+    monkeypatch.setattr(controller, '_continuation', AsyncMock(return_value=None))
     if entry in ('connect', 'phone'):
         host.state.current_conversation_id = None
         host.client_conversation_id = 'phone-id' if entry == 'phone' else None
@@ -107,7 +119,7 @@ async def test_cancelled_split_finishes_removal_even_for_late_commit(monkeypatch
         return await call(fn, *args, **kwargs)
 
     controller.host.persistence.call = delay
-    task = asyncio.create_task(controller._rotate_recording(current))
+    task = asyncio.create_task(controller.lifecycle_loop())
     try:
         await asyncio.wait_for(blocked.wait(), timeout=2)
         assert task.cancel()
@@ -143,7 +155,7 @@ async def test_binding_is_not_proof_this_call_created_the_row(monkeypatch, bindi
         return await call(fn, *args, **kwargs)
 
     controller.host.persistence.call = rebound
-    await controller._rotate_recording(current)
+    await controller.lifecycle_loop()
     await finish_cleanup()
     assert not calls['close_server_batch_audio'] and not harness.deleted
     assert harness.pointer == current
@@ -154,12 +166,10 @@ async def test_returning_phone_gets_answer_during_failed_timeout_split(monkeypat
     assert claim(batch, 'holder') == 'claimed'
     controller, current, _, _, written, harness = await reject(monkeypatch)
     host = controller.host
-    controller._batch_producer_tokens[current] = 'holder'
+    monkeypatch.setattr(controller, 'batch_producer_token', lambda cid: 'holder' if cid == current else None)
     monkeypatch.setenv('LISTEN_BATCH_RECONNECT_ENABLED', 'true')
     host.request.websocket.headers = {'user-agent': 'Dart/3.12'}
     host.receiver = SimpleNamespace(silence=lambda: listen_producer_wait.SILENT_SECONDS)
-    monkeypatch.setenv('LISTEN_LIFECYCLE_EPOCH', 'off')
-    monkeypatch.setattr(listen, 'poll_calendar', AsyncMock())
     controller.clock = lambda: NOW
     release = asyncio.Event()
     call = host.persistence.call
@@ -170,17 +180,11 @@ async def test_returning_phone_gets_answer_during_failed_timeout_split(monkeypat
         polls.append(seconds)
         return len(polls) > 2
 
-    async def read(cid, site):
-        return deepcopy(batch.rows[ROW])
-
-    plan = controller._lifecycle_plan
-
-    async def first_split(cid, row):
-        if len(polls) == 1:
-            return listen._LifecyclePlan(listen.ConversationLifecycleAction.process_and_create_new, row)
-        return await plan(cid, row)
-
     async def delay(fn, *args, **kwargs):
+        if fn is conversations.get_conversation and args[1] == current:
+            return deepcopy(batch.rows[ROW])
+        if fn is listen_batch_reconnect.renew:
+            return fn('synthetic', 'old', 'recording-old', *args[3:], firestore_client=batch, **kwargs)
         if fn is lifecycle.create_in_progress_conversation and len(written) == 1:
             asked.append(asyncio.get_running_loop().time())
             assert (
@@ -208,8 +212,6 @@ async def test_returning_phone_gets_answer_during_failed_timeout_split(monkeypat
         return await call(fn, *args, **kwargs)
 
     host.wait = wait
-    monkeypatch.setattr(controller, '_read_lifecycle_row', read)
-    monkeypatch.setattr(controller, '_lifecycle_plan', first_split)
     host.persistence.call = delay
     try:
         await asyncio.wait_for(controller.lifecycle_loop(), timeout=4)
@@ -228,7 +230,7 @@ async def test_rejected_batch_row_uses_transactional_content_checks(monkeypatch,
     if os.environ.get('FIRESTORE_EMULATOR_HOST', '').rpartition(':')[0] not in ('127.0.0.1', 'localhost', '[::1]'):
         pytest.skip('requires a loopback Firestore emulator')
     delete = lifecycle.delete_empty_recording_conversation
-    controller, current, _, _, written, _ = await setup_rotation(monkeypatch)
+    controller, _, _, _, written, _ = await timeout_split(monkeypatch)
     monkeypatch.setattr(lifecycle, 'delete_empty_recording_conversation', delete)
     monkeypatch.setattr(conversations, 'delete_conversation_photos', lambda *_: None)
     monkeypatch.setattr(recording_sessions, 'invalidate_people_stats_cache', lambda *_: None)
@@ -270,7 +272,7 @@ async def test_rejected_batch_row_uses_transactional_content_checks(monkeypatch,
 
     controller.host.persistence.call = persist
     try:
-        await controller._rotate_recording(current)
+        await controller.lifecycle_loop()
         await finish_cleanup()
         assert len(written) == 2 and controller.host.state.current_conversation_id == written[1]['id']
         data = written[0]
