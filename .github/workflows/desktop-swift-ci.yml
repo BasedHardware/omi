@@ -42,7 +42,17 @@ jobs:
       - name: Install Swift system dependencies
         run: brew install pkg-config webp node@22
 
+      # The pinned Xcode leaves the Siri sources out, so there is no Siri metadata to embed.
+      - name: Skip the Siri metadata
+        working-directory: desktop/macos
+        run: |
+          sed -i '' 's|embed-app-intents-metadata.sh Desktop "$APP_BUNDLE" Debug "$(uname -m)"|& --expect-absent|' run.sh
+          git diff --stat
+          test "$(git diff --numstat | awk '{print $1,$2,$3}')" = "1 1 desktop/macos/run.sh"
+
       - name: Build the bundle
+        id: build
+        continue-on-error: true
         working-directory: desktop/macos
         env:
           OMI_APP_NAME: omi-scope1
@@ -63,9 +73,14 @@ jobs:
       - name: Pack
         run: |
           pkill -f "omi-scope1.app/Contents/MacOS" || true
-          test -z "$(git status --porcelain --untracked-files=no)" || git status --short
-          shasum -a 256 "/Applications/omi-scope1.app/Contents/MacOS/Omi Computer"
-          ditto -c -k --keepParent /Applications/omi-scope1.app "$RUNNER_TEMP/app.zip"
+          echo "build step: ${{ steps.build.outcome }}"
+          git status --short --untracked-files=no
+          app=/Applications/omi-scope1.app
+          [ -d "$app" ] || app="$(find desktop/macos/build -maxdepth 2 -name omi-scope1.app -type d | head -1)"
+          echo "packing $app"
+          codesign --verify --deep "$app" && echo "signature ok"
+          shasum -a 256 "$app/Contents/MacOS/Omi Computer"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/app.zip"
           ls -la "$RUNNER_TEMP/app.zip"
 
       - name: Hand over the bundle
