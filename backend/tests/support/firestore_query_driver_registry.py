@@ -72,6 +72,7 @@ from utils.memory.index_window_cursor import (
     encode_cursor as encode_memory_window_cursor,
     query_scope as memory_window_scope,
 )
+from database import merged_sources
 from database.folders import FirestoreFolders
 from database.action_items import FirestoreActionItems
 from database.goals import FirestoreGoals
@@ -5896,7 +5897,7 @@ for _entry in (
     DriverEntry(
         'database.merged_sources.listed_by_a_living',
         base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
-        domains={'tx': [None, ref_transaction()]},
+        domains={'tx': [None, ref_transaction()], 'lists': [merged_sources.LISTS, merged_sources.NAMES]},
     ),
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',
