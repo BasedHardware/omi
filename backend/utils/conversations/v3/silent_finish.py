@@ -9,7 +9,7 @@ from database.conversation_disclosure import (
 )
 from database.go_conversation_purge import stored_cloud_sync
 from utils.conversations.deterministic_minimum import fallback_title, first_sentence, truncate_on_word_boundary
-from utils.conversations.v3 import outline, policy
+from utils.conversations.v3 import outline, planner, policy
 from utils.conversations.v3.live import FINISH_WINDOW_FIELD
 
 
@@ -42,11 +42,23 @@ def rows_for_sources(uid, recordings, existing, planned):
             continue
         purpose = 'v3-transcript-unavailable' if unavailable else 'v3-silent-finish'
         cid = source.get(FINISH_WINDOW_FIELD) or str(uuid5(NAMESPACE_URL, f'{purpose}:{uid}:{rid}'))
-        prior = existing.get(cid)
-        if prior or source.get('claims'):
+        prior = _claimed_notice(rid, source, existing)
+        if prior:
+            if (not unavailable and not (binding or source.get('v3_manual_finish_empty'))) or source.get('has_content'):
+                continue
+            cid = prior['id']
+        elif cid in existing or source.get('claims'):
             continue
         start, end = source['started_at'], source['finished_at']
         if end < start:
+            continue
+        pieces, files = (
+            planner.recording_audio(rid, source, start, end, [(start, end)], {}) if unavailable else ([], [])
+        )
+        if prior:
+            refreshed = _refresh_notice(prior, source, rid, unavailable, binding, pieces, files)
+            if refreshed:
+                rows.append(refreshed)
             continue
         rows.append(
             {
@@ -87,7 +99,8 @@ def rows_for_sources(uid, recordings, existing, planned):
                     else {'structured': {'title': NO_SPEECH_TITLE}}
                 ),
                 'transcript_segments': [],
-                'recording_pieces': [],
+                'recording_pieces': pieces,
+                **({'audio_files': files} if files else {}),
                 'v3_recording_ids': [rid],
                 '_v3_claims': {rid: [{'start': start, 'end': end}]},
                 'discarded': False,
@@ -123,6 +136,83 @@ def mark_recovered_sources(recordings, existing):
 def recovered_text(lines, recordings):
     rid = lines[0]['conversation_id']
     return recordings[rid].get('_v3_recovering_text') and all(line['conversation_id'] == rid for line in lines)
+
+
+def _claimed_notice(rid, source, existing):
+    """Only the sole reciprocal claim identifies the old placeholder."""
+    claims = source.get('claims') or ()
+    if len(claims) != 1 or source.get('deleted_spans') or source.get('sync_merged_from'):
+        return None
+    claim = claims[0]
+    cid = claim.get('conversation_id')
+    prior = existing.get(cid)
+    if (
+        not prior
+        or prior.get('id') != cid
+        or prior.get('v3_derived') is not True
+        or source.get('sync_merged_into')
+        or prior.get('v3_transcript_unavailable') is not True
+        or prior.get('v3_recording_ids') != [rid]
+        or not prior.get('terminal_no_derived_effects')
+        or any(
+            prior.get(k)
+            for k in ('deleted', 'discarded', 'is_locked', 'v3_manual_cut_at', '_v3_protected', 'transcript_segments')
+        )
+        or not source.get('finished_at')
+        or not claim.get('end')
+        or not claim.get('start') == prior.get('started_at') == source.get('started_at')
+        or claim['end'] != prior.get('finished_at')
+        or claim['end'] > source['finished_at']
+        or any(
+            prior.get(k)
+            for k in (
+                'sync_merged_into',
+                'sync_merged_from',
+                'deleted_spans',
+                'v3_audio_purge_pending',
+                'v3_audio_erased',
+            )
+        )
+    ):
+        return None
+    return prior
+
+
+def extended_notice(window, recordings, existing, used):
+    """Late words may lie entirely past the old seal."""
+    rid = window['lines'][0]['conversation_id']
+    source = recordings[rid]
+    prior = _claimed_notice(rid, source, existing)
+    if (
+        prior
+        and prior['id'] not in used
+        and prior['finished_at'] <= window['lines'][0]['start'] < window['lines'][-1]['end'] <= source['finished_at']
+    ):
+        return prior
+    return None
+
+
+def _refresh_notice(prior, source, rid, unavailable, binding, pieces, files):
+    """Reuse the claim when audio arrives or the worker resolves a new seal without text."""
+    if prior.get('user_title') or prior.get('user_overview') or prior.get('v3_notes_written'):
+        return None
+    row = dict(prior)
+    row['finished_at'] = source['finished_at']
+    if unavailable:
+        row['v3_transcript_unavailable_revision'] = source['record_upload_revision']
+        if files:
+            row.update(recording_pieces=pieces, audio_files=files)
+    else:
+        row.pop('v3_transcript_unavailable', None)
+        row.pop('v3_transcript_unavailable_revision', None)
+        row['structured'] = {'title': NO_SPEECH_TITLE}
+        if binding:
+            row[policy.NATIVE_MANUAL_BINDING] = binding
+    if row == prior:
+        return None
+    row['_v3_claims'] = {rid: [{'start': source['started_at'], 'end': source['finished_at']}]}
+    row['sync_content_revision'] = int(prior.get('sync_content_revision') or 0) + 1
+    return row
 
 
 def recovery_outline(group, tz):

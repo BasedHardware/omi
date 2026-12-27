@@ -1415,11 +1415,13 @@ async def _plan_projection(
                 and (not window['finished'] or window.get('_defer_lock', False))
             )
             excluded = used | locked_ids if deferred_lock else used
-            prior = existing.get(window.get('existing_id')) or (
-                None
-                if window.get(locked_append.CONTINUATION_FIELD)
-                else _match(window, existing, excluded, preferred=preferred)
-            )
+            prior = existing.get(window.get('existing_id'))
+            if not prior and not window.get(locked_append.CONTINUATION_FIELD):
+                if recovering_text:
+                    prior = silent_finish.extended_notice(window, recordings, existing, excluded)
+                    if prior:
+                        window['_absorbed_late'] = True
+                prior = prior or _match(window, existing, excluded, preferred=preferred)
             if live and window.get('_outline_failed') and not (prior or {}).get('_v3_protected'):
                 # A repair never replaces windows with the fallback outline's failed tiles; retry later.
                 raise Conflict('rederive_live_outline_failed')

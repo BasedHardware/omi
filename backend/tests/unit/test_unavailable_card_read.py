@@ -232,3 +232,26 @@ def test_historical_summary_never_takes_a_marked_card(pair, monkeypatch):
         historical_summary.open_summary(UID, 'visible')
     assert denied.value.status_code == 409
     admit.assert_not_called()
+
+
+def test_notice_playback_requires_current_claim(pair):
+    from utils.conversations.v3 import audio, planner
+
+    card, source = pair
+    start, end = card['started_at'], card['finished_at']
+    source['private_cloud_sync_enabled'] = True
+    source['audio_files'] = [
+        {'id': 'saved', 'started_at': start, 'duration': 3, 'chunk_timestamps': [start.timestamp()]}
+    ]
+    card['recording_pieces'], card['audio_files'] = planner.recording_audio(
+        'source', source, start, end, [(start, end)], {}
+    )
+    view = audio.playback_snapshot(UID, card)
+    (part,) = view['_v3_playback_parts']
+    assert part['recording_id'] == 'source' and part['source']['id'] == 'saved'
+    assert part['intervals'] == [(0.0, min(3.0, (end - start).total_seconds()))]
+    source['private_cloud_sync_enabled'] = False
+    assert 'source' not in audio.playback_snapshot(UID, card)['_v3_playback_parts'][0]
+    source['private_cloud_sync_enabled'] = True
+    source['claims'] = []
+    assert 'source' not in audio.playback_snapshot(UID, card)['_v3_playback_parts'][0]

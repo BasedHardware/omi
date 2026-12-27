@@ -15,7 +15,6 @@ const (
 	unavailable         = "v3_transcript_unavailable"
 	unavailableRevision = "v3_transcript_unavailable_revision"
 	finishCheck         = "v3_finish_copy_check"
-	maxFinishChecks     = 3
 )
 
 // A negative transcription result is not evidence of silence. Scope the
@@ -93,7 +92,7 @@ func unavailableUpdate(row session.Session, m rules.AssignmentRow, now time.Time
 		check = nil
 	}
 	count := value[int64](check, "attempts")
-	if count < 0 || count > maxFinishChecks || (attempt == 0 && count == maxFinishChecks) {
+	if count < 0 || count == math.MaxInt64 || (attempt == 0 && count >= session.InitialFinishChecks && now.Before(value[time.Time](check, "retry_at"))) {
 		return 0, nil
 	}
 	observed, request := finishTimes(m, check, now)
@@ -120,6 +119,8 @@ func unavailableUpdate(row session.Session, m rules.AssignmentRow, now time.Time
 
 	return result, map[string]any{finishCheck: map[string]any{
 		"revision": rev, "sealed_at": seal, "observed_at": observed, "requested_at": request, "content_revision": value[int64](m, "sync_content_revision"), "attempts": count,
+		// Keep the attempt monotonic so a late worker cannot confirm a newer reservation.
+		"retry_at": now.Add(time.Hour),
 	}}
 }
 
@@ -157,4 +158,17 @@ func (w RecordWriter) noticeSource(tx *docstore.Tx, row session.Session) (rules.
 		return nil, err
 	}
 	return m, nil
+}
+
+// A new upload can supersede an older notice before the transcript or
+// definitive Finish arrives. Neither marker belongs on the resolved source.
+func clearUnavailable(stored, fields map[string]any) bool {
+	_, flag := stored[unavailable]
+	_, revision := stored[unavailableRevision]
+	if !flag && !revision {
+		return false
+	}
+	fields[unavailable] = docstore.DeleteField
+	fields[unavailableRevision] = docstore.DeleteField
+	return true
 }

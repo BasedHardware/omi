@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -99,6 +101,12 @@ func TestUnavailableDeletionWins(t *testing.T) {
 }
 
 func TestUnavailableLateWords(t *testing.T) {
+	t.Run("original", func(t *testing.T) { lateNoticeWords(t, false) })
+	t.Run("resealed", func(t *testing.T) { lateNoticeWords(t, true) })
+}
+
+func lateNoticeWords(t *testing.T, reseal bool) {
+	t.Helper()
 	f := pendingFinish(t, true)
 	end := time.Unix(recordCapture+15, 0).UTC()
 	f.edit("recording", map[string]any{"finished_at": end, "v3_native_manual_stop": map[string]any{"job_id": f.finish.JobID, "revision": 1, "finished_at": end}})
@@ -106,6 +114,11 @@ func TestUnavailableLateWords(t *testing.T) {
 	finishLap(t, f)
 	if f.recording()["v3_transcript_unavailable"] != true {
 		t.Fatal("notice missing")
+	}
+	if reseal {
+		f.edit("recording", map[string]any{"record_upload_revision": 2})
+		f.ranges[0].Revision = 2
+		f.finish.UploadRevision = 2
 	}
 	later := recordAdmission(f.audio, sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish})
 	later.Chunks[0].Capture = recordCapture + 9
@@ -179,5 +192,51 @@ func TestUnavailableStillWaiting(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestUnavailableBackoff(t *testing.T) {
+	f := pendingFinish(t, true)
+	f.runtime.finishChecks = newFinishChecks(prometheus.NewRegistry())
+	calls := 0
+	f.runtime.finishCopies = checkFinishCopies(func(_ []session.Chunk) ([]bool, error) {
+		calls++
+		if calls <= 3 {
+			return nil, context.DeadlineExceeded
+		}
+		return []bool{true}, nil
+	})
+	for range 3 {
+		f.runtime.finishCursor = sessionstore.FinishCursor{}
+		if err := f.runtime.repairFinishes(t.Context()); err == nil {
+			t.Fatal("expected lookup failure")
+		}
+	}
+	finishLap(t, f)
+	if calls != 3 || f.recording()["v3_transcript_unavailable"] != nil {
+		t.Fatal("retry was not delayed", calls)
+	}
+	check, ok := f.recording()["v3_finish_copy_check"].(map[string]any)
+	if !ok {
+		t.Fatal("missing inspection record")
+	}
+	check["retry_at"] = time.Now().UTC().Add(-time.Minute)
+	f.edit("recording", map[string]any{"v3_finish_copy_check": check})
+	finishLap(t, f)
+	if calls != 4 || f.recording()["v3_transcript_unavailable"] != true {
+		t.Fatal("healthy retry did not issue notice", calls)
+	}
+	for outcome, n := range map[string]float64{"error": 2, "backoff": 1, "copies_present": 1, "copy_missing": 0} {
+		checkSessionFailures(t, f.runtime.finishChecks.WithLabelValues(outcome), n)
+	}
+}
+
+func TestUnavailableSupersededBySilentFinish(t *testing.T) {
+	f := legacySilence(t, false, true)
+	f.edit("recording", map[string]any{"v3_transcript_unavailable": true, "v3_transcript_unavailable_revision": 1})
+	finishLap(t, f)
+	row := f.recording()
+	if row["v3_manual_end"] != true || row["record_transcription_empty"] == nil || row["v3_transcript_unavailable"] != nil || row["v3_transcript_unavailable_revision"] != nil {
+		t.Fatal("confirmed silence did not retire notice")
 	}
 }

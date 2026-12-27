@@ -235,3 +235,79 @@ async def test_recovered_speech_does_not_merge_into_a_nearby_upload(strict, monk
     assert second['v3_recording_ids'] == ['next']
     for row in first, second:
         _check_recovered(row)
+
+
+@pytest.mark.asyncio
+async def test_words_after_the_original_end_replace_the_notice(strict, monkeypatch):
+    source = _source(strict)
+    source['finished_at'] = T0 + timedelta(seconds=6)
+    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=1)) == 'committed'
+    (prior,) = derived(strict)
+    source = strict.rows[path('r')]
+    source.pop('v3_transcript_unavailable')
+    source.pop('v3_transcript_unavailable_revision')
+    source.update(
+        finished_at=T0 + timedelta(seconds=15),
+        transcript_segments=[dict(speech(1)[0], start=10.25, end=13.75)],
+        has_content=True,
+        v3_pending=True,
+    )
+    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=2)) == 'committed'
+    (card,) = derived(strict)
+    assert card['id'] == prior['id'] and not card.get('v3_transcript_unavailable')
+    assert card['transcript_segments'][0]['text'].strip() == speech(1)[0]['text'].strip()
+    assert card['finished_at'] >= T0 + timedelta(seconds=13.75)
+    assert any(
+        claim['conversation_id'] == card['id'] and claim['end'] >= T0 + timedelta(seconds=13.75)
+        for claim in strict.rows[path('r')]['claims']
+    )
+
+
+@pytest.mark.asyncio
+async def test_unavailable_claim_preserves_playable_audio(strict, monkeypatch):
+    source = _source(strict)
+    source['audio_files'] = [
+        {
+            'id': 'saved',
+            'started_at': T0 - timedelta(seconds=2),
+            'duration': 200,
+            'chunk_timestamps': [T0.timestamp() - 2],
+        }
+    ]
+    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=1)) == 'committed'
+    (card,) = derived(strict)
+    (alias,) = card['audio_files']
+    assert alias['recording_file_id'] == 'saved' and alias['recording_id'] == 'r'
+    assert card['recording_pieces'] == [{'recording_id': 'r', 'audio_file_id': 'saved', 'start': 2.0, 'end': 60.0}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['silent', 'unavailable', 'audio'])
+async def test_new_seal_or_late_audio_reuses_the_only_notice(strict, monkeypatch, change):
+    _source(strict)
+    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=1)) == 'committed'
+    (old,) = derived(strict)
+    source = strict.rows[path('r')]
+    if change == 'audio':
+        source['audio_files'] = [dict(id='saved', started_at=T0, duration=3, chunk_timestamps=[T0.timestamp()])]
+    else:
+        source.update(record_upload_revision=3, record_sealed_at=T0.timestamp() + 90)
+        if change == 'silent':
+            source.pop('v3_transcript_unavailable')
+            source.pop('v3_transcript_unavailable_revision')
+            source.update(v3_manual_end=True, v3_manual_finish_empty=True)
+        else:
+            source['v3_transcript_unavailable_revision'] = 3
+    for _ in range(2):
+        strict.rows[path('r')]['v3_pending'] = True
+        assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=2)) == 'committed'
+        (card,) = derived(strict)
+        assert old['id'] == card['id']
+        if change == 'silent':
+            assert card['structured']['title'] == 'No speech detected'
+            assert 'v3_transcript_unavailable' not in card
+            assert 'v3_transcript_unavailable_revision' not in card
+        else:
+            assert unavailable_card(card, strict.rows[path('r')])
+            if change == 'audio':
+                assert card['recording_pieces'][0]['audio_file_id'] == 'saved'

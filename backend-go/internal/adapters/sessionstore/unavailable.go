@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -30,12 +31,13 @@ type finishCopy struct {
 	unknown   bool
 }
 
+var errFinishTooLarge = errors.New("recording exceeds finish inspection limit")
 var errFinishChanged = errors.New("recording changed during copy check")
 
 // ReportUnavailable never updates a chunk, releases custody or settles a lease.
 // No SQL lock spans an object lookup. A second snapshot fences a concurrent
 // upload, late result, privacy change or replacement of any part of the recording.
-func (s *Store) ReportUnavailable(ctx context.Context, a queue.Admitting, target FinishTarget, now time.Time, w UnavailableWriter, copies CopyLookup) (string, error) {
+func (s *Store) ReportUnavailable(ctx context.Context, a queue.Admitting, target FinishTarget, now time.Time, w UnavailableWriter, copies CopyLookup) (outcome string, reportErr error) {
 	if err := a.Err(); err != nil {
 		return "", err
 	}
@@ -44,6 +46,9 @@ func (s *Store) ReportUnavailable(ctx context.Context, a queue.Admitting, target
 	}
 	var before []finishCopy
 	var attempt int64
+	defer func() {
+		outcome, reportErr = finishOutcome(outcome, reportErr, attempt)
+	}()
 	err := s.inspectRecording(ctx, a, target, now, func(permit queue.Admitting, row session.Session, parts []finishCopy) error {
 		before = parts
 		var err error
@@ -66,7 +71,7 @@ func (s *Store) ReportUnavailable(ctx context.Context, a queue.Admitting, target
 	if len(present) != len(chunks) {
 		return "", errFinishChanged
 	}
-	outcome := "copies_present"
+	outcome = "copies_present"
 	if len(chunks) != len(before) || slices.Contains(present, false) {
 		outcome = "copy_missing"
 	}
@@ -83,6 +88,24 @@ func (s *Store) ReportUnavailable(ctx context.Context, a queue.Admitting, target
 		return "", err
 	}
 	return outcome, nil
+}
+
+func finishOutcome(outcome string, err error, attempt int64) (string, error) {
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.Is(err, errFinishTooLarge):
+		return "too_large", queue.ErrDeferred
+	case errors.As(err, &pgErr) && pgErr.Code == "55P03":
+		return "busy", queue.ErrDeferred
+	case errors.Is(err, errFinishChanged) || (err == nil && outcome == "" && attempt > 0):
+		return "changed", queue.ErrDeferred
+	case err != nil && attempt >= session.InitialFinishChecks:
+		return "backoff", err
+	case err != nil:
+		return "error", err
+	default:
+		return outcome, nil
+	}
 }
 
 // The owner lock stabilizes the set of sessions. Take their locks in the same
@@ -110,7 +133,7 @@ func (s *Store) inspectRecording(ctx context.Context, a queue.Admitting, t Finis
 		return err
 	}
 	if len(ids) > copyChecks {
-		return errFinishChanged
+		return errFinishTooLarge
 	}
 	if !slices.Contains(ids, t.ID) {
 		return nil
@@ -153,7 +176,7 @@ func inspectParts(ctx context.Context, tx pgx.Tx, a queue.Admitting, t FinishTar
 		return err
 	}
 	if len(parts) > copyChecks {
-		return errFinishChanged
+		return errFinishTooLarge
 	}
 	if !unknown {
 		return nil

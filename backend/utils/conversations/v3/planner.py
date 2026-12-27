@@ -836,6 +836,33 @@ def _apply_capture_time_provenance(
     return all_untrusted, sources
 
 
+def recording_audio(rid, recording, left, right, spans, occupied):
+    """Only alias the portions of this recording already assigned to this card."""
+    pieces, files = [], []
+    for af in recording.get('audio_files') or []:
+        origin = playback_origin(af, recording)
+        duration = float(af.get('duration') or 0)
+        blocked = occupied.get('files', {}).get(af['id'], ())
+        file_pieces = []
+        for start_at, end_at in spans:
+            a = max(0.0, (max(left, start_at) - origin).total_seconds())
+            b = min(duration, (min(right, end_at) - origin).total_seconds())
+            file_pieces.extend(_unowned_spans(a, b, blocked))
+        if file_pieces:
+            pieces.extend(
+                {'recording_id': rid, 'audio_file_id': af['id'], 'start': a, 'end': b} for a, b in file_pieces
+            )
+            files.append(
+                {
+                    **af,
+                    'id': str(uuid5(NAMESPACE_URL, rid + ':' + af['id'])),
+                    'recording_id': rid,
+                    'recording_file_id': af['id'],
+                }
+            )
+    return pieces, files
+
+
 def build(
     uid,
     window,
@@ -899,27 +926,9 @@ def build(
             if left == right and not any(a <= left < b for a, b in blocked_claims):
                 spans = [(left, right)]
         claims[rid] = [{'start': a, 'end': b} for a, b in spans]
-        for af in recording.get('audio_files') or []:
-            origin = playback_origin(af, recording)
-            duration = float(af.get('duration') or 0)
-            blocked = occupied.get('files', {}).get(af['id'], ())
-            file_pieces = []
-            for start_at, end_at in spans:
-                a = max(0.0, (max(left, start_at) - origin).total_seconds())
-                b = min(duration, (min(right, end_at) - origin).total_seconds())
-                file_pieces.extend(_unowned_spans(a, b, blocked))
-            if file_pieces:
-                pieces.extend(
-                    {'recording_id': rid, 'audio_file_id': af['id'], 'start': a, 'end': b} for a, b in file_pieces
-                )
-                files.append(
-                    {
-                        **af,
-                        'id': str(uuid5(NAMESPACE_URL, rid + ':' + af['id'])),
-                        'recording_id': rid,
-                        'recording_file_id': af['id'],
-                    }
-                )
+        audio, aliases = recording_audio(rid, recording, left, right, spans, occupied)
+        pieces.extend(audio)
+        files.extend(aliases)
     if existing is not None and retained:
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.

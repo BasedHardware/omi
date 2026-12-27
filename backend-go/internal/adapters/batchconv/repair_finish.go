@@ -90,6 +90,9 @@ func finishPatch(m, next rules.AssignmentRow, revision int64) map[string]any {
 			fields[key] = wireValue(v)
 		}
 	}
+	if fields["v3_manual_end"] == true {
+		clearUnavailable(m, fields)
+	}
 	return fields
 }
 
