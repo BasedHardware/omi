@@ -1319,7 +1319,7 @@ _add(
     DriverEntry(
         'database.calendar_meetings.list_meetings',
         base={'uid': UID},
-        domains={'start_date': [None, T0], 'end_date': [None, T1]},
+        domains={'start_date': [None, T0], 'end_date': [None, T1], 'newest_first': [False, True]},
         neutrals={'limit': _LIMIT},
     )
 )

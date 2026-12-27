@@ -41,13 +41,12 @@ class Stop(Event):
 def spend_a_day(monkeypatch, clock, *, replicas=1, save_usd=0.004, restart_after=None, stop_usd=None):
     """What one pod is charged in a day when there is always more to save and saving itself takes no time."""
     total, end = 0.0, clock.now + DAY
-    monkeypatch.setattr(worker.go_session, 'claim_audio', lambda: [('u', str(i)) for i in range(64)])
+    monkeypatch.setattr(worker.go_session, 'claim_audio', lambda limit: [('u', str(i)) for i in range(8)])
     while clock.now < end:
         spending = budget.Budget(replicas, stop_usd)
 
-        def save(uid, session):
-            spending.requests += 1
-            spending.charge('write', save_usd)
+        def save(uid, session, **kwargs):
+            spending.record_request('write', save_usd)
             return {'stored': 1, 'saved': 1}
 
         monkeypatch.setattr(worker.go_session_audio, 'save', save)
@@ -81,7 +80,7 @@ def test_idle_time_is_not_saved_up(monkeypatch):
     clock.now += DAY
     assert spending.wait_seconds() == 0
     spending.charge('write', 1.0)
-    assert spending.wait_seconds() == pytest.approx(DAY / 30)
+    assert spending.wait_seconds() == pytest.approx(1 / spending.rate())
 
 
 def test_a_trial_stops_at_its_total(monkeypatch):
@@ -95,23 +94,26 @@ def test_a_failed_save_and_a_hand_back_are_charged(monkeypatch):
     spending = budget.Budget(1)
     results = iter([ValueError('private'), {'handed_back': 1}])
 
-    def save(uid, session):
+    def save(uid, session, **kwargs):
         result = next(results)
         if isinstance(result, Exception):
             raise result
+        kwargs["before_hand_back"]()
         return result
 
-    monkeypatch.setattr(worker.go_session, 'claim_audio', lambda: [('u', 'a'), ('u', 'b')])
+    monkeypatch.setattr(worker.go_session, 'claim_audio', lambda limit: [('u', 'a'), ('u', 'b')])
     monkeypatch.setattr(worker.go_session_audio, 'save', save)
     stop = Stop(clock, clock.now + 100)
     worker.run(stop, spending)
-    assert spending.total == pytest.approx(2 * budget.SAVE + budget.HANDED_BACK)
+    assert spending.total == pytest.approx(
+        2 * budget.SAVE + budget.HANDED_BACK + (spending.seen - 1000) * budget.POD_HOUR_USD / 3600
+    )
 
 
 def test_a_write_the_meter_missed_stops_the_pod(monkeypatch):
     clock = Clock(monkeypatch)
-    monkeypatch.setattr(worker.go_session, 'claim_audio', lambda: [('u', 'a')])
-    monkeypatch.setattr(worker.go_session_audio, 'save', lambda uid, session: {'stored': 1, 'saved': 1})
+    monkeypatch.setattr(worker.go_session, 'claim_audio', lambda limit: [('u', 'a')])
+    monkeypatch.setattr(worker.go_session_audio, 'save', lambda uid, session, **kwargs: {'stored': 1, 'saved': 1})
     with pytest.raises(RuntimeError):
         worker.run(Stop(clock, clock.now + DAY), budget.Budget(1))
 
@@ -158,3 +160,57 @@ def test_only_storage_costs(monkeypatch):
 def test_a_pod_without_its_share_does_not_start():
     with pytest.raises(ValueError):
         budget.Budget(0)
+
+
+@pytest.mark.parametrize('limit', [30, 20])
+def test_six_pods_crashes_bad_replica_count_and_wall_clock_jumps(monkeypatch, limit):
+    clock = Clock(monkeypatch)
+    compute = 6 * 24 * budget.POD_HOUR_USD
+    available = round((limit - compute) * 1000)
+
+    def grant():
+        nonlocal available
+        if not available:
+            return 0
+        available -= 1
+        return int(1000 + DAY - clock.now)
+
+    pods = [budget.Budget(1, reserve=grant) for _ in range(6)]
+    charged = 0
+    for second in range(DAY):
+        clock.now = 1000 + second
+        if second % 317 == 0:
+            pods[second % 6] = budget.Budget(1, reserve=grant)
+            clock.wall += (-1 if second % 2 else 1) * 30 * DAY
+        try:
+            pods[second % 6].charge('write', 0.0004)
+        except budget.DailyStop:
+            break
+        charged += 400
+    assert available == 0 and charged / 1e6 + compute <= limit
+    clock.now = 1000 + DAY
+    for pod in pods:
+        with pytest.raises(budget.DailyStop):
+            pod.charge('read', budget.CLASS_B)
+
+
+def test_a_denied_grant_stops_before_storage_send(monkeypatch):
+    Clock(monkeypatch)
+    spending = budget.Budget(6, reserve=lambda: 0)
+    calls = []
+    monkeypatch.setattr(HTTPAdapter, 'send', lambda *args, **kwargs: calls.append(1))
+    spending.meter_storage()
+    bucket = storage.Client(project='p', credentials=AnonymousCredentials()).bucket('b')
+    with pytest.raises(budget.DailyStop):
+        bucket.blob('chunks/one.opus').upload_from_string(b'x', if_generation_match=0, retry=None)
+    assert not calls and spending.requests == 0 and spending.writes == 0
+
+
+def test_compute_that_reaches_the_trial_limit_stops_the_next_save(monkeypatch):
+    clock = Clock(monkeypatch)
+    spending = budget.Budget(1, 2 * budget.POD_HOUR_USD)
+    stop = Stop(clock, clock.now + DAY)
+    clock.now += 3600
+    assert worker._paid(stop, spending) is True
+    clock.now += 3600  # Nothing was saved, but the pod ran.
+    assert worker._paid(stop, spending) is False

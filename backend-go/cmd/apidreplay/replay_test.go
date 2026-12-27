@@ -146,9 +146,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	t.Helper()
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
-	// Signed continuations and the synthetic Firebase identity bind the recorded owner.
+	// Signed continuations, sealed transcripts and the synthetic Firebase identity bind the recorded owner.
 	firebaseRead := strings.HasPrefix(route, "/v1/conversations/") && (strings.HasSuffix(route, "/analytics") || strings.HasSuffix(route, "/share-recipients"))
-	if firebaseRead || route == "/v3/memories" || route == "/v3/memories/ledger-history" {
+	if firebaseRead || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" {
 		uid = caseUID
 	}
 	raw = renameOwner(raw, uid)
@@ -242,6 +242,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
 	checkMemoryWire(t, c.ID, raw, got, want, in)
+	checkProductContent(t, c.ID, got.Body.String())
 	if got.Code != want.Status {
 		t.Errorf("status %d, Python %d", got.Code, want.Status)
 	}
