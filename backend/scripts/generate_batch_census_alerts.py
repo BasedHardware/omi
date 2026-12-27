@@ -322,14 +322,22 @@ def rules() -> list[dict]:
     rendered.append(paid_hold_age)
     link_age = paid_age.replace('paid_oldest', 'link_oldest')
     link_clock = paid_clock.replace('paid_observed', 'link_observed')
-    link_review = _flow_rule(
+    link_review = _blind_rule(
         'omi-cap-link-review',
         'Held source link needs review after seven days',
-        f'max({link_age} and (time() - {link_clock} < 1800)) >= 604800',
+        f'max({link_age} and (time() - {link_clock} < 1800))',
         'The retained source rotation has an unresolved conversation link at least seven days old.',
+        threshold=7 * 86400,
+        pending='1m',
     )
-    link_review['labels']['queue'] = 'cap_hold'
+    link_review['noDataState'] = 'OK'
+    link_review['data'][0]['datasourceUid'] = 'gmp-cloud-run'
+    link_review['data'][0]['model']['datasource']['uid'] = 'gmp-cloud-run'
+    link_review['labels'].update(queue='cap_hold', severity='warning')
+    link_review['notification_settings'].update(group_wait='5m', group_interval='1h', repeat_interval='24h')
     link_review['annotations'].update(
+        scope='Unresolved upload links in current and last complete retained-source rotations.',
+        user_impact='A pending link can defer application of an earlier owner request.',
         verification='Check the last complete rotation, oldest unresolved age and daily lookup attempts.',
         safe_next_action='Request a manual review. Never treat age or incomplete linkage as authority to erase.',
     )
