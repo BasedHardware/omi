@@ -56,7 +56,7 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `GO_BATCH_KEEP_STAGED_AUDIO` | `on` | `on` or `off`. Settled chunks keep their staged source audio until the bucket lifecycle or a privacy purge removes it; `off` deletes it at settlement |
 | `GO_BATCH_AUDIO_SAVER_KEY` | unset | Separate key of at least 32 bytes for the ownerless audio claim and the three owner-scoped audio routes only. Required for `pull_listed`. |
 | `GO_BATCH_AUDIO_LEAVE_OUT_FILE` | unset | Path to the read-only Secret, required for `pull_listed` and allowed with `off`. Each claim, page, hand-back and settlement checks the file again in both. Missing or invalid files return 503. See the [format and refresh steps](../../../backend/docs/runbooks/batch-runtime-ramp.md#pull-playback-saves-on-spare-batch-cpu). |
-| `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `pull_listed` leases up to 64 eligible sessions, reserving 48 for the last day in a full batch. Only hand-backs send tasks. Plain `pull` is rejected. With `on`, a published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
+| `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `pull_listed` leases up to 64 sessions the leave-out file does not name. Only hand-backs send tasks. Plain `pull` is rejected. With `on`, a published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
 | `GO_BATCH_CHUNK_RECOVERY` | `off` | Production uses `count`, which only counts older failures. Both `count` and a numeric recovery limit enable the extra try after two errors, with its own 10 h/24 h cap. `off` stops scheduling, reopening and granting it. |
 | `GO_BATCH_REPEAT_CHECK_ENABLED` | `on` | `on` or `off`. A metered iPhone file waits to be counted until its owner's live recordings can show it is a repeat; `off` counts new files at settlement. Files already waiting still resolve |
 
@@ -538,6 +538,16 @@ Firestore document or field size rejection. Each failed attempt also logs
 `go_batch_publication_failed` with its cause, the chunks and stored result bytes
 it read, and how many revisions the conversation lags, never an identifier or
 text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsItsSize`).
+
+An oversized transcript keeps its place in the retry schedule when more words
+arrive, since they cannot make it smaller. Other failures start again with new words
+(`TestPublicationHoldEndsWithNewText`, `TestOversizedHoldOutlastsNewText`).
+
+`omi_go_batch_capture_to_text_seconds` measures the end of the sound to its first
+words in the conversation, with Python's `omi_batch_pipeline_capture_to_text_seconds`
+buckets. `arrival` is `on_time` (at most 10 minutes old when received), `late` (6 hours)
+or `backlog`. Silence, estimated clocks, words added after an explicit Finish and
+pieces still waiting are not observed.
 
 ## Compute route metrics
 

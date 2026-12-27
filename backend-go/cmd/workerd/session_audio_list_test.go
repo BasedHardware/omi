@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -120,7 +121,15 @@ func (s listedSaver) claim(limit, status int) []string {
 	return ids
 }
 
-func TestAudioListBothSelections(t *testing.T) {
+// A claim takes copies about to expire first, then new recordings, then the longest owed. None passes the list.
+func TestAudioListEverySelection(t *testing.T) {
+	for name, uploaded := range map[string]time.Duration{"expiring": -30 * 24 * time.Hour, "fresh and oldest": 0} {
+		t.Run(name, func(t *testing.T) { checkListedSelection(t, uploaded) })
+	}
+}
+
+func checkListedSelection(t *testing.T, uploaded time.Duration) {
+	t.Helper()
 	s := newListedSaver(t)
 	for _, id := range []string{"recent", "old", "session", "alias", "refused", "allowed", "another"} {
 		uid := "owner"
@@ -135,9 +144,12 @@ func TestAudioListBothSelections(t *testing.T) {
 	s.exec("UPDATE sessions SET audio_retry_at=$1,last_result_at=$1", s.now.Add(-48*time.Hour))
 	s.exec("UPDATE sessions SET last_result_at=$1 WHERE session_id IN ('recent','session','allowed')", s.now)
 	s.exec("UPDATE sessions SET conversation_id=NULL WHERE session_id IN ('session','another')")
+	s.exec("UPDATE session_chunks SET received_at=$1", s.now.Add(uploaded))
 	s.exec("INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('refused',now(),1,'token',true,false)")
 	replaceAudioFile(t, s.list.path, audioFile(s.now, audioEntry("u", "excluded"), audioEntry("r", "owner/session"), audioEntry("r", "owner/conv-alias")))
-	if got := strings.Join(s.claim(4, 200), " "); got != "allowed another" {
+	ids := s.claim(4, 200)
+	slices.Sort(ids)
+	if got := strings.Join(ids, " "); got != "allowed another" {
 		t.Fatalf("claimed %q", got)
 	}
 	var leased int

@@ -232,9 +232,10 @@ class _ResentSave(go_session_audio.Save):
     def left_of(self, row, lines):
         return piece_audio.undeleted(self.uid, row, lines)  # Waits for unfinished cards too.
 
-    def saved_near(self, start: float, end: float) -> list[Any]:
-        self._taken = None  # What is found may be erased, so ``store`` lists again.
-        return super().saved_near(start, end)
+    def take_back(self, key: str, earlier: list[Any]) -> bool:
+        if earlier:
+            self._taken = None  # ``store`` lists again.
+        return super().take_back(key, earlier)
 
     def run(self, pieces):
         self._around = min(p['capture_start'] for p in pieces), max(p['capture_end'] for p in pieces)

@@ -154,18 +154,24 @@ nothing is stored there.
 `go-playback-saver` claims owed sessions from `workerd` and saves them on idle CPU of the Batch nodes. Excess Pending
 pods are expected and carry no GPU request.
 
-**It limits its own spending** (`utils/batch_pipeline/audio_saver_budget.py`): $30 a day through January 11, 2027 UTC,
-then $20, all-in at list prices. David set both on 2026-12-24, so changing them needs his yes. Every Cloud Storage
-request is counted as it is sent, with its bytes. Each save adds a fixed price for Firestore, and each hand-back one for
-Cloud Run. A pod spends at a steady rate and waits when it is ahead, so a day can't pass the limit, whatever restarts.
-The pods share the limit by `audioSaver.replicas`: change the chart value, never scale the Deployment by hand.
-`sum(increase(omi_go_audio_saver_spent_usd_total[1d]))` is the estimate; compare it with billing after the first day.
+**Daily stop.** The modeled fleet limit is $30 per UTC day through January 11, 2027, then $20. Workerd
+deducts six full pod-days of compute up front at the planning rate in `audio_saver_budget.POD_HOUR_USD`
+(two vCPUs on an existing Batch node). The remaining allowance is issued in nonrefundable milli-dollar
+grants through the existing signed claim route. A Postgres row serializes grants across restarts and pods.
+Unused grants expire by database UTC midnight. A failed grant leaves the work owed. Pod wall time and
+`audioSaver.replicas` affect pacing only. Monitor `sum(increase(omi_go_audio_saver_spent_usd_total[1d]))`
+for metered work and elapsed compute, which can be lower than the reserved amount.
 
-A full claim reserves 48 of 64 places for sessions published in the last 24 hours. The rest go in retry order.
-At startup and hourly the sampler leader moves due retries forward to the oldest unsaved, unheld staging write that has
-at most five days left under the staging rule (`batchobjects.StagingDays`). The first to expire move first, 10,000 at
-most per pass. A save that ended without an answer rests six hours first, so a few that never succeed can't take
-every place. At the spending limit saves wait and stay owed.
+This bounds modeled admissions with the new saver and an authoritative database clock. A save prepays
+estimated Firestore use, each Storage request prepays its operation and upload bytes, and a hand-back prepays
+the dispatch. Actual billing, more than six running pods, the prior saver and other writers are outside this
+guarantee. Stop the old saver first and account for prior spend before starting on a partially spent day.
+Build the two partial indexes from sessionstore migration 026 with CREATE INDEX CONCURRENTLY on populated
+databases, apply the migration, then install workerd before starting the new saver. A rollback to one thread
+uses `audioSaver.parallel=1` and keeps the daily stop. Never reset the spend row during rollback.
+
+The [claim contract](../listen_pusher_pipeline/audio-custody-and-playback.md#playback-saver-claims)
+defines the expiry window and worker concurrency.
 
 **Prepare the leave-out Secret.** Refresh the approved file every 12 hours. Use UTF-8 with LF, at most 1 MiB.
 Start with `# version=1 generated_at=<UTC RFC3339> count=<N> body_sha256=<64 lowercase hex>`.

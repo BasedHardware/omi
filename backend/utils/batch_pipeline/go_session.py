@@ -556,10 +556,17 @@ def _session_call(path, uid, body):
     return reply
 
 
-def claim_audio() -> list[tuple[str, str]]:
+def reserve_audio() -> int:
+    seconds = _session_call(AUDIO_CLAIM_PATH, '', {'reserve': True}).get('grant_seconds')
+    if type(seconds) is not int or not 0 <= seconds <= 86400:
+        raise GoAdmissionUnavailable('invalid audio credit')
+    return seconds
+
+
+def claim_audio(limit: int = AUDIO_CLAIM_LIMIT) -> list[tuple[str, str]]:
     # Empty subject. Owner proofs require a nonempty uid.
-    claims = _session_call(AUDIO_CLAIM_PATH, '', {'limit': AUDIO_CLAIM_LIMIT}).get('sessions')
-    if not isinstance(claims, list) or len(claims) > AUDIO_CLAIM_LIMIT:
+    claims = _session_call(AUDIO_CLAIM_PATH, '', {'limit': limit}).get('sessions')
+    if not isinstance(claims, list) or len(claims) > limit:
         raise GoAdmissionUnavailable('invalid audio claims')
     result = []
     for claim in claims:

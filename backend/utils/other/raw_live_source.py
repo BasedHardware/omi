@@ -17,12 +17,11 @@ def regional_objects(bucket, uid, cid, *, deadline=None, timeout=10, limit=10000
     regional = raw_live_regional_bucket()
     if not regional:
         return
+    receipts = raw_live_routes.committed_receipts(uid, cid, limit=limit + 1, timeout=io_timeout(deadline, timeout))
+    if len(receipts) > limit:
+        raise TimeoutError('regional raw-live index budget exhausted')
     target = receipt_bucket(bucket, regional)
-    for index, receipt in enumerate(
-        raw_live_routes.committed_receipts(uid, cid, limit=limit + 1, timeout=io_timeout(deadline, timeout))
-    ):
-        if index >= limit:
-            raise TimeoutError('regional raw-live index budget exhausted')
+    for receipt in receipts:
         path = receipt['path']
         if receipt['bucket'] != regional or not path.startswith(f'raw-live/{uid}/{cid}/'):
             raise ValueError('regional raw-live inventory scope mismatch')

@@ -70,6 +70,13 @@ def test_nothing_is_written_into_a_survivor_on_the_leave_out_list(uploads):
     assert uploads.uploads == [] and uploads.states == {} and uploads.finished == 0
 
 
+def test_a_survivor_that_is_merged_on_while_workerd_is_asked_is_not_called_left_out(uploads):
+    survivor = _merge(uploads)
+    uploads.listed = {SURVIVOR}
+    uploads.on_settle = lambda: survivor.update(status='merging', merge_job_id='job')
+    assert save() == {'merging': 1} and uploads.fetches == []
+
+
 @pytest.mark.parametrize('found', ['present', 'staged_missing', 'no_words'])
 @pytest.mark.parametrize('when', ['before the save', 'during it'])
 def test_nothing_is_listed_or_recorded_for_a_survivor_on_the_leave_out_list(uploads, found, when):

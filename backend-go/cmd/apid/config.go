@@ -74,12 +74,16 @@ func conversationListConfig(secret string) conversationviews.ListConfig {
 		// config/conversations_v3.py live_recap_enabled; the detail route's live summary.
 		LiveRecapCohort: cohort, LiveRecapSet: cohortSet,
 		// database/conversations.py:1483-1485: unset is on.
-		LeanSkip: !slices.Contains([]string{"0", "false", "off", "no"}, strings.ToLower(strings.TrimSpace(os.Getenv("OMI_LIST_LEAN_SKIP_ENABLED")))),
-		// utils/other/list_budget.py indexed_list_reads_enabled: unset is off.
-		IndexedListReads: slices.Contains([]string{"1", "true", "on", "yes"}, strings.ToLower(strings.TrimSpace(os.Getenv("OMI_INDEXED_LIST_READS_ENABLED")))),
+		LeanSkip:         !slices.Contains([]string{"0", "false", "off", "no"}, strings.ToLower(strings.TrimSpace(os.Getenv("OMI_LIST_LEAN_SKIP_ENABLED")))),
+		IndexedListReads: indexedListReads(),
 		Caches:           homemode.NewCaches(),
 		Env:              homeEnv(os.LookupEnv),
 	}
+}
+
+// indexedListReads is utils/other/list_budget.py indexed_list_reads_enabled: unset is off.
+func indexedListReads() bool {
+	return slices.Contains([]string{"1", "true", "on", "yes"}, strings.ToLower(strings.TrimSpace(os.Getenv("OMI_INDEXED_LIST_READS_ENABLED"))))
 }
 
 // homeEnv is the Home negotiation's environment, read once: homemode's variables, by presence.

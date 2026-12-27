@@ -9,8 +9,8 @@ import (
 // markedPage bounds one page of the marked rows a folder count leaves out.
 const markedPage = 500
 
-// countMembers is how many conversations a folder shows: the kept ones without those that
-// carry the pre-pairing mark (playback.Quarantined), as Python's folder count.
+// countMembers is how many conversations a folder shows: kept rows excluding failed,
+// deleted and pre-pairing rows.
 func countMembers(ctx context.Context, tx *docstore.Tx, owner, folderID string) (int64, error) {
 	parent, err := ownerRef(owner)
 	if err != nil {
@@ -24,9 +24,11 @@ func countMembers(ctx context.Context, tx *docstore.Tx, owner, folderID string) 
 	if err != nil || total == 0 {
 		return total, err
 	}
-	// A row can carry either mark or both, so the two reads are united by path.
+	// A row can have several exclusion marks. Subtract it only once.
 	marked := map[string]struct{}{}
 	for _, mark := range []docstore.Filter{
+		{Field: "deleted", Operator: "==", Value: true},
+		{Field: "status", Operator: "==", Value: "failed"},
 		{Field: "pre_pairing_quarantined", Operator: "==", Value: true},
 		{Field: "home_hidden_reason", Operator: "==", Value: "pre_account_untrusted_capture"},
 	} {

@@ -2541,6 +2541,7 @@
         "omi_scan_loop_rows_total",
         "omi_scan_loop_last_pass_timestamp_seconds",
         "omi_scan_loop_last_progress_timestamp_seconds",
+        "omi_go_batch_capture_to_text_seconds_bucket",
         "omi_go_batch_extra_try_total",
         "omi_go_batch_gpu_handover_total",
         "omi_go_batch_audio_claim_refused_total",

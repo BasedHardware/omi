@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"time"
 
 	"google.golang.org/api/googleapi"
@@ -16,20 +15,6 @@ import (
 
 // ErrStagingLifecycle means abandoned audio does not have the required bounded retention.
 var ErrStagingLifecycle = errors.New("invalid session staging lifecycle")
-
-// StagingDays is how long the bucket rule keeps a session's staged audio at now: at least, and at most.
-//
-// #29267: tolerate only the incident rule, or its 21-day form. Restoring
-// seven days early works without another rollout. This does not change
-// compute eligibility. The end leaves time to save lasting audio copies
-// first (SCA-10711).
-func StagingDays(now time.Time) (least, most int) {
-	if !now.Before(time.Date(2026, time.December, 22, 0, 0, 0, 0, time.UTC)) &&
-		now.Before(time.Date(2027, time.January, 27, 0, 0, 0, 0, time.UTC)) {
-		return 14, 21
-	}
-	return 7, 7
-}
 
 // CheckStagingLifecycle verifies the same cleanup contract at both entry points.
 // The generated GCS condition type loses the distinction between absent
@@ -80,7 +65,6 @@ func validateStagingLifecycle(resp *http.Response, name, prefix string, now time
 	if bucket.RetentionPolicy.Locked || bucket.DefaultEventBasedHold {
 		return ErrStagingLifecycle
 	}
-	least, most := StagingDays(now)
 	for _, rule := range bucket.Lifecycle.Rules {
 		var prefixes []string
 		if rule.Action.Type != "Delete" || len(rule.Condition) != 2 ||
@@ -91,8 +75,14 @@ func validateStagingLifecycle(resp *http.Response, name, prefix string, now time
 		if age == "7" {
 			return nil
 		}
-		if (age == strconv.Itoa(least) || age == strconv.Itoa(most)) && len(prefixes) == 1 && name == "based-hardware-batch-pipeline-staging" &&
-			prefix == "batch-pipeline/batch_pipeline_prod/session-staging/" {
+		// #29267: tolerate only the incident rule, or its 21-day form. Restoring
+		// seven days early works without another rollout. This does not change
+		// compute eligibility. The end leaves time to save lasting audio copies
+		// first (SCA-10711).
+		if (age == "14" || age == "21") && len(prefixes) == 1 && name == "based-hardware-batch-pipeline-staging" &&
+			prefix == "batch-pipeline/batch_pipeline_prod/session-staging/" &&
+			!now.Before(time.Date(2026, time.December, 22, 0, 0, 0, 0, time.UTC)) &&
+			now.Before(time.Date(2027, time.January, 27, 0, 0, 0, 0, time.UTC)) {
 			return nil
 		}
 	}

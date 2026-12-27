@@ -138,6 +138,11 @@ def saved_near(uid: str, conversation_id: str, start: float, end: float) -> list
     return [blob for blob in found if marks(blob.metadata or {})]
 
 
+def near(blob: Any, start: float, end: float) -> bool:
+    """Whether ``saved_near`` lists it for this time."""
+    return f'{start - 1:.3f}' <= blob.name.rpartition('/')[2] < f'{end + 1:.3f}'
+
+
 def place_in(blob: Any, pcm: bytes, start: float) -> tuple[float, float] | None:
     """Where in this piece the object's sound is, or None when it is no part of it. Its hash decides, not its name."""
     span = parse_span_blob_metadata(blob.metadata)

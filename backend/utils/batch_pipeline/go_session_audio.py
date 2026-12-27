@@ -335,20 +335,25 @@ def _save_piece(save: 'Save', piece: dict) -> str:
     lines: list = piece_audio.retained_segments(save.row, save.segments, start, end, f'final:batch:{key}')
     parts = _parts(lines, piece['segments'])
     # Beside a card its owner deleted everything but that card's time is stored, pauses too.
-    gone = [(a - start, b - start) for a, b in save.deleted if a < end and b > start]
+    gone = save.deleted_in(piece)
     if gone:
         parts = piece_audio.without([(0.0, end - start)] if parts is None else parts, gone)
         lines = piece_audio.without([(line['start'], line['end']) for line in lines], gone)
     earlier: list[Any] = []
+    asked = False
     if gone and not save.dry_run:
-        # Before the folder is listed, and before anything in it is erased.
-        if stopped := save.stopped():
-            return stopped
+        if save.earlier is None:
+            if stopped := save.stopped():
+                return stopped
+            asked = True
+            save.list_earlier()
         # A save that broke off can have stored more of it than its owner has left now.
-        earlier = save.saved_near(start, end)
+        earlier = [blob for blob in save.earlier or [] if piece_audio.near(blob, start, end)]
     # What lies in the deleted cards as a whole is known by its time alone, also when its staged copy is gone.
     cards = [(max(a, start), min(b, end)) for a, b in save.cards if a < end and b > start]
     whole = [blob for blob in earlier if piece_audio.lies_in(blob, cards)]
+    if whole and not asked and (stopped := save.stopped()):
+        return stopped
     if not save.take_back(key, whole):
         return 'held'
     earlier = [blob for blob in earlier if blob not in whole]
@@ -382,7 +387,7 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         nothing_new = not lines or (own and not parts)
         # Read after the fetch: the owner may have turned sync off (SCA-9622) or changed the protection level since.
         if replaced or not nothing_new:
-            if stopped := save.stopped(ask=bool(replaced) or (save.obligation is None and not gone)):
+            if stopped := save.stopped(ask=bool(replaced) or (save.obligation is None and not asked)):
                 return stopped
         if nothing_new:
             if not save.take_back(key, [blob for _, blob in replaced]):
@@ -443,6 +448,8 @@ class Save:
         self.unchecked: list[tuple[str, Any]] = []  # Written since the owner's settings were last read.
         self.unsettled: list[tuple[str, Any]] = []  # Written, and not yet recorded by workerd.
         self.again: set[str] = set()  # Pieces with sound written in place of an earlier save's.
+        self.beside: list[dict] = []  # The pieces with deleted time in them.
+        self.earlier: list[Any] | None = None  # What earlier saves stored around those, once it is listed.
 
     def lines_of(self, row: dict) -> list[dict]:
         return _segments(self.uid, row)
@@ -548,9 +555,16 @@ class Save:
                 self.counts['stored'] -= 1
         self.unsettled = [(key, blob) for key, blob in self.unsettled if key not in erased]
 
-    def saved_near(self, start: float, end: float) -> list[Any]:
+    def deleted_in(self, piece: dict) -> list[tuple[float, float]]:
+        """The deleted time in this piece, counted from its start."""
+        start, end = piece['capture_start'], piece['capture_end']
+        return [(a - start, b - start) for a, b in self.deleted if a < end and b > start]
+
+    def list_earlier(self) -> None:
+        """Once for all pieces: a listing for each would use up the save's time."""
+        first, last = min(p['capture_start'] for p in self.beside), max(p['capture_end'] for p in self.beside)
         LISTINGS.inc()
-        return piece_audio.saved_near(self.uid, self.target, start, end)
+        self.earlier = piece_audio.saved_near(self.uid, self.target, first, last)
 
     def take_back(self, key: str, earlier: list[Any]) -> bool:
         """Erase these objects of earlier saves, which hold deleted time. False when a legal hold may forbid it."""
@@ -559,6 +573,7 @@ class Save:
                 self.erase([(key, blob) for blob in earlier])
             except (legal_holds.LegalHoldActive, legal_holds.LegalHoldAuthorityUnavailable):
                 return False
+            self.earlier = [blob for blob in self.earlier or [] if blob not in earlier]
         return True
 
     def _relist(self) -> str:
@@ -612,6 +627,7 @@ class Save:
         if self.target != self.origin and not self.dry_run and not self.settle({}):
             return self._moved() or 'left_out'
         advanced = False
+        self.beside = [piece for piece in pieces if piece['segments'] and self.deleted_in(piece)]
         # The shorter of two pieces with one start goes first: the longer then adds only the rest, if it is the same sound.
         for piece in sorted(pieces, key=lambda p: (p['capture_start'], p['capture_end'])):
             result = _save_piece(self, piece)
@@ -766,7 +782,14 @@ def attempt(
     return Attempt(outcome, counts, states, kept, corrected, None if target == origin else target)
 
 
-def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = False) -> dict[str, int]:
+def save(
+    uid: str,
+    session: str,
+    *,
+    dry_run: bool = False,
+    last_try: bool = False,
+    before_hand_back: Callable[[], None] | None = None,
+) -> dict[str, int]:
     """Save what is missing and settle it with workerd. Raises when the request must be retried.
 
     ``dry_run`` checks every piece the same way and writes nothing. It counts a row it would correct as corrected.
@@ -794,6 +817,8 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
     if outcome == 'row_sync_off' and kept != 'before_pairing':
         PIECES.labels(outcome).inc(sum(1 for piece in pieces if piece['segments']))
     if outcome == 'handed_back':
+        if before_hand_back is not None:
+            before_hand_back()
         go_session.hand_back_audio(uid, session)
     SESSIONS.labels(f'row_sync_off_{kept}' if kept else outcome).inc()
     details = {**counts, **notes}

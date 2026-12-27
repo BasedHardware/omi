@@ -71,6 +71,33 @@ import os
       range.reduce(into: Data()) { $0.append(chunk($1)) }
     }
 
+    func testSilentSocketReconnectsAfterWallClockMovesBackAnHour() throws {
+      let service = try makeService(FrameLog())
+      service.connectHookForTesting = {}
+      service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { _ in })
+      service.handleWebSocketOpen()
+      let opened = try XCTUnwrap(service.socketOpenedAt)
+
+      service.checkWatchdog(at: opened + .seconds(60))
+      XCTAssertTrue(service.isConnected)
+      // At the next tick 90 seconds have elapsed, even if the wall clock now reads
+      // 3,510 seconds before open. Only the suspending clock can drive this check.
+      service.checkWatchdog(at: opened + .seconds(90))
+      XCTAssertFalse(service.isConnected)
+      XCTAssertEqual(service.reconnectAttempts, 1)
+    }
+
+    func testWatchdogCountsSilenceFromLatestHeartbeat() throws {
+      let service = try makeService(FrameLog())
+      service.handleWebSocketOpen()
+      let opened = try XCTUnwrap(service.socketOpenedAt)
+      service.handleMessage(.string("ping"), at: opened + .seconds(30))
+      service.checkWatchdog(at: opened + .seconds(90))
+      XCTAssertTrue(service.isConnected)
+      service.checkWatchdog(at: opened + .seconds(120))
+      XCTAssertFalse(service.isConnected)
+    }
+
     func testFailedHandshakesExhaustRetriesAndLeaveAudioForFallback() throws {
       let service = try makeService(FrameLog())
       service.connectHookForTesting = {}
@@ -101,6 +128,8 @@ import os
       let drops = 2 * 60 * 60 / 90
       for drop in 1...drops {
         service.handleWebSocketOpen()
+        // Simulate a full interval on this socket, including its successful sends.
+        service.sendCompletionQueueForTesting.sync {}
         service.socketOpenedAt = .now - .seconds(90)
         service.handleDisconnection()
         service.sendAudio(chunk(drop))
@@ -343,6 +372,31 @@ import os
 
       XCTAssertEqual(unsent, Data())
       XCTAssertEqual(log.bytes, partial)
+    }
+
+    func testFullRotationPrefixLosesOnlyOldestChunkDuringReconnect() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      let count = TranscriptionService.maxPendingAudioBytes / 3200
+      service.enqueueReplayPrefix(chunks(0..<count))
+      service.shouldReconnect = true
+      service.sendAudio(chunk(count))
+      service.handleWebSocketOpen()
+
+      XCTAssertEqual(log.bytes, chunks(1..<(count + 1)))
+    }
+
+    func testRotationPrefixReplaysInBoundedFrames() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      let prefix = chunks(0..<25)
+      service.enqueueReplayPrefix(prefix)
+      service.shouldReconnect = true
+      service.sendAudio(chunks(25..<46))  // mixer catching up after a source stall
+      service.handleWebSocketOpen()
+
+      XCTAssertEqual(log.bytes, chunks(0..<46))
+      XCTAssertTrue(log.frames.allSatisfy { $0.count <= 32_000 })
     }
 
     func testEnqueueReplayPrefixIsSentFirstOnOpen() throws {

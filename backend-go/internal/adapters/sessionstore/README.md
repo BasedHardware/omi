@@ -47,14 +47,8 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
-In `pull_listed` the sampler leader advances due retries at startup and hourly. It uses the oldest unsaved staged
-copy with at most five days left, ignoring held copies and those the staging rule has already removed. One pass moves
-10,000 saves at most, the first to expire first, 1,000 at a time and never waiting for a locked session. A lease
-taken during the scan wins. A save that ended without an answer can move forward again after six hours. The
-publication clock and the share for recent recordings stay unchanged.
-
-Both selections skip refused owners and matches for the owner, session or conversation in the current leave-out
-file before locking a row. A later match returns a gone page so the saver discards earlier pages. Hand-back
+In `pull_listed` every selection of a claim skips refused owners and matches for the owner, session or conversation in
+the current leave-out file: copies about to expire, new recordings and the longest owed. A later match returns a gone page so the saver discards earlier pages. Hand-back
 and settlement also recheck the list and leave the retry in place. A settlement names the conversation the audio is
 saved in when a merge made that another one, and a match for it counts too. `OwedAudio` leaves out what the list does.
 

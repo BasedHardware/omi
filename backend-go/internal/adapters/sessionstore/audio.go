@@ -115,112 +115,70 @@ func (s *Store) OverdueAudio(ctx context.Context, now time.Time) ([]AudioTarget,
 	return s.claimAudio(ctx, now, time.Time{}, audioRetryPage, AudioLeaveOut{})
 }
 
-// microsecondGeneration is the first object generation that is an upload time in microseconds (2001-09-09).
-const microsecondGeneration = 1_000_000_000_000_000
-
-// audioPromotionLimit is how many saves one pass moves: more than the savers take until the next one.
-const audioPromotionLimit, audioPromotionBatch = 10_000, 1000
-
-// audioPromotionRest keeps a save that ended without an answer from returning to the front every hour, where a few
-// that never succeed would take every place.
-const audioPromotionRest = 6 * time.Hour
-
-// PromoteExpiringAudio moves due saves forward by the age of their oldest unheld copy uploaded from from until before,
-// the ones that expire first first. An older copy is gone. What the saver may not claim stays where it is: moved to
-// the front, every later claim would check it again before reaching any work.
-func (s *Store) PromoteExpiringAudio(ctx context.Context, now, from, before time.Time, list AudioLeaveOut) (int64, error) {
-	if list.empty() {
-		return 0, errNoLeaveOut
-	}
-	moves, err := s.expiringAudio(ctx, now, from, before, audioPromotionLimit, list)
-	if err != nil {
-		return 0, err
-	}
-	var moved int64
-	for batch := range slices.Chunk(moves, audioPromotionBatch) {
-		n, err := s.moveAudio(ctx, now, batch)
-		if moved += n; err != nil {
-			return moved, err
-		}
-	}
-	return moved, nil
-}
-
-type audioMove struct {
-	uid, id string
-	oldest  time.Time
-}
-
-// expiringAudio locks nothing.
-func (s *Store) expiringAudio(ctx context.Context, now, from, before time.Time, limit int, list AudioLeaveOut) ([]audioMove, error) {
-	rows, err := s.pool.Query(ctx, `SELECT s.uid,s.session_id,c.oldest FROM sessions s CROSS JOIN LATERAL (
-			SELECT min(uploaded) AS oldest FROM (
-				SELECT CASE WHEN c.object_generation>$8::bigint THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END AS uploaded
-				FROM session_chunks c WHERE `+unsavedAudio+` AND NOT COALESCE(c.metadata ? 'held_copy',false)
-			) copies WHERE uploaded>=$5
-		) c WHERE s.audio_retry_at<=$4 AND s.deleted_at IS NULL AND `+audioAllowed+` AND c.oldest<$6 AND c.oldest<s.audio_retry_at
-		ORDER BY c.oldest LIMIT $7`, list.args(now.Add(-audioPromotionRest), from, before, limit, int64(microsecondGeneration))...)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (m audioMove, err error) {
-		return m, r.Scan(&m.uid, &m.id, &m.oldest)
-	})
-}
-
-// moveAudio locks a few rows and waits for none, so no publication or deletion waits long or deadlocks with it.
-// A save claimed since the scan stays claimed.
-func (s *Store) moveAudio(ctx context.Context, now time.Time, moves []audioMove) (int64, error) {
-	uids, ids, oldest := make([]string, len(moves)), make([]string, len(moves)), make([]time.Time, len(moves))
-	for i, m := range moves {
-		uids[i], ids[i], oldest[i] = m.uid, m.id, m.oldest
-	}
-	tag, err := s.pool.Exec(ctx, `WITH free AS (
-			SELECT s.uid,s.session_id,m.oldest FROM unnest($1::text[],$2::text[],$3::timestamptz[]) AS m(uid,session_id,oldest)
-			JOIN sessions s USING (uid,session_id) WHERE s.audio_retry_at<=$4 AND m.oldest<s.audio_retry_at AND s.deleted_at IS NULL
-			ORDER BY s.uid,s.session_id FOR NO KEY UPDATE OF s SKIP LOCKED
-		)
-		UPDATE sessions s SET audio_retry_at=free.oldest FROM free WHERE s.uid=free.uid AND s.session_id=free.session_id`, uids, ids, oldest, now)
-	return tag.RowsAffected(), err
-}
-
-// ClaimAudio leases a batch for the saver. It scans twice, so claims must be large and rare.
-//
-// The saver has a daily budget, so days that went unsaved are caught up beside new recordings, not before them. Three
-// of four places go to what was published in the last day, longest owed first, and the rest to the longest owed of all.
+// ClaimAudio drains the catch-up window through Jan 6 and then a rolling
+// three-day horizon. When the horizon crosses the bucket cutover, even a
+// seven-day-old copy can disappear at the cutover. Earlier writes always
+// expire first (or together). Outside the horizon keep the fresh/old split.
 func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int, list AudioLeaveOut) ([]AudioTarget, error) {
 	if list.empty() {
 		return nil, errNoLeaveOut
 	}
-	recent, err := s.claimAudio(ctx, now, now.Add(-24*time.Hour), limit-limit/4, list)
+	horizon := now.Add(72 * time.Hour)
+	catchUp := time.Date(2027, 1, 7, 0, 0, 0, 0, time.UTC)
+	if horizon.Before(catchUp) {
+		horizon = catchUp
+	}
+	age := 14 * 24 * time.Hour
+	if !horizon.Before(time.Date(2027, 1, 11, 18, 0, 0, 0, time.UTC)) {
+		age /= 2
+	}
+	urgent, err := s.leaseAudio(ctx, now, limit, expiringAudio, horizon.Add(-age), list)
+	if err != nil || len(urgent) == limit {
+		return urgent, err
+	}
+	left := limit - len(urgent)
+	recent, err := s.claimAudio(ctx, now, now.Add(-24*time.Hour), left-left/4, list)
 	if err != nil {
 		return nil, err
 	}
-	// A failure here leaves the leases above to expire.
-	oldest, err := s.claimAudio(ctx, now, time.Time{}, limit-len(recent), list)
-	return append(recent, oldest...), err
+	oldest, err := s.claimAudio(ctx, now, time.Time{}, left-len(recent), list)
+	return append(append(urgent, recent...), oldest...), err
 }
 
-// Walk in retry order so only the candidates needed to fill the batch pay for digest checks.
-// Recheck eligibility under the row lock before granting the lease.
+// Walk the partial age index up to LIMIT. Only a candidate's own siblings
+// need checking. Select one representative so a long session takes one slot.
+const expiringAudio = `SELECT s.uid,s.session_id,` + copyWritten + ` AS priority
+    FROM session_chunks c CROSS JOIN LATERAL (
+        SELECT s.uid,s.session_id FROM sessions s
+        WHERE s.audio_retry_at<=$4 AND s.deleted_at IS NULL
+          AND s.uid=c.uid AND s.session_id=c.session_id AND COALESCE(c.result_revision,0)<=s.flushed
+          AND ` + audioAllowed + `
+          AND c.chunk_key=(SELECT c.chunk_key FROM session_chunks c WHERE ` + unsavedAudio + `
+              ORDER BY ` + copyWritten + `,c.chunk_key LIMIT 1)
+        LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED
+    ) s
+    WHERE ` + transcribed + ` AND c.staging_purge_at IS NULL AND c.object_uri IS NOT NULL
+      AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))
+      AND ` + copyWritten + `<$7 ORDER BY priority LIMIT $5`
+
+// claimAudio leases owed sessions published since then, in retry order.
 func (s *Store) claimAudio(ctx context.Context, now, since time.Time, limit int, list AudioLeaveOut) ([]AudioTarget, error) {
-	rows, err := s.pool.Query(ctx, `WITH due AS (
-			SELECT q.uid,q.session_id FROM (
-				SELECT uid,session_id,audio_retry_at FROM sessions
-				WHERE audio_retry_at<=$4 AND COALESCE(last_result_at,last_chunk_at)>=$7 AND deleted_at IS NULL
-				ORDER BY audio_retry_at
-			) q CROSS JOIN LATERAL (
-				SELECT FROM sessions s WHERE s.uid=q.uid AND s.session_id=q.session_id
-					AND s.audio_retry_at<=$4 AND COALESCE(s.last_result_at,s.last_chunk_at)>=$7 AND s.deleted_at IS NULL
-					AND `+audioAllowed+`
-				FOR NO KEY UPDATE SKIP LOCKED
-			) eligible ORDER BY q.audio_retry_at LIMIT $5
-		), claimed AS (
+	return s.leaseAudio(ctx, now, limit, `SELECT s.uid,s.session_id,s.audio_retry_at AS priority FROM sessions s
+        WHERE s.audio_retry_at<=$4 AND COALESCE(s.last_result_at,s.last_chunk_at)>=$7 AND s.deleted_at IS NULL AND `+audioAllowed+`
+        ORDER BY priority LIMIT $5 FOR NO KEY UPDATE OF s SKIP LOCKED`, since, list)
+}
+
+// leaseAudio runs due with audioAllowed's parameters, then now ($4), limit ($5) and cutoff ($7).
+func (s *Store) leaseAudio(ctx context.Context, now time.Time, limit int, due string, cutoff time.Time, list AudioLeaveOut) ([]AudioTarget, error) {
+	if limit == 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, `WITH due AS (`+due+`), claimed AS (
 			UPDATE sessions s SET audio_retry_at=$4::timestamptz+$6::interval
 			FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
-			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published
+			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published,due.priority
 		)
-		SELECT uid,session_id,flushed,published FROM claimed`, list.args(now, limit, AudioRetry, since)...)
+		SELECT uid,session_id,flushed,published FROM claimed ORDER BY priority`, list.args(now, limit, AudioRetry, cutoff)...)
 	if err != nil {
 		return nil, err
 	}

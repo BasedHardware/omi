@@ -1,10 +1,8 @@
-# Playback saves near staging expiry
+# Playback saves leave out the listed and deleted
 
-The sampler leader advances due saves whose unheld staging files have at most five days left, 10,000 per pass and the
-first to expire first. A save that ended without an answer rests six hours before it moves again. A full claim still
-reserves 48 places for recordings published in the last day. What the saver may not claim (the leave-out list, an owner
-who refused storage) is not advanced, and nothing is while the list is missing or invalid. The chart keeps saving off by
-default.
+The saver claims nothing without a valid leave-out list. Every part of a claim passes over the people, recordings and
+conversations it names, and owners who refused storage: the copies about to expire, the new recordings and the longest
+owed. The chart keeps saving off by default.
 
 Use [the saver runbook](../../runbooks/batch-runtime-ramp.md#pull-playback-saves-on-spare-batch-cpu)
 to mount the leave-out Secret before enabling `pull_listed`. Workerd checks each claim, page, hand-back and
@@ -12,7 +10,9 @@ settlement, in every mode, as long as the file is mounted. The saver's key works
 `off` a saver still at work gets 401, and its sessions stay owed.
 
 A save asks workerd before its first upload and before anything is listed for playback. When the person was put on
-the list meanwhile, or the conversation was merged into a listed one, it takes back what it wrote and ends as `left_out`.
+the list meanwhile, or the conversation had been merged into a listed one, it takes back what it wrote and ends as
+`left_out`. A merge during the save ends it as `target_changed`: the merge erases what is left under the old conversation,
+and the next save stores the sound under the new one and asks for that one.
 It asks, and reads the conversation again, also when it found nothing to write, and before it lists or erases anything beside
 a deleted card. A save that the owner's settings end asks too, and names the conversation a merge moved the session to. For a
 moved session it asks before the first piece.
@@ -38,8 +38,8 @@ next one finishes. The conversation had that sound before, so no refusal later i
 nothing is written or erased, and the piece stays owed as `held`.
 
 If the staged copy is gone, an object that holds both the deleted card's time and other time stays: it can be the only copy.
-A save that ends because sync is off or the person is on the leave-out list doesn't list anything. What an earlier broken-off
-save left there is not erased by it.
+A save that ends because sync is off or the person is on the leave-out list erases nothing an earlier broken-off save left
+there.
 
 This covers what a save stores and what it has not had recorded yet.
 [Tests](../../../tests/unit/test_go_session_audio_deleted_card.py) read every stored object back.

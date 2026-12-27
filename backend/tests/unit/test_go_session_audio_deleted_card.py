@@ -104,8 +104,7 @@ def _delete(world, *times):
 
 
 def _dies(world, call=2, error=ServiceUnavailable):
-    """The save ends at this call to workerd: the first asks before anything is written, the second records it. Beside a
-    deleted card every piece asks for itself before that."""
+    """The save ends at this call to workerd: the first asks before anything is written, the second records it."""
     calls = iter(range(1, call + 1))
 
     def settle():
@@ -134,11 +133,38 @@ def test_a_card_deleted_before_the_save_gets_none_and_its_neighbour_all(world, s
     assert {first, last - 1} <= _seconds(world)
 
 
-def test_the_neighbour_keeps_every_second_of_an_hour_between_two_deleted_cards(world):
-    _pieces(world, (0, 3600, [(1, 5), (10, 1000), (1010, 2698), (2701, 2709), (2712, 3590)]))
-    _delete(world, (0, 6), (2700, 2710))
+def test_the_neighbour_keeps_every_second_of_the_long_time_between_two_deleted_cards(world):
+    _pieces(world, (0, 1200, [(1, 5), (10, 400), (410, 898), (901, 909), (912, 1190)]))
+    _delete(world, (0, 6), (900, 910))
     assert save() == {'stored': 1, 'saved': 1}
-    assert _seconds(world) == set(range(6, 2700)) | set(range(2710, 3600)) and _length(world) == 3584
+    assert _seconds(world) == set(range(6, 900)) | set(range(910, 1200)) and _length(world) == 1184
+
+
+def test_many_pieces_beside_deleted_cards_cost_one_listing_and_no_question_each(world):
+    """A save has 45 seconds, and a recording can have hundreds of such pieces."""
+    keys = [f'{n:064x}' for n in range(1, 13)]
+    world.chunks = [{**world.chunks[0], 'key': key, 'audio_uri': f'gs://staging/{world.name(key)}#7'} for key in keys]
+    _pieces(world, *((at, at + 10, [(at + 1, at + 3), (at + 5, at + 9)]) for at in range(0, 120, 10)))
+    _delete(world, *((at, at + 4) for at in range(0, 120, 10)))
+    asked, listings = [], go_session_audio.LISTINGS._value.get()
+    world.on_settle = lambda: asked.append(len(world.bucket.names))
+    assert save() == {'stored': 12, 'saved': 1}
+    assert _seconds(world) == {at + second for at in range(0, 120, 10) for second in range(4, 10)}
+    assert go_session_audio.LISTINGS._value.get() == listings + 2, 'the other one is for the player'
+    assert asked == [0, 12, 12], 'before the first upload, to record, at the end'
+
+
+def test_what_two_pieces_find_in_a_deleted_card_is_erased_once(world):
+    _pieces(world, (0, 12, TOGETHER[1]), (0, 12, TOGETHER[1]))
+    _delete(world)
+    name = f'chunks/{UID}/{CID}/{START + 1:.3f}.opus'
+    world.bucket.names.add(name)
+    world.bucket.metadata[name] = {
+        **{'rendition': 'sync-pcm-reencode', 'pcm_sha256': 'another device', 'v2_start': repr(START + 1)},
+        **{'v2_samples': '32000', 'v2_sample_rate': str(RATE)},
+    }
+    world.bucket.generations[name] = 7
+    assert save()['saved'] == 1 and name not in world.bucket.names and len(world.relisted) == 1
 
 
 def test_a_line_that_crosses_the_edge_of_a_deleted_card_keeps_its_own_side(world):
@@ -561,7 +587,7 @@ def test_who_is_left_out_or_has_sync_off_has_nothing_listed_or_erased(world, sto
 def test_a_card_deleted_during_a_save_that_writes_nothing_is_not_recorded_with_its_sound(world, monkeypatch, found):
     _pieces(world, (0, 24, FOUR), (30, 36, [(31, 32)]))
     _delete(world, (0, 6), (33, 36))
-    _dies(world, call=3)  # Everything is stored, and workerd recorded none of it.
+    _dies(world)  # Everything is stored, and workerd recorded none of it.
     if found == 'staged_missing':
         world.staged.pop(world.name(world.chunks[0]['key']))
     if found == 'no_words':

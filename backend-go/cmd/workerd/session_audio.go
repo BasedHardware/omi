@@ -9,14 +9,12 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -166,11 +164,10 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 }
 
 type audioTasks struct {
-	send                        func(context.Context, docstore.Live, sessionstore.AudioTarget) error
-	offered                     *prometheus.CounterVec
-	owed, oldest                prometheus.Gauge
-	promoted, promotionFailures prometheus.Counter
-	on                          bool
+	send         func(context.Context, docstore.Live, sessionstore.AudioTarget) error
+	offered      *prometheus.CounterVec
+	owed, oldest prometheus.Gauge
+	on           bool
 }
 
 func newAudioTasks(registry *prometheus.Registry, send func(context.Context, docstore.Live, sessionstore.AudioTarget) error) *audioTasks {
@@ -184,15 +181,7 @@ func newAudioTasks(registry *prometheus.Registry, send func(context.Context, doc
 		Name: "omi_go_batch_session_audio_oldest_owed_seconds",
 		Help: "Age of the oldest owed session publication regardless of dispatch mode or lease. Use max.",
 	})}
-	t.promoted = prometheus.NewCounter(prometheus.CounterOpts{
-		Name: "omi_go_batch_session_audio_promoted_total",
-		Help: "Due saves moved forward for an expiring staged copy.",
-	})
-	t.promotionFailures = prometheus.NewCounter(prometheus.CounterOpts{
-		Name: "omi_go_batch_session_audio_promotion_failures_total",
-		Help: "Failed passes to move expiring audio forward.",
-	})
-	registry.MustRegister(t.offered, t.owed, t.oldest, t.promoted, t.promotionFailures)
+	registry.MustRegister(t.offered, t.owed, t.oldest)
 	for _, outcome := range []string{"first", "next", "retry", "overdue", "error"} {
 		t.offered.WithLabelValues(outcome)
 	}
@@ -228,36 +217,6 @@ func (t *audioTasks) OfferAudio(ctx context.Context, g queue.Admitting, target s
 	t.offered.WithLabelValues(outcome).Inc()
 }
 
-// audioPromotionLead is the time left to save a copy when it moves forward.
-const audioPromotionLead = 5
-
-// audioPromotionWindow is when the copies worth moving were uploaded: the staging rule still keeps them, not for long.
-func audioPromotionWindow(now time.Time) (from, before time.Time) {
-	least, most := batchobjects.StagingDays(now)
-	return now.AddDate(0, 0, -most), now.AddDate(0, 0, audioPromotionLead-least)
-}
-
-func (s *sessionRuntime) promoteAudio(ctx context.Context) error {
-	if !s.ages.leader.Acquire(ctx) {
-		return nil
-	}
-	now := s.ages.now()
-	// Without a valid list no claim is answered either, and those count it.
-	list, _, reason := s.audioList.read(now)
-	if s.audioList == nil || reason != "" {
-		return nil
-	}
-	pass, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	from, before := audioPromotionWindow(now)
-	n, err := s.store.PromoteExpiringAudio(pass, now, from, before, list)
-	s.audio.promoted.Add(float64(n))
-	if err != nil {
-		s.audio.promotionFailures.Inc()
-	}
-	return err
-}
-
 // saveAudio repeats the requests Python never answered. Switched off, it only counts.
 func (s *sessionRuntime) saveAudio(ctx context.Context) error {
 	// Without a valid list everything counts as owed.
@@ -284,17 +243,4 @@ func (s *sessionRuntime) saveAudio(ctx context.Context) error {
 		}
 	}
 	return err
-}
-
-// startAudio counts owed saves each minute. When the saver may claim, expiring copies move forward now and hourly.
-func (s *sessionRuntime) startAudio(ctx context.Context, logger *slog.Logger, group *sync.WaitGroup) {
-	group.Go(func() { s.tick(ctx, logger, "session_audio", time.Minute, s.saveAudio) })
-	if s.store.AudioPull {
-		group.Go(func() {
-			if err := s.promoteAudio(ctx); err != nil && ctx.Err() == nil {
-				logger.Warn("session log pass failed", "operation", "promote_audio")
-			}
-			s.tick(ctx, logger, "promote_audio", time.Hour, s.promoteAudio)
-		})
-	}
 }
