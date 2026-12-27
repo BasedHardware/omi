@@ -21,6 +21,7 @@ from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
 from utils.conversations.v3 import metrics as v3_metrics, policy as v3_policy
+from utils.observability import transcript_omissions
 from utils.observability.delivery import summary_terminal_outcome
 from utils.sync import processing_hold, bridge_pending
 from config.refactor_modes import serving_for, shadow_or_serve
@@ -954,7 +955,8 @@ def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]
     """
     try:
         return prepare_conversation_for_read(data, uid, **options)
-    except transcript_pointer.MultipartTranscriptUnreadable:
+    except transcript_pointer.MultipartTranscriptUnreadable as error:
+        transcript_omissions.record(error)
         record_fallback(
             component='firestore_read',
             from_mode='multipart_transcript',
@@ -3641,7 +3643,8 @@ def _prepare_mcp_conversation_for_read(data, uid, *, read_budget: Optional[ListR
             TranscriptSegmentsDecodeError,
             GoogleAPICallError,
             transcript_multipart.MultipartReadExpired,
-        ):
+        ) as error:
+            transcript_omissions.record(error)
             data.pop('transcript_segments')
             data['_mcp_transcript_unavailable'] = True
     prepared = prepare_mcp_card_for_read(data, uid, read_budget=read_budget)
