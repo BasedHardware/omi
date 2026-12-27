@@ -31,7 +31,16 @@ from utils.conversations import media_disclosure
 from database.support_actions import ActionContext, ActionRecord
 from models.conversation_enums import ConversationStatus
 from utils.batch_pipeline.owner_cancel import CancelDisabled
-from utils.support import account, dsar_export, early_recordings, held_uploads, holds, retention, transcription_credit
+from utils.support import (
+    account,
+    dsar_export,
+    early_recordings,
+    held_uploads,
+    holds,
+    retention,
+    transcription_credit,
+    uploads,
+)
 from utils.support_api_auth import OperatorContext, SupportCaller, get_operator_context, get_support_caller
 from utils.support_trace import project_support_trace
 
@@ -738,6 +747,15 @@ def dsar_export_account(
         apply=body.apply,
         attributes={'approval_id': approval_id, 'approval_note_id': approval_note_id},
     )
+
+
+@router.get('/uploads/{uid}')
+def upload_status(
+    uid: str,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    return run_action(caller, operator, 'uploads status', {'uid': _uid(uid)}, uploads.status)
 
 
 @router.get('/held-uploads/{uid}')
