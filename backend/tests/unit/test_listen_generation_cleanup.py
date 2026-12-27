@@ -17,14 +17,13 @@ from routers.listen import conversations as listen
 from tests.unit.test_conversation_quiet_finalization import NOW, ROW, store  # noqa: F401
 from tests.unit.test_listen_batch_reconnect_grace import batch, claim  # noqa: F401
 from tests.unit.test_listen_generation_limit import setup_rotation
-from utils import executors
 from utils.conversations import lifecycle, typesense_index
 
 pytestmark = pytest.mark.asyncio
 
 
 async def finish_cleanup():
-    tasks = list(executors._finishing_tasks)
+    tasks = [task for task in asyncio.all_tasks() if task.get_name() == 'listen_rejected_generations']
     if tasks:
         _, pending = await asyncio.wait(tasks, timeout=3)
         assert not pending
@@ -121,18 +120,20 @@ async def test_cancelled_split_finishes_removal_even_for_late_commit(monkeypatch
     assert sorted(harness.deleted) == sorted(row['id'] for row in written)
     assert calls['close_server_batch_audio'] == len(written)
     assert harness.pointer == current
+    assert not set(harness.deleted).intersection(controller.host.recording_session_ids_by_conversation)
 
 
-@pytest.mark.parametrize('binding', ['existing', 'adopted', 'not_created'])
+@pytest.mark.parametrize('binding', ['existing', 'adopted', 'not_created', 'snapshot'])
 async def test_binding_is_not_proof_this_call_created_the_row(monkeypatch, binding):
     controller, current, _, calls, _, harness = await reject(monkeypatch)
     call = controller.host.persistence.call
 
     async def rebound(fn, *args, **kwargs):
         if fn is lifecycle.open_live_recording_session and binding != 'not_created':
-            row = harness.row('other') if binding == 'existing' else None
+            cid = args[2] if binding == 'snapshot' else 'other'
+            row = harness.row(cid) if binding != 'adopted' else None
             return dict(
-                conversation_id='other',
+                conversation_id=cid,
                 requires_rollover=False,
                 conversation_snapshot_known=True,
                 conversation_snapshot=row,
