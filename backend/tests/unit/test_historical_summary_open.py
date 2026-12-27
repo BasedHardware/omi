@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import ServiceUnavailable
 
 import routers.conversations as conv_router
 from config import historical_tier
@@ -296,6 +297,64 @@ def test_no_summary_is_made_from_a_line_the_row_says_is_deleted(monkeypatch, rac
     assert error.status_code == 503 and error.detail['code'] == 'historical_summary_retry'
     gates.process.assert_not_called()
     assert gates.finished == (['failed'] if raced else []) and set(gates.reserved) == set(gates.released)
+
+
+class Recorded(Gates):
+    """One recording has the conversation, and it alone says that the time of the first line was deleted."""
+
+    def __init__(self, monkeypatch, **updates):
+        end = NOW + timedelta(seconds=10)
+        super().__init__(monkeypatch, _row(finished_at=end, v3_recording_ids=['rec'], v3_derived=True, **updates))
+        self.row['transcript_segments'].append({'text': 'Other words', 'start': 5.0, 'end': 6.0})
+        claims = [{'conversation_id': 'c1', 'start': NOW, 'end': end}]
+        gone = {'conversation_id': 'gone', 'start': NOW, 'end': NOW + timedelta(seconds=2)}
+        self.source = dict(id='rec', recording=True, started_at=NOW, finished_at=end, claims=claims, updated_at=None)
+        self.source['deleted_spans'] = [gone]
+        self.answers = []  # What each read of the recording finds. Without one: the deleted time.
+        monkeypatch.setattr(media_disclosure, 'get_firestore_client', MagicMock())
+        monkeypatch.setattr(media_disclosure, '_load', self._load)
+
+    def _load(self, *_args, **_kwargs):
+        answer = self.answers.pop(0) if self.answers else {}
+        if isinstance(answer, Exception):
+            raise answer
+        return {'rec': ({**self.source, **answer}, False)}
+
+
+NOTHING_DELETED, UNREADABLE = {'deleted_spans': []}, ServiceUnavailable('synthetic')
+
+
+@pytest.mark.parametrize('read', [{}, UNREADABLE], ids=['deleted', 'unreadable'])
+@pytest.mark.parametrize('raced', [True, False])
+def test_a_time_that_only_the_recording_says_is_deleted_costs_no_model_and_no_slot(monkeypatch, raced, read):
+    gates = Recorded(monkeypatch)
+    for _ in range(3):  # The app asks again until the row is written without it.
+        gates.answers = [NOTHING_DELETED, read] if raced else [read]
+        error = _refusal()
+        assert error.status_code == 503 and error.detail['code'] == 'historical_summary_retry'
+        assert not gates.answers
+    gates.process.assert_not_called()
+    assert bool(gates.reserved) == raced and gates.reserved == gates.released
+    assert gates.finished == ['failed'] * 3 * raced
+
+
+@pytest.mark.parametrize('raced', [True, False])
+def test_a_stored_summary_is_answered_as_the_page_shows_it(monkeypatch, raced):
+    """It was written before the deletion, so it can retell what went."""
+    summary = {'title': 'T', 'overview': 'Retells the garden'}
+    gates = Recorded(monkeypatch, **({} if raced else {'structured': summary}))
+    if raced:
+        gates.reread, gates.answers = {**gates.row, 'structured': summary}, [NOTHING_DELETED]
+    body, outcome = hs.open_summary('u1', 'c1')
+    assert outcome == 'existing' and 'garden' not in str(body) and 'Other words' in str(body)
+    gates.process.assert_not_called()
+    assert set(gates.reserved) == set(gates.released)
+
+
+def test_a_stored_summary_is_not_answered_while_the_deletions_cannot_be_read(monkeypatch):
+    gates = Recorded(monkeypatch, structured={'title': 'T', 'overview': 'Retells the garden'})
+    gates.answers = [UNREADABLE]
+    assert _refusal().status_code == 503
 
 
 def test_a_line_that_is_no_longer_stored_does_not_stop_the_summary(monkeypatch):

@@ -780,6 +780,7 @@ def catchup(strict, monkeypatch):
     monkeypatch.setattr(routes, 'run_blocking', blocking)
     monkeypatch.setattr(summary, 'run_blocking', blocking)
     monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(summary.media_disclosure, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', exact_row)
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
@@ -921,10 +922,8 @@ async def test_no_live_summary_is_made_or_shown_from_a_line_the_row_says_is_dele
         mark()
         frames = await catchup_frames()
     assert calls == ([] if when in ('before', 'after the lease') else ['live'])
-    if when == 'while the model reads':
-        assert frames[-1].startswith('error:') and 'v3_live_summary' not in catchup
-    else:
-        assert frames == [summary.done({})]
+    assert frames[-1].startswith('error:') and 'done:' not in ''.join(frames)
+    assert when == 'after' or 'v3_live_summary' not in catchup
     assert summary.writers.read_live_summary('synthetic', catchup) is None
 
 
@@ -949,7 +948,9 @@ async def test_opening_makes_no_summary_from_a_line_the_row_says_is_deleted(monk
     monkeypatch.setattr(summary, 'write', lambda *args: pytest.fail('the model read a deleted line'))
 
     first = marked if when == 'before' else row
-    assert [frame async for frame in summary.stream('u', first)] == [summary.done(marked)]
+    (frame,) = [frame async for frame in summary.stream('u', first)]
+    shown = json.loads(base64.b64decode(frame.removeprefix('done: ')))
+    assert not any(shown['structured'].values()) and shown['summary_covers_through'] is None
     assert len(held) == len(released) == (0 if when == 'before' else 1)
     assert 'Retells' not in base64.b64decode(summary.done(marked)[6:]).decode()
 
@@ -1427,6 +1428,7 @@ async def test_stale_native_foreground_rearms_without_starting_paid_notes(strict
 
     monkeypatch.setattr(summary, 'run_blocking', blocking)
     monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(summary.media_disclosure, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
     monkeypatch.setattr(summary, 'write', lambda *a: pytest.fail('stale native source invoked foreground notes'))
     frames = [frame async for frame in summary.stream('synthetic', derived, token=token)]

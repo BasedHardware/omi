@@ -78,7 +78,10 @@ STEPS = {
     'get_structured': {'utils/conversations/late_meeting_notes.py'},
     'ask_jev': {'utils/conversations/smart_merge.py'},
     'generate_title': {'utils/sync/minimal_redrive.py'},
+    '_get_structured': {'utils/conversations/v3/summary.py'},
 }
+# This one asks with the same check before the model and before the save (test_summary_stream_deleted_lines.py).
+ASKS_TWICE = {'utils/conversations/v3/summary.py'}
 # These run inside process_conversation, or read what the assistant was already shown, or no conversation.
 INSIDE = {
     'utils/conversations/process_conversation.py',
@@ -93,7 +96,8 @@ def test_every_other_step_that_gives_a_conversation_to_a_model_asks_first():
     found = {}
     for path, step, _ in _calls(*STEPS):
         if path not in INSIDE:
-            assert b'text_is_whole(' in _sources()[path] or b'text_is_whole,' in _sources()[path], (path, step)
+            asks = (b'refuse_deleted_text(',) if path in ASKS_TWICE else (b'text_is_whole(', b'text_is_whole,')
+            assert any(word in _sources()[path] for word in asks), (path, step)
             found.setdefault(step, set()).add(path)
     assert found == STEPS
 
