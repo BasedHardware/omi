@@ -88,6 +88,8 @@ def prompt_matches_audience(doc: Dict[str, Any], uid: str, channel: str, build: 
             rollout_pct = int(raw_rollout)
         except (ValueError, TypeError, OverflowError):
             return False
+        if not 0 <= rollout_pct <= 100:
+            return False
 
     return rollout_bucket(uid, str(doc.get('id'))) < rollout_pct
 

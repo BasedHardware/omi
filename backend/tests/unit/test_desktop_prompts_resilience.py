@@ -56,9 +56,11 @@ def test_audience_channels_and_rollout_pct_broken_skip_prompt():
     # String representation of rollout_pct is properly parsed
     doc_zero = _base_doc(audience={'rollout_pct': '0'})
     assert prompt_matches_audience(doc_zero, 'user-1', 'stable', 0) is False
+    assert prompt_matches_audience(_base_doc(audience={'rollout_pct': 0}), 'user-1', 'stable', 0) is False
+    assert prompt_matches_audience(_base_doc(audience={'rollout_pct': 100}), 'user-1', 'stable', 0) is True
 
-    # Corrupt, boolean, or non-finite rollout_pct skips the prompt instead of defaulting to 100
-    for bad in ('invalid', True, float('inf'), float('-inf')):
+    # Out-of-range, corrupt, boolean, or non-finite rollout_pct skips the prompt
+    for bad in (-1, 101, '101', 'invalid', True, float('inf'), float('-inf')):
         doc_corrupt = _base_doc(audience={'rollout_pct': bad})
         assert prompt_matches_audience(doc_corrupt, 'user-1', 'stable', 0) is False
 
@@ -116,10 +118,14 @@ def test_get_desktop_prompts_per_document_error_isolation():
     malformed_snapshot.to_dict.side_effect = Exception('Firestore error for alice@example.com')
 
     valid_snapshot = MockSnapshot('valid-1', valid_doc)
+    invalid_audience_snapshot = MockSnapshot(
+        'invalid-aud-1',
+        _base_doc(id='invalid-aud-1', audience={'rollout_pct': 101}),
+    )
 
     with patch(
         'routers.desktop_prompts.list_active_desktop_prompt_snapshots',
-        return_value=[malformed_snapshot, valid_snapshot],
+        return_value=[malformed_snapshot, invalid_audience_snapshot, valid_snapshot],
     ), patch('routers.desktop_prompts.logger') as mock_logger:
         res = get_desktop_prompts(channel='stable', build=13000, uid='user-1')
         assert len(res.prompts) == 1
