@@ -339,8 +339,8 @@ extension SBOnboardingModel {
       }
       defaults.removeObject(forKey: .onboardingMicTurnedRecordingOff)
     } else if settings.audioRecordingMode != .off {
-      defaults.set(true, forKey: .onboardingMicTurnedRecordingOff)
       settings.audioRecordingMode = .off
+      defaults.set(true, forKey: .onboardingMicTurnedRecordingOff)
     }
     advance(userAnswer: allowed ? "Allowed" : "Skip", to: .systemAudio)
   }

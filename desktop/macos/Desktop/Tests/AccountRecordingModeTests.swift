@@ -144,10 +144,12 @@ final class AccountRecordingModeTests: XCTestCase {
     XCTAssertEqual(settings.audioRecordingMode, .onlyMeetings)
   }
 
-  func testAfterAnUpdateAnAccountStillInSetupKeepsAnOff() {
+  func testAfterAnUpdateAnAccountStillInSetupKeepsOnlyAnOff() {
+    settings.audioRecordingMode = .always  // Perhaps of an account that was here before.
     settings.audioRecordingMode = .off
     change("b", "b")
     XCTAssertEqual(settings.audioRecordingMode, .off)
+    XCTAssertEqual(settings.audioRecordingModeWhenEnabled, .onlyMeetings)
   }
 
   func testSetupLeftHalfwayKeepsTheModeFromBeforeItAndDoesNotReachTheNextAccount() {
@@ -156,8 +158,8 @@ final class AccountRecordingModeTests: XCTestCase {
     change("b", "a")
     settings.audioRecordingMode = .always
     // The first account skips the microphone, and its session ends before setup does.
-    defaults.set(true, forKey: DefaultsKey.onboardingMicTurnedRecordingOff.rawValue)
     settings.audioRecordingMode = .off
+    defaults.set(true, forKey: DefaultsKey.onboardingMicTurnedRecordingOff.rawValue)
     change("a", "b")
 
     XCTAssertEqual(settings.audioRecordingMode, .off)

@@ -178,6 +178,8 @@ class AssistantSettings {
       return AudioRecordingMode(rawValue: raw ?? "") ?? defaultAudioRecordingMode
     }
     set {
+      // Any choice after a skipped microphone in setup stands. Only the skip itself can be undone there.
+      UserDefaults.standard.removeObject(forKey: .onboardingMicTurnedRecordingOff)
       noteAudioRecordingMode(newValue)
       UserDefaults.standard.set(newValue.rawValue, forKey: Self.audioRecordingModeDefaultsKey)
       NotificationCenter.default.post(name: .audioRecordingModeDidChange, object: nil)
