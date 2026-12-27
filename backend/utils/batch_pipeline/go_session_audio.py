@@ -950,7 +950,8 @@ def erase_unrecorded(uid: str, conversation_id: str, job: str, save: dict[str, A
     False: ask again later. A later save of the session records what it finds, unless workerd takes no more of its
     audio. Then nobody else would look at it again.
     """
-    session, kept = save['session'], set(save.get('kept') or ())
+    session = save['session']
+    kept: set[str] = set(save.get('kept') or [])
     written = [blob for blob in piece_audio.written_by(uid, conversation_id, job) if _file(blob) not in kept]
     if not written:
         return True
