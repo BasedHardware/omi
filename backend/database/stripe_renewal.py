@@ -1,0 +1,252 @@
+"""An uncached, owner-fenced receipt for a paid period. Only a real subsequent payment advances the user row."""
+
+from __future__ import annotations
+
+import logging
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+from google.cloud.firestore_v1 import transactional
+
+from config.plan_catalog import resolve_stripe_price_plan
+from config.rollout_cohorts import valid_uid
+from config.stripe_renewal import CAP, SWITCH, binding, digest, identifier, mapping, matches, recurring_price
+from database import stripe_checkout
+from database._client import get_data_plane_firestore_client, run_transactional
+from database.conversation_effect_fence import ConversationEffectFenced, require_active_account
+from database.firestore_tier_context import invalidate_subscription
+from database.fsr_read_cache import writing
+from models.users import Subscription
+
+logger = logging.getLogger(__name__)
+COLLECTION = 'stripe_verified_renewals'
+USER_FIELDS = ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo']
+
+
+def enabled(uid: str, *, retry_errors: bool = False) -> bool:
+    if not binding() or not valid_uid(uid):
+        return False
+    try:
+        return stripe_checkout.rollout(uid, SWITCH) in ('qa', 'canary', 'all')
+    except Exception:
+        logger.warning('stripe_renewal outcome=switch_unavailable')
+        if retry_errors:
+            raise
+        return False
+
+
+def _ref(client: Any, key: str) -> Any:
+    return client.collection(COLLECTION).document(key)
+
+
+def _user(transaction: Any, client: Any, uid: str) -> dict[str, Any]:
+    try:
+        require_active_account(transaction, client, uid)
+    except ConversationEffectFenced:
+        return {}
+    ref = client.collection('users').document(uid)
+    return ref.get(field_paths=USER_FIELDS, transaction=transaction, retry=None, timeout=0.5).to_dict() or {}
+
+
+def check(
+    uid: str, sid: str, end: int, *, claim: bool = False, due: int | None = None, firestore_client: Any | None = None
+) -> dict[str, Any] | None:
+    """Linearize eligibility, cancellation and deletion with a short lease for competing task/GET probes."""
+    if not identifier(sid, 'sub') or type(end) is not int or not enabled(uid, retry_errors=due is not None):
+        return None
+    client = get_data_plane_firestore_client()
+    if (
+        firestore_client is not None
+        and firestore_client is not client
+        and (firestore_client.project, firestore_client._database) != (client.project, client._database)
+    ):
+        return None
+    ref = _ref(client, digest(sid))
+
+    @transactional
+    def read(transaction: Any) -> dict[str, Any] | None:
+        state = ref.get(transaction=transaction, retry=None, timeout=0.5).to_dict() or {}
+        period = state.get('period') or {}
+        if state.get('uid') != uid or period.get('end') != end or period.get('owner') != digest(uid):
+            return None
+        user = _user(transaction, client, uid)
+        if not matches(user, uid, sid, period) or state.get('revision') != (user.get('stripe_renewal_state') or {}).get(
+            'revision'
+        ):
+            return None
+        now = int(time.time())
+        if not claim or state.get('stopped') or now < state['due'] or now >= end + CAP:
+            return state
+        if due is not None and due != state['due']:
+            return state
+        if state.get('lease', 0) > now:
+            return state
+        lease = now + 30
+        transaction.update(ref, {'lease': lease})
+        return dict(state, lease=lease, claimed=True)
+
+    return run_transactional(client, read)
+
+
+def access(uid: str, subscription: Subscription, *, firestore_client: Any = None) -> Subscription | None:
+    """The receipt is never in the subscription cache. Even a warm request must pass the live switch."""
+    end = subscription.current_period_end
+    if not binding() or not end or time.time() >= end + CAP or not subscription.stripe_subscription_id:
+        return None
+    try:
+        state = check(uid, subscription.stripe_subscription_id, end, firestore_client=firestore_client)
+        if not state or state.get('stopped'):
+            return None
+        period = state['period']
+        now = time.time()
+        if (
+            subscription.status == 'active'
+            and not subscription.provider
+            and not subscription.prepaid
+            and not subscription.cancel_at_period_end
+            and subscription.current_period_start == period['start']
+            and subscription.plan == period['plan'] == resolve_stripe_price_plan(period['price'])
+            and subscription.current_price_id in (None, period['price'])
+            and type(state.get('failed_at')) is int
+            and end <= state['failed_at'] <= now < min(end + CAP, state['due'] + 60)
+        ):
+            return subscription.with_renewal_access(period['price'], min(end + CAP, state['due'] + 60))
+    except Exception:
+        logger.warning('stripe_renewal outcome=access_unavailable')
+    return None
+
+
+def confirm(uid: str, sid: str, period: dict[str, Any], *, verified: bool, firestore_client: Any = None) -> bool:
+    """Bind only to the identical live commercial row, or advance its proven contiguous same-price renewal."""
+    if not enabled(uid):
+        return False
+    client = firestore_client or get_data_plane_firestore_client()
+    ref = _ref(client, digest(sid))
+    user_ref = client.collection('users').document(uid)
+
+    @transactional
+    def save(transaction: Any) -> bool:
+        state = ref.get(transaction=transaction).to_dict() or {}
+        prior = state.get('period') or {}
+        user = _user(transaction, client, uid)
+        now = int(time.time())
+        if not period['start'] <= now < period['end'] or prior.get('end', 0) > period['end']:
+            return False
+        if prior.get('end') == period['end']:
+            return verified and prior == period and not state.get('stopped') and matches(user, uid, sid, period)
+        if prior and any(prior[k] != period[k] for k in ('owner', 'customer', 'subscription')):
+            return False
+        advance = not matches(user, uid, sid, period)
+        revision = (user.get('stripe_renewal_state') or {}).get('revision')
+        if advance and not (
+            prior
+            and not state.get('stopped')
+            and state.get('revision') == revision
+            and matches(user, uid, sid, prior)
+            and prior['end'] == period['start']
+            and all(prior[k] == period[k] for k in ('owner', 'customer', 'subscription', 'plan', 'price'))
+            and prior['invoice'] != period['invoice']
+            and prior['charge'] != period['charge']
+        ):
+            return False
+        if advance:
+            row = dict(
+                user['subscription'],
+                current_period_start=period['start'],
+                current_period_end=period['end'],
+                current_price_id=period['price'],
+            )
+            transaction.update(user_ref, {'subscription': row})
+        if verified:
+            expiry = datetime.fromtimestamp(period['end'] + CAP + 86400, timezone.utc)
+            transaction.set(ref, dict(uid=uid, period=period, revision=revision, due=period['end'], expires_at=expiry))
+            # A dispute may carry only a charge id. Include the erasure field on every hashed reference.
+            for key in ('invoice', 'charge', 'customer'):
+                transaction.set(_ref(client, period[key]), {'uid': uid, 'target': ref.id, 'expires_at': expiry})
+        return verified
+
+    with writing('subscription_cache', uid):
+        try:
+            return run_transactional(client, save, transient=True)
+        finally:
+            invalidate_subscription(uid)
+
+
+def finish(
+    uid: str, sid: str, claimed: dict[str, Any], *, next_due: int | None = None, firestore_client: Any = None
+) -> bool:
+    """Commit one transient observation, or close the period. Late workers cannot revive a stopped receipt."""
+    client = firestore_client or get_data_plane_firestore_client()
+    ref = _ref(client, digest(sid))
+
+    @transactional
+    def save(transaction: Any) -> bool:
+        state = ref.get(transaction=transaction).to_dict() or {}
+        if state.get('period') != claimed['period'] or state.get('stopped'):
+            return False
+        if next_due is None:
+            transaction.update(ref, {'stopped': True})
+            return True
+        if state.get('lease') != claimed['lease'] or state.get('due') != claimed['due']:
+            return False
+        now = int(time.time())
+        period = state['period']
+        user = _user(transaction, client, uid)
+        if not (
+            period['end'] <= now < next_due <= period['end'] + CAP
+            and matches(user, uid, sid, period)
+            and state.get('revision') == (user.get('stripe_renewal_state') or {}).get('revision')
+        ):
+            return False
+        transaction.update(ref, {'due': next_due, 'failed_at': now, 'lease': 0})
+        return True
+
+    return run_transactional(client, save, transient=True)
+
+
+def revoke(
+    reference: object,
+    *,
+    snapshot: dict[str, Any] | None = None,
+    uid: str | None = None,
+    created: object = None,
+    firestore_client: Any = None,
+) -> None:
+    """Apply a negative fact even if the webhook lacks owner metadata or the provider is unreachable."""
+    if not binding() or not isinstance(reference, str) or not reference:
+        return
+    client = firestore_client or get_data_plane_firestore_client()
+    key = digest(reference)
+
+    @transactional
+    def stop(transaction: Any) -> None:
+        ref = _ref(client, key)
+        state = ref.get(transaction=transaction).to_dict() or {}
+        if 'target' in state:
+            ref = _ref(client, state['target'])
+            state = ref.get(transaction=transaction).to_dict() or {}
+        period = state.get('period')
+        if (
+            not period
+            or state.get('stopped')
+            or key not in (period['subscription'], period['invoice'], period['charge'], period['customer'])
+        ):
+            return
+        if type(created) is int and created < period['start']:
+            return
+        if uid is not None and period['owner'] != digest(uid):
+            return
+        if snapshot is not None:
+            owner = mapping(snapshot.get('metadata')).get('uid')
+            if (
+                isinstance(owner, str)
+                and recurring_price(snapshot, owner) == period['price']
+                and digest(snapshot['id']) == period['subscription']
+                and digest(owner) == period['owner']
+                and digest(snapshot['customer']) == period['customer']
+            ):
+                return
+        transaction.update(ref, {'stopped': True})
+
+    run_transactional(client, stop, transient=True)

@@ -1,0 +1,222 @@
+"""Short, read-only Stripe reconciliation shared by a scheduled wake and the subscription GET."""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from collections.abc import Mapping
+from typing import Any
+
+import stripe
+from fastapi import HTTPException, Request
+
+from config import stripe_renewal as policy
+from database import stripe_renewal as receipts
+from database.firestore_read_scope import request_read_budget
+from utils import cloud_tasks
+from utils.billing_reads import bounded_stripe_client, read_billing_db, read_billing_stripe
+from utils.observability.fallback import record_fallback
+
+logger = logging.getLogger(__name__)
+HOP = 28 * 86400
+READ_SECONDS = 3
+
+
+def verify_task(request: Request) -> int:
+    binding = policy.binding()
+    return cloud_tasks.verify_configured_cloud_tasks_oidc(
+        request,
+        audience=binding[1] if binding else '',
+        invoker_sa=os.getenv('SYNC_TASKS_INVOKER_SA', ''),
+        log_failure=False,
+    )
+
+
+def _schedule(uid: str, sid: str, end: int, due: int) -> None:
+    binding = policy.binding()
+    if not binding:
+        raise cloud_tasks.TaskBindingError('Missing Stripe renewal task binding')
+    queue, url = binding
+    # Annual plans need intermediate wakes inside the Cloud Tasks scheduling horizon.
+    hops = max(0, (due - int(time.time()) - 1) // HOP)
+    wake = due - hops * HOP
+    name = policy.digest(f'{uid}:{sid}:{end}:{due}:{wake}')
+    cloud_tasks.enqueue_named_task(
+        queue,
+        url,
+        f'stripe-renewal-{name}',
+        dict(uid=uid, sid=sid, end=end, due=due),
+        audience=url,
+        schedule_at=wake,
+        timeout=1,
+    )
+
+
+def _retrieve(sid: str):
+    budget = request_read_budget.get()
+    timeout = min(READ_SECONDS, budget.rpc_timeout()) if budget else READ_SECONDS
+    if not stripe.api_key:
+        raise stripe.AuthenticationError('No Stripe key')
+    client, _ = bounded_stripe_client(timeout, stripe.api_key)
+    return client.subscriptions.retrieve(sid, params={'expand': ['latest_invoice.charge']})
+
+
+def _temporary(error: stripe.StripeError) -> bool:
+    if isinstance(error, stripe.APIConnectionError):
+        # The pinned Requests transport also wraps local configuration and TLS errors,
+        # chaining the cause and setting should_retry=False for those.
+        return error.http_status is None and (error.__cause__ is None or error.should_retry)
+    if isinstance(error, stripe.RateLimitError):
+        return error.http_status in (None, 429)
+    return isinstance(error, stripe.APIError) and error.http_status in (500, 502, 503, 504)
+
+
+def _probe(sid: str):
+    # Only the subscription SDK call can attest to a provider outage. Never catch executor/Redis/DB errors here.
+    try:
+        live = _retrieve(sid)
+    except stripe.StripeError as error:
+        if _temporary(error):
+            return 'temporary', None
+        return 'negative', None
+    return 'reply', live
+
+
+async def _confirm(uid: str, sid: str, period: dict[str, Any], *, verified: bool, claimed: bool = False) -> bool:
+    try:
+        # Advancing the row invalidates its old wake. Keep that wake retryable until the next one exists.
+        if claimed:
+            await read_billing_db(_schedule, uid, sid, period['end'], period['end'])
+        recorded = await read_billing_db(receipts.confirm, uid, sid, period, verified=verified)
+        if recorded and not claimed:
+            await read_billing_db(_schedule, uid, sid, period['end'], period['end'])
+        return recorded
+    except Exception:
+        # The legacy invoice handler acknowledges untyped errors. Keep this delivery replayable.
+        raise HTTPException(503, 'Renewal receipt unavailable') from None
+
+
+async def observe_snapshot(sid: str, snapshot: dict[str, Any]) -> None:
+    if policy.binding():
+        await read_billing_db(receipts.revoke, sid, snapshot=snapshot)
+
+
+async def invoice_subscription(invoice: policy.Row, sid: str):
+    """Reuse the paid-invoice handler's subscription read. Do not enroll from a historical or unexpanded charge."""
+    if not policy.binding():
+        return await read_billing_stripe(stripe.Subscription.retrieve, sid)
+    signed = policy.paid_invoice(invoice, int(time.time()))
+    uid = invoice['subscription_details']['metadata']['uid'] if signed else None
+    if not signed or not isinstance(uid, str) or not await read_billing_db(receipts.enabled, uid):
+        # An old invoice cannot enroll a period, but its existing live lookup may discover a cancellation.
+        try:
+            live = await read_billing_stripe(stripe.Subscription.retrieve, sid)
+        except stripe.InvalidRequestError as error:
+            if error.code == 'resource_missing':
+                await read_billing_db(receipts.revoke, sid)
+            raise
+        await observe_snapshot(sid, live)
+        return live
+    try:
+        live = await read_billing_stripe(_retrieve, sid)
+    except stripe.StripeError as error:
+        if _temporary(error):
+            # An authenticated, fully paid next line can finish an existing term even during an outage.
+            # Preserve the webhook retry for existing effects and later verification of the new charge.
+            await _confirm(uid, sid, signed, verified=False)
+        else:
+            await read_billing_db(receipts.revoke, sid)
+        raise
+    verified = policy.verified_period(uid, sid, live, int(time.time()))
+    if verified and verified == signed:
+        await _confirm(uid, sid, verified, verified=True)
+    elif not verified:
+        await read_billing_db(receipts.revoke, sid)
+    else:
+        await observe_snapshot(sid, live)
+    return live
+
+
+async def observe_negative(event: policy.Row) -> None:
+    """After signature verification, before any optional provider lookups or existing webhook effects."""
+    if not policy.binding():
+        return
+    kind = event.get('type')
+    obj = event['data']['object']
+    snapshot = None
+    if kind in (
+        'invoice.payment_failed',
+        'invoice.payment_action_required',
+        'invoice.voided',
+        'invoice.marked_uncollectible',
+    ):
+        details = policy.mapping(policy.mapping(obj.get('parent')).get('subscription_details'))
+        reference = obj.get('subscription') or details.get('subscription') or obj.get('id')
+    elif kind in ('customer.subscription.deleted', 'customer.subscription.paused', 'customer.subscription.updated'):
+        reference = obj.get('id')
+        if kind == 'customer.subscription.updated':
+            snapshot = obj
+    elif kind == 'charge.failed':
+        # The failed charge is on the next invoice, so its id cannot be in the paid receipt.
+        # A customer reference is veto-only and can never locate or grant access to a user.
+        reference = obj.get('customer') or obj.get('invoice') or obj.get('id')
+    elif kind in ('charge.refunded', 'credit_note.created'):
+        reference = obj.get('invoice') or obj.get('id')
+    elif kind in ('charge.dispute.created', 'charge.dispute.funds_withdrawn', 'refund.created'):
+        reference = obj.get('charge')
+    else:
+        return
+    if isinstance(reference, Mapping):
+        reference = reference.get('id')
+    await read_billing_db(receipts.revoke, reference, snapshot=snapshot, created=event.get('created'))
+
+
+async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> bool:
+    """True when this receipt owns the lapsed row. No broader search or second app-open repair in that case."""
+    if not policy.binding() or int(time.time()) >= end + policy.CAP:
+        return False
+    state = await read_billing_db(receipts.check, uid, sid, end, claim=True, due=due)
+    if not state:
+        return False
+    now = int(time.time())
+    if state.get('stopped') or now >= end + policy.CAP:
+        return True
+    if not state.get('claimed'):
+        if due is not None and due == state['due']:
+            if now < due:
+                await read_billing_db(_schedule, uid, sid, end, due)
+            else:
+                raise HTTPException(503, 'Renewal check in progress')
+        return True
+
+    outcome, live = await read_billing_stripe(_probe, sid)
+    now = int(time.time())
+    prior = state['period']
+    if outcome == 'temporary' and now < end + policy.CAP:
+        if not await read_billing_db(receipts.enabled, uid, retry_errors=True):
+            return True
+        next_due = next(end + offset for offset in policy.OFFSETS if end + offset > now)
+        # Custody precedes access. An enqueue failure leaves the current wake retryable.
+        await read_billing_db(_schedule, uid, sid, end, next_due)
+        if await read_billing_db(receipts.finish, uid, sid, state, next_due=next_due):
+            record_fallback(
+                component='other',
+                from_mode='stripe_renewal',
+                to_mode='verified_period',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+            if state['due'] < end + 24 * policy.HOUR <= now or state['due'] == end + 24 * policy.HOUR:
+                logger.warning('stripe_renewal outcome=unconfirmed_24h')
+        return True
+
+    period = policy.verified_period(uid, sid, live, now) if isinstance(live, Mapping) else None
+    if period and period['start'] == end and all(period[k] == prior[k] for k in ('customer', 'price', 'plan')):
+        if await _confirm(uid, sid, period, verified=True, claimed=True):
+            logger.info('stripe_renewal outcome=paid')
+            return True
+    if await read_billing_db(receipts.finish, uid, sid, state):
+        logger.info('stripe_renewal outcome=closed')
+    return True

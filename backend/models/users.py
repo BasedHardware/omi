@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, List, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_serializer
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_serializer
 
 from config.plan_catalog import PlanType
 
@@ -131,6 +131,8 @@ class ChatUsageQuota(BaseModel):
 
 
 class Subscription(BaseModel):
+    # In-process only. Never accepted from Firestore, serialized, or used as a billing date.
+    _renewal_access_until: int = PrivateAttr(default=0)
     # Catalog identity; the route remaps labels before serializing for legacy clients.
     plan: PlanType = PlanType.basic
     status: SubscriptionStatus = SubscriptionStatus.active
@@ -154,6 +156,11 @@ class Subscription(BaseModel):
     provider: Optional[Literal['play']] = None
     # True for a prepaid no-card plan that ends on its own (nothing to renew or resubscribe); omitted otherwise.
     prepaid: Optional[bool] = None
+
+    def with_renewal_access(self, price: str, until: int) -> 'Subscription':
+        result = self.model_copy(update={'current_price_id': price})
+        result._renewal_access_until = until
+        return result
 
     @model_serializer(mode='wrap')
     def serialize_optional_provider(self, handler):

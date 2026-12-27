@@ -23,7 +23,7 @@ import stripe
 
 from utils.billing_reads import read_billing_db, read_billing_stripe, stripe_read
 from database.firestore_read_scope import request_read_budget
-from utils import screen_vector_entitlements, stripe_uid_heal
+from utils import screen_vector_entitlements, stripe_renewal, stripe_uid_heal
 
 import database.users as users_db
 import database.user_usage as user_usage_db
@@ -1981,6 +1981,14 @@ async def reconcile_basic_plan_with_stripe(
     # webhook otherwise leaves a paying subscriber on Free indefinitely.
     if subscription.plan != PlanType.basic and not _stored_paid_period_lapsed(subscription):
         return subscription
+
+    if (
+        subscription.plan in PAID_PLAN_TYPES
+        and subscription.stripe_subscription_id
+        and subscription.current_period_end
+        and await stripe_renewal.reconcile(uid, subscription.stripe_subscription_id, subscription.current_period_end)
+    ):
+        return await read_billing_db(users_db.get_user_valid_subscription, uid)
 
     if await read_billing_db(stripe_uid_heal.stripe_binding_guard, uid):
         return await _reconcile_verified_binding(uid, subscription, stripe_snapshot)

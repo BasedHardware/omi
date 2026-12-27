@@ -11,7 +11,7 @@ backend/docs/checkout-admission.md).
 from config.plan_catalog import configured_ladder_prices, validate_ladder_price
 from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
-from database import stripe_checkout
+from database import stripe_checkout, stripe_renewal as renewal_receipts
 from utils import new_owner_offer, play_stripe_guard
 from utils.observability import checkout as checkout_metrics
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
@@ -83,7 +83,7 @@ from utils.notification_dispatch import (
 )
 from utils import billing_recovery
 from utils import cancel_grace, cancel_grace_reads
-from utils import stripe_dunning_grace, stripe_subscription_replacement
+from utils import stripe_dunning_grace, stripe_renewal, stripe_subscription_replacement
 from utils import payment_recovery_push
 from utils import local_currency
 from utils import subscription_schedule_discounts as schedule_discounts
@@ -1689,6 +1689,8 @@ def cancel_subscription_endpoint(
     forfeited_discount_schedule: Optional[str] = None
     kept_prepaid = False
     try:
+        if stored_id:
+            renewal_receipts.revoke(stored_id, uid=uid)
         renewal_state = users_db.stripe_renewal_state(uid) if stored_id else {}
         renewal_revision = renewal_state.get('revision')
         stripe_sub = None
@@ -2029,6 +2031,24 @@ def _update_checkout_subscription_metadata(uid: str, session: dict) -> None:
     stripe.Subscription.modify(subscription_id, metadata=metadata)
 
 
+class RenewalWake(BaseModel):
+    model_config = ConfigDict(strict=True, extra='forbid')
+    uid: str = Field(min_length=1, max_length=256)
+    sid: str = Field(pattern=r'^sub_[a-zA-Z0-9]{1,240}$')
+    end: int = Field(gt=0)
+    due: int = Field(gt=0)
+
+
+@router.post('/v2/internal/stripe/renewal', include_in_schema=False)
+async def check_stripe_renewal(body: RenewalWake, attempt: int = Depends(stripe_renewal.verify_task)):
+    try:
+        await stripe_renewal.reconcile(body.uid, body.sid, body.end, due=body.due)
+    except Exception:
+        logger.warning('stripe_renewal outcome=task_retry')
+        raise HTTPException(503, 'Renewal check unavailable') from None
+    return {'status': 'ok'}
+
+
 @router.post('/v1/stripe/webhook', tags=['v1', 'stripe', 'webhook'], response_model=PaymentMutationResponse)
 async def stripe_webhook(
     request: Request, stripe_signature: str = Header(None), background_tasks: BackgroundTasks = None
@@ -2285,6 +2305,7 @@ async def _write_cancel_grace_end(
 
 @fresh_reader
 async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | None = None):
+    await stripe_renewal.observe_negative(event)
     if event['type'] == 'customer.subscription.trial_will_end':
         await _schedule_trial_ending_notification(background_tasks, event['data']['object'])
         return {"status": "success", "message": "Trial ending reminder handled."}
@@ -2593,6 +2614,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     stripe_executor, late_subscription_event.resolve_stale_paid_snapshot, subscription_obj
                 )
                 if live_subscription is not None:
+                    await stripe_renewal.observe_snapshot(subscription_obj['id'], live_subscription)
                     if live_subscription.get('status') not in late_subscription_event.LIVE_PAID_STATUSES:
                         logger.info(
                             f"Ignoring late {event['type']} (sub {subscription_obj.get('id')}) for user {uid}: "
@@ -3022,9 +3044,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         if subscription_id:
             try:
                 try:
-                    subscription = await run_blocking(
-                        stripe_executor, lambda: stripe.Subscription.retrieve(subscription_id)
-                    )
+                    subscription = await stripe_renewal.invoice_subscription(invoice, subscription_id)
                 except (stripe.error.APIConnectionError, stripe.error.RateLimitError, stripe.error.APIError) as error:
                     # A transient read failure must be retried: a 200 here would drop a late
                     # renewal payment (grace restore) or a paid app renewal for good.

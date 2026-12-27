@@ -290,8 +290,8 @@ def resolve_subscription_entitlements(subscription: Any, environ: Mapping[str, s
     """Resolve versioned subscription policy without remote reads.
 
     Runtime admission consumes ladder budgets only behind default-off cutover switches.
-    Paid rows follow get_user_valid_subscription: a missing, zero, or past
-    current_period_end resolves to basic even when status is active or trialing.
+    Only the effective access reader can attach a temporary renewal decision to a model.
+    Persisted rows always require a current paid period.
     """
 
     def field(name: str, default: Any = None) -> Any:
@@ -305,7 +305,10 @@ def resolve_subscription_entitlements(subscription: Any, environ: Mapping[str, s
     plan = PlanType.basic if raw_plan == 'free' else PlanType(raw_plan)
     status = field('status', 'active')
     period_end = field('current_period_end')
-    period_open = _paid_period_still_open(period_end, datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    period_open = _paid_period_still_open(period_end, now)
+    if not period_open and status == 'active' and period_end and not isinstance(subscription, Mapping):
+        period_open = getattr(subscription, '_renewal_access_until', 0) > now.timestamp()
     inactive_paid_period = status == 'inactive' and plan in PAID_PLAN_TYPES and period_open
     if plan in PAID_PLAN_TYPES and status in ('active', 'trialing') and not period_open:
         return get_entitlement_version(PlanType.basic)

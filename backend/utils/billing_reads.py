@@ -96,7 +96,7 @@ async def read_billing_stripe(read: Callable[P, T], *args: P.args, **kwargs: P.k
     return await run_blocking(stripe_executor, read_on_worker)
 
 
-def _stripe_client(timeout: float, api_key: str) -> tuple[stripe.StripeClient, type[Exception]]:
+def bounded_stripe_client(timeout: float, api_key: str) -> tuple[stripe.StripeClient, type[Exception]]:
     # Requests has separate connect/read waits. Share the remaining window
     # between them, and never retry a network request inside the route.
     http_client = stripe.RequestsClient(
@@ -133,7 +133,7 @@ def stripe_read(
     key = api_key or stripe.api_key
     if not key:
         raise stripe.AuthenticationError('No Stripe API key configured')
-    client, timeout_error = _stripe_client(min(timeout, max_timeout or timeout), key)
+    client, timeout_error = bounded_stripe_client(min(timeout, max_timeout or timeout), key)
     try:
         read = getattr(getattr(client, service), operation)
         result = read(*args, params=params or None)
