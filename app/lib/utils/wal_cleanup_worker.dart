@@ -1,6 +1,7 @@
 // Bounded, synchronous file operations for the wal_sqlite writer. The ordinary
 // ledger delta remains the sole writer of index rows and custody projections.
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
@@ -164,7 +165,11 @@ List<String> walBatchJournals(String documents) => [
         if (entry is File && entry.path.endsWith('.batch-journal')) entry.path,
     ];
 
-// SQLite writer only, inside the generation fence. A replaced file is never a confirmed copy.
+/// Use the same byte and replacement checks for display, without accepting a missing file.
+Future<bool> matchesWalReceipt(String path, String digest) =>
+    Isolate.run(() => _verifiedBytes(path, digest)?.type == FileSystemEntityType.file);
+
+// Only called on a worker. Cleanup additionally holds the SQLite generation fence.
 FileStat? _verifiedBytes(String path, Object? expected) {
   if (expected is! String || expected.length != 64) return null;
   try {

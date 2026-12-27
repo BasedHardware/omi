@@ -4,7 +4,7 @@
     {
       "file": "001-mobile-ios-offline-sync-refused-rows.png",
       "platform": "mobile-ios",
-      "description": "Flutter widget renders of both Offline Sync layouts: refused recordings with their reasons, the delete question, a refusal that may be sent again with Auto-Sync off, and a confirmed server copy.",
+      "description": "Flutter widget renders of both Offline Sync layouts: refused recordings with their reasons, the delete question, a saved wait, a due 400 with Auto-Sync off, and a confirmed server copy.",
       "captured_by": "agent",
       "source": "visual-audit"
     }

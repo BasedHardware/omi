@@ -375,11 +375,13 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       views.uploaded.isNotEmpty ||
       views.listedFailed.any(isAutoUploadEligible);
 
-  /// Recordings refused with 409 that the upload gate would take again now. Automatic passes send them
+  /// Refused recordings that the upload gate would take again now. Automatic passes send them
   /// only while Auto-Sync is on, so both Offline Sync screens offer Sync for them.
   List<Wal> get dueRefusals => derivedWals.listedFailed.where((wal) {
-        if (!wal.refusedByServer || wal.isSyncing || !wal.canAttemptCloudUpload) return false;
-        if (wal.retryCount >= walMaxAutoRetries) return false;
+        if (wal.isSyncing || !isAutoUploadEligible(wal)) return false;
+        if (!wal.refusedByServer && (wal.status != WalStatus.uploadRejected || wal.uploadRejectionStatusCode != 400)) {
+          return false;
+        }
         final group = recordingWaitGroupKey(wal);
         return !syncWalCoverageIsPaced(wal.filePath) &&
             !_uploadGate.isRecordingWaiting(filePath: wal.filePath) &&
@@ -905,7 +907,20 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   double? get ringDownloadSpeedKBps => _deviceSyncs?.ring.currentSpeedKBps;
 
-  Future<void> refreshWals() => _refreshWals(_sessionGeneration);
+  Future<void> refreshWals() => _refreshRecordingList(_sessionGeneration);
+
+  // Both Offline Sync entry points refresh the list. Recheck receipts here
+  // too, in case the same path was reused while the index stayed in memory.
+  Future<void> _refreshRecordingList(int generation) async {
+    await _refreshWals(generation);
+    if (!_isCurrent(generation)) return;
+    final copies = _allWals.where((row) => row.verifiedRefusal).toList();
+    for (final row in copies) {
+      if (!_isCurrent(generation)) return;
+      await row.verifyRefusalCopy();
+    }
+    if (_isCurrent(generation) && copies.any((row) => !row.verifiedRefusal)) notifyListeners();
+  }
 
   /// A phone recording can stall only when its next step is an upload.
   static bool _isUploadStallCandidate(Wal wal) => wal.processing == WalProcessing.cloud && wal.movingToCloud;
@@ -1061,7 +1076,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     } catch (e) {
       Logger.debug('SyncProvider: device WAL discovery failed: $e');
     }
-    await _refreshWals(generation);
+    await _refreshRecordingList(generation);
   }
 
   Future<WalStats> getWalStats() async => _walService.getSyncs().getWalStats();

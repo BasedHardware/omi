@@ -81,6 +81,7 @@ Object walRecordingKey(Wal w) => (
       w.recordingSessionId,
       w.clockRun,
       w.recordWaitCopy,
+      w.unresolvedFileWait,
       w.onDeviceOnly,
       w.holdForUser,
       w.serverHeld,

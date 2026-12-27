@@ -989,7 +989,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           : context.l10n.syncSectionUploaded;
       return (OmiColors.textSecondary, label);
     }
-    if ((block ?? [wal]).every((w) => w.processing.isPhonePending)) {
+    if (wal.unresolvedFileWait || (block ?? [wal]).every((w) => w.processing.isPhonePending)) {
       return (OmiColors.textTertiary, context.l10n.storageOnThisPhone);
     }
     final state = wal.syncDisplayState;

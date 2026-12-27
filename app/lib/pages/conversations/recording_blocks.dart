@@ -100,7 +100,7 @@ bool _copiedFromDevice(Wal wal) =>
     wal.originalStorage == WalStorage.sdcard || wal.originalStorage == WalStorage.flashPage;
 
 Object? _refusalKey(Wal wal) =>
-    wal.syncDisplayState == WalSyncDisplayState.uploadRejected ? walRecordingKey(wal) : null;
+    wal.unresolvedFileWait || wal.syncDisplayState == WalSyncDisplayState.uploadRejected ? walRecordingKey(wal) : null;
 
 /// Groups [newestFirst] into recordings. A file joins the open block from the
 /// same device and the same place (on the device or on the phone — the same
@@ -175,6 +175,7 @@ List<Wal> offlineSyncListWals(List<Wal> newestFirst) => [
         if (w.syncDisplayState != WalSyncDisplayState.synced &&
             !((w.syncDisplayState == WalSyncDisplayState.waiting ||
                     w.syncDisplayState == WalSyncDisplayState.retrying) &&
+                !w.unresolvedFileWait &&
                 walIsConversationCopy(w)))
           w
     ];

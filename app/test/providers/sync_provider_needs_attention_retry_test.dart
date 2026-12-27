@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +46,7 @@ class _LocalSyncs {
   Future<void> refreshWalsFromDevice({String? firmwareVersion}) async {}
 
   Future<List<Wal>> getAllWals() => phone.getAllWals();
+  Future<dynamic> deleteWal(Wal wal) => phone.deleteWal(wal);
 
   Future<dynamic> syncAll({IWalSyncProgressListener? progress}) {
     passes++;
@@ -132,6 +134,7 @@ void main() {
 
   tearDown(() async {
     provider?.dispose();
+    provider = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       null,
@@ -466,6 +469,75 @@ void main() {
     expect(invalidDate.status, WalStatus.uploadRejected);
     expect(tooLarge.status, WalStatus.uploadRejected, reason: 'a retry cannot change the bytes');
   });
+  for (final newJob in [true, false]) {
+    test('provider cannot delete a replacement row even with the same file and id (job: $newJob)', () async {
+      final row = (await diskWal('same.bin', timerStart: 1700000000))..clearRecordWait(refused: true);
+      final sync = await start([row]);
+      final confirmed = sync.allWals.single;
+      final replacement = Wal.fromJson(row.toJson());
+      if (newJob) {
+        replacement
+          ..status = WalStatus.uploaded
+          ..jobId = 'new-job';
+      }
+      localSync.testWals = [replacement];
+      await sync.deleteWal(confirmed);
+      expect(sync.allWals.single, same(replacement));
+      expect(await File('${tempDir.path}/same.bin').exists(), isTrue);
+    });
+  }
+
+  for (final status in [400, 409, 413]) {
+    test('only current bytes confirm a refused $status after index reload', () async {
+      SharedPreferencesUtil().uid = 'owner';
+      final row = await diskWal('same.bin', timerStart: 1700000000);
+      if (status == 409) {
+        row.clearRecordWait(refused: true);
+      } else {
+        row.markUploadRejected(statusCode: status);
+      }
+      row.audioEvidence = WalAudioEvidence.serverAudio;
+      final file = File('${tempDir.path}/same.bin');
+      row.custodyDigest = sha256.convert(await file.readAsBytes()).toString();
+      await WalFileManager.saveWals([row]);
+      final verified = (await WalFileManager.loadWals()).single;
+      expect(verified.syncDisplayState, WalSyncDisplayState.waiting);
+      expect(verified.verifiedRefusal, isTrue);
+      final sync = await start([verified]);
+      expect(sync.derivedWals.listedFailed, isEmpty);
+      await file.writeAsBytes([...List.filled(63, 1), 2]);
+      await sync.refreshWals();
+      expect(sync.derivedWals.listedFailed, [verified]);
+      expect(verified.syncDisplayState, WalSyncDisplayState.uploadRejected);
+      final stale = (await WalFileManager.loadWals()).single;
+      expect(stale.syncDisplayState, WalSyncDisplayState.uploadRejected);
+      stale.custodyDigest = '?' * 64;
+      await stale.verifyRefusalCopy();
+      expect(stale.syncDisplayState, WalSyncDisplayState.uploadRejected);
+    });
+  }
+
+  test('manual Sync includes due generic 400 only and keeps final or paced refusals out', () async {
+    SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final due = (await diskWal('due.bin', timerStart: now - 900))..markUploadRejected(nowSeconds: now - 90000);
+    final recent = (await diskWal('recent.bin', timerStart: now - 600))..markUploadRejected(nowSeconds: now - 3600);
+    final large = (await diskWal('large.bin', timerStart: now - 400))
+      ..markUploadRejected(statusCode: 413, reasonCode: WalUploadRejection.tooLarge, nowSeconds: now - 90000);
+    final finalRow = (await diskWal('decode.bin', timerStart: now - 200))
+      ..markUploadRejected(reasonCode: WalUploadRejection.audioDecodeFailed, nowSeconds: now - 90000);
+    final sync = await start([due, recent, large, finalRow]);
+    expect(sync.dueRefusals, [due]);
+    await waits.defer({RecordingWaitDeferrals.key(filePath: due.filePath)!}, 1800);
+    expect(sync.dueRefusals, isEmpty);
+    ahead = const Duration(hours: 1);
+    expect(sync.dueRefusals, [due]);
+    await sync.syncWalsAfterConfirmation();
+    expect(uploads, [
+      ['due.bin']
+    ]);
+  });
+
   test('daily eligible refusal is picked up by the provider drain with no other work', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final refused = (await diskWal('daily.bin', timerStart: now - 600))..markUploadRejected(nowSeconds: now - 86401);

@@ -602,11 +602,12 @@ reported count and `userActionCanHelp=false`; refused rows do not enter user
 attention or offer Retry. Original audio remains in the full inventory.
 
 Both Offline Sync screens list recordings refused with 400, 409 or 413 until the server confirms
-the audio with `server_audio` and `custody_sha256`. A 409 that leaves the file on the phone keeps the
+the audio with `server_audio` and a `custody_sha256` verified against the current file.
+Verification runs off the UI thread. Its result is never saved in the index. A 409 that leaves the file on the phone keeps the
 row `miss`. The row remembers the refusal in `refused_by_server`, even for a linked backup copy.
 A record wait, acceptance or change of status clears that flag. A later 5xx does not.
 Older rows can recover the refusal from the signed-in owner's saved file wait. An ambiguous
-wait suppresses both success messages without assigning a reason. Reading never releases a wait.
+wait shows a neutral on-phone row and suppresses both success messages without assigning a reason. Reading never releases a wait.
 
 The three-tab screen lists refusals under Failed. A refusal alone does not count as needing
 attention. Files refused for different reasons have separate rows. Delete covers only the files,
@@ -614,7 +615,7 @@ owners, states and jobs shown at confirmation. The server may keep the original 
 and the Omi may still have a copy. No delete message claims either copy was removed.
 
 `SyncProvider.hasTransferWork` keeps automatic passes awake for refusals. Both screens offer
-Sync when the gate permits another attempt, including when Auto-Sync is off. A subsequent 401
+Sync for eligible 400 and 409 retries when the gate permits them, including with Auto-Sync off. A subsequent 401
 or 403 stops that file until the existing startup or connectivity recovery resets the budget.
 Neither Sync nor Retry clears that stop.
 Guard: `test/unit/refused_recording_views_test.dart`, `test/widgets/offline_sync_refused_rows_test.dart`.

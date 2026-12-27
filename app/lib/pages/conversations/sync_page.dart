@@ -413,7 +413,7 @@ class _RecordingTab {
       count = phoneCount = 0;
       final last = <Object, int>{};
       for (final w in source) {
-        if (pending && walIsConversationCopy(w)) continue;
+        if (pending && !w.unresolvedFileWait && walIsConversationCopy(w)) continue;
         final start = w.timerStart;
         if (deviceCaptureTimePlausible(start, now)) {
           final key = walRecordingKey(w);

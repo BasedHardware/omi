@@ -7,6 +7,7 @@
 // decodes as the wrong codec (still HTTP 200), so naming schemes here must
 // stay in sync with backend/utils/sync (CUSTODY.md).
 import 'custody_index.dart';
+import 'package:omi/utils/wal_cleanup_worker.dart' show matchesWalReceipt;
 import 'dart:math';
 import 'dart:convert';
 import 'package:omi/services/wals/wal_ring_position.dart';
@@ -269,6 +270,7 @@ class Wal implements CustodyIndexRow {
   set status(WalStatus value) {
     if (_status == value) return;
     _changing();
+    _invalidateRefusalProof();
     _status = value;
     if (value != WalStatus.uploaded) {
       _serverHeld = false;
@@ -293,6 +295,7 @@ class Wal implements CustodyIndexRow {
   set storage(WalStorage value) {
     if (_storage == value) return;
     _changing();
+    _invalidateRefusalProof();
     _storage = value;
     _changed();
   }
@@ -445,6 +448,7 @@ class Wal implements CustodyIndexRow {
     filePathWrites++;
     _changing();
     _audioReclaimed = false;
+    _invalidateRefusalProof();
     _filePath = value;
     _changed();
   }
@@ -953,6 +957,7 @@ class Wal implements CustodyIndexRow {
   set custodyDigest(String? value) {
     if (_custodyDigest == value) return;
     _changing();
+    _invalidateRefusalProof();
     _custodyDigest = value;
     _changed();
   }
@@ -962,6 +967,7 @@ class Wal implements CustodyIndexRow {
   set audioEvidence(WalAudioEvidence? value) {
     if (_audioEvidence == value) return;
     _changing();
+    _invalidateRefusalProof();
     _audioEvidence = value;
     _changed();
   }
@@ -1014,14 +1020,43 @@ class Wal implements CustodyIndexRow {
   /// The server refused this recording's upload (409) and asked the phone to keep the file. The row
   /// stays `miss`, because the upload gate may offer it again. Until the server takes it or answers with
   /// the record wait, it reads as refused ([WalSyncDisplayState.uploadRejected]), never as waiting its
-  /// turn, unless the server confirmed it holds the sound ([needsAudioProofForCleanup]). Display only:
+  /// turn, unless the current bytes match the receipt ([verifiedRefusal]). Display only:
   /// custody, deletion, retention and retries never read it.
   bool _refusedByServer;
   bool get refusedByServer => _refusedByServer;
 
   // Display only. An ambiguous wait is never written back as a refusal.
   bool _unresolvedFileWait = false;
-  bool get unresolvedFileWait => _unresolvedFileWait && needsAudioProofForCleanup;
+  bool get unresolvedFileWait => _unresolvedFileWait && !_verifiedRefusal;
+
+  // Deliberately absent from the index. A saved receipt alone cannot prove
+  // which bytes now occupy this path.
+  bool _verifiedRefusal = false;
+  bool get verifiedRefusal => _verifiedRefusal;
+  int _proofRevision = 0;
+
+  void _invalidateRefusalProof() {
+    _verifiedRefusal = false;
+    _proofRevision++;
+  }
+
+  Future<void> verifyRefusalCopy() async {
+    final revision = ++_proofRevision;
+    final digest = custodyDigest, file = filePath;
+    final previous = _verifiedRefusal;
+    var matches = false;
+    try {
+      if (!needsAudioProofForCleanup && digest != null && storage == WalStorage.disk) {
+        final path = await getFilePath(file);
+        if (path != null) matches = await matchesWalReceipt(path, digest);
+      }
+    } catch (_) {
+      // Unavailable evidence leaves the file visible.
+    }
+    if (revision != _proofRevision || file != filePath || digest != custodyDigest || needsAudioProofForCleanup) return;
+    _verifiedRefusal = matches;
+    if (previous != matches) _viewChanged();
+  }
 
   void restoreFileWait({required bool refused}) {
     if (refused && !recordWaitCopy) {
@@ -1057,6 +1092,7 @@ class Wal implements CustodyIndexRow {
     if (_recordWaitCopy && longAnswers == _recordWaitLongAnswers && until == _recordWaitUntil) return;
     _changing();
     _refusedByServer = false;
+    _unresolvedFileWait = false;
     _recordWaitCopy = true;
     _recordWaitLongAnswers = longAnswers;
     _recordWaitUntil = until;
@@ -1196,7 +1232,7 @@ class Wal implements CustodyIndexRow {
     if (status == WalStatus.outsideRecoveryWindow) return WalSyncDisplayState.outsideRecoveryWindow;
     if (status == WalStatus.unsupportedAudio) return WalSyncDisplayState.unsupportedAudio;
     if (status == WalStatus.uploadRejected) {
-      return needsAudioProofForCleanup ? WalSyncDisplayState.uploadRejected : WalSyncDisplayState.waiting;
+      return verifiedRefusal ? WalSyncDisplayState.waiting : WalSyncDisplayState.uploadRejected;
     }
     if (isSyncing) return WalSyncDisplayState.syncing;
     switch (status) {
@@ -1214,9 +1250,10 @@ class Wal implements CustodyIndexRow {
       case WalStatus.uploadRejected:
         return WalSyncDisplayState.uploadRejected;
       case WalStatus.miss:
+        if (unresolvedFileWait) return WalSyncDisplayState.waiting;
         if (_refusedByServer && !onDeviceOnly) {
-          if (needsAudioProofForCleanup && retryCount >= walMaxAutoRetries) return WalSyncDisplayState.failed;
-          return needsAudioProofForCleanup ? WalSyncDisplayState.uploadRejected : WalSyncDisplayState.waiting;
+          if (verifiedRefusal) return WalSyncDisplayState.waiting;
+          return retryCount >= walMaxAutoRetries ? WalSyncDisplayState.failed : WalSyncDisplayState.uploadRejected;
         }
         if (retryCount >= walMaxAutoRetries) return WalSyncDisplayState.failed;
         if (retryCount > 0) return WalSyncDisplayState.retrying;

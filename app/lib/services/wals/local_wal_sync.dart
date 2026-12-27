@@ -791,7 +791,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   /// Keeps each recording's record-wait streak and refusal in step with the answer its upload just got.
   /// The gate's own pre-dispatch wait is not an answer and changes nothing.
-  void _noteUploadAnswer(Iterable<Wal> wals, SyncUploadHttpException e) {
+  Future<void> _noteUploadAnswer(Iterable<Wal> wals, SyncUploadHttpException e) async {
     if (e is SyncRecordingWaitException) return;
     final recordWait = isRecordingScopedSyncWaitReasonCode(e.reasonCode);
     final longest = (e.recordingWaitSeconds ?? 0) >= RecordingWaitDeferrals.maxServerWaitSeconds;
@@ -801,6 +801,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       recordWait
           ? wal.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: longest)
           : wal.clearRecordWait(refused: e.keepsAudioOnPhone);
+      if (e.keepsAudioOnPhone && !wal.needsAudioProofForCleanup) await wal.verifyRefusalCopy();
     }
   }
 
@@ -3476,6 +3477,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         break;
       }
     }
+    // A formerly tracked row is stale. Never resolve its successor by name.
+    if (target == null && _indexInventory.tokenOf(wal) != null) return null;
     // A row from an Offline Sync history page lives only in SQLite: read it in to delete it. Read by its
     // stored row key, never by id: an SD-card copy and its phone copy share an id, and a recovered
     // orphan's id is not its wal_id. The read skips rows the ledger holds; the match below picks the row.
@@ -3487,6 +3490,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         .where(
           (w) =>
               w.id == wal.id &&
+              w.status == wal.status &&
+              w.jobId == wal.jobId &&
               w.storage == wal.storage &&
               w.codec == wal.codec &&
               w.ownerUid == wal.ownerUid &&
@@ -5011,7 +5016,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         }
         final scopedWait = isRecordingScopedSyncWaitReasonCode(e.reasonCode);
         if (e is SyncRecordingWaitException) clockRecoveryAttempted = false;
-        _noteUploadAnswer(batchWals, e);
+        await _noteUploadAnswer(batchWals, e);
+        if (!_isCurrent(generation)) return null;
         if (!definitive && !scopedWait) batchesFailed++;
         final authenticationFailed = e.statusCode == 401 || e.statusCode == 403;
         _observeUploadHealth(e, definitive: definitive, scopedWait: scopedWait);
@@ -5442,7 +5448,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         definitive: false,
         scopedWait: isRecordingScopedSyncWaitReasonCode(e.reasonCode),
       );
-      _noteUploadAnswer([walToSync], e);
+      await _noteUploadAnswer([walToSync], e);
+      if (!_isCurrent(generation)) return null;
       if (e.statusCode == 401 || e.statusCode == 403) {
         walToSync.pauseForAuthentication(_now().millisecondsSinceEpoch ~/ 1000);
       }

@@ -1,5 +1,8 @@
 // A recording the server refused (400, 409 or 413) is listed on both Offline Sync screens with its
 // reason. Render evidence: --dart-define=OMI_RENDER_OUTPUT=<dir> writes the PNGs.
+import 'dart:io';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -103,7 +106,10 @@ Wal _refused(int hours, String reason, int code) =>
 Wal _kept(int hours, {String? conversation = 'conv', bool confirmed = false}) => _row(hours, WalStatus.miss, {
       'conversation_id': conversation,
       'refused_by_server': true,
-      if (confirmed) ...{'audio_evidence': 'server_audio', 'custody_sha256': 'a' * 64},
+      if (confirmed) ...{
+        'audio_evidence': 'server_audio',
+        'custody_sha256': sha256.convert([1, 2, 3, 4, 5]).toString()
+      },
     });
 
 void main() {
@@ -190,6 +196,11 @@ void main() {
     testWidgets('$name makes no success claim for a linked file with an unexplained wait', (tester) async {
       final row = _row(0, WalStatus.miss, {'conversation_id': 'conv'})..restoreFileWait(refused: false);
       await pump(tester, page(), [row]);
+      expect(find.text('On this phone'), findsWidgets);
+      expect(find.byType(Dismissible), findsOneWidget);
+      expect(find.text('Sync'), findsNothing);
+      expect(find.text('No pending recordings'), findsNothing);
+      await captureRenderFrame(tester, 'refused-$name-held');
       expect(find.text('All recordings synced'), findsNothing);
       expect(find.text('All caught up'), findsNothing);
       expect(find.text('Rejected by server'), findsNothing);
@@ -207,7 +218,7 @@ void main() {
     });
 
     testWidgets('$name hides a refused recording only when the server confirmed its copy', (tester) async {
-      await pump(tester, page(), [
+      final rows = [
         _kept(0, conversation: null, confirmed: true),
         _kept(3, confirmed: true),
         for (final code in [400, 413])
@@ -215,9 +226,25 @@ void main() {
             'upload_rejection_status_code': code,
             'upload_rejection_reason': code == 400 ? 'server_refused' : 'too_large',
             'audio_evidence': 'server_audio',
-            'custody_sha256': 'a' * 64,
+            'custody_sha256': sha256.convert([1, 2, 3, 4, 5]).toString(),
           }),
-      ]);
+      ];
+      await tester.runAsync(() async {
+        final dir = await Directory.systemTemp.createTemp('proof');
+        const channel = MethodChannel('plugins.flutter.io/path_provider');
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (_) async => dir.path);
+        try {
+          for (final row in rows) {
+            await File('${dir.path}/${row.filePath}').writeAsBytes([1, 2, 3, 4, 5]);
+            await row.verifyRefusalCopy();
+            expect(row.verifiedRefusal, isTrue);
+          }
+        } finally {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+          await dir.delete(recursive: true);
+        }
+      });
+      await pump(tester, page(), rows);
       await captureRenderFrame(tester, 'refused-$name-confirmed');
       expect(find.text('Too large'), findsNothing);
       expect(find.text('Delete'), findsNothing);
@@ -260,6 +287,17 @@ void main() {
         expect(find.text('This cannot be undone.'), findsOneWidget);
       });
     }
+
+    testWidgets('$name offers Sync for a due 400', (tester) async {
+      await SharedPreferencesUtil().saveBool('autoSyncOfflineRecordings', false);
+      final row = _refused(0, WalUploadRejection.serverRefused, 400);
+      final sync = _Sync([row], due: [row]);
+      await pumpSync(tester, page(), sync);
+      await captureRenderFrame(tester, 'refused-$name-due400');
+      await tester.tap(find.text('Sync'));
+      await settleRenderFrames(tester, frames: 5);
+      expect(sync.syncs, 1);
+    });
 
     testWidgets('$name offers Sync once a refused recording may be sent again', (tester) async {
       await SharedPreferencesUtil().saveBool('autoSyncOfflineRecordings', false);

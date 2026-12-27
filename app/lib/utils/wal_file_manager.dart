@@ -341,16 +341,16 @@ class WalFileManager {
     final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
     for (final row in rows) {
       // After stamping, an ownerless legacy row belongs to this account.
-      if ((row.ownerUid ?? owner) != owner ||
-          row.storage != WalStorage.disk ||
-          row.status != WalStatus.miss ||
-          row.onDeviceOnly ||
-          row.refusedByServer ||
-          !row.needsAudioProofForCleanup) {
-        continue;
+      if ((row.ownerUid ?? owner) != owner || row.storage != WalStorage.disk || row.onDeviceOnly) continue;
+      if (row.status == WalStatus.miss && !row.refusedByServer) {
+        final wait = waits.savedFileWait(row.filePath);
+        if (wait != null) row.restoreFileWait(refused: wait.refused);
       }
-      final wait = waits.savedFileWait(row.filePath);
-      if (wait != null) row.restoreFileWait(refused: wait.refused);
+      if (!row.needsAudioProofForCleanup &&
+          (row.status == WalStatus.uploadRejected || row.refusedByServer || row.unresolvedFileWait)) {
+        await row.verifyRefusalCopy();
+        if (SharedPreferencesUtil().uid != owner) break;
+      }
     }
     return rows;
   }

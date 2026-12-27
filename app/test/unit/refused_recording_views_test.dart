@@ -58,7 +58,7 @@ void main() {
     expect(views.legacyPending, [other, wal], reason: 'the old refusal ended with the acceptance');
   });
 
-  test('a refused recording leaves the lists only when the server confirmed the sound with its digest', () {
+  test('stored audio metadata alone cannot hide an unverified refusal', () {
     // Not linked to a conversation, so nothing but the confirmation can hide it.
     final wal = _wal(0)
       ..conversationId = null
@@ -73,16 +73,9 @@ void main() {
 
     wal.custodyDigest = 'a' * 64;
     views.refresh();
-    expect(views.listedFailed, isEmpty);
-    expect(views.attention, isEmpty);
-    expect(PendingAudio(views.legacyPending).hasWaiting, isFalse);
-    expect(offlineSyncListWals([wal]), isEmpty);
-    wal.retryCount = walMaxAutoRetries;
-    views.refresh();
-    expect(views.listedFailed, isEmpty);
-
+    expect(views.listedFailed, [wal]);
     final restored = Wal.fromJson(wal.toJson());
-    expect(offlineSyncListWals([restored]), isEmpty);
+    expect(offlineSyncListWals([restored]), [restored]);
     restored.audioEvidence = null;
     expect(offlineSyncListWals([restored]), [restored]);
   });
