@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
-import 'package:omi/backend/http/api/conversations.dart' show UploadFilesResult;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
