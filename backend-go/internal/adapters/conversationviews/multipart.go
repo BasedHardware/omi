@@ -3,6 +3,7 @@ package conversationviews
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +22,28 @@ const (
 	maxDecodedPart       = 2 << 20
 	maxDecodedTranscript = 16 << 20
 )
+
+// listTranscript decodes a list row's transcript. damaged is a multipart transcript whose manifest
+// or part is missing or invalid: Python leaves that row out of the page, and raises for the rest.
+func (s *Store) listTranscript(ctx context.Context, tx docstore.TenantReadTx, owner string, st readmodel.Stored, b *readmodel.Budget, loader *bool) (t readmodel.Transcript, damaged bool, err error) {
+	var spent, unread error
+	load := s.parts(ctx, tx, st.ID, b, &spent)
+	t = storedcodec.Transcript(s.codec, owner, st.Fields, func(manifest map[string]any) ([]any, error) {
+		blobs, err := load(manifest)
+		unread = err // A read that failed says nothing about what is stored.
+		return blobs, err
+	})
+	switch {
+	case spent != nil:
+		*loader = true
+		return t, false, spent
+	case t.Outcome != "unavailable":
+		return t, false, nil
+	case t.Form == "multipart" && unread == nil:
+		return t, true, nil
+	}
+	return t, false, raise(reasonTranscript)
+}
 
 // readMultipart opens the standard multipart form under the same snapshot as its
 // parent. Each referenced blob must match its immutable content address.

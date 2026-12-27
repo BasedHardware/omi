@@ -1068,7 +1068,7 @@ def test_overlay_budget_exhaustion_resumes_at_the_failed_row(monkeypatch, routes
     original = db.prepare_conversation_for_read
     attempted = set()
 
-    def prepare(row, uid, *, read_budget):
+    def prepare(row, uid, *, read_budget, listed):
         if row['id'] == visible[failed_index] and not attempted:
             attempted.add(row['id'])
             raise ListReadBudgetExhausted('deadline')
@@ -1111,7 +1111,7 @@ def test_discarded_first_row_preparation_failure_retries_same_offset(monkeypatch
     attempted = set()
     original = db.prepare_conversation_for_read
 
-    def prepare(row, uid, *, read_budget):
+    def prepare(row, uid, *, read_budget, listed):
         if row['id'] == visible[0] and row['id'] not in attempted:
             attempted.add(row['id'])
             raise ListReadBudgetExhausted('deadline')

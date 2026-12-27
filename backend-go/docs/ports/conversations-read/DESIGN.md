@@ -54,7 +54,7 @@ Where Python raises (`transcript_unavailable`, `rowprep_raises`, `visible_raises
 
 ## Rules
 1. **Budget.** There is one `*readmodel.Budget` per list request. Only `pagefill` charges the rows that `Window` and `Hydrate` return, row by row as Python's `budgeted_stream_iter` does. `convstore` charges only `Get` and `Photos`, +1 per existing document; `Subscription` charges nothing, because Python reads it outside the list budget (the list path's lock heal, `routers/conversations.py:1651`, and the detail path, which has none). The multipart part loader charges every part the manifest names, misses included, before it reads, as `transcript_multipart.load_parts` does; running out records `ErrBudgetExhausted` and the page is cut there. Nothing on the detail path checks the budget. A spent budget truncates the page, as Python's `_PageFill` does; it is not an error. **Lean refill:** `OMI_LIST_LEAN_SKIP_ENABLED` unset means on in Python (`database/conversations.py:1483-1485`), so a budgeted read without `include_discarded` refills through `_Scout`; Go's is `pagefill.Scout`. The capture poll passes none: its scout hides only tombstones, which the full predicate also hides, and a page scans at most `limit + 512` rows, so its rows, cursor, has_more and headers match and only the internal document count differs (Go charges less). Home reads must pass `pagefill.Scout` under Python's three conditions.
-2. **Python raises → Go does not serve the row.** Where Python raises (a 500), the component returns a typed error and the whole request fails, never a skipped row.
+2. **Python raises → Go does not serve the row.** Where Python raises (a 500), the component returns a typed error and the whole request fails, never a skipped row. Python itself leaves a list row out when its multipart manifest or a part is missing or invalid, and serves a list row without `user_corrections` that do not decode; Go does the same, counted.
 3. **Go cannot prove the bytes → a typed, counted refusal**, never a guess.
 4. **Cost.** Go bills no more Firestore reads per request than Python's recorded `then.cost`. Known allowance: `int-window-500-boundary`, at most +1.
 
@@ -70,6 +70,7 @@ In code since I1 (`internal/adapters/conversationviews/metrics.go`):
 - `omi_apid_conversation_read_refused_total{route,reason}`: every refusal and raise no route rule excludes; holds a stage;
 - `omi_apid_conversation_read_deferred_total{route,reason}`: list `unsupported_shape`, `pending_audio_card`, `compact_rows` only;
 - `omi_apid_conversation_read_truncated_total{route,cause}` (cause: `documents`, `deadline` or `loader`);
+- `omi_apid_conversation_list_unreadable_total{field}` (field: `transcript`, the row is left out; `user_corrections`, the row is served without them), as Python's `omi_fallback_total` with `multipart_transcript` and `user_corrections`;
 - `omi_apid_conversation_home_fault_total{fault}`: each degraded Home negotiation read (`homemode.Facts.Faults`: `marker_read`, `cohort_read`, `cohort_malformed`, `holdout_unknown`), Go's own counter (Python's `record_fallback` counts only the holdout read, as `feature_flags` `v3_holdout`); counted once per request, after the transaction.
 
 Every route/reason series of the first two is exported at 0 from startup.

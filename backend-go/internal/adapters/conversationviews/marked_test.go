@@ -142,16 +142,17 @@ func TestListHidesMarkedRowsInEveryShape(t *testing.T) {
 	}
 }
 
-// A deleted row Go cannot decode must not fail the page the live row is on.
-func TestListMarkedRowCannotFailThePage(t *testing.T) {
+// A deleted row Go cannot decode must not fail the page the live row is on, nor may a live one: the
+// pages are the same with and without the marker.
+func TestListBrokenRowCannotFailThePage(t *testing.T) {
 	t.Parallel()
 	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
 	f.capture("broken", listNow.Add(-time.Minute), map[string]any{"data_protection_level": "standard", "transcript_segments": map[string]any{
 		"format": multipartFormat, "conversation_id": "broken", "parts": []any{strings.Repeat("a", 64)}, "tail": multipartBlob(t, "tail"),
 	}})
 	f.capture("live", listNow.Add(-time.Hour), nil)
-	if res := f.poll(""); res.Code != http.StatusInternalServerError {
-		t.Fatalf("a live broken row: %d %s", res.Code, res.Body)
+	if res := f.poll(""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"id":"live"`) {
+		t.Errorf("a live broken row: %d %s", res.Code, res.Body)
 	}
 	f.mark("broken")
 	if res := f.poll(""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"id":"live"`) {

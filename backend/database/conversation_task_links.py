@@ -16,7 +16,7 @@ from database.action_items_cache import (
     read_cached_list,
     write_cached_list,
 )
-from database.conversations import document_data_with_revision, is_visible_conversation, prepare_conversation_for_read
+from database.conversations import document_data_with_revision, is_visible_conversation, prepare_listed_conversation
 from models.conversation import Conversation
 from models.conversation_tasks import TaskConversationPageRequest
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
@@ -156,6 +156,6 @@ def browse_candidate_page(
         position = encode_cursor(raw['created_at'], snapshot.id, scope)
         row = None
         if is_visible_conversation(raw, include_discarded=filters.include_discarded, presentation=True):
-            row = prepare_conversation_for_read(raw, uid, firestore_client=client, read_budget=budget)
+            row = prepare_listed_conversation(raw, uid, firestore_client=client, read_budget=budget)
         rows.append((position, row))
     return rows, len(snapshots) == 50

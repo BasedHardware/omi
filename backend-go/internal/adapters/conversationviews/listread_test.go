@@ -180,6 +180,7 @@ func TestListUnprovableNotDegraded(t *testing.T) {
 	for sidecar, extra := range map[string]map[string]any{
 		"manual_speaker_assignments": {"manual_speaker_assignments_compressed": true},
 		"speaker_match_scores":       {},
+		"user_corrections":           {"user_corrections_compressed": true},
 		// Reached only after the correction overlay loads: an inline overlay with no entries.
 		"translation_materializations": {"has_transcript_corrections": true, "transcript_correction_overlay": map[string]any{"source": []any{}}},
 	} {
@@ -313,21 +314,6 @@ func TestListLoaderBudget(t *testing.T) {
 	}})
 	if res := g.poll(""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"text":"part"`) {
 		t.Errorf("multipart row: %d %s", res.Code, res.Body)
-	}
-}
-
-// A multipart part that is missing makes Python raise (TranscriptPointerFetchError): the request
-// answers 500 and no row is served.
-func TestListMissingPartRaises(t *testing.T) {
-	t.Parallel()
-	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
-	blob := multipartBlob(t, "gone")
-	digest := sha256.Sum256(blob)
-	f.capture("row", listNow.Add(-time.Hour), map[string]any{"data_protection_level": "standard", "transcript_segments": map[string]any{
-		"format": multipartFormat, "conversation_id": "row", "parts": []any{hex.EncodeToString(digest[:])}, "tail": multipartBlob(t, "tail"),
-	}})
-	if res := f.poll(""); res.Code != http.StatusInternalServerError || f.refused(reasonTranscript) != 1 {
-		t.Errorf("missing part: %d %s, counted %v", res.Code, res.Body, f.refused(reasonTranscript))
 	}
 }
 

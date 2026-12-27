@@ -60,19 +60,20 @@ func (f *filler) read(branch string, limit int, cur *readmodel.Position, cutoff 
 	}, p.rows, nil
 }
 
-// consume is the on_prepared callback path: check, prepare, check, record the checkpoint.
-func (f *filler) consume(s readmodel.Stored, storageRows, hidden int, branch string, before int) error {
+// consume is the on_prepared callback path: check, prepare, check, record the checkpoint. It
+// reports false for a row prepare leaves out; the page is filled past it.
+func (f *filler) consume(s readmodel.Stored, storageRows, hidden int, branch string, before int) (bool, error) {
 	if err := f.check(); err != nil {
-		return err
+		return false, err
 	}
 	row, ok, err := f.prepare(s)
 	if err != nil {
 		// A fact read inside preparation (C3, C13) returns readmodel.ErrBudgetExhausted when it
 		// overspends this budget, where Python raises ListReadBudgetExhausted.
-		return f.raised(err)
+		return false, f.raised(err)
 	}
 	if err := f.check(); err != nil {
-		return err
+		return false, err
 	}
 	checkpoint := readmodel.Checkpoint{
 		StorageRows: storageRows + before,
@@ -86,7 +87,7 @@ func (f *filler) consume(s readmodel.Stored, storageRows, hidden int, branch str
 		f.rows = append(f.rows, row)
 		f.checkpoints = append(f.checkpoints, checkpoint)
 	}
-	return nil
+	return ok, nil
 }
 
 // after is a start_after position at a row, which must have a timestamp created_at. Python can
@@ -109,7 +110,7 @@ type archiveScan struct {
 	branch string
 	before int
 
-	count            int
+	count, leftOut   int
 	last             *readmodel.Stored
 	hasMore, pending bool
 }
@@ -119,9 +120,9 @@ func (a *archiveScan) page() (readmodel.Checkpoint, int, error) {
 		if !isExhausted(err) {
 			return readmodel.Checkpoint{}, 0, err
 		}
-		a.hasMore = a.count > 0 || a.pending
+		a.hasMore = a.count > 0 || a.leftOut > 0 || a.pending
 	}
-	return readmodel.Checkpoint{StorageRows: a.count, HasMore: a.hasMore, NextCursor: a.f.cursor(a.last, a.branch)}, a.count, nil
+	return readmodel.Checkpoint{StorageRows: a.count + a.leftOut, HasMore: a.hasMore, NextCursor: a.f.cursor(a.last, a.branch)}, a.count, nil
 }
 
 func (a *archiveScan) scan() error {
@@ -164,7 +165,7 @@ func (a *archiveScan) row(s *readmodel.Stored) (bool, error) {
 		a.pending = a.pending || isExhausted(err)
 		return false, err
 	}
-	if err := f.check(); err != nil {
+	if err = f.check(); err != nil {
 		a.pending = true
 		return false, err
 	}
@@ -172,11 +173,16 @@ func (a *archiveScan) row(s *readmodel.Stored) (bool, error) {
 		a.last = s
 		return false, nil
 	}
-	if err := f.consume(*s, a.count+1, 0, a.branch, a.before); err != nil {
+	kept, err := f.consume(*s, a.count+a.leftOut+1, 0, a.branch, a.before)
+	if err != nil {
 		a.pending = a.pending || isExhausted(err)
 		return false, err
 	}
 	a.last = s
+	if !kept {
+		a.leftOut++
+		return false, nil
+	}
 	a.count++
 	return a.count >= a.limit, nil
 }
@@ -274,12 +280,12 @@ func (p *pageFill) row(s *readmodel.Stored) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := f.check(); err != nil {
+	if err = f.check(); err != nil {
 		p.pending = true
 		return false, err
 	}
 	if shown {
-		if err := f.consume(*s, p.consumed+1, p.skipped, p.branch, p.before); err != nil {
+		if shown, err = f.consume(*s, p.consumed+1, p.skipped, p.branch, p.before); err != nil {
 			p.pending = p.pending || isExhausted(err)
 			return false, err
 		}
@@ -424,12 +430,15 @@ func (p *pageFill) hydrated(c candidate, docs map[string]readmodel.Stored) error
 	if err := f.check(); err != nil {
 		return err
 	}
+	if shown {
+		var err error
+		if shown, err = f.consume(s, c.count+1, p.skipped, p.branch, p.before); err != nil {
+			return err
+		}
+	}
 	if !shown {
 		p.skipped++
 		return nil
-	}
-	if err := f.consume(s, c.count+1, p.skipped, p.branch, p.before); err != nil {
-		return err
 	}
 	p.rows++
 	return nil

@@ -828,9 +828,31 @@ def effective_user_title(user_title: Any) -> Optional[str]:
     return user_title if isinstance(user_title, str) and user_title.strip() else None
 
 
-def _reveal_user_corrections_for_read(data: Dict[str, Any], uid: str) -> None:
-    if data.get('user_corrections_compressed'):
+def _reveal_user_corrections_for_read(data: Dict[str, Any], uid: str, *, listed: bool = False) -> None:
+    """Decode the owner's notes for the summary. A list goes on without notes that don't decode.
+
+    A card shows nothing of them. Whatever rewrites a summary reads its row alone and still fails here, so that
+    the stored notes are never replaced.
+    """
+    if not data.get('user_corrections_compressed'):
+        return
+    try:
         data['user_corrections'] = _reveal_json_value(data.get('user_corrections'), uid, True)
+        if listed and not isinstance(data['user_corrections'], list):
+            raise ValueError('user_corrections must be a list')
+    except (ValueError, zlib.error):
+        if not listed or current_portability_read() is not None:
+            raise
+        record_fallback(
+            component='firestore_read',
+            from_mode='user_corrections',
+            to_mode='field_omitted',
+            reason='malformed',
+            outcome='degraded',
+            log=logger,
+        )
+        data.pop('user_corrections', None)
+        data.pop('user_corrections_compressed')
 
 
 def decode_open_loop_extractions(uid: str, raw: Any, compressed: bool) -> Optional[dict]:
@@ -869,6 +891,7 @@ def prepare_conversation_for_read(
     firestore_client: Any = None,
     read_budget: Optional[ListReadBudget] = None,
     defer_home_title: bool = False,
+    listed: bool = False,
 ) -> Optional[Dict[str, Any]]:
     if not conversation_data:
         return None
@@ -891,7 +914,7 @@ def prepare_conversation_for_read(
             data['transcript_segments'] = []
     data.pop('action_item_refresh', None)  # Internal task identities and deletion fingerprints.
     data.pop('live_transcript_replay_receipt', None)
-    _reveal_user_corrections_for_read(data, uid)
+    _reveal_user_corrections_for_read(data, uid, listed=listed)
     if is_completed_rule_discard(data):
         data['discarded'] = True
     apply_user_title(data, effective_user_title(data.get('user_title')))
@@ -953,7 +976,7 @@ def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]
     It must not fail the other cards, nor look like a conversation without speech.
     """
     try:
-        return prepare_conversation_for_read(data, uid, **options)
+        return prepare_conversation_for_read(data, uid, listed=True, **options)
     except transcript_pointer.MultipartTranscriptUnreadable:
         record_fallback(
             component='firestore_read',
