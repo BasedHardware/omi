@@ -309,7 +309,8 @@ def _iter_user_data_export_from_spool(
     profile = cast(JsonRecord | None, get_user_profile(uid))
     if audio is not None:
         audio.account(profile or {})
-    yield ('  "profile": ' + _dumps_record(profile if profile else {}, indent=2) + ",\n")
+    profile = {key: value for key, value in (profile or {}).items() if key != 'held_owner_voice_confirmations'}
+    yield ('  "profile": ' + _dumps_record(profile, indent=2) + ",\n")
 
     yield '  "conversations": [\n'
     first = True
