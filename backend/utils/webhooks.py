@@ -12,7 +12,7 @@ from weakref import WeakValueDictionary
 import httpx
 
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
-from database.conversation_sources import visible_records
+from database.recap_sources import summary_is_whole
 from database.redis_db import (
     get_user_webhook_db,
     user_webhook_status_db,
@@ -62,7 +62,7 @@ class _SourceRemoved(RuntimeError):
 def _check_webhook_source(uid, conversation_id, summary):
     if conversation_id is not None and deleted_ids(uid, [conversation_id]):
         raise _SourceRemoved()
-    if summary and not visible_records(uid, [summary], client=None, summaries=True):
+    if summary and not summary_is_whole(uid, summary):
         raise _SourceRemoved()
 
 

@@ -2,7 +2,7 @@
 
 `apid` registers `MetadataUnit` and `HostedReads`. The latter serves GET, HEAD
 and stateless DELETE on `/v1/mcp` and `/v1/mcp/sse`, plus the API-key-only
-`GET /v1/mcp/chat/wait`. Its two POST handlers support JSON-RPC and SSE for 18 scope-filtered reads,
+`GET /v1/mcp/chat/wait`. Its two POST handlers support JSON-RPC and SSE for 17 scope-filtered reads,
 of which routed mode sends two searches to Python.
 
 * `get_conversations`, `get_conversation_by_id` and `get_conversations_by_ids` support
@@ -20,12 +20,10 @@ of which routed mode sends two searches to Python.
 * `get_user_profile`, `get_x_posts` and `search_x_posts` require the memory grant.
   `search_action_items` and `search_x_posts` use Python’s Pinecone-off lexical ranking.
 * `get_screen_activity` supports row paging and bounded app/hour/day aggregation.
-  `get_daily_summaries` preserves calendar gaps and removes learned memories, counts
-  and coverage without both the memory scope and persisted grant.
 
 The full `Unit` stays unmounted. The independent `mcp-read-post` wave starts
 at zero. In routed mode Go advertises all scope-visible, ungated tools.
-The router sends all 11 non-native tools, unknown methods and tools,
+The router sends all 12 non-native tools, unknown methods and tools,
 vector-enabled searches, `search_conversations` and `search_memories` to
 backend-integration before Go admission. Go's copies of those two searches sort
 newest first; only Python ranks by relevance (`backend/utils/retrieval/lexical_recall.py`).
@@ -36,6 +34,7 @@ OAuth, token issuance and trailing-slash aliases remain on Python.
 
 | Python tools | Required before native execution |
 |---|---|
+| `get_daily_summaries` | The rule for recaps with a deleted or hidden source (`backend/database/recap_sources.py`). `recapPage` keeps calendar gaps and the memory grant but not that rule |
 | `create_memory`, `create_memories`, `edit_memory`, `delete_memory` | Live per-credential write grants, canonical write receipts, suppression and processing effects |
 | `create_action_item`, `complete_action_item`, `update_action_item`, `delete_action_item` | A write-capable unit with MCP-specific validation, ownership, deletion fencing and task effects |
 | `rename_person`, `dismiss_person` | Identity checks, cleanup gate and speaker state changes |

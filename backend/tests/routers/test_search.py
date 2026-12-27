@@ -63,7 +63,7 @@ def test_search_path_is_not_captured_as_summary_id():
     assert response.status_code == 200
     assert [s['id'] for s in response.json()['summaries']] == ['s3']
     get_one.assert_not_called()
-    get_list.assert_called_once_with('uid1', limit=DAILY_SUMMARY_SEARCH_WINDOW, offset=0)
+    get_list.assert_called_once_with('uid1', limit=DAILY_SUMMARY_SEARCH_WINDOW, offset=0, reader='owner')
 
 
 def test_summary_id_route_still_serves_other_ids():

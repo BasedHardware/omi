@@ -20,6 +20,7 @@ from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]
 from prometheus_client import Counter, Histogram
 
 import database.daily_summaries as daily_summaries_db
+from database.recap_sources import OWNER
 from config.chat_daily_recaps import MAX_RECAP_RANGE_DAYS, tool_enabled
 from models.daily_summary import DailySummaryResponse
 from utils.daily_summary_validation import DailySummaryUnavailable, validate_daily_summaries
@@ -383,6 +384,7 @@ def get_daily_recaps_tool(
             limit=day_count * _READ_SLACK_FACTOR,
             start_date=first.isoformat(),  # not-model-facing: Firestore date filter
             end_date=last.isoformat(),  # not-model-facing: Firestore date filter
+            reader=OWNER,
         )
         rows = daily_summaries_db.without_deleted_days(str(uid), rows)
     except Exception as error:

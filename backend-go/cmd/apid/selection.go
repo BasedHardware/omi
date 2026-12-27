@@ -215,6 +215,9 @@ func (reg registry) resolveRoutes(mode SelectionMode, names []string, writes map
 			return nil, err
 		}
 		listed += n
+		if err = d.refuseRecaps(mode); err != nil {
+			return nil, err
+		}
 		if err = d.validate(check, routes); err != nil {
 			return nil, err
 		}
@@ -283,6 +286,28 @@ func (d UnitDescriptor) narrow(writes map[RouteKey]bool) (UnitDescriptor, int, e
 		return bindings, nil
 	}
 	return w, listed, nil
+}
+
+// Python leaves out of a stored recap what came from a deleted or hidden conversation, and keeps the link of
+// such a recap closed (backend/database/recap_sources.py). These routes don't know that rule yet.
+var recapRoutes = []RouteKey{
+	{"GET", "/v1/users/daily-summaries"},
+	{"GET", "/v1/users/daily-summaries/search"},
+	{"GET", "/v1/users/daily-summaries/{summary_id}"},
+	{"PATCH", "/v1/users/daily-summaries/{summary_id}/visibility"},
+	{"GET", "/v1/dev/user/daily-summaries"},
+	{"GET", "/v1/dev/user/daily-summaries/{summary_id}"},
+}
+
+// refuseRecaps keeps a server that takes requests from starting with one of them. An error answer would not
+// do: apps show "not found" for a single recap that failed. So the load balancer never leaves Python.
+func (d UnitDescriptor) refuseRecaps(mode SelectionMode) error {
+	for _, r := range d.Declaration.Routes {
+		if mode != ModeFull && slices.Contains(recapRoutes, RouteKey{r.Method, r.Pattern}) {
+			return fmt.Errorf("%s: %s %s stays on Python", d.Declaration.Name, r.Method, r.Pattern)
+		}
+	}
+	return nil
 }
 
 func (d UnitDescriptor) validate(mode SelectionMode, routes map[string]string) error {

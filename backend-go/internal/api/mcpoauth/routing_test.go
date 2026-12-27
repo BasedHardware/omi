@@ -13,7 +13,7 @@ func TestMCPPostRouting(t *testing.T) {
 	for _, mode := range []struct {
 		vector, search bool
 		native         int
-	}{{false, true, 16}, {false, false, 18}, {true, true, 14}, {true, false, 14}} {
+	}{{false, true, 15}, {false, false, 17}, {true, true, 13}, {true, false, 13}} {
 		vector := mode.vector
 		classify, e := HostedRouter(vector, mode.search)
 		if e != nil {
@@ -28,7 +28,7 @@ func TestMCPPostRouting(t *testing.T) {
 			}
 			reason := "read"
 			switch tool.Name {
-			case "create_memory", "create_memories", "delete_memory", "edit_memory", "create_action_item", "complete_action_item", "update_action_item", "delete_action_item", "rename_person", "dismiss_person", "process_recent_conversations":
+			case "create_memory", "create_memories", "delete_memory", "edit_memory", "create_action_item", "complete_action_item", "update_action_item", "delete_action_item", "rename_person", "dismiss_person", "process_recent_conversations", "get_daily_summaries":
 				reason = "python_tool"
 			case "search_conversations", "search_memories", "search_action_items", "search_x_posts":
 				ranked := tool.Name == "search_conversations" || tool.Name == "search_memories"

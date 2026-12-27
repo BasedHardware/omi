@@ -9,6 +9,8 @@ from utils.other import notifications as notif
 from utils.llm import external_integrations as recap
 from tests.unit.test_daily_summary_generation import _install_generation_fakes, _FakeConvo
 
+pytestmark = pytest.mark.usefixtures('recap_sources_there')
+
 
 @pytest.mark.parametrize('gate', ['on', 'off'])
 @pytest.mark.parametrize('mode,legacy_expected', [('off', 1), ('shadow', 1), ('serve', 0)])

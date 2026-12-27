@@ -17,6 +17,8 @@ import pytest
 
 import utils.other.notifications as notif
 
+pytestmark = pytest.mark.usefixtures('recap_sources_there')
+
 
 @pytest.fixture(autouse=True)
 def _stubbed_recap_inputs(monkeypatch):

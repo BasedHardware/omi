@@ -22,6 +22,8 @@ import utils.open_loops.daily as open_loops_daily
 from utils.executors import ExecutorSaturatedError
 from utils.other import notifications as notif
 
+pytestmark = pytest.mark.usefixtures('recap_sources_there')
+
 
 @pytest.fixture(autouse=True)
 def _stubbed_recap_inputs(monkeypatch):

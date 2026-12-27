@@ -63,6 +63,17 @@ def _pair(db, uid, paired):
     )
 
 
+def _recap_again(db, uid):
+    """Writes over a stored recap. One that is not stored is not written."""
+    path, before = ('users', uid, 'daily_summaries', 's'), {'id': 's', 'headline': 'before'}
+    db.rows[path] = dict(before)
+    try:
+        daily_summaries.update_daily_summary(uid, 's', {'headline': 'after'})
+    finally:
+        if db.rows[path] == before:
+            del db.rows[path]
+
+
 # Refused from the moment the deletion is requested.
 STRICT = {
     'cancel_feedback': lambda db, uid: users.set_user_cancellation_feedback(uid, 'price'),
@@ -103,7 +114,7 @@ LENIENT = {
         uid, {'id': 'm', 'text': 'hi', 'memories': []}, document_id='m'
     ),
     'recap': lambda db, uid: daily_summaries.create_daily_summary(uid, {'id': 's'}),
-    'recap_again': lambda db, uid: daily_summaries.update_daily_summary(uid, 's', {}),
+    'recap_again': _recap_again,
     'recap_status': lambda db, uid: daily_summaries.set_daily_summary_generation_status(
         uid, '2026-12-25', 'running', firestore_client=db
     ),

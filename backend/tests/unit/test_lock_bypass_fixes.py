@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from types import ModuleType, SimpleNamespace
 from zoneinfo import ZoneInfo
 
+pytestmark = pytest.mark.usefixtures('recap_sources_there')
+
 
 @pytest.fixture(autouse=True)
 def _stubbed_recap_inputs(monkeypatch):
@@ -1110,7 +1112,7 @@ class TestUsersLockEnforcement:
 
         mock_gen = MagicMock(return_value={"headline": "Test", "overview": "Overview"})
         with patch("routers.users.generate_comprehensive_daily_summary", mock_gen):
-            with patch("routers.users.send_notification"):
+            with patch("routers.users.send_notification_result"):
                 users.test_daily_summary(uid="test-uid")
 
         # Verify only unlocked conversations were passed to summary generation

@@ -37,6 +37,8 @@ from database import (
 )
 import database.device_pairing_state as device_pairing_state_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.conversation_markers import ConversationMarkersUnavailable
+from database.recap_sources import OWNER, summary_is_whole, usable_conversations
 from omi_logging import trace_context
 from database._client import get_customer_firestore_client
 from database.firestore_read_origin import read_origin
@@ -104,6 +106,7 @@ from database.users import *
 from models.conversation import Conversation
 from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
 from utils.conversations.factory import deserialize_conversation, deserialize_conversations
+from utils.conversations.relevance_content import exclude_from_derived
 from models.other import Person, CreatePerson
 from typing import Optional
 from datetime import datetime, time, timedelta
@@ -180,7 +183,7 @@ from utils.hidden_paywall_signups import start_hidden_signup_check
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
 from utils.llm.followup import followup_question_prompt
-from utils.notifications import send_notification, send_training_data_submitted_notification
+from utils.notifications import send_notification_result, send_training_data_submitted_notification
 from utils.llm.external_integrations import generate_comprehensive_daily_summary
 from utils.other.notifications import (
     DAILY_SUMMARY_DECLINE_LOCKED,
@@ -1995,11 +1998,25 @@ def _memories_learned_payload(uid, conversations, start_date_utc, end_date_utc):
     )
 
 
+def _recap_or_503(route):
+    """A source check that could not finish answers "try again later", never "no such recap"."""
+
+    @functools.wraps(route)
+    def checked(*args, **kwargs):
+        try:
+            return route(*args, **kwargs)
+        except ConversationMarkersUnavailable:
+            raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
+
+    return checked
+
+
 class TestDailySummaryRequest(BaseModel):
     date: Optional[str] = None  # YYYY-MM-DD format, defaults to today
 
 
 @router.post('/v1/users/daily-summary-settings/test', tags=['v1'], response_model=DailySummaryTestResponse)
+@_recap_or_503
 def test_daily_summary(
     request: TestDailySummaryRequest = None,
     uid: str = Depends(auth.get_current_user_uid),
@@ -2077,12 +2094,16 @@ def test_daily_summary(
         uid, limit=recap_window.MAX_ROWS, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
     )
     if conversations_data:
-        conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
+        conversations_data = usable_conversations(uid, [c for c in conversations_data if recap_window.may_read(c)])
 
     if not conversations_data or len(conversations_data) == 0:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
     conversations = deserialize_conversations(conversations_data)
+    # Before the facts are chosen: the generator leaves these out, and then the recap does not name them.
+    conversations = [c for c in conversations if not exclude_from_derived(uid, c, consumer='daily_summary')]
+    if not conversations:
+        raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
     conversations = bound_daily_summary_conversations(uid, date_str, conversations)
 
     # Generate summary (pass date range for fetching actual action items)
@@ -2102,6 +2123,8 @@ def test_daily_summary(
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     # Store in database
     summary_data['coverage_basis'] = recap_window.COVERAGE_BASIS
+    if daily_summaries_db.was_sent(uid, date_str):
+        summary_data['notification_delivery_completed'] = True  # the scheduled retry sends the day only once
     summary_id = daily_summaries_db.create_daily_summary(uid, summary_data)
 
     # Send notification
@@ -2128,9 +2151,22 @@ def test_daily_summary(
         content_blocks=[review_block] if review_block else None,
     )
 
-    send_notification(
-        uid, daily_summary_title, summary_body, NotificationMessage.get_message_as_dict(ai_message), tokens=tokens
+    checks = []
+
+    def still_whole() -> bool:
+        checks.append(summary_is_whole(uid, summary_data))
+        return checks[-1]
+
+    send_notification_result(
+        uid,
+        daily_summary_title,
+        summary_body,
+        NotificationMessage.get_message_as_dict(ai_message),
+        tokens=tokens,
+        before_send=still_whole,  # as for the scheduled recap
     )
+    if False in checks:
+        raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable')
 
     return {
         'status': 'ok',
@@ -2256,6 +2292,7 @@ def get_daily_summaries(
 
 
 @router.post('/v1/users/daily-summaries', tags=['v1'], response_model=DailySummaryResponse)
+@_recap_or_503
 def create_user_daily_summary(
     request: CreateDailySummaryRequest,
     uid: str = Depends(auth.get_current_user_uid),
@@ -2289,7 +2326,7 @@ def create_user_daily_summary(
         raise HTTPException(status_code=422, detail='Date cannot be in the future')
 
     date_str = target_date.strftime('%Y-%m-%d')
-    existing = daily_summaries_db.get_daily_summary_by_date(uid, date_str)
+    existing = daily_summaries_db.get_daily_summary_by_date(uid, date_str, reader=OWNER)
     if existing and daily_summary_delivery_allowed(uid, existing):
         try:
             return require_daily_summary(existing, uid=uid, operation='create_existing').model_dump(exclude_unset=True)
@@ -2313,6 +2350,10 @@ def create_user_daily_summary(
     except DailySummaryUnavailable:
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     if record:
+        # Read back: a conversation can be deleted right after the recap was stored.
+        record = daily_summaries_db.get_daily_summary(uid, record['id'], reader=OWNER)
+        if not record:
+            raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable')
         try:
             validated = require_daily_summary(record, uid=uid, operation='create_result')
         except DailySummaryUnavailable:
@@ -2333,6 +2374,7 @@ def create_user_daily_summary(
 
 # Declared before `/v1/users/daily-summaries/{summary_id}` so `search` is not captured as an id.
 @router.get('/v1/users/daily-summaries/search', tags=['v1'], response_model=DailySummariesResponse)
+@_recap_or_503
 def search_daily_summaries(
     query: str = Query(..., min_length=1),
     limit: int = Query(10, ge=1, le=50),
@@ -2346,7 +2388,7 @@ def search_daily_summaries(
     questions, decisions, knowledge nuggets, learned memories, place addresses).
     Only the latest 365 summaries are scanned.
     """
-    summaries = daily_summaries_db.get_daily_summaries(uid, limit=DAILY_SUMMARY_SEARCH_WINDOW, offset=0)
+    summaries = daily_summaries_db.get_daily_summaries(uid, limit=DAILY_SUMMARY_SEARCH_WINDOW, offset=0, reader=OWNER)
     try:
         valid = validate_daily_summaries(summaries, uid=uid, operation='search')
     except DailySummaryUnavailable:
@@ -2357,11 +2399,12 @@ def search_daily_summaries(
 
 
 @router.get('/v1/users/daily-summaries/{summary_id}', tags=['v1'], response_model=DailySummaryResponse)
+@_recap_or_503
 def get_daily_summary(summary_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """
     Get a single daily summary by ID.
     """
-    summary = daily_summaries_db.get_daily_summary(uid, summary_id)
+    summary = daily_summaries_db.get_daily_summary(uid, summary_id, reader=OWNER)
     if not summary:
         raise HTTPException(status_code=404, detail='Daily summary not found')
     try:
@@ -2372,15 +2415,18 @@ def get_daily_summary(summary_id: str, uid: str = Depends(auth.get_current_user_
 
 
 @router.patch('/v1/users/daily-summaries/{summary_id}/visibility', tags=['v1'], response_model=UserStatusResponse)
+@_recap_or_503
 def set_daily_summary_visibility(summary_id: str, value: str, uid: str = Depends(auth.get_current_user_uid)):
     """
     Set the visibility of a daily summary. Use value='shared' to make it shareable.
     """
     if value not in ('shared', 'private'):
         raise HTTPException(status_code=400, detail="Invalid visibility value. Must be 'shared' or 'private'")
-    summary = daily_summaries_db.get_daily_summary(uid, summary_id)
+    summary = daily_summaries_db.get_daily_summary(uid, summary_id, reader=OWNER)
     if not summary:
         raise HTTPException(status_code=404, detail='Daily summary not found')
+    if value == 'shared' and not daily_summaries_db.may_be_shared(uid, summary_id):
+        raise HTTPException(status_code=404, detail='Daily summary cannot be shared')
     daily_summaries_db.set_daily_summary_visibility(uid, summary_id, value)
     if value == 'private':
         remove_daily_summary_to_uid(summary_id)
@@ -2408,6 +2454,7 @@ _REGENERATE_COOLDOWN_SECONDS = 30
 
 
 @router.post('/v1/users/daily-summaries/{summary_id}/regenerate', tags=['v1'], response_model=DailySummaryResponse)
+@_recap_or_503
 def regenerate_daily_summary(
     summary_id: str,
     uid: str = Depends(auth.get_current_user_uid),
@@ -2420,7 +2467,7 @@ def regenerate_daily_summary(
     """
     # User-initiated LLM generation — same free-tier gate as chat (402 past cap).
     enforce_chat_quota(uid, platform=x_app_platform)
-    summary = daily_summaries_db.get_daily_summary(uid, summary_id)
+    summary = daily_summaries_db.get_daily_summary(uid, summary_id, reader=OWNER)
     if not summary:
         raise HTTPException(status_code=404, detail='Daily summary not found')
 
@@ -2478,12 +2525,19 @@ def regenerate_daily_summary(
     else:
         start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
     if conversations_data:
-        conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
+        rows = [row for row in conversations_data if recap_window.may_read(row)]
+        # Nothing is sent: a recording that waits for its proof stays in the recap of its owner.
+        conversations_data = usable_conversations(uid, rows, OWNER)
     if not conversations_data:
         delete_generic_cache(cooldown_key)  # nothing was generated, so a retry need not wait
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
     conversations = deserialize_conversations(conversations_data)
+    # Before the facts are chosen: the generator leaves these out, and then the recap does not name them.
+    conversations = [c for c in conversations if not exclude_from_derived(uid, c, consumer='daily_summary')]
+    if not conversations:
+        delete_generic_cache(cooldown_key)
+        raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
     conversations = bound_daily_summary_conversations(uid, date_str, conversations)
 
     summary_data = generate_comprehensive_daily_summary(
@@ -2493,6 +2547,7 @@ def regenerate_daily_summary(
         start_date_utc,
         end_date_utc,
         memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
+        reader=OWNER,
     )
     # Preserve fields readers care about that the generator silently resets:
     # - visibility: sharing state shouldn't toggle off on regenerate
@@ -2506,14 +2561,17 @@ def regenerate_daily_summary(
     summary_data.update(kept)
 
     try:
-        validated = require_daily_summary({**summary_data, 'id': summary_id}, uid=uid, operation='regenerate_result')
+        require_daily_summary({**summary_data, 'id': summary_id}, uid=uid, operation='regenerate_result')
     except DailySummaryUnavailable:
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
-    daily_summaries_db.update_daily_summary(uid, summary_id, summary_data)
+    try:
+        daily_summaries_db.update_daily_summary(uid, summary_id, summary_data)
+    except NotFound:
+        raise HTTPException(status_code=404, detail='Daily summary not found') from None  # deleted meanwhile
 
-    refreshed = daily_summaries_db.get_daily_summary(uid, summary_id)
+    refreshed = daily_summaries_db.get_daily_summary(uid, summary_id, reader=OWNER)
     if not refreshed:
-        return validated.model_dump(exclude_unset=True)
+        raise HTTPException(status_code=404, detail='Daily summary not found')
     try:
         return require_daily_summary(refreshed, uid=uid, operation='regenerate_readback').model_dump(exclude_unset=True)
     except DailySummaryUnavailable:

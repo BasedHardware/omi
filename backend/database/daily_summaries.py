@@ -33,12 +33,29 @@ from typing import Any, Callable, Dict, List, Optional, cast
 
 from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud import firestore
-from google.api_core.exceptions import FailedPrecondition
+from google.api_core.exceptions import FailedPrecondition, GoogleAPICallError, RetryError
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_stream_iter
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
-from database.conversation_sources import shared_summary_source_gone, visible_records
+from database.conversation_markers import (
+    BATCH_READ_SECONDS,
+    MERGE_FIELDS,
+    ConversationMarkersUnavailable,
+    UnclearMerge,
+    as_deleted,
+    merge_is_unclear,
+)
+from database.conversation_sources import earlier_recaps_readable, shared_summary_source_gone, visible_records
+from database.recap_sources import (
+    OUTSIDE,
+    OWNER,
+    later_deletion,
+    one_page,
+    ready_to_store,
+    summary_conversation_ids,
+    visible_summaries,
+)
 from database.live_account_writes import set_for_account
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, is_pre_pairing_quarantined, utc_datetime
 import logging
@@ -55,6 +72,18 @@ _DELETIONS_SECONDS = 2.0
 
 def _is_hidden_daily_summary(row: Mapping[str, Any]) -> bool:
     return is_pre_pairing_quarantined(row) or row.get('hidden') is True
+
+
+def _shown(uid: str, rows: List[Dict[str, Any]], reader: Optional[str], budget: Any, page: Any) -> List[Dict[str, Any]]:
+    """The recaps for this reader, ``OWNER`` or ``OUTSIDE``.
+
+    Without a reader: for the job that writes recaps. It gets whole ones only, and none that names a deleted source.
+    """
+    if reader is None:
+        return visible_records(uid, rows, client=db, budget=budget, summaries=True)
+    deleted_later = lambda some: _may_have_lost_words(uid, some, client=db, budget=budget)
+    shown = visible_summaries(uid, rows, reader, client=db, budget=budget, page=page, deleted_later=deleted_later)
+    return without_deleted_days(uid, shown, budget=budget) if reader == OUTSIDE else shown
 
 
 DESKTOP_DAILY_USAGE_COUNTER_FIELDS = (
@@ -129,7 +158,8 @@ def get_desktop_daily_usage(uid: str, date: str) -> Dict[str, int]:
 
 def create_daily_summary(uid: str, summary_data: Dict[str, Any]) -> str:
     """
-    Create a new daily summary document.
+    Create a new daily summary document. Raises ``ConversationMarkersUnavailable`` if a conversation it was written
+    from is gone by now.
 
     Args:
         uid: User ID
@@ -140,12 +170,29 @@ def create_daily_summary(uid: str, summary_data: Dict[str, Any]) -> str:
     """
     user_ref = db.collection('users').document(uid)
     summary_ref = user_ref.collection(DAILY_SUMMARIES_COLLECTION).document(summary_data['id'])
-    set_for_account(uid, summary_ref, summary_data, client=db, during_grace=True)
+    nothing_deleted_since = ready_to_store(uid, summary_data, client=db)
+
+    def read_first(transaction: Any) -> Dict[str, Any]:
+        nothing_deleted_since(transaction)
+        return {}
+
+    set_for_account(uid, summary_ref, summary_data, client=db, during_grace=True, read_first=read_first)
     return summary_data['id']
 
 
+def was_sent(uid: str, date: str) -> bool:
+    """Whether a recap of this day reached its owner, also one that is hidden by now. Raises if that can't be read."""
+    recaps = db.collection('users').document(uid).collection(DAILY_SUMMARIES_COLLECTION)
+    query = recaps.where(filter=FieldFilter('date', '==', date)).select(['notification_delivery_completed'])
+    try:
+        found = list(query.limit(100).stream(timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY))
+    except (GoogleAPICallError, RetryError, TimeoutError) as exc:
+        raise ConversationMarkersUnavailable('Recap delivery unavailable') from exc
+    return any((doc.to_dict() or {}).get('notification_delivery_completed') for doc in found)
+
+
 def get_daily_summary(
-    uid: str, summary_id: str, *, for_delete: bool = False, public: bool = False
+    uid: str, summary_id: str, *, for_delete: bool = False, public: bool = False, reader: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
     """
     Get a single daily summary by ID.
@@ -153,7 +200,9 @@ def get_daily_summary(
     Args:
         uid: User ID
         summary_id: Summary document ID
-        public: For the link that anyone can open. Also None if a source conversation is hidden or no longer stored
+        public: For the link that anyone can open. Also None if the recap is not shared, or a source conversation
+            is hidden or no longer stored
+        reader: Who gets to see it, see ``_shown``
 
     Returns:
         Summary data dict or None if not found
@@ -166,14 +215,15 @@ def get_daily_summary(
         raw: object = doc.to_dict()
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
             if public:
-                return None if shared_summary_source_gone(uid, raw, client=db) else cast(Dict[str, Any], raw)
-            if for_delete or visible_records(uid, [raw], client=db, summaries=True):
+                return raw if raw.get('visibility') == 'shared' and _may_be_public(uid, raw) else None
+            if for_delete:
                 return cast(Dict[str, Any], raw)
+            return next(iter(_shown(uid, [raw], reader, None, None)), None)
     return None
 
 
 def get_daily_summary_by_date(
-    uid: str, date: str, *, read_budget: Optional[ListReadBudget] = None
+    uid: str, date: str, *, read_budget: Optional[ListReadBudget] = None, reader: Optional[str] = None, page: Any = None
 ) -> Optional[Dict[str, Any]]:
     """
     Get a daily summary by date (YYYY-MM-DD format).
@@ -182,17 +232,27 @@ def get_daily_summary_by_date(
         uid: User ID
         date: Date string in YYYY-MM-DD format
         read_budget: Shared allowance for the date query and source verification.
+        reader: Who gets to see it, see ``_shown``. If the day has no finished whole recap, one without the parts
+            that are gone
+        page: From ``one_page`` when a caller reads several days
 
     Returns:
         Summary data dict or None if not found
     """
     user_ref = db.collection('users').document(uid)
-    query = user_ref.collection(DAILY_SUMMARIES_COLLECTION).where(filter=FieldFilter('date', '==', date)).limit(5)
+    query = user_ref.collection(DAILY_SUMMARIES_COLLECTION).where(filter=FieldFilter('date', '==', date))
+    if reader is not None:
+        stored = [doc.to_dict() for doc in budgeted_stream_iter(query.limit(25), read_budget)]
+        rows = [row for row in stored if isinstance(row, dict) and not _is_hidden_daily_summary(row)]
+        shown = _shown(uid, rows, reader, read_budget, page)
+        # A part is there only if the day has no finished whole recap.
+        parts = [row for row in shown if not any(row is stored_row for stored_row in rows)]
+        return next(iter(parts + shown), None)
 
-    for doc in budgeted_stream_iter(query, read_budget):
+    for doc in budgeted_stream_iter(query.limit(5), read_budget):
         raw: object = doc.to_dict()
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
-            if visible_records(uid, [raw], client=db, summaries=True, budget=read_budget):
+            if _shown(uid, [raw], None, read_budget, None):
                 return cast(Dict[str, Any], raw)
     return None
 
@@ -206,6 +266,7 @@ def get_daily_summaries(
     *,
     record_filter: Optional[Callable[[Dict[str, Any]], bool]] = None,
     read_budget: Optional[ListReadBudget] = None,
+    reader: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Get list of daily summaries for a user, ordered by date descending.
@@ -218,6 +279,7 @@ def get_daily_summaries(
         end_date: Filter summaries until this date (YYYY-MM-DD)
         record_filter: Optional response predicate, applied before the returned-row offset/limit.
         read_budget: Bounds the filtered scan's time and total documents, including skipped rows.
+        reader: Who gets to see them, see ``_shown``
 
     Returns:
         List of summary data dicts
@@ -239,16 +301,27 @@ def get_daily_summaries(
     stream = budgeted_stream_iter(query, read_budget)
     skipped = 0
     pending: List[Dict[str, Any]] = []
+    page = one_page()
 
     def append_visible() -> None:
         nonlocal skipped
-        for item in visible_records(uid, pending, client=db, budget=read_budget, summaries=True):
+        for item in _shown(uid, pending, reader, read_budget, page):
             if skipped < offset:
                 skipped += 1
-            else:
+            elif len(summaries) < limit:
                 summaries.append(item)
         pending.clear()
 
+    def page_read() -> bool:
+        return len(pending) >= min(25, offset - skipped + limit - len(summaries))
+
+    def lost_parts() -> bool:
+        """Whether the last day has only a recap without some of its parts so far. A whole one may follow."""
+        shown = _shown(uid, pending, reader, read_budget, page)
+        parts = [item for item in shown if not any(item is row for row in pending)]
+        return any(item.get('date') == pending[-1].get('date') for item in parts)
+
+    rest_of_the_day = False
     try:
         for doc in stream:
             raw: object = doc.to_dict()
@@ -259,11 +332,20 @@ def get_daily_summaries(
                 continue
             if record_filter is not None and not record_filter(row):
                 continue
-            pending.append(row)
-            if len(pending) >= min(25, offset - skipped + limit - len(summaries)):
+            if rest_of_the_day and row.get('date') != pending[-1].get('date'):
+                rest_of_the_day = False
                 append_visible()
                 if len(summaries) >= limit:
                     break
+            pending.append(row)
+            if rest_of_the_day or not page_read():
+                continue
+            if reader == OWNER and lost_parts():
+                rest_of_the_day = True
+                continue
+            append_visible()
+            if len(summaries) >= limit:
+                break
         if pending:
             append_visible()
     finally:
@@ -275,35 +357,50 @@ def get_daily_summaries(
     return summaries
 
 
-def without_deleted_days(uid: str, summaries: List[Dict[str, Any]], *, client: Any = None) -> List[Dict[str, Any]]:
+def without_deleted_days(
+    uid: str, summaries: List[Dict[str, Any]], *, client: Any = None, budget: Any = None, transaction: Any = None
+) -> List[Dict[str, Any]]:
     """Leave out recaps that don't list their conversations when one of that day was deleted later.
 
-    A recap with ``conversation_refs`` is checked against its own list by ``visible_records``.
+    A recap with ``conversation_refs`` is checked against its own list by ``visible_summaries``.
     An older one names only some of its conversations or none, so the day decides.
-    A failed read raises: the caller must not use the recaps unchecked.
+    A failed read raises: the caller must not use the recaps unchecked. The Go link check has the same rule
+    (deletedDay, recap_sources.go).
     """
-    unlisted = [row for row in summaries if row.get('conversation_refs') is None]
+    unlisted = [row for row in summaries if not row.get('conversation_refs')]
     if not unlisted:
         return summaries
+    lost = _may_have_lost_words(uid, unlisted, client=client, budget=budget, transaction=transaction)
+    return [row for row in summaries if not any(row is one for one in lost)]
+
+
+def _may_have_lost_words(
+    uid: str, summaries: List[Dict[str, Any]], *, client: Any = None, budget: Any = None, transaction: Any = None
+) -> List[Dict[str, Any]]:
+    """Those of these recaps that can hold words of a conversation that was deleted after they were written."""
     client = client if client is not None else db
-    written = [utc_datetime(row.get('created_at')) for row in unlisted]
+    written = [utc_datetime(row.get('created_at')) for row in summaries]
     query = client.collection('users').document(uid).collection('deleted_conversations')
     if all(written):
         query = query.where(filter=FieldFilter('deleted_at', '>=', min(filter(None, written)) - _RECAP_WRITING_TIME))
-    query = query.select(['deleted_at', 'started_at', 'created_at', 'has_merged_sources', 'sync_merged_into'])
-    records = [
-        doc.to_dict() or {}
-        for doc in query.limit(_MAX_DELETION_RECORDS).stream(retry=FIRESTORE_NO_RETRY, timeout=_DELETIONS_SECONDS)
-    ]
+    query = query.select(['deleted_at', 'started_at', 'created_at', 'has_merged_sources', *MERGE_FIELDS])
+    seconds = _DELETIONS_SECONDS if budget is None else min(_DELETIONS_SECONDS, budget.rpc_timeout())
+    try:
+        found = query.limit(_MAX_DELETION_RECORDS).stream(
+            transaction=transaction, retry=FIRESTORE_NO_RETRY, timeout=seconds
+        )
+        records = {doc.id: as_deleted(doc.to_dict() or {}) for doc in found}
+    except (GoogleAPICallError, RetryError, TimeoutError) as exc:
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+    if budget is not None:
+        budget.charge(max(1, len(records)))
     if len(records) == _MAX_DELETION_RECORDS:
-        return [row for row in summaries if row.get('conversation_refs') is not None]
-    # A merge keeps the words in another conversation.
-    records = [record for record in records if not record.get('sync_merged_into')]
-    return [
-        row
-        for row in summaries
-        if row.get('conversation_refs') is not None or not any(_may_have_covered(row, record) for record in records)
+        return summaries
+    # A merge keeps the words in another conversation. A marker that doesn't say for sure where counts as a deletion.
+    records = [
+        record for key, record in records.items() if not record.get('sync_merged_into') or merge_is_unclear(record, key)
     ]
+    return [row for row in summaries if any(_may_have_covered(row, record) for record in records)]
 
 
 def _may_have_covered(summary: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
@@ -315,6 +412,8 @@ def _may_have_covered(summary: Mapping[str, Any], record: Mapping[str, Any]) -> 
     # Records before Dec 23 2026 have no start and don't say that the conversation holds others.
     if started is None or record.get('has_merged_sources'):
         return True
+    if not earlier_recaps_readable(summary):
+        return True  # it was written from recaps of other days, and nobody can say which
     try:
         day = datetime.strptime(str(summary.get('date')), '%Y-%m-%d').replace(tzinfo=timezone.utc)
     except ValueError:
@@ -325,6 +424,17 @@ def _may_have_covered(summary: Mapping[str, Any], record: Mapping[str, Any]) -> 
     return any(time and first <= time < end for time in (started, utc_datetime(record.get('created_at'))))
 
 
+def _may_be_public(uid: str, raw: Dict[str, Any], known: Optional[Dict[str, Any]] = None) -> bool:
+    gone = shared_summary_source_gone(uid, raw, client=db, known=known)
+    return not gone and bool(without_deleted_days(uid, [raw]))
+
+
+def may_be_shared(uid: str, summary_id: str) -> bool:
+    """Whether the link would open. A closed one must not be handed out."""
+    stored = get_daily_summary(uid, summary_id, for_delete=True)
+    return bool(stored) and _may_be_public(uid, stored)
+
+
 def update_daily_summary(uid: str, summary_id: str, summary_data: Dict[str, Any]) -> None:
     """
     Overwrite an existing daily summary in place, preserving the original id.
@@ -332,6 +442,11 @@ def update_daily_summary(uid: str, summary_id: str, summary_data: Dict[str, Any]
     Used by the regenerate flow so that re-running generation replaces the
     contents of the summary the user is looking at instead of spawning a
     duplicate doc for the same date.
+
+    A new text does not send the recap again, and it does not open its link: sharing stays as it is stored, but a
+    link that a gone source closed stays closed until the next tap on Share.
+    Raises ``ConversationMarkersUnavailable`` if a conversation the new text was written from is gone by now, and
+    ``NotFound`` if the recap is: a deleted one does not come back.
     """
     user_ref = db.collection('users').document(uid)
     summary_ref = user_ref.collection(DAILY_SUMMARIES_COLLECTION).document(summary_id)
@@ -339,7 +454,33 @@ def update_daily_summary(uid: str, summary_id: str, summary_data: Dict[str, Any]
     # fresh UUID, and we don't want that leaking into the stored payload
     # where readers key off summary['id'].
     payload: Dict[str, Any] = {**summary_data, 'id': summary_id}
-    set_for_account(uid, summary_ref, payload, client=db, during_grace=True)
+    old = get_daily_summary(uid, summary_id, for_delete=True) or {}
+    known: Dict[str, Any] = {}
+    try:
+        link_opens = old.get('visibility') == 'shared' and _may_be_public(uid, old, known)
+    except UnclearMerge:
+        link_opens = False  # a broken marker stays broken, and the link with it
+    old_source_deleted_since = later_deletion(uid, known, client=db)
+    nothing_deleted_since = ready_to_store(uid, payload, client=db)
+
+    def still_opens(stored: Dict[str, Any], transaction: Any) -> bool:
+        same = summary_conversation_ids(stored) == summary_conversation_ids(old)
+        if not link_opens or not same or old_source_deleted_since(transaction):
+            return False
+        return bool(without_deleted_days(uid, [stored], transaction=transaction))
+
+    def read_first(transaction: Any) -> Dict[str, Any]:
+        nothing_deleted_since(transaction)
+        snapshot = summary_ref.get(transaction=transaction)
+        if not snapshot.exists:
+            raise NotFound('The recap was deleted')
+        stored = snapshot.to_dict() or {}
+        kept = {key: stored[key] for key in ('visibility', 'notification_delivery_completed') if key in stored}
+        if kept.get('visibility') == 'shared' and not still_opens(stored, transaction):
+            kept['visibility'] = 'private'
+        return kept
+
+    set_for_account(uid, summary_ref, payload, client=db, during_grace=True, read_first=read_first)
 
 
 def mark_daily_summary_delivery_completed(uid: str, summary_id: str, *, firestore_client: Any = None) -> bool:

@@ -53,6 +53,7 @@ from utils.other.auto_monthly_pushes import PASS_TIMEOUT_SECONDS as AUTO_MONTHLY
 from utils.other.auto_monthly_pushes import run_auto_monthly_pushes
 from utils.webhooks import day_summary_webhook
 import database.daily_summaries as daily_summaries_db
+from database.recap_sources import may_be_sent, usable_conversations
 from utils.other import recap_window
 import logging
 
@@ -217,6 +218,7 @@ def _generate_and_store_daily_summary(
             for convo_data in (conversations_data or [])
             if not convo_data.get('v3_quiet_repair') and not is_pre_pairing_quarantined(convo_data)
         ]
+        conversations_data = usable_conversations(uid, conversations_data)
         if not conversations_data or len(conversations_data) == 0:
             release_daily_summary_lock(uid, date_str)
             return None, False, _DECLINE_NO_CONVERSATIONS
@@ -286,6 +288,9 @@ def _generate_and_store_daily_summary(
             )
             daily_summaries_db.update_daily_summary(uid, summary_id, summary_data)
         else:
+            if daily_summaries_db.was_sent(uid, date_str):
+                # A deletion hid the recap that was sent. This one takes its place without a second push.
+                summary_data['notification_delivery_completed'] = True
             summary_id = daily_summaries_db.create_daily_summary(uid, summary_data)
         # The stored id rides on the returned record so the delivery step can build the
         # `/daily-summary/{id}` deep link without a second read.
@@ -871,9 +876,25 @@ def _deliver_current_day_summary(uid, date_str: str, summary_data: dict, tokens)
     )
 
     if tokens:
+        answers = []
+
+        def last_check() -> bool:
+            """Asked right before it goes out: a source may be gone since the recap was written."""
+            answers.append(may_be_sent(uid, summary_data))
+            return answers[-1]
+
         delivered = send_notification_result(
-            uid, daily_summary_title, summary_body, NotificationMessage.get_message_as_dict(ai_message), tokens=tokens
+            uid,
+            daily_summary_title,
+            summary_body,
+            NotificationMessage.get_message_as_dict(ai_message),
+            tokens=tokens,
+            before_send=last_check,
         )
+        if answers == [False] and daily_summaries_db.get_daily_summary_by_date(uid, date_str):
+            # A retry would find this recap again and hold it back again.
+            logger.info('daily_summary_push_held uid=%s', uid)
+            return
         if delivered == 0:
             raise RuntimeError('daily summary push delivered to no devices')
     else:
