@@ -108,6 +108,9 @@ enum DefaultsKey: String {
   case onboardingSystemAudioSkipped = "onboardingSystemAudioSkipped"
   /// When the notice about an ended session was last shown while recording was on.
   case signedOutRecordingNoticeShownAt = "signedOutRecordingNoticeShownAt"
+  /// Skipping the microphone in this setup turned recording off. Allowing it later turns it on
+  /// again; an off from before this setup stays.
+  case onboardingMicTurnedRecordingOff = "onboardingMicTurnedRecordingOff"
   case screenAnalysisEnabled = "screenAnalysisEnabled"
   /// This Mac's user turned screen capture off. Account sync must not turn it back on.
   case screenAnalysisHeldOffByUser = "screenAnalysisHeldOffByUser"

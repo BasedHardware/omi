@@ -280,6 +280,7 @@ enum OnboardingFlow {
     "sbOnboardingShortcutsCompleted",
     "onboardingRole",
     DefaultsKey.onboardingSystemAudioSkipped.rawValue,
+    DefaultsKey.onboardingMicTurnedRecordingOff.rawValue,
     "onboardingGoalDraft",
     "onboardingJustCompleted",
     completionOwnerKey,

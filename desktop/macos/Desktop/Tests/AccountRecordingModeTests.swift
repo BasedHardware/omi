@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 
 @testable import Omi_Computer
@@ -87,6 +88,43 @@ final class AccountRecordingModeTests: XCTestCase {
     // The app quit after the second account was saved and before the modes were exchanged.
     change("b", "b")
     XCTAssertEqual(settings.audioRecordingMode, .onlyMeetings)
+    XCTAssertEqual(settings.keptAudioRecordingMode(of: "a"), .always)
+  }
+
+  func testAnExchangeCutShortAnywhereLosesNoMode() {
+    change("b", "b")
+    settings.audioRecordingMode = .off
+    change("b", "a")
+    settings.audioRecordingMode = .always
+
+    // What a quit after each of the writes would leave behind.
+    var left: [[String: Any]] = []
+    let watching = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).sink { [defaults] _ in
+      left.append(Self.keys.reduce(into: [:]) { $0[$1] = defaults.persistentValue(forKey: $1) })
+    }
+    change("a", "b")
+    watching.cancel()
+    XCTAssertGreaterThan(left.count, 2)
+
+    for state in left {
+      for next in ["a", "b"] {
+        for key in Self.keys { defaults.set(state[key], forKey: key) }
+        change(next, next)
+        change(next, nil)
+        XCTAssertEqual(settings.keptAudioRecordingMode(of: "a"), .always)
+        XCTAssertEqual(settings.keptAudioRecordingMode(of: "b"), .off)
+      }
+    }
+  }
+
+  func testAfterAnUpdateTheModeStaysWithWhoFinishedSetup() {
+    settings.audioRecordingMode = .always
+    defaults.set(true, forKey: DefaultsKey.hasCompletedOnboarding.rawValue)
+    OnboardingFlow.markCompleted(for: "a")
+
+    change("b", "b")
+
+    XCTAssertEqual(settings.audioRecordingMode, .onlyMeetings, "the first account chose Always On")
     XCTAssertEqual(settings.keptAudioRecordingMode(of: "a"), .always)
   }
 
