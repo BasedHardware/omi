@@ -14,7 +14,6 @@ import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
-import 'package:omi/utils/app_channel.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -255,7 +254,7 @@ void main() {
 
   test('a chat cap does not stop a pendant question for the Lead Agent', () async {
     SharedPreferencesUtil().uid = 'u1';
-    LeadAgentState.instance = LeadAgentState(channel: () => AppChannel.beta, load: () async => null);
+    LeadAgentState.instance = LeadAgentState(load: () async => null);
     addTearDown(() => LeadAgentState.instance = LeadAgentState());
     LeadAgentState.instance.record('key', uid: 'u1');
     var streamCalls = 0;

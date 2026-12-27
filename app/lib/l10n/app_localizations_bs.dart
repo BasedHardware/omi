@@ -13703,13 +13703,10 @@ class AppLocalizationsBs extends AppLocalizations {
   String get connectChatGptTitle => 'Poveži ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Otvaramo Omi u ChatGPT-u';
-
-  @override
   String get connectChatGptStepApprove => 'Dodirnite „Poveži“, zatim se prijavite u Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Vratite se u Omi';
+  String get connectChatGptStepSend => 'Pošalji poruku koju smo napisali za tebe';
 
   @override
   String get openChatGpt => 'Otvori ChatGPT';
@@ -13758,11 +13755,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get copyPrompt => 'Kopiraj prompt';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name je povezan';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Opozvati ključ za $name?';
   }
@@ -13777,11 +13769,6 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Potreban je dodatni pristup. Ponovo poveži da popraviš.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name još nije povezan';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Još nije sažeto';
@@ -16287,9 +16274,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Koristite drugi uređaj? Pogledajte sve podržane uređaje';
 
   @override
-  String get connectAgentChatApps => 'Aplikacije za chat';
-
-  @override
   String get connectClaudeTitle => 'Poveži Claude';
 
   @override
@@ -16300,6 +16284,27 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Dodirni „Dodaj“, zatim „Poveži“ i prijavi se u Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Nazovi ga Omi i zalijepi ono što smo kopirali';
+
+  @override
+  String get connectClaudeStepApi => 'Dodirni API, zatim „Kreiraj“';
+
+  @override
+  String get connectClaudeStepToken => 'Kopiraj token, vrati se i zalijepi ga';
+
+  @override
+  String get connectClaudeStepExample => 'Kopiraj primjer zahtjeva, vrati se i zalijepi ga';
+
+  @override
+  String get connectClaudePasteEmpty => 'Nema ništa za lijepljenje. Prvo to kopiraj u Claudeu.';
+
+  @override
+  String get connectClaudeTokenMissing => 'To nije token. Kopiraj ga u Claudeu i zalijepi ovdje.';
+
+  @override
+  String get connectClaudeRejected => 'Claude nije prihvatio taj token. Napravi novi u Claudeu i zalijepi ga.';
 
   @override
   String get connectClaudeOpen => 'Kopiraj link i otvori Claude';
@@ -16775,9 +16780,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get connectAgentKeyWhat => 'Ključ';
 
   @override
-  String get connectAgentYourAgents => 'Ostali agenti';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Prekinuti vezu sa $name?';
   }
@@ -16805,6 +16807,12 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Ostalo';
+
+  @override
+  String get moreAgents => 'Još agenata';
+
+  @override
+  String get moreApps => 'Još aplikacija';
 
   @override
   String get connectAgentAgents => 'Agenti';
@@ -17977,18 +17985,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopiraj upit za podešavanje glasa';
 
   @override
-  String get leadAgentStatusListening => 'Glavni · Sluša';
-
-  @override
-  String get leadAgentStatusWebhook => 'Glavni · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Glavni · Čeka offline';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Glas je spreman';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Poslano agentu $name';
   }
@@ -18374,29 +18370,15 @@ class AppLocalizationsBs extends AppLocalizations {
   String get pendantButtonTitle => 'Dugme na medaljonu';
 
   @override
-  String get pendantButtonOmi => 'Omi (zadano)';
-
-  @override
   String get pendantButtonOmiDetail => 'Odgovara na dugme vašeg medaljona';
 
   @override
-  String get pendantButtonLiveWebhook => 'Uživo · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Uživo · Sluša';
-
-  @override
-  String get pendantButtonQueuing => 'Spreman · Čeka van mreže';
+  String pendantButtonPressOnce(String name) {
+    return 'Pritisni jednom za razgovor s $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Potrebno podešavanje glasa';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Podesi agenta za glas…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Dodirnite agenta na ovoj listi da biste ga povezali ili kopirali njegov upit za podešavanje glasa.';
 
   @override
   String get pendantButtonSendTest => 'Pošalji test';

@@ -13699,13 +13699,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get connectChatGptTitle => 'Prijungti ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Atidarome Omi ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Palieskite „Prijungti“, tada prisijunkite prie Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Grįžkite į Omi';
+  String get connectChatGptStepSend => 'Išsiųskite žinutę, kurią už jus parašėme';
 
   @override
   String get openChatGpt => 'Atidaryti ChatGPT';
@@ -13754,11 +13751,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get copyPrompt => 'Kopijuoti užklausą';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name prijungtas';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Atšaukti $name raktą?';
   }
@@ -13773,11 +13765,6 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Reikia daugiau prieigos. Prisijunkite iš naujo, kad ištaisytumėte.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name dar neprijungtas';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Dar nesantraukta';
@@ -16287,9 +16274,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Naudojate kitą įrenginį? Peržiūrėkite visus palaikomus įrenginius';
 
   @override
-  String get connectAgentChatApps => 'Pokalbių programėlės';
-
-  @override
   String get connectClaudeTitle => 'Prijungti Claude';
 
   @override
@@ -16300,6 +16284,27 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Palieskite „Pridėti“, tada „Prisijungti“ ir prisijunkite prie Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Pavadinkite „Omi“ ir įklijuokite tai, ką nukopijavome';
+
+  @override
+  String get connectClaudeStepApi => 'Palieskite „API“, tada „Sukurti“';
+
+  @override
+  String get connectClaudeStepToken => 'Nukopijuokite prieigos raktą, grįžkite ir įklijuokite';
+
+  @override
+  String get connectClaudeStepExample => 'Nukopijuokite užklausos pavyzdį, grįžkite ir įklijuokite';
+
+  @override
+  String get connectClaudePasteEmpty => 'Nėra ko įklijuoti. Pirmiausia nukopijuokite „Claude“.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Tai ne prieigos raktas. Nukopijuokite jį „Claude“ ir įklijuokite čia.';
+
+  @override
+  String get connectClaudeRejected => '„Claude“ nepriėmė šio prieigos rakto. Sukurkite naują „Claude“ ir įklijuokite.';
 
   @override
   String get connectClaudeOpen => 'Kopijuoti nuorodą ir atidaryti Claude';
@@ -16775,9 +16780,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get connectAgentKeyWhat => 'Raktas';
 
   @override
-  String get connectAgentYourAgents => 'Kiti agentai';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Atjungti $name?';
   }
@@ -16805,6 +16807,12 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Kita';
+
+  @override
+  String get moreAgents => 'Daugiau agentų';
+
+  @override
+  String get moreApps => 'Daugiau programėlių';
 
   @override
   String get connectAgentAgents => 'Agentai';
@@ -17977,18 +17985,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopijuoti balso sąrankos užklausą';
 
   @override
-  String get leadAgentStatusListening => 'Pagrindinis · Klauso';
-
-  @override
-  String get leadAgentStatusWebhook => 'Pagrindinis · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Pagrindinis · Eilėje neprisijungus';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Balsas paruoštas';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Išsiųsta: $name';
   }
@@ -18374,29 +18370,15 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pendantButtonTitle => 'Pakabuko mygtukas';
 
   @override
-  String get pendantButtonOmi => 'Omi (numatytasis)';
-
-  @override
   String get pendantButtonOmiDetail => 'Atsako į jūsų pakabuko mygtuką';
 
   @override
-  String get pendantButtonLiveWebhook => 'Tiesiogiai · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Tiesiogiai · Klausosi';
-
-  @override
-  String get pendantButtonQueuing => 'Pasirengęs · Eilėje neprisijungus';
+  String pendantButtonPressOnce(String name) {
+    return 'Paspauskite vieną kartą, kad kalbėtumėte su $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Reikia balso sąrankos';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Nustatyti agentą balsui…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Palieskite šio sąrašo agentą, kad jį prijungtumėte arba nukopijuotumėte jo balso sąrankos užklausą.';
 
   @override
   String get pendantButtonSendTest => 'Siųsti testą';

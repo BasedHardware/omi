@@ -13657,13 +13657,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT कनेक्ट करें';
 
   @override
-  String get connectChatGptStepOpen => 'हम ChatGPT में Omi खोलते हैं';
-
-  @override
   String get connectChatGptStepApprove => '\"कनेक्ट करें\" पर टैप करें, फिर Omi में साइन इन करें';
 
   @override
-  String get connectChatGptStepReturn => 'Omi पर वापस आएँ';
+  String get connectChatGptStepSend => 'हमने आपके लिए जो संदेश लिखा है, उसे भेजें';
 
   @override
   String get openChatGpt => 'ChatGPT खोलें';
@@ -13712,11 +13709,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get copyPrompt => 'प्रॉम्प्ट कॉपी करें';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name कनेक्ट है';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return '$name की कुंजी रद्द करें?';
   }
@@ -13731,11 +13723,6 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'अधिक एक्सेस की ज़रूरत है। ठीक करने के लिए फिर से कनेक्ट करें।';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name अभी तक कनेक्ट नहीं हुआ है';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'अभी तक सारांश नहीं बना';
@@ -16243,9 +16230,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get pairingHelpOtherDevices => 'दूसरा डिवाइस इस्तेमाल कर रहे हैं? सभी समर्थित डिवाइस देखें';
 
   @override
-  String get connectAgentChatApps => 'चैट ऐप्स';
-
-  @override
   String get connectClaudeTitle => 'Claude कनेक्ट करें';
 
   @override
@@ -16256,6 +16240,27 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'जोड़ें, फिर कनेक्ट करें पर टैप करें और Omi में साइन इन करें';
+
+  @override
+  String get connectClaudeStepRoutine => 'इसका नाम Omi रखें और हमने जो कॉपी किया है, उसे पेस्ट करें';
+
+  @override
+  String get connectClaudeStepApi => 'API, फिर बनाएँ पर टैप करें';
+
+  @override
+  String get connectClaudeStepToken => 'टोकन कॉपी करें, वापस आएँ और उसे पेस्ट करें';
+
+  @override
+  String get connectClaudeStepExample => 'उदाहरण अनुरोध कॉपी करें, वापस आएँ और उसे पेस्ट करें';
+
+  @override
+  String get connectClaudePasteEmpty => 'पेस्ट करने के लिए कुछ नहीं है। पहले उसे Claude में कॉपी करें।';
+
+  @override
+  String get connectClaudeTokenMissing => 'यह टोकन नहीं है। उसे Claude में कॉपी करें और यहाँ पेस्ट करें।';
+
+  @override
+  String get connectClaudeRejected => 'Claude ने यह टोकन स्वीकार नहीं किया। Claude में नया बनाएँ और उसे पेस्ट करें।';
 
   @override
   String get connectClaudeOpen => 'लिंक कॉपी करें और Claude खोलें';
@@ -16733,9 +16738,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get connectAgentKeyWhat => 'कुंजी';
 
   @override
-  String get connectAgentYourAgents => 'अन्य एजेंट';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'क्या $name को डिस्कनेक्ट करना है?';
   }
@@ -16763,6 +16765,12 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'अन्य';
+
+  @override
+  String get moreAgents => 'और एजेंट';
+
+  @override
+  String get moreApps => 'और ऐप्स';
 
   @override
   String get connectAgentAgents => 'एजेंट';
@@ -17931,18 +17939,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'वॉइस सेटअप प्रॉम्प्ट कॉपी करें';
 
   @override
-  String get leadAgentStatusListening => 'लीड · सुन रहा है';
-
-  @override
-  String get leadAgentStatusWebhook => 'लीड · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'लीड · ऑफ़लाइन कतार में';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'वॉइस तैयार है';
-
-  @override
   String leadAgentSentTo(String name) {
     return '$name को भेजा गया';
   }
@@ -18326,29 +18322,15 @@ class AppLocalizationsHi extends AppLocalizations {
   String get pendantButtonTitle => 'पेंडेंट बटन';
 
   @override
-  String get pendantButtonOmi => 'Omi (डिफ़ॉल्ट)';
-
-  @override
   String get pendantButtonOmiDetail => 'आपके पेंडेंट बटन का जवाब देता है';
 
   @override
-  String get pendantButtonLiveWebhook => 'लाइव · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'लाइव · सुन रहा है';
-
-  @override
-  String get pendantButtonQueuing => 'तैयार · ऑफ़लाइन क़तार में';
+  String pendantButtonPressOnce(String name) {
+    return '$name से बात करने के लिए एक बार दबाएँ';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'वॉइस सेटअप की ज़रूरत है';
-
-  @override
-  String get pendantButtonSetUpAgent => 'वॉइस के लिए एजेंट सेट अप करें…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'इसे कनेक्ट करने या उसका वॉइस सेटअप प्रॉम्प्ट कॉपी करने के लिए इस सूची में किसी एजेंट पर टैप करें।';
 
   @override
   String get pendantButtonSendTest => 'टेस्ट भेजें';

@@ -1,8 +1,11 @@
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/schema/mcp_api_key.dart';
 import 'package:omi/backend/schema/connector_access.dart';
+import 'package:omi/backend/schema/lead_agent.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/env/env.dart';
 
@@ -39,6 +42,17 @@ class LeadAgentTestException implements Exception {
 
   @override
   String toString() => 'LeadAgentTestException($statusCode)';
+}
+
+/// Omi did not save what the person pasted from Claude. [reason] is the server's code
+/// (`routine_token_missing`, `routine_id_missing`, `routine_rejected`, `claude_unavailable`), or null.
+class ButtonAgentException implements Exception {
+  const ButtonAgentException(this.reason);
+
+  final String? reason;
+
+  @override
+  String toString() => 'ButtonAgentException($reason)';
 }
 
 class McpApi {
@@ -126,24 +140,59 @@ class McpApi {
   }
 
   static String get _leadAgentUrl => '${Env.apiBaseUrl}v1/users/lead-agent';
+  static String get _buttonAgentsUrl => '${Env.apiBaseUrl}v1/users/button-agents';
 
-  /// The key of the agent that receives pendant voice questions, or null when Omi answers them.
-  static Future<String?> getLeadAgentKeyId() async {
-    final response = await makeApiCall(url: _leadAgentUrl, headers: {}, body: '', method: 'GET');
-    return _leadAgentKeyId(response?.statusCode, response?.body);
+  /// Who receives pendant voice questions, and which hosted agents could.
+  static Future<LeadAgentStatus> getLeadAgent() async =>
+      _leadAgent(await makeApiCall(url: _leadAgentUrl, headers: {}, body: '', method: 'GET'));
+
+  /// Sets the Lead Agent (null gives the button back to Omi) and returns what the server kept.
+  static Future<LeadAgentStatus> setLeadAgent(String? id) async =>
+      _leadAgent(await makeApiCall(url: _leadAgentUrl, headers: {}, body: jsonEncode({'key_id': id}), method: 'PUT'));
+
+  static LeadAgentStatus _leadAgent(http.Response? response) {
+    if (response == null || response.statusCode != 200) {
+      throw Exception('Lead Agent request failed: ${response?.statusCode}');
+    }
+    return LeadAgentStatus.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
 
-  /// Sets the Lead Agent (null clears it) and returns the one the server kept.
-  static Future<String?> setLeadAgentKeyId(String? keyId) async {
-    final response =
-        await makeApiCall(url: _leadAgentUrl, headers: {}, body: jsonEncode({'key_id': keyId}), method: 'PUT');
-    return _leadAgentKeyId(response?.statusCode, response?.body);
+  /// What the person sends to a hosted agent ([agent] is `chatgpt` or `claude`) so that it answers the button.
+  static Future<ButtonAgentSetup> getButtonAgentSetup(String agent) async {
+    final response = await makeApiCall(url: '$_buttonAgentsUrl/$agent/setup', headers: {}, body: '', method: 'GET');
+    if (response == null || response.statusCode != 200) {
+      throw Exception('Button setup request failed: ${response?.statusCode}');
+    }
+    return ButtonAgentSetup.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
 
-  static String? _leadAgentKeyId(int? status, String? body) {
-    if (status != 200 || body == null) throw Exception('Lead Agent request failed: $status');
-    return (jsonDecode(body) as Map<String, dynamic>)['lead_agent_key_id'] as String?;
+  /// Saves the person's Claude routine from whatever they copied in Claude. Never retried: the server runs the
+  /// routine once to check it. Throws [ButtonAgentException] when it could not be saved.
+  static Future<LeadAgentStatus> connectClaudeRoutine(String pasted) async {
+    final response = await makeApiCall(
+      url: '$_buttonAgentsUrl/claude',
+      headers: {},
+      body: jsonEncode({'pasted': pasted}),
+      method: 'PUT',
+      timeout: const Duration(seconds: 30),
+      retries: 0,
+    );
+    if (response != null && response.statusCode == 200) return _leadAgent(response);
+    throw ButtonAgentException(_errorDetail(response?.body));
   }
+
+  static String? _errorDetail(String? body) {
+    try {
+      final detail = (jsonDecode(body ?? '') as Map<String, dynamic>)['detail'];
+      return detail is String ? detail : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Stops sending the button to [agent]. The agent keeps what it can read.
+  static Future<LeadAgentStatus> disconnectButtonAgent(String agent) async =>
+      _leadAgent(await makeApiCall(url: '$_buttonAgentsUrl/$agent', headers: {}, body: '', method: 'DELETE'));
 
   /// Sends one test prompt to the Lead Agent. Never retried: each request is a real test.
   static Future<LeadAgentTestResult> testLeadAgent() async {

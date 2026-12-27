@@ -13762,13 +13762,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get connectChatGptTitle => 'Σύνδεση ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Ανοίγουμε το Omi στο ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Πατήστε «Σύνδεση» και μετά συνδεθείτε στο Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Επιστρέψτε στο Omi';
+  String get connectChatGptStepSend => 'Στείλτε το μήνυμα που γράψαμε για εσάς';
 
   @override
   String get openChatGpt => 'Άνοιγμα ChatGPT';
@@ -13819,11 +13816,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get copyPrompt => 'Αντιγραφή prompt';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return 'Το $name είναι συνδεδεμένο';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Ανάκληση του κλειδιού του $name;';
   }
@@ -13838,11 +13830,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Χρειάζεται περισσότερη πρόσβαση. Επανασυνδέστε για διόρθωση.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return 'Το $name δεν έχει συνδεθεί ακόμη';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Δεν έχει γίνει ακόμα σύνοψη';
@@ -16378,9 +16365,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Χρησιμοποιείτε άλλη συσκευή; Δείτε όλες τις υποστηριζόμενες συσκευές';
 
   @override
-  String get connectAgentChatApps => 'Εφαρμογές συνομιλίας';
-
-  @override
   String get connectClaudeTitle => 'Σύνδεση Claude';
 
   @override
@@ -16391,6 +16375,29 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Πατήστε «Προσθήκη» και μετά «Σύνδεση» και συνδεθείτε στο Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Ονομάστε το Omi και επικολλήστε αυτό που αντιγράψαμε';
+
+  @override
+  String get connectClaudeStepApi => 'Πατήστε «API» και μετά «Δημιουργία»';
+
+  @override
+  String get connectClaudeStepToken => 'Αντιγράψτε το διακριτικό, επιστρέψτε και επικολλήστε το';
+
+  @override
+  String get connectClaudeStepExample => 'Αντιγράψτε το παράδειγμα αιτήματος, επιστρέψτε και επικολλήστε το';
+
+  @override
+  String get connectClaudePasteEmpty => 'Δεν υπάρχει τίποτα για επικόλληση. Αντιγράψτε το πρώτα στο Claude.';
+
+  @override
+  String get connectClaudeTokenMissing =>
+      'Αυτό δεν είναι το διακριτικό. Αντιγράψτε το στο Claude και επικολλήστε το εδώ.';
+
+  @override
+  String get connectClaudeRejected =>
+      'Το Claude δεν δέχτηκε αυτό το διακριτικό. Δημιουργήστε νέο στο Claude και επικολλήστε το.';
 
   @override
   String get connectClaudeOpen => 'Αντιγραφή συνδέσμου και άνοιγμα Claude';
@@ -16871,9 +16878,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get connectAgentKeyWhat => 'Κλειδί';
 
   @override
-  String get connectAgentYourAgents => 'Άλλοι πράκτορες';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Αποσύνδεση $name;';
   }
@@ -16901,6 +16905,12 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Άλλο';
+
+  @override
+  String get moreAgents => 'Περισσότεροι πράκτορες';
+
+  @override
+  String get moreApps => 'Περισσότερες εφαρμογές';
 
   @override
   String get connectAgentAgents => 'Πράκτορες';
@@ -18088,18 +18098,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Αντιγραφή εντολής ρύθμισης φωνής';
 
   @override
-  String get leadAgentStatusListening => 'Κύριος πράκτορας · Ακούει';
-
-  @override
-  String get leadAgentStatusWebhook => 'Κύριος πράκτορας · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Κύριος πράκτορας · Αναμονή εκτός σύνδεσης';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Φωνή έτοιμη';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Στάλθηκε στο $name';
   }
@@ -18486,29 +18484,15 @@ class AppLocalizationsEl extends AppLocalizations {
   String get pendantButtonTitle => 'Κουμπί μενταγιόν';
 
   @override
-  String get pendantButtonOmi => 'Omi (Προεπιλογή)';
-
-  @override
   String get pendantButtonOmiDetail => 'Απαντά στο κουμπί του μενταγιόν σας';
 
   @override
-  String get pendantButtonLiveWebhook => 'Ζωντανά · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Ζωντανά · Ακούει';
-
-  @override
-  String get pendantButtonQueuing => 'Έτοιμο · Σε ουρά εκτός σύνδεσης';
+  String pendantButtonPressOnce(String name) {
+    return 'Πατήστε μία φορά για να μιλήσετε στο $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Χρειάζεται ρύθμιση φωνής';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Ρύθμιση πράκτορα για φωνή…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Πατήστε έναν πράκτορα σε αυτή τη λίστα για να τον συνδέσετε ή να αντιγράψετε την προτροπή ρύθμισης φωνής του.';
 
   @override
   String get pendantButtonSendTest => 'Αποστολή Δοκιμής';

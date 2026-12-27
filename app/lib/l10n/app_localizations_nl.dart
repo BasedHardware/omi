@@ -13712,13 +13712,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT verbinden';
 
   @override
-  String get connectChatGptStepOpen => 'We openen Omi in ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Tik op \"Verbinden\" en log daarna in bij Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Kom terug naar Omi';
+  String get connectChatGptStepSend => 'Verstuur het bericht dat we voor je hebben getypt';
 
   @override
   String get openChatGpt => 'ChatGPT openen';
@@ -13767,11 +13764,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get copyPrompt => 'Prompt kopiëren';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name is verbonden';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Sleutel van $name intrekken?';
   }
@@ -13786,11 +13778,6 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Meer toegang nodig. Opnieuw verbinden om dit op te lossen.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name is nog niet verbonden';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Nog niet samengevat';
@@ -16308,9 +16295,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Gebruik je een ander apparaat? Bekijk alle ondersteunde apparaten';
 
   @override
-  String get connectAgentChatApps => 'Chatapps';
-
-  @override
   String get connectClaudeTitle => 'Claude koppelen';
 
   @override
@@ -16321,6 +16305,27 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Tik op Toevoegen, daarna op Verbinden en log in bij Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Noem het Omi en plak wat we hebben gekopieerd';
+
+  @override
+  String get connectClaudeStepApi => 'Tik op API en daarna op Maken';
+
+  @override
+  String get connectClaudeStepToken => 'Kopieer het token, kom terug en plak het';
+
+  @override
+  String get connectClaudeStepExample => 'Kopieer het voorbeeldverzoek, kom terug en plak het';
+
+  @override
+  String get connectClaudePasteEmpty => 'Er is niets om te plakken. Kopieer het eerst in Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Dat is niet het token. Kopieer het in Claude en plak het hier.';
+
+  @override
+  String get connectClaudeRejected => 'Claude accepteerde dat token niet. Maak een nieuw token in Claude en plak het.';
 
   @override
   String get connectClaudeOpen => 'Link kopiëren en Claude openen';
@@ -16798,9 +16803,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get connectAgentKeyWhat => 'Sleutel';
 
   @override
-  String get connectAgentYourAgents => 'Andere agents';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return '$name verbreken?';
   }
@@ -16828,6 +16830,12 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Overig';
+
+  @override
+  String get moreAgents => 'Meer agenten';
+
+  @override
+  String get moreApps => 'Meer apps';
 
   @override
   String get connectAgentAgents => 'Agenten';
@@ -18005,18 +18013,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Prompt voor stemconfiguratie kopiëren';
 
   @override
-  String get leadAgentStatusListening => 'Hoofd · Luistert';
-
-  @override
-  String get leadAgentStatusWebhook => 'Hoofd · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Hoofd · In wachtrij offline';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Stem klaar';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Verzonden naar $name';
   }
@@ -18402,29 +18398,15 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pendantButtonTitle => 'Hangerknop';
 
   @override
-  String get pendantButtonOmi => 'Omi (standaard)';
-
-  @override
   String get pendantButtonOmiDetail => 'Antwoordt op je hangerknop';
 
   @override
-  String get pendantButtonLiveWebhook => 'Live · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Live · Luistert';
-
-  @override
-  String get pendantButtonQueuing => 'Gereed · Offline in wachtrij';
+  String pendantButtonPressOnce(String name) {
+    return 'Druk één keer om met $name te praten';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Heeft stemconfiguratie nodig';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Stel een agent in voor stem…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Tik op een agent in deze lijst om die te koppelen of de prompt voor stemconfiguratie te kopiëren.';
 
   @override
   String get pendantButtonSendTest => 'Test versturen';
