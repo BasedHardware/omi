@@ -118,20 +118,24 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
             or (row.get('partial_audio_blocked') and not prior.get('_requires_opt_out'))
         ):
             raise RuntimeError('audio handoff changed')
-    elif row.get('state') in {'retained', 'awaiting_python'} and row.get('python_projected') is True:
+    elif row.get('state') in {'retained', 'awaiting_python'} and (
+        row.get('python_projected') is True or row.get('text_coverage') is True
+    ):
         from utils.sync.cap_hold_reservations import python_release_allowed
 
         prior = row
         row = snapshot.reference.get(timeout=2, retry=None).to_dict() or {}
         if (
-            row.get('state') not in {'retained', 'awaiting_python'}
-            or row.get('python_projected') is not True
+            row.get('state') != prior.get('state')
+            or row.get('python_projected') != prior.get('python_projected')
+            or row.get('text_coverage') != prior.get('text_coverage')
+            or row.get('failed_reconciliation')
             or row.get('settled') is not True
             or row.get('batch_job_id') != prior.get('batch_job_id')
             or row.get('audio_path') != prior.get('audio_path')
             or row.get('audio_generation') != prior.get('audio_generation')
             or (row.get('python_conversation_ids') or []) != (prior.get('python_conversation_ids') or [])
-            or not python_release_allowed(uid, row)
+            or (row.get('python_projected') and not python_release_allowed(uid, row))
         ):
             raise RuntimeError('retained handoff or owner policy changed')
     elif row.get('cleanup_pending'):
@@ -143,6 +147,8 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
         # Ingest proofs are written in a separate conversation transaction and
         # may be newer than the coordinator's in-memory completion checkpoint.
         row = {**row, **(snapshot.reference.get().to_dict() or {})}
+    if row.get('text_coverage') and legal_holds.background_erase_active(uid) and cap_hold.keep_covered_audio(uid):
+        raise RuntimeError('covered audio requires owner opt-out')
     # Account deletion already purges this existing owner-scoped chunk prefix.
     objects = [
         row,

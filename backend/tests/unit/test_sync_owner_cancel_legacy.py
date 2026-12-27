@@ -571,6 +571,15 @@ def test_owner_can_remove_retained_python_handoff_without_cancelled_claim():
         assert len(eraser.erased) == 1 and not eraser.archives
 
 
+def test_retained_covered_handoff_keeps_shared_archive():
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(30, state='retained', batch_job_id='bp_go_job', text_coverage=True, settled=True)})
+    before = deepcopy(store.rows)
+    eraser = FakeLegacyEraser(store)
+    assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
+    assert store.rows == before and not eraser.archives and not eraser.erased
+
+
 def test_refused_before_send_releases_binding_and_owner_can_cancel(monkeypatch):
     from types import SimpleNamespace
     from utils.sync.cap_source_cut import SourceBinding

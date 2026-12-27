@@ -675,6 +675,45 @@ def defer_segment(uid: str, path: str, metadata: dict, response: dict, lock: Any
         response.setdefault('_cap_holds', {})[receipt['id']] = receipt
 
 
+def keep_covered_audio(uid: str) -> bool:
+    try:
+        owner = get_firestore_client().collection('users').document(uid)
+        data = owner.get(field_paths=['private_cloud_sync_enabled'], timeout=2, retry=None).to_dict() or {}
+        return data.get('private_cloud_sync_enabled') is not False
+    except Exception:
+        return True
+
+
+def retain_covered(uid: str, ref: Any, job_id: str | None = None) -> None:
+    """Finish only the same covered source. Never rewrite a concurrent cancellation or purge."""
+    client = get_firestore_client()
+
+    @firestore.transactional
+    def commit(tx: Any) -> None:
+        current = ref.get(transaction=tx).to_dict() or {}
+        states = {'batch_admitted', 'awaiting_audio'} if job_id else {'completed'}
+        if (
+            current.get('state') not in states
+            or current.get('batch_job_id') != job_id
+            or not current.get('text_coverage')
+        ):
+            return
+        tx.update(
+            ref,
+            {
+                'state': 'retained',
+                'next_attempt_at': RETAINED_NEXT_ATTEMPT_AT,
+                'settled': True,
+                'cleanup_pending': False,
+                'audio_opt_out_pending': True,
+                'retain_audio': True,
+            },
+        )
+
+    with external_write_fence(uid):
+        commit(client.transaction())
+
+
 def checkpoint(uid: str, ref: Any, token: str, updates: dict) -> bool:
     ensure_summary(uid)
     client = get_firestore_client()

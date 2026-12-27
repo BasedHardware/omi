@@ -1,5 +1,6 @@
 """Held retries consult committed S1 proof without replacing cached-result custody."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 import wave
@@ -15,6 +16,12 @@ from utils.batch_pipeline import cap_hold_admission as adapter, intake
 from utils.batch_pipeline.held_coverage import HeldDecoder
 from utils.capture import coverage
 from utils.sync import cap_hold_recovery as recovery, held_coverage
+
+
+@pytest.fixture(autouse=True)
+def covered_store(ledger, monkeypatch):
+    monkeypatch.setattr(recovery.cap_hold, 'get_firestore_client', lambda: ledger)
+    monkeypatch.setattr(recovery.cap_hold, 'external_write_fence', lambda uid: nullcontext())
 
 
 def meta_for(key, *, start=0):
@@ -68,6 +75,8 @@ async def test_stored_plan_rechecks_before_new_provider_intent(
     assert await recovery._recover_row(uid, state.snapshot, state.row)
     receipt = state.row['piece_receipts'][name]
     assert bool(receipt.get('coverage_committed')) is skipped
+    if skipped:
+        assert state.row['retain_audio'] is True
     assert recovery.process_segment.call_count == int(not skipped)
     assert recovery.cap_recovery_pacing.reserve.call_count == int(not skipped)
     assert recovery.record_usage.call_count == int(not skipped)
@@ -185,8 +194,18 @@ def test_missing_piece_position_never_reuses_full_capture_map(ledger, identity, 
     )
 
 
-async def test_batch_admission_only_trusts_its_decoder_full_proof(ledger, identity, monkeypatch, tmp_path):
+@pytest.mark.parametrize('activation', ['serve', 'percent', 'digest'])
+@pytest.mark.parametrize('partial', [True, False])
+async def test_serving_coverage_keeps_the_source(ledger, identity, monkeypatch, tmp_path, activation, partial):
+    from config import refactor_modes
+
     uid, key = identity
+    if activation != 'serve':
+        monkeypatch.setenv(coverage.FLAG, 'shadow')
+        if activation == 'percent':
+            monkeypatch.setenv(refactor_modes.CAPTURE_COVERAGE_SERVE_PERCENT_ENV, '100')
+        else:
+            monkeypatch.setenv(refactor_modes.CAPTURE_COVERAGE_SERVE_UID_SHA256S_ENV, refactor_modes.uid_digest(uid))
     meta = meta_for(key)
     monkeypatch.setattr(adapter, 'eligible', lambda _: True)
     monkeypatch.setattr(recovery.cap_hold, 'metadata', lambda *a: meta)
@@ -199,27 +218,96 @@ async def test_batch_admission_only_trusts_its_decoder_full_proof(ledger, identi
             audio.writeframes(bytes(6400))
 
     monkeypatch.setattr(recovery.cap_hold, 'read_audio', read)
-    coverage.record(uid, key, rec('committed', 'live', (0, 10)))
+    coverage.record(uid, key, rec('committed', 'live', (3, 7) if partial else (0, 10)))
+    ref = ledger.collection('users').document(uid).collection('stt_cap_holds').document('held')
+    row = ledger.rows[ref.path] = {'state': 'held', 'lease_token': 'lease'}
+    handle = 'bp_go_' + 'b' * 64
+
+    def checkpoint(owner, reference, token, updates):
+        assert (owner, reference.path, token) == (uid, ref.path, 'lease')
+        row.update(updates)
+        return True
 
     async def accept(**kwargs):
-        assert not list(kwargs['decode'](3600))
+        units = iter(kwargs['decode'](3600))
+        if partial:
+            first = next(units)
+            assert row['text_coverage'] is True
+            assert [round(u.duration_seconds, 2) for u in [first, *units]] == [0.06, 0.06]
+            return JSONResponse(status_code=202, content={'job_id': handle})
+        assert not list(units)
         return JSONResponse(status_code=200, content={'outcome': 'success'})
 
     monkeypatch.setattr(intake, 'accept_upload', accept)
-    assert (await adapter.admit_held(uid, SimpleNamespace(id='held'), {'state': 'held'})).outcome == 'covered'
+    monkeypatch.setattr(recovery.cap_hold, 'checkpoint', checkpoint)
+    monkeypatch.setattr(recovery.cap_hold, 'claim', lambda *args: row.copy())
+    monkeypatch.setattr(recovery.cap_hold, 'release', Mock())
+    monkeypatch.setattr(recovery, '_selected_lane', AsyncMock(return_value='sync'))
+    monkeypatch.setattr(recovery, '_new_dispatch_allowed', lambda *args: True)
+    monkeypatch.setattr(recovery, '_handoff_paced', AsyncMock(return_value=True))
+    monkeypatch.setattr(adapter, 'enabled_for', lambda *args, **kwargs: True)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'reserve', Mock())
+    monkeypatch.setattr(recovery, '_erase', Mock())
+    assert await recovery.recover_selected(uid, ref.get())
     assert directory.cleanup.called
+    if partial:
+        monkeypatch.setattr(
+            recovery.go_backfill,
+            'terminal_hold',
+            lambda *args: {'projected': True, 'remaining_audio_saved': True, 'seconds': 0.12},
+        )
+        row.update(state='awaiting_audio', go_usage_job=handle)
+        settle = Mock(side_effect=AssertionError('usage already delivered'))
+        monkeypatch.setattr(recovery.cap_hold_reservations, 'settle_go', settle)
+        assert not await recovery.finish_handoff(uid, ref.get())
+        assert not await recovery.finish_handoff(uid, ref.get())
+        settle.assert_not_called()
+    else:
+        recovery.cap_hold_reservations.reserve.assert_not_called()
+    final = ref.get().to_dict()
+    assert final['state'] == 'retained' and final['retain_audio'] and final['settled']
+    assert not final['cleanup_pending'] and final['audio_opt_out_pending']
+    assert not await recovery.recover_selected(uid, ref.get())
+    recovery._erase.assert_not_called()
 
 
-async def test_fully_covered_batch_hold_settles_without_new_reservation(hook, monkeypatch):
+@pytest.mark.parametrize(
+    'value,keep', [(False, False), (True, True), (0, True), ('false', True), (None, True), ('error', True)]
+)
+async def test_fully_covered_batch_hold_settles_without_new_reservation(
+    hook, ledger, identity, monkeypatch, value, keep
+):
+    uid, _ = identity
+    if value == 'error':
+        monkeypatch.setattr(recovery.cap_hold, 'get_firestore_client', Mock(side_effect=TimeoutError))
+    else:
+        ledger.rows['users', uid] = {'private_cloud_sync_enabled': value}
     monkeypatch.setattr(adapter, 'enabled_for', lambda *a, **k: True)
     monkeypatch.setattr(adapter, 'admit_held', AsyncMock(return_value=adapter.HeldAdmission('covered')))
-    reserve = Mock(side_effect=AssertionError('covered audio must not reserve batch spend'))
-    monkeypatch.setattr(recovery.cap_hold_reservations, 'reserve', reserve)
-    assert await recovery.recover_selected(str(__import__('uuid').UUID(int=11)), hook.snapshot)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'reserve', Mock())
+    assert await recovery.recover_selected(uid, hook.snapshot)
     assert ('settle_and_erase',) in hook.events
     assert not any(event[0] == 'legacy' for event in hook.events)
+    recovery.cap_hold_reservations.reserve.assert_not_called()
     saved = [event[1] for event in hook.events if event[0] == 'save']
-    assert saved == [{'state': 'completed', 'finalized': True, 'recovery_response': {}}]
+    assert saved == [
+        {'state': 'completed', 'finalized': True, 'recovery_response': {}, 'text_coverage': True, 'retain_audio': keep}
+    ]
+
+
+def test_covered_settlement_does_not_reopen_purged_source(ledger, identity, monkeypatch):
+    uid, _ = identity
+    ref = ledger.collection('users').document(uid).collection('stt_cap_holds').document('held')
+    row = ledger.rows[ref.path] = dict(state='completed', text_coverage=True, retain_audio=True)
+    monkeypatch.setattr(recovery.cap_hold, 'metadata', lambda *a: {'content_id': 'synthetic'})
+
+    def purge(*args):
+        ledger.rows[ref.path] = {'state': 'purged'}
+        return True
+
+    monkeypatch.setattr(recovery.sync_cap_holds, 'settle_hold', purge)
+    recovery._settle_and_erase(uid, ref.get(), row)
+    assert ref.get().to_dict() == {'state': 'purged'}
 
 
 def test_full_capture_metadata_uses_original_frame_positions(ledger, identity, tmp_path):
@@ -325,6 +413,7 @@ async def test_children_transcribe_only_uncovered_and_inherit_attempt_ceiling(
         call.kwargs['cap_recovery_checkpoint']['attempt'] == floor for call in recovery.process_segment.call_args_list
     )
     assert set(children) <= set(state.row['processed_paths']) and state.row['finalized']
+    assert state.row['retain_audio'] is True
 
 
 async def test_split_checkpoint_failure_retries_same_child_identities_without_uploads(
@@ -549,3 +638,16 @@ def test_child_context_compacts_map_and_preserves_partial_edge_coordinates(ledge
         assert len(compact['offsets']) < len(decision.mapping['offsets'])
         assert source_coordinate(compact, start) == source_coordinate(decision.mapping, low)
         assert source_coordinate(compact, start + high - low) == source_coordinate(decision.mapping, high)
+
+
+def test_non_serving_cohort_does_not_mark_or_trim(ledger, identity, monkeypatch, tmp_path):
+    uid, key = identity
+    monkeypatch.setenv(coverage.FLAG, 'shadow')
+    monkeypatch.setenv(coverage.FLAG + '_SERVE_PERCENT', '0')
+    monkeypatch.setenv(coverage.FLAG + '_SERVE_UID_SHA256S', 'a' * 64)
+    coverage.record(uid, key, rec('committed', 'live', (3, 7)))
+    path = wav(tmp_path)
+    mark = Mock()
+    decoder = HeldDecoder(uid, path, 1760000000, meta_for(key), legacy=adapter.wav_units, before_partial=mark)
+    assert list(decoder(3600)) == list(adapter.wav_units(path, 1760000000, 3600))
+    mark.assert_not_called()
