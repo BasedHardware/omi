@@ -142,6 +142,7 @@ allowlist before any client opens.
 | speakers | 5 | 4 | 4 | 4 | 4 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
+| synchttp-audio-file | 1 | 0 | 0 | 0 | 0 |
 | synchttp-audio-precache | 1 | 0 | 0 | 0 | 0 |
 | synchttp-audio-urls | 1 | 0 | 0 | 0 | 0 |
 | synchttp-capture-end | 1 | 0 | 0 | 0 | 0 |

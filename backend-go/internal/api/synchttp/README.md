@@ -125,3 +125,39 @@ and `SYNC_TASKS_LOCATION`. The dispatcher needs permission to act as
 Polling needs object reads in `BUCKET_PRIVATE_CLOUD_SYNC` and, when used,
 `BUCKET_AUDIO_DERIVED`, plus signBlob on the runtime service account.
 No new secret, SQL grant or composite index is required.
+
+## Playback file download
+
+The standalone `synchttp-audio-file` GET requires explicit write selection.
+A cache miss can enqueue a named merge task. Storage access is read-only.
+The same request can return an MP3, a legacy WAV, raw PCM, a separate
+phone original, a recording redirect or a polling response. The route is
+absent from deployed allowlists.
+
+Use the recording commands above with `u=audio-file`. Run the full replay
+with libopus headers and pkg-config installed.
+
+    scripts/with-postgres.sh scripts/with-firestore.sh scripts/with-redis.sh go test -tags libopus -count=1 -v ./cmd/apid ./cmd/apidreplay -run '^TestAudio(File|Routes)$'
+
+The recorder stops at redirects and hashes successful binary bodies before
+text conversion. Python can issue chunk GETs concurrently. The replay checks
+each object's request budget and every distinct payload path, allowing Go
+to reuse listed metadata and repeated timestamps. Firestore reads in Go
+and Python respectively were 4 and 6 for a single file, 8 and 8 for a
+history lock, 7 and 11 for a cached recording alias, 16 and 28 for a phone
+original, and 20 and 38 for an original published on a derived card.
+
+Use the URL polling configuration and grants above, including Cloud Tasks
+dispatch and disabled close-time repair. Build with `-tags libopus`, supply
+`ENCRYPTION_SECRET`, and match Python's `OMI_ENV_STAGE` and archive settings.
+Include ffmpeg for encoded raw packs. Grant reads for the stage intake,
+privacy authority and published raw routes, plus object listing and reading
+on the private and applicable derived and canonical regional buckets
+(`BUCKET_AUDIO_CANONICAL_REGIONAL`). No additional composite index, database
+migration, or object mutation grant is required.
+
+Known-size renditions stream from one GET. Inline decoding and unknown-size
+renditions use the playback worker's 256 MiB bound. Inventory is limited to
+10,000 objects per prefix. Qualify these bounds and regional archive layouts
+before enabling the route. Held recordings and sparse uploads retain their
+current handlers.

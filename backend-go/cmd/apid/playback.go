@@ -38,7 +38,7 @@ func (b *batch) openAudioClients(ctx context.Context, names []string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	urls := slices.Contains(names, synchttp.AudioURLsName)
+	urls := slices.Contains(names, synchttp.AudioURLsName) || slices.Contains(names, synchttp.AudioFileName)
 	if !urls && !slices.Contains(names, synchttp.PrecacheName) {
 		return flags, nil
 	}

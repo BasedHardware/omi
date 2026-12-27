@@ -118,6 +118,26 @@
         "GET /v3/memories"
       ]
     },
+    "synchttp-audio-file": {
+      "python_sources": [
+        "backend/utils/conversations/history_gate.py",
+        "backend/routers/sync.py",
+        "backend/utils/sync/playback.py",
+        "backend/utils/other/storage.py",
+        "backend/utils/other/record_wal_readback.py",
+        "backend/utils/other/gcs_audio_discovery.py",
+        "backend/utils/other/raw_audio.py",
+        "backend/utils/cloud_tasks.py",
+        "backend/database/conversations.py",
+        "backend/database/conversation_disclosure.py",
+        "backend/utils/conversations/media_disclosure.py",
+        "backend/database/record_wal_handoff.py",
+        "backend/utils/conversations/v3/audio.py"
+      ],
+      "routes": [
+        "GET /v1/sync/audio/{conversation_id}/{audio_file_id}"
+      ]
+    },
     "synchttp-audio-precache": {
       "python_sources": [
         "backend/utils/conversations/history_gate.py",

@@ -16,6 +16,7 @@ func TestAudioRoutes(t *testing.T) {
 		unit, method, path, body string
 		code                     int
 	}{
+		{"audio-file", "GET", "/v1/sync/audio/{conversation_id}/{audio_file_id}", "Audio file not found in conversation", 404},
 		{"audio-urls", "GET", "/v1/sync/audio/{conversation_id}/urls", `"audio_files":[]`, 200},
 		{"audio-precache", "POST", "/v1/sync/audio/{conversation_id}/precache", `"status":"no_audio"`, 200},
 	} {

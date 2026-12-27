@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,7 @@ import (
 )
 
 type audioCase struct {
+	ID    string `json:"id"`
 	Given struct {
 		Rule struct {
 			Active  bool    `json:"active"`
@@ -115,6 +117,9 @@ func checkAudioTask(t *testing.T, r *http.Request, want map[string]any) {
 
 func (f audioCase) server(t *testing.T) *httptest.Server {
 	t.Helper()
+	if strings.HasPrefix(f.ID, "synchttp-audio-file-pcm") {
+		return f.pcmServer(t)
+	}
 	var mu sync.Mutex
 	n := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

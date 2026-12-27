@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -241,7 +243,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 			t.Errorf("header %s: %q, Python %q", name, g, value)
 		}
 	}
-	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
+	if body := normal(t, in.mask(responseBody(got, c.ID))); !same(t, body, normal(t, want.Body)) {
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
 	diffKeyed(t, "document", opaqueTokens(in.mask(changed(t, before, after))), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
@@ -279,7 +281,7 @@ func request(t *testing.T, c parityCase) *http.Request {
 	return req
 }
 
-func responseBody(got *httptest.ResponseRecorder) any {
+func responseBody(got *httptest.ResponseRecorder, id string) any {
 	if got.Body.Len() == 0 {
 		return nil
 	}
@@ -288,6 +290,9 @@ func responseBody(got *httptest.ResponseRecorder) any {
 		if json.Unmarshal(got.Body.Bytes(), &v) == nil {
 			return v
 		}
+	}
+	if strings.HasPrefix(id, "synchttp-audio-file-") && (got.Code == 200 || got.Code == 206) {
+		return map[string]any{"$sha256": fmt.Sprintf("%x", sha256.Sum256(got.Body.Bytes()))}
 	}
 	return map[string]any{"$text": got.Body.String()}
 }

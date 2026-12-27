@@ -556,11 +556,13 @@ def _response_headers(response) -> dict[str, str]:
     return out
 
 
-def _response_body(response) -> Any:
+def _response_body(response, unit=None) -> Any:
     if not response.content:
         return None
     if 'json' in response.headers.get('content-type', ''):
         return response.json()
+    if unit == 'synchttp-audio-file' and response.status_code in (200, 206):
+        return {'$sha256': hashlib.sha256(response.content).hexdigest()}
     return {'$text': response.text}
 
 
@@ -617,6 +619,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
     given, when = case['given'], case['when']
     unit = case['unit']
     request = _request_args(when)
+    if unit == 'synchttp-audio-file':
+        request['follow_redirects'] = False
     clock = parse_instant(given.get('clock') or DEFAULT_CLOCK)
     if abs(clock.timestamp() - time.time()) < 86400:
         return {
@@ -717,12 +721,15 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
     errors.extend(f'outbound network attempt: {attempt}' for attempt in blocked.attempts)
     errors.extend(f'provider call matched no given.providers row: {c["method"]} {c["path"]}' for c in stub.unmatched)
 
+    # Independent chunk downloads can finish in either order.
+    if unit == 'synchttp-audio-file' and any('/o/chunks%2F' in call['path'] for call in stub.calls):
+        stub.calls.sort(key=lambda call: call['path'])
     hits: list[str] = []
     window = (min(seeded, started), finished)
     then = {
         'status': response.status_code,
         'headers': _response_headers(response),
-        'body': _mask_server_time(_response_body(response), window, hits, '/body'),
+        'body': _mask_server_time(_response_body(response, unit), window, hits, '/body'),
         'firestore_after': _mask_server_time(changed_documents(before, after), window, hits, '/firestore_after'),
         'effects': stub.calls,
         'cost': {**cost.summary(), 'llm_calls': stub.llm_calls(), 'llm_prompt_bytes': stub.prompt_bytes},
