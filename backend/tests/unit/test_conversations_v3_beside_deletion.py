@@ -36,6 +36,7 @@ from models.structured import Structured
 from utils.conversations import media_disclosure, process_conversation
 from utils.conversations.typesense_index import build_conversation_index_document
 from utils.conversations.v3 import Conflict, policy, service, summary, triggers
+from utils.conversations.v3 import beside as beside_pass
 
 pytestmark = pytest.mark.asyncio
 
@@ -1538,8 +1539,8 @@ async def test_a_conversation_cut_off_the_marked_one_takes_the_mark_along(world)
         row('elsewhere', 0, 15, 'mac'),
         row('gone too', 0, 15, deleted=True),
     ]
-    beside.unread_lines.carry_beside(rows, [card, {'id': 'plain', 'v3_recording_ids': ['live']}])
-    beside.unread_lines.carry_beside(rows, [card])
+    beside_pass.carry(rows, [card, {'id': 'plain', 'v3_recording_ids': ['live']}])
+    beside_pass.carry(rows, [card])
     assert [r.get(UNMARKED) for r in rows] == [marks, None, None, None]
 
 
@@ -1554,7 +1555,7 @@ async def test_every_conversation_a_build_writes_is_offered_the_marks(world):
         for row in rows:
             row[UNMARKED] = [{'conversation_id': 'gone', 'start': at(1), 'end': at(2)}]
 
-    world.monkeypatch.setattr(service.unread_lines, 'carry_beside', carry)
+    world.monkeypatch.setattr(service.beside, 'carry', carry)
     world.recordings['live']['v3_pending'] = True
     await world.build()
     written = world.committed[-1][4]
@@ -1565,7 +1566,7 @@ async def test_a_named_line_is_known_by_its_id_alone(world):
     """The same line can come back with corrected words at a corrected time."""
     live = {'id': 'live'}
     named = beside.unread_lines.beside('gone', [{'id': 'l', 'start': at(5), 'end': at(6), 'text': 'word'}])
-    beside.unread_lines.name_beside({'live': live}, [{'v3_recording_ids': ['live'], UNMARKED: named}])
+    beside_pass.name({'live': live}, [{'v3_recording_ids': ['live'], UNMARKED: named}])
     skip = beside.unread_lines.matcher(live)
     assert skip({'id': 'l', 'text': 'other'}, at(50), at(51)) and not skip({'id': 'm', 'text': 'other'}, at(5), at(6))
 
@@ -1587,7 +1588,7 @@ async def test_more_lines_than_are_named_become_one_time(world):
     assert len(beside.unread_lines.beside('gone', lines[:100])) == 100
     assert beside.unread_lines.beside('gone', lines) == [{'conversation_id': 'gone', 'start': at(0), 'end': at(201)}]
     live = {'id': 'live'}
-    beside.unread_lines.name_beside(
+    beside_pass.name(
         {'live': live}, [{'v3_recording_ids': ['live'], UNMARKED: beside.unread_lines.beside('gone', lines)}]
     )
     skip = beside.unread_lines.matcher(live)
