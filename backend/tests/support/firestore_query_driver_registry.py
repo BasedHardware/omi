@@ -1233,6 +1233,7 @@ _add(
 _add(DriverEntry('database.apps.get_personas_by_username_db', base={'persona_id': 'persona-1'}))
 _add(DriverEntry('database.apps.persona_username_owners_db', base={'username': 'shape-name'}))
 _add(DriverEntry('database.apps.username_owner_db', base={'username': 'shape-name'}))
+_add(DriverEntry('database.apps.reviewed_app_ids_by_uid', base={'uid': UID}))
 _add(
     CoveredByEntry(
         'database.apps.claim_username',
