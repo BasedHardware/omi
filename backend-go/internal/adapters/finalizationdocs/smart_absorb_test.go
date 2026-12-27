@@ -178,3 +178,38 @@ func TestAbsorbSkipsReservedSpeakerNumber(t *testing.T) {
 		t.Fatalf("donor assigned speaker %v", segment["speaker_id"])
 	}
 }
+
+func TestAbsorbKeepsProviderSpeakerBindings(t *testing.T) {
+	t.Parallel()
+	store, bench, g, claim := admitted(t)
+	beginClaim(t, store, g, claim)
+	pair := seedAbsorbPair(t, store, bench, claim)
+	survivor := finalization.Ref{Owner: claim.Intent.Ref.Owner, ID: pair.SurvivorID}
+	path := benchPath(survivor)
+	target := read(t, bench, path)
+	target["transcript_segments"] = []document{
+		{"text": "first", "start": 1, "end": 2, "speaker_id": 4, "speaker_id_scope": "live:a", "speaker": "SPEAKER_02"},
+	}
+	put(t, bench, path, target)
+	donor := read(t, bench, conversationPath)
+	donor["transcript_segments"] = []document{
+		{"text": "continued", "start": 1, "end": 2, "speaker_id": 0, "speaker_id_scope": "live:a", "speaker": "SPEAKER_2"},
+		{"text": "new", "start": 3, "end": 4, "speaker_id": 1, "speaker_id_scope": "live:b", "speaker": "SPEAKER_02"},
+		{"text": "again", "start": 5, "end": 6, "speaker_id_scope": "live:b", "speaker": "SPEAKER_2"},
+	}
+	put(t, bench, conversationPath, donor)
+	plan := readAbsorbPlan(t, bench, claim.Intent.Ref, survivor, 0)
+	if _, err := store.Absorb(t.Context(), g, claim, plan); err != nil {
+		t.Fatal(err)
+	}
+	speech := field[[]any](read(t, bench, path), "transcript_segments")
+	if len(speech) != 4 {
+		t.Fatalf("got %d segments", len(speech))
+	}
+	for i, want := range []int64{4, 4, 5, 5} {
+		segment, ok := speech[i].(map[string]any)
+		if !ok || segment["speaker_id"] != want || segment["speaker_id_scope"] != []string{"live:a", "live:b"}[i/2] {
+			t.Errorf("segment %d: got speaker %v scope %v", i, segment["speaker_id"], segment["speaker_id_scope"])
+		}
+	}
+}

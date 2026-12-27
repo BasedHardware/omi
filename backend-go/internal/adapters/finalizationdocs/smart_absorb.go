@@ -6,6 +6,8 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -295,25 +297,62 @@ func segmentNumber(value any) float64 {
 
 type donorSpeakers struct {
 	last int64
-	ids  map[int64]int64
+	ids  map[[2]string]int64
 }
 
 func newDonorSpeakers(segments []any) donorSpeakers {
-	allocator := donorSpeakers{ids: make(map[int64]int64)}
+	allocator := donorSpeakers{ids: make(map[[2]string]int64)}
 	for _, raw := range segments {
-		if segment, ok := raw.(map[string]any); ok {
-			allocator.last = max(allocator.last, field[int64](segment, "speaker_id"))
+		segment, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, known := segment["speaker_id"].(int64)
+		if !known {
+			continue
+		}
+		allocator.last = max(allocator.last, id)
+		scope, label := field[string](segment, "speaker_id_scope"), field[string](segment, "speaker")
+		if scope != "" && label != "" {
+			key := [2]string{scope, absorbSpeakerLabel(label)}
+			if _, bound := allocator.ids[key]; !bound {
+				allocator.ids[key] = id
+			}
 		}
 	}
 	return allocator
 }
 
+// Providers can emit both SPEAKER_02 and SPEAKER_2 for one voice.
+func absorbSpeakerLabel(label string) string {
+	if digits, ok := strings.CutPrefix(label, "SPEAKER_"); ok {
+		if n, err := strconv.ParseUint(digits, 10, 64); err == nil {
+			return "SPEAKER_" + strconv.FormatUint(n, 10)
+		}
+	}
+	return label
+}
+
 func (s *donorSpeakers) assign(segment document, donorID string) error {
 	id, known := segment["speaker_id"].(int64)
-	if !known {
+	label := field[string](segment, "speaker")
+	if !known && label == "" {
 		return nil
 	}
-	assigned, exists := s.ids[id]
+	if label == "" {
+		label = fmt.Sprintf("SPEAKER_%d", id)
+	}
+	scope := field[string](segment, "speaker_id_scope")
+	if scope == "" {
+		number := "None"
+		if known {
+			number = strconv.FormatInt(id, 10)
+		}
+		scope = "legacy-conversation:" + donorID + ":" + number
+		segment["speaker_id_scope"] = scope
+	}
+	key := [2]string{scope, absorbSpeakerLabel(label)}
+	assigned, exists := s.ids[key]
 	if !exists {
 		if s.last == math.MaxInt64 {
 			return finalization.ErrInvalid
@@ -323,10 +362,9 @@ func (s *donorSpeakers) assign(segment document, donorID string) error {
 			s.last++
 		}
 		assigned = s.last
-		s.ids[id] = assigned
+		s.ids[key] = assigned
 	}
 	segment["speaker_id"] = assigned
-	segment["speaker_id_scope"] = fmt.Sprintf("legacy-conversation:%s:%d", donorID, id)
 	return nil
 }
 
