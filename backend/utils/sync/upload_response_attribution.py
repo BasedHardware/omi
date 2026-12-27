@@ -405,6 +405,13 @@ class Observation:
                 EARLY_MISSES.labels(early_skip, 'session_mismatch' if branch == 'session_mismatch' else 'other').inc()
         except Exception:  # noqa: BLE001
             pass
+        if (status, reason, branch) == ('503', 'record_jobs_missing', 'conversation'):
+            try:
+                from utils.sync import record_job_wait
+
+                record_job_wait.observe(answer)
+            except Exception:
+                pass  # Diagnostics cannot replace the final response.
         try:
             rollover = _observe_rollover(self.route, answer, status, branch)
         except Exception:  # noqa: BLE001

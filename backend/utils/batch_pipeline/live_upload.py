@@ -82,7 +82,7 @@ from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, re
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
-from utils.sync import capture_receipt_telemetry, designed_refusal, upload_response_attribution
+from utils.sync import capture_receipt_telemetry, designed_refusal, record_job_wait, upload_response_attribution
 from utils.sync.admission_responses import sync_disabled_headers
 from utils.sync.files import get_timestamp_from_path
 from utils.sync.stage import current_stage
@@ -164,6 +164,7 @@ class _WaitResponse(JSONResponse):
     awaiting_recovery: bool = False
     waiting_for_jobs: bool = False
     archive_record_open: bool = False
+    _record_job_wait: record_job_wait.Probe | None = None
 
 
 # A failed read or write is not an intentional wait, even though it shares the same
@@ -1001,7 +1002,7 @@ async def _registered_record_response(
         generation = tx.check_privacy(uid, (conversation_id,))
         prior = tx.get('content', f'{uid}/{content_id}')
         if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
-            return prior, [], None, False, False, False
+            return prior, [], None, False, False, False, None
         intake = tx.get('intakes', 'bp_' + content)
         jobs = [tx.get('jobs', segment) for segment in intake.get('segment_ids', [])]
         if (
@@ -1054,10 +1055,14 @@ async def _registered_record_response(
             )
         )
         attested = record_wal_packet_diff.current_attestation(intake, row)
-        return prior, jobs, attested, coalesced, bool(can_defer), job_route
+        # pending_job_route has already read this row into the transaction cache.
+        wait_row = tx.get('conversations', f'{uid}/{conversation_id}') if job_route else row
+        return prior, jobs, attested, coalesced, bool(can_defer), job_route, wait_row
 
     try:
-        prior, jobs, attestation, coalesced, can_defer, job_route = await run_blocking(db_executor, store.run, read)
+        prior, jobs, attestation, coalesced, can_defer, job_route, wait_row = await run_blocking(
+            db_executor, store.run, read
+        )
     except BatchPrivacyBlocked as error:
         return _privacy_blocked(error)
     claims = capture_claims or {}
@@ -1450,6 +1455,12 @@ async def _registered_record_response(
         status_code=response.status_code,
         has_jobs=bool(jobs or prior or row.get('record_wal_handoff_present')),
     )
+    if (
+        isinstance(response, _WaitResponse)
+        and response.wait_reason == RecordUploadWait.RECORD_JOBS_MISSING
+        and upload_response_attribution.attribute(response)[2] == 'conversation'
+    ):
+        response._record_job_wait = record_job_wait.prepare(store, uid, conversation_id, wait_row)
     return response
 
 
