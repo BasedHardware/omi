@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from utils.conversations.v3 import outline, planner, policy, preview_wakes
+from utils.conversations.v3 import manual_cuts, outline, planner, policy, preview_wakes
 from utils.conversations.v3.live import FINISH_WINDOW_FIELD
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import T0, derived, reconcile_at, timing
@@ -692,3 +692,50 @@ def test_awaited_speech_bridges_the_window_it_will_join():
     other = {**a, 'client_device_id': 'phone-2'}
     groups = outline.stretches([other, b, f], now, continuity=True)
     assert [outline.group_rids(g) for g in groups] == [{'f'}, {'b'}] and groups[0]['finished']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('offset', [0, 3])
+@pytest.mark.parametrize('absorb', ['on', 'off'])
+async def test_end_with_five_minutes_of_pending_speech_preserves_main_grouping(strict, monkeypatch, offset, absorb):
+    timing(monkeypatch, 300, 300)
+    monkeypatch.setenv('CONVERSATIONS_V3_ABSORB_LATE_SPEECH', absorb)
+    start = T0 + timedelta(seconds=10)
+    late = turns(68, words=5, prefix='late')
+    cut = start + timedelta(seconds=late[-1]['end'])
+    monkeypatch.setattr(manual_cuts, 'enabled', lambda uid: True)
+    monkeypatch.setattr(manual_cuts, 'load', lambda uid, rows: [cut + timedelta(seconds=offset)])
+    put(
+        strict,
+        'b',
+        started=start,
+        segments=None,
+        _audio_seconds=late[-1]['end'],
+        v3_manual_end=True,
+        v3_pending=True,
+        v3_pending_since=cut,
+        record_sealed_at=sealed(cut),
+    )
+    put(
+        strict,
+        'f',
+        started=T0,
+        segments=turns(1, words=20, prefix='first'),
+        landed=T0 + timedelta(seconds=5),
+        record_projection_revision=1,
+        origin='device-sync',
+    )
+    for seconds in (10, 60):
+        assert await reconcile_loaded(strict, monkeypatch, cut + timedelta(seconds=seconds)) == 'committed'
+    landed = cut + timedelta(seconds=90)
+    put(strict, 'b', started=start, segments=late, landed=landed, record_projection_revision=1)
+    assert await reconcile_loaded(strict, monkeypatch, landed + timedelta(seconds=1)) == 'committed'
+    cards = derived(strict)
+    if offset == 0:
+        assert shape(cards) == [(['b', 'f'], True, False, 'manual_end')]
+    else:
+        # On main the earlier recording mark already closed the fragment before the offset End.
+        assert shape(cards) == [(['f'], True, False, 'manual_end'), (['b'], True, False, 'manual_end')]
+    assert [segment['text'] for card in cards for segment in card['transcript_segments']] == [
+        segment['text'] for segment in strict.rows[path('f')]['transcript_segments'] + late
+    ]
