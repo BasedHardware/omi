@@ -310,6 +310,13 @@ class _ResentSave(go_session_audio.Save):
         self._taken.append((start, end, self._names(start)[0]))
         return result
 
+    def store_again(self, key: str, start: float, pcm: bytes) -> str:
+        """Without a look at other sound: an earlier save put this beside it already."""
+        if self.policy()[0]:
+            raise BatchPrivacyBlocked('target_changed')
+        self._taken = None
+        return super().store_again(key, start, pcm)
+
     def _names(self, at: float) -> tuple[str, str]:
         return piece_audio.names(self.uid, self.target, at, self.level)
 

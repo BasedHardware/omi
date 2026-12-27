@@ -69,6 +69,28 @@ def without(parts: list[tuple[float, float]], times: list[tuple[float, float]]) 
     return parts
 
 
+def divided(
+    parts: list[tuple[float, float]], places: list[tuple[float, float]]
+) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
+    """What of the parts lies in these places, and the rest."""
+    outside = without(parts, places)
+    return without(parts, outside), outside
+
+
+def reaches(place: tuple[float, float], times: list[tuple[float, float]]) -> bool:
+    """Whether it holds any of these times. The sample at an edge is rounded to one side, so it says nothing."""
+    return any(place[0] < last - 1 / RATE and place[1] > first + 1 / RATE for first, last in times)
+
+
+def lies_in(blob: Any, times: list[tuple[float, float]]) -> bool:
+    """Whether all of the object's sound is from these times. ``store`` may have moved it some milliseconds on."""
+    span = parse_span_blob_metadata(blob.metadata)
+    if span is None:
+        return False
+    rest = without([(span['start'], span['start'] + span['samples'] / span['sample_rate'])], times)
+    return sum(b - a for a, b in rest) <= BESIDE / 1000 + TOLERANCE
+
+
 def retained_segments(row: dict, segments: list[dict], start: float, end: float, unit: str) -> list[dict]:
     """The piece's segments still in the stored transcript, on the piece's own clock."""
     origin = row['started_at'].timestamp()

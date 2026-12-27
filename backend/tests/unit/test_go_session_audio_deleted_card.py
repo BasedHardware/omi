@@ -3,6 +3,7 @@
 import array
 from datetime import datetime, timedelta, timezone
 import io
+from itertools import count
 import math
 import wave
 
@@ -66,9 +67,13 @@ def _seconds(world):
     """The seconds of the recording in all stored objects, each found where its object says it is."""
     found = set()
     for name in world.bucket.names:
-        first = float(name.split('/')[3].split('.opus')[0]) - START
+        first = round(float(name.split('/')[3].split('.opus')[0]) - START, 3)
         samples = array.array('h', world.bucket.payloads[name].removeprefix(b'opus5'))
-        assert all(value == int(first + i / RATE + 1e-9) + 1 for i, value in enumerate(samples))
+        # Beside an object of the same start a save writes some milliseconds further on.
+        assert any(
+            all(value == int(at + i / RATE + 1e-9) + 1 for i, value in enumerate(samples))
+            for at in (round(first - beside / 1000, 3) for beside in range(piece_audio.BESIDE + 1))
+        )
         found |= {value - 1 for value in samples}
     return found
 
@@ -297,6 +302,7 @@ def test_a_card_that_is_all_there_was_never_counts_as_a_missing_copy(world, purg
     if purged:
         world.chunks[0]['audio_uri'] = ''
     assert save() == {'no_retained_text': 1, 'saved': 1} and set(world.states.values()) == {'no_retained_text'}
+    assert world.bucket.names == set()  # Its time alone says that it was the deleted card's.
 
 
 def test_an_unclear_answer_keeps_the_sound_because_it_may_have_been_recorded(world):
@@ -365,6 +371,182 @@ def test_a_hold_keeps_what_was_stored_and_the_rest_waits_for_its_end(world):
     assert save()['saved'] == 1 and _seconds(world) == set(range(6, 12))
 
 
+@pytest.mark.parametrize('when', ['before', 'during', 'after'])
+def test_a_list_that_went_bad_costs_the_neighbour_nothing_it_had(world, when):
+    _pieces(world, (0, 24, FOUR))
+    _dies(world)
+    _delete(world)
+    if when == 'during':  # It fails right after the new object is written.
+        world.bucket.after = lambda *_args: setattr(world, 'on_settle', bad)
+
+    def bad():
+        raise AudioListUnavailable('no list')
+
+    if when == 'during':
+        with pytest.raises(AudioListUnavailable):
+            save()
+        world.on_settle = world.bucket.after = None
+    else:
+        _dies(world, call=1 if when == 'before' else 2, error=AudioListUnavailable)
+    assert set(range(6, 24)) <= _seconds(world) and world.states == {}
+    assert save()['saved'] == 1 and _seconds(world) == set(range(6, 24)) and _length(world) == 18
+
+
+@pytest.mark.parametrize('deleted, first', [((0, 6), 6), ((18, 24), 0)])
+def test_a_failed_upload_costs_the_neighbour_nothing_it_had(world, deleted, first):
+    _pieces(world, (0, 24, FOUR))
+    _dies(world)
+    _delete(world, deleted)
+
+    def fails(*_args):
+        raise ServiceUnavailable('storage')
+
+    world.bucket.before = fails
+    with pytest.raises(ServiceUnavailable):
+        save()
+    assert _seconds(world) == set(range(24)) and world.states == {}
+    world.bucket.before = None
+    assert save()['saved'] == 1 and _seconds(world) == set(range(first, first + 18)) and _length(world) == 18
+
+
+def test_cloud_sync_switched_off_meanwhile_costs_the_neighbour_nothing_it_had(world):
+    _pieces(world, (0, 24, FOUR))
+    _dies(world)
+    _delete(world)
+    world.on_fetch = lambda: world.user.update(private_cloud_sync_enabled=False)
+    assert save()['sync_off'] == 1 and set(range(6, 24)) <= _seconds(world)
+
+
+@pytest.mark.parametrize('deleted, left', [((0, 6), range(6, 24)), ((18, 24), range(18)), ((6, 12), None)])
+def test_an_erasure_that_has_to_wait_leaves_nothing_twice(world, monkeypatch, deleted, left):
+    left = set(left or [*range(6), *range(12, 24)])
+    _pieces(world, (0, 24, FOUR))
+    _dies(world)
+    _delete(world, deleted)
+    gate = storage.audio_purge_gate
+
+    def busy(_uid):
+        raise DestructiveOperationInProgress('another erasure')
+
+    monkeypatch.setattr(go_session_audio, 'GATE_WAITS', ())
+    monkeypatch.setattr(storage, 'audio_purge_gate', busy)
+    with pytest.raises(DestructiveOperationInProgress):
+        save()
+    assert _length(world) == 24 + len(left) and world.states == {}  # The new objects are there, the old one still is.
+    monkeypatch.setattr(storage, 'audio_purge_gate', gate)
+    assert save() == {'present': 1, 'saved': 1} and _seconds(world) == left and _length(world) == len(left)
+
+
+@pytest.mark.parametrize('copy', ['staged', 'gone', 'never there'])
+def test_an_object_that_reaches_out_of_the_deleted_card_when_no_words_are_left_beside_it(world, copy):
+    """Sound without words is not kept. Without the staged copy nothing proves whose sound it is, so it stays."""
+    _pieces(world, (0, 24, [(1, 5), (7, 11)]))
+    _dies(world)
+    _delete(world, (0, 12))
+    if copy != 'staged':
+        world.staged.clear()
+    if copy == 'never there':
+        world.chunks[0]['audio_uri'] = None
+    assert save() == {'no_retained_text': 1, 'saved': 1}
+    assert _seconds(world) == (set() if copy == 'staged' else set(range(24)))
+
+
+@pytest.mark.parametrize('call', [1, 2])
+def test_someone_put_on_the_leave_out_list_meanwhile_keeps_what_was_there_and_gets_nothing_recorded(world, call):
+    _pieces(world, (0, 24, FOUR))
+    _dies(world)
+    _delete(world)
+    calls = count(1)
+    world.on_settle = lambda: next(calls) == call and world.listed.add(CID)
+    world.projected.clear()
+    assert save()['left_out'] == 1 and world.states == {} and world.projected == []
+    assert set(range(6, 24)) <= _seconds(world)
+
+
+def test_a_piece_with_no_free_name_for_what_is_left_erases_nothing(world):
+    _pieces(world, (0, 24, FOUR))
+    _dies(world)
+    others = {f'chunks/{UID}/{CID}/1790000000.{ms:03}.opus' for ms in range(1, piece_audio.BESIDE + 1)}
+    before = set(world.bucket.names)
+    world.bucket.names |= others
+    _delete(world, (18, 24))
+    assert save() == {'failed': 1} and world.bucket.names == before | others and world.states == {}
+    world.bucket.names -= others
+    assert save()['saved'] == 1 and _seconds(world) == set(range(18))
+
+
+def test_a_cut_between_two_samples_leaves_a_good_object_alone(world):
+    _pieces(world, (0, 24, FOUR))
+    _delete(world, (0, 6.123456))
+    _dies(world)
+    before = dict(world.bucket.generations)
+    world.client.rows[('legal_holds', UID)] = HOLD  # It would show as ``held`` if there were anything to erase.
+    assert save() == {'present': 1, 'saved': 1} and world.bucket.generations == before
+
+
+@pytest.mark.parametrize('fraction, first', [(0.4, 96000), (0.6, 96001)])
+def test_a_deleted_time_ends_at_the_nearest_sample(fraction, first):
+    left = piece_audio.without([(0.0, 24.0)], [(0.0, 6 + fraction / RATE)])
+    ((_, sound),) = piece_audio.slices(bytes(2 * 24 * RATE), 0.0, left)
+    assert len(sound) // 2 == 24 * RATE - first
+
+
+@pytest.mark.parametrize('off', [-1, 0, 1])
+def test_a_clock_that_rounded_to_the_next_sample_still_finds_the_copy(world, off):
+    _pieces(world, (0, 24, FOUR))
+    _dies(world)
+    (name,) = world.bucket.names
+    world.bucket.metadata[name]['v2_start'] = repr(START + off / RATE)
+    _delete(world)
+    assert save()['saved'] == 1 and _seconds(world) == set(range(6, 24))
+
+
+def test_the_listing_reaches_past_the_end_of_the_piece(world):
+    save()
+    ((name, fields),) = [item for item in world.bucket.metadata.items() if '1790000010' in item[0]]
+    late = name.replace('010.000', '010.005')
+    world.bucket.names, world.bucket.metadata = {late}, {late: fields}
+    assert [blob.name for blob in piece_audio.saved_near(UID, CID, START, START + 10)] == [late]
+
+
+def test_another_device_s_sound_of_the_deleted_card_goes_too_and_that_of_the_next_piece_is_left_to_its_own_save(world):
+    _pieces(world, (0, 24, FOUR))
+    _delete(world, (0, 6), (23.5, 40))
+    fields = {'v2_sample_rate': '16000', 'rendition': 'sync-pcm-reencode', 'pcm_sha256': 'another device'}
+    folder = f'chunks/{UID}/{CID}/'
+    for start, samples in ((1, 32000), (5, 32000), (24, 32000)):
+        name = f'{folder}{START + start:.3f}.opus'
+        world.bucket.names.add(name)
+        world.bucket.metadata[name] = {**fields, 'v2_start': repr(START + start), 'v2_samples': str(samples)}
+        world.bucket.generations[name] = 7
+    save()
+    # One lies in the deleted card, one reaches out of it, and one belongs to the next piece.
+    assert {name.removeprefix(folder) for name in world.bucket.names} == {
+        f'{START + start:.3f}.opus' for start in (5, 6, 24)
+    }
+
+
+@pytest.mark.parametrize('moved, goes', [(0.005, True), (0.02, False)])
+def test_a_copy_that_was_moved_on_a_little_still_lies_in_the_deleted_card(world, moved, goes):
+    _pieces(world, (0, 6, [(1, 5)]))
+    _dies(world)
+    world.staged.clear()
+    (name,) = world.bucket.names
+    world.bucket.metadata[name]['v2_start'] = repr(START + moved)
+    _delete(world)
+    save()
+    assert (world.bucket.names == set()) == goes
+
+
+def test_two_deleted_cards_that_meet_cover_what_lies_in_both(world):
+    _pieces(world, (0, 12, TOGETHER[1]))
+    _dies(world)
+    world.staged.clear()
+    _delete(world, (0, 6), (6, 12))
+    save()
+    assert world.bucket.names == set()
+
+
 def test_a_hold_does_not_stop_a_piece_with_nothing_to_erase(world):
     _recording(world, 'one piece for both')
     _delete(world)
@@ -373,7 +555,7 @@ def test_a_hold_does_not_stop_a_piece_with_nothing_to_erase(world):
 
 
 @pytest.mark.parametrize(
-    'mark, value', [('rendition', 'live'), ('pcm_sha256', None), ('v2_samples', '16000'), ('v2_sample_rate', '8000')]
+    'mark, value', [('rendition', 'live'), ('pcm_sha256', None), ('v2_samples', '112000'), ('v2_sample_rate', '8000')]
 )
 def test_only_a_save_s_own_sound_of_the_piece_is_taken_back(world, mark, value):
     _recording(world, 'one piece for both')

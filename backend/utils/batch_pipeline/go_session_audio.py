@@ -341,6 +341,12 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         lines = piece_audio.without([(line['start'], line['end']) for line in lines], gone)
     # A save that broke off can have stored more of it than its owner has left now.
     earlier = save.saved_near(start, end) if gone and not save.dry_run else []
+    # What lies in the deleted cards as a whole is known by its time alone, also when its staged copy is gone.
+    cards = [(max(a, start), min(b, end)) for a, b in save.cards if a < end and b > start]
+    whole = [blob for blob in earlier if piece_audio.lies_in(blob, cards)]
+    if not save.take_back(key, whole):
+        return 'held'
+    earlier = [blob for blob in earlier if blob not in whole]
     if not lines and not earlier:
         return 'no_retained_text'
     if not piece['audio_uri']:
@@ -362,15 +368,19 @@ def _save_piece(save: 'Save', piece: dict) -> str:
             # What an earlier save stored stays: it can be the only copy of what the owner has left.
             return _missing(piece['audio_uri']) if lines else 'no_retained_text'
         pcm = piece_audio.samples_of(wav)
-        if earlier:
-            stored = save.take_back(key, earlier, pcm, start, gone)
-            if stored is None:
+        # Only this piece's own sound counts: another device's piece can lie at the same time.
+        own = [(place, blob) for blob in earlier if (place := piece_audio.place_in(blob, pcm, start))]
+        good = [place for place, _ in own if not piece_audio.reaches(place, gone)]
+        replaced = [(place, blob) for place, blob in own if piece_audio.reaches(place, gone)]
+        if own:
+            parts = piece_audio.without(parts or [], good)
+        if not lines or (own and not parts):
+            if not save.take_back(key, [blob for _, blob in replaced]):
                 return 'held'
-            if not lines:
-                return 'no_retained_text'
-            parts = piece_audio.without(parts or [], stored)
-            if not parts:
-                return 'present'
+            return 'present' if lines else 'no_retained_text'
+        again: list[tuple[float, float]] = []
+        if replaced:
+            again, parts = piece_audio.divided(parts or [], [place for place, _ in replaced])
         cuts = piece_audio.slices(pcm, start, parts)
         # Read after the fetch: the owner may have turned sync off (SCA-9622) or changed the protection level since.
         refusal, level = save.check_owner()
@@ -379,8 +389,16 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         save.level = level
         if save.obligation is None and not save.settle({}):
             return 'left_out'
+        if replaced and save.on_hold():
+            return 'held'
         save.owe()
-        results = [save.store(at, sound, created) for at, sound in cuts]
+        # First the new objects, then the erasure: what the owner has left is never without a stored copy.
+        results = [save.store_again(key, at, sound) for at, sound in piece_audio.slices(pcm, start, again)]
+        if 'conflict' in results:
+            return 'failed'
+        if not save.take_back(key, [blob for _, blob in replaced]):
+            return 'held'
+        results += [save.store(at, sound, created) for at, sound in cuts]
     except Exception as error:
         if transient(error):
             raise
@@ -414,12 +432,14 @@ class Save:
         self.segments = self.lines_of(row)
         self.shown = self.left_of(row, self.segments)
         self.deleted = piece_audio.deleted_times(row, self.segments, self.shown)
+        self.cards = piece_audio.deleted_times(row, [], [])
         self.artifacts = artifacts_for(FirestoreStore(f'batch_pipeline_{current_stage()}'))
         self.counts: Tally[str] = Tally()
         self.obligation: str | None = None
         self.states: dict[str, str] = {}  # What is still to be recorded.
         self.unchecked: list[tuple[str, Any]] = []  # Written since the owner's settings were last read.
         self.unsettled: list[tuple[str, Any]] = []  # Written, and not yet recorded by workerd.
+        self.again: set[str] = set()  # Pieces with sound written in place of an earlier save's.
 
     def lines_of(self, row: dict) -> list[dict]:
         return _segments(self.uid, row)
@@ -436,6 +456,18 @@ class Save:
 
     def store(self, start: float, pcm: bytes, created: Callable[[Any], None]) -> str:
         return piece_audio.store(self.uid, self.target, start, pcm, self.level, created)
+
+    def store_again(self, key: str, start: float, pcm: bytes) -> str:
+        """Store what an earlier save's object holds beside a deleted card, before that object is erased.
+
+        The conversation had this sound before this save, so no refusal that comes later erases it.
+        """
+        self.again.add(key)
+        return piece_audio.store(self.uid, self.target, start, pcm, self.level, lambda _blob: None)
+
+    def on_hold(self) -> bool:
+        hold = legal_holds.read_legal_hold(self.uid, firestore_client=self.client)
+        return hold is not None and hold['active']
 
     def owe(self) -> None:
         """Written before the first upload. A delete and a manual merge owe their own later erasures, but an account
@@ -504,22 +536,14 @@ class Save:
         LISTINGS.inc()
         return piece_audio.saved_near(self.uid, self.target, start, end)
 
-    def take_back(
-        self, key: str, earlier: list[Any], pcm: bytes, start: float, gone: list[tuple[float, float]]
-    ) -> list[tuple[float, float]] | None:
-        """Erase what earlier saves stored of this piece where it reaches into deleted time.
-
-        Returns the times of what else they stored, which needs no second copy, or None when a legal hold forbids it.
-        Only this piece's own sound counts: another device's piece can lie at the same time.
-        """
-        own = [(place, blob) for blob in earlier if (place := piece_audio.place_in(blob, pcm, start))]
-        reaching = [blob for (a, b), blob in own if any(a < last and b > first for first, last in gone)]
-        if reaching:
+    def take_back(self, key: str, earlier: list[Any]) -> bool:
+        """Erase these objects of earlier saves, which hold deleted time. False when a legal hold may forbid it."""
+        if earlier:
             try:
-                self.erase([(key, blob) for blob in reaching])
-            except legal_holds.LegalHoldActive:
-                return None
-        return [place for place, blob in own if blob not in reaching]
+                self.erase([(key, blob) for blob in earlier])
+            except (legal_holds.LegalHoldActive, legal_holds.LegalHoldAuthorityUnavailable):
+                return False
+        return True
 
     def _relist(self) -> str:
         """A save running beside this one may have listed what was just erased, and one listed object that is gone
@@ -597,7 +621,7 @@ class Save:
         if refusal:
             return refusal
         # Before anything is listed: the person may have been put on the leave-out list during this save.
-        unsettled = {key for key, _ in self.unsettled}
+        unsettled = {key for key, _ in self.unsettled} | self.again
         written = {key: state for key, state in self.states.items() if key in unsettled}
         if written and not self.settle(written):
             return 'left_out'

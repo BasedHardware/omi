@@ -697,6 +697,77 @@ def test_what_a_broken_off_send_left_of_a_deleted_card_does_not_stand_in_the_way
     assert phone.world.stored == {'1790000000.000': (15.0, 'standard'), '1790000015.500': (10.5, 'standard')}
 
 
+def _broken_off(phone, monkeypatch):
+    """A send that ended before workerd recorded anything. ``list_audio_chunks`` then answers what is stored."""
+    calls, bucket = iter([None, ServiceUnavailable('later')]), phone.world.bucket
+
+    def settle():
+        if error := next(calls, None):
+            raise error
+
+    phone.world.on_settle = settle
+    with pytest.raises(ServiceUnavailable):
+        phone.send()
+
+    def listed(_uid, cid, **_options):
+        if cid != CID:
+            return phone.nearby[cid]
+        stored = [(name, bucket.metadata[name]) for name in bucket.names]
+        time_in = lambda name: float(name.split('/')[3].split('.opus')[0])
+        return [{'path': n, 'timestamp': time_in(n), 'span': parse_span_blob_metadata(fields)} for n, fields in stored]
+
+    monkeypatch.setattr(storage, 'list_audio_chunks', listed)
+
+
+def _of_another_device(phone, first, seconds):
+    name = f'chunks/{UID}/{CID}/{START + first:.3f}.opus'
+    phone.world.bucket.names.add(name)
+    fields = {'v2_start': repr(START + first), 'v2_samples': str(seconds * SECOND), 'v2_sample_rate': '16000'}
+    phone.world.bucket.metadata[name] = fields
+
+
+def _of_another_conversation(phone, first, seconds):
+    phone.nearby = {'other': [_heard(first, seconds)]}
+
+
+@pytest.mark.parametrize('deleted', [(15, 15.5), (25, 26), (18, 19)])
+@pytest.mark.parametrize('beside', [_of_another_device, _of_another_conversation])
+def test_what_is_left_of_a_piece_stays_stored_beside_other_sound_of_the_same_time(phone, monkeypatch, beside, deleted):
+    _broken_off(phone, monkeypatch)
+    beside(phone, 20, 4)
+    if beside is _of_another_device:
+        _of_another_device(phone, 14.999, 2)  # And the name what is left would take, or nearly.
+        _of_another_device(phone, 15.001, 2)
+    others = {name for name in phone.world.bucket.names if 'sha256' not in phone.world.bucket.metadata[name]}
+    phone.world.row['deleted_spans'] = _deleted(*deleted)
+    assert phone.send() == 'stored' and phone.asked == 0
+    assert others <= phone.world.bucket.names
+    heard = set()
+    for name in phone.world.bucket.names - others:
+        fields = phone.world.bucket.metadata[name]
+        first = round((float(fields['v2_start']) - START) * 1000) // 10 * 10  # Some milliseconds on count as none.
+        heard |= set(range(first, first + int(fields['v2_samples']) // 16, 10))
+    first, last = deleted
+    assert heard == set(range(0, 26000, 10)) - set(range(int(first * 1000), int(last * 1000), 10))
+
+
+def test_what_was_never_stored_stays_away_from_other_sound_of_the_same_time(phone, monkeypatch):
+    """Only one line was there when the send broke off. What comes with the second one is new sound."""
+    phone.pages[0]['windows'][phone.window[2:]]['pieces'][1]['segments'] = 2
+    row = phone.world.row
+    row['transcript_segments'][1].update(start=16.0, end=22.0)
+    _broken_off(phone, monkeypatch)
+    assert phone.world.stored['1790000016.000'] == (6.0, 'standard')
+    _of_another_device(phone, 23, 2)
+    row['deleted_spans'] = _deleted(15, 17)
+    row['transcript_segments'][1].update(start=17.0)
+    row['transcript_segments'].append(_segment(phone.pieces[1]['key'], 'late', 22.5, 25.5))
+    assert phone.send() == 'stored' and phone.asked == 0  # The other piece.
+    assert phone.world.states[phone.pieces[1]['key']] == 'conflict'
+    assert phone.world.stored.keys() >= {'1790000017.000', '1790000023.000'}
+    assert phone.world.stored['1790000017.000'] == (5.0, 'standard') and '1790000016.000' not in phone.world.stored
+
+
 def test_a_deletion_under_way_is_waited_for(phone):
     phone.world.row.update(recording=True, claims=[{'conversation_id': 'card'}])
     phone.world.row['v3_audio_purge_pending'] = True

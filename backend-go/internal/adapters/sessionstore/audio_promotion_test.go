@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"crypto/sha256"
+	"errors"
 	"testing"
 	"time"
 )
@@ -43,5 +44,15 @@ func TestAudioMovesTheFirstToExpireInSmallSteps(t *testing.T) {
 	}
 	if n, passErr := s.PromoteExpiringAudio(ctx, now, from, before, list); passErr != nil || n != all {
 		t.Fatal(n, passErr)
+	}
+}
+
+func TestNoAudioIsHandedOutWithoutALeaveOutList(t *testing.T) {
+	s, now := &Store{}, time.Now() // No database: an empty list is refused before anything is read.
+	if got, err := s.ClaimAudio(t.Context(), now, 4, AudioLeaveOut{}); !errors.Is(err, errNoLeaveOut) || got != nil {
+		t.Fatal(got, err)
+	}
+	if n, err := s.PromoteExpiringAudio(t.Context(), now, now, now, AudioLeaveOut{}); !errors.Is(err, errNoLeaveOut) || n != 0 {
+		t.Fatal(n, err)
 	}
 }
