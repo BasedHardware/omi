@@ -93,9 +93,8 @@ def discover(client, *, after=None, limit=PAGE):
 
 def siblings(client, *, uid, memory_id, transaction):
     # Never infer the newest event from a partial group.
-    query = client.collection(MemoryCollections(uid=uid).memory_outbox).where(
-        filter=FieldFilter("memory_id", "==", memory_id)
-    )
+    outbox = client.collection("users").document(uid).collection("memory_outbox")
+    query = outbox.where(filter=FieldFilter("memory_id", "==", memory_id))
     rows = list(query.limit(17).stream(transaction=transaction, retry=None, timeout=5))
     if len(rows) >= 17:
         raise Deferred
