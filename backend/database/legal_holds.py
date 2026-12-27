@@ -64,6 +64,7 @@ _DREAM_RETRYABLE_GATE_KINDS = frozenset(
 # bound is deliberately generous so it can never race a live wipe.
 GATE_STALE_AFTER_SECONDS = 6 * 60 * 60
 AUDIO_GATE_KIND = "audio_conversation_deletion"
+FINOPS_GATE_KIND = "finops_user_day"
 # A due time for transactional recovery, never permission to ignore a live gate.
 AUDIO_RECOVERY_DELAY = timedelta(seconds=90)
 _AUDIO_PARENT: ContextVar[UnitAuthority | None] = ContextVar("audio_prefix_parent", default=None)
@@ -193,6 +194,9 @@ def _gate_blocks(gate: dict[str, Any] | None, now: datetime, *, kind: str | None
         # An erasure whose outcome is unknown may still land: no expiry and no
         # stale bound ever transfers authority; only settlement clears it.
         if age_seconds >= GATE_STALE_AFTER_SECONDS:
+            if FINOPS_GATE_KIND in (kind, gate["kind"]):
+                logger.error("event=destructive_gate_remote_unresolved age_seconds=%d", int(age_seconds))
+                return True
             logger.error(
                 "event=destructive_gate_remote_unresolved owner_hash=%s kind=%s age_seconds=%d",
                 hashlib.sha256(gate["uid"].encode()).hexdigest()[:12],
@@ -516,7 +520,7 @@ def _acquire_destructive_operation_transaction(
     if gate is not None and gate["state"] == "running":
         if gate["uid"] == uid and gate["kind"] == kind and gate["token"] == token:
             return
-        if _gate_blocks(gate, now):
+        if _gate_blocks(gate, now, kind=kind):
             # ANY fresh running gate blocks — including same-kind. A replacing
             # token would let a peer's check-then-delete chunks run after a
             # legal hold lands (the original holder keeps deleting post-takeover

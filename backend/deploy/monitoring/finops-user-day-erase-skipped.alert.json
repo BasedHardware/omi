@@ -1,0 +1,22 @@
+{
+  "displayName": "FinOps user-day erasure skipped",
+  "enabled": true,
+  "combiner": "OR",
+  "notificationChannels": [],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Alert on every skipped pass, including the first. Check the approved ownership and hold authorities. For unresolved remote erasures, reconcile the exact BigQuery job recorded in remote_unit before releasing any gates. Never replay from a saved list. Bind notification channels before applying."
+  },
+  "conditions": [
+    {
+      "displayName": "Post-load erasure skipped",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"finops-unit-cost-job\" AND textPayload:\"event=finops_user_day_erase_skipped\""
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": {"period": "300s"},
+    "autoClose": "1800s"
+  }
+}
