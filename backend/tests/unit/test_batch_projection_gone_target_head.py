@@ -15,6 +15,7 @@ from unittest.mock import Mock
 
 from google.api_core.exceptions import NotFound, ServiceUnavailable
 import pytest
+import yaml
 
 from config.policy import ProjectionPolicy
 from database import batch_pipeline_source_reuse as reuse
@@ -43,8 +44,6 @@ from utils.batch_pipeline.projection_disposition import settle_deleted
 from utils.batch_pipeline.projection_park import PARK_AGE_SECONDS, PARK_REASON_FIELD, PARKED, park_head
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.capture import chunk_identity
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 SWITCH = 'BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED'
 POLICY = ProjectionPolicy()
@@ -661,7 +660,7 @@ def test_owner_walk_moves_past_a_gone_target_head_only_after_the_bound(chain):
 @pytest.mark.parametrize('service', ['backend_integration', 'backend_sync', 'sync'])
 @pytest.mark.parametrize('reason', projection_park.PARK_REASONS)
 def test_park_counter_survives_every_cloud_run_scrape_filter(service, reason):
-    config = load_cloud_run_gmp(BACKEND / f'deploy/cloud_run_gmp_{service}.yaml')
+    config = yaml.safe_load((BACKEND / f'deploy/cloud_run_gmp_{service}.yaml').read_text())
     labels = {'__name__': PARKED._name + '_total', 'reason': reason}
     for rule in config['spec']['endpoints'][0]['metricRelabeling']:
         value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
