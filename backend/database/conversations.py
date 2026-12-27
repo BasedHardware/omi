@@ -5189,22 +5189,18 @@ def discard_by_relevance(
 
 @overload
 def restore_conversation_from_discarded(
-    uid: str, conversation_id: str, *, guard: Callable[[Any, Any], None] | None = None, return_snapshot: Literal[True]
+    uid: str, conversation_id: str, *, guard: Callable[..., None] | None = None, return_snapshot: Literal[True]
 ) -> Optional[dict]: ...
 
 
 @overload
 def restore_conversation_from_discarded(
-    uid: str,
-    conversation_id: str,
-    *,
-    guard: Callable[[Any, Any], None] | None = None,
-    return_snapshot: Literal[False] = ...,
+    uid: str, conversation_id: str, *, guard: Callable[..., None] | None = None, return_snapshot: Literal[False] = ...
 ) -> bool: ...
 
 
 def restore_conversation_from_discarded(
-    uid: str, conversation_id: str, *, guard: Callable[[Any, Any], None] | None = None, return_snapshot: bool = False
+    uid: str, conversation_id: str, *, guard: Callable[..., None] | None = None, return_snapshot: bool = False
 ):
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
@@ -5218,12 +5214,9 @@ def restore_conversation_from_discarded(
             guard(transaction, snapshot)
         current = snapshot.to_dict() or {}
         if is_soft_deleted(current):
-            # Redirect tombstones reuse discarded=True for the indexed hide.
-            # Restoring them would put a merged-away donor back on lists.
+            # Merged-away donors also carry discarded=True and must stay hidden.
             return False
-        # A restore is the user's verdict and outranks every later relevance
-        # assessment (sync appends reassess the whole recording). Legacy review
-        # rows are also hidden by the read predicate, so they flip to keep.
+        # A user restore overrides sync reassessment and clears the legacy review filter.
         updates = {'discarded': False, 'sync_relevance_user_kept': True}
         if current.get('sync_relevance') == 'review':
             updates['sync_relevance'] = 'keep'
@@ -5237,8 +5230,7 @@ def restore_conversation_from_discarded(
             # Restored-from-Jev stays countable after reassessment replaces
             # relevance_decision; the marker is written once and never cleared.
             updates['jev_discard_restored'] = True
-        # Only metadata: the existing tombstone fence and user restore state
-        # remain authoritative. Legacy restores must carry the user's verdict.
+        # Legacy restores also carry the user's verdict.
         from utils.conversations.terminal_relevance import stamp_terminal_decision
 
         restored = {**current, **updates}
