@@ -1347,7 +1347,7 @@ def delete_conversation_with_sync_sources(
         joined_ids = row.get('sync_merged_from') or []
         delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], **_merged_by_hand(row))
     if not merged_into:
-        owe_kept_originals(uid, chain(*_merged_by_hand(row).values()))
+        owe_kept_originals(uid, lambda: chain(*_merged_by_hand(row).values()))
     _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 

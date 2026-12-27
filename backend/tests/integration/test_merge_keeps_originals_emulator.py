@@ -1,12 +1,16 @@
 """The cleanup of a merge erases no upload original while the audio purge is paused, and records what it leaves."""
 
 import json
+import socket
 import time
 from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
+from fastapi.testclient import TestClient
 from google.api_core.exceptions import ServiceUnavailable
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import firestore
 
 from database import archive_links as links, conversation_tombstones as tombstones, kept_originals, legal_holds
 from database import session_audio_purge_jobs as jobs
@@ -21,10 +25,12 @@ from tests.integration.test_session_audio_purge_emulator import (  # noqa: F401 
     merge,
     plane,
     purge_tasks,
+    route,
     sent,
 )
 from utils.conversations import deletion_batch_purge, merge_conversations_job
 from utils.conversations.deletion_batch_purge import deferred_batch_purges
+from utils.other import storage
 
 pytestmark = pytest.mark.integration
 PAUSE = 'CONVERSATIONS_V3_AUDIO_PURGE_PAUSED'
@@ -275,6 +281,49 @@ def test_what_a_later_delete_owes_is_counted_with_its_age(plane, bucket, sent, m
     assert _pass(sent) == [] and owed() == (0, 0)
 
 
+@pytest.fixture
+def app_deletes(plane, bucket, sent, route, monkeypatch):  # noqa: F811
+    """The delete of the app, by its real route. The audio purge runs after the answer, as in production."""
+    monkeypatch.setattr(route.routes, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
+
+    def delete(cid, headers={'x-delete-intent': 'person'}):
+        with TestClient(route.app) as client:
+            assert client.delete(f'/v1/conversations/{cid}?cascade=true', headers=headers).status_code == 204
+
+    return delete
+
+
+@pytest.mark.parametrize('ended', [False, True], ids=['during the pause', 'after the pause'])
+def test_a_repeated_delete_keeps_what_is_owed(  # noqa: F811
+    plane, bucket, sent, merge, app_deletes, monkeypatch, ended  # noqa: F811
+):
+    """The source is deleted as well, after the conversation that has its words. Its link is not finished."""
+    card(plane, 'm', external_data={'merge_metadata': {'source_conversation_ids': ['a']}})
+    blob = original(plane, bucket, cid='a')
+    link = register(plane, blob)
+    merge.delete_merged_source(plane.uid, 'a', 'm')
+    app_deletes('m')
+    ref = jobs.originals_ref(plane.client, plane.uid, 'a')
+    since = jobs._now() - timedelta(days=9)
+    ref.update({'original_owed_at': since})
+    if ended:
+        monkeypatch.setenv(PAUSE, 'false')
+    app_deletes('a')
+    row = ref.get().to_dict()
+    assert row['last_outcome'] == 'open' and (row['original_owed_at'], row['original_merged_into']) == (since, 'm')
+    link.delete()
+    blob.metadata = {**blob.metadata, links.FINAL: '["x"]'}
+    blob.patch()
+    ref.update({'original_due': jobs._now() - timedelta(seconds=1)})
+    _pass(sent)
+    row = ref.get().to_dict()
+    assert blob.exists() and row['last_outcome'] == ('shared' if ended else 'paused')
+    assert row['original_owed_at'] == since
+    _pass(sent)
+    count, age = owed()
+    assert count == 1 and 9 * 86400 <= age < 10 * 86400
+
+
 @pytest.mark.parametrize('by', ['its owner', 'a merge'])
 def test_a_cleanup_after_the_delete_of_the_merged_conversation(plane, bucket, sent, merge, by):  # noqa: F811
     blob = original(plane, bucket, cid='a')
@@ -287,11 +336,35 @@ def test_a_cleanup_after_the_delete_of_the_merged_conversation(plane, bucket, se
         assert _pass(sent) == [] and owed()[0] == (by == 'its owner')
 
 
-def test_a_count_that_fails_does_not_stop_the_delete(plane, bucket, merge, monkeypatch):  # noqa: F811
-    card(plane, 'm', external_data={'merge_metadata': {'source_conversation_ids': ['a']}})
+@pytest.mark.parametrize('why', ['down', 'silent', 'silent at the write', 'a list that cannot be read'])
+def test_a_count_that_fails_does_not_stop_the_delete(  # noqa: F811
+    plane, bucket, merge, app_deletes, monkeypatch, why  # noqa: F811
+):
+    listed = 7 if why == 'a list that cannot be read' else ['a']
+    card(plane, 'm', external_data={'merge_metadata': {'source_conversation_ids': listed}})
     blob, failed = original(plane, bucket, cid='a'), kept_originals.KEPT.labels('uncounted')._value.get()
+    others, copy = original(plane, bucket, cid='x', name='others'), _store(plane, bucket, 'x')
     merge.delete_merged_source(plane.uid, 'a', 'm')
-    monkeypatch.setattr(kept_originals, 'get_firestore_client', Mock(side_effect=ServiceUnavailable('down')))
-    merge.delete_conversation_with_sync_sources(plane.uid, 'm')
-    assert not plane.client.document(f'users/{plane.uid}/conversations/m').get().exists and blob.exists()
+    with socket.create_server(('127.0.0.1', 0)) as silent, monkeypatch.context() as patch:
+        patch.setenv('FIRESTORE_EMULATOR_HOST', f'127.0.0.1:{silent.getsockname()[1]}')
+        stalled = firestore.Client(project=plane.client.project, credentials=AnonymousCredentials())
+
+        def read(refs, **options):
+            for row in plane.client.get_all(refs, **options):
+                row._reference = stalled.document(row.reference.path)
+                yield row
+
+        client = {
+            'down': Mock(get_all=Mock(side_effect=ServiceUnavailable('down'))),
+            'silent': stalled,
+            'silent at the write': Mock(get_all=read, wraps=plane.client),
+        }.get(why, plane.client)
+        patch.setattr(kept_originals, 'get_firestore_client', lambda: client)
+        start = time.monotonic()
+        # The voices of a tapped delete read the same list first, and stop on it.
+        app_deletes('m', **({'headers': {}} if listed == 7 else {}))
+        assert time.monotonic() - start < 12
+    assert not plane.client.document(f'users/{plane.uid}/conversations/m').get().exists
+    assert plane.client.document(f'users/{plane.uid}/conversations/x').get().exists
+    assert blob.exists() and others.exists() and copy.exists()
     assert kept_originals.KEPT.labels('uncounted')._value.get() == failed + 1
