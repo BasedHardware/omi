@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, cast
@@ -92,6 +93,7 @@ from utils.mcp_server.versions import (
 from utils.other.endpoints import check_rate_limit_context, check_rate_limit_inline
 from utils.ladder_v1 import enforce_daily_cap
 from utils.observability.fallback import record_fallback
+from utils.memory_search_coverage import observe_memory_search
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +182,7 @@ def _tool_call_analytics(
         outcome=outcome,
         error_category=error_category,
         duration_ms=duration_ms,
+        result_count=result_count,
     )
     schedule_mcp_tool_call(
         uid=auth_context.uid,
@@ -569,14 +572,10 @@ def handle_mcp_message(
     early, effective_version = _preflight(message, request)
     if effective_version is None:
         return early
-    return _handle_tool_call(
-        auth_context,
-        request,
-        message.get("id"),
-        cast(Dict[str, Any], message.get("params") or {}),
-        effective_version,
-        marker_client_name=normalize_client_name(client_info_name(message), None),
-    )
+    params = cast(Dict[str, Any], message.get("params") or {})
+    marker_client = normalize_client_name(client_info_name(message), None)
+    with observe_memory_search() if params.get("name") == "search_memories" else nullcontext():
+        return _handle_tool_call(auth_context, request, message.get("id"), params, effective_version, marker_client)
 
 
 def _handle_control_message(

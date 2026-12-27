@@ -35,10 +35,37 @@ def track_search_coverage() -> Iterator[SearchCoverage]:
         _coverage.reset(token)
 
 
+@dataclass
+class SearchObservations:
+    """One hosted call, across canonical, historical and keyword checks. No row data."""
+
+    incomplete: bool = False
+    hidden: bool = False
+
+
+_observed: ContextVar[Optional[SearchObservations]] = ContextVar('observed_memory_search', default=None)
+
+
+@contextmanager
+def observe_memory_search() -> Iterator[SearchObservations]:
+    observations = SearchObservations()
+    token = _observed.set(observations)
+    try:
+        yield observations
+    finally:
+        _observed.reset(token)
+
+
+def search_observations() -> Optional[SearchObservations]:
+    return _observed.get()
+
+
 def mark_search_incomplete() -> None:
     coverage = _coverage.get()
     if coverage is not None:
         coverage.complete = False
+    if (observed := _observed.get()) is not None:
+        observed.incomplete = True
 
 
 _newest_rows_only: ContextVar[bool] = ContextVar('memory_search_newest_rows_only', default=False)

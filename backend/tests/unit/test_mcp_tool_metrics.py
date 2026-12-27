@@ -395,3 +395,26 @@ def test_search_phase_labels_and_dispatch_are_bounded():
     tool_metrics.record_search_phase('embedding', 'ok', 1)
     tool_metrics.record_search_phase('total', 'unexpected', 1)
     assert _phase_counts() == before
+
+
+def test_search_memory_outcomes_are_bounded_and_isolated_from_other_tools():
+    counter = tool_metrics.MCP_MEMORY_SEARCH_OUTCOMES
+    assert counter._labelnames == ('outcome',)
+    labels = {tuple(sample.labels.values()) for metric in counter.collect() for sample in metric.samples}
+    assert labels == {(name,) for name in ('found', 'none_found', 'all_hidden', 'partial', 'error')}
+    before = counter.labels('error')._value.get()
+    _call('search_memories', scopes=[])
+    _call('search_memories', cap=HTTPException(429, {'error': 'mcp_daily_cap', 'limit': 1, 'used': 1}))
+    _call('search_memories', error=RuntimeError('synthetic'))
+    _call('get_memories', error=RuntimeError('synthetic'))
+    assert counter.labels('error')._value.get() == before + 3
+
+
+def test_broken_search_outcome_metric_does_not_change_tool_result():
+    rows = {'memories': [{'id': 'sample'}]}
+    expected = _call('search_memories', result=rows)
+    with patch.object(tool_metrics.MCP_MEMORY_SEARCH_OUTCOMES, 'labels', side_effect=RuntimeError('registry')):
+        assert _call('search_memories', result=rows) == expected
+        with pytest.raises(HTTPException) as raised:
+            _call('search_memories', cap=HTTPException(503, 'usage_unavailable'))
+        assert raised.value.status_code == 503
