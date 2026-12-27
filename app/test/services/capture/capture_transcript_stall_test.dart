@@ -59,6 +59,17 @@ void main() {
     expect(world.sockets.length, before + 1);
   });
 
+  test('several healthy minutes without words allow recovery from a later stall', () async {
+    final before = world.sockets.length;
+    await stream(15, heartbeat: true);
+    await stream(60);
+    expect(world.sockets.length, before + 1);
+    await stream(260, heartbeat: true);
+    expect(world.sockets.length, before + 1);
+    await stream(75);
+    expect(world.sockets.length, before + 2);
+  });
+
   test('a paused capture never reconnects its old transport', () async {
     await stream(40, heartbeat: true);
     await world.controller.pauseCapture();

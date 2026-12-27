@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -99,6 +100,55 @@ void main() {
     );
     listener = _Listener();
     socket.setListener(listener);
+  });
+
+  GeminiStreamingSttSocket gemini() => GeminiStreamingSttSocket(
+        apiKey: 'test',
+        channelFactory: (_, __) {
+          final channel = _FakeChannel();
+          channels.add(channel);
+          return channel;
+        },
+      )..setListener(listener);
+
+  test('Gemini ignores late words, errors and close from retired connections', () async {
+    final live = gemini();
+    expect(await live.connect(), isTrue);
+    await live.disconnect();
+    expect(await live.connect(), isTrue);
+    const words = '{"serverContent":{"inputTranscription":{"text":"hello"}}}';
+    channels.first._controller.add(words);
+    await channels.first.serverClose(1000);
+    expect(listener.messages, isEmpty);
+    expect(listener.closeCodes, [null]);
+    await live.disconnect();
+    expect(await live.connect(), isTrue);
+    channels[1].serverError(StateError('late error'));
+    channels.last._controller.add(words);
+    await pumpEventQueue();
+    expect(listener.errors, isEmpty);
+    expect(listener.messages, hasLength(1));
+    expect(live.status, PureSocketStatus.connected);
+    await channels.last.serverClose(1011);
+    expect(listener.closeCodes, [null, null, 1011]);
+  });
+
+  test('Gemini stop drains final words without clearing the replacement setup or audio', () async {
+    final live = gemini();
+    expect(await live.connect(), isTrue);
+    final stopping = live.stop();
+    channels.first._controller.add('{"serverContent":{"inputTranscription":{"text":"final"}}}');
+    await channels.first.serverClose(1000);
+    expect(listener.messages, hasLength(1));
+    expect(await live.connect(), isTrue);
+    live.send(Uint8List(8000));
+    await stopping;
+    live.send(Uint8List(8000));
+    expect(channels.last.sink.closes, 0);
+    expect(channels.last.sink.added, hasLength(2)); // Setup and both halves of the audio.
+    expect(listener.closeCodes, [1000]);
+    expect(live.status, PureSocketStatus.connected);
+    await channels.last.serverClose(1000);
   });
 
   test('a stale connection closing after a reconnect does not close the new one', () async {

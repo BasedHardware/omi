@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -149,9 +150,11 @@ class SchemaBasedSttProvider implements ISttProvider {
     String language = 'en',
     String task = 'transcribe',
     String chunkLevel = 'segment',
+    @visibleForTesting http.Client? client,
   }) {
     return SchemaBasedSttProvider(
       apiUrl: 'https://fal.run/fal-ai/wizper',
+      client: client,
       schema: SttResponseSchema.falAI,
       defaultHeaders: {'Authorization': 'Key $apiKey', 'Content-Type': 'application/json'},
       requestBodyType: SttRequestBodyType.jsonBase64,
@@ -291,10 +294,12 @@ class SchemaBasedSttProvider implements ISttProvider {
   Future<http.Response> _sendAudio(
     http.BaseRequest Function(Future<void>) build, {
     Duration minimum = const Duration(seconds: 10),
+    int audioLength = 0,
   }) {
     final abort = Completer<void>();
     final request = build(abort.future);
-    final bytes = request.contentLength!;
+    // A provider such as Fal fetches the audio from a URL in a tiny JSON body.
+    final bytes = max(request.contentLength!, audioLength);
     final budget = Duration(seconds: 10, milliseconds: bytes * 1000 ~/ _uploadBytesPerSecond);
     final timeout = budget < minimum ? minimum : (budget > _maxTimeout ? _maxTimeout : budget);
     return _client.send(request).then(http.Response.fromStream).timeout(timeout, onTimeout: () {
@@ -356,9 +361,12 @@ class SchemaBasedSttProvider implements ISttProvider {
           final audioInput = audioUrlFromUpload ?? base64Encode(audioBytes);
           final body = jsonEncode(jsonBodyBuilder!(audioInput));
           response = await _sendWithRetry(
-            () => _sendAudio((abort) => http.AbortableRequest('POST', uri, abortTrigger: abort)
-              ..headers.addAll(defaultHeaders)
-              ..body = body),
+            () => _sendAudio(
+              (abort) => http.AbortableRequest('POST', uri, abortTrigger: abort)
+                ..headers.addAll(defaultHeaders)
+                ..body = body,
+              audioLength: audioBytes.length,
+            ),
           );
           break;
 

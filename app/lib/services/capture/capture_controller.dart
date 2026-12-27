@@ -3551,6 +3551,7 @@ class CaptureController extends ChangeNotifier
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;
     _liveRecovery.kickTimer?.cancel();
+    _liveRecovery.listenWatch?.cancel();
     _lockedPark.close();
     _removeRingCustodyListeners();
     final coordinator = RecordingTransferCoordinator.instance;

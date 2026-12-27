@@ -188,6 +188,7 @@ extension _CaptureLiveRecovery on CaptureController {
     const interval = Duration(seconds: 35);
     var frames = transport.listenFrames;
     var bytes = socket.binaryAudioBytesSent;
+    var healthyIntervals = 0;
     var lastTick = _now();
     _liveRecovery.listenWatch = _scheduling.periodic(interval, (timer) {
       if (!_isCurrentSocketListener(socket, generation) || !_transcriptServiceReady) {
@@ -196,12 +197,16 @@ extension _CaptureLiveRecovery on CaptureController {
       }
       final now = _now();
       final elapsed = now.difference(lastTick);
-      final stalled = frames != null && frames == transport.listenFrames && socket.binaryAudioBytesSent > bytes;
+      final onTime = elapsed >= const Duration(seconds: 30) && elapsed <= const Duration(seconds: 40);
+      final progressed = frames != null && frames != transport.listenFrames;
+      healthyIntervals = onTime && progressed ? healthyIntervals + 1 : 0;
+      if (healthyIntervals >= 6) _liveRecovery.recoveredSilentSocket = false;
+      final stalled = frames != null && !progressed && socket.binaryAudioBytesSent > bytes;
       frames = transport.listenFrames;
       bytes = socket.binaryAudioBytesSent;
       lastTick = now;
       // A suspended process may still have inbound events queued when it wakes.
-      if (!stalled || elapsed < const Duration(seconds: 30) || elapsed > const Duration(seconds: 40)) return;
+      if (!stalled || !onTime) return;
       final staged = _capture.stagedReadModel;
       if (_liveRecovery.recoveredSilentSocket ||
           !_shouldReconnectTranscriptionSocket ||
@@ -217,8 +222,8 @@ extension _CaptureLiveRecovery on CaptureController {
         return;
       }
 
-      // One recovery until words resume or a new capture starts. Closing just
-      // the transport uses the normal guarded close path and its retry spacing.
+      // Re-arm after words, a new capture or six healthy intervals (3½ quiet minutes).
+      // Closing the transport uses the normal guarded close path and retry spacing.
       _liveRecovery.recoveredSilentSocket = true;
       timer.cancel();
       unawaited(transport.stop());

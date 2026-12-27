@@ -190,6 +190,33 @@ void main() {
     });
   });
 
+  test('Fal gets time to transcribe the full recording even when the request contains only a URL', () {
+    fakeAsync((async) {
+      final big = Uint8List(16000 * 2 * 60);
+      var calls = 0;
+      final client = MockClient((request) async {
+        calls++;
+        if (request.url.path.endsWith('/initiate')) {
+          return http.Response('{"upload_url":"https://test/upload","file_url":"https://test/audio"}', 200);
+        }
+        if (request.method == 'PUT') {
+          expect(request.bodyBytes, hasLength(big.length));
+          return http.Response('', 200);
+        }
+        expect(request.body, contains('https://test/audio'));
+        await Future.delayed(const Duration(seconds: 40));
+        return http.Response('{"chunks":[{"text":"hi","timestamp":[0,1]}]}', 200);
+      });
+      int? segmentCount;
+      SchemaBasedSttProvider.falAI(apiKey: 'test', client: client)
+          .transcribe(big)
+          .then((r) => segmentCount = r?.segments.length, onError: (_) => segmentCount = -1);
+      async.elapse(const Duration(seconds: 45));
+      expect(calls, 3);
+      expect(segmentCount, 1);
+    });
+  });
+
   test('even an oversized upload stops at two minutes', () {
     fakeAsync((async) {
       final client = _AbortRecordingClient();
