@@ -103,19 +103,20 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 		}
 		return true, nil // Handled, so the caller goes on with the next one.
 	}
-	if changed && err == nil && charged != "" {
+	if err != nil || !changed {
+		return false, err
+	}
+	if charged != "" {
 		s.releaseReplayed(ctx, uid, charged)
 	}
-	if changed && err == nil && s.observeRoute != nil {
+	if s.observeRoute != nil {
 		s.observeRoute(actual, "settled")
 	}
-	if changed && err == nil && s.ObserveCompleted != nil {
+	if s.ObserveCompleted != nil {
 		s.ObserveCompleted("complete", 1)
 	}
-	if changed && err == nil {
-		s.observeSettled(audio, result)
-	}
-	return changed && err == nil, err
+	s.observeSettled(audio, result)
+	return true, nil
 }
 
 // Settle applies the result, dirty revision and accounting as one transaction. For a deleted recording it closes the
