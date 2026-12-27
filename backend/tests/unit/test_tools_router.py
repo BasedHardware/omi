@@ -119,6 +119,7 @@ _SYS_MODULE_NAMES = [
     "utils.conversations.layer",
     "utils.observability",
     "utils.observability.fallback",
+    "utils.observability.transcript_omissions",
     "utils.retrieval",
     "utils.retrieval.tools",
     "utils.retrieval.tools.calendar_tools",
@@ -472,7 +473,10 @@ memories_model_mod.MemoryDB = FakeMemoryDB
 # ---------------------------------------------------------------------------
 sys.path.insert(0, str(BACKEND_DIR))
 
-_stub_module("utils.observability.fallback").record_fallback = MagicMock()
+fallback_mod = _stub_module("utils.observability.fallback")
+fallback_mod.record_fallback = MagicMock()
+fallback_mod.bucket_outcome = fallback_mod.bucket_reason = fallback_mod.safe_label = str
+_stub_module("utils.observability.transcript_omissions").reader = lambda _site: lambda read: read
 
 # Now load the shared service modules
 _load_module_from_file("utils.model_text", BACKEND_DIR / "utils" / "model_text.py")

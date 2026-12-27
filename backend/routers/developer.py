@@ -112,6 +112,7 @@ from utils.other.list_budget import (
     finish_list_budget,
     list_read_budget_for_request,
 )
+from utils.observability import transcript_omissions
 from utils.observability.external_lists import (
     observe_action_items_page,
     observe_action_items_rows,
@@ -1568,6 +1569,7 @@ router.include_router(developer_read_router)
     tags=["Conversations"],
     operation_id="listConversations",
 )
+@transcript_omissions.reader('developer')
 def get_conversations(
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,

@@ -25,6 +25,7 @@ from utils.conversations.mcp_transcript_search import (
     resolve_mcp_conversation_search_ids,
 )
 from utils.conversations.search import keyword_search_conversation_ids, conversation_matches_date_range
+from utils.observability import transcript_omissions
 from utils.observability.fallback import record_fallback
 from utils.conversations.render import redact_conversation_for_list
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
@@ -1215,6 +1216,7 @@ def get_conversations_by_ids(
     return envelope(items)
 
 
+@transcript_omissions.reader('mcp_rest_search')
 def search_conversations_core(
     uid: str,
     query: Any,
@@ -1392,6 +1394,7 @@ def search_conversation_hits(
     )
 
 
+@transcript_omissions.reader('mcp_search')
 def search_conversations(
     uid: str,
     arguments: Dict[str, Any],

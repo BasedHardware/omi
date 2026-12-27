@@ -1,6 +1,7 @@
 from utils.conversations.layer import read_product as read_product_conversation
 import logging
 
+from utils.observability import transcript_omissions
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -134,6 +135,7 @@ def reorder_folders(request: ReorderFoldersRequest, uid: str = Depends(auth.get_
 
 
 @router.get('/v1/folders/{folder_id}/conversations', response_model=List[Conversation], tags=['folders'])
+@transcript_omissions.reader('folder')
 def get_folder_conversations(
     folder_id: str,
     limit: int = Query(100, ge=1, le=1000),

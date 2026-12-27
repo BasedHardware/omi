@@ -43,6 +43,7 @@ from utils.model_text import (
     untrusted_block,
     withheld_note,
 )
+from utils.observability import transcript_omissions
 from utils.observability.fallback import record_fallback
 from utils.user_clock import clock_for_uid
 from utils.retrieval.lexical_recall import conversation_missing_words, keyword_result_header
@@ -127,6 +128,7 @@ def parse_iso_date(date_str: str, param_name: str) -> datetime:
     return dt
 
 
+@transcript_omissions.reader('chat')
 def get_conversations_text(
     uid: str,
     start_date: Optional[str] = None,
