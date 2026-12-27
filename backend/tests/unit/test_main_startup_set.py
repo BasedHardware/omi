@@ -54,6 +54,7 @@ def startup(monkeypatch):
         return SimpleNamespace(name=name)
 
     calls = {
+        'owner_list': AsyncMock(),
         'start_mutations': Mock(),
         'install_shutdown_drain': Mock(return_value='restore'),
         'start_adapters': AsyncMock(return_value=None),
@@ -68,6 +69,7 @@ def startup(monkeypatch):
         'proactive_message_dispatcher': Mock(return_value='dispatch'),
     }
     monkeypatch.setattr(main, 'app', SimpleNamespace(state=SimpleNamespace()))
+    monkeypatch.setattr(main.server_text, 'warm', calls['owner_list'])
     monkeypatch.setattr(main, 'start_background_task', record_task)
     monkeypatch.setattr(serving, 'start_background_task', record_task)
     monkeypatch.setattr(pinecone_partition_state, 'start_mutations', calls['start_mutations'])

@@ -96,17 +96,19 @@ def _may_hold_sound(payload: Any) -> bool:
     return False
 
 
-async def request_with_sound_refused(uid: str, body: bytes) -> bool:
+async def request_with_sound_refusal(uid: str, body: bytes) -> DispatchReason | None:
     """For the Gemini proxy, whose models would write down what is said in a file. Pictures and text still pass."""
-    if not await server_text.refused_async(uid):
-        return False
+    reason = await server_text.refusal_async(uid)
+    if reason is None:
+        return None
     try:
-        refused = _may_hold_sound(json.loads(body, object_pairs_hook=_each_key_once))
+        holds_sound = _may_hold_sound(json.loads(body, object_pairs_hook=_each_key_once))
     except (RecursionError, ValueError):
-        refused = True
-    if refused:
-        REFUSED.labels('request').inc()
-    return refused
+        holds_sound = True
+    if not holds_sound:
+        return None
+    REFUSED.labels('request').inc()
+    return reason
 
 
 def _text_or_picture(part: object) -> bool:

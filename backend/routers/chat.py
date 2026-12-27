@@ -422,8 +422,8 @@ def create_voice_message_stream(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "voice:message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
-    if server_text.refused(uid):
-        raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
+    if stopped := server_text.refusal(uid):
+        raise HTTPException(status_code=503, detail=server_text.says(stopped))
     # A pendant prompt for the user's own Lead Agent calls no Omi model, so it uses no chat quota.
     lead_agent = resolve_lead_agent(uid) if source == 'pendant' else None
     if lead_agent is None:
@@ -588,8 +588,8 @@ async def transcribe_voice_message(
 
     Returns {"transcript": "...", "language": "..."}.
     """
-    if await server_text.refused_async(uid):
-        raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
+    if stopped := await server_text.refusal_async(uid):
+        raise HTTPException(status_code=503, detail=server_text.says(stopped))
     content_type = request.headers.get("content-type", "")
 
     if "application/octet-stream" in content_type:
@@ -995,8 +995,9 @@ async def transcribe_voice_message_stream(
 
     await websocket.accept()
 
-    if await server_text.refused_async(uid):
-        await websocket.close(code=1008, reason=server_text.OFF_MESSAGE)
+    if stopped := await server_text.refusal_async(uid):
+        code, reason = server_text.closing(stopped)
+        await websocket.close(code=code, reason=reason)
         return
 
     if codec != 'linear16':
@@ -1581,6 +1582,8 @@ def upload_file_chat(
     files_chat = []
     results_by_id = {}
     stored_videos: dict[int, FileChat] = {}  # by upload position; answered in that order
+    if any(chat_video.is_video_upload(safe_upload_filename(file.filename), file.content_type) for file in files):
+        chat_video.wait_for_the_list(uid)
     for file in files:
         safe_suffix = safe_upload_filename(file.filename)
         temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"

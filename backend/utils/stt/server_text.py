@@ -28,10 +28,13 @@ REFRESH_SECONDS = 60.0
 RETRY_SECONDS = 5.0
 READ_SECONDS = 10.0  # a cold client needs more than the second a request may spend
 WAIT_SECONDS = 3.0
+WARM_SECONDS = 10.0  # what a start may wait: one slow read, or a few that fail at once
 OFF_MESSAGE = 'Server transcription is off for this account'
+UNREAD_MESSAGE = 'Transcription is starting. Try again in a moment'
 
 READS = Counter('omi_server_text_list_reads', 'Reads of the no-server-text owner list', ['outcome'])
-for _outcome in ('ok', 'error', 'unbound'):  # unbound: a check in a process that never bound the list
+# unbound: a check in a process that never bound the list. unread: one that held sound because no read worked yet.
+for _outcome in ('ok', 'error', 'unbound', 'unread'):
     READS.labels(_outcome)
 
 
@@ -89,6 +92,14 @@ class OwnerList:
                 self.changed.wait_for(lambda: not self.reading, timeout=WAIT_SECONDS)
         return self.owners
 
+    def first(self, seconds: float) -> None:
+        """Waits for the first good read, through failed ones, for at most ``seconds``."""
+        end = time.monotonic() + seconds
+        while self.owners is None and (left := end - time.monotonic()) > 0:
+            self.start()
+            with self.changed:
+                self.changed.wait_for(lambda: self.owners is not None, timeout=min(left, 0.5))
+
 
 def _on_event_loop() -> bool:
     try:
@@ -109,6 +120,15 @@ def configure() -> None:
     _list.start()
 
 
+async def warm() -> None:
+    """A serving process waits here before its first request. Without a good read it serves all the same, and holds
+    sound until there is one: an outage of the list must not keep everything else down."""
+    if _list is not None and rollout_environment() == 'prod':
+        from utils.executors import db_executor, run_blocking
+
+        await run_blocking(db_executor, _list.first, WARM_SECONDS)
+
+
 def bound() -> bool:
     return _list is not None
 
@@ -121,9 +141,21 @@ def refusal(uid: str | None) -> DispatchReason | None:
         return None
     owners = _list.current()
     if owners is None:
-        # Only production has listed owners to protect.
-        return DispatchReason.ALLOWANCE_UNAVAILABLE if rollout_environment() == 'prod' else None
+        if rollout_environment() != 'prod':  # Only production has listed owners to protect.
+            return None
+        READS.labels('unread').inc()
+        return DispatchReason.ALLOWANCE_UNAVAILABLE
     return DispatchReason.SERVER_TEXT_OFF if uid in owners else None
+
+
+def says(reason: DispatchReason) -> str:
+    """For the caller. Who is listed is not known yet when the list is unread, so that is never told as switched off."""
+    return OFF_MESSAGE if reason is DispatchReason.SERVER_TEXT_OFF else UNREAD_MESSAGE
+
+
+def closing(reason: DispatchReason) -> tuple[int, str]:
+    """How a socket is closed: 1008 for good, 1013 to connect again."""
+    return (1008 if reason is DispatchReason.SERVER_TEXT_OFF else 1013), says(reason)
 
 
 def refused(uid: str | None) -> bool:
@@ -137,7 +169,3 @@ async def refusal_async(uid: str) -> DispatchReason | None:
     from utils.executors import db_executor, run_blocking
 
     return await run_blocking(db_executor, refusal, uid)
-
-
-async def refused_async(uid: str) -> bool:
-    return await refusal_async(uid) is not None

@@ -651,8 +651,9 @@ def _admit_fallback(uid: str, websocket: WebSocket) -> None:
 async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sample_rate: int, codec: str) -> None:
     """The accepted-socket body of ``/v4/live-words``. Refuses before accepting when it cannot serve."""
     await reliability_experiments.warm(uid)
-    if await server_text.refused_async(uid):
-        raise WebSocketException(code=1008, reason=server_text.OFF_MESSAGE)
+    if stopped := await server_text.refusal_async(uid):
+        code, reason = server_text.closing(stopped)
+        raise WebSocketException(code=code, reason=reason)
     fallback_mode = False
     if not reliability_experiments.enabled(EXPERIMENT, uid):
         await run_blocking(db_executor, _admit_fallback, uid, websocket)

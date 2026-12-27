@@ -1819,7 +1819,7 @@ async def _chat_completions_unobserved(
         return JSONResponse(stub_chat_completions_json(body), headers=stub_headers)
     if refusal := await server_text_send.chat_with_sound_refusal(uid, body.get('messages')):
         listed = refusal is DispatchReason.SERVER_TEXT_OFF  # Else the list could not be read yet: a retry may pass.
-        raise HTTPException(422 if listed else 503, server_text.OFF_MESSAGE if listed else 'Try again in a moment')
+        raise HTTPException(status_code=422 if listed else 503, detail=server_text.says(refusal))
     payload: dict[str, object] = {}
     try:
         gateway_mode = should_route_chat_agent_through_gateway() and _uses_managed_chat_agent(body)

@@ -1133,8 +1133,8 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
     try:
         body = await _read_request_body(request)
         telemetry.shape = _payload_shape(body)
-        if await server_text_send.request_with_sound_refused(uid, body):
-            raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
+        if refusal := await server_text_send.request_with_sound_refusal(uid, body):
+            raise HTTPException(status_code=503, detail=server_text.says(refusal))
         path, model, action = _path_parts(path)
         telemetry.model = model
         telemetry.action = action

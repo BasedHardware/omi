@@ -257,8 +257,9 @@ async def omni_relay(websocket: WebSocket):
 
 async def _relay_entitled(websocket: WebSocket, uid: str, provider: str, validated_byok: dict[str, str]) -> None:
     """The relay past auth: quota admission, then the pumps."""
-    if await server_text.refused_async(uid):
-        await websocket.close(code=1008, reason=server_text.OFF_MESSAGE)
+    if stopped := await server_text.refusal_async(uid):
+        code, reason = server_text.closing(stopped)
+        await websocket.close(code=code, reason=reason)
         return
 
     # Monthly free-tier chat quota: realtime turns count as questions, so they

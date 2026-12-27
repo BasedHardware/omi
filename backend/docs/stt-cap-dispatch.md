@@ -111,10 +111,14 @@ sound itself is kept:
 | Piece already in the Go queue | Goes back to `pending` for an hour with its attempt. Its copy in `session-staging/` is still deleted 14 days after the upload, so decide before then. |
 | Voice message, dictation, live words, realtime voice | The request is refused (503, WebSocket close 1008, or 403 for live words that ask to connect), and an open socket is closed at the next sound. A realtime voice session that a computer has already opened with its token goes straight to the provider and ends by itself. |
 | Sound or video in a Gemini request of the desktop app | The request is refused (503), also with the owner's own key. So are a link to a file and a file that does not say it is a picture, a text, a PDF or JSON. So is a request that names a key twice, because two readers can take it differently. Other requests pass. The type is what the app says; the bytes are not checked. |
-| Anything but text and pictures in the desktop chat | `POST /v2/chat/completions` refuses it (422) before a question is counted, whoever's turn it is in, also with the owner's own key. A picture must be in the request: a link to one is refused, because what it leads to is not there to look at. The app sends pictures only this way. A process that has not read the list yet answers 503. |
-| Video attached to a chat | The upload succeeds without the words of the clip, now and later, and the app does not say so. The clip's sound is not kept here. |
+| Anything but text and pictures in the desktop chat | `POST /v2/chat/completions` refuses it (422) before a question is counted, whoever's turn it is in, also with the owner's own key. A picture must be in the request: a link to one is refused, because what it leads to is not there to look at. The app sends pictures only this way. |
+| Video attached to a chat | The upload succeeds without the words of the clip, now and later, and the app does not say so. The clip's sound is not kept here. While the list is unread the clip is not taken: 503, or in a messaging channel a reply that asks to send it again. |
 
-A process in production that has not read the list yet holds every owner's sound until its first good read.
+A process in production that has not read the list yet does not know who is listed and holds every owner's sound. So a
+serving process waits for its first good read before it takes requests, for ten seconds at most (`server_text.warm`). After
+that it serves everything else and keeps reading every five seconds. Requests with sound then get the answers above with
+503 or close 1013, "Try again in a moment", instead of "off for this account". Each one adds to
+`omi_server_text_list_reads_total{outcome="unread"}`: more than a few after a start means the list cannot be read.
 Right before each request with sound, the sender checks the owner once more; an open session on our own live model has
 the ten-second check instead. `omi_server_text_unnamed_total` counts
 requests that name no owner, and `omi_server_text_list_reads_total{outcome="unbound"}` checks made in a process that

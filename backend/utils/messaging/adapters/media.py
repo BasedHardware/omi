@@ -16,6 +16,7 @@ from utils.messaging.adapters.decoder import get_media_decoder
 MAX_MEDIA_BYTES = 20_000_000
 MAX_MEDIA_SECONDS = 600
 VOICE_REPLY = "I couldn't make out that voice note — could you try again or type it?"
+WAIT_REPLY = "I can't listen to that just yet. Could you send it again in a minute?"
 SIZE_REPLY = 'Please send a smaller attachment (up to 20 MB).'
 DURATION_REPLY = 'Please send a shorter audio or video (up to 10 minutes).'
 FILE_REPLY = 'I can read PDFs, images, text files and Office documents. Please send one of those instead.'
@@ -77,6 +78,14 @@ def is_audio_video(attachment: InboundAttachment) -> bool:
 
 def is_video(attachment: InboundAttachment) -> bool:
     return attachment.mime_type.startswith('video/') or Path(attachment.name).suffix.lower() in _VIDEO_EXTENSIONS
+
+
+async def _list_unread(uid: str) -> bool:
+    """Whether it is still unknown that this owner's sound may become text. A clip taken now would lose its words."""
+    from utils.observability.stt_cap_dispatch import DispatchReason
+    from utils.stt import server_text
+
+    return await server_text.refusal_async(uid) is DispatchReason.ALLOWANCE_UNAVAILABLE
 
 
 def decode_audio(data: bytes) -> bytes:
@@ -344,6 +353,8 @@ async def prepare_media(adapter, message, uid, session, guard):
             raise MediaPreparationError('media_size', SIZE_REPLY)
         if attachment.duration_seconds > MAX_MEDIA_SECONDS:
             raise MediaPreparationError('media_duration', DURATION_REPLY)
+        if is_audio_video(attachment) and await _list_unread(uid):
+            raise MediaPreparationError('media_wait', WAIT_REPLY)
         try:
             data = await adapter.download(attachment)
         except ValueError as error:

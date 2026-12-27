@@ -128,9 +128,11 @@ async def test_the_desktop_service_binds_the_list(monkeypatch):
         monkeypatch.setattr(desktop_backend, name, Mock())
     for name in ('start_metrics_sidecar_server', 'stop_metrics_sidecar_server'):
         monkeypatch.setattr(desktop_backend, name, Mock())
+    monkeypatch.setattr(server_text, 'warm', warm := AsyncMock())
     app = desktop_backend._build_app()
     assert '/v2/realtime/session' in {getattr(route, 'path', '') for route in app.routes}
     async with desktop_backend.lifespan(app):
+        warm.assert_awaited_once_with()
         answer = await desktop_realtime.mint_session(SimpleNamespace(provider='openai'), uid=LISTED)
     assert answer.status_code == 503
 

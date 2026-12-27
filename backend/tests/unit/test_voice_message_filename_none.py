@@ -146,7 +146,7 @@ def _call(upload_file):
         return func(*args, **kwargs)
 
     with patch.object(mod, 'run_blocking', run_blocking), patch.object(
-        mod.server_text, 'refused_async', AsyncMock(return_value=False)
+        mod.server_text, 'refusal_async', AsyncMock(return_value=None)
     ):
         return asyncio.run(mod.transcribe_voice_message(request=request, uid='u1', x_app_platform='ios'))
 
