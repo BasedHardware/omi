@@ -545,6 +545,16 @@ async def test_a_pass_that_leaves_the_queue_alone_counts_nothing(real, monkeypat
     assert real.refusals == [] and 'a' in owed(real.rows) and lines('inside') == before
 
 
+async def test_a_recording_that_has_left_the_queue_is_not_counted_again_with_another_one(real):
+    deleted(real.rows)
+    recording(real.rows, 'a', 0, [(0, DELETED), (400, KEPT)])
+    await settled(real)
+    before = lines('inside')
+    recording(real.rows, 'b', 420, [(0, OTHER)])
+    await settled(real)
+    assert ('a', 'b') in cards(real.rows) and shown(real.rows, OTHER) and lines('inside') == before
+
+
 async def test_a_recording_that_got_words_during_the_save_is_counted_by_the_pass_that_takes_them(real, monkeypatch):
     deleted(real.rows)
     before, commit = lines('inside'), service._commit
