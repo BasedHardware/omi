@@ -24,6 +24,10 @@ type SessionWriter struct {
 	Clock              clock.Clock
 	Count              func(path, operation string, n int)
 	ObserveAmbientText func(seconds float64)
+	// ObserveCaptureText gets the wait from the end of the sound to its words,
+	// and how old the sound was when it arrived. Both are negative or zero for a
+	// phone clock ahead of the server's.
+	ObserveCaptureText func(wait, late time.Duration)
 	// WakeV3 asks for a builder pass after words reach a v3 source. The pending mark is
 	// already stored, so a lost wake waits for Python's sweep.
 	WakeV3 V3Waker
@@ -315,7 +319,7 @@ func relativeConversation(path string) string {
 
 // newScopes collects a write's new speaker scopes, or is nil when nobody observes them.
 func (s SessionWriter) newScopes(row session.Session) map[string]bool {
-	if s.ObserveAmbientText == nil || row.Finish != nil || row.Metadata.UntrustedCapture {
+	if row.Metadata.UntrustedCapture || s.ObserveCaptureText == nil && s.ObserveAmbientText == nil {
 		return nil
 	}
 	return make(map[string]bool)
@@ -335,7 +339,7 @@ func (s SessionWriter) readBoundSession(tx *docstore.Tx, ref docstore.Ref, row s
 	return stored, nil
 }
 
-func (s SessionWriter) observeFlush(chunks []session.Chunk, added map[string]bool, err error) error {
+func (s SessionWriter) observeFlush(row session.Session, chunks []session.Chunk, added map[string]bool, err error) error {
 	if err != nil || len(added) == 0 {
 		return err
 	}
@@ -344,8 +348,12 @@ func (s SessionWriter) observeFlush(chunks []session.Chunk, added map[string]boo
 		if !added["final:batch:"+string(c.Key)] || c.ReceivedAt.IsZero() || now.Before(c.ReceivedAt) {
 			continue
 		}
-		lag := c.ReceivedAt.Sub(partTime(c.CaptureEnd))
-		if lag >= 0 && lag <= 15*time.Minute {
+		captured := partTime(c.CaptureEnd)
+		lag := c.ReceivedAt.Sub(captured)
+		if s.ObserveCaptureText != nil {
+			s.ObserveCaptureText(now.Sub(captured), lag)
+		}
+		if s.ObserveAmbientText != nil && row.Finish == nil && lag >= 0 && lag <= 15*time.Minute {
 			s.ObserveAmbientText(now.Sub(c.ReceivedAt).Seconds())
 		}
 	}
