@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
@@ -46,7 +47,7 @@ ServerConversation _party(String state, {String overview = _gist}) {
   final seconds = short
       ? 19
       : ended
-          ? 739
+          ? 684
           : 786;
   final finish = _start.add(Duration(seconds: seconds));
   return ServerConversation.fromJson({
@@ -77,13 +78,13 @@ ServerConversation _party(String state, {String overview = _gist}) {
         {'id': 's1', 'start': 0.0, 'end': 4.0, 'text': "Let's have Emma's party at the park.", 'is_user': true},
         {
           'id': 's2',
-          'start': 729.0,
-          'end': 734.0,
+          'start': 674.0,
+          'end': 679.0,
           'text': 'How about Saturday at three?',
           'is_user': false,
           'speaker': 'SPEAKER_01'
         },
-        {'id': 's3', 'start': 735.0, 'end': 739.0, 'text': _last, 'is_user': true},
+        {'id': 's3', 'start': 680.0, 'end': 684.0, 'text': _last, 'is_user': true},
       ],
       if (!ended)
         {
@@ -98,7 +99,7 @@ ServerConversation _party(String state, {String overview = _gist}) {
 }
 
 Future<ConversationsV3Provider> _home(WidgetTester tester, ServerConversation item, Brightness theme, Size size,
-    {ServerConversation? Function()? readLive}) async {
+    {ServerConversation? Function()? readLive, Future<List<ServerConversation>> Function()? readRecent}) async {
   final live = item.status == ConversationStatus.in_progress;
   final rows = [
     if (!live) item,
@@ -131,7 +132,14 @@ Future<ConversationsV3Provider> _home(WidgetTester tester, ServerConversation it
     }));
   });
   await v3.refresh();
-  final list = seededHomeConversationProvider(items: rows)..conversationDetailsFetcherOverride = (_) async => item;
+  final list = (readRecent == null
+      ? seededHomeConversationProvider(items: rows)
+      : (ConversationProvider(
+          conversationListFetcher: () async => (items: [...await readRecent(), ...rows], ok: true),
+          isSignedIn: () => true)
+        ..conversations = rows
+        ..groupConversationsByDate()))
+    ..conversationDetailsFetcherOverride = (_) async => item;
   final apps = AppProvider();
   final detail = ConversationDetailProvider(
       fetchEnabledSummaryApps: () async => [],
@@ -273,14 +281,14 @@ void main() {
     });
   });
 
-  testWidgets('a remote gist waits for five quiet seconds on the live clock', (tester) async {
-    var now = _start.add(const Duration(minutes: 12, seconds: 23));
+  testWidgets('a gist waits out the quiet minute on the live clock', (tester) async {
+    var now = _start.add(const Duration(minutes: 12, seconds: 13));
     final oldNow = LiveRunningLength.now;
     LiveRunningLength.now = () => now;
     addTearDown(() => LiveRunningLength.now = oldNow);
     await withClock(Clock(() => now), () async {
       await _home(tester, _party('1-ended'), Brightness.light, _full);
-      expect(find.text('Listening · 12m 23s'), findsOneWidget);
+      expect(find.text('Listening · 12m 13s'), findsOneWidget);
       now = now.add(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 1));
       expect(find.text(_gist), findsOneWidget);
@@ -322,6 +330,47 @@ void main() {
       await tester.pump();
       expect(tester.getRect(row), bounds);
       expect(find.text(_title), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  testWidgets('a closed card stays in place until the list has its finished row', (tester) async {
+    await withClock(Clock.fixed(_start.add(const Duration(minutes: 16, seconds: 30))), () async {
+      ServerConversation? item = _party('1-ended');
+      final answer = Completer<List<ServerConversation>>();
+      final provider =
+          await _home(tester, item, Brightness.light, _full, readLive: () => item, readRecent: () => answer.future);
+      final row = find.byKey(const ValueKey('party'));
+      final bounds = tester.getRect(row);
+      item = null;
+      await provider.refresh();
+      await tester.pump();
+      await tester.pump();
+      expect(tester.getRect(row), bounds, reason: 'the list has not answered yet');
+      expect(find.text(_title), findsOneWidget);
+      expect(find.text('Writing summary…'), findsOneWidget);
+      answer.complete([_party('3b-finished')]);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('🎂'), findsOneWidget);
+      expect(find.text(_title), findsOneWidget);
+      expect(tester.getRect(row), bounds);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 30)); // The list's own follow-up timer.
+    });
+  });
+
+  testWidgets('a closed card the list does not have goes away', (tester) async {
+    await withClock(Clock.fixed(_start.add(const Duration(minutes: 16, seconds: 30))), () async {
+      ServerConversation? item = _party('1-ended');
+      final provider =
+          await _home(tester, item, Brightness.light, _full, readLive: () => item, readRecent: () async => []);
+      item = null;
+      await provider.refresh();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(_title), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   });

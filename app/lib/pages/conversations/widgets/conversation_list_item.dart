@@ -767,6 +767,9 @@ class _ConversationListItemState extends State<ConversationListItem> {
   /// The same length the detail page shows (`OmiDuration.compact`, hub audit #15).
   bool get _isLive => conversationIsLiveIn(context, widget.conversation);
 
+  /// Just under the server's quiet minute, so a gist is never held back by a clock a few seconds off.
+  static const _gistQuiet = Duration(seconds: 50);
+
   String? _livePreview(BuildContext context, ServerConversation conversation, String duration,
       {required bool unnamed}) {
     if (unnamed) {
@@ -777,12 +780,13 @@ class _ConversationListItemState extends State<ConversationListItem> {
       return latest == null ? null : [if (duration.isNotEmpty) duration, latest].join(' · ');
     }
 
-    // The server clears the gist on new words. This phone can hear them before the next
-    // live poll. Only its own recording can override the server's last-word clock.
+    // The server clears the gist when new words land and writes the next one after a quiet
+    // minute. This phone can hear speech sooner, so its own recording can hide the gist first.
+    // It stays hidden for that minute: a pause between two sentences must not bring it back.
     final end = conversation.finishedAt;
     final overview = conversation.structured.overview.trim();
     if (overview.isEmpty || end == null) return null;
-    final cutoff = LiveRunningLength.now().subtract(const Duration(seconds: 5));
+    final cutoff = LiveRunningLength.now().subtract(_gistQuiet);
     if (end.isAfter(cutoff)) return null;
     final capture = context.read<CaptureProvider?>();
     if (capture != null && capture.capturesLiveWindow(conversation) && capture.heardSpeechSince(cutoff)) return null;

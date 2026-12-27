@@ -1055,6 +1055,7 @@ void main() {
       await home.conversationsV3.refresh();
       await tester.pump();
       await tester.pump();
+      await tester.pump(); // The closed card stays until the list has answered.
       return home;
     }
 
@@ -1473,6 +1474,7 @@ void main() {
       await home.conversationsV3.refresh();
       await tester.pump();
       await tester.pump();
+      await tester.pump(); // The closed card stays until the list has answered.
       final sample = find.byKey(const ValueKey('home_sample_conversation_row'));
       expect(_placeholder, findsOneWidget);
       expect(sample, findsOneWidget);
@@ -1498,6 +1500,7 @@ void main() {
       await home.conversationsV3.refresh();
       await tester.pump();
       await tester.pump();
+      await tester.pump(); // The closed card stays until the list has answered.
       return home;
     }
 
@@ -1547,6 +1550,7 @@ void main() {
       await home.conversationsV3.refresh();
       await tester.pump();
       await tester.pump();
+      await tester.pump(); // The closed card stays until the list has answered.
       return home;
     }
 
@@ -2399,6 +2403,21 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('Launch checklist'), findsOneWidget);
       expect(find.text('Listening · 20m 0s'), findsOneWidget);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('a pendant that keeps listening gets a new row above the conversation that just closed', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      final closed = find.byKey(const ValueKey('live-1'));
+      home.liveOpen = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      expect(_placeholder, findsOneWidget);
+      expect(find.descendant(of: closed, matching: find.text('Launch checklist')), findsOneWidget);
+      expect(find.descendant(of: closed, matching: find.text('Writing summary…')), findsOneWidget);
+      expect(tester.getTopLeft(closed).dy, greaterThanOrEqualTo(tester.getBottomLeft(_placeholder).dy));
       await _dispose(tester, home);
     });
   });

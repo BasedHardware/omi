@@ -220,6 +220,10 @@ class _ConversationsPageState extends State<ConversationsPage>
   int? _v3ProcessingSignature;
   String? _v3LiveId;
   DateTime? _v3LiveCreatedAt;
+
+  /// The named conversation that just left the live slot, and whose account it is. Home lists it as
+  /// being written until the list read that brings its own row has answered.
+  (String, ServerConversation)? _lastLive;
   DateTime? _v3EventRefreshAt;
 
   // Reliability experiment instant_live_text: while an End hides the live row, the phone's own
@@ -380,7 +384,12 @@ class _ConversationsPageState extends State<ConversationsPage>
     if (previousLive != null && previousLive != liveId && v3.finishRow == null) {
       // The closed conversation was created when it opened, possibly hours ago: start there
       // (at most a day back; a longer one is picked up by the next full read).
-      unawaited(_refreshRecentV3Rows(touched: [if (previousLiveCreatedAt != null) previousLiveCreatedAt]));
+      unawaited(
+          _refreshRecentV3Rows(touched: [if (previousLiveCreatedAt != null) previousLiveCreatedAt]).whenComplete(() {
+        if (mounted && _lastLive?.$2.id == previousLive && v3.live?.id != previousLive) {
+          setState(() => _lastLive = null);
+        }
+      }));
     }
   }
 
@@ -864,10 +873,22 @@ class _ConversationsPageState extends State<ConversationsPage>
       if (ids.every(capture.hasClosedServerRecording)) return true;
       return verified != null && !capture.hasClosedServerRecording(verified) && !ids.contains(verified);
     });
-    final liveRemoved = live != null &&
-        (live.discarded ||
-            convoProvider.memoriesToDelete.containsKey(live.id) ||
-            SharedPreferencesUtil().isConversationDeleteConfirmed(live.id));
+    final uid = SharedPreferencesUtil().uid;
+    if (live != null) {
+      _lastLive = live.structured.title.trim().isEmpty ? null : (uid, live);
+    } else if (_lastLive?.$1 != uid || v3?.finishRow != null) {
+      _lastLive = null;
+    }
+    bool removed(ServerConversation row) =>
+        row.discarded ||
+        convoProvider.memoriesToDelete.containsKey(row.id) ||
+        SharedPreferencesUtil().isConversationDeleteConfirmed(row.id);
+    final liveRemoved = live != null && removed(live);
+    // Between the live slot emptying and the list catching up, the closed card must not blink away.
+    final closed = live == null ? _lastLive?.$2 : null;
+    final closing = !defaultView || closed == null || removed(closed)
+        ? null
+        : ServerConversation.fromJson({...closed.toJson(), 'status': 'processing', 'tile_state': 'writing'});
 
     // The finish row after End, until the server's own row for it is visible on Home or it settles.
     final manualFinish = v3?.finishRow;
@@ -913,7 +934,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     final now = clock.now();
     final model = buildHome(HomeInputs(
       now: now,
-      listed: [...listedNow, ...processing],
+      listed: [...listedNow, ...processing, if (closing != null) closing],
       showFiltered: convoProvider.showDiscardedConversations,
       defaultView: defaultView,
       live: liveRemoved ? null : live,
@@ -1013,8 +1034,9 @@ class _ConversationsPageState extends State<ConversationsPage>
     // The sample conversation: drawn here only, never a conversation in any provider or count.
     final sampleUid = SharedPreferencesUtil().uid;
     var sampleRetired = HomeSampleConversation.retired(sampleUid);
-    final hasConversationRow =
-        model.rows.any((r) => r is HomeConversationRow || r is HomeLockedRow || r is HomeOlderNotesRow);
+    // A closing card does not count: the server may still drop it as too short.
+    final hasConversationRow = model.rows.any((r) =>
+        (r is HomeConversationRow && r.conversation.id != closing?.id) || r is HomeLockedRow || r is HomeOlderNotesRow);
     _hasConversationRow = defaultView && !convoProvider.hasActiveHomeFilter ? hasConversationRow : null;
     if (!sampleRetired && hasConversationRow) {
       // A real conversation is on Home: the sample is gone for good on this account. The list alone does
