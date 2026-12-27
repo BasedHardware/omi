@@ -3361,12 +3361,13 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
                 writers.settle_backfill_processing,
                 uid,
                 row['id'],
+                token=token,
                 failed=failed,
                 max_attempts=BACKFILL_NOTES_ATTEMPTS,
             )
         finally:
             await run_blocking(db_executor, leases.release, uid, 'summary-' + row['id'], token)
-        counts[{'settled': 'processed', 'absent': 'processed', 'failed': 'failed', 'retry': 'retry'}[outcome]] += 1
+        counts['processed' if outcome in ('settled', 'absent') else outcome] += 1
 
     for start in range(0, len(rows), concurrency):
         if (

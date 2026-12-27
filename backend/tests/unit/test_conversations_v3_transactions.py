@@ -2056,7 +2056,8 @@ def test_processing_writers_refuse_foreign_snapshot(strict, monkeypatch, engine)
     assert not writers.fail_processing(uid, cid, token, 1, firestore_client=strict)
     assert not writers.settle_processing(uid, cid, token, 1, AT, notes=True, firestore_client=strict)
     assert (
-        writers.settle_backfill_processing(uid, cid, failed=True, max_attempts=1, firestore_client=strict) == 'absent'
+        writers.settle_backfill_processing(uid, cid, token=token, failed=True, max_attempts=1, firestore_client=strict)
+        == 'absent'
     )
     with pytest.raises(service.Conflict, match='summary_source_changed'):
         writers.store_summary(uid, cid, token, 1, {'title': 'Synthetic'}, AT, firestore_client=strict)

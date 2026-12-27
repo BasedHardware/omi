@@ -705,8 +705,9 @@ def test_backfill_notes_marker_settles_parks_or_fails(strict, failed, attempts, 
         'v3_backfill_attempts': attempts,
         'transcript_segments': [{'text': 'x'}],
     }
+    token = leases.acquire('synthetic', 'summary-w', firestore_client=strict)
     outcome = writers.settle_backfill_processing(
-        'synthetic', 'w', failed=failed, max_attempts=3, firestore_client=strict
+        'synthetic', 'w', token=token, failed=failed, max_attempts=3, firestore_client=strict
     )
     assert outcome == expected
     row = strict.rows[path]
@@ -748,7 +749,7 @@ async def test_drain_runs_live_notes_and_settles_each_row(direct, monkeypatch):
     monkeypatch.setattr(service, '_process_leased', process)
     settled = []
 
-    def settle(uid, cid, *, failed, max_attempts):
+    def settle(uid, cid, *, token, failed, max_attempts):
         settled.append((cid, failed))
         return 'retry' if failed else 'settled'
 
@@ -1708,7 +1709,7 @@ async def test_slow_notes_admission_spends_one_backfill_retry(direct, strict, mo
 
         await asyncio.to_thread(dispatch)
 
-    def settle(uid, cid, *, failed, max_attempts):
+    def settle(uid, cid, *, token, failed, max_attempts):
         settled.append((cid, failed))
         return 'retry' if failed else 'settled'
 
@@ -2162,3 +2163,35 @@ def test_backfill_claim_skips_work_settled_since_scan(backfill_card):
     assert token
     assert writers.begin_processing(uid, scanned, token) is False
     assert ref.get().to_dict() == before
+
+
+@pytest.mark.asyncio
+async def test_expired_backfill_worker_cannot_fail_successor(direct, backfill_card, monkeypatch):
+    uid, ref = backfill_card
+    ref.set(
+        legacy(
+            'c',
+            AT,
+            40,
+            v3_derived=True,
+            backfilled=True,
+            v3_backfill_process_pending=True,
+            v3_backfill_attempts=service.BACKFILL_NOTES_ATTEMPTS - 1,
+        )
+    )
+
+    async def lose_lease(uid, row, token):
+        key = 'summary-c'
+        later = datetime.now(timezone.utc) + timedelta(seconds=leases.LEASE_SECONDS + 1)
+        successor = leases.acquire(uid, key, now=later)
+        assert successor and successor != token
+        assert writers.begin_processing(uid, row, successor) is True
+        raise service.Conflict('lease_lost')
+
+    monkeypatch.setattr(service, '_process_leased', lose_lease)
+    counts = await service.drain_backfill(uid, deadline=float('inf'))
+
+    current = ref.get().to_dict()
+    assert current['v3_backfill_process_pending'] and current['v3_process_pending']
+    assert current['tile_state'] == 'writing'
+    assert counts['remaining'] == 1 and counts['failed'] == 0
