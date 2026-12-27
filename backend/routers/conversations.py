@@ -233,6 +233,7 @@ from utils.retrieval.tools.calendar_tools import get_google_calendar_event
 from utils.retrieval.tools.google_utils import refresh_google_token
 from utils.conversations.location import resolve_geolocation
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
+from utils.observability import transcript_omissions
 from utils.observability.fallback import record_fallback
 from utils.conversations import history_gate, paid_lock_recovery
 from utils.conversations import enrichment_owed_log
@@ -269,7 +270,7 @@ from utils.conversations.v3 import service as v3_service
 from utils.conversations.v3 import sync_repeats as v3_sync_repeats
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
-from database import conversations_v3_live, conversations_v3_processing
+from database import conversations_v3_live, conversations_v3_processing, early_name_budget
 from utils.conversations import list_page_headers, list_telemetry
 
 router = APIRouter()
@@ -290,6 +291,8 @@ def get_live_conversation(
     '/v1/conversations/live/preview', response_model=ConversationsLiveResponse, response_model_exclude_unset=True
 )
 def get_live_preview(uid: str = Depends(auth.get_current_user_uid_readonly)):
+    if not early_name_budget.allow_poll():
+        return {'v3': False, 'conversation': None}
     return _live_response(uid)
 
 
@@ -1830,6 +1833,7 @@ def get_conversations(
     home_cutoff_at = None
     audit_cutoff_at = None
 
+    @transcript_omissions.reader('home')
     def read_page():
         nonlocal read_mode, home_cutoff_at, audit_cutoff_at
         v3_home = default_home and conversations_v3_enabled(uid) and not v3_intake_held_out(uid)

@@ -29,6 +29,10 @@ type Polls struct {
 	StageEdit              func(*docstore.Tx, string, string, row, time.Time) error
 	Allowed                func(docstore.TenantReadTx, string, row) (bool, error)
 	RefusePaidLock         func()
+	SubscriptionLaunch     time.Time
+	LegacyUnlaunched       func(string) bool // Only Python replay supplies the pre-launch policy.
+	SupportCredit          bool
+	usage                  usageSettings
 	Hidden                 func(docstore.TenantReadTx, convwrite.Edit, string, row, time.Time) bool
 	History                func(context.Context, apix.Call) (string, bool)
 	Reviewers              map[string]bool
@@ -116,11 +120,38 @@ func (s *Polls) noteBeta(ctx context.Context, c docstore.Live, beta bool) (bool,
 	return beta || ok && now.Sub(seen) < 120*time.Second, nil
 }
 
+// backend/database/early_name_budget.py owns these numbers and spends from the same counter.
+const (
+	previewPrefix = "rl:early-name:v1:polls:"
+	previewUSD    = "0.000004"
+	previewsUSD   = "1.0"
+	previewTake   = `
+local key = ARGV[1] .. math.floor(tonumber(redis.call('TIME')[1]) / 86400)
+local spent = tonumber(redis.call('GET', key)) or 0
+if spent + tonumber(ARGV[2]) > tonumber(ARGV[3]) then return false end
+redis.call('INCRBYFLOAT', key, ARGV[2])
+redis.call('EXPIRE', key, 172800)
+return key
+`
+)
+
+// allowPreview pays for one Mac or web poll. Without an answer the caller keeps its ordinary list.
+func (s *Polls) allowPreview(ctx context.Context) bool {
+	if s.Redis == nil {
+		return false
+	}
+	day, err := s.Redis.Do(ctx, "EVAL", previewTake, "0", previewPrefix, previewUSD, previewsUSD)
+	return err == nil && !day.Nil
+}
+
 // Live checks the holdout only when a complete scan found no active window.
 func (s *Polls) Live(ctx context.Context, c apix.Call, beta, refresh bool) (bool, map[string]any, error) {
 	uid, now := c.Tenant(), s.Clock.Now()
 	var err error
 	capable := false
+	if !refresh && !s.allowPreview(ctx) {
+		return false, nil, nil
+	}
 	if refresh {
 		beta, err = s.noteBeta(ctx, c, beta)
 		if err != nil {

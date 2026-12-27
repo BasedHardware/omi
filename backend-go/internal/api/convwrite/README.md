@@ -6,22 +6,50 @@ Analytics and share recipients use Firebase-only authentication per the route ma
 Keep this unit out of serving allowlists. The separate legacy `Unit` and its 15 policies are exercised by
 `TestPolicies` and `TestValidation` (see [design](../../../docs/ports/convwrite/DESIGN.md)).
 
-**Traffic blocker** — capped plans need the transcription allowance resolver.
-For a locked note, only active paid plans with unlimited transcription can
-recover access. Go returns the recovery 503 before any write for capped
-plans, even when the user supplies their own key. The refusal increments
+## Locked conversations
+
+The six by-ID actions use Python's `PaidLockRecovery.eligible` decision.
+Only active paid plans can restore access. Trial dates are display metadata.
+Unlimited plans skip usage. Plus requires strictly fewer than the catalog's
+monthly transcription seconds. Neither own keys nor support credit qualify.
+Deferred, exhausted, inactive and free rows stay locked (402). Unreadable
+usage returns 503 and increments
 `omi_apid_conversation_read_refused_total{route="convwrite",reason="paid_lock_heal"}`.
-Inactive, free and missing plans keep the 402.
+
+Selecting this unit requires a valid `SUBSCRIPTION_LAUNCH_DATE`. Route
+discovery opens no dependencies and needs no date. Only the Python replay
+exercises legacy dispatch behavior for missing or invalid dates. Before
+selection, check the date, monthly read percentages and epoch against the
+incumbent. A future date means subscriptions have not launched.
+
+The billing month and inclusive launch day use UTC. When enabled by
+`FIRESTORE_READ_LEVERS`, the reader checks `usage_month_cache` with the
+owner, database, month, cutoff, generation and writer fence. On a miss
+it reads `monthly_usage_totals/YYYY-MM` if `usage_month_total` is enabled
+and `FSR_USAGE_MONTH_TOTAL_EPOCH` is valid. A ready projection supplies
+the full month or the daily counters from the launch day. Unavailable
+projections (absent, unready, wrong epoch or invalid shape) use a complete
+hourly scan. A failed durable read or invalid final seconds returns 503.
+Go leaves cache fills and fenced projection rebuilds to Python.
+
+The existing hourly_usage index covers equality on year and month and
+ascending id. After exhaustion, a retained support grant can require
+earlier UTC months. Those use full-month totals without a launch cutoff.
+A readable credit balance never restores access to a locked conversation.
+No new secret, Postgres grant or update path is needed.
 
 ## Recorded effects
 
 Reads below count Firestore documents for the single-result fixtures, including
 the request gate. The replay checks the Python read ceiling and write count
-separately on every request. Four title cases use `expect_go` to assert a 503
-and no Firestore or Redis changes where Python returns 200 (below the cap)
-or 402 (at the cap, above it, or out of credit with a user-supplied key).
-Failed and invalid usage reads already return 503 in Python. These routes have no client
-paging parameters.
+separately on every request. `TestConversationActionsPython` accepts no
+response overrides. A locked Plus title with one hourly row costs 10 / 16
+reads below the cap, 7 / 10 at or above it and 7 / 8 for a malformed string.
+With a ready projection the recorded title costs 10 / 15 reads below
+the cap and 7 / 9 above, including a month with 696 hourly rows. The
+cache hit costs 6 / 8, an unready projection with an hourly fallback
+8 / 16, and the earlier support-credit month 9 / 16. These routes
+have no client paging parameters.
 
 | Action | Go / Python reads | Source and downstream effects |
 | --- | --- | --- |

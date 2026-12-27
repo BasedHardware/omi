@@ -1258,8 +1258,7 @@ def build(
     if window['finished']:
         row.pop(policy.LIVE_SUMMARY_FIELD, None)
         if policy.EARLY_NAME in row:
-            # Keep only the latency stamp on the finished card.
-            row[policy.EARLY_NAME] = {k: v for k, v in row[policy.EARLY_NAME].items() if k == 'first_at'}
+            row[policy.EARLY_NAME] = policy.closed_name(row[policy.EARLY_NAME])
     elif live_title_enabled() and all(policy.name_allowed(recordings.get(rid, {})) for rid in row['v3_recording_ids']):
         policy.plan_name(row, recordings)
     row.pop('updated_at', None)

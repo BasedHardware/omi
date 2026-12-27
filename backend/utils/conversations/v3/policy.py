@@ -202,15 +202,12 @@ def plan_name(row, recordings=None):
     row[EARLY_NAME] = state
 
 
-def early_name_missed(before, row):
-    """An open conversation had its quiet minute and ended without ever getting an early name."""
-    state = (before or {}).get(EARLY_NAME) or {}
-    if row.get('status') == 'in_progress' or 'first_at' in state or not live_title_candidate(before or {}):
-        return False
-    wake = state.get('wake')
-    return bool(
-        state.get('attempt') or state.get('after') or (wake and wake[1] < datetime.now(timezone.utc).timestamp())
-    )
+def closed_name(state):
+    """A finished card keeps when its name was due and when it came. A wake that came due unanswered counts too."""
+    kept = {k: v for k, v in state.items() if k in ('first_due', 'first_at')}
+    if state.get('wake') and state['wake'][1] <= datetime.now(timezone.utc).timestamp():
+        kept.setdefault('first_due', state['wake'][1])
+    return kept
 
 
 def live_summary_target(row):

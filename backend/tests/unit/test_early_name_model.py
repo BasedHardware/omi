@@ -32,6 +32,13 @@ def spent(client):
     return sum(float(client.get(key)) for key in client.keys(early_name_budget.DAY_PREFIX + '*'))
 
 
+def test_polls_have_their_own_limit(monkeypatch, redis):
+    monkeypatch.setattr(early_name_budget, 'POLLS_USD', 2.5 * early_name_budget.POLL_USD)
+    assert [early_name_budget.allow_poll() for _ in range(3)] == [True, True, False]
+    assert not spent(redis) and early_name_budget.reserve(0.1)
+    assert early_name_budget.DAILY_USD + early_name_budget.POLLS_USD <= 9.5
+
+
 def test_the_daily_limit_stops_calls(monkeypatch, gateway):
     monkeypatch.setattr(early_name_budget, 'DAILY_USD', 0.0)
 

@@ -252,8 +252,11 @@ after quiet without moving the paid word count.
 `GET /v1/conversations/live` and `GET /v1/conversations/live/preview` expose the open title
 and project the current gist into `structured.overview` only for matching revisions.
 Preview reads existing admission without renewing it. The gist stays separate from stored notes.
-`database/early_name_budget.py` stops tasks and model calls at $9 per UTC day, across all processes. A
-call reserves its largest cost first. Without an answer from Redis no early name is made.
+`database/early_name_budget.py` holds two limits per UTC day, shared by all processes: $8.50 for names and
+$1 for preview polls (Python and Go). A task is paid before it is created and again for each retry. A model
+call reserves its largest cost first. Past the poll limit the preview answers like an account without v3,
+so Mac and web keep their ordinary list. Without an answer from Redis both limits count as reached.
+A finished card keeps `first_due` (its first quiet deadline) and `first_at` (its first early name).
 An owner edit wins. The final outline can correct a draft on a cache miss.
 
 See the [rollout note](changes/2026-12-27-early-recording-names.md).

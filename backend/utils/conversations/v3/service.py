@@ -1281,8 +1281,6 @@ async def _after_projection(
             wake = (row.get(policy.EARLY_NAME) or {}).get('wake')
             if wake and policy.live_title_candidate(row):
                 await _wake_early_name(uid, row['id'], wake)
-            elif policy.early_name_missed(existing.get(row['id']), row):
-                metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('missed').inc())
     return unscheduled
 
 

@@ -270,27 +270,30 @@ def test_the_same_open_row_always_plans_the_same_wake(strict, card):
     assert row == strict.rows[path(CID)]
 
 
-def test_missed_names_are_counted_once():
-    before = make_card()
-    done = {**before, 'status': 'completed'}
-    assert policy.early_name_missed(before, done)
-    assert not policy.early_name_missed(before, before)
-    assert not policy.early_name_missed(done, done)
-    assert not policy.early_name_missed(None, done)
-    assert not policy.early_name_missed({**before, 'user_title': 'Typed'}, done)
-    named = {**before, policy.EARLY_NAME: {**before[policy.EARLY_NAME], 'first_at': 1}}
-    assert not policy.early_name_missed(named, done)
-    later = {**before, policy.EARLY_NAME: {'wake': [1, datetime.now(timezone.utc).timestamp() + 60]}}
-    assert not policy.early_name_missed(later, done)
+def test_a_finished_card_keeps_when_its_name_was_due_and_came():
+    due = make_card()[policy.EARLY_NAME]['wake'][1]
+    assert policy.closed_name({'wake': [1, due]}) == {'first_due': due}
+    named = {'first_due': 5, 'first_at': 6, 'wake': [2, due], 'ciphertext': 'x', 'sources': []}
+    assert policy.closed_name(named) == {'first_due': 5, 'first_at': 6}
+    assert policy.closed_name({'after': due}) == {}
+    # Ended by hand before the quiet minute was over: no name was due.
+    assert policy.closed_name({'wake': [1, due + 3600]}) == {}
 
 
 @pytest.mark.asyncio
-async def test_the_daily_limit_stops_tasks(strict, card, monkeypatch, redis):
+async def test_the_daily_limit_stops_new_tasks_and_retries(strict, card, monkeypatch, redis):
     task, calls = card
+    sent = []
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.invalid')
+    monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **options: sent.append(args))
+    wake = [task.revision, task.due]
+    triggers.enqueue_early_name(UID, CID, wake)
+    assert len(sent) == 1 and spent(redis) == pytest.approx(early_name_budget.TASK_USD)
     monkeypatch.setattr(early_name_budget, 'DAILY_USD', 0.0)
     before = deepcopy(strict.rows)
-    await tasks.early_name(task)
-    assert not calls and strict.rows == before and not spent(redis)
+    triggers.enqueue_early_name(UID, CID, wake)
+    await tasks.early_name(task, 1)
+    assert len(sent) == 1 and not calls and strict.rows == before
 
 
 @pytest.mark.asyncio

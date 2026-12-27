@@ -22,7 +22,7 @@ from config.conversations_v3 import (
     v3_intake_held_out,
     wake_coalesce_cohort,
 )
-from database import conversations_v3 as store
+from database import conversations_v3 as store, early_name_budget
 from database.helpers import set_data_protection_level
 from utils.cloud_tasks import enqueue_named_task
 from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics, wake_attribution
@@ -304,6 +304,10 @@ def enqueue(
 
 
 def enqueue_early_name(uid, cid, wake):
+    if not early_name_budget.reserve(early_name_budget.TASK_USD):
+        # The row keeps its wake. The next pass asks again.
+        metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('budget').inc())
+        return
     revision, due = wake
     digest = hashlib.sha256(f'{uid}\0{cid}\0{revision}\0{due}'.encode()).hexdigest()
     created = enqueue_named_task(

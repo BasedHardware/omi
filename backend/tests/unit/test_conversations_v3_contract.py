@@ -1385,7 +1385,11 @@ def test_preview_is_a_live_read_without_admission(monkeypatch):
     assert route.endpoint is routes.get_live_preview
     monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda *_: pytest.fail('capability'))
     monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda *_: pytest.fail('beta'))
+    monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: True)
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: False)
+    assert route.endpoint('u') == {'v3': False, 'conversation': None}
+    monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: False)
+    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: pytest.fail('read past the limit'))
     assert route.endpoint('u') == {'v3': False, 'conversation': None}
 
 
@@ -1418,6 +1422,7 @@ def test_live_overview_is_only_the_encrypted_gist_for_current_words(monkeypatch,
     client = Mock()
     client.get_all.return_value = [Mock(id='source', to_dict=lambda: source)]
     monkeypatch.setattr(routes.conversations_v3_live, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: True)
     _serve_live(monkeypatch, {'row': row})
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
 

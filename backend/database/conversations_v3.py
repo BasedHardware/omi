@@ -4269,6 +4269,7 @@ def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False
                 tx.update(ref, {policy.EARLY_NAME: state})
                 return {}
             state['attempt'] = [revision, words]
+            state.setdefault('first_due', due)
             tx.update(ref, {policy.EARLY_NAME: state})
             return {'attempt': state['attempt'], 'transcript': transcript}
         if refund:
