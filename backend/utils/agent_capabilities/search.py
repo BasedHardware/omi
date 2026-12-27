@@ -4,7 +4,7 @@ from collections import Counter
 
 from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
-from database import dream_history, vector_db
+from database import conversation_markers, dream_history, vector_db
 from models.agent_refs import base_ref, canonical_collection
 from utils.agent_capabilities import reads as dream_reads
 from utils.conversations.search import keyword_search_conversation_ids
@@ -122,19 +122,25 @@ class OwnerSearch:
     async def read(self, ref):
         return await run_blocking(db_executor, dream_reads.read_record, self.uid, base_ref(ref))
 
-    async def hydrate(self, ref, request):
+    async def _marked(self, collection, ids):
+        if collection != 'conversations' or not ids:
+            return set()
+        return await run_blocking(db_executor, conversation_markers.deleted_ids, self.uid, ids, batch_get=True)
+
+    async def hydrate(self, ref, request, *, checked=()):
         return await run_blocking(
             db_executor,
             dream_reads.preview_record,
             self.uid,
             base_ref(ref),
             need_speakers=bool(request.person_ref),
+            _checked=checked,
         )
 
-    async def _projected(self, ref, request):
+    async def _projected(self, ref, request, checked):
         person_id = base_ref(request.person_ref).partition('/')[2] if request.person_ref else None
         try:
-            full = await self.hydrate(ref, request)
+            full = await self.hydrate(ref, request, checked=checked)
         except Exception as error:
             # A missing, hidden, or locked row is unavailable. A transient store
             # fault fails the path so the search is incomplete and can be retried.
@@ -238,12 +244,14 @@ class OwnerSearch:
                         )
                         if not ids:
                             break
+                        marked = await self._marked(collection, ids)
+                        checked = set(ids) - marked
                         short = len(ids) < 40
                         for key in ids:
                             examined += 1
                             after = key
                             ref = collection + '/' + key
-                            row = await self._projected(ref, request)
+                            row = None if key in marked else await self._projected(ref, request, checked)
                             if row is None:
                                 counts['unavailable'] += 1
                                 continue
@@ -257,6 +265,12 @@ class OwnerSearch:
                     history_cursor = after if examined else None
                 visited = 0
                 page = refs[:40]
+                checked = [ref.partition('/')[2] for ref in page] if history_cursor is None else []
+                marked = await self._marked(collection, checked)
+                checked = set(checked) - marked
+                if marked:
+                    counts['unavailable'] += len(marked)
+                    page = [ref for ref in page if ref.partition('/')[2] not in marked]
                 for index, ref in enumerate(page):
                     visited += 1
                     if history_cursor is None and (
@@ -265,7 +279,7 @@ class OwnerSearch:
                     ):
                         cursors[collection] = ref.partition('/')[2]
                     if history_cursor is None:
-                        row = await self._projected(ref, request)
+                        row = await self._projected(ref, request, checked)
                         if row is None:
                             counts['unavailable'] += 1
                             continue

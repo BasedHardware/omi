@@ -1,0 +1,61 @@
+"""Dream reads and pages respect conversations with a delete record."""
+
+import pytest
+
+from database import conversation_markers
+from models.agent_tools import Search
+from utils.agent_capabilities import reads, search
+
+
+@pytest.fixture
+def records(monkeypatch):
+    batches = []
+
+    def check(uid, keys, **kwargs):
+        batches.append(list(keys))
+        return set(keys) & {'marked', 'alias'}
+
+    def snapshot(uid, key, **kwargs):
+        return {
+            'id': {'other': 'alias', 'linked': 'marked'}.get(key, key),
+            'status': 'completed',
+            'structured': {'title': 'Synthetic'},
+        }
+
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', check)
+    monkeypatch.setattr(reads.conversations, 'get_conversation_raw_snapshot', snapshot)
+    monkeypatch.setattr(reads.conversations, 'is_visible_conversation', lambda row: True)
+    monkeypatch.setattr(reads.conversations, 'decode_transcript_segments_verified', lambda *a: pytest.fail('decoded'))
+    return batches
+
+
+@pytest.mark.parametrize('key', ['marked', 'other'])
+def test_preview_and_full(records, key):
+    assert reads.preview_record('owner', 'conversations/' + key) is None
+    assert reads.read_record('owner', 'conversations/' + key) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('query', ['Synthetic', ''])
+async def test_page(records, monkeypatch, query):
+    ids = ['marked', 'ok', 'other', 'linked']
+    monkeypatch.setattr(search, 'keyword_search_conversation_ids', lambda **kw: ids)
+    monkeypatch.setattr(search.dream_history, 'history_page', lambda *a, **kw: ids)
+    result = await search.OwnerSearch('owner').search(Search(query=query, collections=['conversations'], limit=4))
+    assert [item['ref'] for item in result['results']] == ['conversations/ok']
+    assert records == [ids, ['alias'], ['marked']]
+
+
+@pytest.mark.asyncio
+async def test_failed_check(records, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise conversation_markers.MarkerReadUnavailable()
+
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', unavailable)
+    monkeypatch.setattr(search, 'keyword_search_conversation_ids', lambda **kw: ['ok'])
+    with pytest.raises(conversation_markers.MarkerReadUnavailable):
+        reads.preview_record('owner', 'conversations/ok')
+    with pytest.raises(conversation_markers.MarkerReadUnavailable):
+        reads.read_record('owner', 'conversations/ok')
+    result = await search.OwnerSearch('owner').search(Search(query='Synthetic', collections=['conversations']))
+    assert not result['results'] and not result['complete']

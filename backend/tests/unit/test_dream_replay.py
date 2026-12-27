@@ -24,6 +24,11 @@ from utils.dream_harness_transport import MAIN_LANE, input_bytes
 from utils.llm.shaped_agent import Turn
 
 
+@pytest.fixture(autouse=True)
+def no_conversation_markers(monkeypatch):
+    monkeypatch.setattr(dream_search.conversation_markers, 'deleted_ids', lambda *args, **kwargs: set())
+
+
 @pytest.mark.parametrize(
     'kind,fields',
     [
@@ -250,7 +255,7 @@ def test_hunt_finds_90_summary_typos_resubmits_and_applies_25_with_exact_undo(ru
 
     monkeypatch.setattr(dream_tools, 'proposal_record', lambda uid, ref, snapshot: lookup(ref))
 
-    async def read(source, ref, request=None):
+    async def read(source, ref, request=None, *, checked=()):
         assert source.uid == UID
         return lookup(ref)
 
@@ -433,7 +438,7 @@ def test_heavy_budget_reads_past_large_and_unreadable_search_hits(runtime, monke
 
     monkeypatch.setattr(dream_tools, 'proposal_record', lambda uid, ref, snapshot: lookup(ref))
 
-    async def load(source, ref, request=None):
+    async def load(source, ref, request=None, *, checked=()):
         assert source.uid == UID
         return lookup(ref)
 
