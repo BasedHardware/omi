@@ -12,6 +12,7 @@ from typing import Any, Iterator, List, Optional, Tuple
 from uuid import uuid4
 
 from google.api_core.exceptions import Aborted, FailedPrecondition, InvalidArgument, NotFound
+from google.cloud import firestore
 
 from config.parked_conversations import parked_terminal_status_enabled
 from database import _client, conversation_batch_purge_jobs
@@ -452,6 +453,11 @@ def accept_deletion(
         )
         if not tombstone_exists:
             payload = _tombstone_payload(conversation_id, row, voices_too, sources=seen, unused_recording=unused)
+            # Only a new request can opt into tracing recordings. Retries have no stable tap identifier.
+            if voices_too and expected_exists and not row.get('deleted'):
+                payload['voice_sources'] = True
+                scope = DeleteScope.EVERYTHING if arm_erasure else DeleteScope.CONVERSATION
+                payload['voice_scope'] = scope.value
             if condition is not None:
                 payload['owner_delete'] = condition.receipt()
             if legal_hold_deferred:
@@ -602,6 +608,8 @@ def settle_audio_purge(uid: str, conversation_id: str, *, revision: str, source_
             return False
         if not set(source_list(owed.get('audio_source_ids'))) <= set(source_ids):
             return False
+        if _voice_pending(transaction, client, uid, conversation_id):
+            return False
         stage_queue_rows(
             transaction,
             'conversation_erasure',
@@ -657,7 +665,15 @@ def check_delete_replay(
 
 
 def _owe_rest(
-    transaction: Any, ref: Any, owed: Any, uid: str, conversation_id: str, sources: list[str], scope: DeleteScope
+    transaction: Any,
+    ref: Any,
+    owed: Any,
+    uid: str,
+    conversation_id: str,
+    sources: list[str],
+    scope: DeleteScope,
+    *,
+    voice_pending: bool = False,
 ) -> None:
     from database.conversation_batch_purge_jobs import INTERRUPTED_DELETE_SECONDS, accept_fields
 
@@ -668,16 +684,53 @@ def _owe_rest(
     if not owed.exists:
         fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
         fields['due_at'] += timedelta(seconds=INTERRUPTED_DELETE_SECONDS)
-        if scope is DeleteScope.EVERYTHING:
+        if scope is DeleteScope.EVERYTHING and not voice_pending:
             # The purge owed before the 204 takes this arm over and retires it (``owe_audio_purge``).
             fields['audio_purge_revision'] = uuid4().hex
         stage_queue_rows(transaction, 'conversation_erasure', 'in')
     elif sources != known:
         fields['audio_source_ids'] = sources
+    if voice_pending and scope is DeleteScope.EVERYTHING:
+        fields['audio_purge_revision'] = None
     if scope is DeleteScope.WITH_MEMORIES and prior.get('retract_memories') is not True:
         fields['retract_memories'] = True
     if fields:
         transaction.set(ref, fields, merge=True)
+
+
+def _voice_pending(transaction: Any, client: Any, uid: str, conversation_id: str) -> bool:
+    marker = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
+    return bool((marker.get(transaction=transaction).to_dict() or {}).get('voice_pending'))
+
+
+def save_voice_pending(client: Any, uid: str, conversation_id: str, pending: list[str], previous: list[str]) -> None:
+    """Keep undecided sources and their scoped retry together, even when the request ran inline."""
+    marker = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
+
+    def body(transaction):
+        mark = marker.get(transaction=transaction).to_dict() or {}
+        if not mark:
+            return  # Account erasure supersedes this work.
+        # Another pass can add sources while this one checks the recordings.
+        added = [key for key in mark.get('voice_pending') or [] if key not in previous]
+        remaining = list(dict.fromkeys(pending + added))
+        if remaining:
+            recorded = mark.get('voice_scope')
+            scope = next((item for item in DeleteScope if item.value == recorded), DeleteScope.CONVERSATION)
+            ref = conversation_batch_purge_jobs.erasure_job_ref(
+                client, uid, conversation_id, collection=scope.collection
+            )
+            owed = ref.get(transaction=transaction)
+            if 'voice_scope' not in mark and not owed.exists:
+                # Earlier markers can have a cascade in flight. Never infer a new cascade from them.
+                full = conversation_batch_purge_jobs.erasure_job_ref(client, uid, conversation_id)
+                existing = full.get(transaction=transaction)
+                if existing.exists:
+                    ref, owed, scope = full, existing, DeleteScope.EVERYTHING
+            _owe_rest(transaction, ref, owed, uid, conversation_id, [], scope, voice_pending=True)
+        transaction.update(marker, {'voice_pending': remaining or firestore.DELETE_FIELD})
+
+    _in_transaction(client, body)
 
 
 def settle_partial_erasure(uid: str, conversation_id: str, *, scope: DeleteScope) -> bool:
@@ -692,6 +745,8 @@ def settle_partial_erasure(uid: str, conversation_id: str, *, scope: DeleteScope
             return False
         owed = snapshot.to_dict() or {}
         if lease_held(owed) or (owed.get('retract_memories') is True and scope is not DeleteScope.WITH_MEMORIES):
+            return False
+        if _voice_pending(transaction, db, uid, conversation_id):
             return False
         stage_queue_rows(
             transaction,
@@ -920,6 +975,10 @@ def record_deletion(
             payload = _tombstone_payload(
                 conversation_id, row, voices_too, kept_by_merge=kept_by_merge, sources=seen, unused_recording=unused
             )
+            # Only a new request can opt into tracing recordings. Retries have no stable tap identifier.
+            if voices_too and expected_exists and not row.get('deleted'):
+                payload['voice_sources'] = True
+                payload['voice_scope'] = (owes or DeleteScope.CONVERSATION).value
             if condition is not None:
                 payload['owner_delete'] = condition.receipt()
             transaction.create(tombstone_ref, payload)
