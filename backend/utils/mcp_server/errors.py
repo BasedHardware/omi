@@ -22,12 +22,14 @@ class ToolExecutionError(Exception):
         *,
         analytics_authorization_denied: bool = False,
         analytics_rate_limited: bool = False,
+        analytics_stale_cursor: bool = False,
         http_status: Optional[int] = None,
     ):
         self.message = message
         self.code = code
         self.analytics_authorization_denied = analytics_authorization_denied
         self.analytics_rate_limited = analytics_rate_limited
+        self.analytics_stale_cursor = analytics_stale_cursor
         self.http_status = http_status
         super().__init__(self.message)
 

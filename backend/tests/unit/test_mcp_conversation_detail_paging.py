@@ -171,6 +171,7 @@ def test_multipart_cursor_restarts_after_revision_change(stored):
     with pytest.raises(ToolExecutionError, match='Discard previous pages and restart') as error:
         read(max_segments=1, cursor=first['next_cursor'])
     assert error.value.code == -32602
+    assert error.value.analytics_stale_cursor
     assert read(max_segments=1)['conversation']['transcript_segments'][0]['id'] == 'late'
 
 

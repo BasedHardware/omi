@@ -18,7 +18,7 @@ import utils.mcp_analytics as mcp_analytics
 import utils.mcp_server.transport as mcp_transport
 from utils.mcp_scopes import MCP_SUPPORTED_SCOPES
 from utils.conversations.search import ConversationSearchUnavailableError
-from utils.mcp_server import search_timing, tool_metrics
+from utils.mcp_server import list_metrics, search_timing, tool_metrics
 from utils.mcp_server.handlers import conversations
 from utils.other.list_budget import ListReadBudgetExhausted
 from utils.retrieval.lexical_recall import LexicalRecallTimeout
@@ -46,8 +46,8 @@ def _call(name, result=None, error=None, client_id='test-client', scopes=None, c
         return mcp_transport.handle_mcp_message(_auth(client_id, scopes), message)
 
 
-def calls(*labels):
-    return tool_metrics.MCP_TOOL_CALLS_TOTAL.labels(*labels)._value.get()
+def calls(*labels, reason='none'):
+    return tool_metrics.MCP_TOOL_CALLS_TOTAL.labels(*labels, reason)._value.get()
 
 
 def histogram_count(histogram, tool):
@@ -75,10 +75,84 @@ def test_success_counts_the_call_its_duration_size_and_truncation():
 
 
 def test_model_visible_errors_are_counted_by_category():
-    before = calls('search_conversations', 'other_registered', 'error', 'validation')
+    before = calls('search_conversations', 'other_registered', 'error', 'validation', reason='parameters')
     response = _call('search_conversations', error=ToolExecutionError('bad date', code=-32602))
     assert response['result']['isError'] is True
-    assert calls('search_conversations', 'other_registered', 'error', 'validation') == before + 1
+    assert calls('search_conversations', 'other_registered', 'error', 'validation', reason='parameters') == before + 1
+
+
+@pytest.mark.parametrize(
+    'code, stale, reason',
+    [
+        (-32001, False, 'not_found'),
+        (-32002, False, 'paid_plan_required'),
+        (-32602, True, 'stale_cursor'),
+        (-32602, False, 'parameters'),
+    ],
+)
+def test_validation_reason_does_not_use_error_text(code, stale, reason):
+    labels = ('get_conversation_by_id', 'other_registered', 'error', 'validation')
+    before = calls(*labels, reason=reason)
+    error = ToolExecutionError('untrusted text', code=code, analytics_stale_cursor=stale)
+    response = _call(labels[0], error=error)
+    assert response['result']['isError']
+    assert calls(*labels, reason=reason) == before + 1
+
+
+@pytest.mark.parametrize(
+    'failure, reason',
+    [
+        (None, 'none'),
+        (conversations.conversation_markers.ConversationMarkersUnavailable('private'), 'marker_read'),
+        (ListReadBudgetExhausted('documents'), 'budget'),
+        (ListReadBudgetExhausted('deadline'), 'timeout'),
+        (conversations.DeadlineExceeded('private'), 'timeout'),
+        (RuntimeError('marker_read'), 'other'),
+    ],
+)
+def test_hosted_list_observes_success_and_failure_once(failure, reason):
+    outcome = 'error' if failure else 'success'
+    labels = ('get_conversations', 'other_registered', outcome, 'internal' if failure else 'none')
+    before = calls(*labels, reason=reason)
+    docs = list_metrics.DOCUMENTS.labels(outcome)._sum.get()
+    metrics = (list_metrics.SECONDS, list_metrics.DOCUMENTS)
+    counts = [histogram_count(metric, outcome) for metric in metrics]
+
+    def read(uid, arguments, limit, offset, budget):
+        budget.charge(37)
+        if failure:
+            raise failure
+        return {'conversations': [], 'has_more': False}
+
+    message = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': labels[0]}}
+    with (
+        patch.object(mcp_transport, 'enforce_daily_cap', return_value=None),
+        patch.object(mcp_transport, 'schedule_mcp_tool_call'),
+        patch.object(mcp_transport, 'schedule_mcp_tool_use_succeeded'),
+        patch.object(conversations, '_list_conversations', side_effect=read),
+    ):
+        response = mcp_transport.handle_mcp_message(_auth(), message)['result']
+    if failure:
+        assert response['isError'] is True
+        assert response['structuredContent']['error']['code'] == ('internal' if reason == 'other' else 'unavailable')
+    else:
+        assert response['structuredContent'] == {'conversations': [], 'has_more': False}
+    assert calls(*labels, reason=reason) == before + 1
+    assert list_metrics.DOCUMENTS.labels(outcome)._sum.get() == docs + 37
+    assert [histogram_count(metric, outcome) for metric in metrics] == [n + 1 for n in counts]
+
+
+def test_marker_timeout_and_broken_histogram_preserve_the_error():
+    error = conversations.conversation_markers.ConversationMarkersUnavailable('private')
+    error.__cause__ = TimeoutError()
+    with (
+        patch.object(conversations, '_list_conversations', side_effect=error),
+        patch.object(list_metrics.SECONDS, 'labels', side_effect=RuntimeError('registry')),
+        pytest.raises(ToolExecutionError) as caught,
+    ):
+        conversations.get_conversations('synthetic', {})
+    assert caught.value.http_status == 503
+    assert tool_metrics._failure_reason('internal', caught.value) == 'timeout'
 
 
 def test_unknown_tools_collapse_to_one_label():
@@ -88,10 +162,10 @@ def test_unknown_tools_collapse_to_one_label():
 
 
 def test_internal_failures_are_counted_and_still_answer():
-    before = calls('get_memories', 'other_registered', 'error', 'internal')
+    before = calls('get_memories', 'other_registered', 'error', 'internal', reason='other')
     response = _call('get_memories', error=RuntimeError('boom'))
     assert response['result']['isError'] is True
-    assert calls('get_memories', 'other_registered', 'error', 'internal') == before + 1
+    assert calls('get_memories', 'other_registered', 'error', 'internal', reason='other') == before + 1
 
 
 def test_a_broken_metric_never_breaks_the_tool_call():
@@ -142,11 +216,11 @@ def test_capped_calls_are_counted_without_a_latency_sample_from_a_handler():
 
 
 def test_a_quota_store_outage_is_counted_before_its_503():
-    before = calls('get_memories', 'other_registered', 'error', 'internal')
+    before = calls('get_memories', 'other_registered', 'error', 'internal', reason='other')
     outage = HTTPException(status_code=503, detail='usage_unavailable')
     with pytest.raises(HTTPException):
         _call('get_memories', result={'memories': []}, cap=outage)
-    assert calls('get_memories', 'other_registered', 'error', 'internal') == before + 1
+    assert calls('get_memories', 'other_registered', 'error', 'internal', reason='other') == before + 1
 
 
 def test_scope_denials_are_counted_as_authorization_denied():

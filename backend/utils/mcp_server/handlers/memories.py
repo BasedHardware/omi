@@ -597,7 +597,9 @@ def memories_page_core(
     elif not use_keyset:
         if uml_cursor is not None:
             raise ToolExecutionError(
-                'This filtered cursor predates indexed memory windows. Restart without cursor.', code=-32602
+                'This filtered cursor predates indexed memory windows. Restart without cursor.',
+                code=-32602,
+                analytics_stale_cursor=True,
             )
         rows, scanned_count = read_filtered_mcp_memories(
             uid,

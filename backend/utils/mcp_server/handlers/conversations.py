@@ -50,7 +50,7 @@ from utils.mcp_server.cursors import (
     offset_position,
     serialize_timestamp,
 )
-from utils.mcp_server import search_timing, search_views
+from utils.mcp_server import list_metrics, search_timing, search_views
 from utils.mcp_server.errors import ToolExecutionError, raise_conversation_index_error
 from utils.mcp_server.detail_cursors import decode_detail_cursor, encode_detail_cursor, open_mcp_cursor, seal_mcp_cursor
 from utils.mcp_server.helpers import (
@@ -412,7 +412,8 @@ def get_conversations(
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
 ) -> Dict[str, Any]:
-    deadline = time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS
+    started = time.monotonic()
+    deadline = started + LIST_READ_DEFAULT_BUDGET_SECONDS
     try:
         limit = parse_mcp_int(
             arguments.get("limit"),
@@ -428,8 +429,11 @@ def get_conversations(
     # A listed offset can require reading both the skipped cards and their
     # markers. Keep the released offset range under the same wall deadline.
     budget = ListReadBudget(deadline_monotonic=deadline, max_documents=LIST_READ_DEFAULT_MAX_DOCUMENTS + 2 * offset)
+    success = False
     try:
-        return _list_conversations(uid, arguments, limit, offset, budget)
+        result = _list_conversations(uid, arguments, limit, offset, budget)
+        success = True
+        return result
     except ToolExecutionError as exc:
         # Transcript hydration already translates failed rechecks to a 503.
         if exc.http_status != 503:
@@ -439,6 +443,8 @@ def get_conversations(
         raise ToolExecutionError(
             'Conversation list temporarily unavailable. Retry shortly.', code=-32009, http_status=503
         ) from exc
+    finally:
+        list_metrics.observe(started, budget.docs_scanned, success)
 
 
 def _list_conversations(
@@ -815,7 +821,11 @@ def get_conversation_by_id(
         and revision != conversation.get('_mcp_multipart_revision')
         and ('_mcp_multipart_revision' in conversation or not conversation.get('_mcp_transcript_unavailable'))
     ):
-        raise ToolExecutionError('Transcript changed. Discard previous pages and restart without cursor.', code=-32602)
+        raise ToolExecutionError(
+            'Transcript changed. Discard previous pages and restart without cursor.',
+            code=-32602,
+            analytics_stale_cursor=True,
+        )
     if view == 'outline' or not filters['summary_only']:
         require_available_transcript(conversation)
 

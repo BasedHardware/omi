@@ -110,10 +110,17 @@ the registry (anything else is `unknown`), and `client` is the analytics client 
 
 | Series | Labels | Meaning |
 | --- | --- | --- |
-| `omi_mcp_tool_calls_total` | `tool`, `client`, `outcome`, `error_category` | Every tools/call; `error_category` adds `capped` (daily cap or usage budget) to the PostHog set |
+| `omi_mcp_tool_calls_total` | `tool`, `client`, `outcome`, `error_category`, `reason` | Every tools/call. The category also includes `capped` for daily or usage limits. |
+| `omi_mcp_get_conversations_seconds` | `outcome` | Handler duration for calls that created a read budget, including failed reads |
+| `omi_mcp_get_conversations_documents` | `outcome` | Documents charged to that budget, including retries. Actual billing can differ. |
 | `omi_mcp_tool_duration_seconds` | `tool` | Wall time from admission to result (buckets to 120s; calls rejected before dispatch are not observed) |
 | `omi_mcp_tool_response_chars` | `tool` | Compact JSON characters in a successful result |
 | `omi_mcp_tool_truncated_results_total` | `tool` | Successful results with `truncated=true` (more to page) |
+
+For `internal`, the reason is `marker_read`, `budget`, `timeout` or `other`. A deadline
+counts as a timeout even when wrapped in a marker read error. For `validation`,
+the values are `not_found`, `paid_plan_required`, `stale_cursor` and `parameters`.
+Other categories use `none`. The two list histograms separate `success` and `error`.
 
 ```promql
 # Error rate by tool
