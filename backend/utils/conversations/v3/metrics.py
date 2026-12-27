@@ -87,9 +87,11 @@ for _reason in (
 SET_ASIDE = Counter(
     'omi_conversations_v3_set_aside_total',
     'Pending recordings a park set aside from seeding so the rest of the backlog is placed, by blocked reason; '
-    'outcome full is a park whose list had no room. source_deleted counts recordings their owner deleted, and is no park',
+    'outcome full is a park whose list had no room. source_deleted counts owner deletions. '
+    'deleted_time counts recordings entering a wait for evidence of a copy.',
     ['reason', 'outcome'],
 )
+SET_ASIDE.labels('deleted_time', 'waiting')
 END_LOCK_WAIT_SECONDS = Histogram(
     'omi_conversations_v3_end_lock_wait_seconds',
     'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '

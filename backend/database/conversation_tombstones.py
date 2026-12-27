@@ -38,6 +38,8 @@ CARD_FIELDS = (
     'v3_recording_ids',
     'recording_pieces',
     'v3_claims_transferred_to',
+    'terminal_no_derived_effects',
+    'structured.title',
 )
 # Released apps stop reading after 30 s, and a delete can first wait 20 s for the account gate.
 DELETE_ATTEMPTS = 12
@@ -139,22 +141,38 @@ def defer_batch_purges(uid: str) -> Iterator[List[str]]:
 
 
 def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
-    """Keep the start bound for lost device matches, without copying donor IDs or content."""
+    """Keep when it began and ended for copies that arrive later, without copying donor IDs or content."""
     marker = {
         'conversation_id': conversation_id,
         'deleted_at': now,
         'created_at': row.get('created_at'),
         'started_at': row.get('started_at'),
+        'finished_at': row.get('finished_at'),
     }
     # A manual merge names its sources in merge_metadata. Its own times come
     # from one source and cannot exclude the others.
     external = row.get('external_data')
     if row.get('sync_merged_from') or (isinstance(external, dict) and external.get('merge_metadata')):
         marker['has_merged_sources'] = True
+    if row.get('v3_derived') is True and not _said_nothing(row):
+        # The builder made it from speech, and what other recordings say in its time can be planned again.
+        marker['v3_derived'] = True
     # Proves to the rollback of that merge that its own card was deleted, and not another recording with the ID.
     if row.get(TARGET_JOB):
         marker[TARGET_JOB] = row[TARGET_JOB]
     return marker
+
+
+def _said_nothing(row: dict) -> bool:
+    """The card of a Finish without speech lasts as long as its recording. Another one can have words in that time."""
+    from database.conversation_disclosure import NO_SPEECH_TITLE
+
+    notes = row.get('structured')
+    return (
+        row.get('terminal_no_derived_effects') is True
+        and isinstance(notes, dict)
+        and notes.get('title') == NO_SPEECH_TITLE
+    )
 
 
 def _recording_at_delete(rid, recording, conversation_id, row):
@@ -374,8 +392,11 @@ def deletion_of(client: Any, uid: str, conversation_id: str, *, transaction: Any
     ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
     snapshot = ref.get(transaction=transaction)
     mark = snapshot.to_dict() or {}
-    by_merge = mark.get('sync_merged_into') or mark.get('kept_by_merge')
-    return mark if snapshot.exists and not by_merge else None
+    return mark if snapshot.exists and not removed_by_merge(mark) else None
+
+
+def removed_by_merge(mark: dict) -> bool:
+    return bool(mark.get('sync_merged_into') or mark.get('kept_by_merge'))
 
 
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:

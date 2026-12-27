@@ -64,6 +64,7 @@ from config.conversations_v3 import (
 from utils.conversations.v3.triggers import enqueue, changed, enqueue_memory
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
+from database import conversations_v3_deleted_time as deleted_time
 from config.firestore_size_limit import firestore_size_limit
 from database.account_deletion_marker import get_user_deletion_wipe_status
 from database.conversation_markers import ConversationMarkersUnavailable
@@ -1409,7 +1410,8 @@ async def _plan_projection(
             else set()
         ) - revoked_native_ids
         taken = set()
-        allocated = {}
+        # No card of this pass claims these: its other cards', and the time of deleted conversations.
+        allocated = {rid: list(row.get(deleted_time.LEFT_OUT, ())) for rid, row in recordings.items()}
         planned = {}  # this pass's rows by id, for continuations' owners
         await run_blocking(db_executor, visibility.hydrate_recognition, uid, recordings, windows)
         for window in windows:
@@ -3551,59 +3553,51 @@ async def measure_legacy_users():
     return result
 
 
-def has_pending(uid: str, deferred: Collection[str] = (), now: datetime | None = None) -> bool:
-    if settle_older_enabled(uid):
-        return _has_owed_work(uid, deferred, now or datetime.now(timezone.utc))
-    # One beyond the deferred sources is enough to find any newly owed work.
-    pending = (
-        store.user_conversations(store.get_firestore_client(), uid)
-        .where(filter=FieldFilter('v3_pending', '==', True))
-        .select(['v3_pending'])  # Only ids are needed: up to 65 for an owner holding a full quarantine.
-        .limit(len(deferred) + 1)
-        .stream()
-    )
-    return any(doc.id not in deferred for doc in pending)
+def _waiting_for_deletion(row, now):
+    until = outline.instant(row.get(deleted_time.WAIT_UNTIL))
+    return bool(until and until > now and until == outline.instant(row.get('v3_pending_since')))
 
 
 PENDING_ORDER_SECONDS = 3.0
 
 
-def _has_owed_work(uid: str, deferred: Collection[str], now: datetime) -> bool:
-    """``has_pending`` for an owner whose older stretches settle on landing (#26771).
-
-    A source held until a settlement deadline still ahead is not owed yet (its settlement wake plans it), so held
-    sources on other pages cannot keep the pass chain going. Owed work is answered the moment it is read: a later
-    failure of the same read cannot lose it."""
+def has_pending(uid: str, deferred: Collection[str] = (), now: datetime | None = None) -> bool:
+    """Waits on this or another page do not keep the pass chain going. A later read error cannot hide owed work."""
+    now = now or datetime.now(timezone.utc)
+    settle = settle_older_enabled(uid)
     coll = store.user_conversations(store.get_firestore_client(), uid)
     held_seen = False
     for doc in (
         coll.where(filter=FieldFilter('v3_pending', '==', True))
-        .select(['v3_pending', 'v3_pending_since', policy.SETTLE_UNTIL_FIELD])  # up to 65 for a full quarantine
+        .select(['v3_pending', 'v3_pending_since', policy.SETTLE_UNTIL_FIELD, deleted_time.WAIT_UNTIL])
         .limit(len(deferred) + 1)
         .stream()
     ):
         if doc.id in deferred:
             continue
-        if not _settling(doc.to_dict() or {}, now):
+        row = doc.to_dict() or {}
+        if not _waiting_for_deletion(row, now) and not (settle and _settling(row, now)):
             return True
         held_seen = True
     if not held_seen:
         return False
-    # Only sources held until a future settlement deadline showed up: look for owed work ahead of them in pending
+    # Only future waits showed up: look for owed work ahead of them in pending
     # order. This read only narrows main's answer, so without it (a failure, its short timeout) main's answer stands.
     held = []
     try:
         for doc in (
             coll.where(filter=FieldFilter('v3_pending', '==', True))
             .order_by('v3_pending_since')
-            .select(['v3_pending_since', policy.SETTLE_UNTIL_FIELD])
+            .select(['v3_pending_since', policy.SETTLE_UNTIL_FIELD, deleted_time.WAIT_UNTIL])
             .limit(len(deferred) + 1)
             .stream(retry=FIRESTORE_NO_RETRY, timeout=PENDING_ORDER_SECONDS)
         ):
             row = doc.to_dict() or {}
             if doc.id in deferred:
                 continue
-            if not _settling(row, now):
+            if _waiting_for_deletion(row, now):
+                continue  # Rechecked by the existing stale-pending sweep after the retry timestamp.
+            if not (settle and _settling(row, now)):
                 return True
             if (due := outline.instant(row.get(policy.SETTLE_UNTIL_FIELD))) is not None:
                 held.append(due)

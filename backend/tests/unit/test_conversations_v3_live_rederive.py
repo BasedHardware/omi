@@ -149,7 +149,7 @@ def owner(strict, monkeypatch):
     original_where = StrictFirestoreCollection.where
 
     def where(self, *args, filter=None):
-        if filter is not None and filter.op_string in ('>=', '<'):
+        if filter is not None and filter.field_path == 'started_at' and filter.op_string in ('>=', '<'):
             return RangeQuery(self._database, self._path).where(filter=filter)
         return original_where(self, *args, filter=filter)
 
