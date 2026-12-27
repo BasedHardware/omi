@@ -258,7 +258,7 @@
     },
     {
       "path": "utils/conversations/action_item_identity.py",
-      "function": "_emit",
+      "function": "report",
       "label": "outcome",
       "shape": "name",
       "count": 1,

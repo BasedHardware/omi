@@ -38,7 +38,8 @@ class AppLocalizationsBs extends AppLocalizations {
       'Kopije u oblaku brišu se s vašeg računa i svih sinhronizovanih uređaja. Brisanje je trajno nakon isteka vremena za poništavanje.';
 
   @override
-  String get deleteConversationMessage => 'Ovo će takođe izbrisati povezane uspomene, zadatke i audio fajlove.';
+  String get deleteConversationMessage =>
+      'Brišu se i povezani zadaci, audiosnimci i uspomene. Uspomene koje ste napisali ili uredili ostaju.';
 
   @override
   String get confirm => 'Potvrdi';
@@ -9826,7 +9827,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Isključite da spriječite slanje sirovog zvuka u Omi. Transkripti i podaci potrebni za funkcije u oblaku i dalje se mogu slati u Omi.';
+      'Ako ovo isključite, kopija zvuka uživo više se neće slati uz transkript vašeg pružaoca usluge. Glasovna pitanja i druge funkcije i dalje mogu slati zvuk servisu Omi.';
 
   @override
   String get findDevice => 'Pronađi';
@@ -10054,7 +10055,8 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Ovo će izbrisati i njihove uspomene, zadatke i audio fajlove.';
+  String get deleteConversationsMessage =>
+      'Brišu se i povezani zadaci, audiosnimci i uspomene. Uspomene koje ste napisali ili uredili ostaju.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -15304,6 +15306,11 @@ class AppLocalizationsBs extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Vaš Omi plan nije počeo. Ažurirajte karticu da ga uključite.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Ažuriraj karticu da zadržiš $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Ažuriraj karticu da vratiš $plan';
   }
@@ -18427,4 +18434,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Slanje testa nije uspjelo. Pokušajte ponovo.';
+
+  @override
+  String get updatePaymentMethod => 'Ažuriraj način plaćanja';
 }

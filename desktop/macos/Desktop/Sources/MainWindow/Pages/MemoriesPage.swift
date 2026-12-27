@@ -242,6 +242,8 @@ class MemoriesViewModel: ObservableObject {
   private(set) var refreshInvocations: Int = 0
   /// Bumped at the top of `handleConversationDeleted()` for observer wiring tests.
   private(set) var conversationDeleteInvocations: Int = 0
+  /// The server can list their memories for a while after the delete.
+  private var deletedConversationIDs: Set<String> = []
   /// Owner verdicts recorded this session, keyed by memory id.
   ///
   /// `ServerMemory` is immutable and a rejected memory only disappears on the next
@@ -572,17 +574,16 @@ class MemoriesViewModel: ObservableObject {
     conversationDeleteInvocations += 1
     guard AuthState.shared.isSignedIn else { return }
 
-    do {
-      let removed = try await MemoryStorage.shared.softDeleteMemoriesByConversationId(conversationId)
-      if removed > 0 {
-        log("MemoriesViewModel: Soft-deleted \(removed) local memories for conversation \(conversationId)")
-      }
-    } catch {
-      logError("MemoriesViewModel: Failed to soft-delete memories for conversation \(conversationId)", error: error)
-    }
-
-    memories.removeAll { $0.conversationId == conversationId }
+    deletedConversationIDs.insert(conversationId)
+    memories.removeAll { $0.comesOnly(from: deletedConversationIDs) }
     recomputeFilteredMemories()
+    do {
+      let hidden = try await MemoryStorage.shared.hideMemories(ofDeletedConversation: conversationId)
+      log("MemoriesViewModel: Hid \(hidden) local memories of a deleted conversation")
+    } catch {
+      logError("MemoriesViewModel: Failed to hide the memories of a deleted conversation", error: error)
+    }
+    await loadTagCountsFromDatabase()
 
     // Re-fetch from backend (source of truth after cascade retract).
     if refreshing, hasLoadedInitially {
@@ -664,6 +665,7 @@ class MemoriesViewModel: ObservableObject {
     endRunReportingOwnerChange()
     // Fence late cache/API completions from the previous signed-in owner.
     bumpScopeGeneration()
+    deletedConversationIDs = []
     memories = []
     isLoading = false
     isLoadingMore = false
@@ -917,7 +919,8 @@ class MemoriesViewModel: ObservableObject {
   /// The guardrails, bound to this page's state. One definition, two readers, so they cannot drift.
   private func guardrailed(_ values: [ServerMemory]) -> [ServerMemory] {
     MemoryPageProjection.guardrailed(
-      values, allowedLayers: activeLayerFilter, thisDeviceOnly: filterThisDeviceOnly,
+      values.filter { !$0.comesOnly(from: deletedConversationIDs) },
+      allowedLayers: activeLayerFilter, thisDeviceOnly: filterThisDeviceOnly,
       deviceScopeSupported: deviceScopeSupported,
       matchesThisDevice: { ClientDeviceService.shared.memoryMatchesThisDevice($0) })
   }
@@ -1211,6 +1214,7 @@ class MemoriesViewModel: ObservableObject {
       do {
         try await MemoryStorage.shared.syncServerMemories(fetchedMemories)
         let shownMemories = await withoutPendingDeletes(fetchedMemories)
+        let deletedBefore = try await MemoryStorage.shared.deletedConversationIDs()
         log("MemoriesViewModel: Synced \(fetchedMemories.count) memories to local cache")
 
         let visibleMemories = MemoryPageProjection.visibleMemories(
@@ -1225,6 +1229,7 @@ class MemoriesViewModel: ObservableObject {
           isLoading = false
           return
         }
+        deletedConversationIDs.formUnion(deletedBefore)
         memories = visibleMemories
         currentOffset = visibleMemories.count
         // Track the raw backend cursor for subsequent loadMore() fetches.

@@ -38,7 +38,8 @@ class AppLocalizationsLt extends AppLocalizations {
       'Debesijos kopijos ištrinamos iš jūsų paskyros ir visų sinchronizuotų įrenginių. Pasibaigus atšaukimo laikui, jų atkurti nebegalėsite.';
 
   @override
-  String get deleteConversationMessage => 'Tai taip pat ištrins susijusius prisiminimus, užduotis ir garso failus.';
+  String get deleteConversationMessage =>
+      'Taip pat bus ištrinti susiję garso įrašai, užduotys ir prisiminimai. Jūsų parašyti ar redaguoti prisiminimai išliks.';
 
   @override
   String get confirm => 'Patvirtinti';
@@ -9819,7 +9820,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Išjunkite, kad neapdorotas garsas nebūtų siunčiamas į Omi. Transkripcijos ir debesies funkcijoms reikalingi duomenys vis tiek gali būti siunčiami į Omi.';
+      'Išjungus šią parinktį, kartu su jūsų paslaugų teikėjo transkripcija nebebus siunčiama garso kopija realiuoju laiku. Klausimai balsu ir kitos funkcijos vis tiek gali siųsti garsą į „Omi“.';
 
   @override
   String get findDevice => 'Rasti';
@@ -10048,7 +10049,8 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Taip pat bus ištrinti jų prisiminimai, užduotys ir garso failai.';
+  String get deleteConversationsMessage =>
+      'Taip pat bus ištrinti susiję garso įrašai, užduotys ir prisiminimai. Jūsų parašyti ar redaguoti prisiminimai išliks.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -15297,6 +15299,11 @@ class AppLocalizationsLt extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Jūsų Omi planas neprasidėjo. Atnaujinkite kortelę, kad jį įjungtumėte.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Atnaujinkite kortelę, kad ir toliau naudotumėte $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Atnaujinkite kortelę, kad vėl naudotumėte $plan';
   }
@@ -18427,4 +18434,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Nepavyko išsiųsti testo. Bandykite dar kartą.';
+
+  @override
+  String get updatePaymentMethod => 'Atnaujinti mokėjimo būdą';
 }

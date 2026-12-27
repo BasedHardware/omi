@@ -71,7 +71,7 @@ func (u unit) shared(ctx context.Context, call apix.Call, token string) (sharedW
 	tasks := make([]sharedTaskWire, 0, len(rows))
 	gone := false
 	for _, row := range rows {
-		gone = gone || row == nil
+		gone = gone || row == nil || row.Hidden()
 		if rules.Admit(row != nil, row) != rules.AccessAllowed {
 			continue
 		}

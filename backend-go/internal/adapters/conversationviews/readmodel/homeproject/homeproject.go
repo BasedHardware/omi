@@ -283,7 +283,7 @@ func (p *projector) classify(row map[string]any, showHeld bool) string {
 }
 
 func (p *projector) classifyProcessing(row, structured map[string]any, processing, titled bool) string {
-	if anchor, ok := captureAnchor(row); ok && p.olderThan(anchor, float64(p.cfg.processingMaxAge)) {
+	if anchor, ok := processingAnchor(row); ok && p.olderThan(anchor, float64(p.cfg.processingMaxAge)) {
 		return stepFailed
 	}
 	if processing && truthy(row["v3_derived"]) && row["tile_state"] == "live" && titled {
@@ -339,11 +339,19 @@ func (p *projector) classifyProvisional(row, structured map[string]any, showHeld
 	return stepNoise
 }
 
-func captureAnchor(row map[string]any) (time.Time, bool) {
-	if t, ok := asTime(row["finished_at"]); ok {
-		return t, true
+// processingAnchor is the capture end, else creation, but never before the audio arrived or the
+// running notes pass began.
+func processingAnchor(row map[string]any) (time.Time, bool) {
+	anchor, ok := asTime(row["finished_at"])
+	if !ok {
+		anchor, ok = asTime(row["created_at"])
 	}
-	return asTime(row["created_at"])
+	for _, key := range []string{"arrival_at", "v3_process_started_at"} {
+		if at, has := asTime(row[key]); ok && has && at.After(anchor) {
+			anchor = at
+		}
+	}
+	return anchor, ok
 }
 
 func (p *projector) olderThan(moment time.Time, seconds float64) bool {
@@ -353,4 +361,14 @@ func (p *projector) olderThan(moment time.Time, seconds float64) bool {
 // secondsSince is timedelta.total_seconds() of now - moment, exact to the microsecond.
 func (p *projector) secondsSince(moment time.Time) float64 {
 	return float64(microsOf(p.now)-microsOf(moment)) / 1e6
+}
+
+// FolderRow applies the list redaction to a prepared, history-filtered folder row.
+func FolderRow(row readmodel.Row, now time.Time) (readmodel.Served, error) {
+	p := newProjector(nil, now)
+	p.redactForList(row)
+	if p.err != nil {
+		return nil, p.err
+	}
+	return readmodel.Served(row), nil
 }

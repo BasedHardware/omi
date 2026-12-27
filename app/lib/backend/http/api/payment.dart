@@ -480,7 +480,6 @@ Future<Map<String, String>?> createCustomerPortalSession() async {
     final generated = wire.GeneratedCustomerPortalSessionResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     );
-    Logger.debug('createCustomerPortalSession response: ${response.body}');
     return {'url': generated.url};
   }
   return null;

@@ -8,7 +8,7 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 
 from config.refactor_modes import live_audio_hold_enabled, serving_for
 from config.audio_archive import admitted
@@ -712,6 +712,32 @@ class LiveAudioArchive:
         self.pending_acks.clear()
         self._give_up(keys)
 
+    def _log_expired_pack(self, key: int) -> None:
+        window = self._windows[key]
+        _, channel = self.uncommitted[key]
+        frames = self.frames.get(key, ())
+        observed = key in self._committed
+        # The aggregate below drives a log-based alert. Keep one distinct
+        # diagnostic per pack so a long queue cannot truncate a single event.
+        logger.warning(
+            'event=live_audio_hold outcome=pack_expired route_hash=%s receipt_observed=%d receipt_hash=%s '
+            'channel=%d first_sequence=%s last_sequence=%s frame_count=%d',
+            window.route_hash or 'unknown',
+            int(observed),
+            (window.receipt_hash if observed else None) or 'unknown',
+            channel,
+            frames[0]['sequence'] if frames else 'unknown',
+            frames[-1]['sequence'] if frames else 'unknown',
+            len(frames),
+        )
+        if observed:
+            first = frames[0]['sequence'] if frames else 0
+            logger.warning(
+                'event=live_audio_hold outcome=stored_unsettled stage=%s pack_trace=%s',
+                window.failed_stage or window.stage,
+                pack_trace(self.capture_session_id, channel, first),
+            )
+
     def _give_up(self, keys: set[int], reason: str | None = None) -> None:
         """Count these packs as lost and free them."""
         query = getattr(self.host.request.websocket, 'query_params', {})
@@ -720,25 +746,18 @@ class LiveAudioArchive:
         # A pack with a receipt is stored; only a later metadata step kept failing.
         lost = keys - self._committed.keys()
         samples = sum(frame['samples'] for key in lost for frame in self.frames.get(key, ()))
-        logger.error(
-            'event=live_audio_hold outcome=expired reason=%s lost_packs=%d unlinked_packs=%d lost_seconds=%.1f',
-            reason,
-            len(lost),
-            len(keys) - len(lost),
-            samples / self.host.request.sample_rate,
-        )
-        for key in keys - lost:
-            _, channel = self.uncommitted[key]
-            frames = self.frames.get(key, [])
-            first = frames[0]['sequence'] if frames else 0
-            window = self._windows[key]
-            logger.warning(
-                'event=live_audio_hold outcome=stored_unsettled stage=%s pack_trace=%s',
-                window.failed_stage or window.stage,
-                pack_trace(self.capture_session_id, channel, first),
+        with suppress(Exception):
+            logger.error(
+                'event=live_audio_hold outcome=expired reason=%s lost_packs=%d unlinked_packs=%d lost_seconds=%.1f',
+                reason,
+                len(lost),
+                len(keys) - len(lost),
+                samples / self.host.request.sample_rate,
             )
         hold.HOLD_EVENTS.labels('merged' if reason == 'merged_away' else 'expired').inc(len(lost))
         for key in keys:
+            with suppress(Exception):
+                self._log_expired_pack(key)
             record_failure('raw_commit')
             self._drop(key, reason)
         self.note_background_stt_risk()
@@ -1080,6 +1099,8 @@ class LiveAudioArchive:
                     window.stage = 'receipt_mismatch'
                     raise RuntimeError('late audio receipt does not match recording')
                 self._committed[id(pack)] = receipt
+                with suppress(Exception):
+                    window.observe_receipt(receipt.generation, receipt.manifest_generation)
                 self.audio.committed += samples
                 SAMPLES.labels(stage='committed').inc(samples)
                 if cid and writer and receipt.conversation_id == cid and receipt.samples == samples > 0:

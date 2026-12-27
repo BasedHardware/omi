@@ -9,7 +9,7 @@
     "actionItemsTab": "작업",
     "deleteConversationTitle": "대화를 삭제하시겠습니까?",
     "conversationDeleteCloudWarning": "클라우드 사본이 계정과 동기화된 모든 기기에서 삭제됩니다. 실행 취소 시간이 지나면 영구 삭제됩니다.",
-    "deleteConversationMessage": "관련된 기억, 작업 및 오디오 파일도 삭제됩니다.",
+    "deleteConversationMessage": "관련 작업, 오디오, 기억도 삭제됩니다. 직접 작성하거나 수정한 기억은 남습니다.",
     "confirm": "확인",
     "cancel": "취소",
     "ok": "확인",
@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "{title}에 대해",
     "askAboutThisConversation": "이에 대해 질문",
     "sendRawAudioToOmi": "원본 오디오를 Omi로 보내기",
-    "sendRawAudioToOmiDescription": "끄면 원본 오디오가 Omi로 전송되지 않습니다. 텍스트 변환 결과와 클라우드 기능에 필요한 데이터는 계속 Omi로 전송될 수 있습니다.",
+    "sendRawAudioToOmiDescription": "이 옵션을 끄면 사용 중인 제공업체의 전사문과 함께 실시간 오디오 사본을 보내지 않습니다. 음성 질문과 기타 기능은 여전히 Omi에 오디오를 보낼 수 있습니다.",
     "findDevice": "찾기",
     "diagnosticsShareFailed": "진단 정보를 공유하지 못했습니다. 다시 시도해 주세요.",
     "appDisabledTitle": "이 앱은 비활성화되어 설치할 수 없습니다.",
@@ -3217,7 +3217,7 @@
     "discardChangesMessage": "저장하지 않은 변경 사항이 사라집니다.",
     "pause": "일시정지",
     "deleteConversationsTitle": "{count, plural, =1{대화 1개를 삭제할까요?} other{대화 {count}개를 삭제할까요?}}",
-    "deleteConversationsMessage": "해당 기억, 작업 및 오디오 파일도 삭제됩니다.",
+    "deleteConversationsMessage": "관련 작업, 오디오, 기억도 삭제됩니다. 직접 작성하거나 수정한 기억은 남습니다.",
     "conversationsDeletedCount": "{count, plural, =1{대화 1개 삭제됨} other{대화 {count}개 삭제됨}}",
     "conversationsMovedCount": "{count, plural, =1{대화 1개 이동됨} other{대화 {count}개 이동됨}}",
     "failedToMoveConversations": "대화를 이동하지 못했습니다",
@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "이제 월간 요금제를 이용 중입니다",
     "monthlyMoveMessage": "{date}에 {price}가 결제되었으며 매월 갱신됩니다. {settings}에서 취소할 수 있습니다. 환불을 원하시면 {email}로 문의하세요.",
     "trialChargeDeclinedMessage": "Omi 플랜이 시작되지 않았어요. 카드를 업데이트하면 켜집니다.",
+    "paymentDeclinedKeepPlanMessage": "{plan} 이용을 계속하려면 카드를 업데이트하세요",
     "paymentDeclinedMessage": "{plan}을 다시 이용하려면 카드를 업데이트하세요",
     "hasLinkedTasksLabel": "연결된 작업 있음",
     "hasTasksFilter": "작업 있음",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL이 거부되었습니다",
     "pendantButtonTestStatus": "Webhook이 {code}을(를) 반환했습니다",
     "pendantButtonTestRateLimited": "테스트가 너무 많습니다. 1분 후에 다시 시도하세요.",
-    "pendantButtonTestFailed": "테스트를 보낼 수 없습니다. 다시 시도하세요."
+    "pendantButtonTestFailed": "테스트를 보낼 수 없습니다. 다시 시도하세요.",
+    "updatePaymentMethod": "결제 방법 업데이트"
 }

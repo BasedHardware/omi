@@ -132,8 +132,8 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		if err != nil {
 			return err
 		}
-		if err = s.store.JournalOpen(call, a, m.JournalGeneration); err != nil {
-			return err
+		if m.JournalGeneration != nil {
+			return session.ErrInvalid
 		}
 		audio, err := s.objects.Open(call, a, c.Key, c.Object)
 		if errors.Is(err, session.ErrCopyGone) {
@@ -154,7 +154,7 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 			return err
 		}
 		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint,
-			Job: m.VendorJob, ChunkKey: string(c.Key), Reservation: token})
+			FinalTry: m.VendorResend == session.ResendFinal, Job: m.VendorJob, ChunkKey: string(c.Key), Reservation: token})
 		if err != nil {
 			return s.failSend(ctx, a, held, err)
 		}
@@ -228,7 +228,7 @@ func vendorSpeech(m session.Metadata, duration float64) ([]session.SpeechSpan, f
 		spans = m.GPUHandover
 	}
 	seconds, err := session.SpeechLength(spans, duration)
-	if err != nil || seconds <= 0 || m.VendorSkip {
+	if err != nil || seconds <= 0 || (m.VendorSkip && m.VendorResend != session.ResendFinal) {
 		return nil, 0, session.ErrInvalid
 	}
 	return spans, seconds, nil
@@ -248,7 +248,7 @@ func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessio
 		cause = sessionstore.VendorUnresolved
 	}
 	// The send may have used up the call's own deadline, not the pass's.
-	_, err := s.store.FailVendor(ctx, a, held, cause)
+	_, err := s.store.FailVendor(ctx, a, held, cause, speech.ReservedSendError(sendErr))
 	return errors.Join(sendErr, err)
 }
 
@@ -260,12 +260,12 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	}
 	if err != nil && len(transcript.Utterances) == 0 {
 		var m session.Metadata
-		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil {
+		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil && m.VendorResend != session.ResendFinal {
 			return s.emptyHandover(ctx, a, held, transcript, speechSeconds)
 		}
 	}
 	if err != nil {
-		_, settleErr := s.store.FailVendor(ctx, a, held, sessionstore.VendorNoWords)
+		_, settleErr := s.store.FailVendor(ctx, a, held, sessionstore.VendorNoWords, false)
 		if transcript.Release != nil {
 			transcript.Release()
 		}
@@ -339,8 +339,9 @@ func vendorResult(transcript speech.Transcript, duration, speechSeconds float64,
 	lines := slices.Clone(transcript.Utterances)
 	slices.SortStableFunc(lines, func(a, b speech.Utterance) int { return cmp.Compare(a.Start, b.Start) })
 	for _, line := range lines {
-		start, end := min(line.Start, duration), min(line.End, duration)
-		if !(start >= 0 && end > start) {
+		// A point word carries text but contributes no voice time.
+		start, end := line.Start, min(line.End, duration)
+		if !(start >= 0 && end >= start) {
 			continue
 		}
 		words = append(words, vendorWord{line.Text, line.Speaker, [2]float64{start, end}})

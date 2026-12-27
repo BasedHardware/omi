@@ -18,7 +18,6 @@ const Map<String, int> _ceiling = {
   'lib/backend/schema/folder.dart': 1,
   'lib/backend/schema/person.dart': 8,
   'lib/main.dart': 3,
-  'lib/pages/action_items/widgets/action_item_shimmer_widget.dart': 3,
   'lib/pages/action_items/widgets/task_row_parts.dart': 1,
   'lib/pages/announcements/announcement_dialog.dart': 1,
   'lib/pages/announcements/feature_screen.dart': 1,

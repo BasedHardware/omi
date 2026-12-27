@@ -22,6 +22,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -136,14 +137,28 @@ func getItem(get tenantGet, id string) (rules.Fields, bool, error) {
 	return rules.Fields(fields), true, nil
 }
 
-// Get reads one stored row. The row is returned as stored; the caller normalizes it.
-func (s *Store) Get(ctx context.Context, call apix.Call, id string) (rules.Fields, bool, error) {
+// Get reads one task and, for a single-item response, checks its source marker.
+func (s *Store) Get(ctx context.Context, call apix.Call, id string, checkSource bool) (rules.Fields, bool, error) {
 	var fields rules.Fields
 	var found bool
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
 		fields, found, err = getItem(tx.Get, id)
-		return err
+		if err != nil || !checkSource || !found || fields.Deleted() || fields["conversation_id"] == nil {
+			return err
+		}
+		source, ok := fields["conversation_id"].(string)
+		if !ok || !docstore.StorableID(source) {
+			return actionitems.ErrMarkersUnavailable
+		}
+		deleted, err := tx.DeletedConversations([]string{source})
+		if err != nil {
+			return actionitems.ErrMarkersUnavailable
+		}
+		if deleted[source] {
+			fields, found = nil, false
+		}
+		return nil
 	})
 	return fields, found, err
 }
@@ -192,7 +207,7 @@ func conversationState(get tenantGet, id string) (ConversationState, error) {
 		return ConversationState{}, err
 	}
 	row := rules.Fields(fields)
-	visible := !rules.Truthy(row["deleted"]) && !rules.Truthy(row["recording"])
+	visible := !rules.Truthy(row["deleted"]) && !rules.Truthy(row["recording"]) && !playback.Quarantined(fields)
 	return ConversationState{Visible: visible, Locked: visible && row.Locked()}, nil
 }
 

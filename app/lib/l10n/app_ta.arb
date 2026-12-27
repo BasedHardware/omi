@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "உங்கள் கணக்கிலிருந்தும் ஒத்திசைக்கப்பட்ட எல்லாச் சாதனங்களிலிருந்தும் கிளவுட் நகல்கள் நீக்கப்படும். நீக்கத்தை ரத்துசெய்யும் நேரம் முடிந்ததும் அவற்றை மீட்டெடுக்க முடியாது.",
-    "deleteConversationMessage": "இது தொடர்புடைய நினைவுகள், பணிகள் மற்றும் ஆடியோ கோப்புகளையும் நீக்கும்.",
+    "deleteConversationMessage": "தொடர்புடைய பணிகள், ஒலிப்பதிவுகள், நினைவுகளும் நீக்கப்படும். நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகள் இருக்கும்.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10477,7 +10477,7 @@
     "chatScopeAbout": "{title} பற்றி",
     "askAboutThisConversation": "இதைப் பற்றி கேள்",
     "sendRawAudioToOmi": "மூல ஆடியோவை Omi-க்கு அனுப்பவும்",
-    "sendRawAudioToOmiDescription": "மூல ஆடியோ Omi-க்கு அனுப்பப்படுவதைத் தடுக்க இதை அணைக்கவும். உரைமாற்றங்களும் கிளவுட் அம்சங்களுக்குத் தேவையான தரவும் இன்னும் Omi-க்கு அனுப்பப்படலாம்.",
+    "sendRawAudioToOmiDescription": "இதை முடக்கினால், உங்கள் சேவை வழங்குநரின் உரைமாற்றத்துடன் நேரலை ஒலியின் நகலை அனுப்புவது நிறுத்தப்படும். குரல் வழிக் கேள்விகளும் பிற அம்சங்களும் தொடர்ந்து Omi-க்கு ஒலியை அனுப்பக்கூடும்.",
     "findDevice": "கண்டறி",
     "diagnosticsShareFailed": "கண்டறிதல் தரவைப் பகிர முடியவில்லை. மீண்டும் முயற்சிக்கவும்.",
     "appDisabledTitle": "இந்த ஆப் முடக்கப்பட்டுள்ளது, நிறுவ முடியாது.",
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "சேமிக்கப்படாத உங்கள் மாற்றங்கள் இழக்கப்படும்.",
     "pause": "இடைநிறுத்து",
     "deleteConversationsTitle": "{count, plural, =1{1 உரையாடலை நீக்கவா?} other{{count} உரையாடல்களை நீக்கவா?}}",
-    "deleteConversationsMessage": "இது அவற்றின் நினைவுகள், பணிகள் மற்றும் ஆடியோ கோப்புகளையும் நீக்கும்.",
+    "deleteConversationsMessage": "தொடர்புடைய பணிகள், ஒலிப்பதிவுகள், நினைவுகளும் நீக்கப்படும். நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகள் இருக்கும்.",
     "conversationsDeletedCount": "{count, plural, =1{1 உரையாடல் நீக்கப்பட்டது} other{{count} உரையாடல்கள் நீக்கப்பட்டன}}",
     "conversationsMovedCount": "{count, plural, =1{1 உரையாடல் நகர்த்தப்பட்டது} other{{count} உரையாடல்கள் நகர்த்தப்பட்டன}}",
     "failedToMoveConversations": "உரையாடல்களை நகர்த்த முடியவில்லை",
@@ -12092,6 +12092,7 @@
     "monthlyMoveTitle": "நீங்கள் இப்போது மாதாந்திரத் திட்டத்தில் உள்ளீர்கள்",
     "monthlyMoveMessage": "{date} அன்று {price} வசூலிக்கப்பட்டது, இது மாதந்தோறும் புதுப்பிக்கப்படும். {settings} இல் ரத்து செய்யவும். பணத்தைத் திரும்பப் பெற {email} க்கு எழுதவும்.",
     "trialChargeDeclinedMessage": "உங்கள் Omi திட்டம் தொடங்கவில்லை. அதை இயக்க உங்கள் கார்டைப் புதுப்பிக்கவும்.",
+    "paymentDeclinedKeepPlanMessage": "{plan} சேவையைத் தொடர கார்டைப் புதுப்பிக்கவும்",
     "paymentDeclinedMessage": "{plan} மீண்டும் பெற கார்டைப் புதுப்பிக்கவும்",
     "hasLinkedTasksLabel": "இணைக்கப்பட்ட பணிகள் உள்ளன",
     "hasTasksFilter": "பணிகள் உள்ளவை",
@@ -12957,5 +12958,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL நிராகரிக்கப்பட்டது",
     "pendantButtonTestStatus": "Webhook {code} ஐ திருப்பியது",
     "pendantButtonTestRateLimited": "மிக அதிகமான தேர்வுகள். ஒரு நிமிடம் காத்திருந்து மீண்டும் முயலுங்கள்.",
-    "pendantButtonTestFailed": "தேர்வை அனுப்ப முடியவில்லை. மீண்டும் முயலுங்கள்."
+    "pendantButtonTestFailed": "தேர்வை அனுப்ப முடியவில்லை. மீண்டும் முயலுங்கள்.",
+    "updatePaymentMethod": "பணம் செலுத்தும் முறையைப் புதுப்பிக்க"
 }

@@ -334,6 +334,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'channel_link_proofs': _SECRET,
     'realtime_sessions': _SECRET,
     'api_keys': _SECRET,
+    'button_agents': _SECRET,
     'chat_receipt_payloads': _UNSURE,
     'chat_receipts': _UNSURE,
     'chat_edit_audit': _UNSURE,
@@ -467,12 +468,10 @@ NOT_UNDER_USERS = frozenset(
     {
         'assignments',  # experiments
         'attempts',  # processing attention
-        'batch_inputs',  # pendant journal
         'chat_agent_turns',  # usage rows
         'cost_events',  # LLM gateway accounting
         'delivery_chats',
         'dirty',  # dream scheduler
-        'epochs',  # pendant journal
         'history',  # rollout cohorts
         'inbound',
         'inbound_chat_heads',
@@ -487,8 +486,6 @@ NOT_UNDER_USERS = frozenset(
         'operational_hold_releases',
         'operations',
         'pages',
-        'pendant_journal_prior_attempts',
-        'pendant_journal_work',
         'quota',
         'receipts',
         'record_custody_recoveries',

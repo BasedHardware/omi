@@ -245,6 +245,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// Held for dispose, when the page can no longer look the provider up.
   late final ConversationDetailProvider _detailProvider;
   late final LiveConversationRefresher _liveRefresher;
+
+  /// The failed summary edit whose Try Again is on screen, and the way to take that message down.
+  UnsavedSummaryEdit? _offeredSummaryEdit;
+  VoidCallback? _dismissSummaryOffer;
   StreamSubscription<SummaryWaitAnswer>? _summaryAnswers;
   bool _isSharing = false;
   bool _reviewInterrupted = false;
@@ -652,7 +656,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _routeUid = SharedPreferencesUtil().uid;
     _routeIdentityEpoch = AnalyticsManager.identityEpoch;
     AnalyticsManager.identityChanges.addListener(_onRouteIdentityChanged);
-    _detailProvider = context.read<ConversationDetailProvider>();
+    _detailProvider = context.read<ConversationDetailProvider>()..addListener(_dropStaleSummaryOffer);
     // Primed: the provider already answers with this conversation, so the first frame is the page.
     _providerInitialized = widget.primed && _detailProvider.conversationOrNull?.id == widget.conversation.id;
     _liveRefresher = LiveConversationRefresher(
@@ -704,6 +708,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 
       // Find the proper date and index for this conversation in the grouped conversations
       ConversationDetailPage._selectDay(provider, conversationProvider, widget.conversation);
+      provider.announceUnsavedSummaryEdit(widget.conversation.id);
 
       await provider.initConversation();
       _recordResultViewed(provider, identityEpoch);
@@ -902,6 +907,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _leaving.dispose();
     WidgetsBinding.instance.removeObserver(this);
     AnalyticsManager.identityChanges.removeListener(_onRouteIdentityChanged);
+    _detailProvider.removeListener(_dropStaleSummaryOffer);
+    // The message outlives the page, and cannot be taken down while the tree is being torn down.
+    final dismissSummaryOffer = _dismissSummaryOffer;
+    if (dismissSummaryOffer != null) WidgetsBinding.instance.addPostFrameCallback((_) => dismissSummaryOffer());
     final summaryShownAt = _summaryShownAt;
     if (summaryShownAt != null && DateTime.now().difference(summaryShownAt) >= ValueMomentPaywall.summaryDwell) {
       ValueMomentPaywall.offer(PaywallMoment.ahaFirstSummary,
@@ -928,6 +937,34 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _searchFocusNode.dispose();
     _playbackController.dispose();
     super.dispose();
+  }
+
+  /// Tells the reader about the summary edit that failed last. Try Again belongs to that edit alone.
+  void _reportUnsavedSummaryEdit() {
+    final edit = _detailProvider.lastUnsavedSummaryEdit;
+    // The provider is shared: another conversation reports its own failure when it is opened.
+    if (edit == null || edit.conversationId != widget.conversation.id) return;
+    if (!_detailProvider.canRetryUnsavedSummaryEdit(edit)) {
+      OmiFeedback.error(context, context.l10n.summaryEditChanged);
+      return;
+    }
+    _offeredSummaryEdit = edit;
+    _dismissSummaryOffer = OmiFeedback.error(
+      context,
+      context.l10n.failedToSaveCheckConnection,
+      actionLabel: context.l10n.tryAgain,
+      onAction: () => _detailProvider.retryUnsavedSummaryEdit(edit),
+    );
+  }
+
+  /// Takes Try Again down once its edit can no longer be saved as it was offered: another conversation is
+  /// open, a newer edit replaced it, or the summary changed. The last leaves the reader a choice to make.
+  void _dropStaleSummaryOffer() {
+    final edit = _offeredSummaryEdit;
+    if (edit == null || _detailProvider.canRetryUnsavedSummaryEdit(edit)) return;
+    _offeredSummaryEdit = null;
+    _dismissSummaryOffer?.call();
+    if (mounted && _detailProvider.lastUnsavedSummaryEdit == edit) _reportUnsavedSummaryEdit();
   }
 
   /// Test seam for the cancel-completes-waiter contract. Production callers use [_delay].
@@ -1986,11 +2023,14 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 }
               },
             );
+          case 'SEGMENT_EDIT_GONE':
+            OmiFeedback.error(context, context.l10n.transcriptLineChanged);
           case 'SEGMENT_EDIT_LIMIT':
             OmiFeedback.error(context, context.l10n.transcriptEditLimitReached);
           case 'SEGMENT_EDIT_FAILED':
-          case 'SUMMARY_EDIT_FAILED':
             OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
+          case 'SUMMARY_EDIT_FAILED':
+            _reportUnsavedSummaryEdit();
         }
       },
       showInfo: (info) {
@@ -2010,7 +2050,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 detailProvider.getDisplayedSummarySelection().kind == ConversationSummaryKind.empty &&
                 summaryRetrySlotApplies(open);
             if (noticeShown) break;
-            OmiFeedback.info(context, context.l10n.summaryTranscriptionPendingBody);
+            OmiFeedback.info(
+                context,
+                TranscriptionPendingConversations.body(context.l10n, open) ??
+                    TranscriptionPendingConversations.title(context.l10n, open));
         }
       },
       child: Scaffold(
@@ -2056,10 +2099,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 onTap: _closeSearchIfEmpty,
                 child: Builder(builder: (context) {
                   final experimental = ExperimentalDesign.of(context);
-                  // On a short landscape phone a fixed title and tab row leave the text too little
-                  // room. The height is the window's, not what the keyboard leaves: moving the title
-                  // while it is being edited would drop the edit.
-                  final scrolls = experimental || MediaQuery.sizeOf(context).height < 520;
+                  // On a short landscape phone, and at the accessibility text sizes on a small one, a fixed
+                  // title and tab row leave the text too little room. The height is the window's, not what
+                  // the keyboard leaves: moving the title while it is being edited would drop the edit.
+                  final scrolls = experimental || isLargeText(context) || MediaQuery.sizeOf(context).height < 520;
                   final summaryHidden = experimental && !_endKeepsPage && _hidesSummaryTab(conversation);
                   _followSummaryTab(summaryHidden);
                   final header = <Widget>[

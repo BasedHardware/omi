@@ -45,6 +45,7 @@ func sourceFields() []string {
 		"v3_claims_transferred_to", "sync_merged_into", "sync_merged_from", "is_locked", "claims", "deleted_spans",
 		"pre_pairing_quarantined", "home_hidden_reason", "capture_time_trust", "v3_derived", "manual_end",
 		"client_device_id", "device_key", "capture_device_key", "started_at", "finished_at",
+		"early_recording_opened",
 	}
 }
 
@@ -145,6 +146,9 @@ func (c *Cards) gather(cid string, ids []string) (*claims, error) {
 		return nil, unread(err)
 	}
 	for i, id := range others {
+		if found[i].Exists {
+			out.observe(found[i].UpdateTime)
+		}
 		if err := out.neighbour(out.others[id], found[i].Exists); err != nil {
 			return nil, err
 		}
@@ -165,9 +169,11 @@ func (c *Cards) load(ids []string) error {
 	for i, id := range ids {
 		src := source{marked: marked[i].Exists}
 		if rows[i].Exists {
-			if src.fields = rows[i].Fields; src.fields == nil {
+			if src.fields = maps.Clone(rows[i].Fields); src.fields == nil {
 				src.fields = map[string]any{}
 			}
+			// _load uses the snapshot time of the resolved recording, never its stored clock.
+			src.fields["updated_at"] = rows[i].UpdateTime
 		}
 		c.sources[id] = src
 	}

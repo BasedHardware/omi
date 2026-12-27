@@ -28,13 +28,7 @@ export function LoadError({ what, note, onRetry, retrying, className }: LoadErro
         Couldn’t load {what}
         {note && `. ${note}`}
       </span>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="-mr-3"
-        disabled={retrying}
-        onClick={() => onRetry()}
-      >
+      <Button variant="ghost" size="sm" disabled={retrying} onClick={() => onRetry()}>
         Retry
       </Button>
     </div>

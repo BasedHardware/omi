@@ -9,7 +9,7 @@
     "actionItemsTab": "कार्य",
     "deleteConversationTitle": "बातचीत हटाएं?",
     "conversationDeleteCloudWarning": "क्लाउड में रखी कॉपियाँ आपके खाते और सिंक किए गए सभी डिवाइस से हट जाएँगी। पूर्ववत करने का समय खत्म होने के बाद इन्हें वापस नहीं लाया जा सकेगा।",
-    "deleteConversationMessage": "इससे संबंधित यादें, कार्य और ऑडियो फ़ाइलें भी हटा दी जाएंगी।",
+    "deleteConversationMessage": "इससे जुड़े कार्य, ऑडियो और यादें भी हट जाएँगे। आपने जो यादें लिखी हैं या बदली हैं, वे बनी रहेंगी।",
     "confirm": "पुष्टि करें",
     "cancel": "रद्द करें",
     "ok": "ठीक है",
@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "इसके बारे में: {title}",
     "askAboutThisConversation": "इसके बारे में पूछें",
     "sendRawAudioToOmi": "Omi को कच्चा ऑडियो भेजें",
-    "sendRawAudioToOmiDescription": "Omi को कच्चा ऑडियो भेजे जाने से रोकने के लिए इसे बंद करें। ट्रांसक्रिप्ट और क्लाउड सुविधाओं के लिए आवश्यक डेटा अभी भी Omi को भेजा जा सकता है।",
+    "sendRawAudioToOmiDescription": "इसे बंद करने पर आपके सेवा प्रदाता के ट्रांसक्रिप्ट के साथ लाइव ऑडियो की कॉपी भेजना बंद हो जाता है। आवाज़ से पूछे गए सवाल और अन्य सुविधाएँ अब भी Omi को ऑडियो भेज सकती हैं।",
     "findDevice": "ढूँढें",
     "diagnosticsShareFailed": "डायग्नोस्टिक्स साझा नहीं किया जा सका। कृपया पुनः प्रयास करें।",
     "appDisabledTitle": "यह ऐप अक्षम है और इंस्टॉल नहीं किया जा सकता।",
@@ -3217,7 +3217,7 @@
     "discardChangesMessage": "आपके बिना सहेजे गए बदलाव खो जाएंगे।",
     "pause": "रोकें",
     "deleteConversationsTitle": "{count, plural, =1{1 बातचीत हटाएं?} other{{count} बातचीत हटाएं?}}",
-    "deleteConversationsMessage": "इससे उनकी यादें, कार्य और ऑडियो फ़ाइलें भी हट जाएंगी।",
+    "deleteConversationsMessage": "इनसे जुड़े कार्य, ऑडियो और यादें भी हट जाएँगे। आपने जो यादें लिखी हैं या बदली हैं, वे बनी रहेंगी।",
     "conversationsDeletedCount": "{count, plural, =1{1 बातचीत हटाई गई} other{{count} बातचीत हटाई गईं}}",
     "conversationsMovedCount": "{count, plural, =1{1 बातचीत ले जाई गई} other{{count} बातचीत ले जाई गईं}}",
     "failedToMoveConversations": "बातचीत को ले जाया नहीं जा सका",
@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "अब आप मासिक प्लान पर हैं",
     "monthlyMoveMessage": "{date} को {price} चार्ज किया गया और यह हर महीने रिन्यू होता है। {settings} में रद्द करें। रिफंड के लिए {email} पर लिखें।",
     "trialChargeDeclinedMessage": "आपका Omi प्लान शुरू नहीं हुआ। इसे चालू करने के लिए अपना कार्ड अपडेट करें।",
+    "paymentDeclinedKeepPlanMessage": "{plan} जारी रखने के लिए कार्ड अपडेट करें",
     "paymentDeclinedMessage": "{plan} वापस पाने के लिए कार्ड अपडेट करें",
     "hasLinkedTasksLabel": "लिंक किए गए कार्य हैं",
     "hasTasksFilter": "कार्य वाले",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL अस्वीकार किया गया",
     "pendantButtonTestStatus": "Webhook ने {code} लौटाया",
     "pendantButtonTestRateLimited": "बहुत ज़्यादा टेस्ट। एक मिनट प्रतीक्षा करें और फिर से प्रयास करें।",
-    "pendantButtonTestFailed": "टेस्ट नहीं भेजा जा सका। फिर से प्रयास करें।"
+    "pendantButtonTestFailed": "टेस्ट नहीं भेजा जा सका। फिर से प्रयास करें।",
+    "updatePaymentMethod": "भुगतान विधि अपडेट करें"
 }

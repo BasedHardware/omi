@@ -1,4 +1,4 @@
-// Package paymentstore implements the read ports of the payments API.
+// Package paymentstore implements the storage ports of the payments API.
 package paymentstore
 
 import (
@@ -6,8 +6,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/payments"
-	"github.com/BasedHardware/omi/backend-go/internal/api/payments/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -26,7 +26,7 @@ type Store struct {
 	config Config
 }
 
-// New constructs a read-only Firestore adapter.
+// New binds billing operations to the caller’s Firestore store.
 func New(docs *docstore.Store, clk clock.Clock, config Config) *Store {
 	return &Store{docs: docs, clock: clk, config: config}
 }

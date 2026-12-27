@@ -146,13 +146,7 @@ import 'package:omi/backend/schema/message_event.dart'
         SegmentsDeletedEvent,
         SttCapLiveHeldEvent;
 
-import 'package:omi/services/pendant_journal/runtime.dart';
-import 'package:omi/services/wals/wal_ring_position.dart' show ringDeviceKey;
-import 'package:omi/providers/user_provider.dart';
-import 'package:provider/provider.dart' show ReadContext;
-
 part 'capture_socket_event_listener.dart';
-part 'capture_pendant_journal.dart';
 part 'capture_speaker_events.dart';
 part 'capture_transcript_snapshot.dart';
 part 'capture_uplink_policy.dart';
@@ -332,6 +326,12 @@ class CaptureController extends ChangeNotifier
   /// is active with the app in front. Without the experiment this equals [localPreviewAdmitted].
   bool get liveWordsShown => localPreviewAdmitted || _liveWordsInFront;
   bool _liveWordsInFront = false;
+
+  @override
+  bool get liveWordsLeftOutByTour =>
+      _localPreview.leftOutByTour &&
+      !_localPreview.engineUnavailableForCapture &&
+      _localPreviewRefusal(pendantTapCodec, customStt: _socket?.customSttMode == true) == null;
 
   /// The codec of the pendant packets on the device audio tap.
   BleAudioCodec get pendantTapCodec => _localPreview.pendantCodec;
@@ -1926,6 +1926,7 @@ class CaptureController extends ChangeNotifier
   }
 
   final _socketSttRevision = Expando<int>();
+  final _openedDuringTour = Expando<bool>();
   int? _captureSttRevision;
 
   /// Called when transcription settings are changed (e.g., custom STT provider)
@@ -2246,7 +2247,10 @@ class CaptureController extends ChangeNotifier
       await socket?.stop(reason: 'stale transcription socket attempt');
       return null;
     }
-    if (socket != null) _socketSttRevision[socket] = resolvedRevision;
+    if (socket != null) {
+      _socketSttRevision[socket] = resolvedRevision;
+      _openedDuringTour[socket] = refusal == LocalPreviewClientRefusal.onboarding;
+    }
     return socket;
   }
 
@@ -2287,7 +2291,8 @@ class CaptureController extends ChangeNotifier
       _lastPublishedSocketCustomStt = socket.customSttMode;
       _lastPublishedSocketOnDeviceLiveStt = _transcribingOnPhone || _transcribingOnPhoneAtCap;
       _mobileStandardBatch?.authorize(false);
-      _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
+      _localPreview.socketPublished(
+          declared: socket.localPreview, send: _sendPendantToSocket, duringTour: _openedDuringTour[socket] == true);
       _beginWedgeSession(socket);
       _lockedPark
           .drainRefusedFrames((bytes) => _sendPendantToSocket(HeldPendantFrame(bytes, null, false, _now(), null)));
@@ -2741,13 +2746,6 @@ class CaptureController extends ChangeNotifier
         if (snapshot.length > BleDeviceSource.headerSize && snapshot[2] == 0) {
           CaptureIntervals.active?.receivedFrame(_preferences.uid);
         }
-        if (blePayload != null &&
-            codec == BleAudioCodec.opusFS320 &&
-            _journalPacket(packetIndex, snapshot[2], blePayload)) {
-          // The journal owns custody, but preview and live words still observe the frame.
-          _captureFrameListeners.emit(blePayload, null);
-          return;
-        }
         final socket = _socket;
         if (_socketHealthRecordingId case final id? when frames.isNotEmpty) {
           _sampleBackgroundSocketHealth(socket, id);
@@ -2796,14 +2794,22 @@ class CaptureController extends ChangeNotifier
     final refusal = _localPreviewRefusal(codec, customStt: _socket?.customSttMode == true);
     if (refusal == null) return;
     _localPreview.preview?.clientRefused(refusal.wireName, midSession: true);
-    _localPreview.refuseForSocket(send: _sendPendantToSocket);
+    _localPreview.refuseForSocket(
+        send: _sendPendantToSocket, duringTour: refusal == LocalPreviewClientRefusal.onboarding);
     _mobileStandardBatch?.authorize(false);
   }
 
-  void _checkLocalPreviewEngine() => _localPreview.handleUnavailableEngine(
-      sendControl: (payload) => _socket?.sendText(jsonEncode(payload)),
-      send: _sendPendantToSocket,
-      revokeJournal: () => _mobileStandardBatch?.authorize(false));
+  void _checkLocalPreviewEngine() {
+    _localPreview.handleUnavailableEngine(
+        sendControl: (payload) => _socket?.sendText(jsonEncode(payload)),
+        send: _sendPendantToSocket,
+        revokeJournal: () => _mobileStandardBatch?.authorize(false));
+    // No recogniser after the tour: stop asking, so the next grant starts it anew and reports it.
+    if (_localPreview.leftOutByTour && livePreview?.phase == LivePreviewPhase.unavailable) {
+      _localPreview.leftOutByTour = false;
+      notifyListeners();
+    }
+  }
 
   /// The pendant sender while a transcription socket is still connected.
   void Function(HeldPendantFrame frame)? get _openSocketSender =>
@@ -3519,7 +3525,6 @@ class CaptureController extends ChangeNotifier
     }
     CaptureIntervals.active?.listen(_preferences.uid, false);
     PhoneResourceObservations.instance.modeChanged(this, 'idle');
-    PendantJournal.instance.disconnect(this);
     _captureControllerDisposed = true;
     _retireConversationClosures(accountChanged: false);
     _reconnectGraceTimer?.cancel();

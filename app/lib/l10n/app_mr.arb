@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "क्लाउडमधील प्रती तुमच्या खात्यातून आणि सिंक केलेल्या सर्व डिव्हाइसवरून हटवल्या जातील. पूर्ववत करण्याची वेळ संपल्यावर त्या कायमच्या हटवल्या जातील.",
-    "deleteConversationMessage": "यामुळे संबंधित स्मृती, कार्य आणि ऑडिओ फाइल देखील हटवल्या जातील.",
+    "deleteConversationMessage": "संबंधित कामे, ऑडिओ आणि स्मृतीही हटवल्या जातील. तुम्ही लिहिलेल्या किंवा संपादित केलेल्या स्मृती राहतील.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10477,7 +10477,7 @@
     "chatScopeAbout": "{title} विषयी",
     "askAboutThisConversation": "याबद्दल विचारा",
     "sendRawAudioToOmi": "Omi ला कच्चा ऑडिओ पाठवा",
-    "sendRawAudioToOmiDescription": "Omi ला कच्चा ऑडिओ पाठवणे थांबवण्यासाठी हे बंद करा. प्रतिलेख आणि क्लाउड वैशिष्ट्यांसाठी आवश्यक डेटा अजूनही Omi ला पाठवला जाऊ शकतो.",
+    "sendRawAudioToOmiDescription": "हे बंद केल्यावर तुमच्या सेवा प्रदात्याच्या लिप्यंतरणासोबत थेट ऑडिओची प्रत पाठवणे थांबते. आवाजाने विचारलेले प्रश्न आणि इतर वैशिष्ट्ये अजूनही Omi ला ऑडिओ पाठवू शकतात.",
     "findDevice": "शोधा",
     "diagnosticsShareFailed": "डायग्नोस्टिक्स शेअर करता आले नाही. कृपया पुन्हा प्रयत्न करा.",
     "appDisabledTitle": "हे अ‍ॅप अक्षम आहे आणि ते स्थापित करता येणार नाही.",
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "तुमचे जतन न केलेले बदल गमावले जातील.",
     "pause": "थांबवा",
     "deleteConversationsTitle": "{count, plural, =1{1 संभाषण हटवायचे?} other{{count} संभाषणे हटवायची?}}",
-    "deleteConversationsMessage": "यामुळे त्यांच्या स्मृती, कार्ये आणि ऑडिओ फाइल्सही हटवल्या जातील.",
+    "deleteConversationsMessage": "संबंधित कामे, ऑडिओ आणि स्मृतीही हटवल्या जातील. तुम्ही लिहिलेल्या किंवा संपादित केलेल्या स्मृती राहतील.",
     "conversationsDeletedCount": "{count, plural, =1{1 संभाषण हटवले} other{{count} संभाषणे हटवली}}",
     "conversationsMovedCount": "{count, plural, =1{1 संभाषण हलवले} other{{count} संभाषणे हलवली}}",
     "failedToMoveConversations": "संभाषणे हलवता आली नाहीत",
@@ -12092,6 +12092,7 @@
     "monthlyMoveTitle": "तुम्ही आता मासिक प्लॅनवर आहात",
     "monthlyMoveMessage": "{date} रोजी {price} आकारले गेले आणि हे दरमहा नूतनीकरण होते. {settings} मध्ये रद्द करा. परताव्यासाठी {email} वर लिहा.",
     "trialChargeDeclinedMessage": "तुमचा Omi प्लॅन सुरू झाला नाही. तो सुरू करण्यासाठी तुमचे कार्ड अपडेट करा.",
+    "paymentDeclinedKeepPlanMessage": "{plan} सुरू ठेवण्यासाठी कार्ड अपडेट करा",
     "paymentDeclinedMessage": "{plan} परत मिळवण्यासाठी कार्ड अपडेट करा",
     "hasLinkedTasksLabel": "जोडलेली कार्ये आहेत",
     "hasTasksFilter": "कार्ये असलेले",
@@ -12957,5 +12958,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL नाकारले गेले",
     "pendantButtonTestStatus": "Webhookने {code} परत केले",
     "pendantButtonTestRateLimited": "बरेच टेस्ट झाले. एक मिनिट थांबा आणि पुन्हा प्रयत्न करा.",
-    "pendantButtonTestFailed": "टेस्ट पाठवता आला नाही. पुन्हा प्रयत्न करा."
+    "pendantButtonTestFailed": "टेस्ट पाठवता आला नाही. पुन्हा प्रयत्न करा.",
+    "updatePaymentMethod": "पेमेंट पद्धत अपडेट करा"
 }

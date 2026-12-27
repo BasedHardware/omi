@@ -358,10 +358,17 @@ def test_batch_recovery_word_clocks_are_preserved(codec, audio_modules, monkeypa
     monkeypatch.setattr(recognizers, 'inspect_audio', lambda *_: (b'', 5, [{'start': 2, 'end': 3}]))
     words = [{'word': 'Synthetic fixture.', 'timestamp': [2.0, 3.0], 'speaker': 'SPEAKER_01'}]
     monkeypatch.setattr(recognizers, 'validate_response', lambda *_, **__: (words, 'en'))
+    listed = {'prod': {}}
+    monkeypatch.setattr(cli, 'read_memberships', lambda uid, firestore_client: listed)
     audio = cli.Audio(None, audio_modules, authorize=lambda _: calls.append('authorized'))
     result = audio.transcribe_pcm(observed, bytes(5 * 32000))
     assert result[0]['start'] == 2 and result[0]['end'] == 3
     assert result[0]['speaker'] == 'SPEAKER_01'
+
+    listed['prod'] = {cli.NO_SERVER_TEXT_COHORT: True}
+    monkeypatch.setattr(provider, 'modulate_prerecorded_from_bytes', lambda *_, **__: pytest.fail('sent'))
+    with pytest.raises(cli.Refused, match='server_text_off'):
+        audio.transcribe_pcm(observed, bytes(5 * 32000))
 
 
 @pytest.mark.parametrize('action', ['reprocess', 'hide'])
