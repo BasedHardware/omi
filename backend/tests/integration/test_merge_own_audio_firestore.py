@@ -102,6 +102,7 @@ def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_move
     from routers.conversations import erase_accepted_conversation
 
     monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', str(paused).lower())
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')  # Open links are read per stage.
     monkeypatch.setattr(cloud_tasks, 'enqueue_listen_finalization_job', lambda *_args, **_kwargs: None)
     for name in FIRST_ERASE_STEPS:
         monkeypatch.setattr(name, lambda *_args: None)
@@ -142,9 +143,14 @@ def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_move
 
     if order == 'old, new':
         assert delete('s') == 'erased'
-        assert uploads['raw-sync', 'of-x'].exists() and uploads['raw-mobile-batch', 'of-x'].exists()
-        # x lives on in t, so an original they share stays, with the pause on or off.
-        assert all(uploads[path, 'both'].exists() for path in ('raw-sync', 'raw-mobile-batch'))
+        # x lives on in t, and so do the words of s, so everything stays, with the pause on or off.
+        assert all(blob.exists() for blob in uploads.values())
     assert delete(t) == 'erased'
-    expected = [('raw-sync', 'both'), ('raw-mobile-batch', 'both')] if paused else []
-    assert [name for name, blob in uploads.items() if blob.exists()] == expected
+    if order == 'new':
+        # s is still there. What only x had goes, and what s names as well waits for s.
+        assert [name for name, blob in uploads.items() if blob.exists()] == [
+            ('raw-sync', 'both'),
+            ('raw-mobile-batch', 'both'),
+        ]
+        assert delete('s') == 'erased'
+    assert not any(blob.exists() for blob in uploads.values())

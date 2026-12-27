@@ -18,6 +18,8 @@ from prometheus_client import Counter
 from config.conversations_v3 import released_audio_purge_paused
 from database import archive_links, conversation_tombstones, legal_holds as holds, session_audio_purge_jobs as jobs
 from database._client import get_firestore_client
+from database.go_conversation_purge import UNLISTED
+from database.merged_sources import listed_by_a_living
 
 logger = logging.getLogger(__name__)
 GCS_DELETES = Counter(
@@ -82,7 +84,9 @@ def _is_needed_by(uid, deleting, name):
 
     The mark of a delete is no proof by itself. A merge can have had the words by then: such a mark does not say who
     started the delete, has no times because the card was gone already, or says that a merge wrote it. A mark from
-    before marks said who is trusted only for ``deleting``, the one of this very delete, and after the merges."""
+    before marks said who is trusted only for ``deleting``, the one of this very delete, and after the merges.
+
+    A source that no living conversation listed when it was erased with another is needed again once one does."""
     client = get_firestore_client()
     marks = client.collection('users').document(uid).collection(conversation_tombstones.COLLECTION)
     try:
@@ -91,7 +95,10 @@ def _is_needed_by(uid, deleting, name):
             if state != 'deleted':
                 return True
             mark = marks.document(name).get(**_LOOKUP).to_dict() or {}
-            target = mark.get('sync_merged_into') or mark.get(conversation_tombstones.ERASED_WITH)
+            taker = mark.get(conversation_tombstones.ERASED_WITH)
+            if mark.get(UNLISTED) and listed_by_a_living(client, uid, name, str(taker), **_LOOKUP):
+                return True
+            target = mark.get('sync_merged_into') or taker
             if not target:
                 had_card = not mark.get('kept_by_merge') and (mark.get('created_at') or mark.get('started_at'))
                 if had_card and conversation_tombstones.ERASES_VOICE_SAMPLES in mark:
@@ -148,19 +155,22 @@ def _left_before(uid):
 
 
 def delete_linked_originals(
-    bucket, uid, conversation_id, *, real_gcs, keep_shared=False, owner_delete=False, replay=False
+    bucket, uid, conversation_id, *, real_gcs, keep_shared=False, owner_delete=False, replay=False, source_of=None
 ):
     """An owner's delete takes every original that no other conversation needs any more. That includes originals an
     earlier delete had to leave: its row is looked at again here, and goes with the last of them.
 
     ``replay``: a row that is still open asks again by itself. While the audio purge is paused it erases nothing and
-    stays owed."""
+    stays owed.
+
+    ``source_of``: the conversation that had taken this one in and is deleted now. This look is for what names this one.
+    The look at that conversation covers the account."""
     if replay and released_audio_purge_paused():
         return 'paused'
     follow = replay or (owner_delete and archive_links.cleanup_enabled())
     checked = shared = unread = False
     paths = None
-    left = _left_before(uid) if follow and archive_links.cleanup_enabled() else {}
+    left = _left_before(uid) if follow and archive_links.cleanup_enabled() and not source_of else {}
     pending = left is None
     left = left or {}
     kept = set()

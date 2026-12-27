@@ -74,7 +74,7 @@ from database.redis_db import (
     delete_cached_signed_url,
 )
 from database.legal_holds import delegated_audio_prefixes, external_write_fence, destructive_operation_gate
-from database import audio_purge, legal_holds, live_privacy_lease
+from database import audio_purge, kept_originals, legal_holds, live_privacy_lease
 from utils.other import audio_packs
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
 from utils import encryption
@@ -1357,6 +1357,7 @@ def delete_conversation_audio_files(
     merged_into: str | None = None,
     keep_shared_originals: bool = False,
     owner_delete: bool = False,
+    source_of: str | None = None,
 ) -> None:
     """Purge canonical and derived conversation objects, including old generations."""
     if os.getenv('BUCKET_CANONICAL_AUDIO') and merged_into:
@@ -1383,7 +1384,10 @@ def delete_conversation_audio_files(
                 real_gcs=uses_real_gcs_bucket(bucket),
                 tolerate_object_races=False,
             )
-        if bucket_name == private_cloud_sync_bucket:
+        if bucket_name == private_cloud_sync_bucket and merged_into and keep_shared_originals:
+            # The audio purge is paused, and a merge deletes for nobody: every upload original stays.
+            kept_originals.leave(bucket, uid, conversation_id, merged_into)
+        elif bucket_name == private_cloud_sync_bucket:
             audio_purge.delete_linked_originals(
                 bucket,
                 uid,
@@ -1391,6 +1395,7 @@ def delete_conversation_audio_files(
                 real_gcs=uses_real_gcs_bucket(bucket),
                 keep_shared=keep_shared_originals,
                 owner_delete=owner_delete,
+                source_of=source_of,
             )
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:

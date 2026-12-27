@@ -24,6 +24,7 @@ import uuid
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from enum import Enum
+from itertools import chain
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from google.api_core import exceptions as google_exceptions
@@ -34,6 +35,7 @@ from database import conversation_tombstones, conversations_v3_backfill_runs, me
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
+from database.kept_originals import owe as owe_kept_originals
 from database.vector_db import delete_action_item_vectors_batch, delete_vector
 from models.audio_file import AudioFile
 from models.conversation import Conversation
@@ -1347,10 +1349,13 @@ def delete_conversation_with_sync_sources(
                 source_id,
                 purge_sync_sources=False,
                 merged_into=merged_into,
+                source_of=conversation_id,
             )
     if voice_samples_too:
         joined_ids = row.get('sync_merged_from') or []
         delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], **_merged_by_hand(row))
+    if not merged_into:
+        owe_kept_originals(uid, chain(*_merged_by_hand(row).values()))
     _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 
@@ -1377,6 +1382,7 @@ def _delete_conversation_and_related_data(
     purge_sync_sources: bool = True,
     merged_into: Optional[str] = None,
     merge_claim=None,
+    source_of: Optional[str] = None,
 ) -> None:
     """
     Delete a conversation and all its generated/related data.
@@ -1460,7 +1466,10 @@ def _delete_conversation_and_related_data(
                 uid, conversation_id, merged_into=merged_into, keep_shared_originals=released_audio_purge_paused()
             )
         else:
-            delete_conversation_audio_files(uid, conversation_id, keep_shared_originals=released_audio_purge_paused())
+            # The owner's look at the conversation that had taken this one in passes over what names only this one.
+            asked = {'owner_delete': True, 'source_of': source_of} if source_of else {}
+            keep = bool(source_of) or released_audio_purge_paused()
+            delete_conversation_audio_files(uid, conversation_id, keep_shared_originals=keep, **asked)
     except Exception as e:
         if merged_into or owner_source:
             raise

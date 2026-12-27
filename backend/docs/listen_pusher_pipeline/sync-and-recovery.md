@@ -1103,13 +1103,17 @@ delete stays owed, asks again at most a day later and runs once the links are se
 dispatch and overdue scans.
 An original stays while a conversation that it names lives. A merged conversation counts as the one it
 went into, also when its owner deleted it after the merge, and an unknown one as living. So does one
-whose card was gone before its delete: a merge can have had its words. The last of the owner's deletes
-takes the file, in any order: each delete looks at the account's `shared` records again, for ten seconds
-at most, and retires those with nothing left. Records are never swept on their own, so a file whose
-conversations are all gone waits for the next delete.
+whose card was gone before its delete: a merge can have had its words. So does a source that was erased
+with another conversation because none listed it, once a living one lists it. The last of the owner's
+deletes takes the file, in any order: each delete looks at the account's `shared` records again, for ten
+seconds at most, and retires those with nothing left. The sources that go with a deleted conversation are
+looked at in the same way, each for the originals that name it. Records are never swept on their own, so
+a file whose conversations are all gone waits for the next delete.
 Turning the switch off restores inline cleanup and registration while existing queue records continue.
 
 Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest
 `omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
 dispatcher. The existing session audio alert includes a cleanup with no answer an hour after its due
-time, or open for more than 15 days, a pause included. `lookup_limit` counts accounts with too many pending links to check.
+time, or one open for more than 15 days unless the audio purge is paused. `omi_sync_originals_owed_records`
+and `omi_sync_originals_owed_oldest_seconds` show by `why` what deletes of their owners still owe
+([a merge keeps upload originals](changes/2026-12-27-merge-keeps-originals.md)). `lookup_limit` counts accounts with too many pending links to check.
