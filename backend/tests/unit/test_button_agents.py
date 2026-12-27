@@ -7,6 +7,7 @@ import hmac
 import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 import pytest
@@ -532,9 +533,11 @@ def test_the_app_can_test_a_hosted_agent(app, db, outside):
 
 def test_setup_steps_come_from_the_server(app):
     chatgpt = app.get('/v1/users/button-agents/chatgpt/setup').json()
-    assert 'button.pressed' in chatgpt['message'] and chatgpt['url'].startswith(
-        'https://chatgpt.com/?no_universal_links=1&surface=work&prompt=Use%20the%20omi'
-    )
+    login, chat = chatgpt['url'].split('&next=')
+    assert login == 'https://chatgpt.com/auth/login?no_universal_links=1'  # Signed out, the message reaches no plugin.
+    typed = parse_qs(urlsplit(unquote(chat)).query)
+    assert 'button.pressed' in chatgpt['message'] and typed['prompt'] == [chatgpt['message']]
+    assert (typed['surface'], typed['no_universal_links']) == (['work'], ['1'])  # An iPhone stays in the browser.
     claude = app.get('/v1/users/button-agents/claude/setup').json()
     assert 'routine-fire-payload' in claude['message'] and claude['url'].startswith(
         'https://claude.ai/code/routines/new'
