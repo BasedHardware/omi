@@ -3139,7 +3139,7 @@ def commit_projection(
                 and not recording.get('_v3_derive')
                 and not recording.get('v3_backfill_run')
                 and recording.get('status') == 'completed',
-                **deleted_copies.stored(recording, claims, datetime.now(timezone.utc)),
+                **deleted_copies.stored(recording, claims, datetime.now(timezone.utc), whole=final and clear_pending),
                 **(backfill_conversion(recording) if recording.get('_v3_derive') else {}),
             }
             if recording.get('_v3_rederive_live'):

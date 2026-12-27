@@ -390,8 +390,12 @@ def look_at_empty(row: Mapping[str, Any], claims: list[Any], now: datetime | Non
     return {HIDDEN_UNTIL: min(utc(row.get(HIDDEN_UNTIL)) or soon, soon)}
 
 
-def stored(row: Mapping[str, Any], claims: list[Any], now: datetime) -> dict[str, Any]:
-    """What the builder's commit writes on a recording about its hidden speech. ``claims`` is what it shows then."""
+def stored(row: Mapping[str, Any], claims: list[Any], now: datetime, *, whole: bool = True) -> dict[str, Any]:
+    """What the builder's commit writes on a recording about its hidden speech. ``claims`` is what it shows then.
+
+    Without ``whole`` the pass showed one conversation only, as one that a person opened. Speech that was hidden because
+    nobody could judge it still waits for a whole pass then.
+    """
 
     def took(low: float, high: float) -> set[str]:
         return {mark['id'] for start, end, mark in row.get(DELETIONS) or () if start < high and end > low}
@@ -410,7 +414,7 @@ def stored(row: Mapping[str, Any], claims: list[Any], now: datetime) -> dict[str
             )
         )
 
-    if row.get(UNREAD) or _hid_before(row) and COMPARED not in row:
+    if row.get(UNREAD) or _hid_before(row) and COMPARED not in row or row.get(HIDDEN_UNREAD) and not whole:
         # Somebody can still repair what is stored. The sweep looks at it soon, and says so if it cannot read it either.
         known = _whole_codes(row)
         codes = {*known, *(_code(*line) for line in row.get(HIDDEN, ()))} if known else known

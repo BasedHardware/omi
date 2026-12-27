@@ -136,10 +136,17 @@ def test_multi_batch_commit_reaches_the_final_batch_through_commit_stamps(strict
 
 def test_what_a_batch_writes_about_hidden_speech_is_no_external_change(strict, monkeypatch):
     hidden = {'v3_hides_speech': True, 'v3_hidden_spans': [{'start': AT, 'end': AT}], 'v3_hidden_until': AT}
-    monkeypatch.setattr(store.deleted_copies, 'stored', lambda *_: hidden)
+    unread = []
+
+    def stored(*_, whole):
+        unread.append(not whole)
+        return {**hidden, 'v3_hidden_unread': unread[-1]}
+
+    monkeypatch.setattr(store.deleted_copies, 'stored', stored)
     batches = batch_counter(monkeypatch)
     assert commit(strict, planned(64)) == set() and len(batches) >= 2
     assert {key: strict.rows[R][key] for key in hidden} == hidden and strict.rows[R]['v3_pending'] is False
+    assert unread[0] and strict.rows[R]['v3_hidden_unread'] is False, 'only the last batch ends the wait'
 
 
 def test_an_external_change_between_batches_still_conflicts_and_names_the_field(strict, monkeypatch, caplog):

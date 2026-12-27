@@ -27,7 +27,7 @@ from tests.unit.test_hidden_speech_term import (  # noqa: F401 -- go and sweep a
     sweep,
     until,
 )
-from utils.conversations.v3 import deleted_copies, metrics
+from utils.conversations.v3 import deleted_copies, metrics, service
 
 ACCOUNT = ('users', 'u')
 SECOND = ('users', 'u', 'deleted_conversations', 'second')
@@ -316,6 +316,30 @@ async def test_the_end_of_the_term_takes_nothing_beside_a_damaged_code(
     assert max(end for _, end in shown) == 358 and min(start for start, _ in shown) >= 100
     assert await sweep(over + 7 * DAY) == (['cut'], 0)
     assert owner.rows[OTHER]['claims'] and not owner.rows[OTHER].get('v3_audio_purge_pending')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reopened', [False, True], ids=['still deleted', 'opened by an operator'])
+async def test_opening_a_conversation_leaves_the_new_speech_owed(owner, monkeypatch, sweep, reopened):  # noqa: F811
+    """That pass shows only the conversation that was opened."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58), words(100, 158), finished_at=at(2400)))
+    row = owner.rows[OTHER]
+    code, row['v3_hidden_lines'] = row['v3_hidden_lines'], row['v3_hidden_lines'][:5]
+    row['transcript_segments'] = recording(words(2, 58), words(100, 158), words(2000, 2058))['transcript_segments']
+    assert list(await cards_after(owner, monkeypatch, row)) == [(100, 158)]
+
+    owner.rows[OTHER]['v3_hidden_lines'] = code
+    if reopened:
+        owner.rows[MARK]['late_sound_shown_at'] = at(4000)
+    ((path, card),) = [(path, row) for path, row in owner.rows.items() if row.get('v3_derived')]
+    card['v3_unlocked'] = True
+    assert await service.reconcile('u', on_open=True, promote_llm=True, conversation_id=path[-1])
+    assert owner.rows[OTHER]['v3_hidden_unread'] is True
+
+    assert await sweep(until(owner)) == (['pass_owed'], 0)
+    shown = await cards_after(owner, monkeypatch, owner.rows[OTHER])
+    assert sorted(shown) == [(2 if reopened else 100, 158), (2000, 2058)]
+    assert owner.rows[OTHER]['v3_hidden_unread'] is False
 
 
 @pytest.mark.parametrize('spans', [[{'conversation_id': 'x'}], ['x'], 'text'])
