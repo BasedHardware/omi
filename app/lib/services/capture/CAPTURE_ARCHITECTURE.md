@@ -38,8 +38,11 @@ the registered reconciliation opens transport after the pass. Native ingress
 health can defer started telemetry until verification. Without a connected device, idle mute and unmute change policy
 without opening a socket or BLE subscription.
 
-A user tap admits a phone recording only from idle, with microphone permission and a free input.
-A disconnect never starts it automatically. The tap supplies 16 kHz mono samples; each 10 ms
+A phone recording starts only from idle, with microphone permission and a free input.
+The first-memory step can start with permission already granted, or after an explicit Allow tap.
+It retains the session key returned by Start. Both Finish and fallback Stop check that key inside
+the coordinator queue, so leaving onboarding cannot end a replacement recording.
+A disconnect never starts recording automatically. The input supplies 16 kHz mono samples; each 10 ms
 frame is Opus-encoded once for the shared journal/WAL and socket consumer. A final short frame
 is padded for decoding and carries no sample-position claim. Android holds a microphone-type
 foreground service until the input closes. Interruptions end the input epoch. Stop drains the

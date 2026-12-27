@@ -15,6 +15,7 @@ import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/conversation_location_capture.dart';
+import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
@@ -254,6 +255,38 @@ void main() {
       }
     });
   }
+
+  test('a stale onboarding key cannot finish or stop the next phone recording', () async {
+    final directory = await Directory.systemTemp.createTemp('mic-ownership-');
+    final inputs = <_Input>[];
+    final world = await CaptureReplayWorld.boot(
+      tempDir: directory,
+      initialPrefs: {'uid': 'owner'},
+      microphoneInput: () {
+        final input = _Input();
+        inputs.add(input);
+        return input;
+      },
+    );
+    addTearDown(() async {
+      await world.dispose();
+      await directory.delete(recursive: true);
+    });
+
+    final controller = world.controller;
+    final first = await controller.startPhoneMicSession();
+    expect(controller.ownsPhoneMicSession(first), isTrue);
+    await controller.stopPhoneMicSession(first);
+    final next = await controller.startPhoneMicSession();
+    expect(next, isNot(first));
+    expect(controller.ownsPhoneMicSession(first), isFalse);
+    await expectLater(controller.finishPhoneMicSession(first), throwsA(isA<FinishMadeNoRequest>()));
+    await controller.stopPhoneMicSession(first);
+    expect(controller.ownsPhoneMicSession(next), isTrue);
+    expect(inputs.last.stopped, isFalse);
+    await controller.stopPhoneMicSession(next);
+    expect(inputs.last.stopped, isTrue);
+  });
 
   test('real controller attributes phone socket, seals tail and rejects callbacks after restart', () async {
     final directory = await Directory.systemTemp.createTemp('mic-custody-');

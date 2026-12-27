@@ -25,7 +25,9 @@ audio becomes their voice profile.
 - Capture: `PipelineActivationCapture`
   (`app/lib/pages/voice_profile/activation_capture.dart`) records through the connected Omi using the app's own capture
   pipeline (live transport; Transcribe Later is suspended while it runs). With `phone: true`
-  (first run, no Omi) it starts the phone microphone through `CaptureProvider.startPhoneMic`; the
+  (first run, no Omi) it starts the phone microphone through `CaptureProvider.startPhoneMicSession`.
+  It listens to and finishes only the returned session. If another recording replaces it, the
+  step ignores the new words and leaves that recording alone on every exit. The
   phone's audio stays inside capture, so no voice sample is taught from it (Home's "Teach Omi
   your voice" card offers that once an Omi is connected).
 

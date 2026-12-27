@@ -30,6 +30,7 @@ import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/ui/omi_fresh.dart';
 import 'package:omi/utils/enums.dart';
 
 // First run with no Omi: a reader who taps Not Now on pairing is still offered the first-memory
@@ -76,6 +77,10 @@ class _PhoneCapture extends CaptureProvider {
   Completer<void>? startGate;
   final List<String> calls = [];
   bool phoneRecording = false;
+  String activeSession = 'mic-1';
+
+  @override
+  bool ownsPhoneMicSession(String key) => phoneRecording && activeSession == key;
 
   @override
   bool get canStartPhoneMic => mayStart && !phoneRecording;
@@ -87,7 +92,7 @@ class _PhoneCapture extends CaptureProvider {
   Future<void> restoreBatchModeAfterOnboarding() async => calls.add('restoreBatch');
 
   @override
-  Future<void> startPhoneMic() async {
+  Future<String> startPhoneMicSession() async {
     calls.add('startPhoneMic');
     await Future<void>.delayed(Duration.zero);
     await startGate?.future;
@@ -95,10 +100,12 @@ class _PhoneCapture extends CaptureProvider {
     if (error != null) throw error;
     phoneRecording = true;
     recordingState = RecordingState.record;
+    return activeSession;
   }
 
   @override
-  Future<InProgressProcessOutcome> finishCaptureWithOutcome({String? liveConversationId}) async {
+  Future<InProgressProcessOutcome> finishPhoneMicSession(String key, {String? liveConversationId}) async {
+    expect(key, activeSession);
     calls.add('finish');
     phoneRecording = false;
     recordingState = RecordingState.stop;
@@ -116,7 +123,8 @@ class _PhoneCapture extends CaptureProvider {
   }
 
   @override
-  Future<void> stopPhoneMic() async {
+  Future<void> stopPhoneMicSession(String key) async {
+    if (!ownsPhoneMicSession(key)) return;
     calls.add('stopPhoneMic');
     phoneRecording = false;
     recordingState = RecordingState.stop;
@@ -208,12 +216,14 @@ Future<void> _openFlow(
   required _PhoneCapture capture,
   DeviceProvider? device,
   int step = _firstMemoryStep,
+  bool fresh = false,
 }) async {
   tester.view.physicalSize = const Size(1179, 2556);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   SharedPreferencesUtil().uid = _uid;
   await SharedPreferencesUtil().saveInt(_resume, step);
+  final flow = PocketOnboardingFlow(onComplete: ({required bool paywallShown}) async => true);
   await tester.pumpWidget(MultiProvider(
     providers: [
       ChangeNotifierProvider<DeviceProvider>.value(value: device ?? DeviceProvider()),
@@ -226,7 +236,7 @@ Future<void> _openFlow(
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: PocketOnboardingFlow(onComplete: ({required bool paywallShown}) async => true),
+      home: fresh ? OmiFreshScope(child: flow) : flow,
     ),
   ));
   await _settle(tester);
@@ -276,6 +286,16 @@ void main() {
       expect(find.byKey(const Key('voice_profile_connect_device')), findsNothing);
       expect(microphone.asked, 0);
       expect(capture.calls, isNot(contains('startPhoneMic')));
+    });
+
+    testWidgets('Fresh explains the phone microphone, never a listening pendant', (tester) async {
+      final capture = _PhoneCapture();
+      await _openFlow(tester, capture: capture, fresh: true);
+      final l10n = AppLocalizations.of(tester.element(find.byType(FirstMemoryStep)));
+      expect(find.text(l10n.firstMemoryFreeTalkPhone), findsOneWidget);
+      expect(find.text(l10n.firstMemoryFreeTalkDevice), findsNothing);
+      expect(microphone.asked, 0);
+      expect(capture.calls, isEmpty);
     });
 
     testWidgets('Allow asks once, then the phone listens and the talk is the first conversation', (tester) async {
@@ -469,6 +489,45 @@ void main() {
       expect(capture.calls, ['suspendBatch', 'startPhoneMic', 'finish']);
     });
 
+    for (final cancel in [false, true]) {
+      test('a replacement session keeps its words and its recording (cancel=$cancel)', () async {
+        final capture = _PhoneCapture();
+        final page = phoneCapture(capture);
+        expect(await page.start(), ActivationStart.listening);
+        capture.hear('my first memory');
+        capture.activeSession = 'mic-2';
+        capture.hear('other session');
+        expect(page.heardText.value, 'my first memory');
+        if (cancel) {
+          await page.cancel();
+        } else {
+          expect((await page.finish()).transcript, 'my first memory');
+        }
+        expect(capture.phoneRecording, isTrue);
+        expect(capture.calls, ['suspendBatch', 'startPhoneMic']);
+      });
+    }
+
+    test('an interrupted phone session cannot finish a different source', () async {
+      final capture = _PhoneCapture();
+      final page = phoneCapture(capture);
+      expect(await page.start(), ActivationStart.listening);
+      capture.phoneRecording = false;
+      capture.recordingState = RecordingState.deviceRecord;
+      await page.cancel();
+      expect(capture.calls, ['suspendBatch', 'startPhoneMic']);
+      expect(capture.recordingState, RecordingState.deviceRecord);
+    });
+
+    test('a failed Finish cannot stop a newer session', () async {
+      final capture = _FailingFinishCapture()..replaced = true;
+      final page = phoneCapture(capture);
+      expect(await page.start(), ActivationStart.listening);
+      await page.cancel();
+      expect(capture.calls, ['suspendBatch', 'startPhoneMic', 'finish']);
+      expect(capture.phoneRecording, isTrue);
+    });
+
     test('a cancel that arrives while the phone is starting stops it once it is up', () async {
       final capture = _PhoneCapture()..startGate = Completer<void>();
       final page = phoneCapture(capture);
@@ -505,9 +564,12 @@ void main() {
 }
 
 class _FailingFinishCapture extends _PhoneCapture {
+  bool replaced = false;
+
   @override
-  Future<InProgressProcessOutcome> finishCaptureWithOutcome({String? liveConversationId}) async {
+  Future<InProgressProcessOutcome> finishPhoneMicSession(String key, {String? liveConversationId}) async {
     calls.add('finish');
+    if (replaced) activeSession = 'mic-2';
     throw StateError('offline');
   }
 }

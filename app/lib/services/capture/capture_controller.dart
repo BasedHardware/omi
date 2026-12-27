@@ -537,33 +537,14 @@ class CaptureController extends ChangeNotifier
   bool get showPhoneMicStart => _micStarting || canStartPhoneMic;
 
   Future<void> startPhoneMic() async {
-    if (!canStartPhoneMic) throw StateError('Capture unavailable');
-    _micIntent++;
-    _micStarting = true;
-    _micPermissionDenied = false;
-    _requestedMicIntent = _micIntent;
-    _micCallEpoch = _callCaptureEpoch;
-    notifyListeners();
-    try {
-      final outcome = await _capture.dispatch(const MicrophoneStartRequested());
-      if (_micPermissionDenied) throw const MicrophonePermissionDenied();
-      outcome.throwIfFailed();
-      if (!outcome.state.phoneOwns) throw StateError('Capture unavailable');
-    } finally {
-      _micStarting = false;
-      _requestedMicIntent = null;
-      if (!_captureControllerDisposed) notifyListeners();
-    }
+    await startPhoneMicSession();
   }
 
-  Future<void> stopPhoneMic() async {
-    _micIntent++;
-    final sessionKey = _capture.stagedReadModel.state.active?.sessionKey;
-    if (sessionKey == null) return;
-    final outcome =
-        await _capture.dispatch(PhoneStopRequested(reason: 'user_stopped', userStop: true, sessionKey: sessionKey));
-    outcome.throwIfFailed();
-  }
+  /// Keep the key returned by this exact Start. A later read can already belong to another recording.
+  Future<String> startPhoneMicSession() => _startPhoneMicSession();
+  bool ownsPhoneMicSession(String key) => _ownsPhoneMicSession(key);
+  Future<void> stopPhoneMicSession(String key) => _stopPhoneMic(requiredSession: key);
+  Future<void> stopPhoneMic() => _stopPhoneMic();
 
   String? microphoneName;
   double microphoneLevel = 0.0;
@@ -1456,14 +1437,23 @@ class CaptureController extends ChangeNotifier
   /// Finish through the coordinator and return that exact Process Now answer, with why it has no
   /// conversation when it has none (transport, not found, empty). Throws [StateError] when this
   /// Finish made no request when capture had nothing to process.
-  Future<InProgressProcessOutcome> finishCaptureWithOutcome({String? liveConversationId}) async {
+  Future<InProgressProcessOutcome> finishCaptureWithOutcome({String? liveConversationId}) =>
+      _finishCaptureWithOutcome(liveConversationId: liveConversationId);
+
+  Future<InProgressProcessOutcome> finishPhoneMicSession(String key, {String? liveConversationId}) =>
+      _finishCaptureWithOutcome(phoneSessionKey: key, liveConversationId: liveConversationId);
+
+  Future<InProgressProcessOutcome> _finishCaptureWithOutcome(
+      {String? phoneSessionKey, String? liveConversationId}) async {
+    if (phoneSessionKey != null && !ownsPhoneMicSession(phoneSessionKey)) throw FinishMadeNoRequest();
     _lastProcessRequest = null;
     _firstCaptureProcess = true;
     try {
-      if (liveConversationId == null) {
+      if (liveConversationId == null && phoneSessionKey == null) {
         await finishCapture();
       } else {
-        await _requestFinish(FinishRequested(liveConversationId: liveConversationId, tappedAt: DateTime.now()));
+        await _requestFinish(FinishRequested(
+            phoneSessionKey: phoneSessionKey, liveConversationId: liveConversationId, tappedAt: DateTime.now()));
       }
       final request = _lastProcessRequest;
       if (request == null) throw FinishMadeNoRequest();

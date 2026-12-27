@@ -678,10 +678,10 @@ class StaleSystemSurfaceTarget {
   const StaleSystemSurfaceTarget();
 }
 
-/// `finishCapture`: stop and process the phone conversation before a pendant
-/// it took over from resumes.
+/// Stop and process the phone conversation before a suspended pendant resumes.
 class FinishRequested extends CaptureEvent {
-  const FinishRequested({this.target, this.liveConversationId, this.tappedAt});
+  const FinishRequested({this.target, this.liveConversationId, this.tappedAt, this.phoneSessionKey});
+  final String? phoneSessionKey;
   final String? liveConversationId;
 
   /// When the person asked to finish, for the End request's measurement header. No transition reads it.
@@ -1384,10 +1384,6 @@ class CaptureReadModel {
   bool get deviceMuted => state.phase == CapturePhase.pendantPaused || state.phase == CapturePhase.pendantBatchPaused;
 }
 
-// ---------------------------------------------------------------------------
-// Dispatch outcome
-// ---------------------------------------------------------------------------
-
 class CaptureDispatchOutcome {
   const CaptureDispatchOutcome._({
     required this.admitted,
@@ -1913,9 +1909,7 @@ class CaptureCoordinator {
       };
 }
 
-// -------------------------------------------------------------------------
-// Reducer — pure: (state, event, env) -> (next state, ordered effects)
-// -------------------------------------------------------------------------
+// Pure reducer: (state, event, env) -> (next state, ordered effects)
 
 CaptureTransition transitionCapture(CaptureCoordinatorState state, CaptureEvent event, CaptureEnvironment env) {
   if (state.active?.deviceId == 'phone-mic') {
@@ -1937,6 +1931,12 @@ CaptureTransition transitionCapture(CaptureCoordinatorState state, CaptureEvent 
             _livenessFailureIsCurrent(state, event, env)) {
       return _reducePhoneStop(state, const PhoneStopRequested(reason: 'interrupted', userStop: true));
     }
+  }
+  // A scoped Finish can wait behind an interruption or a new Start. Reject it before touching reconnect debt.
+  if (event is FinishRequested &&
+      event.phoneSessionKey != null &&
+      (!state.phoneOwns || event.phoneSessionKey != state.active?.sessionKey)) {
+    return CaptureTransition(state, const []);
   }
   final prefix = <CaptureEffect>[];
   var ignoreExpiredSilenceResume = false;

@@ -3,6 +3,51 @@
 part of 'capture_controller.dart';
 
 extension _MicrophoneCapture on CaptureController {
+  Future<String> _startPhoneMicSession() async {
+    if (!canStartPhoneMic) throw StateError('Capture unavailable');
+    _micIntent++;
+    _micStarting = true;
+    _micPermissionDenied = false;
+    _requestedMicIntent = _micIntent;
+    _micCallEpoch = _callCaptureEpoch;
+    _publishCaptureChange();
+    try {
+      final outcome = await _capture.dispatch(const MicrophoneStartRequested());
+      if (_micPermissionDenied) throw const MicrophonePermissionDenied();
+      outcome.throwIfFailed();
+      final session = outcome.state.active;
+      if (!outcome.admitted ||
+          outcome.result == false ||
+          !outcome.state.phoneOwns ||
+          session?.deviceId != 'phone-mic') {
+        throw StateError('Capture unavailable');
+      }
+      return session!.sessionKey;
+    } finally {
+      _micStarting = false;
+      _requestedMicIntent = null;
+      if (!_captureControllerDisposed) _publishCaptureChange();
+    }
+  }
+
+  bool _ownsPhoneMicSession(String key) {
+    final state = _capture.stagedReadModel.state;
+    return !_captureControllerDisposed &&
+        state.phoneOwns &&
+        state.active?.sessionKey == key &&
+        state.active?.accountId == _preferences.uid;
+  }
+
+  Future<void> _stopPhoneMic({String? requiredSession}) async {
+    if (requiredSession != null && !_ownsPhoneMicSession(requiredSession)) return;
+    _micIntent++;
+    final sessionKey = requiredSession ?? _capture.stagedReadModel.state.active?.sessionKey;
+    if (sessionKey == null) return;
+    final outcome =
+        await _capture.dispatch(PhoneStopRequested(reason: 'user_stopped', userStop: true, sessionKey: sessionKey));
+    outcome.throwIfFailed();
+  }
+
   Future<void> _refreshMicrophoneGate() async {
     final answer = await PhoneMicrophoneGate.refresh();
     if (answer == null ||

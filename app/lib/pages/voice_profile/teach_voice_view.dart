@@ -347,6 +347,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       }
     }
     final fresh = OmiFreshScope.of(context);
+    final instructions = widget.listensThroughPhone ? l10n.firstMemoryFreeTalkPhone : l10n.firstMemoryFreeTalkDevice;
     // While another recording runs or the Omi is paused, the talk instructions would contradict the notice below.
     final talk = _phase != _Phase.busy && _phase != _Phase.paused && _phase != _Phase.needsDevice;
     return widget.frame(
@@ -357,14 +358,14 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
           OmiFreshHead(
             kicker: l10n.freshKickerFirstRecording,
             title: l10n.firstMemoryFreeTalkTitle,
-            body: talk ? l10n.firstMemoryFreeTalkDevice : null,
+            body: talk ? instructions : null,
           )
         else
           Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
         if (talk && !fresh) ...[
           const SizedBox(height: OmiSpacing.xs),
           Text(
-            widget.listensThroughPhone ? l10n.firstMemoryFreeTalkPhone : l10n.firstMemoryFreeTalkDevice,
+            instructions,
             style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
           ),
           const SizedBox(height: OmiSpacing.xs),

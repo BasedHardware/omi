@@ -770,6 +770,28 @@ void main() {
     expect(
         transitionCapture(idle, const MicrophoneStartRequested(), environment(idle, signedIn: false)).effects, isEmpty);
   });
+
+  test('a queued onboarding Finish only processes its original microphone session', () {
+    final idle = CaptureCoordinatorState.idle();
+    final first = transitionCapture(idle, const MicrophoneStartRequested(), environment(idle)).state;
+    final finish = FinishRequested(phoneSessionKey: first.active!.sessionKey, liveConversationId: 'first');
+    final interrupted = transitionCapture(first, const NativeMicStalled(), environment(first)).state;
+    final next = transitionCapture(interrupted, const MicrophoneStartRequested(), environment(interrupted)).state;
+    final other = transitionCapture(interrupted, DeviceStartRequested(device: pendant), environment(interrupted)).state;
+    expect(next.phoneOwns, isTrue);
+    expect(other.pendantOwns, isTrue);
+    for (final state in [interrupted, next, other]) {
+      final stale = transitionCapture(state, finish, environment(state));
+      expect(stale.state, same(state));
+      expect(stale.effects, isEmpty);
+    }
+
+    final owned = transitionCapture(first, finish, environment(first));
+    expect(owned.state.phoneOwns, isFalse);
+    final process = owned.effects.whereType<RunStage>().map((e) => e.stage).whereType<ProcessConversationStage>();
+    expect(process.single.liveConversationId, 'first');
+  });
+
   test('short same-device link loss preserves the recording identity', () async {
     final fake = HarnessPorts();
     late CaptureCoordinator coordinator;

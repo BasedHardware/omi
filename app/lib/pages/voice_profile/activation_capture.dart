@@ -376,6 +376,10 @@ class PipelineActivationCapture
   /// recogniser goes on. A roll to another Omi keeps the server's words only until its next start.
   void _onCaptureChange() {
     if (!_listening) return;
+    if (phone && !_ownsPhone) {
+      _stopListening();
+      return;
+    }
     final capturing = _capture.capturingForLiveWords;
     if (capturing != _screenCapturing) {
       _screenCapturing = capturing;
@@ -385,7 +389,7 @@ class PipelineActivationCapture
   }
 
   void _onCapture() {
-    if (!_listening) return;
+    if (!_listening || (phone && !_ownsPhone)) return;
     final segments = _capture.segments;
     // Fewer segments than when we started means the conversation was reset: all of them are new.
     if (segments.length < _startIndex) _startIndex = 0;
@@ -479,7 +483,9 @@ class PipelineActivationCapture
   }
 
   /// The phone microphone is running for this dictation, so [cancel] and [finish] must stop it.
-  bool _phoneRunning = false;
+  String? _phoneSessionKey;
+
+  bool get _ownsPhone => _phoneSessionKey != null && _capture.ownsPhoneMicSession(_phoneSessionKey!);
 
   /// Listens through the phone. Reading the permission never asks: without it the reader is shown the
   /// reason and an Allow button, and only that tap asks. The capture layer has the last word on whether
@@ -494,11 +500,11 @@ class PipelineActivationCapture
     await _capture.suspendBatchModeForOnboarding();
     if (_cancelled || !_capture.canStartPhoneMic) return ActivationStart.failed;
     try {
-      await _capture.startPhoneMic();
+      _phoneSessionKey = await _capture.startPhoneMicSession();
     } on MicrophonePermissionDenied {
       return ActivationStart.needsMicrophone;
     }
-    _phoneRunning = true;
+    if (!_ownsPhone) return ActivationStart.failed;
     if (_cancelled) {
       // Skipped or left while the phone was starting: it must not keep recording behind the next screen.
       await _stopPhone();
@@ -521,16 +527,17 @@ class PipelineActivationCapture
   /// said becomes a conversation as with any phone recording; a Finish that cannot run falls back to a
   /// plain stop, so no phone capture is left running into Home.
   Future<void> _stopPhone() async {
-    if (!_phoneRunning) return;
-    _phoneRunning = false;
+    if (!_ownsPhone) return;
+    final key = _phoneSessionKey!;
+    _phoneSessionKey = null;
     try {
-      await _capture.finishCaptureWithOutcome(liveConversationId: _ownedLiveId());
+      await _capture.finishPhoneMicSession(key, liveConversationId: _ownedLiveId());
     } on FinishMadeNoRequest {
       // Nothing was left to process: the capture already stopped.
     } catch (e) {
       Logger.debug('Activation phone capture could not finish, stopping it: $e');
       await _capture
-          .stopPhoneMic()
+          .stopPhoneMicSession(key)
           .catchError((Object e) => Logger.debug('Activation phone capture could not stop: $e'));
     }
   }
@@ -651,13 +658,14 @@ class PipelineActivationCapture
   }
 
   void _stopListening() {
+    if (phone && !_listening) return;
     _listening = false;
     _capture.removeListener(_onCaptureChange);
     _preview?.removeListener(_onCapture);
     _screenCapturing = false;
     _preview?.setScreenCapture(false, language: _language);
     _preview = null;
-    _capture.deviceAudioTap = null;
+    if (!phone) _capture.deviceAudioTap = null;
     _capture.suppressShortCaptureNotice = false;
     _level.value = 0;
     _opus?.destroy();
