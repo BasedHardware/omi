@@ -19,7 +19,6 @@ RELEASE = '20261015-v1'
 SOURCE_PREFIX = f'canonical-capture-{RELEASE}/'
 PACK_PREFIX = f'canonical-packs-{RELEASE}/'
 INDEX_PREFIX = f'canonical-pack-index-{RELEASE}/'
-TARGET_BYTES = 256 * 1024 * 1024
 MAX_CAPTURE_BYTES = 32 * 1024 * 1024
 
 
@@ -330,28 +329,3 @@ def _retarget_ranges(bucket: Any, uid: str, ranges: list[dict[str, Any]]) -> lis
         )
         for row in ranges
     ]
-
-
-def pcm_capture_ranges(
-    chunks: list[dict[str, Any]], conversation_id: str, sample_rate: int | None
-) -> list[dict[str, Any]]:
-    ranges: list[dict[str, Any]] = []
-    offset = 0
-    for chunk in sorted(chunks, key=lambda c: c['timestamp']):
-        span = chunk.get('span') or {}
-        rate = span.get('sample_rate') or sample_rate
-        samples = span.get('samples', len(chunk['data']) // 2)
-        start = float(span.get('start', chunk['timestamp']))
-        ranges.append(
-            {
-                'conversation_id': conversation_id,
-                'start': start,
-                'end': start + samples / rate if rate and rate > 0 else None,
-                'samples': samples,
-                'sample_rate': rate,
-                'plaintext_byte_start': offset,
-                'plaintext_byte_length': len(chunk['data']),
-            }
-        )
-        offset += len(chunk['data'])
-    return ranges

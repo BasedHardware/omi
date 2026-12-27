@@ -49,6 +49,18 @@ final class OnboardingMemoryLogImportServiceTests: XCTestCase {
       ])
   }
 
+  func testALongExportIsImportedWhole() throws {
+    let lines = (0..<450).map { "[recent] Fact number \($0)" }
+    XCTAssertEqual(
+      OnboardingMemoryLogImportService.extractTaggedMemories(from: lines.joined(separator: "\n")), lines)
+
+    XCTAssertEqual(
+      OnboardingMemoryLogImportService.extractionParts(of: "one two\nthree\nfour", limit: 14),
+      ["one two\nthree", "four"])
+    XCTAssertEqual(
+      OnboardingMemoryLogImportService.extractionParts(of: "abcdefghij", limit: 4), ["abcd", "efgh", "ij"])
+  }
+
   func testUnstructuredPasteDoesNotQualifyForLocalTaggedImport() {
     XCTAssertNil(
       OnboardingMemoryLogImportService.extractTaggedMemories(

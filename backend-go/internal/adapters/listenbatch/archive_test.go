@@ -439,9 +439,20 @@ func TestBatchMobileRouteRetryPinsOriginalDestinationAndGenerations(t *testing.T
 			}
 			w := pack{raw: []byte{1, 0, 0, 0, 4}, pcm: []byte{0, 0}, start: float64(now.Unix()) - 0.25, end: float64(now.Unix()) - 0.25 + 1.0/rate}
 			w.frames = []frame{{Bytes: 5, Start: w.start, Samples: 1, Digest: digest(w.raw[4:])}}
+			r, err := a.reserve(ctx, w)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := "users/" + a.p.binding.Owner + "/raw_live_routes/" + digest([]byte(strings.TrimSuffix(r.media, ".enc")))
+			if pending := m.read(t, path)["pending_for"]; (pending == a.p.binding.Conversation) != (region > 0) {
+				t.Fatal("only an unpublished regional route is pending", pending)
+			}
 			first, err := a.commit(ctx, session, w)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if pending := m.read(t, path)["pending_for"]; pending != nil {
+				t.Fatal("published route is still pending")
 			}
 			m.svc.RegionalPercent = 100 - region
 			next, err := a.commit(ctx, session, w)

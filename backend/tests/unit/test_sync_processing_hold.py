@@ -586,6 +586,7 @@ def test_lazy_effects_near_deadline_wait_for_late_hold_receipt(state, monkeypatc
     # Prior effects are due at 3540; late content arrived ten seconds before it.
     current[hold.FIELD] = dict(pending_since=3530, last_content_at=3530, held=True)
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'get_conversation', lambda *_: current)
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda uid, ids: set())
     apply = Mock()
     checkpoint = Mock()
     monkeypatch.setattr(processor, 'apply_settled_enrichment', apply)

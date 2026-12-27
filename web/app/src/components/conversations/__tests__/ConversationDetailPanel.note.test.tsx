@@ -258,6 +258,24 @@ describe('ConversationDetailPanel structured note', () => {
     expect(getConversationAudioUrls).toHaveBeenCalledTimes(1);
   });
 
+  it('says that a recording could not be read instead of showing none', async () => {
+    const list = vi.mocked(getConversationAudioUrls);
+    list.mockRejectedValueOnce(new Error('offline'));
+    renderPanel(
+      baseConversation({
+        audio_files: [{ id: 'part', duration: 60 }],
+      } as unknown as Partial<Conversation>),
+    );
+    fireEvent.click(screen.getByText('Transcript'));
+    await screen.findByText('Couldn’t load the recording');
+    list.mockResolvedValueOnce([
+      { id: 'part', status: 'cached', signed_url: 'https://example.test/part' },
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByTestId('player')).toHaveTextContent('cached');
+    expect(screen.queryByText(/couldn’t load/i)).toBeNull();
+  });
+
   it('revokes the phone file on lock and needs a fresh response on unlock', async () => {
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const list = vi.mocked(getConversationAudioUrls);

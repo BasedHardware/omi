@@ -107,7 +107,7 @@ func TestEffectiveMaxMatchesPythonVectors(t *testing.T) {
 		base int
 		want int64
 	}{{"knowledge_graph:canonical", 120, 12000}, {"review:read", 120, 12000}, {"proactivity:api", 120, 12000}, {"static_map:get", 240, 240},
-		{"mcp:read", 300, 300}, {"mcp:sse", 2000, 2000}} {
+		{"mcp:read", 300, 300}, {"mcp:sse", 2000, 2000}, {"realtime:session", 360, 360}} {
 		if got := prod.effectiveMax(apix.RateLimit{Name: tc.name, Max: tc.base}); got != tc.want {
 			t.Errorf("%s at boost 100: %d, Python %d", tc.name, got, tc.want)
 		}

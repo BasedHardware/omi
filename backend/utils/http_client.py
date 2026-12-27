@@ -11,6 +11,7 @@ at application shutdown via ``close_all_clients()``.
 """
 
 import asyncio
+import contextlib
 import ipaddress
 import logging
 import socket
@@ -207,6 +208,36 @@ async def pinned_request(
     raise last_error
 
 
+@contextlib.asynccontextmanager
+async def pinned_stream(
+    client: httpx.AsyncClient, url: str, headers: dict[str, str], targets: list[tuple[str, dict]] | None = None
+):
+    """Open a GET stream to a user-supplied URL through the public-address guard,
+    trying each checked address in order (see `pinned_request`). `targets` are the
+    checked addresses when the caller looked them up itself."""
+    last_error: Exception | None = None
+    for pinned_url, pin in targets or await safe_request_targets_async(url):
+        cm = client.stream(
+            'GET',
+            pinned_url,
+            headers={**headers, **pin['headers']},
+            extensions=pin['extensions'],
+            follow_redirects=False,
+        )
+        try:
+            stream = await cm.__aenter__()
+        except PINNED_FALLBACK_ERRORS as e:
+            last_error = e
+            continue
+        try:
+            yield stream
+        finally:
+            await cm.__aexit__(None, None, None)
+        return
+    assert last_error is not None  # safe_request_targets never returns an empty list
+    raise last_error
+
+
 def safe_request_targets(url: str) -> list[tuple[str, dict]]:
     """Pin `url` to every safe resolved address, best candidate first.
 
@@ -255,13 +286,22 @@ class WebhookCircuitBreaker:
     loops, so both they and the semaphores are keyed by loop ID.
     """
 
-    __slots__ = ('_failures', '_last_failure_time', '_last_access_time', '_state', '_half_open_in_flight', '_url')
+    __slots__ = (
+        '_failures',
+        '_last_failure_time',
+        '_last_access_time',
+        '_last_probe_time',
+        '_state',
+        '_half_open_in_flight',
+        '_url',
+    )
 
     def __init__(self, url: str):
         self._url = url
         self._failures = 0
         self._last_failure_time = 0.0
         self._last_access_time = time.monotonic()
+        self._last_probe_time = 0.0
         self._state = 'closed'
         self._half_open_in_flight = 0
 
@@ -283,8 +323,12 @@ class WebhookCircuitBreaker:
         if s == 'closed':
             return True
         if s == 'half_open':
+            now = time.monotonic()
+            if now - self._last_probe_time >= _CIRCUIT_BREAKER_RECOVERY_TIMEOUT:
+                self._half_open_in_flight = 0  # a probe that never reported back must not block the target for good
             if self._half_open_in_flight < _CIRCUIT_BREAKER_HALF_OPEN_MAX:
                 self._half_open_in_flight += 1
+                self._last_probe_time = now
                 return True
             return False
         return False  # open
@@ -584,6 +628,19 @@ def get_pinned_delivery_client() -> httpx.AsyncClient:
     )
 
 
+def get_page_reader_client() -> httpx.AsyncClient:
+    """Return the client for pages a person asks the chat to read, always through
+    `pinned_stream`. No keep-alive, for the reason in `get_pinned_delivery_client`."""
+    return _get_client(
+        'page_reader',
+        lambda: httpx.AsyncClient(
+            timeout=httpx.Timeout(15.0, connect=5.0),
+            limits=_connection_limits(max_connections=16, max_keepalive_connections=0),
+            trust_env=False,
+        ),
+    )
+
+
 def get_maps_client() -> httpx.AsyncClient:
     """Return a shared async HTTP client for Google Maps geocoding."""
     return _get_client(
@@ -686,10 +743,10 @@ def get_tts_client() -> httpx.AsyncClient:
 
 
 def get_web_fetch_client() -> httpx.AsyncClient:
-    """Return a shared async HTTP client for user-initiated URL fetches.
+    """Return a shared async HTTP client for fixed external sites (GitHub releases).
 
-    Isolated from the webhook pool so slow/stalled external pages don't
-    compete with partner webhook delivery slots.
+    Isolated from the webhook pool so slow external replies don't compete with
+    partner webhook delivery slots. A user-supplied URL goes through `pinned_stream`.
     """
     return _get_client(
         'web_fetch',

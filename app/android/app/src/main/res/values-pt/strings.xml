@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_updated_title">O Omi foi atualizado</string>
+    <string name="app_updated_reconnect">Abra o app para reconectar.</string>
+</resources>

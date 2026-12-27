@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -89,6 +90,51 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
   });
+
+  for (final language in ['en', 'ar']) {
+    testWidgets('long entries wrap through the distinguishing suffix at large text sizes ($language)', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 568);
+      tester.platformDispatcher.textScaleFactorTestValue = 3.2;
+      tester.platformDispatcher.localesTestValue = [Locale(language)];
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+      final prefix = (language == 'ar' ? 'الرياض،' : 'Orchid ') * 75;
+      final first = '${prefix}👩🏽‍💻A';
+      final second = '${prefix}👩🏽‍💻B';
+      final userProvider = _VocabularyUserProvider([first, second, 'Cedar']);
+      final captureProvider = _CaptureSpy();
+      addTearDown(userProvider.dispose);
+      addTearDown(captureProvider.dispose);
+      await _openPage(tester, userProvider, captureProvider);
+
+      for (final word in [first, second]) {
+        final paragraph = tester.renderObject<RenderParagraph>(find.text(word));
+        final suffix = TextSelection(baseOffset: word.length - 1, extentOffset: word.length);
+        final box = paragraph.getBoxesForSelection(suffix).single;
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(box.top, greaterThan(0));
+        expect(box.bottom, lessThanOrEqualTo(paragraph.size.height));
+      }
+
+      final context = tester.element(find.text(second));
+      expect(Directionality.of(context), language == 'ar' ? TextDirection.rtl : TextDirection.ltr);
+      final remove = find.byTooltip(AppLocalizations.of(context).removeVocabularyWord(second));
+      await tester.ensureVisible(remove);
+      await tester.pumpAndSettle();
+      expect(remove.hitTestable(), findsOneWidget);
+      await tester.tap(remove);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      expect(userProvider.removeRequests, [second]);
+      expect(userProvider.transcriptionVocabulary, [first, 'Cedar']);
+      expect(find.text(second), findsNothing);
+    });
+  }
 
   testWidgets('a word removed right before going back is still removed', (tester) async {
     final userProvider = _VocabularyUserProvider(['Omi', 'Callie']);

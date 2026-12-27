@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+# test-fidelity: allow these read the deployment YAML that is copied to production as it stands
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts' / 'attach_cloud_run_gmp_sidecar.py'
 
 
@@ -1563,6 +1564,10 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         # (stt-cap-dispatch.md) — decisions and metered provider audio.
         'omi_stt_cap_dispatch_decisions_total',
         'omi_stt_cap_provider_audio_seconds_total',
+        # The no-server-text list: whether it is read, and sound stopped or sent with no named owner.
+        'omi_server_text_list_reads_total',
+        'omi_server_text_refused_total',
+        'omi_server_text_unnamed_total',
         # C5 exact-input reuse (2026-10-26): the dedupe hit/miss/checkpoint
         # counters are the soak readout on backend-sync/backfill/backend-integration.
         'conversation_llm_input_dedupe_skipped_total',
@@ -1597,7 +1602,8 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     assert config['metadata']['name'] == shared['metadata']['name']
     assert shared['spec']['endpoints'][0]['interval'] == '120s'
     assert shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'] == (
-        'omi_.*|omi_listen_server_batch_suppression_total|listen_quiet_check_.*|conversation_llm_input_dedupe_.*'
+        'omi_.*|list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
+        'omi_listen_server_batch_suppression_total|listen_quiet_check_.*|conversation_llm_input_dedupe_.*'
         '|privacy_(checks|check_calls|check_reads|decision_mismatch|decision_comparison|owner_comparison|owner_shadow_error|shadow_checks|memo_requests|memo_ineligible|ttl_cache|ttl_cache_switch_reads|negative_lookup)_total|privacy_ttl_cache_disabled'
         '|bpp_(check|full_walk_reads)_total|bpp_full_walk_docs_(bucket|count|sum)'
         '|bpp_cert_(decision|fallback|hit|mint|global_epoch_fetch|precall_observed|precall_dispatch)_total|bpp_cert_(global_epoch_state|mode|inflight)|bpp_global_epoch_seen'

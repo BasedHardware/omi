@@ -77,6 +77,15 @@ IOS_REVIEW_HOLD_STATES = (
 )
 
 
+def submission_hold(platform: str, version: str, build: str) -> str | None:
+    """Why this build may not be submitted to its store, or None when the variable names exactly it."""
+    name = f"{platform.upper()}_SUBMIT_ALLOWED_BUILD"
+    allowed = os.environ.get(name, "").strip()
+    if allowed == f"{version}/{build}":
+        return None
+    return f"{name} {f'is {allowed!r}' if allowed else 'is not set'}, not {version}/{build}; nothing submitted"
+
+
 class PromotionError(ValueError):
     pass
 
@@ -820,6 +829,10 @@ def main() -> int:
             require_build(args.android_build, "PROMOTE_ANDROID_BUILD")
         elif args.android_build:
             raise PromotionError("Android build supplied for iOS-only promotion")
+        if ios and (hold := submission_hold("ios", args.version, args.ios_build)):
+            raise PromotionError(hold)
+        if android and (hold := submission_hold("android", args.version, args.android_build)):
+            raise PromotionError(hold)
         release = Path(__file__).resolve().parents[1] / "changelog/releases" / f"{args.version}.json"
         ios_notes = require_notes(release, args.version, "ios") if ios else ""
         android_notes = require_notes(release, args.version, "android") if android else ""

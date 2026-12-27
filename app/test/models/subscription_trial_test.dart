@@ -40,4 +40,20 @@ void main() {
       expect(subscription(fields).homeGuideTrialStartedAtOn(startedAt), isNull, reason: fields.toString());
     }
   });
+
+  test('a trial reminder is promised only when the server sends one', () {
+    bool comes(Map<String, dynamic> fields, {int daysLeft = 7}) => subscription({
+          'trial_start': start,
+          'trial_end': start + daysLeft * day,
+          'stripe_subscription_id': 'sub_1',
+          ...fields,
+        }).trialReminderComes(startedAt);
+
+    expect(comes({}), isTrue);
+    expect(comes({'trial_end': null}), isFalse, reason: 'no trial');
+    expect(comes({}, daysLeft: 3), isFalse, reason: 'too close to the end');
+    expect(comes({'cancel_at_period_end': true}), isFalse, reason: 'nothing will be charged');
+    expect(comes({'provider': 'play'}), isFalse, reason: 'Google bills it');
+    expect(comes({'stripe_subscription_id': null}), isFalse, reason: 'granted, not bought');
+  });
 }

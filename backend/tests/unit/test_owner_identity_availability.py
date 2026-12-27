@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from database import owner_identity_availability as storage
+from models.transcript_segment import TranscriptSegment
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.observability import owner_recognition as metrics, owner_recognition_diagnostics as diagnostics
 from utils.conversations import speaker_resolution as stage
@@ -132,6 +133,13 @@ def test_processing_membership_fence_rejects_late_append_and_rebased_merge(monke
     assert not conversations._batch_identity_membership_current(
         'synthetic', incoming, dict(transcript_segments=[{**segments[0], 'start': 8, 'end': 14}])
     )
+
+
+def test_membership_reads_a_stored_whole_second_as_the_model_does():
+    stored = dict(id='one', text='Synthetic speech.', start=0, end=6, audio_capture_start=0, audio_capture_end=6)
+    model = TranscriptSegment(**stored, is_user=False)
+    assert transcript_membership([stored]) == transcript_membership([model])
+    assert transcript_membership([{**stored, 'end': 7}]) != transcript_membership([model])
 
 
 def test_labels_are_closed_and_denominators_use_direct_gmp():

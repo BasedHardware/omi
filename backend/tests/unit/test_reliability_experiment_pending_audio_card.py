@@ -24,6 +24,7 @@ from database.firestore_retry import FIRESTORE_NO_RETRY
 from models.conversation import Conversation
 from routers import conversations as routes
 from utils.conversations.v3 import pending_audio
+from utils.other.list_budget import ListReadBudget
 
 EXPERIMENT = 'pending_audio_card'
 UID = 'owner'
@@ -200,17 +201,19 @@ def test_a_failed_read_preserves_the_home_page_and_is_counted(on, home, monkeypa
 
 
 def test_a_page_whose_read_budget_is_spent_carries_no_card(on, home, monkeypatch):
-    monkeypatch.setattr(
-        routes,
-        'list_read_budget_for_request',
-        lambda *a, **k: SimpleNamespace(
-            truncated=True, used_deadline_queries=False, remaining_seconds=30.0, observe=lambda outcome: None
-        ),
-    )
-    assert listing(limit=50)[0] == ['listed'] and home == []
+    def spent_budget(*args, **kwargs):
+        budget = ListReadBudget.for_request(*args, **kwargs)
+        budget.mark_exhausted('documents')
+        return budget
+
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', spent_budget)
+    ids, response = listing(limit=50)
+    assert ids == ['listed'] and home == []
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
     with pytest.raises(HTTPException) as failure:
         listing()
-    assert failure.value.status_code == 503
+    assert failure.value.status_code == 429
+    assert failure.value.headers == {'Retry-After': '2'}
     assert home == []
 
 

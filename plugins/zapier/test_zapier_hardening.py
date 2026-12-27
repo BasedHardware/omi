@@ -338,6 +338,49 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
             self.assertEqual(mock_client.send_hook_conversation_created.call_count, 2)
 
 
+    def test_a_failed_hook_is_tried_again_alone(self):
+        conv = types.SimpleNamespace(structured=None, transcript_segments=[], started_at=None, finished_at=None)
+        hooks = ["https://hooks.zapier.com/ok", "https://hooks.zapier.com/failing"]
+        delivered = set()
+        sent = []
+
+        def deliver(answer, key="key-1"):
+            def send(url, _data):
+                sent.append(url)
+                return answer if url.endswith("failing") else {"result": "{}"}
+
+            sent.clear()
+            with patch.object(conversation_created, "get_zapier_user_status", return_value="enabled"), \
+                 patch.object(conversation_created, "get_zapier_subscribes", return_value=hooks), \
+                 patch.object(conversation_created, "is_zapier_hook_delivered", side_effect=lambda *a: a in delivered), \
+                 patch.object(conversation_created, "mark_zapier_hook_delivered", side_effect=lambda *a: delivered.add(a)), \
+                 patch.object(conversation_created, "remove_zapier_subscribes") as remove, \
+                 patch.object(conversation_created, "get_zapier") as zapier:
+                zapier.return_value.send_hook_conversation_created.side_effect = send
+                try:
+                    status = 200 if conversation_created.zapier_conversations(conv, "u1", key) == {} else None
+                except HTTPException as error:
+                    status = error.status_code
+            return status, remove
+
+        for error in ({"message": "Timeout"}, {"status": 429, "message": ""}, {"status": 502, "message": ""}):
+            self.assertEqual(deliver({"error": error})[0], 503)
+        self.assertEqual(sent, hooks[1:])  # the healthy hook got it once, on the first delivery
+
+        status, remove = deliver({"error": {"status": 404, "message": ""}}, "key-2")
+        self.assertEqual(status, 200)
+        remove.assert_not_called()
+        deliver({"error": {"status": 404, "message": ""}}, "key-2")
+        self.assertEqual(sent, [])  # a final refusal is not repeated when another hook causes a retry
+
+        status, remove = deliver({"error": {"status": 410, "message": ""}}, "key-3")
+        self.assertEqual(status, 200)
+        remove.assert_called_once_with("u1", hooks[1])
+
+        self.assertEqual(deliver({"result": "{}"})[0], 200)
+        deliver({"result": "{}"})
+        self.assertEqual(sent, [])
+
     def test_subscribe_trigger_validation(self):
         import asyncio
 
@@ -806,7 +849,7 @@ class ZapierTransportTests(unittest.TestCase):
             replay = self.http.post(self.delivery_path, params={'uid': self.uid}, headers=headers, json=self.conversation)
             self.assertEqual(replay.status_code, 401)
             send.assert_called_once()
-            uid, conversation = send.call_args.args
+            uid, conversation, _ = send.call_args.args
             self.assertEqual(uid, self.uid)
             self.assertEqual(conversation.id, self.conversation['id'])
 

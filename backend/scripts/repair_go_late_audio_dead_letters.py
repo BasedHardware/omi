@@ -14,6 +14,8 @@ A recording is left whole, and counted by reason, if finishing any of its cards 
 the notes. Deploy the quiet readers before running this script. A missing mark on readback stops the run.
 With ``--max-cards``, skip recordings larger than the entire batch and stop before crossing its remaining capacity.
 
+A card is left as it is, and counted, if its owner deleted part of one of its recordings between its start and end.
+
 A recording with no card to release is left alone, with its failure and its Retry: no v3 sweep would write its notes.
 
 Firestore cannot prove that Go finished an upload, so ``--go-done`` lists the settled ones from SQL, one
@@ -119,6 +121,16 @@ def recording_skip(row, job_id, job):
     return None
 
 
+def deleted_part_inside(card, recordings):
+    """The owner deleted part of one of the card's recordings between the card's start and end (unknown times count)."""
+    start, end = utc(card.get('started_at')), utc(card.get('finished_at'))
+    for span in [span for row in recordings for span in row.get('deleted_spans') or []]:
+        a, b = utc(span.get('start')), utc(span.get('end'))
+        if None in (start, end, a, b) or (a < end and b > start):
+            return True
+    return False
+
+
 def releasable(row):
     """Another failed recording this script can also repair, so a card may wait for it."""
     return not protected(row) and row.get('finalization_status') == 'dead_letter' and _go_holds_only_audio(row)
@@ -220,6 +232,8 @@ def repair_in_transaction(
         ]
         if reason := 'deleted' if cid in deleted else protected(card):
             totals['cards_left_' + reason] += 1
+        elif deleted_part_inside(card, [row, *(sources[r] for r in card.get('v3_recording_ids') or [] if r != rid)]):
+            totals['cards_left_deleted_part'] += 1
         elif still_failed:
             totals['cards_left_other_recording_failed'] += 1
             if all(map(releasable, still_failed)):
@@ -298,7 +312,11 @@ def outside(cards, now, committed=False):
             reasons.add('unknown_time')
         elif not (creation_age_guard_enabled() and auto_export_age_guard_enabled()):
             reasons.add('age_guard_disabled')
-        elif not too_old_to_auto_export(end, now):
+        elif not too_old_to_auto_export(end, now) and not (
+            committed
+            and card.get('v3_quiet_repair') is True
+            and card.get('live_archive_repair') == {'state': 'completed'}
+        ):
             reasons.add('too_recent')
     return reasons
 

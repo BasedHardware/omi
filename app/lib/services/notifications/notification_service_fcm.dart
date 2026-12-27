@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -15,6 +16,7 @@ import 'package:omi/backend/http/api/notifications.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/experiments/paused_pendant_reminder.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart';
 import 'package:omi/services/notifications/klaviyo_push_service.dart';
 import 'package:omi/services/notifications.dart' show NotificationUtil;
@@ -122,6 +124,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       AuthService.instance.sessionGenerationEvents.listen((_) {
         _registrationReady = false;
         _registration.invalidateSession();
+        PausedPendantReminder.instance.sessionChanged();
         unawaited(KlaviyoPushService.instance.resetProfile());
       });
     }
@@ -146,7 +149,10 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
         Logger.warning('Local notifications deferred: initialization declined');
         return;
       }
-      if (await _awesomeNotifications.getGlobalBadgeCounter() > 0) await _awesomeNotifications.resetGlobalBadge();
+      // The iOS badge getter blocks the main thread. Clear asynchronously on the first usable screen.
+      if (defaultTargetPlatform != TargetPlatform.iOS && await _awesomeNotifications.getGlobalBadgeCounter() > 0) {
+        await _awesomeNotifications.resetGlobalBadge();
+      }
       final listener = _actionListener;
       if (listener != null) await _awesomeNotifications.setListeners(onActionReceivedMethod: listener);
       _localReady = true;
@@ -181,10 +187,19 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     NotificationSchedule? schedule,
     NotificationLayout layout = NotificationLayout.Default,
   }) async {
-    final allowed = await hasNotificationPermissions();
-    if (!allowed) {
-      return;
-    }
+    await _post(id: id, title: title, body: body, payload: payload, layout: layout);
+  }
+
+  Future<bool> _post({
+    required int id,
+    required String title,
+    required String body,
+    Map<String, String?>? payload,
+    NotificationLayout layout = NotificationLayout.Default,
+    bool Function()? canPost,
+  }) async {
+    if (!await hasNotificationPermissions()) return false;
+    if (canPost != null && !canPost()) return false;
     try {
       await _awesomeNotifications.createNotification(
         content: NotificationContent(
@@ -197,8 +212,10 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
           notificationLayout: layout,
         ),
       );
+      return true;
     } catch (e) {
       Logger.debug('Failed to create notification (channel may be disabled): $e');
+      return false;
     }
   }
 
@@ -315,14 +332,9 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     String body = '',
     int notificationId = 1,
     Map<String, String?>? payload,
-  }) async {
-    final allowed = await hasNotificationPermissions();
-    Logger.debug('createNotification: $allowed');
-    if (!allowed) return false;
-    Logger.debug('createNotification ~ Creating notification: $title');
-    showNotification(id: notificationId, title: title, body: body, wakeUpScreen: true, payload: payload);
-    return true;
-  }
+    bool Function()? canPost,
+  }) =>
+      _post(id: notificationId, title: title, body: body, payload: payload, canPost: canPost);
 
   @override
   void clearNotification(int id) {

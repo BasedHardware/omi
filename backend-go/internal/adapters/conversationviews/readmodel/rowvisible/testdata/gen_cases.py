@@ -61,6 +61,12 @@ SETTLING_MINIMUM = {
     'finished_at': ago(minutes=10),
     'structured': {'title': 'Short note', 'title_provenance': 'server_minimum'},
 }
+GO_SESSION = {
+    'id': 'conv-go',
+    'sync_batch_session_id': 'conv-go',
+    'summary_due_at': NOW.timestamp() + 3600,
+    'has_content': True,
+}
 SETTLING_BATCH = {
     'started_at': ago(minutes=10, seconds=30),
     'finished_at': ago(minutes=10),
@@ -154,6 +160,9 @@ EXTRAS = {
         'sync_relevance': 'keep',
         'has_content': True,
     },
+    'held-by-go-session': {**SETTLING_MINIMUM, **GO_SESSION},
+    'held-by-go-session-live-row': {**SETTLING_MINIMUM, **GO_SESSION, 'sync_batch_session_id': 'conv-other'},
+    'held-by-go-session-no-debt': {**SETTLING_MINIMUM, **GO_SESSION, 'summary_due_at': None},
     'held-by-bridge': {
         **SETTLING_MINIMUM,
         'sync_bridge_pending': {'target_id': 'conv-t', 'expires_at': NOW.timestamp() - 5},
@@ -248,6 +257,21 @@ EXTRAS['raise-none-provenance-old'] = {
     'finished_at': ago(hours=3),
     'structured': {'title_provenance': UNHASHABLE},
 }
+# A phone reads back its own upload by id; only a saved, wordless one becomes readable.
+UPLOADED_DISCARD = {
+    **REASONS['rule-discard'],
+    'external_data': {'from_segments_client_session_id': 'session'},
+}
+EXTRAS['uploaded-rule-discard'] = UPLOADED_DISCARD
+EXTRAS['uploaded-rule-discard-deleted'] = {**UPLOADED_DISCARD, 'deleted': True}
+EXTRAS['uploaded-rule-discard-failed'] = {**UPLOADED_DISCARD, 'status': 'failed'}
+EXTRAS['uploaded-rule-discard-processing'] = {**UPLOADED_DISCARD, 'status': 'processing'}
+EXTRAS['uploaded-rule-discard-recording'] = {**UPLOADED_DISCARD, 'recording': True}
+EXTRAS['uploaded-rule-discard-no-session'] = {
+    **UPLOADED_DISCARD,
+    'external_data': {'from_segments_client_session_id': None},
+}
+EXTRAS['uploaded-rule-discard-external-list'] = {**UPLOADED_DISCARD, 'external_data': ['session']}
 
 EXTRA_OPTIONS = {k: OPTIONS[k] for k in ('none', 'presentation', 'include-discarded', 'show-held')}
 DETAIL_INCLUDE = {'omitted': None, 'true': True, 'false': False}
@@ -292,7 +316,14 @@ def main(out):
     def visible(name, fields, options, origin):
         want = raises(lambda: conversations_db.is_visible_conversation(fields, **options))
         cases.append(
-            {'case': name, 'fn': 'visible', 'origin': origin, 'fields': encode(fields), 'options': options, 'want': want}
+            {
+                'case': name,
+                'fn': 'visible',
+                'origin': origin,
+                'fields': encode(fields),
+                'options': options,
+                'want': want,
+            }
         )
 
     for reason, overlay in REASONS.items():

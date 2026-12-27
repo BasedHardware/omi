@@ -101,13 +101,17 @@ concurrency:
   # PR updates supersede earlier test runs. Main pushes share one ref-keyed
   # group with cancel-in-progress false: the running suite finishes and only
   # the newest pending main SHA runs next, so a burst of merges no longer
-  # queues a full superseded suite for every intermediate SHA. Manual
-  # dispatches and merge groups keep independent groups: a group is keyed by
+  # queues a full superseded suite for every intermediate SHA. Manual runs on
+  # non-main branches use their own `dispatch-<ref_name>` group with
+  # cancel-in-progress true so a newer dispatch cancels the older one while PR
+  # runs share a concurrency group only with PR runs and can never be evicted
+  # or cancelled by a dispatch (SCA-9202). Manual runs on main and merge
+  # groups keep independent groups: a group is keyed by
   # its exact head SHA and can neither cancel another group nor a main push.
   # Sharing the push group would let a dispatch evict the newest pending push
   # run, and a cancelled push check fails scripts/pre_push_ci_verified.py.
-  group: backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)) || (github.event_name == 'push' && github.ref) || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('dispatch-{0}', github.ref_name)) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && inputs.nightly_main_sha == '') }}
 
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
@@ -559,8 +563,12 @@ jobs:
   backend-unit-shard:
     name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}
     needs: ci-tier
+    # Ordinary pull requests and manual runs use backend-unit-shard-pr below;
+    # merge groups, main pushes, nightly runs, and same-repo train/* PRs keep 8.
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (github.event_name == 'merge_group' || github.event_name == 'push' || inputs.nightly_main_sha != '' ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/'))) &&
           (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.unit_inline != 'true')
       }}
     runs-on: ubuntu-latest
@@ -597,7 +605,7 @@ jobs:
       max-parallel: 8
       matrix:
         shard: ${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}
-    steps:
+    steps: &backend_unit_shard_steps
       # A merge group the queue already dropped (an earlier entry failed, or
       # the queue rebuilt the group) can never merge, yet its shards still
       # waited for a runner and ran their whole selection: 1,982 runner-min on
@@ -850,6 +858,27 @@ jobs:
           UNIT_SHARD: ${{ matrix.shard }}
         run: *backend_unit_contract
 
+  # The same shards for pull requests and manual runs, two at a time: full
+  # eight-shard runs held 19 of the 40 shared ubuntu-latest slots while merge
+  # groups queued for one (SCA-9202). A second job because max-parallel takes
+  # no expression. The two conditions are mutually exclusive.
+  backend-unit-shard-pr:
+    name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}
+    needs: ci-tier
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          ((github.event_name == 'pull_request' && !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/'))) || (github.event_name == 'workflow_dispatch' && inputs.nightly_main_sha == '')) &&
+          (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.unit_inline != 'true')
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: ${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}
+    steps: *backend_unit_shard_steps
+
   # `run-unit-ci.sh` runs `not integration and not slow`, which is correct
   # for PR latency but meant every `slow`-marked codebase guardrail in the
   # repository executed nowhere. This job runs exactly those, unselected, on
@@ -898,13 +927,137 @@ jobs:
         working-directory: backend
         run: *slow_guardrails
 
+  # The job from backend-hermetic-e2e.yml, run on the merge-group head so a pull
+  # request that breaks it after its own run went stale fails in the queue, not on
+  # main (#30680 did that on 2026-12-26). It lives here because Backend unit suite
+  # is the required check; test_workflow_contracts.py keeps the steps identical.
+  hermetic-e2e:
+    name: Hermetic Backend E2E
+    needs: ci-tier
+    if: ${{ github.event_name == 'merge_group' && needs.ci-tier.outputs.applies == 'true' }}
+    runs-on: ubuntu-latest
+    # 72 pull-request runs on 2026-12-26 took 161 s at p50 and 178 s at most. A hung
+    # job must not hold the queue, and a timeout fails the gate below.
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the shared recovery step below: the lazy blob hydration
+        # inside this action has no retry of its own.
+        continue-on-error: true
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+          filter: blob:none
+          sparse-checkout: |
+            .github
+            backend
+            contracts
+            scripts
+        # Healthy checkout is ~20 s. Two minutes here, the 5-minute recovery and
+        # ~2.5 minutes of setup and tests fit the 10-minute job ceiling.
+        timeout-minutes: 2
+
+      - name: Recover checkout after a truncated blob fetch
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 5
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          SPARSE_PATTERNS: .github backend contracts scripts
+        run: |
+          # A failed checkout can leave its index lock behind; no git process
+          # holds it once the checkout step has ended.
+          read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 240 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout hydration attempt ${attempt}"
+            rm -f .git/index.lock
+            # The failed action may have stopped before configuring the cone, so
+            # re-apply it here; the checkout below then hydrates only these paths.
+            if git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules \
+                 --filter=blob:none --depth=1 origin "$TARGET_SHA" \
+               && git sparse-checkout init --cone \
+               && git sparse-checkout set "${sparse_paths[@]}" \
+               && git checkout --progress --force "$TARGET_SHA"; then
+              # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+              # (errors) both retry rather than reading as complete.
+              if git diff --quiet HEAD --; then
+                exit 0
+              fi
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: backend/.python-version
+
+      - name: Set up uv
+        # astral-sh/setup-uv v7.4, pinned to an immutable commit for CI supply-chain stability.
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
+        with:
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
+          version: "0.11.13"
+          enable-cache: true
+          cache-dependency-glob: backend/pylock*.toml
+
+      - name: Install backend and e2e dependencies
+        working-directory: backend
+        run: uv pip sync pylock.toml --system
+
+      - name: Restore tokenizer cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/tiktoken-cache
+          key: tiktoken-${{ runner.os }}-${{ hashFiles('backend/pylock.toml') }}
+
+      - name: Prewarm tokenizer cache
+        env:
+          TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken-cache
+        run: python backend/scripts/prewarm_tiktoken_cache.py
+
+      - name: Run hermetic backend e2e harness
+        env:
+          E2E_PYTEST_TIMEOUT: 300s
+          TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken-cache
+        run: bash backend/testing/e2e/run.sh -q --tb=short
+
   # Keep this name a literal and the sole required-check surface: GitHub
   # publishes matrix job names as separate checks, so the shards must never
   # carry the check name branch protection and humans watch. The gate fails
-  # closed on any non-success shard or guardrail result.
+  # closed on any non-success shard, guardrail or merge-group E2E result.
   backend-unit-suite:
     name: Backend unit suite
-    needs: [ci-tier, backend-unit-shard, backend-unit-guardrails]
+    needs: [ci-tier, backend-unit-shard, backend-unit-shard-pr, backend-unit-guardrails, hermetic-e2e]
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
           (always() && !cancelled())
@@ -934,7 +1087,9 @@ jobs:
           # shard instance succeeded, which is exactly the fail-closed
           # verdict this gate exists to publish.
           SHARD_RESULT: ${{ needs.backend-unit-shard.result }}
+          PR_SHARD_RESULT: ${{ needs.backend-unit-shard-pr.result }}
           GUARDRAILS_RESULT: ${{ needs.backend-unit-guardrails.result }}
+          HERMETIC_E2E_RESULT: ${{ needs.hermetic-e2e.result }}
           TIER_RESULT: ${{ needs.ci-tier.result }}
           FULL_CI: ${{ needs.ci-tier.outputs.full_ci }}
           APPLIES: ${{ needs.ci-tier.outputs.applies }}
@@ -942,6 +1097,24 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           failed=0
+          # Each event runs at most one of the two shard jobs. Judge the one that ran; when both were
+          # skipped SHARD_RESULT stays 'skipped', which fails below unless no shard was required.
+          case "$SHARD_RESULT:$PR_SHARD_RESULT" in
+            skipped:*) SHARD_RESULT="$PR_SHARD_RESULT" ;;
+            *:skipped) ;;
+            *)
+              echo "FAIL: both shard jobs reported: '$SHARD_RESULT' and '$PR_SHARD_RESULT'" >&2
+              exit 1
+              ;;
+          esac
+          # Every in-scope merge group needs a green Hermetic Backend E2E; nothing else runs it. Checked
+          # before the inline and out-of-scope exits below, so neither can pass without it.
+          hermetic_required=skipped
+          if [ "$EVENT_NAME" = "merge_group" ] && [ "$APPLIES" != "false" ]; then hermetic_required=success; fi
+          if [ "$HERMETIC_E2E_RESULT" != "$hermetic_required" ]; then
+            echo "FAIL: Hermetic Backend E2E result was '$HERMETIC_E2E_RESULT' (expected $hermetic_required; CI tier '$TIER_RESULT')" >&2
+            exit 1
+          fi
           # The ci-tier job reports unit_inline=true only after it ran and passed both the guardrails and the
           # single shard. Only an in-scope merge group may do that, and then neither job may have run again.
           if [ "$TIER_RESULT" = "success" ] && [ "$UNIT_INLINE" = "true" ]; then

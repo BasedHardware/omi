@@ -108,17 +108,11 @@ def test_task_creation_returns_not_connected_for_disconnected_integration(client
     assert response.json()["detail"] == "Not connected to todoist"
 
 
-def test_task_creation_returns_no_access_token_for_connected_integration_without_token(client, auth_headers):
-    _save_todoist_integration(client, auth_headers, access_token=None)
+def test_a_save_without_a_token_does_not_create_a_connection(client, auth_headers):
+    response = client.put("/v1/task-integrations/todoist", json={"connected": True}, headers=auth_headers)
 
-    response = client.post(
-        "/v1/task-integrations/todoist/tasks",
-        json=_todoist_task_payload("Tokenless task"),
-        headers=auth_headers,
-    )
-
-    assert response.status_code == 401, response.text
-    assert response.json()["detail"] == "No access token for todoist"
+    assert response.status_code == 404, response.text
+    assert _get_todoist_integration(client, auth_headers) is None
 
 
 def test_todoist_provider_500_returns_failure_without_disconnect(client, auth_headers, monkeypatch):

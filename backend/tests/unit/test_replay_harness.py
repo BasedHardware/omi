@@ -231,7 +231,10 @@ def test_observer_preserves_admission_return_errors_and_drain_boundaries():
     def commit(_):
         raise ValueError('PRIVATE')
 
-    store = SimpleNamespace(run=lambda body: body(None), due=lambda *a: (_ for _ in ()).throw(TimeoutError('PRIVATE')))
+    def unavailable(*_):
+        raise TimeoutError('PRIVATE')
+
+    store = SimpleNamespace(run=lambda body: body(None), due=unavailable, due_records=unavailable)
 
     async def admit(fail=False):
         if fail:
@@ -247,6 +250,8 @@ def test_observer_preserves_admission_return_errors_and_drain_boundaries():
                 await live.admit_recording(True)
             with pytest.raises(TimeoutError):
                 store.due('record_pending')
+            with pytest.raises(TimeoutError):
+                store.due_records(1.0)
 
             def defer(_):
                 raise RuntimeError('PRIVATE')
@@ -257,7 +262,7 @@ def test_observer_preserves_admission_return_errors_and_drain_boundaries():
         return observer.errors
 
     errors = asyncio.run(drive())
-    assert [e['operation'] for e in errors] == ['admit', 'due', 'defer']
+    assert [e['operation'] for e in errors] == ['admit', 'due', 'due', 'defer']
     assert errors[0]['transaction'].endswith('.commit')
     assert 'PRIVATE' not in json.dumps(errors)
 

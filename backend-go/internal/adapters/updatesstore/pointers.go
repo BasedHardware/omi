@@ -129,58 +129,70 @@ func NewPointerCache(redis *redisx.Client, c clock.Clock, namespace string, obse
 // failure, and for an entry that fails validation: each of those sends the caller to
 // Firestore.
 func (p *PointerCache) Live(ctx context.Context, live interface{ Err() error }, platform rules.Platform, channel rules.Channel) (rules.PointerRelease, bool) {
-	release, _, ok := p.read(ctx, live, pointerPath(platform, channel), platform, channel)
+	release, _, ok, _ := p.read(ctx, live, pointerPath(platform, channel), platform, channel)
 	return release, ok
 }
 
 // LastGood returns the last pointer release this channel served from Firestore, and how old
 // that copy is. ageKnown is false when the entry does not say when it was written.
 func (p *PointerCache) LastGood(ctx context.Context, live interface{ Err() error }, platform rules.Platform, channel rules.Channel) (release rules.PointerRelease, age time.Duration, ageKnown, ok bool) {
-	release, cachedAt, ok := p.read(ctx, live, pointerPath(platform, channel)+":lkg", platform, channel)
+	release, cachedAt, ok, _ := p.read(ctx, live, pointerPath(platform, channel)+":lkg", platform, channel)
 	if !ok || cachedAt.IsZero() {
 		return release, 0, false, ok
 	}
 	return release, max(0, p.clock.Now().Sub(cachedAt)), true, true
 }
 
-func (p *PointerCache) read(ctx context.Context, live interface{ Err() error }, path string, platform rules.Platform, channel rules.Channel) (rules.PointerRelease, time.Time, bool) {
+func (p *PointerCache) read(ctx context.Context, live interface{ Err() error }, path string, platform rules.Platform, channel rules.Channel) (rules.PointerRelease, time.Time, bool, bool) {
 	if live.Err() != nil {
-		return rules.PointerRelease{}, time.Time{}, false
+		return rules.PointerRelease{}, time.Time{}, false, false
 	}
 	payload, found, err := p.cache.get(ctx, path)
 	if err != nil {
 		p.observe(EventCacheReadFailed)
-		return rules.PointerRelease{}, time.Time{}, false
+		return rules.PointerRelease{}, time.Time{}, false, false
 	}
 	if !found {
-		return rules.PointerRelease{}, time.Time{}, false
+		return rules.PointerRelease{}, time.Time{}, false, false
 	}
 	release, cachedAt, ok := decodePointer(payload, platform, channel)
 	if !ok {
+		var marker struct {
+			Pending bool `json:"pending"`
+		}
+		if channel == rules.Beta && json.Unmarshal([]byte(payload), &marker) == nil && marker.Pending {
+			return release, cachedAt, false, true
+		}
 		p.observe(EventCacheCorrupt)
 	}
-	return release, cachedAt, ok
+	return release, cachedAt, ok, false
 }
 
 // Remember records a pointer release just read from, or just committed to, Firestore as both
 // the live and the last-known-good copy. After a pointer move this replaces the copy of the
 // release the channel moved away from, so a later Firestore outage cannot bring it back.
 func (p *PointerCache) Remember(ctx context.Context, live interface{ Err() error }, release rules.PointerRelease, serving any) error {
+	_, err := p.publish(ctx, live, release, serving)
+	return err
+}
+
+// publish returns the winning cached value when a newer generation prevented the write.
+func (p *PointerCache) publish(ctx context.Context, live interface{ Err() error }, release rules.PointerRelease, serving any) (string, error) {
 	if err := live.Err(); err != nil {
-		return err
+		return "", err
 	}
 	payload, err := encodePointer(release, serving, p.clock.Now())
 	if err != nil {
-		return err
+		return "", err
 	}
 	path := pointerPath(release.Pointer.Platform, release.Pointer.Channel)
-	_, err = p.cache.redis.Do(ctx, "EVAL", rememberPointer, "2", p.cache.key(path), p.cache.key(path+":lkg"),
+	result, err := p.cache.redis.Do(ctx, "EVAL", rememberPointer, "2", p.cache.key(path), p.cache.key(path+":lkg"),
 		payload, redisx.Itoa(release.Pointer.Generation), redisx.Itoa(int64(rules.PointerLiveTTL/time.Second)),
 		redisx.Itoa(int64(rules.PointerLastGoodTTL/time.Second)))
 	if err != nil {
 		p.observe(EventCacheWriteFailed)
 	}
-	return err
+	return result.Str, err
 }
 
 // A Firestore read or commit can finish its Redis write after a newer commit.
@@ -194,10 +206,13 @@ local function generation(key)
   if not ok or type(value) ~= "table" or type(value.pointer) ~= "table" then return 0 end
   local number = value.pointer.generation
   if type(number) ~= "number" and type(number) ~= "string" then return 0 end
-  return tonumber(number) or 0
+  return tonumber(number) or 0, raw
 end
 local next = tonumber(ARGV[2])
-if generation(KEYS[1]) > next or generation(KEYS[2]) > next then return 0 end
+local live, liveRaw = generation(KEYS[1])
+local lkg, lkgRaw = generation(KEYS[2])
+if lkg > next and lkg > live then return lkgRaw end
+if live > next then return liveRaw end
 redis.call("SET", KEYS[1], ARGV[1], "EX", ARGV[3])
 redis.call("SET", KEYS[2], ARGV[1], "EX", ARGV[4])
 return 1

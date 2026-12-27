@@ -238,6 +238,38 @@ final class CalendarOutcomeParserTests: XCTestCase {
     )
   }
 
+  /// Google answers oldest first and stops at the limit.
+  private func googleAnswer(_ window: CalendarFetchParameters, eventDays: [Int]) -> [CalendarEvent] {
+    eventDays.sorted()
+      .filter { $0 >= -window.daysBack && $0 <= window.daysForward }
+      .prefix(window.maxResults)
+      .map {
+        CalendarEvent(
+          id: "day\($0)", summary: "", startTime: String(format: "%05d", 10_000 + $0), endTime: "", attendees: [],
+          location: "", description: "", isAllDay: false)
+      }
+  }
+
+  func testABusyCalendarKeepsItsNewestEvents() async throws {
+    let days = Array(-365...30)
+    let events = try await CalendarReaderService.newestEvents(
+      in: CalendarFetchParameters(daysBack: 365, daysForward: 30, maxResults: 100), pageLimit: 40
+    ) { self.googleAnswer($0, eventDays: days) }
+    XCTAssertEqual(events.map(\.id), days.suffix(100).reversed().map { "day\($0)" })
+  }
+
+  func testACalendarWithinTheLimitIsReadOnce() async throws {
+    var reads = 0
+    let events = try await CalendarReaderService.newestEvents(
+      in: CalendarFetchParameters(daysBack: 365, daysForward: 30, maxResults: 100), pageLimit: 500
+    ) { window in
+      reads += 1
+      return self.googleAnswer(window, eventDays: [-300, -2, 5])
+    }
+    XCTAssertEqual(events.map(\.id), ["day5", "day-2", "day-300"])
+    XCTAssertEqual(reads, 1)
+  }
+
   func testCalendarReadsWaitForBackendServedAPIKeys() throws {
     let testsURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     let sourceURL =

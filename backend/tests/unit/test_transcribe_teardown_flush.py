@@ -64,7 +64,7 @@ async def test_partial_multichannel_stt_construction_drains_every_open_socket():
         is_multi_channel=True,
         use_custom_stt=False,
         stt_service=STTService.parakeet,
-        request=SimpleNamespace(websocket=MagicMock()),
+        request=SimpleNamespace(uid='owner', websocket=MagicMock()),
         state=SimpleNamespace(),
         client_device_context=SimpleNamespace(platform='desktop'),
     )

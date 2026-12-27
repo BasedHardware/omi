@@ -78,6 +78,16 @@ percent. Admitted v2 16 kHz pusher windows retain frame starts, sample counts an
 and 4096-frame bounds. Raw/PCM discovery exposes frame spans with decoded sample offsets; receipt-based WAL release remains per part, with
 both immutable generations and plaintext digests. Readers continue walking old framed objects at percent 0.
 See [custody, recovery and acceptance](../runbooks/audio-durable-outbox.md) and [regional rollback](changes/2026-12-23-regional-raw-live.md).
+See [how merges verify duplicate phone audio](changes/2026-12-23-merge-phone-capture-copies.md). Raw audio covered
+only by time [moves into the merged recording](changes/2026-12-26-merge-carries-hidden-raw.md); the copies of a merge that
+stopped [are removed](changes/2026-12-26-merge-leftovers.md).
+
+**Merging existing framed receipts at 0.** The framed percentage controls new capture windows.
+Even at 0, `backend-sync` [recommits framed audio](changes/2026-12-26-merged-framed-audio.md)
+under the merged ID before deleting the sources. [New merge copies use private storage](changes/2026-12-26-private-framed-merge-copies.md)
+without reserving or publishing `raw_live_routes`. With regional routing enabled, retries verify
+and reuse an existing regional receipt. A pending regional reservation stops the merge.
+Only the exact source generations successfully recommitted are exempt from `set-aside/`.
 
 ## 5. Private Cloud Sync (Audio Upload)
 
@@ -224,6 +234,12 @@ The repair CronJob declares it independently through `recordSealRepair.projectio
 enabled, unsuspended and runtime-enabled. Rollback sets the consumer option `false` first, then the Pusher runtime ConfigMap flag off.
 Re-enabling resumes retained markers.
 
+Python Listen remembers a positive, matching storage receipt until a marker write that started
+after that receipt succeeds. If the writer drains first, its settlement transaction can refresh
+the same marker while removing its own token. This requires explicit cloud sync on both records,
+current privacy and deletion checks, and a live writer token. A consumer can retire only the
+marker version it observed. The retry grants no phone receipt and cannot survive a process exit.
+
 Exhausted close retries, empty close discovery, socket cleanup, and terminal transient/InvalidArgument batch failures hand off one
 `record_projection_rebuild_due` marker per user/conversation into `record_projection_rebuild_jobs/{sha256(JSON([uid,cid]))}`. Fields are
 `kind`, `owner_id`, `conversation_id`, and UTC `requested_at`; no content or conversation status is stored. Handoffs coalesce and run in one
@@ -284,3 +300,20 @@ Run `python scripts/join_custody_mirrors.py listen.txt pushd.jsonl` from backend
 messages and pushd JSON). Invalid, duplicate, incomplete or unequal evidence fails closed; equal empty pairs are reported separately.
 Require 500 matched nonempty sockets, 50 with opcode 103 and 13 successful reconnects. A match compares accepted windows only and says
 nothing about persistence or playback.
+
+### Playback saver claims
+
+`GO_BATCH_AUDIO_SAVER_PARALLEL` (chart `audioSaver.parallel`, 1–8, default 1) limits active saves per pod.
+The pod leases eight sessions for 15 minutes, starts none after ten minutes or SIGTERM, and drains active saves.
+Sessions of one owner run serially within a pod. Across pods the existing create-only writes, generation checks,
+privacy fences and transactional publication still apply. No name, policy or deletion decision is shared across writes.
+
+The signed empty-owner POST to `/internal/batch/session-audio-claim` accepts either `{"limit":8}` for leases
+or `{"reserve":true}` for one fleet credit. A version 1 reply with positive `grant_seconds` grants one
+milli-dollar until that many seconds after request start on the monotonic clock. Zero, an invalid response
+or an unavailable route grants nothing. See the [daily stop](../runbooks/batch-runtime-ramp.md#pull-playback-saves-on-spare-batch-cpu).
+
+Claim the earliest outstanding staged generation per due session, falling back to receipt time for legacy
+generations. Prioritize copies due before January 7, 2027 UTC or within three days, whichever horizon is later.
+When the horizon reaches January 11 at 18:00 UTC, use seven days of retention instead of fourteen. Outside
+that window three of four slots favor recent publications and the rest favor long-owed work.

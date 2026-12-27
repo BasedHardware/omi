@@ -322,13 +322,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       subtitle = l.heldAudioKeptNotice;
     } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
       // The card's permanent Sync details link below opens the same sheet.
     } else {
       // Backup copies of saved conversations alone are internal custody, not user work, so they
       // never hold back the synced claim (ruling David 2026-12-14). They stay on disk and upload.
       title = idleSyncTitle(p, l, held: _held);
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
     // Independent of the branch above: a sync that created conversations can
     // still leave jobs processing or a recording that needs the user.
@@ -347,7 +347,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
               final spinner = showSpinner && barStep == null;
               final titleWidth = constraints.maxWidth - (spinner ? 32 : 0) - 10;
               final stacked =
-                  actionLabel != null && !_fitsBesideAction(context, title, titleStyle, actionLabel!, titleWidth);
+                  actionLabel != null && !titleFitsBesideAction(context, title, titleStyle, actionLabel!, titleWidth);
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
@@ -413,27 +413,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         ],
       ),
     );
-  }
-
-  /// Whether [title] keeps its words whole next to the action. Otherwise the action goes under it,
-  /// as it always does at the accessibility text sizes.
-  bool _fitsBesideAction(BuildContext context, String title, TextStyle titleStyle, String actionLabel, double width) {
-    final textScaler = MediaQuery.textScalerOf(context);
-    if (textScaler.scale(1) > 1.6) return false;
-    final painter = TextPainter(
-      text: TextSpan(
-        text: title,
-        style: DefaultTextStyle.of(context)
-            .style
-            .merge(titleStyle)
-            .copyWith(fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : null),
-      ),
-      textDirection: Directionality.of(context),
-      textScaler: textScaler,
-    )..layout();
-    final longestWord = painter.minIntrinsicWidth;
-    painter.dispose();
-    return longestWord + statusActionPillWidth(context, actionLabel) <= width;
   }
 
   Widget _cardLink(String label, VoidCallback onTap) {

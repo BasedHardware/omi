@@ -223,7 +223,7 @@ Start by exploring the repository structure."""
                             tool_input = block.input
                             tool_id = block.id
 
-                            logger.info(f"Tool: {tool_name}, Input: {tool_input}")
+                            logger.info(f"Tool: {tool_name}")
 
                             # Execute tool
                             result = execute_tool(tool_name, tool_input, tmpdir)

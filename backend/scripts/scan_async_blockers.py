@@ -113,6 +113,9 @@ def get_db_imports(source: str) -> Tuple[Set[str], Set[str]]:
                         'redis_username_kwargs',
                     ):
                         continue
+                    # Forgets a broken channel: a lock and one dict entry, no RPC.
+                    if node.module == 'database._client' and alias.name == 'recycle_mcp_auth_firestore_client':
+                        continue
                     db_names.add(alias.asname or alias.name)
         if isinstance(node, ast.ImportFrom) and node.module == 'firebase_admin':
             for alias in node.names:

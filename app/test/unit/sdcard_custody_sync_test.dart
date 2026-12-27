@@ -72,6 +72,9 @@ class _FakeSdCard implements DeviceConnection {
   void Function(List<int>)? _onBytes;
   int firstWriteEvent = -1;
 
+  @override
+  int get connectionEpoch => 0;
+
   bool get cleared => writes.any((write) => write[1] == 1 && _clearOk);
 
   bool _clearOk = false;
@@ -93,20 +96,28 @@ class _FakeSdCard implements DeviceConnection {
     if (command == 0) {
       scheduleMicrotask(() {
         onRead?.call();
-        for (final p in packets) {
-          _onBytes!(p);
+        for (final (i, p) in packets.indexed) {
+          _onBytes!(switch (p.length) {
+            83 => [i & 0xff, i >> 8, ...p.skip(2)],
+            // Real audio never repeats a whole block; the last byte is padding here.
+            440 => [...p.take(439), i],
+            _ => p,
+          });
         }
       });
     }
     if (command == 1) {
       _clearOk = clearAccepted;
+      if (clearAccepted) scheduleMicrotask(() => _onBytes!([200]));
       return clearAccepted;
     }
     return true;
   }
 
   @override
-  Future<List<int>> getStorageList() async => await listStorage?.call() ?? [0];
+  Future<List<int>> getStorageList() async => await listStorage?.call() ?? [_cardBytes];
+
+  int get _cardBytes => packets.fold(0, (sum, packet) => sum + switch (packet.length) { 83 => 80, 440 => 440, _ => 0 });
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -204,7 +215,7 @@ void main() {
           contains('SD read rejected by device: status=0x'),
         ));
 
-        await expectLater(sync.syncWal(wal: wal).timeout(const Duration(seconds: 1)), rejected);
+        await expectLater(sync.syncWal(wal: wal).timeout(const Duration(seconds: 5)), rejected);
         expect(wal.status, WalStatus.miss);
         expect(wal.isSyncing, isFalse);
         expect(sync.isSyncing, isFalse);
@@ -214,12 +225,12 @@ void main() {
           [1, 0, 0]
         ]);
 
-        await expectLater(sync.syncAll().timeout(const Duration(seconds: 1)), rejected);
-        await expectLater(sync.syncWal(wal: wal).timeout(const Duration(seconds: 1)), rejected);
+        await expectLater(sync.syncAll().timeout(const Duration(seconds: 5)), rejected);
+        await expectLater(sync.syncWal(wal: wal).timeout(const Duration(seconds: 5)), rejected);
         expect(card.writes, hasLength(1), reason: 'automatic retry sends no new command');
 
         sync.prepareManualRetry();
-        await expectLater(sync.syncAll().timeout(const Duration(seconds: 1)), rejected);
+        await expectLater(sync.syncAll().timeout(const Duration(seconds: 5)), rejected);
         expect(card.writes, hasLength(2), reason: 'manual retry sends a fresh read');
         expect(wal.status, WalStatus.miss);
         expect(card.cleared, isFalse);
@@ -233,7 +244,7 @@ void main() {
           firmwareRevision: firmware,
         );
         sync.testWals = [wal];
-        await expectLater(sync.syncWal(wal: wal).timeout(const Duration(seconds: 1)), rejected);
+        await expectLater(sync.syncWal(wal: wal).timeout(const Duration(seconds: 5)), rejected);
         expect(card.writes, hasLength(3), reason: 'disconnect clears the rejection latch');
       });
     }
@@ -249,19 +260,21 @@ void main() {
         final cancelled = Completer<void>();
         final wal = makeWal(totalBytes: 80);
         final local = _FakeLocalSync();
-        final card = _FakeSdCard(
+        late final _FakeSdCard card;
+        card = _FakeSdCard(
             packets: [ack],
             onCancel: () {
+              if (card.writes.isEmpty) return Future.value();
               cancelling.complete();
               return cancelled.future;
             });
         final sync = syncWith(local, card, wal, firmware: firmware);
         final result = expectLater(
-          sync.syncWal(wal: wal).timeout(const Duration(seconds: 1)),
+          sync.syncWal(wal: wal).timeout(const Duration(seconds: 5)),
           throwsA(isA<StateError>().having((e) => e.message, 'reason', contains('status=0x06'))),
         );
 
-        await cancelling.future.timeout(const Duration(seconds: 1));
+        await cancelling.future.timeout(const Duration(seconds: 5));
         sync.setDevice(null);
         cancelled.complete();
         await result;

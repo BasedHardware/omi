@@ -2,6 +2,18 @@ import 'dart:typed_data';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 
+/// What a pendant reports about its persistent capture mute.
+enum CaptureMuteReading {
+  muted,
+  recording,
+
+  /// Proven on this link: the firmware has no mute.
+  unsupported,
+
+  /// The pendant did not answer, or not with a mute state.
+  unknown,
+}
+
 class OrientedImage {
   final Uint8List imageBytes;
   final ImageOrientation orientation;

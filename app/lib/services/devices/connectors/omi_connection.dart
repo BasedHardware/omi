@@ -1469,15 +1469,28 @@ class OmiDeviceConnection extends DeviceConnection {
     }
   }
 
-  /// Write the persistent capture mute flag. Old firmware without the
-  /// characteristic / feature bit is a no-op (caller keeps the local pref).
-  Future<void> setCaptureMuted(bool muted) async {
+  /// The physical link a mute reading belongs to. A reading says nothing about any other link.
+  Object get physicalLink => (_custodyEpoch, _custodyToken);
+
+  /// Write the persistent capture mute flag and return what the pendant then
+  /// reported. Old firmware without the characteristic / feature bit is a no-op
+  /// (caller keeps the local pref). [stillWanted] is asked right before the
+  /// write: finding the connection and its features can outlive the request.
+  /// [onTaken] is called once the pendant took the write, whatever happens to the read after it.
+  Future<CaptureMuteReading> setCaptureMuted(bool muted,
+      {bool Function()? stillWanted, void Function()? onTaken}) async {
     final token = _custodyToken;
     _requireMuteConnection(token);
+    Future<CaptureMuteReading> phoneOnly() async {
+      if (stillWanted?.call() == false) throw StateError('Capture mute request superseded');
+      await _onLegacyNoCaptureMute(muted);
+      return CaptureMuteReading.unsupported;
+    }
+
     // getFeatures() intentionally maps failed reads to legacy capabilities.
     // A privacy mutation must distinguish unsupported firmware from a lost
     // connection, otherwise a failed write can be reported as a successful pause.
-    if (_featuresCharacteristicAbsent() || _confirmedNoCaptureMute()) return _onLegacyNoCaptureMute(muted);
+    if (_featuresCharacteristicAbsent() || _confirmedNoCaptureMute()) return phoneOnly();
     var bytes = <int>[];
     try {
       bytes = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
@@ -1489,18 +1502,20 @@ class OmiDeviceConnection extends DeviceConnection {
       // One retry covers a read issued while a reconnect is still settling.
       await Future<void>.delayed(captureMuteRetryDelay);
       _requireMuteConnection(token);
-      if (_featuresCharacteristicAbsent()) return _onLegacyNoCaptureMute(muted);
+      if (_featuresCharacteristicAbsent()) return phoneOnly();
       bytes = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
     }
     _requireMuteConnection(token);
-    if (bytes.length < 4 && _confirmedNoCaptureMute()) return _onLegacyNoCaptureMute(muted);
+    if (bytes.length < 4 && _confirmedNoCaptureMute()) return phoneOnly();
     if (bytes.length < 4) throw StateError('Unable to confirm device mute capabilities');
     final features = ByteData.sublistView(Uint8List.fromList(bytes)).getUint32(0, Endian.little);
-    if ((features & OmiFeatures.captureMute) == 0) return _onLegacyNoCaptureMute(muted);
+    if ((features & OmiFeatures.captureMute) == 0) return phoneOnly();
     _noteCaptureMute(true);
     unawaited(LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
         isLegacy: false));
+    if (stillWanted?.call() == false) throw StateError('Capture mute request superseded');
     await transport.writeCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid, [muted ? 1 : 0]);
+    onTaken?.call();
     _requireMuteConnection(token);
     final confirmed = await transport.readCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid);
     _requireMuteConnection(token);
@@ -1522,6 +1537,7 @@ class OmiDeviceConnection extends DeviceConnection {
     if (observedMuted != muted) {
       throw StateError('Device did not confirm capture mute');
     }
+    return muted ? CaptureMuteReading.muted : CaptureMuteReading.recording;
   }
 
   @visibleForTesting
@@ -1607,6 +1623,26 @@ class OmiDeviceConnection extends DeviceConnection {
       }
     }
     return !LegacyPauseWindowStore.isKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id);
+  }
+
+  /// What the pendant on this link says about its mute. [CaptureMuteReading.unsupported]
+  /// needs proof from this link: a failed read is unknown, never old firmware.
+  Future<CaptureMuteReading> readCaptureMute() async {
+    try {
+      final token = _custodyToken;
+      _requireMuteConnection(token);
+      if (!await supportsCaptureMute()) {
+        return _confirmedNoCaptureMute() ? CaptureMuteReading.unsupported : CaptureMuteReading.unknown;
+      }
+      _requireMuteConnection(token);
+      final value = await transport.readCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid);
+      _requireMuteConnection(token);
+      if (value.length != 1 || value.single > 1) return CaptureMuteReading.unknown;
+      return value.single == 1 ? CaptureMuteReading.muted : CaptureMuteReading.recording;
+    } catch (e) {
+      Logger.debug('OmiDeviceConnection: Error reading capture mute: $e');
+      return CaptureMuteReading.unknown;
+    }
   }
 
   /// Read the pendant mute flag. Returns null when the characteristic is

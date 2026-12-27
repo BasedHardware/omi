@@ -168,7 +168,6 @@ _SCAN_FILES: tuple[str, ...] = (
     'utils/retrieval/graph.py',
     'utils/retrieval/safety.py',
     'utils/retrieval/tool_result_boundaries.py',
-    'utils/retrieval/web_search_gate.py',
     'utils/retrieval/keyframe_policy.py',
     'utils/retrieval/frame_request_storage.py',
     'utils/retrieval/frame_request_policy.py',
@@ -549,6 +548,9 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # Authenticated app-only list response after list redaction. The
         # negotiated serializer feeds the HTTP response, never an intelligence sink.
         DumpSite('routers/conversations.py', 'get_conversations', 'model_dump'),
+        # Authenticated SSE completion payload for /reprocess/stream, carrying the same
+        # conversation shape as the JSON reprocess response.
+        DumpSite('routers/conversations.py', 'generate', 'model_dump'),
         DumpSite('routers/conversations.py', 'process_in_progress_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'finalize_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'link_calendar_event', 'model_dump'),
@@ -562,7 +564,6 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # protected persistence/remapping, never a Conversation or LLM payload.
         # TranscriptSegment cannot carry the client_processing projection.
         DumpSite('database/conversations.py', 'commit', 'model_dump'),
-        DumpSite('database/conversations.py', 'store_model_segments_result', 'model_dump'),
         DumpSite('database/conversations.py', '_store', 'model_dump'),
         # _get_goal_context / suggest_goal dump MemoryDB records (not
         # Conversation) after switching the legacy memories read to the
@@ -776,6 +777,9 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         # Server-owned app projection from current batch-job evidence, never
         # stored or accepted from clients. Not a client-processing field.
         'transcription_admission',
+        # Read answer of the free-history rule (utils/conversations/history_gate.py): why the
+        # row is locked. Never stored or client-authored; clients word the lock with it.
+        'lock_reason',
         # Recordings and conversations (v3): written only by the server-side builder,
         # planner and processing settle (utils/conversations/v3/), never client-authored.
         # NOT projection-family: clients need them (Home visibility and tile state).

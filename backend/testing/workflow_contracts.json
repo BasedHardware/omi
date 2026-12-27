@@ -163,7 +163,7 @@
         "backend/database/desktop_update_channels.py",
         "backend/database/desktop_beta_breakglass.py",
         "backend/utils/beta_breakglass_evidence.py",
-        "backend/utils/desktop_update_resolver.py",
+        "backend/database/desktop_update_cache.py",
         "backend/routers/updates.py",
         ".github/workflows/desktop_promote_beta.yml",
         ".github/workflows/desktop_rollback_beta.yml",
@@ -172,15 +172,11 @@
       ],
       "tests": [
         "tests/unit/test_desktop_update_channels.py",
-        "tests/unit/test_desktop_update_resolver.py",
         "tests/unit/test_desktop_updates.py",
         "tests/unit/test_desktop_release_scripts.py"
       ],
       "checks": [],
       "invariants": [
-        "stable never resolves or downloads a beta release",
-        "appcast never exposes an untagged item when only beta resolves (#9528)",
-        "validated pointer LKG precedes exact-channel legacy fallback",
         "immutable manifests are registered before atomic pointer promotion",
         "beta visibility requires exact-tag T2 qualification evidence"
       ]
@@ -1026,16 +1022,11 @@
         "backend/charts/monitoring/alerts/**",
         "backend/charts/monitoring/metric-inventory.prod.json",
         "backend/charts/monitoring/retired-loki-alerts.json",
-        "backend/charts/monitoring/route-errors/**",
-        "backend/scripts/retire_paused_loki_alerts.py",
-        "backend/scripts/check_route_error_preparation.py",
-        "backend/scripts/check_edge_storm_preparation.py"
+        "backend/scripts/retire_paused_loki_alerts.py"
       ],
       "tests": [
         "tests/unit/test_monitoring_log_plane_migration.py",
         "tests/unit/test_retire_paused_loki_alerts.py",
-        "tests/unit/test_route_error_preparation.py",
-        "tests/unit/test_edge_storm_preparation.py",
         "tests/unit/test_monitoring_alert_rule_contract.py",
         "tests/unit/test_monitoring_gmp_shadow.py"
       ],
@@ -1043,8 +1034,6 @@
       "invariants": [
         "Cloud Logging panels use scoped supported log queries and do not claim numeric LogQL parity",
         "manual deletion requires exact still-paused Loki identities and an exclusive private backup",
-        "route labels remain finite; metrics and alerts stay held until source coverage and replay acceptance",
-        "same-LB-stream storm and nonstorm partitions preserve unrelated errors without a blanket mute",
         "collector or datastore retirement never happens through these preparation sources"
       ]
     },

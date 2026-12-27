@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdprojection"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
@@ -132,10 +134,10 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	objects, inserts := acceptingStorage(t)
+	objects, inserts := storageStub(t, false, nil)
 	writer := newCustodian(objects, adapterConfig{
 		privateBucket: "private", encryptionSecret: "0123456789abcdef0123456789abcdef",
-	}, pushdowner.Store{Docs: fenceDocs, Clock: clock.System{}})
+	}, pushdowner.Store{Docs: fenceDocs, Clock: clock.System{}}, m)
 	tokens := recordStore{pushdrecord.Store{
 		Docs: tokenDocs, Clock: clock.System{},
 		Producer: pushdrecord.Producer{Pod: "pushd-harness", StartedAt: float64(time.Now().Add(-time.Minute).Unix())},
@@ -149,7 +151,7 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := t.Context()
 
-	c := newCustodySession("u", false, ports, newC1Windows(16000, newCustodyRoot(), false), m, log)
+	c := newCustodySession("u", false, ports, newC1Windows(16000, newCustodyRoot(), false, false), m, log)
 	if err := c.switchConversation(ctx, pushd.ConversationSwitch{To: "c"}); err != nil {
 		t.Fatal(err)
 	}
@@ -162,10 +164,10 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 	fenceReads, tokenReads, debtReads := custodyReads(t, m)
 	committed := value(m.custodyWindows.WithLabelValues("committed"))
 	t.Logf("C3 harness (integrated): %.1f fence reads and %.1f debt reads per committed window (%v and %v reads, %v windows, %d GCS creates); "+
-		"%v token reads for one begin", fenceReads/committed, debtReads/committed, fenceReads, debtReads, committed, inserts.Load(), tokenReads)
-	if committed != windows || inserts.Load() != 2*windows || fenceReads != 12*windows || debtReads != windows {
+		"%v token reads for one begin", fenceReads/committed, debtReads/committed, fenceReads, debtReads, committed, int64(len(inserts())), tokenReads)
+	if committed != windows || int64(len(inserts())) != 2*windows || fenceReads != 12*windows || debtReads != windows {
 		t.Fatalf("committed %v windows, %d creates, %v fence and %v debt reads; want %d, %d, %d, %d",
-			committed, inserts.Load(), fenceReads, debtReads, windows, 2*windows, 12*windows, windows)
+			committed, int64(len(inserts())), fenceReads, debtReads, windows, 2*windows, 12*windows, windows)
 	}
 	token := c.minted["c"]
 	held := rowOf(t, raw, "c")
@@ -184,7 +186,7 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 
 	lostPorts := ports
 	lostPorts.writer = &failFirst{inner: writer}
-	lost := newCustodySession("u", false, lostPorts, newC1Windows(16000, newCustodyRoot(), false), m, log)
+	lost := newCustodySession("u", false, lostPorts, newC1Windows(16000, newCustodyRoot(), false, false), m, log)
 	if err := lost.switchConversation(ctx, pushd.ConversationSwitch{To: "lost"}); err != nil {
 		t.Fatal(err)
 	}
@@ -297,14 +299,16 @@ func rowOf(t *testing.T, raw *docstore.Store, cid string) map[string]any {
 	return fields
 }
 
-// acceptingStorage is the GCS JSON API's multipart insert, accepting every create with a new
-// generation and echoing its metadata, as GCS does for ifGenerationMatch=0 on a new name.
-func acceptingStorage(t *testing.T) (*gcs.ObjectsService, *atomic.Int64) {
+func storageStub(t *testing.T, reject bool, capture func(gcs.Object, []byte)) (*gcs.ObjectsService, func() []string) {
 	t.Helper()
-	var inserts atomic.Int64
+	inserts := []string{}
 	var mu sync.Mutex
 	generation := int64(1733800000000000)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/b/private/o/") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if r.Method != http.MethodPost || err != nil {
 			w.WriteHeader(http.StatusNotImplemented)
@@ -313,19 +317,30 @@ func acceptingStorage(t *testing.T) (*gcs.ObjectsService, *atomic.Int64) {
 		parts := multipart.NewReader(r.Body, params["boundary"])
 		var object gcs.Object
 		head, err := parts.NextPart()
-		if err != nil || json.NewDecoder(head).Decode(&object) != nil {
+		if reject || err != nil || json.NewDecoder(head).Decode(&object) != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if media, mediaErr := parts.NextPart(); mediaErr == nil {
-			if _, copyErr := io.Copy(io.Discard, media); copyErr != nil {
-				t.Error(copyErr)
-			}
+		media, err := parts.NextPart()
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
-		inserts.Add(1)
+		raw, err := io.ReadAll(media)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, path, _ := strings.Cut(r.URL.Path, "/b/")
+		object.Bucket, _, _ = strings.Cut(path, "/")
+		object.Size = uint64(len(raw))
 		mu.Lock()
 		generation++
 		object.Generation = generation
+		if capture != nil {
+			capture(object, raw)
+		}
+		inserts = append(inserts, uploadHash(t, &object, raw))
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if encodeErr := json.NewEncoder(w).Encode(object); encodeErr != nil {
@@ -337,5 +352,31 @@ func acceptingStorage(t *testing.T) (*gcs.ObjectsService, *atomic.Int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return client.Objects, &inserts
+	return client.Objects, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string{}, inserts...)
+	}
+}
+
+func uploadHash(t *testing.T, obj *gcs.Object, payload []byte) string {
+	t.Helper()
+	plaintext := payload
+	if obj.Metadata["encrypted"] == "true" {
+		opened, used, err := crypt.New("0123456789abcdef0123456789abcdef").OpenAudioChunk("u", payload)
+		if err != nil || used != len(payload) {
+			t.Errorf("custody encryption: %v", err)
+		}
+		plaintext = opened
+	}
+	hash := sha256.Sum256(plaintext)
+	if hex.EncodeToString(hash[:]) != obj.Metadata["sha256"] {
+		t.Error("digest does not match stored object")
+	}
+	encoded, err := json.Marshal([]any{obj.Bucket, obj.Name, obj.Metadata, len(payload), strconv.FormatInt(obj.Generation, 10)})
+	if err != nil {
+		t.Error(err)
+	}
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:])
 }

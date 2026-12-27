@@ -79,10 +79,17 @@ func (w RecordWriter) Flush(ctx context.Context, a queue.Admitting, row session.
 		keys[i] = string(c.Key)
 	}
 	binding := RecordBinding{TargetID: row.ConversationID, SegmentIDs: keys, Native: true}
-	for _, c := range chunks {
+	finish := completion(row)
+	for i, c := range chunks {
 		request, err := w.recordRequest(row, binding, c)
 		if err != nil {
 			return err
+		}
+		finish.silent = finish.silent && request.Plan.Span.TerminalEmptyOutcome != ""
+		request.sessionRevision = row.Revision
+		if i == len(chunks)-1 {
+			finish.wholeSpeech = request.Plan.Span.WholeNativeRecord
+			request.completion = &finish
 		}
 		_, err = w.ReplaceRecord(ctx, a, request)
 		if isTerminalRecordError(err) {
@@ -91,6 +98,9 @@ func (w RecordWriter) Flush(ctx context.Context, a queue.Admitting, row session.
 		if err != nil {
 			return err
 		}
+	}
+	if finish.promoted && w.WakeV3 != nil {
+		w.WakeV3(ctx, a, row)
 	}
 	return nil
 }
@@ -111,7 +121,11 @@ func (w RecordWriter) recordRequest(row session.Session, binding RecordBinding, 
 	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
 		return RecordRequest{}, session.ErrInvalid
 	}
-	media, err := decodeSpeech(c, meta, row.ConversationID)
+	var media rules.AssignmentMedia
+	var err error
+	if c.Result != nil {
+		media, err = decodeSpeech(c, meta, row.ConversationID)
+	}
 	if err != nil {
 		return RecordRequest{}, err
 	}
@@ -123,12 +137,15 @@ func (w RecordWriter) recordRequest(row session.Session, binding RecordBinding, 
 			OwnerID: row.UID, Binding: binding, Span: RecordSpan(binding, unit), Incoming: incoming,
 			Now: now, ArrivalAt: c.ReceivedAt, StoredBytes: w.StoredBytes,
 			// The assignment policy of a native recording's batch unit.
-			Policy: rules.AssignmentPolicy{RecordedTime: true, VendorTurns: true, ManualEndMarker: true},
+			Policy: rules.AssignmentPolicy{RecordedTime: true, VendorTurns: true},
 		}}
 	}
 	if len(media.Words) == 0 {
 		unit.TerminalEmptyOutcome = "no_recoverable_speech"
-		return build(RecordSilenceIncoming(binding, unit, row.Protection)), nil
+		request := build(RecordSilenceIncoming(binding, unit, row.Protection))
+		// One provider's empty answer doesn't prove silence. Words already shown stay.
+		request.Plan.Span.PreserveExisting = true
+		return request, nil
 	}
 	incoming, err := rules.BuildAssignmentIncoming(rules.AssignmentBuildInput{
 		Media: media, RecordOrigin: true, AuthoritativeLabels: true, VendorTurns: true, UUIDv5URL: urlUUID,

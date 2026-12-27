@@ -5,8 +5,8 @@
 // dbMigrations.test.ts uses node:sqlite).
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { describe, expect, it } from 'vitest'
-import { USER_DATA_TABLES, wipeUserDataOn } from './dbWipe'
+import { describe, expect, it, vi } from 'vitest'
+import { startedBeforeWipe, USER_DATA_TABLES, wipeUserDataOn } from './dbWipe'
 
 // Minimal one-column stand-ins for each user table — enough to insert + count.
 function makeSeededDb(): DatabaseSync {
@@ -30,6 +30,30 @@ describe('wipeUserDataOn (sign-out teardown)', () => {
     wipeUserDataOn(db)
 
     for (const t of USER_DATA_TABLES) expect(count(db, t)).toBe(0)
+  })
+
+  it('refuses a recording that started before the wipe, however late it is saved', () => {
+    vi.useFakeTimers({ now: 5_000 })
+    try {
+      wipeUserDataOn(makeSeededDb())
+      expect(startedBeforeWipe({ startedAt: 4_999 })).toBe(true)
+      expect(startedBeforeWipe({ startedAt: 4_999, kind: 'recording' })).toBe(true)
+      expect(startedBeforeWipe({ startedAt: 4_999, kind: 'chat' })).toBe(false)
+      expect(startedBeforeWipe({ startedAt: 5_000 })).toBe(false)
+
+      // A wipe that failed took nothing away, so it refuses nothing more.
+      vi.setSystemTime(9_000)
+      const broken = makeSeededDb()
+      broken.exec('DROP TABLE insights')
+      expect(() => wipeUserDataOn(broken)).toThrow()
+      expect(startedBeforeWipe({ startedAt: 8_000 })).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+    // The save itself asks: db.ts cannot be loaded here (see the top of this file).
+    expect(readFileSync(new URL('./db.ts', import.meta.url), 'utf-8')).toMatch(
+      /function insertLocalConversation\(c: LocalConversation\): void \{\n {2}if \(startedBeforeWipe\(c\)\) return/
+    )
   })
 
   it('rolls back and leaves data intact if a delete fails mid-wipe', () => {

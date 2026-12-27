@@ -1,6 +1,7 @@
 package supportadmin
 
 import (
+	"fmt"
 	"maps"
 	"testing"
 	"time"
@@ -45,5 +46,20 @@ func TestPythonDecimalRounding(t *testing.T) {
 	t.Parallel()
 	if hours(18000) != 0.01 || hours(54000) != 0.01 || percent(1, 2000) != 0.1 {
 		t.Fatal("usage differs from Python round")
+	}
+}
+
+func TestFairUseEventLeavesOutClassifierText(t *testing.T) {
+	t.Parallel()
+	got := fairEventFields(map[string]any{"case_ref": "FU-1", "classifier": map[string]any{
+		"misuse_score": 0.8, "usage_type": "audiobook", "confidence": 0.9, "reasoning": "SECRET",
+		"evidence": []any{map[string]any{"conversation_id": "c1", "title": "SECRET", "reason": "SECRET"}},
+	}})
+	want := map[string]any{"case_ref": "FU-1", "classifier": map[string]any{
+		"misuse_score": 0.8, "usage_type": "audiobook", "confidence": 0.9,
+		"evidence": []map[string]any{{"conversation_id": "c1"}},
+	}}
+	if fmt.Sprint(got) != fmt.Sprint(want) { // Maps print with sorted keys.
+		t.Fatalf("event %v, want %v", got, want)
 	}
 }

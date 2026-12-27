@@ -40,8 +40,9 @@ def _calendar_onboarding_state(integration: Optional[dict]) -> dict:
     skipped = bool(integration.get('onboarding_skipped'))
     reauth_required = bool(integration.get('reauth_required'))
     has_token = bool(integration.get('access_token'))
-    needs_reconnect = reauth_required or (connected and not has_token)
-    reauth_reason = integration.get('reauth_reason') if reauth_required else None
+    # Signing in again stores a new token but leaves the old reauth flag behind, so a held token wins.
+    needs_reconnect = (reauth_required or connected) and not (connected and has_token)
+    reauth_reason = integration.get('reauth_reason') if needs_reconnect and reauth_required else None
     if needs_reconnect:
         state = 'needs_reconnect'
     elif connected:

@@ -14,6 +14,18 @@ deleted conversation last:
   that removes the target of a merge that was rolled back. It writes the row a delete of the same conversation
   would. A cleanup that is tried again after that commit does not start the runs again.
 
+A listed source whose pointers break off (no row and no mark, no pointer, a dead end or a loop) is not on the row until
+`database/merged_sources.py` has decided what becomes of it. In the same commit a delete adds its id to
+`unresolved_source_ids` on its own deletion mark and never clears it. A manual merge adds it to the same field of the
+merged conversation, in the commit that moves the words. If the merge is undone, only the first list names the source.
+Merges done before this change keep the lists they have.
+
+The source goes with the conversation that lists it, unless a conversation that lives on lists it too. One transaction
+reads the lists, writes the source's deletion mark and owes its later erasures, an hour and a day after that decision.
+While a merge of the source is queued or running, or a list cannot be read, nothing is decided and the delete is
+repeated: the app's cascade delete is accepted, and other routes answer 503. A held merge can resume and keeps its sources claimed. Cleanup waits until it completes or rolls back. A legal hold keeps the source. A later erasure passes over the source once a living conversation lists it.
+`omi_sync_merged_sources_total{outcome,reason}` counts the answers.
+
 A card's row is never skipped. A manual merge can store audio under a v3 card, and a save can follow a redirect
 to one, so the delete cannot tell that its prefix is empty.
 
@@ -51,7 +63,7 @@ It erases audio chunks only. Memories, tasks, the row and original recordings be
 **Saves.** A playable-audio save of a Go Batch session writes the same kind of row for its target before its
 first upload, under an id only that save knows. It removes the row after its last upload if the target is
 still the same live conversation. An account wipe needs it, because no delete of the target owes anything then. A
-save has no time limit of its own.
+save starts no new piece after about 45 seconds once one is settled for good, but a single write has no such limit.
 
 **Merged recordings.** When a v3 recording's last card is deleted, its purge also erases the saved chunks of
 each Go recording merged into it. A session's audio is saved under the conversation that was live at the time, so

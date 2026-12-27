@@ -3,6 +3,7 @@ package batchconv
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -30,7 +31,7 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	// revision, an abandoned transaction or a tombstone contributes nothing.
 	added := s.newScopes(row)
 	if handled, updateErr := s.flushPlaceholder(ctx, a, row, spans, added); handled {
-		return s.observeFlush(chunks, added, updateErr)
+		return s.observeFlush(row, chunks, added, updateErr)
 	}
 	v3 := false
 	err = s.tx(ctx, a, "flush", func(tx *docstore.Tx) error {
@@ -44,14 +45,14 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	if err == nil && v3 && s.WakeV3 != nil {
 		s.WakeV3(ctx, a, row)
 	}
-	return s.observeFlush(chunks, added, err)
+	return s.observeFlush(row, chunks, added, err)
 }
 
 // flushIn is one attempt of the fenced flush transaction. It reports whether the written
 // revision waits for v3 processing.
 func (s SessionWriter) flushIn(tx *docstore.Tx, ref docstore.Ref, row session.Session, chunks []session.Chunk, spans []rules.SessionSpan, added map[string]bool) (bool, error) {
-	if err := s.journal(tx, row, "flush"); err != nil {
-		return false, err
+	if row.Metadata.JournalGeneration != nil {
+		return false, session.ErrInvalid
 	}
 	clear(added)
 	stored, err := s.readBoundSession(tx, ref, row)
@@ -66,6 +67,9 @@ func (s SessionWriter) flushIn(tx *docstore.Tx, ref docstore.Ref, row session.Se
 	if err != nil {
 		return false, err
 	}
+	if spans, err = s.withoutHomeless(tx, row, logical, spans); err != nil {
+		return false, err
+	}
 	if err = s.retireDeviceBinding(tx, "flush", row); err != nil {
 		return false, err
 	}
@@ -76,6 +80,7 @@ func (s SessionWriter) flushIn(tx *docstore.Tx, ref docstore.Ref, row session.Se
 	if err != nil {
 		return false, err
 	}
+	stampReleasedWords(fields, stored, chunks)
 	stage, err := s.partition(row.UID, row.ConversationID, stored, parts, fields)
 	if err != nil {
 		return false, err
@@ -87,10 +92,57 @@ func (s SessionWriter) flushIn(tx *docstore.Tx, ref docstore.Ref, row session.Se
 	return fields["v3_pending"] == true, stage(tx)
 }
 
+// withoutHomeless leaves out rescued words of a live recording that no card the owner sees
+// would hold: the builder would start a conversation for them. It reads the card in the
+// transaction that writes the words. Words an earlier revision wrote stay.
+func (s SessionWriter) withoutHomeless(tx *docstore.Tx, row session.Session, stored map[string]any, spans []rules.SessionSpan) ([]rules.SessionSpan, error) {
+	if stored["recording"] != true || !slices.ContainsFunc(spans, func(span rules.SessionSpan) bool { return span.Rescued }) {
+		return spans, nil
+	}
+	logical, err := decode(s.Codec, row.UID, stored)
+	if err != nil {
+		return nil, err
+	}
+	written := speakerScopes(value[[]any](logical, transcriptField))
+	kept := make([]rules.SessionSpan, 0, len(spans))
+	for _, span := range spans {
+		if span.Rescued && !slices.Contains(written, span.Scope) {
+			joins, readErr := s.joinsCard(tx, row.UID, stored, span)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if !joins {
+				s.count("flush", "rescue_left_out", 1)
+				continue
+			}
+		}
+		kept = append(kept, span)
+	}
+	return kept, nil
+}
+
+func (s SessionWriter) joinsCard(tx *docstore.Tx, uid string, recording map[string]any, span rules.SessionSpan) (bool, error) {
+	start, end := partTime(span.Start), partTime(span.End)
+	id := rules.ClaimedWhole(recording, start, end)
+	if id == "" {
+		return false, nil
+	}
+	ref, err := docstore.Doc("users", uid, "conversations", id)
+	if err != nil {
+		return false, err
+	}
+	var card map[string]any
+	found, err := s.read(tx, "flush", ref, &card)
+	return found && rules.TakesRescuedWords(card, start, end, s.Clock.Now()), err
+}
+
 func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, spans []rules.SessionSpan, added map[string]bool) (bool, error) {
 	update, ok := any(s.Docs).(sessionUpdater)
 	if row.Metadata.JournalGeneration != nil || !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
 		return false, nil
+	}
+	if historicalUpload(row, s.Clock.Now()) {
+		return false, nil // This write also titles the row, so it must see the owner's edits and lock.
 	}
 	// The processing placeholder has an empty transcript. Publish the first
 	// revision without loading it. SQL marks the attempt before calling us

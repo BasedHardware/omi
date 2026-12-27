@@ -72,6 +72,8 @@ class TasksStore: ObservableObject {
     struct ActionItemsPage {
       let items: [TaskActionItem]
       let hasMore: Bool
+      /// The server ran out of time and returned only part of this page.
+      var truncated = false
     }
 
     struct IncompleteTaskSurface {
@@ -262,6 +264,8 @@ class TasksStore: ObservableObject {
     }
     startupMaintenanceTasks.removeAll()
     activeRetryLease = nil
+    editSends = [:]
+    uploadsAgain = false
     incompleteTasks = []
     completedTasks = []
     deletedTasks = []
@@ -385,6 +389,13 @@ class TasksStore: ObservableObject {
   private var cancellables = Set<AnyCancellable>()
   private var ownerOperationGeneration: UInt64 = 0
   private var startupMaintenanceTasks: [Task<Void, Never>] = []
+  /// The last send of each stored task, so changes to one task leave one at a time.
+  private var editSends: [Int64: Task<EditSendOutcome, Never>] = [:]
+  /// A finish settled during an upload pass, so another one must send its next repeat.
+  private var uploadsAgain = false
+  /// Where task changes are sent; tests put a server of their own here.
+  var api: APIClient = .shared
+  var uploads = UnsyncedTaskSyncOperations()
   private var activeRetryLease: OwnerOperationLease?
 
   /// Timestamp of last full reconciliation (paginated API check for absent tasks)
@@ -604,6 +615,22 @@ class TasksStore: ObservableObject {
       }
       .store(in: &cancellables)
 
+    // Changes made offline go out as soon as they can, not at the next launch.
+    NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+      .merge(with: NotificationCenter.default.publisher(for: .networkDidBecomeAvailable))
+      .sink { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, let lease = self.captureOwnerLease(), AuthState.shared.isSignedIn,
+            self.legacyConversationRecoveryCompleted(for: lease)
+          else { return }
+          Task { @MainActor [weak self] in
+            await self?.retryUnsyncedItems(
+              expectedOwnerID: lease.ownerID, authorizationSnapshot: lease.authorizationSnapshot)
+          }
+        }
+      }
+      .store(in: &cancellables)
+
   }
 
   /// Refresh tasks if already loaded (for auto-refresh)
@@ -669,7 +696,7 @@ class TasksStore: ObservableObject {
       // (completed/deleted on mobile). Safe: only deletes synced records.
       // An empty page is reconciled only after the IDs endpoint confirms the
       // account truly has zero incomplete tasks (degraded-backend guard).
-      if response.items.count < apiLimit, legacyConversationRecoveryCompleted(for: lease) {
+      if !response.hasMore, legacyConversationRecoveryCompleted(for: lease) {
         if response.items.isEmpty {
           if !incompleteTasks.isEmpty {
             _ = await reconcileConfirmedEmptyCloud(lease: lease, operations: operations)
@@ -687,7 +714,7 @@ class TasksStore: ObservableObject {
             log("TasksStore: Reconciled: hard-deleted \(reconciled) absent tasks during auto-refresh")
           }
         }
-      } else if response.items.count < apiLimit {
+      } else if !response.hasMore {
         log("TasksStore: Auto-refresh skipped destructive reconciliation until legacy task recovery succeeds")
       }
 
@@ -829,6 +856,29 @@ class TasksStore: ObservableObject {
     }
   }
 
+  /// Every incomplete task ID the server holds, or nil when it did not list them all.
+  /// Absence proves nothing in that case, so callers must not remove local rows.
+  private func fetchAllIncompleteIDs(
+    lease: OwnerOperationLease,
+    operations: OwnerBoundOperations
+  ) async throws -> Set<String>? {
+    let batchSize = 500
+    var ids = Set<String>()
+    var offset = 0
+    // The server stops listing at its hard maximum and reports that page as the last one.
+    while offset + batchSize < APIClient.actionItemsListHardMax {
+      let page = try await fetchPage(
+        completed: false, offset: offset, limit: batchSize, lease: lease, operations: operations)
+      guard isCurrent(lease) else { return nil }
+      if page.truncated { break }
+      ids.formUnion(page.items.map(\.id))
+      if !page.hasMore { return ids }
+      offset += batchSize
+    }
+    log("TasksStore: Reconciliation skipped because the server did not list every task")
+    return nil
+  }
+
   /// Full reconciliation: paginate ALL incomplete task IDs from API, then hard-delete
   /// local tasks not present. Throttled to run at most every 5 minutes.
   /// Catches cases where the user has more tasks than one page of auto-refresh can cover.
@@ -855,25 +905,8 @@ class TasksStore: ObservableObject {
       return
     }
 
-    let batchSize = 500
-    var allApiIds = Set<String>()
-    var offset = 0
-
     do {
-      while true {
-        guard isCurrent(lease) else { return }
-        let response = try await fetchPage(
-          completed: false,
-          offset: offset,
-          limit: batchSize,
-          lease: lease,
-          operations: operations
-        )
-        guard isCurrent(lease) else { return }
-        allApiIds.formUnion(response.items.map { $0.id })
-        offset += response.items.count
-        if response.items.count < batchSize { break }
-      }
+      guard let allApiIds = try await fetchAllIncompleteIDs(lease: lease, operations: operations) else { return }
 
       let deleted: Int
       if allApiIds.isEmpty {
@@ -1180,7 +1213,7 @@ class TasksStore: ObservableObject {
       expectedOwnerId: lease.ownerID,
       authorizationSnapshot: lease.authorizationSnapshot
     )
-    return .init(items: response.items, hasMore: response.hasMore)
+    return .init(items: response.items, hasMore: response.hasMore, truncated: response.truncated)
   }
 
   /// Keep the dated and null-due buckets disjoint even if a concurrent backend
@@ -1774,6 +1807,11 @@ class TasksStore: ObservableObject {
     let preservedNoDeadlineAPIOffset = incompleteSurfaceState.noDeadlineAPIOffset
 
     isLoadingIncomplete = true
+    // A cancelled load must not leave the flag set: every later load waits on it.
+    var ownsLoadingFlag = true
+    defer {
+      if ownsLoadingFlag, lease.generation == ownerOperationGeneration { isLoadingIncomplete = false }
+    }
     error = nil
     incompleteError = nil
     incompleteSurfaceState.reset()
@@ -1845,8 +1883,9 @@ class TasksStore: ObservableObject {
       )
       guard isCurrent(lease) else { return }
       let mergedNoDeadlineTasks = Self.noDeadlineOnly(
-        mergedSurface.noDeadlineTasks + noDeadlineTasks
+        mergedSurface.noDeadlineTasks + (await withoutFinishedHere(noDeadlineTasks, operations: operations))
       )
+      guard isCurrent(lease) else { return }
       let mergedTasks = Self.stableIncompleteTaskSurfaceItems(
         datedTasks: mergedSurface.activeDatedTasks,
         noDeadlineTasks: mergedNoDeadlineTasks
@@ -1870,6 +1909,7 @@ class TasksStore: ObservableObject {
 
     guard isCurrent(lease) else { return }
     isLoadingIncomplete = false
+    ownsLoadingFlag = false
     NotificationCenter.default.post(name: .tasksPageDidLoad, object: nil)
 
     // Force reconciliation on initial load to clean up tasks deleted on other devices.
@@ -1891,31 +1931,8 @@ class TasksStore: ObservableObject {
     operations: OwnerBoundOperations
   ) async {
     guard isCurrent(lease) else { return }
-    let batchSize = 500
-    var allApiIds = Set<String>()
-    var offset = 0
-
     do {
-      while true {
-        guard isCurrent(lease) else { return }
-        let response: OwnerBoundOperations.ActionItemsPage
-        if let fetchPage = operations.fetchPage {
-          response = try await fetchPage(false, offset, batchSize, lease.ownerID)
-        } else {
-          let page = try await APIClient.shared.getActionItems(
-            limit: batchSize,
-            offset: offset,
-            completed: false,
-            expectedOwnerId: lease.ownerID,
-            authorizationSnapshot: lease.authorizationSnapshot
-          )
-          response = .init(items: page.items, hasMore: page.hasMore)
-        }
-        guard isCurrent(lease) else { return }
-        allApiIds.formUnion(response.items.map { $0.id })
-        offset += response.items.count
-        if response.items.count < batchSize { break }
-      }
+      guard let allApiIds = try await fetchAllIncompleteIDs(lease: lease, operations: operations) else { return }
 
       let deleted: Int
       if allApiIds.isEmpty {
@@ -1980,6 +1997,9 @@ class TasksStore: ObservableObject {
     guard !isLoadingCompleted else { return }
 
     isLoadingCompleted = true
+    defer {
+      if lease.generation == ownerOperationGeneration { isLoadingCompleted = false }
+    }
     error = nil
     completedError = nil
     completedOffset = 0
@@ -2068,6 +2088,9 @@ class TasksStore: ObservableObject {
     guard !isLoadingDeleted else { return }
 
     isLoadingDeleted = true
+    defer {
+      if lease.generation == ownerOperationGeneration { isLoadingDeleted = false }
+    }
     error = nil
     deletedOffset = 0
 
@@ -2180,9 +2203,10 @@ class TasksStore: ObservableObject {
             expectedOwnerId: lease.ownerID,
             authorizationSnapshot: lease.authorizationSnapshot
           )
-          page = .init(items: response.items, hasMore: response.hasMore)
+          page = .init(items: response.items, hasMore: response.hasMore, truncated: response.truncated)
         }
         guard isCurrent(lease) else { return }
+        if page.truncated { throw APIError.invalidResponse }
         if page.items.isEmpty { break }
         if let syncPage = operations.syncPage {
           try await syncPage(page.items, true, lease.ownerID)
@@ -2198,14 +2222,15 @@ class TasksStore: ObservableObject {
         guard isCurrent(lease) else { return }
         allIncompleteApiIds.formUnion(page.items.map { $0.id })
         totalSynced += page.items.count
-        offset += page.items.count
+        offset += batchSize
         log("TasksStore: Full sync progress - \(totalSynced) tasks synced (incomplete)")
-        if page.items.count < batchSize { break }
+        if !page.hasMore { break }
       }
 
       // Now that we have ALL incomplete API IDs, mark any local tasks
-      // not in this set as staged. This is safe because we have the full dataset.
-      if !allIncompleteApiIds.isEmpty {
+      // not in this set as staged. At the server's hard maximum the listing may
+      // have stopped early, so absence proves nothing there.
+      if !allIncompleteApiIds.isEmpty, offset < APIClient.actionItemsListHardMax {
         if let markAbsent = operations.markAbsent {
           try await markAbsent(allIncompleteApiIds, lease.ownerID)
         } else {
@@ -2234,9 +2259,10 @@ class TasksStore: ObservableObject {
             expectedOwnerId: lease.ownerID,
             authorizationSnapshot: lease.authorizationSnapshot
           )
-          page = .init(items: response.items, hasMore: response.hasMore)
+          page = .init(items: response.items, hasMore: response.hasMore, truncated: response.truncated)
         }
         guard isCurrent(lease) else { return }
+        if page.truncated { throw APIError.invalidResponse }
         if page.items.isEmpty { break }
         if let syncPage = operations.syncPage {
           try await syncPage(page.items, false, lease.ownerID)
@@ -2250,9 +2276,9 @@ class TasksStore: ObservableObject {
         }
         guard isCurrent(lease) else { return }
         totalSynced += page.items.count
-        offset += page.items.count
+        offset += batchSize
         log("TasksStore: Full sync progress - \(totalSynced) tasks synced (completed)")
-        if page.items.count < batchSize { break }
+        if !page.hasMore { break }
       }
 
       // Purge any soft-deleted rows from local SQLite (one-time cleanup)
@@ -2406,8 +2432,9 @@ class TasksStore: ObservableObject {
     includeRecent: Bool = false,
     expectedOwnerID: String? = nil,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil,
-    operations: UnsyncedTaskSyncOperations = UnsyncedTaskSyncOperations()
+    operations: UnsyncedTaskSyncOperations? = nil
   ) async {
+    let operations = operations ?? uploads
     guard
       let lease = captureOwnerLease(
         expectedOwnerID: expectedOwnerID,
@@ -2430,6 +2457,7 @@ class TasksStore: ObservableObject {
     let flushDeletions: @MainActor () async -> Void =
       operations.flushDeletions ?? {
         await self.flushPendingBackendDeletions(lease: lease)
+        await self.flushPendingEdits(lease: lease)
       }
 
     let items: [ActionItemRecord]
@@ -2443,11 +2471,7 @@ class TasksStore: ObservableObject {
     }
     guard isCurrent(lease) else { return }
 
-    if items.isEmpty {
-      await flushDeletions()
-      return
-    }
-    log("TasksStore: Retrying sync for \(items.count) unsynced items")
+    if !items.isEmpty { log("TasksStore: Retrying sync for \(items.count) unsynced items") }
 
     var synced = 0
     for item in items {
@@ -2468,15 +2492,23 @@ class TasksStore: ObservableObject {
           !current.backendSynced,
           (current.backendId ?? "").isEmpty
         else { continue }
+        let shown = current.toTaskActionItem()
+        if current.repeatKey != nil, !current.completed, !incompleteTasks.contains(where: { $0.id == shown.id }) {
+          incompleteTasks.insert(shown, at: 0)
+        }
         let projection = try UnsyncedTaskCreateProjection(record: current)
         let response = try await operations.createRemote(projection, lease.authorizationSnapshot)
         guard isCurrent(lease) else { return }
         try await operations.markSynced(
           id: localId,
-          backendId: response.id,
+          created: response,
           authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot)
         )
         guard isCurrent(lease) else { return }
+        var uploaded = current
+        uploaded.backendId = response.id
+        replaceLocalEntry(shown.id, with: uploaded.toTaskActionItem())
+        if current.pendingEdits.contains(.completed) { await uploadNextRepeat(of: current, lease: lease) }
         synced += 1
       } catch {
         guard isCurrent(lease) else { return }
@@ -2487,11 +2519,256 @@ class TasksStore: ObservableObject {
       }
     }
 
-    if isCurrent(lease) {
+    if isCurrent(lease), !items.isEmpty {
       log("TasksStore: Retry sync completed — \(synced)/\(items.count) items synced")
     }
     guard isCurrent(lease) else { return }
     await flushDeletions()
+    guard isCurrent(lease), uploadsAgain else { return }
+    uploadsAgain = false
+    activeRetryLease = nil
+    await retryUnsyncedItems(
+      includeRecent: includeRecent, authorizationSnapshot: lease.authorizationSnapshot, operations: operations)
+  }
+
+  /// Swap the entry shown under a local id for the task the server now knows.
+  private func replaceLocalEntry(_ localTaskID: String, with task: TaskActionItem) {
+    if let index = incompleteTasks.firstIndex(where: { $0.id == localTaskID }) {
+      incompleteTasks[index] = task
+    } else if let index = completedTasks.firstIndex(where: { $0.id == localTaskID }) {
+      completedTasks[index] = task
+    }
+  }
+
+  /// Bind the server's reply to the row it was created from, then send whatever the user changed
+  /// while the create was in flight.
+  private func finishCreate(
+    localID: Int64, localTaskID: String, created: TaskActionItem, lease: OwnerOperationLease
+  ) async throws -> TaskActionItem? {
+    let bound = try await ActionItemStorage.shared.markSynced(
+      id: localID,
+      created: created,
+      authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot)
+    )
+    guard isCurrent(lease) else { return nil }
+    guard let bound else {
+      await flushPendingBackendDeletions(lease: lease)
+      return nil
+    }
+    replaceLocalEntry(localTaskID, with: bound.toTaskActionItem())
+    if !bound.pendingEdits.isEmpty, case .refused = await sendPendingEdits(rowID: localID, lease: lease) {
+      noticeChangeNotSaved()
+    }
+    await uploadNextRepeat(of: bound, lease: lease)
+    guard isCurrent(lease) else { return nil }
+    return try await ActionItemStorage.shared.getActionItem(id: localID)?.toTaskActionItem()
+  }
+
+  // MARK: - Sending changes to a stored task
+
+  enum EditSendOutcome {
+    /// Nothing is left to send; the task as it is stored now.
+    case settled(ActionItemRecord)
+    /// Kept, and sent by the next `flushPendingEdits`.
+    case unsent(Error)
+    case refused(Error)
+    case ownerChanged
+  }
+
+  /// Send what the user changed in one task and the server has not acknowledged.
+  ///
+  /// Every path that sends an edit comes through here, one request at a time per task, and builds the
+  /// request from the stored row. A finish that waited is compared with the server's task first, unless
+  /// `completionIsNew`: somebody may have finished or reopened it later.
+  func sendPendingEdits(
+    rowID: Int64, completionIsNew: Bool = false, authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot
+  ) async -> EditSendOutcome {
+    guard let lease = captureOwnerLease(authorizationSnapshot: authorizationSnapshot) else { return .ownerChanged }
+    return await sendPendingEdits(rowID: rowID, completionIsNew: completionIsNew, lease: lease)
+  }
+
+  private func sendPendingEdits(
+    rowID: Int64, completionIsNew: Bool = false, lease: OwnerOperationLease
+  ) async -> EditSendOutcome {
+    let previous = editSends[rowID]
+    let send = Task { @MainActor in
+      _ = await previous?.value
+      return await self.sendStoredEdits(rowID: rowID, completionIsNew: completionIsNew, lease: lease)
+    }
+    editSends[rowID] = send
+    let outcome = await send.value
+    if editSends[rowID] == send { editSends[rowID] = nil }
+    if case .settled(let row) = outcome { await uploadNextRepeat(of: row, lease: lease) }
+    return isCurrent(lease) ? outcome : .ownerChanged
+  }
+
+  private func sendStoredEdits(
+    rowID: Int64, completionIsNew: Bool, lease: OwnerOperationLease
+  ) async -> EditSendOutcome {
+    let storage = ActionItemStorage.shared
+    let authorization = Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot)
+    do {
+      guard isCurrent(lease), var row = try await storage.getActionItem(id: rowID), isCurrent(lease) else {
+        return .ownerChanged
+      }
+      guard let backendID = row.backendId, !backendID.isEmpty, !row.deleted else { return .settled(row) }
+      do {
+        if row.pendingEdits.contains(.completed), !completionIsNew {
+          let current = try await api.getActionItem(
+            id: backendID, expectedOwnerId: lease.ownerID, authorizationSnapshot: lease.authorizationSnapshot)
+          guard isCurrent(lease) else { return .ownerChanged }
+          let agreed: Set<TaskEditField> = current.completed == row.completed ? [.completed] : []
+          guard
+            let checked = try await storage.settle(row, fields: agreed, answer: current, authorization: authorization)
+          else { return .ownerChanged }
+          if checked.completed != row.completed { present(checked, adding: true) }
+          row = checked
+        }
+        let edits = row.pendingEdits
+        guard !edits.isEmpty, !row.deleted else { return .settled(row) }
+        guard isCurrent(lease) else { return .ownerChanged }
+        let saved = try await api.updateActionItem(
+          id: backendID,
+          completed: edits.contains(.completed) ? row.completed : nil,
+          description: edits.contains(.description) ? row.description : nil,
+          dueAt: edits.contains(.dueAt) ? row.dueAt : nil,
+          clearDueAt: edits.contains(.dueAt) && row.dueAt == nil,
+          priority: edits.contains(.priority) ? row.priority : nil,
+          metadataBox: ActionItemMetadataBox(edits.contains(.metadata) ? row.metadata : nil),
+          recurrenceRule: edits.contains(.recurrenceRule) ? row.recurrenceRule ?? "" : nil,
+          expectedOwnerId: lease.ownerID,
+          authorizationSnapshot: lease.authorizationSnapshot
+        )
+        guard isCurrent(lease) else { return .ownerChanged }
+        guard let settled = try await storage.settle(row, fields: edits, answer: saved, authorization: authorization)
+        else { return .ownerChanged }
+        present(settled)
+        return .settled(settled)
+      } catch  where Self.isPermanentRejection(error) {
+        guard isCurrent(lease) else { return .ownerChanged }
+        logError("TasksStore: Server refused a task change", error: error)
+        // A text the server will never take must not take a valid finish with it.
+        let others = row.pendingEdits.subtracting([.completed])
+        let finishStands = row.pendingEdits.contains(.completed) && !others.isEmpty
+        try await storage.dropPendingEdits(
+          row, fields: finishStands ? others : row.pendingEdits, authorization: authorization)
+        guard finishStands else { return .refused(error) }
+        noticeChangeNotSaved()
+        return await sendStoredEdits(rowID: rowID, completionIsNew: completionIsNew, lease: lease)
+      }
+    } catch {
+      guard isCurrent(lease) else { return .ownerChanged }
+      logError("TasksStore: Task change kept to send later", error: error)
+      return .unsent(error)
+    }
+  }
+
+  /// Send every change that is still waiting.
+  func flushPendingEdits(authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot) async {
+    guard let lease = captureOwnerLease(authorizationSnapshot: authorizationSnapshot) else { return }
+    await flushPendingEdits(lease: lease)
+  }
+
+  private func flushPendingEdits(lease: OwnerOperationLease) async {
+    var refused = false
+    do {
+      send: for id in try await ActionItemStorage.shared.getPendingEdits().compactMap(\.id) {
+        guard isCurrent(lease) else { return }
+        switch await sendPendingEdits(rowID: id, lease: lease) {
+        case .settled: break
+        case .refused: refused = true
+        case .unsent(let error): if error is URLError { break send }
+        case .ownerChanged: return
+        }
+      }
+    } catch {
+      if isCurrent(lease) { logError("TasksStore: Could not read the waiting task changes", error: error) }
+    }
+    guard isCurrent(lease) else { return }
+    if refused { noticeChangeNotSaved() }
+  }
+
+  /// The server took the finish of `row`. Its next repeat was stored with it; the upload queue sends it.
+  private func uploadNextRepeat(of row: ActionItemRecord, lease: OwnerOperationLease) async {
+    guard isCurrent(lease), row.completed, !(row.recurrenceRule ?? "").isEmpty else { return }
+    guard activeRetryLease == nil else {
+      uploadsAgain = true
+      return
+    }
+    await retryUnsyncedItems(authorizationSnapshot: lease.authorizationSnapshot)
+  }
+
+  /// Finish a task from outside the task list: Siri, a reminder or chat. The finish is stored before
+  /// `send` runs, so a quit right after the server took it still leaves the next repeat. When `send`
+  /// fails, the finish waits here if `keepsUnsent`, and is undone otherwise.
+  func finishTask(
+    id: String, keepsUnsent: Bool = false, authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot,
+    send: () async throws -> Void
+  ) async throws {
+    guard let lease = captureOwnerLease(authorizationSnapshot: authorizationSnapshot) else {
+      throw LocalMutationAuthorizationError.revoked
+    }
+    let rowID = await storeFinish(id: id, lease: lease)
+    do { try await send() } catch {
+      if let rowID, isCurrent(lease), !keepsUnsent || Self.isPermanentRejection(error) {
+        try? await ActionItemStorage.shared.updateCompletionStatus(
+          backendId: id, completed: false,
+          authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot))
+        if let row = try? await ActionItemStorage.shared.getActionItem(id: rowID) { present(row) }
+      }
+      throw error
+    }
+    if let rowID { _ = await sendPendingEdits(rowID: rowID, lease: lease) }
+  }
+
+  /// Mark a task finished here, fetching it first when this Mac has no copy. Returns its row, or nil
+  /// when it was finished already or can't be stored.
+  private func storeFinish(id: String, lease: OwnerOperationLease) async -> Int64? {
+    let storage = ActionItemStorage.shared
+    let authorization = Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot)
+    do {
+      if try await storage.getActionItemByBackendId(id) == nil {
+        let task = try await api.getActionItem(
+          id: id, expectedOwnerId: lease.ownerID, authorizationSnapshot: lease.authorizationSnapshot)
+        guard isCurrent(lease) else { return nil }
+        try await storage.syncTaskActionItems([task], authorization: authorization)
+      }
+      guard let row = try await storage.getActionItemByBackendId(id), !row.completed, isCurrent(lease) else {
+        return nil
+      }
+      try await storage.updateCompletionStatus(
+        backendId: id, completed: true, keepsPendingUntilSent: true, authorization: authorization)
+      return row.id
+    } catch {
+      if isCurrent(lease) { logError("TasksStore: Could not store a finish before sending it", error: error) }
+      return nil
+    }
+  }
+
+  /// Show a stored task in the list its finished state puts it in, if it is on screen or `adding`.
+  private func present(_ row: ActionItemRecord, adding: Bool = false) {
+    let task = row.toTaskActionItem()
+    let list: ReferenceWritableKeyPath<TasksStore, [TaskActionItem]> =
+      task.completed ? \.completedTasks : \.incompleteTasks
+    let other: ReferenceWritableKeyPath<TasksStore, [TaskActionItem]> =
+      task.completed ? \.incompleteTasks : \.completedTasks
+    let wasInOther = self[keyPath: other].contains { $0.id == task.id }
+    if wasInOther { self[keyPath: other].removeAll { $0.id == task.id } }
+    if let index = self[keyPath: list].firstIndex(where: { $0.id == task.id }) {
+      self[keyPath: list][index] = task
+    } else if (wasInOther || adding) && !row.deleted {
+      self[keyPath: list].insert(task, at: 0)
+    }
+  }
+
+  private func noticeChangeNotSaved() {
+    OmiToastCenter.shared.notice("Couldn't save the task change. Try again.", systemImage: "exclamationmark.triangle")
+  }
+
+  /// The server answered and will answer the same again, as opposed to an outage.
+  static func isPermanentRejection(_ error: Error) -> Bool {
+    guard case APIError.httpError(let status, _) = error else { return false }
+    return (400...499).contains(status) && ![401, 408, 425, 429].contains(status)
   }
 
   /// Push unacknowledged deletions to the backend and purge the tombstones it confirms.
@@ -2514,7 +2791,7 @@ class TasksStore: ObservableObject {
 
     var confirmed: [String] = []
     do {
-      try await APIClient.shared.batchDeleteActionItems(
+      try await api.batchDeleteActionItems(
         ids: pending,
         expectedOwnerId: lease.ownerID,
         authorizationSnapshot: lease.authorizationSnapshot
@@ -2571,6 +2848,17 @@ class TasksStore: ObservableObject {
     }
   }
 
+  /// The server still lists a task as open while its finish waits here to be sent.
+  private func withoutFinishedHere(
+    _ tasks: [TaskActionItem], operations: OwnerBoundOperations
+  ) async -> [TaskActionItem] {
+    guard operations.syncPage == nil, !tasks.isEmpty,
+      let waiting = try? await ActionItemStorage.shared.getPendingEdits()
+    else { return tasks }
+    let finished = Set(waiting.filter(\.completed).compactMap(\.backendId))
+    return finished.isEmpty ? tasks : tasks.filter { !finished.contains($0.id) }
+  }
+
   /// Load more incomplete tasks (pagination) - local-first
   func loadMoreIncompleteIfNeeded(
     currentTask: TaskActionItem,
@@ -2605,7 +2893,7 @@ class TasksStore: ObservableObject {
       guard isCurrent(lease) else { return }
       incompleteSurfaceState.datedCount = Self.apiDatedBucketCount(in: datedBucket.items)
       incompleteSurfaceState.datedAPIBoundaryOffset = datedBucket.apiBoundaryOffset
-      let datedTasks = Self.activeDatedOnly(datedBucket.items)
+      let datedTasks = await withoutFinishedHere(Self.activeDatedOnly(datedBucket.items), operations: operations)
       let response = try await fetchNoDeadlinePage(
         offset: incompleteSurfaceState.noDeadlineAPIOffset,
         limit: pageSize,
@@ -2613,7 +2901,8 @@ class TasksStore: ObservableObject {
         operations: operations
       )
       guard isCurrent(lease) else { return }
-      let noDeadlineItems = Self.noDeadlineOnly(response.items)
+      let noDeadlineItems = await withoutFinishedHere(Self.noDeadlineOnly(response.items), operations: operations)
+      guard isCurrent(lease) else { return }
 
       // Sync to cache
       try await syncPage(noDeadlineItems, lease: lease, operations: operations)
@@ -2791,6 +3080,7 @@ class TasksStore: ObservableObject {
     if let beforeLocalMutation { await beforeLocalMutation() }
     guard isCurrent(lease) else { return false }
     let newCompleted = !task.completed
+    var rowID: Int64?
 
     // 1. Local-first: update SQLite immediately so auto-refresh reads correct state
     let updatedTask: TaskActionItem
@@ -2801,24 +3091,26 @@ class TasksStore: ObservableObject {
         try await ActionItemStorage.shared.updateCompletionStatus(
           backendId: task.id,
           completed: newCompleted,
+          // Omi can quit before the server answers; the next launch then sends it.
+          keepsPendingUntilSent: true,
           authorization: Self.localMutationAuthorization(
             snapshot: lease.authorizationSnapshot
           )
         )
         guard
-          let storedTask = try await ActionItemStorage.shared.getLocalActionItem(
-            byBackendId: task.id
-          )
+          let stored = try await ActionItemStorage.shared.getActionItem(surfacedId: task.id)
         else {
           logError("TasksStore: Failed to read back toggled task", error: nil)
           return false
         }
-        updatedTask = storedTask
+        rowID = stored.id
+        updatedTask = stored.toTaskActionItem()
       }
     } catch {
       guard isCurrent(lease) else { return false }
       logError("TasksStore: Failed to update task locally", error: error)
       self.error = error.localizedDescription
+      noticeChangeNotSaved()
       return false
     }
     guard isCurrent(lease) else { return false }
@@ -2879,78 +3171,34 @@ class TasksStore: ObservableObject {
     }
     guard isCurrent(lease) else { return false }
 
-    // 6. Call API in background, revert on failure. An unsynced local-only
-    // task has no backend row — the call would 404 and wrongly revert the
-    // local toggle; the pending create-sync will push current row state.
-    if operationOverrides == nil, ActionItemTaskIdentity(surfacedId: task.id).isLocalOnly {
-      log("TasksStore: Skipped backend toggle for unsynced local task \(task.id)")
-      return true
+    // 6. Send it, revert when refused. A task the server has not seen yet has no backend row; its
+    // create carries the row as it is stored by then.
+    if let rowID {
+      switch await sendPendingEdits(rowID: rowID, completionIsNew: true, lease: lease) {
+      case .settled(let row):
+        if newCompleted, row.backendSynced, #available(macOS 27, *) { SiriDonations.taskCompleted(task.id) }
+        await loadDashboardTasks(expectedOwnerID: ownerID, authorizationSnapshot: lease.authorizationSnapshot)
+        return isCurrent(lease)
+      case .unsent:
+        return isCurrent(lease)
+      case .refused(let error):
+        await rollbackToggleAfterBackendFailure(
+          task: task, attemptedCompleted: newCompleted, backendError: error, expectedOwnerID: ownerID,
+          authorizationSnapshot: lease.authorizationSnapshot)
+        if isCurrent(lease) { noticeChangeNotSaved() }
+        return false
+      case .ownerChanged:
+        return false
+      }
     }
+    guard let operationOverrides else { return false }
     do {
-      let apiResult: TaskActionItem
-      if let operationOverrides {
-        apiResult = try await operationOverrides.updateRemote(newCompleted, ownerID)
-      } else {
-        apiResult = try await APIClient.shared.updateActionItem(
-          id: task.id,
-          completed: newCompleted,
-          expectedOwnerId: ownerID,
-          authorizationSnapshot: lease.authorizationSnapshot
-        )
-      }
+      let apiResult = try await operationOverrides.updateRemote(newCompleted, ownerID)
       guard isCurrent(lease) else { return false }
-      // Sync API result to store server-side timestamps
-      if let operationOverrides {
-        try await operationOverrides.syncRemote(apiResult, ownerID)
-      } else {
-        try await ActionItemStorage.shared.syncTaskActionItems(
-          [apiResult],
-          authorization: Self.localMutationAuthorization(
-            snapshot: lease.authorizationSnapshot
-          )
-        )
-      }
+      try await operationOverrides.syncRemote(apiResult, ownerID)
       guard isCurrent(lease) else { return false }
-      // Spawn next recurring instance when completing a recurring task
-      if newCompleted, operationOverrides == nil, #available(macOS 27, *) { SiriDonations.taskCompleted(task.id) }
-      if newCompleted, let rule = task.recurrenceRule, !rule.isEmpty {
-        let baseDueDate = task.dueAt ?? Date()
-        if let nextDue = nextFutureDueDate(from: baseDueDate, rule: rule) {
-          let parentId = task.recurrenceParentId ?? task.id
-          if let spawned = try? await APIClient.shared.createActionItem(
-            description: task.description,
-            dueAt: nextDue,
-            source: "recurring",
-            priority: task.priority,
-            category: task.category,
-            recurrenceRule: rule,
-            recurrenceParentId: parentId,
-            expectedOwnerId: ownerID,
-            authorizationSnapshot: lease.authorizationSnapshot
-          ) {
-            guard isCurrent(lease) else { return false }
-            try? await ActionItemStorage.shared.syncTaskActionItems(
-              [spawned],
-              authorization: Self.localMutationAuthorization(
-                snapshot: lease.authorizationSnapshot
-              )
-            )
-            guard isCurrent(lease) else { return false }
-            incompleteTasks.insert(spawned, at: 0)
-            log("TasksStore: Spawned recurring task \(spawned.id) due \(nextDue)")
-          }
-        }
-      }
-
-      if let operationOverrides {
-        await operationOverrides.refreshDashboard(ownerID)
-      } else {
-        await loadDashboardTasks(
-          expectedOwnerID: ownerID,
-          authorizationSnapshot: lease.authorizationSnapshot
-        )
-      }
-      guard isCurrent(lease) else { return false }
+      await operationOverrides.refreshDashboard(ownerID)
+      return isCurrent(lease)
     } catch {
       guard isCurrent(lease) else { return false }
       logError("TasksStore: Failed to toggle task on backend, reverting", error: error)
@@ -2960,11 +3208,10 @@ class TasksStore: ObservableObject {
         backendError: error,
         expectedOwnerID: ownerID,
         authorizationSnapshot: lease.authorizationSnapshot,
-        rollbackStorage: operationOverrides?.rollbackLocal
+        rollbackStorage: operationOverrides.rollbackLocal
       )
       return false
     }
-    return true
   }
 
   /// Roll back one optimistic toggle only while the initiating owner remains
@@ -3084,6 +3331,8 @@ class TasksStore: ObservableObject {
       guard isCurrent(lease) else { return nil }
       let localTask = inserted.toTaskActionItem()
       let localId = inserted.id!
+      let creationKey = try? await ActionItemStorage.shared.getActionItem(id: localId)?.creationKey
+      guard isCurrent(lease) else { return nil }
 
       // Track task added analytics
       AnalyticsManager.shared.taskAdded()
@@ -3104,7 +3353,7 @@ class TasksStore: ObservableObject {
             metadata = ["tags": tags]
           }
 
-          let created = try await APIClient.shared.createActionItem(
+          let created = try await self.api.createActionItem(
             description: description,
             dueAt: dueAt,
             source: "manual",
@@ -3113,30 +3362,19 @@ class TasksStore: ObservableObject {
             metadata: metadata,
             recurrenceRule: recurrenceRule,
             completed: completed,
+            idempotencyKey: creationKey,
             expectedOwnerId: lease.ownerID,
             authorizationSnapshot: lease.authorizationSnapshot
           )
           guard self.isCurrent(lease) else { return }
 
-          try await ActionItemStorage.shared.markSynced(
-            id: localId,
-            backendId: created.id,
-            authorization: Self.localMutationAuthorization(
-              snapshot: lease.authorizationSnapshot
-            )
-          )
+          _ = try await self.finishCreate(
+            localID: localId, localTaskID: localTask.id, created: created, lease: lease)
           guard self.isCurrent(lease) else { return }
-
-          // Replace local_ entry with real backend-synced task
-          if let idx = self.incompleteTasks.firstIndex(where: { $0.id == localTask.id }) {
-            self.incompleteTasks[idx] = created
-          } else if let idx = self.completedTasks.firstIndex(where: { $0.id == localTask.id }) {
-            self.completedTasks[idx] = created
-          }
           log("TasksStore: Task synced to backend (local \(localId) → \(created.id))")
         } catch {
           if self.isCurrent(lease) {
-            logError("TasksStore: Failed to sync new task to backend (will retry on next launch)", error: error)
+            logError("TasksStore: Failed to sync new task to backend (will retry)", error: error)
           }
         }
       }
@@ -3146,6 +3384,7 @@ class TasksStore: ObservableObject {
       guard isCurrent(lease) else { return nil }
       self.error = error.localizedDescription
       logError("TasksStore: Failed to create task locally", error: error)
+      noticeChangeNotSaved()
       return nil
     }
   }
@@ -3170,11 +3409,11 @@ class TasksStore: ObservableObject {
     // backendSynced = 0` until the server acknowledges, so a failed backend call cannot be
     // forgotten and hydration cannot resurrect the task. Hard-deleting here was how 450
     // deleted tasks came back after a reinstall.
-    let isLocalOnly = ActionItemTaskIdentity(surfacedId: task.id).isLocalOnly
+    var backendID: String? = task.id
     do {
-      if isLocalOnly {
+      if ActionItemTaskIdentity(surfacedId: task.id).isLocalOnly {
         // No backend row exists; a tombstone would wait forever for an ack.
-        try await ActionItemStorage.shared.deleteActionItemByBackendId(
+        backendID = try await ActionItemStorage.shared.deleteLocalOnlyActionItem(
           task.id,
           authorization: Self.localMutationAuthorization(
             snapshot: lease.authorizationSnapshot
@@ -3191,6 +3430,7 @@ class TasksStore: ObservableObject {
     } catch {
       guard isCurrent(lease) else { return }
       logError("TasksStore: Failed to soft-delete task locally", error: error)
+      noticeChangeNotSaved()
       return
     }
     guard isCurrent(lease) else { return }
@@ -3200,9 +3440,9 @@ class TasksStore: ObservableObject {
 
     // Remove from in-memory arrays immediately
     if task.completed {
-      completedTasks.removeAll { $0.id == task.id }
+      completedTasks.removeAll { $0.id == task.id || $0.id == backendID }
     } else {
-      incompleteTasks.removeAll { $0.id == task.id }
+      incompleteTasks.removeAll { $0.id == task.id || $0.id == backendID }
     }
 
     // Compact relevance scores to fill the gap
@@ -3233,19 +3473,19 @@ class TasksStore: ObservableObject {
     }
 
     // Delete on backend; only an acknowledgement clears the local tombstone.
-    if isLocalOnly {
+    guard let backendID else {
       log("TasksStore: Skipped backend delete for unsynced local task \(task.id)")
       return
     }
     do {
-      try await APIClient.shared.deleteActionItem(
-        id: task.id,
+      try await api.deleteActionItem(
+        id: backendID,
         expectedOwnerId: ownerID,
         authorizationSnapshot: lease.authorizationSnapshot
       )
       guard isCurrent(lease) else { return }
       try? await ActionItemStorage.shared.markActionItemDeletionAcknowledged(
-        backendId: task.id,
+        backendId: backendID,
         authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot)
       )
     } catch {
@@ -3295,6 +3535,7 @@ class TasksStore: ObservableObject {
     } catch {
       if isCurrent(lease) {
         logError("TasksStore: Failed to re-insert task locally for undo", error: error)
+        noticeChangeNotSaved()
       }
       return nil
     }
@@ -3304,6 +3545,8 @@ class TasksStore: ObservableObject {
       return nil
     }
     let stagedTask = inserted.toTaskActionItem()
+    let creationKey = try? await ActionItemStorage.shared.getActionItem(id: localId)?.creationKey
+    guard isCurrent(lease) else { return nil }
 
     // 2. Re-insert into the appropriate in-memory array
     if stagedTask.completed {
@@ -3329,7 +3572,7 @@ class TasksStore: ObservableObject {
       if !task.tags.isEmpty {
         restoreMetadata["tags"] = task.tags
       }
-      let created = try await APIClient.shared.createActionItem(
+      let created = try await api.createActionItem(
         description: task.description,
         dueAt: task.dueAt,
         source: task.source,
@@ -3342,24 +3585,17 @@ class TasksStore: ObservableObject {
         goalId: task.goalId,
         workstreamId: task.workstreamId,
         completed: task.completed ? true : nil,
+        idempotencyKey: creationKey,
         expectedOwnerId: lease.ownerID,
         authorizationSnapshot: lease.authorizationSnapshot
       )
       guard isCurrent(lease) else { return nil }
       // Bind this same staged row to its new backend ID -- never a second insert.
-      try await ActionItemStorage.shared.markSynced(
-        id: localId,
-        backendId: created.id,
-        authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot)
-      )
+      let bound = try await finishCreate(
+        localID: localId, localTaskID: stagedTask.id, created: created, lease: lease)
       guard isCurrent(lease) else { return nil }
-      if stagedTask.completed, let idx = completedTasks.firstIndex(where: { $0.id == stagedTask.id }) {
-        completedTasks[idx] = created
-      } else if !stagedTask.completed, let idx = incompleteTasks.firstIndex(where: { $0.id == stagedTask.id }) {
-        incompleteTasks[idx] = created
-      }
       log("TasksStore: Restored task via undo (new backend ID: \(created.id))")
-      return created
+      return bound
     } catch {
       if isCurrent(lease) {
         logError("TasksStore: Failed to re-create task on backend (local restore preserved)", error: error)
@@ -3404,6 +3640,7 @@ class TasksStore: ObservableObject {
     } catch {
       if isCurrent(lease) {
         logError("TasksStore: Failed to re-insert local-only task for undo", error: error)
+        noticeChangeNotSaved()
       }
       return nil
     }
@@ -3448,6 +3685,7 @@ class TasksStore: ObservableObject {
       if !task.tags.isEmpty { metadata?["tags"] = task.tags }
     }
 
+    var stored: ActionItemRecord?
     do {
       let updatedTask: TaskActionItem?
       if let operationOverrides {
@@ -3461,9 +3699,11 @@ class TasksStore: ObservableObject {
           priority: priority,
           metadataBox: ActionItemMetadataBox(metadata),
           recurrenceRule: recurrenceRule,
+          keepsPendingUntilSent: remoteFailureBehavior == .preserveLocalEdit,
           authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot)
         )
-        updatedTask = try await ActionItemStorage.shared.getLocalActionItem(byBackendId: task.id)
+        stored = try await ActionItemStorage.shared.getActionItem(surfacedId: task.id)
+        updatedTask = stored?.toTaskActionItem()
       }
       guard isCurrent(lease) else { return .ownerChanged }
       if let updatedTask {
@@ -3479,19 +3719,42 @@ class TasksStore: ObservableObject {
       if remoteFailureBehavior == .rollbackForChatFirst { return .localWriteFailed }
     }
 
-    // Unsynced local-only tasks have no backend row; the pending create-sync
-    // pushes their current state instead of sending an invalid remote update.
-    if operationOverrides == nil, ActionItemTaskIdentity(surfacedId: task.id).isLocalOnly {
-      log("TasksStore: Skipped backend update for unsynced local task \(task.id)")
-      return .updated
+    if operationOverrides == nil {
+      if remoteFailureBehavior == .preserveLocalEdit, let rowID = stored?.id {
+        switch await sendPendingEdits(rowID: rowID, lease: lease) {
+        case .settled: return .updated
+        case .unsent(let error):
+          self.error = error.localizedDescription
+          return .preservedLocalAfterRemoteFailure
+        case .refused(let error):
+          self.error = error.localizedDescription
+          noticeChangeNotSaved()
+          return .preservedLocalAfterRemoteFailure
+        case .ownerChanged: return .ownerChanged
+        }
+      }
+      // A task the server has not seen yet: its create sends the row as it is stored by then.
+      if ActionItemTaskIdentity(surfacedId: task.id).isLocalOnly, (stored?.backendId ?? "").isEmpty {
+        guard stored != nil else {
+          noticeChangeNotSaved()
+          return .localWriteFailed
+        }
+        return .updated
+      }
     }
+    let backendID = stored?.backendId ?? task.id
+    var sent: Set<TaskEditField> = []
+    if description != nil { sent.formUnion([.description, .metadata]) }
+    if dueAt != nil || clearDueAt { sent.insert(.dueAt) }
+    if priority != nil { sent.insert(.priority) }
+    if recurrenceRule != nil { sent.insert(.recurrenceRule) }
     do {
       let apiResult: TaskActionItem
       if let operationOverrides {
         apiResult = try await operationOverrides.updateRemote(lease.ownerID)
       } else {
-        apiResult = try await APIClient.shared.updateActionItem(
-          id: task.id,
+        apiResult = try await api.updateActionItem(
+          id: backendID,
           description: description,
           dueAt: dueAt,
           clearDueAt: clearDueAt,
@@ -3506,10 +3769,12 @@ class TasksStore: ObservableObject {
       if let operationOverrides {
         try await operationOverrides.syncRemote(apiResult, lease.ownerID)
       } else {
-        try await ActionItemStorage.shared.syncTaskActionItems(
-          [apiResult],
-          authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot)
-        )
+        do {
+          try await storeAnswer(apiResult, to: stored, fields: sent, lease: lease)
+        } catch  where stored == nil {
+          // The local store refused the edit before it refused this; the server has it all the same.
+          logError("TasksStore: Saved task edit is not in the local store yet", error: error)
+        }
       }
       guard isCurrent(lease) else { return .ownerChanged }
       replaceTaskInMemory(apiResult, originalTask: task)
@@ -3518,8 +3783,11 @@ class TasksStore: ObservableObject {
       guard isCurrent(lease) else { return .ownerChanged }
       if remoteFailureBehavior == .preserveLocalEdit {
         self.error = error.localizedDescription
-        logError("TasksStore: Failed to update task on backend (local update preserved)", error: error)
-        return .preservedLocalAfterRemoteFailure
+        logError("TasksStore: Failed to update task on backend", error: error)
+        guard operationOverrides == nil else { return .preservedLocalAfterRemoteFailure }
+        // Neither the local store nor the server took it.
+        noticeChangeNotSaved()
+        return .localWriteFailed
       }
       let rolledBack = await rollbackTaskUpdateAfterBackendFailure(
         task: task,
@@ -3612,6 +3880,7 @@ class TasksStore: ObservableObject {
       guard isCurrent(lease) else { return }
       logError("TasksStore: Failed to update task tags locally", error: error)
       self.error = error.localizedDescription
+      noticeChangeNotSaved()
       return
     }
 
@@ -3636,21 +3905,32 @@ class TasksStore: ObservableObject {
       return
     }
     do {
-      let apiResult = try await APIClient.shared.updateActionItem(
+      let sent = try await ActionItemStorage.shared.getActionItem(surfacedId: task.id)
+      let apiResult = try await api.updateActionItem(
         id: task.id,
         metadataBox: ActionItemMetadataBox(metaDict),
         expectedOwnerId: lease.ownerID,
         authorizationSnapshot: lease.authorizationSnapshot
       )
       guard isCurrent(lease) else { return }
-      try await ActionItemStorage.shared.syncTaskActionItems(
-        [apiResult],
-        authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot)
-      )
+      try await storeAnswer(apiResult, to: sent, fields: [.metadata], lease: lease)
     } catch {
       guard isCurrent(lease) else { return }
       self.error = error.localizedDescription
       logError("TasksStore: Failed to update task tags on backend (local update preserved)", error: error)
+      noticeChangeNotSaved()
+    }
+  }
+
+  /// Store the server's answer to a change that was sent directly, not from the stored row.
+  private func storeAnswer(
+    _ answer: TaskActionItem, to row: ActionItemRecord?, fields: Set<TaskEditField>, lease: OwnerOperationLease
+  ) async throws {
+    let authorization = Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot)
+    if let row {
+      try await ActionItemStorage.shared.settle(row, fields: fields, answer: answer, authorization: authorization)
+    } else {
+      try await ActionItemStorage.shared.syncTaskActionItems([answer], authorization: authorization)
     }
   }
 }

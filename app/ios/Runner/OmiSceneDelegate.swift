@@ -82,6 +82,43 @@ final class OmiSceneDelegate: FlutterSceneDelegate {
         OmiBleManager.shared.reconnectStalePeripherals()
     }
 
+    // MARK: Orientation
+
+    private var orientations: UIInterfaceOrientationMask?
+
+    #if compiler(>=6.4)
+    /// iOS 27 asks the scene; earlier versions ask `AppDelegate`. Both answer from the same rule.
+    @available(iOS 27.0, *)
+    override func supportedInterfaceOrientations(for windowScene: UIWindowScene) -> UIInterfaceOrientationMask {
+        OmiOrientationRule.mask(for: windowScene)
+    }
+    #endif
+
+    /// Unfolding moves the scene to the larger display and folding moves it back. No `super`:
+    /// `FlutterSceneDelegate` does not implement these.
+    override func windowScene(_ windowScene: UIWindowScene, didUpdate previousCoordinateSpace: UICoordinateSpace,
+                              interfaceOrientation previousInterfaceOrientation: UIInterfaceOrientation,
+                              traitCollection previousTraitCollection: UITraitCollection) {
+        updateOrientations(windowScene)
+    }
+
+    #if compiler(>=6.2)
+    @available(iOS 26.0, *)
+    override func windowScene(_ windowScene: UIWindowScene,
+                              didUpdateEffectiveGeometry previousEffectiveGeometry: UIWindowScene.Geometry) {
+        updateOrientations(windowScene)
+    }
+    #endif
+
+    private func updateOrientations(_ windowScene: UIWindowScene) {
+        let mask = OmiOrientationRule.mask(for: windowScene)
+        guard mask != orientations else { return }
+        orientations = mask
+        if #available(iOS 16.0, *) {
+            window?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
+    }
+
     override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         for context in URLContexts {
             if (UIApplication.shared.delegate as? AppDelegate)?.rayBanMetaHostApi?.handleUrl(context.url) == true {
@@ -127,6 +164,22 @@ final class OmiSceneDelegate: FlutterSceneDelegate {
         guard url.scheme?.hasPrefix("com.googleusercontent.apps.") == true,
               let app = UIApplication.shared.delegate as? AppDelegate else { return }
         _ = app.application(UIApplication.shared, open: url, options: [:])
+    }
+}
+
+/// A phone stays upright. A display as large as an unfolded iPhone Duo's also turns sideways, where
+/// it shows two panes; its closed display is an ordinary phone.
+enum OmiOrientationRule {
+    static let largeDisplayShortestSide: CGFloat = 600
+
+    static func mask(shortestSide: CGFloat) -> UIInterfaceOrientationMask {
+        shortestSide < largeDisplayShortestSide ? .portrait : [.portrait, .landscapeLeft, .landscapeRight]
+    }
+
+    /// The display decides, not the window: a narrow window on the large display still turns.
+    static func mask(for scene: UIWindowScene?) -> UIInterfaceOrientationMask {
+        let size = (scene?.screen ?? UIScreen.main).bounds.size
+        return mask(shortestSide: min(size.width, size.height))
     }
 }
 

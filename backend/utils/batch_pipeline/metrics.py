@@ -514,6 +514,13 @@ class QueueMetrics:
             ['blocker', 'token_kind'],
             registry=registry,
         )
+        # Closed vocabularies: utils/batch_pipeline/record_tail_refusal.py.
+        self.record_tail_refusals = Counter(
+            'omi_batch_record_tail_refusals_total',
+            'Record admission attempts refused because retained audio ends before Finish',
+            ['source', 'close_reason', 'shortfall', 'finish_clock'],
+            registry=registry,
+        )
         self.record_dead_letter_stock = Gauge(
             'omi_batch_record_dead_letter_units',
             'Retained record_barrier_aged and record_admission_refused job stock',

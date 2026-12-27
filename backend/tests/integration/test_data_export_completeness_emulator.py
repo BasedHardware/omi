@@ -29,6 +29,7 @@ SHAPES = {
     'people': {'name': 'Sam', 'created_at': NOW, 'updated_at': NOW},
     'conversations/photos': {'base64': 'aGk=', 'created_at': NOW},
     'frame_requests': {'state': 'pruned', 'created_at': NOW},
+    'memory_graph_assertions': {'memory_id': 'memory'},
 }
 
 
@@ -39,7 +40,8 @@ def db(monkeypatch):
         pytest.fail('This proof requires a loopback Firestore emulator')
     client = firestore.Client(project='demo-omi', credentials=AnonymousCredentials())
     monkeypatch.setattr(_client, '_firestore_client', client)
-    memories = MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))
+    memory = MagicMock(model_dump=MagicMock(return_value={'id': 'memory', 'content': 'a fact'}))
+    memories = MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([memory])))
     monkeypatch.setattr(data_export, 'MemoryService', MagicMock(return_value=memories))
     monkeypatch.setattr(data_export, 'export_plugin_user_state', MagicMock(return_value={}))
     yield client
@@ -93,6 +95,13 @@ def test_every_declared_collection_is_exported_and_unknown_or_token_collections_
     for parent in (deleted, user.collection('conversations').document('hard-deleted')):
         parent.collection('prerecorded').document('a').set({'note': 'deleted-segment'})
     user.collection('transcript_corrections').document('deleted-one').set({'note': 'deleted-segment'})
+    # Rows made from a conversation whose deletion marker is all that is left of it.
+    user.collection('deleted_conversations').document('purged-one').set({'deleted_at': NOW})
+    source = {'kind': 'conversation', 'id': 'purged-one', 'quote': 'deleted-segment'}
+    for path, entry in registry.USER_COLLECTIONS.items():
+        if isinstance(entry, registry.Export) and entry.deleted in ('out', 'memory', 'unlink') and '/' not in path:
+            text = f'still-shown-{path}' if entry.deleted == 'unlink' else 'deleted-segment'
+            user.collection(path).document('from-purged').set({'text': text, 'evidence_refs': [source]})
     user.collection('phone_numbers').document('damaged').set(
         {'data_protection_level': 'enhanced', 'phone_number': 'damaged-ciphertext'}
     )
@@ -108,6 +117,11 @@ def test_every_declared_collection_is_exported_and_unknown_or_token_collections_
     ]
     assert not missing
     assert 'deleted-segment' not in body
+    assert body.count('still-shown-') == sum(
+        entry.deleted == 'unlink' and '/' not in path
+        for path, entry in registry.USER_COLLECTIONS.items()
+        if isinstance(entry, registry.Export)
+    )
     assert 'screen-contents' not in body
     manifest = payload['export_manifest']
     assert manifest['undeclared'] == ['goals/not_declared_child', 'not_declared_yet']
@@ -115,7 +129,7 @@ def test_every_declared_collection_is_exported_and_unknown_or_token_collections_
     # Importing the database layer makes seeding also write projections, which are left out too.
     assert manifest['left_out']['integrations'] == registry.USER_COLLECTIONS['integrations']
     assert {'id': 'damaged', '$undecodable': True} in payload['other_data']['phone_numbers']
-    assert body.count('$undecodable') == 1
+    assert body.count('"$undecodable"') == 1
     assert 'damaged-ciphertext' not in body
     for secret in ('token-contents', 'unknown-contents', 'unknown-child-contents', 'withheld-contents'):
         assert secret not in body

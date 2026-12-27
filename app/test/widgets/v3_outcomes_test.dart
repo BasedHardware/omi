@@ -4,10 +4,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/conversation_open.dart';
+import 'package:omi/backend/http/api/conversations.dart' show ConversationApi;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -346,9 +348,23 @@ void main() {
     expect(conversationOpenFrom(const ApiFailure(ApiProblem(ApiProblemKind.notFound))), isA<ConversationOpenGone>());
     expect(conversationOpenFrom(const ApiFailure(ApiProblem(ApiProblemKind.paymentRequired))),
         isA<ConversationOpenLocked>());
+    expect(
+        conversationOpenFrom(
+            const ApiFailure(ApiProblem(ApiProblemKind.paymentRequired, detail: lockedByHistoryDetail))),
+        isA<ConversationOpenOlderThanPlan>());
     expect(conversationOpenFrom(const ApiFailure(ApiProblem(ApiProblemKind.transport))),
         isA<ConversationOpenUnreachable>());
     expect(conversationOpenFrom(ApiSuccess(_decoded('done'))), isA<ConversationOpenFound>());
+  });
+
+  test('a 402 with the history reason is an older note, and one without it needs a plan', () async {
+    Future<ConversationOpen> read(Map<String, String> headers) async => conversationOpenFrom(await ConversationApi(
+          baseUrl: 'https://api.test/',
+          send: (_) async =>
+              http.Response('{"detail":"A paid plan is required to access this conversation."}', 402, headers: headers),
+        ).byId('c1'));
+    expect(await read({'x-omi-lock-reason': 'history'}), isA<ConversationOpenOlderThanPlan>());
+    expect(await read({}), isA<ConversationOpenLocked>());
   });
 
   group('X14: a conversation link says what happened', () {
@@ -356,6 +372,7 @@ void main() {
       (const ConversationOpenUnreachable(), "Can't connect right now."),
       (const ConversationOpenGone(), 'That conversation was deleted.'),
       (const ConversationOpenLocked(), 'Upgrade to open this one.'),
+      (const ConversationOpenOlderThanPlan(), 'Older than 30 days'),
     ]) {
       testWidgets(text, (tester) async {
         late BuildContext home;

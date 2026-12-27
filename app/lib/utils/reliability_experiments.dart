@@ -43,8 +43,6 @@ class ReliabilityExperiments {
         '20 s. Off: no status check until the drain ends.',
     'status_fetch_failure_isolated': 'An exception from one job status GET becomes a transient (or throttled) '
         'result and the pass continues. Off: the exception ends the reconcile pass.',
-    'keep_cooldown_after_upload': 'A successful upload clears the rate-limit state only when no cooldown is active. '
-        'Off: it clears unless the cooldown reason is an edge throttle.',
     'end_open_conversation': 'Every way of ending a conversation (End Conversation, Finish, Wrap Up, the record '
         'button\'s stop, a pendant double-tap) seals the speech file the phone is still writing, so it uploads in '
         'the normal order instead of running to its 60 s cap, and sends the moment of the End with the request '

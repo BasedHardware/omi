@@ -289,6 +289,39 @@ def test_protected_cards_are_left(change, reason):
     assert client.rows[CARD] == before
 
 
+DELETED = {
+    'conversation_id': 'gone',
+    'start': NOW - timedelta(days=4, hours=2),
+    'end': NOW - timedelta(days=4, hours=1),
+}
+
+
+@pytest.mark.parametrize('source', ['rec', 'rec2'])
+@pytest.mark.parametrize('span', [DELETED, {**DELETED, 'end': None}])
+def test_card_with_a_deleted_part_inside_it_is_left(source, span):
+    client = store(card_row=card(v3_recording_ids=['rec', 'rec2']))
+    client.rows[OTHER] = recording(finalization_status='completed')
+    client.rows[('users', 'u', 'conversations', source)]['deleted_spans'] = [span]
+    before = {path: dict(value) for path, value in client.rows.items()}
+    report = go(client)
+    assert report['recordings'] == {'skipped_no_cards': 1} and report['cards_left_deleted_part'] == 1
+    assert client.rows == before
+
+
+def test_sibling_of_a_card_with_a_deleted_part_is_released():
+    claims = [{'conversation_id': cid, 'start': 0, 'end': 9} for cid in ('card', 'cut')]
+    client = store(row=recording(claims=claims, deleted_spans=[DELETED]))
+    cut = ('users', 'u', 'conversations', 'cut')
+    client.rows[cut] = card(id='cut')
+    before = dict(client.rows[cut])
+    # Touching the deleted part is not overlapping it.
+    client.rows[CARD]['started_at'] = DELETED['end']
+    report = go(client)
+    assert report['recordings'] == {'repaired': 1} and report['cards_left_deleted_part'] == 1
+    assert client.rows[cut] == before
+    assert client.rows[CARD]['v3_process_pending'] is True
+
+
 def test_card_whose_other_recording_cannot_be_repaired_changes_nothing():
     client = store(card_row=card(v3_recording_ids=['rec', 'rec2']))
     client.rows[OTHER] = recording(record_upload_failed=True)
