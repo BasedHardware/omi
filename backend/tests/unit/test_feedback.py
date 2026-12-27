@@ -89,13 +89,13 @@ def test_list_negative_events_propagates_stream_error(feedback_db, monkeypatch):
     query_mock.stream.side_effect = RuntimeError("Missing Firestore index")
 
     monkeypatch.setattr(feedback_db, "get_firestore_client", lambda: client_mock)
-    monkeypatch.setattr(
-        feedback_db.NEGATIVE_FEEDBACK_EVENTS_QUERY,
-        "build",
-        lambda *args, **kwargs: query_mock,
-    )
+    import types
+
+    fake_spec = types.SimpleNamespace(build=lambda *args, **kwargs: query_mock)
+    monkeypatch.setattr(feedback_db, "NEGATIVE_FEEDBACK_EVENTS_QUERY", fake_spec)
 
     start = datetime(2026, 10, 1, tzinfo=timezone.utc)
     end = datetime(2026, 10, 2, tzinfo=timezone.utc)
     with pytest.raises(RuntimeError, match="Missing Firestore index"):
         feedback_db.list_negative_events(start, end)
+    query_mock.stream.assert_called_once()
