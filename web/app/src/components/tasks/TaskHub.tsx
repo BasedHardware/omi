@@ -748,7 +748,7 @@ export function TaskHub() {
               )}
 
               {/* Dashboard content */}
-              {complete && items.length > 0 && (
+              {!loading && items.length > 0 && (
                 <TaskRightPanel
                   stats={stats}
                   items={items}

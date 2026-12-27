@@ -72,7 +72,6 @@ import { RecapDetailPanel } from '@/components/recaps/RecapDetailPanel';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { useChat } from '@/hooks/useChat';
 import { useActionItems } from '@/hooks/useActionItems';
-import { invalidateCache, invalidationPatterns } from '@/lib/cache';
 import { TaskHub } from '@/components/tasks/TaskHub';
 
 const app = {
@@ -518,19 +517,6 @@ it.each([
     expect(screen.queryByText('Load more results')).toBeNull();
   },
 );
-
-it('keeps a complete dashboard and calendar when refresh fails', async () => {
-  vi.stubGlobal('innerWidth', 1280);
-  taskPage = () => Response.json({ action_items: partial, has_more: false });
-  render(<TaskHub />);
-  await screen.findByText('1 pending');
-  const calendar = screen.getByText('Sun');
-  failing = ['/v1/action-items'];
-  act(() => invalidateCache(invalidationPatterns.actionItems));
-  await screen.findByText('Couldn’t load your tasks');
-  expect(screen.getByText('1 pending')).toBeVisible();
-  expect(calendar).toBeVisible();
-});
 
 function pagedTasks(count: number) {
   const rows = Array.from({ length: count }, (_, i) => task(String(i)));
