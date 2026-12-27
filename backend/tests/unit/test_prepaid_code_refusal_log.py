@@ -146,6 +146,22 @@ def test_a_redeemed_code_writes_no_refusal(real_redeem, output):
     assert _refusals(output) == []
 
 
+def test_the_success_and_recovery_lines_name_the_account_only_by_its_id(real_redeem, output, monkeypatch):
+    """Both keep the account id on purpose: a person repairs the plan by it."""
+    assert _refuse(real_redeem, 'OMI-TRYBE-ABCD1234').status_code == 200
+
+    def fail(_subscription_id):
+        raise stripe.APIConnectionError('OMI-TRYBE-ABCD1234 jane@example.com +14155550132')
+
+    monkeypatch.setattr(real_redeem.world.stripe.Subscription, 'retrieve', fail, raising=False)
+    redemption._protect_code(UID, 'promo_1', 'sub_1', {'customer': 'cus_1'}, 1)
+    written = output.getvalue()
+    assert 'Redeemed prepaid code promo' in written and f'for {UID} (' in written
+    assert f'prepaid_trial_recovery uid={UID} receipt=promo_1 error=APIConnectionError' in written
+    for private in ('ABCD1234', 'jane', '4155550132', '@'):
+        assert private not in written
+
+
 def test_an_unlisted_reason_is_not_written(output):
     redemption.log_refusal('PRO199JAN', 'jane@example.com')
     assert _refusals(output) == ['kind=PRO reason=other']
