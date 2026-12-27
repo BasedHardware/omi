@@ -1149,6 +1149,12 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         if conversation_tombstoned(tx, client, uid, row['id']):
             tx.update(ref, {'v3_process_pending': False, 'tile_state': 'done', 'summary_retryable': False})
             return 'terminal'
+        # The backfill page is scanned before taking this conversation's lease.
+        if row.get('v3_backfill_process_pending') and (
+            not current.get('v3_backfill_process_pending')
+            or current.get('sync_content_revision') != row.get('sync_content_revision')
+        ):
+            return False
         # A queued worker may have read before repair or before a user explicitly retried.
         if bool(current.get('v3_quiet_repair')) != bool(row.get('v3_quiet_repair')):
             return False

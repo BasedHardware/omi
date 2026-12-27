@@ -2150,3 +2150,15 @@ def test_forced_retry_starts_after_revision_change_with_same_words(backfill_card
     scanned = service._load_processing_row(uid, 'c')
     ref.update({'sync_content_revision': 2})
     assert writers.begin_processing(uid, scanned, token, force=True) is True
+
+
+def test_backfill_claim_skips_work_settled_since_scan(backfill_card):
+    uid, ref = backfill_card
+    ref.set(legacy('c', AT, 40, v3_derived=True, backfilled=True, v3_backfill_process_pending=True))
+    (scanned,), _ = store.pending_backfill_processing(uid)
+    ref.update({'v3_backfill_process_pending': False, 'v3_notes_written': True})
+    before = ref.get().to_dict()
+    token = leases.acquire(uid, 'summary-c')
+    assert token
+    assert writers.begin_processing(uid, scanned, token) is False
+    assert ref.get().to_dict() == before
