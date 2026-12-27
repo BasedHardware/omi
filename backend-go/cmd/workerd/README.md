@@ -453,7 +453,7 @@ already finished stay used, as for a conversation that is deleted later.
 | Rule | Test |
 | --- | --- |
 | Every state before publication stops, its copy is erased, and no card appears | `TestOwnerCancelStopsAnUploadWithoutPublishedText`, `TestOwnerCancelBeforeACardIsOpened` |
-| Published text stays and is named, once nothing more can come | `TestOwnerCancelLeavesPublishedText`, `TestOwnerCancelWaitsForTheRestOfAPublishedUpload`, `TestOwnerCancelWaitsForAPartThatMayStartAgain`, `TestOwnerCancelNamesWhatALaterReleaseBrought`, `TestOwnerCancelDuringAPublicationNamesItsCard` |
+| Published text stays and is named, once nothing more can come | `TestOwnerCancelLeavesPublishedText`, `TestOwnerCancelWaitsForTheRestOfAPublishedUpload`, `TestOwnerCancelWaitsForAPartThatMayStartAgain`, `TestOwnerCancelWaitsForTheLastVendorTry`, `TestOwnerCancelNamesWhatALaterReleaseBrought`, `TestOwnerCancelDuringAPublicationNamesItsCard` |
 | A write without an answer is never taken for no write, and no later text is lost behind it | `TestOwnerCancelWaitsForAWriteWithoutAnAnswer`, `TestOwnerCancelKeepsTheTextOfOtherUploads` |
 | Only a live conversation is named | `TestOwnerCancelNamesOnlyALiveConversation` |
 | An empty card that its owner changed stays | `TestOwnerCancelLeavesACardThatItsOwnerChanged` |
