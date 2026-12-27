@@ -37,6 +37,7 @@ type sessionAudioChunk struct {
 	End      float64                `json:"capture_end"`
 	Audio    string                 `json:"audio_uri"`
 	Segments int                    `json:"segments"`
+	Saved    bool                   `json:"saved,omitempty"`
 }
 
 // decodeSessionRequest accepts one JSON object. Python settles or asks about at
@@ -61,6 +62,8 @@ func (s sessionHTTP) audio(w http.ResponseWriter, r *http.Request, uid string) {
 	var request struct {
 		Session string                 `json:"session"`
 		After   session.IdempotencyKey `json:"after"`
+		// Saved asks for the pieces with saved audio too.
+		Saved bool `json:"saved"`
 	}
 	if !decodeSessionRequest(w, r, &request) || !batchOpaqueID(request.Session, 256) ||
 		(request.After != "" && !sessionstore.ValidKey(request.After)) {
@@ -74,10 +77,10 @@ func (s sessionHTTP) audio(w http.ResponseWriter, r *http.Request, uid string) {
 		return
 	}
 	var row session.Session
-	var chunks []session.Chunk
+	var chunks []sessionstore.AudioPiece
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error
-		row, chunks, err = s.store.UnsavedAudio(ctx, sc.Admitting(), request.Session, request.After, sessionAudioPage+1, list)
+		row, chunks, err = s.store.UnsavedAudio(ctx, sc.Admitting(), request.Session, request.After, sessionAudioPage+1, request.Saved, list)
 		return err
 	})
 	if errors.Is(err, session.ErrAbsent) || errors.Is(err, queue.ErrErased) {
@@ -94,7 +97,7 @@ func (s sessionHTTP) audio(w http.ResponseWriter, r *http.Request, uid string) {
 	}
 	items := make([]sessionAudioChunk, len(chunks))
 	for i, c := range chunks {
-		items[i] = sessionAudioChunk{Key: c.Key, Start: c.CaptureStart, End: c.CaptureEnd, Audio: audioReference(c), Segments: batchconv.SegmentCount(c)}
+		items[i] = sessionAudioChunk{Key: c.Key, Start: c.CaptureStart, End: c.CaptureEnd, Audio: audioReference(c.Chunk), Segments: batchconv.SegmentCount(c.Chunk), Saved: c.Saved}
 	}
 	writeBatchCompute(w, http.StatusOK, map[string]any{
 		"version": 1, "conversation_id": row.ConversationID, "chunks": items, "more": more,
@@ -102,7 +105,7 @@ func (s sessionHTTP) audio(w http.ResponseWriter, r *http.Request, uid string) {
 }
 
 // audioOwned says whether every given key is a transcribed piece of the proved
-// owner's session. The answer is one word however many pieces the session has.
+// owner's session, and which of them have recorded audio.
 func (s sessionHTTP) audioOwned(w http.ResponseWriter, r *http.Request, uid string) {
 	var request struct {
 		Session string   `json:"session"`
@@ -116,16 +119,20 @@ func (s sessionHTTP) audioOwned(w http.ResponseWriter, r *http.Request, uid stri
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	var owned bool
+	var recorded []string
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error
-		owned, err = s.store.OwnsPieces(ctx, sc.Admitting(), request.Session, request.Keys)
+		if owned, err = s.store.OwnsPieces(ctx, sc.Admitting(), request.Session, request.Keys); err != nil {
+			return err
+		}
+		recorded, err = s.store.RecordedPieces(ctx, sc.Admitting(), request.Session, request.Keys)
 		return err
 	})
 	if err != nil && !errors.Is(err, queue.ErrErased) {
 		batchComputeError(w, http.StatusServiceUnavailable)
 		return
 	}
-	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "owned": err == nil && owned})
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "owned": err == nil && owned, "recorded": recorded})
 }
 
 func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid string) {

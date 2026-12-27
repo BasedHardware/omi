@@ -322,7 +322,11 @@ def test_a_longer_piece_of_the_same_sound_costs_a_shorter_one_nothing(world, wor
         (TOGETHER[1], [(0, 6)], range(6, 12)),
         (TOGETHER[1], [(0, 6), (14, 18)], range(6, 12)),
         (TOGETHER[1], [(0, 6), (11, 13)], range(6, 11)),
-        ([(1, 3), (7, 11)], [(0, 4), (5, 6)], range(6, 12)),  # A second without words lies between the deleted cards.
+        (
+            [(1, 3), (7, 11)],
+            [(0, 4), (5, 6)],
+            [4, *range(6, 12)],
+        ),  # The pause between two deleted cards is the shorter's.
     ],
 )
 def test_a_longer_piece_whose_words_were_all_deleted_adds_no_sound(world, words, deleted, left):
@@ -394,7 +398,7 @@ def test_new_sound_of_a_millisecond_takes_an_old_object_s_place_only_where_that_
     fields = {'v2_start': repr(START + at / RATE), 'v2_samples': str(samples), 'v2_sample_rate': str(RATE)}
     new = SimpleNamespace(metadata={**fields, 'pcm_sha256': digest})
     old = SimpleNamespace(metadata={})
-    work = SimpleNamespace(unsettled=[('new', new)], unchecked=[('new', new)], again=set())
+    work = SimpleNamespace(unsettled=[('new', new)], unchecked=[('new', new)], again=set(), keep=lambda written: None)
     work.take_back = lambda key, blobs: (key, blobs) == ('piece', [old])
     assert go_session_audio.Save.replace(work, 'piece', [((0.0, 6.0), old)], sound, START)
     assert (work.unsettled == []) == (work.unchecked == []) == (work.again == {'new'}) == stays
@@ -407,13 +411,12 @@ def test_another_device_s_sound_of_the_same_time_stays(world):
     )
     second = world.chunks.pop()
     save()
-    (first,) = world.bucket.names
     world.chunks.append(second)
     _delete(world)
     save()
-    (new,) = world.bucket.names - {first}
     assert world.states == dict.fromkeys(KEYS, 'saved')
-    assert set(array.array('h', world.bucket.payloads[new].removeprefix(b'opus5'))) == set(range(107, 113))
+    stored = [set(array.array('h', world.bucket.payloads[n].removeprefix(b'opus5'))) for n in world.bucket.names]
+    assert sorted(stored, key=min) == [set(range(7, 13)), set(range(107, 113))]
 
 
 def test_the_only_copy_stays_when_the_staged_one_is_gone(world):
@@ -770,7 +773,7 @@ def test_a_card_deleted_during_a_save_that_writes_nothing_is_not_recorded_with_i
     world.on_fetch = lambda: _delete(world, (0, 6), (12, 18), (33, 36))
     owed = []
     with monkeypatch.context() as nothing:
-        nothing.setattr(session_audio_purge_jobs, 'owe', lambda *args: owed.append(args))
+        nothing.setattr(session_audio_purge_jobs, 'owe', lambda *args, **options: owed.append(args))
         nothing.setattr(go_session_audio.Save, '_relist', lambda save: pytest.fail('nothing was erased'))
         assert save()['target_changed'] == 1
     assert owed == [], 'nothing was written'

@@ -216,7 +216,8 @@ class _World:
             assert all(re.fullmatch('[0-9a-f]{64}', key) for key in request['keys'])  # It refuses any other.
             self.asked.append(request['keys'])
             mine = {chunk['key'] for chunk in self.chunks if self.states.get(chunk['key']) != 'sync_off'}
-            return {'version': 1, 'owned': set(request['keys']) <= mine}
+            recorded = [key for key in request['keys'] if self.states.get(key) == 'saved']
+            return {'version': 1, 'owned': set(request['keys']) <= mine, 'recorded': recorded}
         assert path == go_session.AUDIO_PATH
         looked_at_again = (
             None,
@@ -225,8 +226,11 @@ class _World:
             'row_sync_off',
             'unlisted_card',
         )  # sessionstore's ``unsavedAudio``.
-        unsaved = [chunk for chunk in self.chunks if self.states.get(chunk['key']) in looked_at_again]
-        rows = [chunk for chunk in unsaved if chunk['key'] > request['after']]
+        assert set(request) <= {'session', 'after', 'saved'}
+        wanted = (*looked_at_again, 'saved') if request.get('saved') else looked_at_again
+        listed = [{**c, 'saved': self.states.get(c['key']) == 'saved'} for c in self.chunks]
+        listed = [chunk for chunk in listed if self.states.get(chunk['key']) in wanted]
+        rows = [chunk for chunk in listed if chunk['key'] > request['after']]
         reply = {'version': 1, 'conversation_id': CID}
         return {**reply, 'chunks': rows[:1], 'more': len(rows) > 1}  # One chunk a page.
 

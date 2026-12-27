@@ -320,3 +320,5 @@ that window three of four slots favor recent publications and the rest favor lon
 
 Each `workerd` process starts a claim where it last saw the oldest waiting session, and at the oldest copy again after
 ten minutes, a restart, or a change of list or cutoff. A session queued behind that place waits ten minutes at most.
+
+After its record a save [looks for deletions again](changes/2026-12-27-saver-last-look.md).

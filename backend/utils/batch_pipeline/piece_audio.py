@@ -147,6 +147,12 @@ def saved_near(uid: str, conversation_id: str, start: float, end: float) -> list
     return [blob for blob in found if marks(blob.metadata or {})]
 
 
+def written_by(uid: str, conversation_id: str, job: str) -> list[Any]:
+    """The objects that the save with this obligation wrote as new sound, each with its generation."""
+    found = storage.get_private_cloud_sync_bucket().list_blobs(prefix=f'chunks/{uid}/{conversation_id}/', timeout=10)
+    return [blob for blob in found if (blob.metadata or {}).get('save') == job]
+
+
 def near(blob: Any, start: float, end: float) -> bool:
     """Whether ``saved_near`` lists it for this time."""
     return f'{start - 1:.3f}' <= blob.name.rpartition('/')[2] < f'{end + 1:.3f}'
@@ -211,10 +217,12 @@ def store(
     level: str,
     on_created: Callable[[Any], None],
     most_beside: int = BESIDE,
+    marks: dict[str, str] | None = None,
 ) -> str:
     """``stored``, ``present`` or ``conflict``. An existing object is never overwritten, patched or deleted.
 
     ``on_created`` gets the object this call wrote, with its generation, and never one that was already there.
+    ``marks`` are stored on it, for ``written_by``.
     """
     bucket = storage.get_private_cloud_sync_bucket()
     offset = beside = 0
@@ -223,7 +231,9 @@ def store(
     )
     while True:
         at = timestamp + offset / 16000 + beside / 1000
-        result = _store_at(bucket, uid, conversation_id, at, pcm[2 * offset :], encode(offset), level, on_created)
+        result = _store_at(
+            bucket, uid, conversation_id, at, pcm[2 * offset :], encode(offset), level, on_created, marks
+        )
         if isinstance(result, int):
             offset += result
             if f'{timestamp + offset / 16000 + beside / 1000:.3f}' != f'{at:.3f}':
@@ -253,6 +263,7 @@ def _store_at(
     opus: bytes,
     level: str,
     on_created: Callable[[Any], None],
+    marks: dict[str, str] | None,
 ) -> str | int:
     samples = len(pcm) // 2
     name, other = names(uid, conversation_id, timestamp, level)
@@ -266,6 +277,7 @@ def _store_at(
         'rendition': 'sync-pcm-reencode',
         'sha256': hashlib.sha256(opus).hexdigest(),
         'pcm_sha256': hashlib.sha256(pcm).hexdigest(),
+        **(marks or {}),
     }
     payload = encryption.encrypt_audio_chunk(opus, uid) if level == 'enhanced' else opus
     with storage.owner_storage_write_gate(uid, bucket):

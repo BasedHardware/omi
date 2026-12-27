@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -34,6 +35,8 @@ const (
 	// is not saved: its owner had switched storage off, and switching it on again does not take that back.
 	unsavedAudio = `c.uid=s.uid AND c.session_id=s.session_id AND ` + transcribed + ` AND COALESCE(c.result_revision,0)<=s.flushed
 		AND c.staging_purge_at IS NULL AND c.object_uri IS NOT NULL AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))`
+	// savedAudio is a piece of s whose audio is recorded, whether or not its staged copy is still there.
+	savedAudio = `c.uid=s.uid AND c.session_id=s.session_id AND ` + transcribed + ` AND c.audio_state='saved'`
 )
 
 // AudioStates are the settled outcomes of one piece, and stay queryable on its
@@ -79,7 +82,9 @@ func (s *Store) oweAudio(ctx context.Context, tx pgx.Tx, row session.Session, no
 }
 
 // offersAudio reports whether to ask Python for a save as soon as it is owed.
-func (s *Store) offersAudio() bool { return s.Audio != nil && !s.AudioPull }
+func (s *Store) offersAudio() bool {
+	return s.Audio != nil && !s.AudioPull && s.DeletionRequests != nil
+}
 
 // AudioLeaveOut holds the owner and recording digests for one saver request.
 type AudioLeaveOut struct {
@@ -245,17 +250,23 @@ func (s *Store) claimAudio(ctx context.Context, now, since time.Time, limit int,
         ORDER BY priority LIMIT $5 FOR NO KEY UPDATE OF s SKIP LOCKED`, list, since)
 }
 
-// leaseAudio runs due with audioAllowed's parameters, then now ($4), limit ($5) and its own bounds from $7.
+// leaseAudio runs due with audioAllowed's parameters, then now ($4), limit ($5) and its own bounds from $7. A session with
+// an upload that its owner asked to delete owes no save any more, and takes up a place in this answer only. Without
+// anybody to ask about those requests nothing is leased.
 func (s *Store) leaseAudio(ctx context.Context, now time.Time, limit int, due string, list AudioLeaveOut, bounds ...any) ([]AudioTarget, error) {
 	if limit == 0 {
 		return nil, nil
 	}
+	if s.DeletionRequests == nil {
+		return nil, errNoDeletionRequests
+	}
 	rows, err := s.pool.Query(ctx, `WITH due AS (`+due+`), claimed AS (
-			UPDATE sessions s SET audio_retry_at=$4::timestamptz+$6::interval
+			UPDATE sessions s SET audio_retry_at=CASE WHEN NOT EXISTS (SELECT FROM session_chunks c
+				WHERE c.uid=s.uid AND c.session_id=s.session_id AND `+askedToDelete+`) THEN $4::timestamptz+$6::interval END
 			FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
-			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published,due.priority
+			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published,due.priority,s.audio_retry_at
 		)
-		SELECT uid,session_id,flushed,published FROM claimed ORDER BY priority`, list.args(append([]any{now, limit, AudioRetry}, bounds...)...)...)
+		SELECT uid,session_id,flushed,published FROM claimed WHERE audio_retry_at IS NOT NULL ORDER BY priority`, list.args(append([]any{now, limit, AudioRetry}, bounds...)...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -275,11 +286,22 @@ func (s *Store) OwedAudio(ctx context.Context, list AudioLeaveOut) (n int64, old
 	return n, oldestSeconds, err
 }
 
+// AudioPiece is a published piece of a session. Saved means that its audio is recorded.
+type AudioPiece struct {
+	session.Chunk
+	Saved bool
+}
+
 // UnsavedAudio returns a page of one session's published pieces without saved
-// audio, in key order. A deleted, unpublished or record session is absent.
-func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, after session.IdempotencyKey, limit int, list AudioLeaveOut) (session.Session, []session.Chunk, error) {
+// audio, in key order, or with saved those that have it too: a save has to look at them again once their owner deleted a
+// part of the recording. A deleted, unpublished or record session is absent, and so is one that is left out or whose
+// owner asked to delete an upload in it.
+func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, after session.IdempotencyKey, limit int, saved bool, list AudioLeaveOut) (session.Session, []AudioPiece, error) {
 	if err := a.Err(); err != nil {
 		return session.Session{}, nil, err
+	}
+	if s.DeletionRequests == nil {
+		return session.Session{}, nil, errNoDeletionRequests
 	}
 	row, _, err := readSession(ctx, s.pool, a.Tenant(), id, false)
 	if err != nil {
@@ -288,16 +310,24 @@ func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, 
 	if !row.DeletedAt.IsZero() || row.ConversationID == "" || row.Flushed == 0 || row.Kind != session.ExternalUpload || list.excludes(a.Tenant(), id, row.ConversationID) {
 		return row, nil, session.ErrAbsent
 	}
-	rows, err := s.pool.Query(ctx, "SELECT "+chunkColumns+` FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
-		WHERE s.uid=$1 AND s.session_id=$2 AND c.chunk_key>$3 ORDER BY c.chunk_key LIMIT $4`, a.Tenant(), id, after, limit)
+	if err = s.refuseAskedAway(ctx, s.pool, a.Tenant(), id); err != nil {
+		if errors.Is(err, session.ErrAbsent) { // Else it would be claimed again and again.
+			_, execErr := s.pool.Exec(ctx, "UPDATE sessions SET audio_retry_at=NULL WHERE uid=$1 AND session_id=$2", a.Tenant(), id)
+			err = cmp.Or(execErr, err)
+		}
+		return row, nil, err
+	}
+	rows, err := s.pool.Query(ctx, "SELECT "+chunkColumns+`,c.audio_state IS NOT DISTINCT FROM 'saved'
+		FROM sessions s JOIN session_chunks c ON (`+unsavedAudio+`) OR ($5 AND `+savedAudio+`)
+		WHERE s.uid=$1 AND s.session_id=$2 AND c.chunk_key>$3 ORDER BY c.chunk_key LIMIT $4`, a.Tenant(), id, after, limit, saved)
 	if err != nil {
 		return row, nil, err
 	}
-	chunks, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (session.Chunk, error) {
-		var c session.Chunk
-		return c, r.Scan(chunkFields(&c)...)
+	pieces, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (AudioPiece, error) {
+		var p AudioPiece
+		return p, r.Scan(append(chunkFields(&p.Chunk), &p.Saved)...)
 	})
-	return row, chunks, err
+	return row, pieces, err
 }
 
 // OwnsPieces reports whether every key names a transcribed piece of this one
@@ -316,9 +346,24 @@ func (s *Store) OwnsPieces(ctx context.Context, a queue.Admitting, id string, ke
 	return owned, err
 }
 
+// RecordedPieces returns those of the keys whose audio is recorded as saved, also when the session is left out or
+// deleted by now: what a save wrote for any other piece belongs to nobody then.
+func (s *Store) RecordedPieces(ctx context.Context, a queue.Admitting, id string, keys []string) ([]string, error) {
+	if err := a.Err(); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, "SELECT chunk_key FROM session_chunks WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($3) AND audio_state='saved'",
+		a.Tenant(), id, keys)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // SettleAudio records what one save did with each piece. A finished save frees
 // the session's slot; if pieces were published while it ran, the next save is
-// asked for at once. An unfinished one stays owed and is retried. into is the
+// asked for at once. An unfinished one stays owed and is retried, also when nothing was owed before it recorded a piece:
+// a save looks for deletions once more after that, and the next one does it for a save that died. into is the
 // conversation the audio is saved in, when a merge made that another one.
 func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id, into string, pieces map[string][]string, finished bool, now time.Time, list AudioLeaveOut) error {
 	if err := a.Err(); err != nil {
@@ -332,6 +377,9 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id, into str
 	target := AudioTarget{UID: a.Tenant(), ID: id, Published: now, Retry: now}
 	var offer bool
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := lockDeletionRequests(ctx, tx, target.UID); err != nil {
+			return err
+		}
 		// The publication locks the session before its pieces too.
 		var conversation string
 		err := tx.QueryRow(ctx, `SELECT flushed,COALESCE(conversation_id,'') FROM sessions WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL FOR NO KEY UPDATE`,
@@ -345,20 +393,33 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id, into str
 		if list.excludes(target.UID, id, conversation, into) {
 			return session.ErrAbsent
 		}
-		for state, keys := range pieces {
-			if _, err = tx.Exec(ctx, `UPDATE session_chunks SET audio_state=$3 WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($4)
-				AND state='complete' AND audio_state IS DISTINCT FROM $3 AND audio_state IS DISTINCT FROM 'saved'`, target.UID, id, state, keys); err != nil {
-				return err
-			}
+		if err = s.refuseAskedAway(ctx, tx, target.UID, id); err != nil {
+			return err
 		}
-		if finished {
-			offer, err = s.freeAudio(ctx, tx, target, now)
+		if err = recordAudio(ctx, tx, target.UID, id, pieces); err != nil || !finished {
+			return err
 		}
+		offer, err = s.freeAudio(ctx, tx, target, now)
 		return err
 	})
 	if err == nil && offer {
 		s.Audio.OfferAudio(ctx, a, target)
 	}
+	return err
+}
+
+// recordAudio stores the states of these pieces and, with them, that the session owes a save.
+func recordAudio(ctx context.Context, tx pgx.Tx, uid, id string, pieces map[string][]string) error {
+	for state, keys := range pieces {
+		if _, err := tx.Exec(ctx, `UPDATE session_chunks SET audio_state=$3 WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($4)
+			AND state='complete' AND audio_state IS DISTINCT FROM $3 AND audio_state IS DISTINCT FROM 'saved'`, uid, id, state, keys); err != nil {
+			return err
+		}
+	}
+	if len(pieces) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, "UPDATE sessions SET audio_retry_at=now()+$3::interval WHERE uid=$1 AND session_id=$2 AND audio_retry_at IS NULL", uid, id, AudioRetry)
 	return err
 }
 

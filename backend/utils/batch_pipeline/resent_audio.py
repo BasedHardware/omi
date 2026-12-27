@@ -229,6 +229,9 @@ class _ResentSave(go_session_audio.Save):
         self._nearby: list[tuple[float, float]] = []
         self._around: tuple[float, float] = (0.0, 0.0)
 
+    def saved_with_deleted(self) -> list[dict]:
+        return []  # The phone sends its pieces again, and their next save cuts them.
+
     def left_of(self, row, lines):
         return piece_audio.undeleted(self.uid, row, lines)  # Waits for unfinished cards too.
 
@@ -312,7 +315,9 @@ class _ResentSave(go_session_audio.Save):
             # One look covers a whole piece, and a piece can be many parts. ``run`` erases what may not stay.
             raise BatchPrivacyBlocked('target_changed')
         # Never beside other sound: a second connection's own sound may go there, but this would play twice.
-        result = piece_audio.store(self.uid, self.target, start, pcm, self.level, created, most_beside=0)
+        result = piece_audio.store(
+            self.uid, self.target, start, pcm, self.level, created, most_beside=0, marks=self.marks
+        )
         self._taken.append((start, end, self._names(start)[0]))
         return result
 

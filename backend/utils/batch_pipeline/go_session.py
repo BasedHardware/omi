@@ -583,11 +583,16 @@ def hand_back_audio(uid, session):
     _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'hand_back': True})
 
 
-def unsaved_audio(uid, session):
-    """``(conversation_id, pieces)``: a published session's pieces without saved audio, or None once it is gone."""
+def unsaved_audio(uid, session, *, saved=False):
+    """``(conversation_id, pieces)``: a published session's pieces without saved audio, or None once it is gone.
+
+    ``saved`` lists those with it too. Each piece then says which it is.
+    """
     pieces, after = [], ''
     while True:
-        reply = _session_call(AUDIO_PATH, uid, {'session': session, 'after': after})
+        reply = _session_call(
+            AUDIO_PATH, uid, {'session': session, 'after': after, **({'saved': True} if saved else {})}
+        )
         if reply.get('gone') is True:
             return None
         page = reply['chunks']
@@ -617,6 +622,19 @@ def owns_pieces(uid, session, keys):
         if not reply['owned']:
             return False
     return True
+
+
+def recorded_pieces(uid, session, keys):
+    """Which of these pieces have recorded audio, also when nothing of their session may be saved any more. None:
+    workerd is too old to say, or the account is being erased."""
+    keys, recorded = sorted(keys), set()
+    for i in range(0, len(keys), AUDIO_PIECES_PER_CALL):
+        body = {'session': session, 'keys': keys[i : i + AUDIO_PIECES_PER_CALL]}
+        reply = _call('POST', AUDIO_OWNED_PATH, uid, _json_bytes(body), timeout=15)
+        if type((reply or {}).get('recorded')) is not list:
+            return None
+        recorded.update(reply['recorded'])
+    return recorded
 
 
 def pieces(uid, conversation_id, source, device, start, end):
