@@ -792,6 +792,29 @@ def test_unproven_or_blocking_with_target_stays_blocking(scanner, tmp_path, data
     assert len(results['async_helpers_with_blocking']) == 1
 
 
+def test_real_mcp_auth_budget_is_not_blocking(scanner):
+    results = scanner.scan_dirs([str(BACKEND_DIR / 'utils' / 'mcp_server')])
+    calls = [call['call'] for finding in results['async_helpers_with_blocking'] for call in finding['db_calls']]
+    assert 'mcp_auth_budget' not in calls
+
+
+def test_other_client_calls_stay_blocking(scanner, tmp_path):
+    _, results = _scan_source(
+        scanner,
+        tmp_path,
+        '''
+        from database._client import get_mcp_auth_firestore_client, recycle_mcp_auth_firestore_client
+
+        async def retire(client):
+            recycle_mcp_auth_firestore_client(client)
+
+        async def connect():
+            return get_mcp_auth_firestore_client()
+        ''',
+    )
+    assert [finding['function'] for finding in results['async_helpers_with_blocking']] == ['connect']
+
+
 def test_missing_database_source_is_not_exempt(scanner, tmp_path):
     _, results = _scan_source(
         scanner,

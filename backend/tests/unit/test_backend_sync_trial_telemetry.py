@@ -147,6 +147,16 @@ def test_v3_park_and_set_aside_counters_fit_the_scrape_allowlist(profile, name):
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
+def test_v3_final_refusals_export_only_the_declared_counter(profile):
+    relabels = _relabels(profile)
+    name = 'omi_conversations_v3_reconcile_final_refusals'
+    assert _kept(f'{name}_total', relabels)
+    assert not _kept(f'{name}_created', relabels)
+    inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text(encoding='utf-8'))
+    assert f'{name}_total' in inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']
+
+
+@pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
 def test_native_finish_metrics_fit_the_scrape_allowlist(profile):
     relabels = _relabels(profile)
     for suffix in ('bucket', 'count', 'sum'):
@@ -543,8 +553,13 @@ def test_conversation_list_metrics_are_scraped(profile):
     for suffix in ('requests_total', 'documents_total', 'seconds_bucket', 'seconds_count', 'seconds_sum'):
         assert _kept('list_read_' + suffix, rules)
     assert not _kept('list_read_seconds_created', rules)
+    assert _kept('omi_mcp_get_conversations_read_failures_total', rules) == (profile != 'backend_sync')
+    if profile == 'backend_integration':
+        assert not _kept('omi_mcp_get_conversations_read_failures_created', rules)
     if profile != 'backend_sync':
         assert _kept('omi_external_list_http_requests_total', rules)
         assert _kept('omi_external_list_conversation_503_total', rules)
     if profile == 'backend_integration':
         assert _kept('omi_mcp_tool_calls_total', rules)
+        assert _kept('omi_mcp_get_conversations_results_total', rules)
+        assert not _kept('omi_mcp_get_conversations_results_created', rules)

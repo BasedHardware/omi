@@ -18,6 +18,7 @@ from utils.sync.capture_manifest import RECOVERY_HEADER, issue_coverage_recovery
 from utils.sync.content_id import sync_content_id_from_claims
 from utils.sync.files import get_timestamp_from_path
 from utils.sync.poll_limit import SYNC_POLL_WINDOW_SECONDS, admit_sync_job_poll
+from utils.sync.upload_names import canonical_sync_upload_filenames
 
 
 def accepted_wal_receipt(uid: str, claims: list[dict]) -> Response:
@@ -28,7 +29,8 @@ def accepted_wal_receipt(uid: str, claims: list[dict]) -> Response:
         files = validate_file_claims(claims)
     except ValueError as error:
         raise HTTPException(422, 'Invalid receipt lookup') from error
-    content_id = sync_content_id_from_claims(uid, [(file['name'], file['sha256']) for file in files])
+    names = canonical_sync_upload_filenames([file['name'] for file in files])
+    content_id = sync_content_id_from_claims(uid, [(name, file['sha256']) for name, file in zip(names, files)])
     row = legacy_dark.read_ledger_row(uid, content_id) or {}
     job_id = row.get('job_id')
     if (

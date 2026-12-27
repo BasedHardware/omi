@@ -393,3 +393,87 @@ async def test_summary_lease_release_preserves_only_propagating_failure(monkeypa
         with pytest.raises(ValueError) as raised:
             await route.reconcile(route.ReconcileRequest(uid='u'), reconcile_request, _retry=0)
         assert raised.value is failure
+
+
+def _task_request(queue):
+    return Request(
+        {
+            'type': 'http',
+            'headers': [
+                (b'x-cloudtasks-queuename', queue.encode()),
+                (b'x-cloudtasks-taskname', b'conversations-v3-' + b'a' * 32 + b'-123'),
+            ],
+        }
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'queue, retry, counted',
+    [
+        ('conversations-v3', 0, False),
+        ('conversations-v3', 8, False),
+        ('conversations-v3', 9, True),
+        ('conversations-v3', 10, False),
+        ('conversations-v3-summary', 9, True),
+        ('conversations-v3-memory', 9, True),
+        ('conversations-v3-user', 9, False),
+        ('conversations-v3-user', 23, False),
+        ('conversations-v3-user', 24, True),
+        ('not-a-reconcile-queue', 9, False),
+        (None, 9, False),
+    ],
+)
+async def test_final_refusal_uses_delivering_queue(monkeypatch, reconcile_request, queue, retry, counted):
+    monkeypatch.setattr(service, 'reconcile', AsyncMock(return_value='busy'))
+    body = route.ReconcileRequest(uid='private-owner', trigger='native_manual_ready')
+    counter = metrics.FINAL_REFUSALS.labels('minute', 'locked')
+    before = counter._value.get()
+    request = reconcile_request if queue is None else _task_request(queue)
+    response = await route.reconcile(body, request, _retry=retry)
+    assert_task_retry(response, 'locked')
+    assert counter._value.get() == before + int(counted)
+
+
+@pytest.mark.asyncio
+async def test_final_delivery_counts_only_refusals(monkeypatch):
+    from unittest.mock import Mock
+
+    labels = Mock()
+    monkeypatch.setattr(metrics.FINAL_REFUSALS, 'labels', labels)
+    request = _task_request('conversations-v3')
+    body = route.ReconcileRequest(uid='private-owner')
+    monkeypatch.setattr(service, 'reconcile', AsyncMock(side_effect=['busy', 'error', provider_502()]))
+    for outcome in ('busy', 'error'):
+        assert await route.reconcile(body, request, _retry=9) == {'outcome': outcome}
+    labels.assert_not_called()
+    assert_task_retry(await route.reconcile(body, request, _retry=9), 'dependency_warming')
+    labels.assert_called_once_with('minute', 'dependency_warming')
+    labels.return_value.inc.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_final_refusal_preserves_exception_and_bounds_labels(monkeypatch):
+    from unittest.mock import Mock
+
+    labels = Mock()
+    monkeypatch.setattr(metrics.FINAL_REFUSALS, 'labels', labels)
+    request = Request({'type': 'http', 'headers': [(b'x-cloudtasks-queuename', b'conversations-v3')]})
+    error = ValueError('private details')
+    monkeypatch.setattr(service, 'reconcile', AsyncMock(side_effect=error))
+    with pytest.raises(ValueError) as exc:
+        await route.reconcile(route.ReconcileRequest(uid='private-owner'), request, _retry=9)
+    assert exc.value is error
+    labels.assert_called_once_with('unknown', 'unexpected')
+
+
+@pytest.mark.asyncio
+async def test_final_counter_failure_cannot_change_retry(monkeypatch):
+    def fail(*args):
+        raise RuntimeError('unavailable')
+
+    monkeypatch.setattr(metrics.FINAL_REFUSALS, 'labels', fail)
+    monkeypatch.setattr(service, 'reconcile', AsyncMock(return_value='deferred'))
+    body = route.ReconcileRequest(uid='private-owner', lane='user')
+    response = await route.reconcile(body, _task_request('conversations-v3-user'), _retry=24)
+    assert_task_retry(response, 'locked')

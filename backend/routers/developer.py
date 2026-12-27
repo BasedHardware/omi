@@ -73,6 +73,7 @@ from models.conversation_enums import (
 from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
 from models.structured import Structured
 from utils.conversations.render import populate_speaker_names, populate_folder_names
+from utils.conversations.list_rows import readable_list_transcript
 from models.transcript_segment import TranscriptSegment
 from dependencies import (
     ApiKeyAuth,
@@ -112,6 +113,7 @@ from utils.other.list_budget import (
     finish_list_budget,
     list_read_budget_for_request,
 )
+from utils.observability import transcript_omissions
 from utils.observability.external_lists import (
     observe_action_items_page,
     observe_action_items_rows,
@@ -1568,6 +1570,7 @@ router.include_router(developer_read_router)
     tags=["Conversations"],
     operation_id="listConversations",
 )
+@transcript_omissions.reader('developer')
 def get_conversations(
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
@@ -1716,7 +1719,12 @@ def get_conversations(
         )
 
         # Filter out locked conversations completely
-        unlocked_conversations = [conv for conv in conversations if not conv.get('is_locked', False)]
+        unlocked_conversations = [
+            conv
+            for conv in conversations
+            if not conv.get('is_locked', False)
+            and (not include_transcript or readable_list_transcript(conv, 'developer'))
+        ]
 
         unlocked_conversations = [transcribing_hold.project(row) for row in unlocked_conversations]
         for conv in unlocked_conversations:
@@ -1742,12 +1750,7 @@ def get_conversations(
             try:
                 valid_conversations.append(Conversation.model_validate(project_structured_defaults(conv)))
             except ValidationError as e:
-                invalid_fields = [err['loc'][0] for err in e.errors() if err.get('loc')]
-                logger.warning(
-                    f"Skipping invalid conversation doc {conv.get('id', 'unknown')} for uid {uid}: "
-                    f"missing/invalid fields {invalid_fields}"
-                )
-                continue
+                transcript_omissions.record_invalid_row('developer', e)
         status = 200
         returned_count = len(valid_conversations)
         return valid_conversations
@@ -2846,7 +2849,10 @@ def delete_conversation_endpoint(
             )
 
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if conversation is None and conversation_tombstones.is_deleted(uid, conversation_id):
+    # A repeat finds the row hidden by the first request's tombstone and finishes that request's cleanup.
+    hidden = not conversation or conversation.get('deleted', False)
+    repeated = hidden and conversation_tombstones.is_deleted(uid, conversation_id)
+    if conversation is None and repeated:
         # A prior attempt may have purged the lake transcript blob before failing
         # with 503; fall back to the raw parent row so retries can finish cleanup.
         try:
@@ -2855,7 +2861,7 @@ def delete_conversation_endpoint(
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
             ) from error
-    gone = is_pre_pairing_quarantined(conversation) or not conversation or conversation.get('deleted', False)
+    gone = is_pre_pairing_quarantined(conversation) or not conversation or (hidden and not repeated)
     if gone or conversation.get('sync_merged_into'):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
@@ -2864,6 +2870,8 @@ def delete_conversation_endpoint(
     # Lazy: keep developer routes off the merge/memory import graph so stubbed
     # ``utils.memory.*`` tests can load this module without a complete retraction_scope.
     import os
+
+    from database import merged_sources
     from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
     from database.legal_holds import (
         DestructiveGateTakeover,
@@ -2880,6 +2888,7 @@ def delete_conversation_endpoint(
     from utils.other.storage import delete_owner_prompt_embedding_cache, delete_privacy_conversation_audio
     from utils.screen_frames.store import delete_conversation_screen_frames
 
+    observed = dict(expected_exists=True, seen_open=conversation.get('status') == 'in_progress')
     scope = (
         conversation_tombstones.DeleteScope.WITH_MEMORIES
         if cascade
@@ -2901,7 +2910,7 @@ def delete_conversation_endpoint(
                     peer_kinds=frozenset({'audio_conversation_deletion'}),
                 ):
                     cascade_sources = conversation_tombstones.record_deletion(
-                        uid, conversation_id, expected_exists=True, owes=scope
+                        uid, conversation_id, **observed, owes=scope
                     )
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                     if not retraction_can_be_skipped(
@@ -2924,19 +2933,19 @@ def delete_conversation_endpoint(
                 peer_kinds=frozenset({'explicit_memory_deletion'}),
             ):
                 if not cascade:
-                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True, owes=scope)
+                    conversation_tombstones.record_deletion(uid, conversation_id, **observed, owes=scope)
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
-                source_ids = list(conversation.get('sync_merged_from') or [])
+                source_ids = merged_sources.named_by(conversation)
                 if os.getenv('BUCKET_CANONICAL_AUDIO'):
                     try:
                         raw = conversations_db.get_conversation_raw_snapshot(
-                            uid, conversation_id, field_paths=['sync_merged_from']
+                            uid, conversation_id, field_paths=list(merged_sources.NAMES)
                         )
                     except Exception as error:
                         raise HTTPException(
                             status_code=503, detail='Conversation storage deletion is busy, please retry'
                         ) from error
-                    source_ids = list((raw or {}).get('sync_merged_from') or [])
+                    source_ids = merged_sources.named_by(raw or {})
                 try:
                     delete_privacy_conversation_audio(
                         uid,
@@ -2979,11 +2988,16 @@ def delete_conversation_endpoint(
                 raise HTTPException(
                     status_code=503, detail='Conversation storage deletion is busy, please retry'
                 ) from error
+    except conversation_tombstones.RecordingInUse as error:
+        logger.info('event=conversation_delete outcome=recording_in_use')
+        raise HTTPException(status_code=404, detail="Conversation not found") from error
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
         raise HTTPException(
             status_code=409,
             detail='Conversation changed during deletion; refresh and retry',
         ) from error
+    except conversation_tombstones.SourcesUndecided as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
     except (
         DestructiveGateTakeover,
         DestructiveOperationInProgress,

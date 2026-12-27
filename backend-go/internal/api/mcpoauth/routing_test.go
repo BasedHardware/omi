@@ -54,10 +54,14 @@ func TestMCPPostRouting(t *testing.T) {
 			}
 		}
 		for payload, want := range map[string]Routing{
-			`[{"method":"ping"},{"method":"tools/list"}]`:              {Tool: "batch", Reason: "native_batch"},
-			`[{"method":"ping"},{"method":"private-name"}]`:            {true, "unknown", "batch_unknown_method"},
-			`{"method":"tools/call","params":{"name":"private-name"}}`: {true, "unknown", "unknown_tool"},
-			`{"method":"ping"}{}`:                                      {Tool: "unknown", Reason: "invalid"},
+			`[{"method":"ping"},{"method":"tools/list"}]`:                           {Tool: "batch", Reason: "native_batch"},
+			`[{"method":"ping"},{"method":"private-name"}]`:                         {true, "unknown", "batch_unknown_method"},
+			`{"method":"tools/call","params":{"name":"private-name"}}`:              {true, "unknown", "unknown_tool"},
+			`{"method":"ping"}{}`:                                                   {Tool: "unknown", Reason: "invalid"},
+			`{"method":"initialize","params":{"clientInfo":{"name":"openai-mcp"}}}`: {true, "initialize", "python_events"},
+			`{"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/clientInfo":{"name":"openai-mcp (Codex)"}}}}`: {true, "server/discover", "python_events"},
+			`{"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/clientInfo":{"name":"claude-ai"}}}}`:          {Tool: "server/discover", Reason: "protocol"},
+			`{"method":"events/subscribe","params":{"name":"button.pressed"}}`:                                                     {true, "unknown", "unknown_method"},
 		} {
 			if got := classify([]byte(payload)); got != want {
 				t.Fatalf("%+v want %+v", got, want)

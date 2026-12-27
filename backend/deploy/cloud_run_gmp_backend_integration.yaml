@@ -152,13 +152,13 @@ spec:
         # omi_c
         - action: replace
           sourceLabels: [__name__]
-          regex: 'omi_capture_coverage_.*|omi_capture_dedupe_shadow_total|omi_capture_finalization_.*|omi_capture_retry_cap_total|omi_client_journey_.*|omi_clients_refactor_shadow_total|omi_closed_to_summary_seconds_(bucket|count|sum)|omi_consumer_(results|unexpected)_total'
+          regex: 'omi_capture_coverage_.*|omi_capture_dedupe_shadow_total|omi_capture_finalization_.*|omi_capture_retry_cap_total|omi_client_journey_.*|omi_clients_refactor_shadow_total|omi_closed_to_summary_seconds_(bucket|count|sum)|omi_consumer_(results|unexpected)_total|omi_cpu_((group|module)_samples|(gc|handler|pool|process|sampler)_seconds)_total'
           targetLabel: __tmp_omi_keep
           replacement: '1'
         # omi_conversation_
         - action: replace
           sourceLabels: [__name__]
-          regex: 'omi_conversation_delete_leftovers(_checked|_observed_at_seconds)?|omi_conversation_duration_seconds(_.*)?|omi_conversation_finalization_dead_letter_total|omi_conversation_list_pages_total|omi_conversation_llm_calls_total|omi_conversation_merge_(leftover_objects|needs_person|unlisted_audio(_seconds)?)_total|omi_conversation_relevance_decision_total|omi_conversation_rows_changed_total|omi_conversation_summary_vector_upserts_total|omi_conversation_terminal_title_dropped_total'
+          regex: 'omi_conversation_delete_leftovers(_checked|_observed_at_seconds)?|omi_conversation_duration_seconds(_.*)?|omi_conversation_finalization_dead_letter_total|omi_conversation_list_pages_total|omi_conversation_llm_calls_total|omi_conversation_merge_(leftover_objects|needs_person|unlisted_audio(_seconds)?)_total|omi_conversation_plain_search_total|omi_conversation_relevance_decision_total|omi_conversation_rows_changed_total|omi_conversation_summary_vector_upserts_total|omi_conversation_terminal_title_dropped_total'
           targetLabel: __tmp_omi_keep
           replacement: '1'
         # omi_conversations_v3_
@@ -212,7 +212,7 @@ spec:
         # omi_m
         - action: replace
           sourceLabels: [__name__]
-          regex: 'omi_mcp_(tool_calls_total|search_conversations_phase_duration_seconds_(bucket|count|sum)|tool_duration_seconds_(bucket|count|sum)|tool_response_chars_(bucket|count|sum)|tool_truncated_results_total|memory_window_end_total|transcript_pages_total|request_duration_seconds_(bucket|count|sum))|omi_memory_kept_on_conversation_deletion_total|omi_memory_model_(calls_skipped|reuse_decisions)_total|omi_memory_owner_subject_total|omi_memory_released_projection_total'
+          regex: 'omi_mcp_(tool_calls_total|search_conversations_phase_duration_seconds_(bucket|count|sum)|tool_duration_seconds_(bucket|count|sum)|tool_response_chars_(bucket|count|sum)|tool_truncated_results_total|memory_window_end_total|transcript_pages_total|request_duration_seconds_(bucket|count|sum))|omi_mcp_get_conversations_(results|read_failures)_total|omi_memory_kept_on_conversation_deletion_total|omi_memory_model_(calls_skipped|reuse_decisions)_total|omi_memory_owner_subject_total|omi_memory_released_projection_total'
           targetLabel: __tmp_omi_keep
           replacement: '1'
         # omi_n

@@ -251,20 +251,25 @@ def hint(store, owner_key: str, now: float) -> str | None:
     """Why a release transaction for this account is not worth opening now, or None. Never authority to commit.
 
     Most accounts with held speech are not on the list. One shared read a minute answers for all of them; the
-    transaction reads the live gate again. A failed read answers None, and the transaction then decides.
+    transaction reads the live gate again. A failed read counts as a refusal for that minute: a listed account
+    waits, and nobody else's commit pays for another read or transaction.
     """
-    try:
-        checked = _hints.get(store.namespace)
-        if checked is None or not 0 <= time.monotonic() - checked[0] < HINT_SECONDS:
-            row = store.run_read_only(
+    read_only = getattr(store, 'run_read_only', None)
+    if read_only is None:
+        return None  # A store without such a read: the transaction decides.
+    checked = _hints.get(store.namespace)
+    if checked is None or not 0 <= time.monotonic() - checked[0] < HINT_SECONDS:
+        refusal, listed = 'error', ()
+        try:
+            row = read_only(
                 lambda tx: tx.get('backlog_release', 'gate'), deadline=time.monotonic() + OBSERVE_TIMEOUT_SECONDS
             )
             gate = Gate.parse(row) if row else None
             refusal = 'missing' if not row else 'closed' if gate is None else gate.standing(now)
-            checked = _hints[store.namespace] = (time.monotonic(), refusal, gate.owner_keys if gate else ())
-    except Exception as error:
-        logger.warning('event=batch_merge outcome=backlog_hint_unavailable exception_type=%s', type(error).__name__)
-        return None
+            listed = gate.owner_keys if gate else ()
+        except Exception as error:
+            logger.warning('event=batch_merge outcome=backlog_hint_unavailable exception_type=%s', type(error).__name__)
+        checked = _hints[store.namespace] = (time.monotonic(), refusal, listed)
     return checked[1] or (None if owner_key in checked[2] else 'allowlist')
 
 

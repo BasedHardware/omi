@@ -138,6 +138,20 @@ class PrometheusGmpKeepTest(unittest.TestCase):
             PROFILE.replace('regex: __tmp_omi_keep', 'regex: "__tmp_omi_\\\n            keep"', 1)
         )
 
+    def test_plain_conversation_search_is_kept_on_serving_profiles(self):
+        for profile in ('sidecar', 'backend_integration', 'backend_sync', 'sync'):
+            with self.subTest(profile=profile):
+                config = BACKEND_DIR / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
+                rules = check.profile_rules(config.read_text(encoding='utf-8'))
+                self.assertTrue(check.kept(rules, 'omi_conversation_plain_search_total'))
+
+    def test_transcript_omissions_are_kept_on_serving_profiles(self):
+        for profile in ('sidecar', 'backend_integration', 'backend_sync', 'sync'):
+            with self.subTest(profile=profile):
+                config = BACKEND_DIR / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
+                rules = check.profile_rules(config.read_text(encoding='utf-8'))
+                self.assertTrue(check.kept(rules, 'omi_journey_transcript_omissions_total'))
+
     def test_pre_fix_vocabulary_counter_fails(self):
         found, unresolved = _metrics(PRE_FIX_VOCABULARY)
         self.assertEqual([], unresolved)

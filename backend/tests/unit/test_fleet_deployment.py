@@ -146,9 +146,14 @@ def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_co
     shared_rules = effective_rules(shared['spec']['endpoints'][0].pop('metricRelabeling'))
     integration_rules = effective_rules(integration['spec']['endpoints'][0].pop('metricRelabeling'))
     assert integration_rules[1:] == shared_rules[1:]
+    # Only backend-sync handles Cloud Tasks deliveries to V3 reconcile.
+    sync_only = '|reconcile_final_refusals'
+    assert shared_rules[0]['regex'].count(sync_only) == 1
     assert sorted(keep_branches(integration_rules[0]['regex'])) == sorted(
-        keep_branches(shared_rules[0]['regex'])
+        keep_branches(shared_rules[0]['regex'].replace(sync_only, '', 1))
         + [
+            'omi_mcp_get_conversations_(results|read_failures)_total',
+            'omi_cpu_((group|module)_samples|(gc|handler|pool|process|sampler)_seconds)_total',
             'list_read_(requests_total|documents_total|seconds_(bucket|sum|count))',
             'omi_external_list_(http_requests|conversation_503)_total',
             'omi_batch_realtime_webhook_dispatch_total',

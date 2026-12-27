@@ -2,6 +2,41 @@
   "unreleased": [],
   "releases": [
     {
+      "version": "0.12.612",
+      "date": "2026-12-27",
+      "changes": [
+        "Bug fixes and improvements"
+      ]
+    },
+    {
+      "version": "0.12.611",
+      "date": "2026-12-27",
+      "changes": [
+        "Fixed task lists appearing empty after a timeout and calendar events appearing out of order when clocks go back"
+      ]
+    },
+    {
+      "version": "0.12.610",
+      "date": "2026-12-27",
+      "changes": [
+        "Fixed live transcription taking too long to reconnect after the Mac clock moves backward"
+      ]
+    },
+    {
+      "version": "0.12.609",
+      "date": "2026-12-27",
+      "changes": [
+        "Fixed missing speech when meetings change, the network reconnects or the Mac clock moves backward"
+      ]
+    },
+    {
+      "version": "0.12.608",
+      "date": "2026-12-27",
+      "changes": [
+        "Fixed missing tasks after interrupted updates and repeated connection attempts when cloud transcription drops"
+      ]
+    },
+    {
       "version": "0.12.607",
       "date": "2026-12-27",
       "changes": [

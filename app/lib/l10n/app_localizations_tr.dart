@@ -9216,6 +9216,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Mevcut Plana Uygula';
 
   @override
+  String get monthlyProCodeOnly => 'Bu kod aylık Omi Pro planı içindir.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
