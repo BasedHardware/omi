@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	jsonv2 "encoding/json/v2"
+	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/listenlive"
@@ -30,15 +32,34 @@ type liveRun struct {
 	disconnected     bool
 }
 
-// Mobile sends state on connect and periodically, and a reason before
-// stop. Neither advisory changes the replay policy, closes audio or gives
-// this harness authority to finalize a recording or acknowledge custody.
+// The loopback reader can skip the same malformed text and invalid End
+// requests as ListenReceiver. A valid checkpoint is a barrier: this replay
+// has no receipt writer, so it must still stop there.
 func replayAdvisory(data []byte) bool {
-	var message struct {
-		Type string `json:"type"`
+	var msg map[string]json.RawMessage
+	if json.Unmarshal(data, &msg) != nil {
+		return true
 	}
-	return jsonv2.Unmarshal(data, &message) == nil &&
-		(message.Type == "client_state" || message.Type == "finalization_reason")
+	var kind string
+	if json.Unmarshal(msg["type"], &kind) != nil {
+		return true
+	}
+	switch kind {
+	case "", "client_state", "finalization_reason":
+		return true
+	case "end_checkpoint":
+		var version any
+		var id string
+		if json.Unmarshal(msg["version"], &version) != nil || version != float64(1) && version != true ||
+			json.Unmarshal(msg["end_id"], &id) != nil || len(id) != 36 {
+			return true
+		}
+		// Python's UUID accepts displaced hyphens after the length check.
+		hexID := strings.ReplaceAll(strings.Trim(strings.ReplaceAll(id, "urn:", ""), "{}"), "-", "")
+		parsed, err := uuid.Parse(hexID)
+		return len(hexID) != 32 || err != nil || parsed.Version() != 4 || parsed.Variant() != uuid.RFC4122
+	}
+	return false
 }
 
 func readLive(ctx context.Context, wg *sync.WaitGroup, c *websocket.Conn, kind int) <-chan []byte {
