@@ -482,6 +482,7 @@ class AuthService {
             defaults.set(true, forKey: .authIsSignedIn)
             defaults.set(email, forKey: .authUserEmail)
             defaults.set(tokens.localId, forKey: .authUserId)
+            SignInHistory(defaults: defaults).noteSignedIn(tokens.localId)
             defaults.synchronize()
             return true
           } ?? false

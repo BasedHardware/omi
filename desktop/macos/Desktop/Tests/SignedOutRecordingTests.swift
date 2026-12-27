@@ -47,7 +47,7 @@ private final class UploadLog: URLProtocol {
 @MainActor
 final class SignedOutRecordingTests: XCTestCase {
   private static let keys: [DefaultsKey] = [
-    .authIsSignedIn, .authUserEmail, .signInHistory, .signedOutRecordingNoticeShownAt,
+    .authIsSignedIn, .authUserEmail, .signInHistory, .signedOutRecordingNoticeShownAt, .disableSystemAudioCapture,
   ]
   // omi-test-quality: shared-defaults -- integration: sign-in and the recorder read standard defaults
   private let defaults = UserDefaults.standard
@@ -56,6 +56,7 @@ final class SignedOutRecordingTests: XCTestCase {
   private var saved: [DefaultsKey: Any] = [:]
   private var phase = AuthSessionPhase.signedOut
   private var notices = 0
+  private var tries = 0
   private var ownerA = ""
   private var ownerB = ""
   private lazy var state = AppState()
@@ -97,6 +98,7 @@ final class SignedOutRecordingTests: XCTestCase {
     await state.quiesceCaptureForOwnerTransition()
     _ = try await auth.commitSignedOutSession(attempt: auth.beginSessionAttempt(), phase: .signedOut)
     await ConversationFinalizationService.shared.setLocalProjectionHooksForTesting(nil)
+    await ConversationFinalizationService.shared.setMeetingContextSyncForTesting(nil)
     await ConversationFinalizationService.shared.setAPIClientForTesting(nil)
     unsetenv("OMI_PYTHON_API_URL")
     await RewindDatabase.shared.close()
@@ -162,6 +164,30 @@ final class SignedOutRecordingTests: XCTestCase {
     XCTAssertFalse(SignInHistory().recordedBeforeSignIn(of: ownerB))
   }
 
+  func testOnlyAMicrophoneThatIsOnCountsAsRecording() async throws {
+    let first = try await beginRecording()
+    state.isAwaitingMeeting = true
+    try await endLogin()
+    try await waitUntil { state.currentSessionId != nil && state.currentSessionId != first }
+    try await signIn(ownerB)
+    XCTAssertFalse(SignInHistory().recordedBeforeSignIn(of: ownerB), "it only waited for a meeting")
+
+    let mode = AssistantSettings.shared.audioRecordingMode
+    AssistantSettings.shared.audioRecordingMode = .always
+    defaults.set(true, forKey: .disableSystemAudioCapture)
+    defer {
+      AssistantSettings.shared.audioRecordingMode = mode
+      state.meetingDetector?.stop()
+      state.meetingDetector = nil
+    }
+    try await endLogin()
+    _ = try await beginRecording()
+    XCTAssertFalse(SignInHistory().recordedBeforeSignIn(of: ownerA))
+    await state.reconcileCapture()
+    try await signIn(ownerA)
+    XCTAssertTrue(SignInHistory().recordedBeforeSignIn(of: ownerA), "the microphone was turned on")
+  }
+
   func testAfterAnotherAccountThePartWaitsForAnAnswer() async throws {
     try await recordThenVisitB()
 
@@ -220,22 +246,71 @@ final class SignedOutRecordingTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: folder(of: ownerA).path))
   }
 
-  func testPartFromBeforeTheHistoryExistedWaits() async throws {
-    // Updated while already signed out: nobody knows who was signed in before.
+  func testALoginThatEndedBeforeTheUpdateIsStillTheAccountsOwn() async throws {
+    // The version before kept no history. It left the account in the defaults.
     defaults.removeObject(forKey: .signInHistory)
     defaults.set(false, forKey: .authIsSignedIn)
     _ = try await beginRecording()
     try await say("after")
-    await stop()
-    // The database stays open, since the account in it does not change.
     try await signIn(ownerA)
+    XCTAssertTrue(state.isTranscribing)
+    try await say("later")
+    await stop()
 
+    let items = try await waiting()
+    XCTAssertTrue(items.isEmpty)
     await ConversationFinalizationService.shared.recoverPendingFinalizations()
-    XCTAssertTrue(UploadLog.uploads.isEmpty)
-    _ = try await onlyItem()
+    XCTAssertEqual(uploaded(["after", "later"]), [["after", "later"]])
+  }
+
+  func testARunningRecordingKeepsItsRowWhenTheHistoryIsLost() async throws {
+    try await recordAcrossLoginEnd()
+    defaults.set(Data("unreadable".utf8), forKey: .signInHistory)
+    try await signIn(ownerA)
+    try await relaunch()
+    try await say("later")
+    let words = try await wordsInDatabase()
+    XCTAssertEqual(words, ["before", "after", "later"])
+
+    await stop()
+    let item = try await onlyItem()
+    _ = try await TranscriptionStorage.shared.keepSignedOutRecording(item.id)
+    let kept = try await wordsInDatabase()
+    XCTAssertEqual(kept, ["before", "after", "later"])
+  }
+
+  func testALaterPassTakesOutWhatIsStillInTheOpenDatabase() async throws {
+    // Somebody else was signed in last, and the account in the database did not change.
+    SignInHistory().noteSignedIn(ownerB)
+    defaults.set(false, forKey: .authIsSignedIn)
+    _ = try await beginRecording()
+    try await say("after")
+    await stop()
+    try await signIn(ownerA)
+    AccountCutoverControlManager.shared.resetForTesting()
+    AccountCutoverControlManager.shared.apply(.legacyDefault)
+    defer { AccountCutoverControlManager.shared.resetForTesting() }
+    await TranscriptionRetryService.shared.processRetryQueue()
+
+    XCTAssertEqual(files(of: ownerA).count, 1)
     let words = try await wordsInDatabase()
     XCTAssertTrue(words.isEmpty)
-    XCTAssertFalse(SignInHistory().recordedBeforeSignIn(of: ownerA), "the question already says it")
+    XCTAssertTrue(UploadLog.uploads.isEmpty)
+  }
+
+  func testTheQuestionsOfAnAccountGoWithIt() async throws {
+    try await recordThenVisitB()
+    let store = SignedOutRecordingStore()
+    await store.load()
+    XCTAssertEqual(store.items.count, 1)
+
+    try await signIn(ownerB)
+    XCTAssertTrue(store.items.isEmpty, "before the store has loaded again")
+    await store.load()
+    XCTAssertTrue(store.items.isEmpty)
+    try await signIn(ownerA)
+    await store.load()
+    XCTAssertEqual(store.items.count, 1)
   }
 
   func testWhatWasSettledStaysTheAccountsOwn() async throws {
@@ -268,6 +343,24 @@ final class SignedOutRecordingTests: XCTestCase {
 
     let due = try await TranscriptionStorage.shared.getSessionsNeedingFinalization().map(\.id)
     XCTAssertFalse(due.contains(row), "it must not use up the uploads of an hour")
+    let fields = "UPDATE transcription_sessions SET status = ?, retryCount = ?, finalizationStrategy = ? WHERE id = ?"
+    try await edit(
+      fields,
+      [TranscriptionSessionStatus.failed.rawValue, 5, TranscriptionFinalizationStrategy.cloudReconcile.rawValue, row])
+    let givenUp = try await TranscriptionStorage.shared.getExhaustedCloudSessionsWithLocalSegments().map(\.id)
+    XCTAssertFalse(givenUp.contains(row))
+    try await edit(
+      fields,
+      [
+        TranscriptionSessionStatus.pendingUpload.rawValue, 0, TranscriptionFinalizationStrategy.localSegments.rawValue,
+        row,
+      ])
+    try await edit(
+      "UPDATE transcription_sessions SET conversationRole = ? WHERE id = ?",
+      [TranscriptionConversationRole.meeting.rawValue, row])
+    await ConversationFinalizationService.shared.setMeetingContextSyncForTesting { _ in
+      XCTFail("its meeting must not be looked up")
+    }
     await ConversationFinalizationService.shared.finalizeSession(id: row, reason: .retry)
     let claimed = try await TranscriptionStorage.shared.markSessionUploading(id: row)
     XCTAssertFalse(claimed)
@@ -290,12 +383,14 @@ final class SignedOutRecordingTests: XCTestCase {
     let row = try await beginRecording()
     try await say("before")
     state.conversationRotationInFlight = true
+    state.waitBeforeNextCut = { [unowned self] in
+      tries += 1
+      if tries == 2 { state.conversationRotationInFlight = false }
+    }
     try await endLogin()
-    await Task.yield()
-    XCTAssertEqual(state.currentSessionId, row)
-    state.conversationRotationInFlight = false
     try await waitUntil { state.currentSessionId != nil && state.currentSessionId != row }
 
+    XCTAssertEqual(tries, 2)
     let marks = try await sessions().map { $0.signedOutStretch != nil }
     XCTAssertEqual(marks, [false, true])
   }
@@ -365,27 +460,130 @@ final class SignedOutRecordingTests: XCTestCase {
   }
 
   func testCrashWhileSettingAsideLeavesOneCopy() async throws {
-    try await recordAcrossLoginEnd()
-    await stop()
-    let marked = try await sessions().last
-    let row = try XCTUnwrap(marked)
-    try await signIn(ownerB)
-    try await signIn(ownerA)
-    let item = try await onlyItem()
-    // The file was on disk, but the app ended before the rows were gone.
-    let pool = try await TranscriptionStorage.shared.ensureInitialized()
-    try await pool.write { db in
-      try row.insert(db)
-      try TranscriptionSegmentRecord(
-        sessionId: try XCTUnwrap(row.id), speaker: 0, text: "after", startTime: 0, endTime: 1, segmentOrder: 0
-      ).insert(db)
-    }
+    let (item, _) = try await setAsideButLeaveTheRow()
     try await relaunch()
 
     let again = try await onlyItem()
     XCTAssertEqual(again, item)
     let words = try await wordsInDatabase()
     XCTAssertEqual(words, ["before"])
+  }
+
+  func testKeepCoversARowThatIsStillThere() async throws {
+    let (item, row) = try await setAsideButLeaveTheRow()
+    let kept = try await TranscriptionStorage.shared.keepSignedOutRecording(item.id)
+    XCTAssertEqual(kept, row)
+    let items = try await waiting()
+    XCTAssertTrue(items.isEmpty, "asked once")
+    let words = try await wordsInDatabase()
+    XCTAssertEqual(words, ["before", "after"])
+  }
+
+  func testDeleteCoversARowThatIsStillThere() async throws {
+    let (item, _) = try await setAsideButLeaveTheRow()
+    try await TranscriptionStorage.shared.deleteSignedOutRecording(item.id)
+    let items = try await waiting()
+    XCTAssertTrue(items.isEmpty, "asked once")
+    let words = try await wordsInDatabase()
+    XCTAssertEqual(words, ["before"])
+  }
+
+  func testKeepWorksWhenAPassTookTheFileFirst() async throws {
+    try await recordThenVisitB()
+    let item = try await onlyItem()
+    let pool = try await TranscriptionStorage.shared.ensureInitialized()
+    let started = expectation(description: "the database is busy")
+    let busy = DispatchSemaphore(value: 0)
+    let writing = Task {
+      try await pool.write { _ in
+        started.fulfill()
+        busy.wait()
+      }
+    }
+    await fulfillment(of: [started], timeout: 10)
+    let keeping = Task { try await TranscriptionStorage.shared.keepSignedOutRecording(item.id) }
+    let name = "\(item.id).keep.json"
+    do {
+      try await waitUntil { files(of: ownerA) == [name] }
+      try FileManager.default.removeItem(
+        at: folder(of: ownerA).appendingPathComponent("signed-out-recordings/\(name)"))
+    } catch {
+      busy.signal()
+      throw error
+    }
+    busy.signal()
+    try await writing.value
+    _ = try await keeping.value
+
+    let words = try await wordsInDatabase()
+    XCTAssertEqual(words, ["before", "after"])
+  }
+
+  func testAKeepThatCannotBeStoredAsksAgain() async throws {
+    try await recordThenVisitB()
+    let item = try await onlyItem()
+    try await edit(
+      """
+      CREATE TRIGGER full BEFORE INSERT ON transcription_sessions BEGIN SELECT RAISE(ABORT, 'full'); END
+      """, [])
+    do {
+      _ = try await TranscriptionStorage.shared.keepSignedOutRecording(item.id)
+      XCTFail("nothing was stored")
+    } catch {}
+    XCTAssertEqual(files(of: ownerA), ["\(item.id).json"])
+
+    try await edit("DROP TRIGGER full", [])
+    let again = try await onlyItem()
+    XCTAssertEqual(again, item)
+    _ = try await TranscriptionStorage.shared.keepSignedOutRecording(item.id)
+    let words = try await wordsInDatabase()
+    XCTAssertEqual(words, ["before", "after"])
+  }
+
+  func testAKeepThatFailsAfterAPassBroughtThePartBackIsAKeep() async throws {
+    try await recordThenVisitB()
+    let item = try await onlyItem()
+    let file = folder(of: ownerA).appendingPathComponent("signed-out-recordings/\(item.id).json")
+    let copy = try Data(contentsOf: file)
+    let row = try await TranscriptionStorage.shared.keepSignedOutRecording(item.id)
+    // The file is there again, and its row can't be written.
+    try copy.write(to: file)
+    try await edit(
+      """
+      CREATE TRIGGER full BEFORE UPDATE ON transcription_sessions BEGIN SELECT RAISE(ABORT, 'full'); END
+      """, [])
+    let again = try await TranscriptionStorage.shared.keepSignedOutRecording(item.id)
+    XCTAssertEqual(again, row)
+    XCTAssertEqual(files(of: ownerA), [])
+    try await edit("DROP TRIGGER full", [])
+  }
+
+  func testAKeptFileStaysUntilItsRowIsSafe() async throws {
+    try await recordThenVisitB()
+    let item = try await onlyItem()
+    let pool = try await TranscriptionStorage.shared.ensureInitialized()
+    let started = expectation(description: "somebody reads the state before")
+    let reading = DispatchSemaphore(value: 0)
+    let reader = Task {
+      try await pool.read { db in
+        _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM transcription_sessions")
+        started.fulfill()
+        reading.wait()
+      }
+    }
+    await fulfillment(of: [started], timeout: 10)
+    let kept = await Task { try await TranscriptionStorage.shared.keepSignedOutRecording(item.id) }.result
+    let left = files(of: ownerA)
+    reading.signal()
+    try await reader.value
+    _ = try kept.get()
+    XCTAssertEqual(left, ["\(item.id).keep.json"])
+
+    let items = try await waiting()
+    XCTAssertTrue(items.isEmpty)
+    XCTAssertEqual(files(of: ownerA), [])
+    let words = try await wordsInDatabase()
+    XCTAssertEqual(words, ["before", "after"])
   }
 
   func testCrashWhileKeepingBringsBackOneCopy() async throws {
@@ -420,9 +618,30 @@ final class SignedOutRecordingTests: XCTestCase {
     func recordAfterTheLoginEnds(_ owner: String) throws -> String {
       history.noteLoginEnded(ownerID: owner)
       defaults.set(false, forKey: .authIsSignedIn)
-      return try XCTUnwrap(history.markForRecording())
+      return try XCTUnwrap(history.markForRecording(listening: true))
     }
 
+    let unknown = try XCTUnwrap(history.markForRecording(listening: true))
+    history.noteSignedIn("a")
+    XCTAssertEqual(history.foreign.map(\.id), [unknown])
+    XCTAssertFalse(history.recordedBeforeSignIn(of: "a"), "the question already says it")
+    for (next, settled) in [("a", true), ("b", false)] {
+      defaults.removeObject(forKey: .signInHistory)
+      defaults.set("a", forKey: .authUserId)
+      let mark = try XCTUnwrap(history.markForRecording(), "the login ended in a version without a history")
+      defaults.set(next, forKey: .authUserId)
+      history.noteSignedIn(next)
+      XCTAssertEqual(history.settled, settled ? [mark] : [])
+      XCTAssertEqual(history.foreign.map(\.id), settled ? [] : [mark])
+    }
+    defaults.removeObject(forKey: .authUserId)
+    defaults.removeObject(forKey: .signInHistory)
+
+    history.noteSignedIn("a")
+    let between = try XCTUnwrap(history.markForRecording(), "the new session is not stored yet")
+    signIn("a")
+    XCTAssertEqual(history.settled, [between])
+    defaults.removeObject(forKey: .signInHistory)
     signIn("a")
     XCTAssertNil(history.markForRecording(), "somebody is signed in")
     let first = try recordAfterTheLoginEnds("a")
@@ -570,9 +789,30 @@ final class SignedOutRecordingTests: XCTestCase {
     let row = try await beginRecording()
     try await say("before")
     state.conversationRotationInFlight = true
+    state.waitBeforeNextCut = {}
     try await endLogin()
     try await say("after", at: Date().addingTimeInterval(1))
     return row
+  }
+
+  /// The file was on disk, but the row could not be taken out.
+  private func setAsideButLeaveTheRow() async throws -> (item: SignedOutRecordings.Item, row: Int64) {
+    try await recordAcrossLoginEnd()
+    await stop()
+    let marked = try await sessions().last
+    let row = try XCTUnwrap(marked)
+    let id = try XCTUnwrap(row.id)
+    try await signIn(ownerB)
+    try await signIn(ownerA)
+    let item = try await onlyItem()
+    let pool = try await TranscriptionStorage.shared.ensureInitialized()
+    try await pool.write { db in
+      try row.insert(db)
+      try TranscriptionSegmentRecord(
+        sessionId: id, speaker: 0, text: "after", startTime: 0, endTime: 1, segmentOrder: 0
+      ).insert(db)
+    }
+    return (item, id)
   }
 
   private func edit(_ sql: String, _ arguments: StatementArguments) async throws {

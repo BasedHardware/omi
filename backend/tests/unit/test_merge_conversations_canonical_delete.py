@@ -288,6 +288,7 @@ def test_bridge_ancestor_cleanup_never_implies_canonical_erasure(merged_into):
     reader = 'get_conversation_raw_snapshot' if merged_into else 'get_conversation'
     with (
         patch.object(merge_mod.conversations_db, reader, return_value={'sync_merged_from': ['donor']}),
+        patch.object(merge_mod.merged_sources, 'claim', return_value=['donor']),
         patch.object(merge_mod, '_delete_conversation_and_related_data') as cleanup,
         patch.object(merge_mod.conversation_tombstones, 'record_deletion'),
         patch.object(merge_mod, 'record_survivor_deleted'),
@@ -333,6 +334,7 @@ def test_deleting_a_live_rederived_conversation_purges_its_undo_copies_first():
     calls = []
     with (
         patch.object(merge_mod.conversations_db, 'get_conversation', return_value=row),
+        patch.object(merge_mod.merged_sources, 'claim', return_value=['bridge']),
         patch.object(
             merge_mod, '_delete_conversation_and_related_data', side_effect=lambda *a, **kw: calls.append('bridge')
         ),
@@ -359,6 +361,7 @@ def test_donor_tombstone_failure_prevents_prefix_cleanup():
     merge_mod = sys.modules['utils.conversations.merge_conversations']
     with (
         patch.object(merge_mod, '_purge_rederive_priors'),
+        patch.object(merge_mod.merged_sources, 'claim', return_value=['donor']),
         patch.object(
             merge_mod.conversation_tombstones, 'record_deletion', side_effect=RuntimeError('tombstone unavailable')
         ),
@@ -523,3 +526,12 @@ def test_a_task_repeats_deleted_words_only_if_it_names_some_that_no_source_has(n
         # The owner had this task from another conversation, and added it to the merged one too.
         assert said({'provenance': [{'id': 'unrelated', 'transcript_segment_ids': ['u1']}, here]}) is says
         assert said({'source': 'manual'}) is False
+
+
+def test_an_owner_delete_retries_a_source_when_its_tasks_fail():
+    with (
+        patch('utils.conversations.merge_conversations.MemoryService'),
+        patch('utils.conversations.merge_conversations._delete_conversation_tasks', side_effect=RuntimeError('tasks')),
+        pytest.raises(RuntimeError, match='tasks'),
+    ):
+        _delete_conversation_and_related_data('owner', 'source', purge_sync_sources=False)

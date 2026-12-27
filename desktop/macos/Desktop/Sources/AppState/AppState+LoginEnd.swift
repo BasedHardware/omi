@@ -10,6 +10,11 @@ import Foundation
 extension AppState {
   static var loginHasEnded: Bool { AuthState.shared.sessionPhase == .needsReauth }
 
+  /// The capture attempts whose rows still get words: the running one, and those being stopped.
+  static var unfinishedCaptures: Set<String> {
+    pendingCaptureStops.union([current?.captureAttempt?.attemptId].compactMap { $0 })
+  }
+
   /// `.sessionDidInvalidate` is posted only for a login that is confirmed to be over. A lost
   /// connection or a token refresh that is still being retried does not get here.
   func observeLoginEnd() -> NSObjectProtocol {
@@ -30,7 +35,7 @@ extension AppState {
       }
       return
     }
-    SignInHistory().markForRecording()
+    SignInHistory().markForRecording(listening: isLiveCapturing)
     // A rotation that is already running may have opened the next row while still signed in. What
     // stays in one row is not lost: `SignedOutRecordings.waiting` sees that it goes on for longer.
     for _ in 0..<50 {
@@ -39,7 +44,7 @@ extension AppState {
         case .busy = await finishConversation(
           finalizationReason: .sessionEnded, allowEmptyRotation: true, finishedAt: Date())
       else { return }
-      try? await Task.sleep(for: .milliseconds(100))
+      await waitBeforeNextCut()
     }
   }
 }
