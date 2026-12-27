@@ -53,7 +53,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
   @override
   void dispose() {
     // Stop audio playback when exiting the detail page
-    if (_syncProvider != null && _syncProvider!.isWalPlaying(widget.wal.id)) {
+    if (_syncProvider != null && _syncProvider!.isWalPlaying(widget.wal)) {
       _syncProvider!.toggleWalPlayback(widget.wal);
     }
     super.dispose();
@@ -68,7 +68,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
     });
 
     try {
-      final waveformData = await context.read<SyncProvider>().getWaveformForWal(widget.wal.id);
+      final waveformData = await context.read<SyncProvider>().getWaveformForWal(widget.wal);
       if (!mounted) return;
       _waveformData = waveformData;
       _waveformLoadFailed = waveformData == null;
@@ -85,9 +85,10 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
   }
 
   PlaybackState _getPlaybackState(SyncProvider syncProvider) {
+    final isPlaying = syncProvider.isWalPlaying(widget.wal);
     return PlaybackState(
-      isPlaying: syncProvider.isWalPlaying(widget.wal.id),
-      isProcessing: syncProvider.isProcessingAudio && syncProvider.currentPlayingWalId == widget.wal.id,
+      isPlaying: isPlaying,
+      isProcessing: syncProvider.isProcessingAudio && isPlaying,
       canPlayOrShare: syncProvider.canPlayOrShareWal(widget.wal),
       isSynced: widget.wal.status == WalStatus.synced,
       hasError: syncProvider.failedWal?.id == widget.wal.id,
@@ -328,7 +329,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
     return Consumer<SyncProvider>(
       builder: (context, syncProvider, child) {
         final playbackState = _getPlaybackState(syncProvider);
-        final isPlaying = syncProvider.isWalPlaying(widget.wal.id);
+        final isPlaying = playbackState.isPlaying;
 
         return Column(
           children: [
