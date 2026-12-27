@@ -1722,7 +1722,8 @@ def get_conversations(
         unlocked_conversations = [
             conv
             for conv in conversations
-            if not conv.get('is_locked', False) and readable_list_transcript(conv, 'developer')
+            if not conv.get('is_locked', False)
+            and (not include_transcript or readable_list_transcript(conv, 'developer'))
         ]
 
         unlocked_conversations = [transcribing_hold.project(row) for row in unlocked_conversations]

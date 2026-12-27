@@ -410,7 +410,9 @@ def search_conversations_text(
         )
         discarded_count = sum(1 for row in conversations_data if row.get('discarded', False))
         conversations_data = [
-            c for c in conversations_data if not c.get('is_locked', False) and not c.get('discarded', False)
+            c
+            for c in conversations_data
+            if not c.get('is_locked', False) and not c.get('discarded', False) and readable_list_transcript(c, 'chat')
         ]
         if not conversations_data:
             scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''

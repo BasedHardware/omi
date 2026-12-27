@@ -11,6 +11,7 @@ from dependencies import ApiKeyAuth
 from routers import conversations, developer, folders, mcp as rest, tools, users
 from services.users import data_export
 from utils.mcp_server.handlers import conversations as handlers
+from utils.retrieval.tool_services import conversations as chat_tools
 from tests.integration.test_direct_transcript_search_emulator import mcp, owner, seed_transcript  # noqa: F401
 from tests.integration.test_transcript_parts_omissions import counts
 
@@ -192,6 +193,35 @@ def test_search_keeps_other_matches(page, monkeypatch, site):
         rows = response.json()
     assert [row['id'] for row in rows] == ['c0', 'c2']
     assert_omission(before, site)
+
+
+def test_developer_list_without_speech_keeps_the_row(page):
+    http, collection = page
+    for doc in collection.stream():
+        doc.reference.update({'starred': True})
+    collection.document('c1').update({'transcript_segments': 'opaque'})
+    before = counts()
+    response = http.get('/v1/dev/user/conversations?starred=true')
+    assert response.status_code == 200
+    assert [row['id'] for row in response.json()] == ['c0', 'c1', 'c2']
+    assert counts() == before
+
+
+@pytest.mark.parametrize('include_transcript', [True, False])
+def test_chat_search_keeps_other_matches(page, monkeypatch, include_transcript):
+    http, collection = page
+    collection.document('c1').update({'transcript_segments': 'opaque'})
+    monkeypatch.setattr(chat_tools, 'keyword_search_conversation_ids', lambda *a, **kw: ['c0', 'c1', 'c2'])
+    monkeypatch.setattr(chat_tools.vector_db, 'query_vectors', lambda *a, **kw: [])
+    before = counts()
+    response = http.post(
+        '/v1/tools/conversations/search', json={'query': 'meeting', 'include_transcript': include_transcript}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert not body['is_error'], body
+    assert sorted(row['source_id'] for row in body['sources']) == ['c0', 'c2']
+    assert_omission(before, 'chat')
 
 
 @pytest.mark.parametrize('stream', [False, True])
