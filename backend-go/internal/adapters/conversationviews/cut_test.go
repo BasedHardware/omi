@@ -155,6 +155,7 @@ func TestCapturePollLeavesOutTheLinesARowNames(t *testing.T) {
 		"its own line":       {"b", nil, []string{`"card"`, "Kept words"}, []string{"Named words", "Its title"}},
 		"a line it has not":  {"elsewhere", nil, []string{`"card"`, "Kept words", "Named words", "Its title"}, nil},
 		"lines nobody reads": {"b", map[string]any{"transcript_segments": []byte("not zlib"), "transcript_segments_compressed": true}, []string{`"card"`}, []string{"Its title"}},
+		"nor opens":          {"b", map[string]any{"transcript_segments": "not sealed", "data_protection_level": "enhanced"}, []string{`"card"`}, []string{"Its title"}},
 	} {
 		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
 		row := map[string]any{
@@ -185,16 +186,26 @@ func TestCapturePollLeavesOutTheLinesARowNames(t *testing.T) {
 // Nobody knows which lines a row holds when they cannot be decoded, so one that names a deleted line shows nothing.
 func TestDetailOfUndecodableLinesThatCanHoldANamedOne(t *testing.T) {
 	t.Parallel()
-	for ids, code := range map[string]int{"": http.StatusOK, "b": http.StatusNotFound} {
+	for _, c := range []struct {
+		ids, level string
+		lines      any
+		code       int
+	}{
+		{"", "standard", []byte("not zlib"), http.StatusOK},
+		{"b", "standard", []byte("not zlib"), http.StatusNotFound},
+		{"", "enhanced", []byte("not zlib"), http.StatusOK},
+		{"b", "enhanced", []byte("not zlib"), http.StatusNotFound},
+		{"b", "standard", []any{}, http.StatusOK}, // It can be read, and holds none.
+	} {
 		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
 		f.capture("card", listNow.Add(-time.Hour), map[string]any{
 			"status": "completed", "source": "omi", "has_photos": false, "structured": map[string]any{"title": "Synthetic title"},
-			"transcript_segments": []byte("not zlib"), "transcript_segments_compressed": true,
-			"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{ids}}},
+			"transcript_segments": c.lines, "transcript_segments_compressed": true, "data_protection_level": c.level,
+			"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{c.ids}}},
 		})
 		for _, query := range []string{poll, ""} {
-			if res := f.detail("card", query); res.Code != code || strings.Contains(res.Body.String(), "Synthetic title") != (code == http.StatusOK) {
-				t.Errorf("names %q, %q: %d %s", ids, query, res.Code, res.Body.String())
+			if res := f.detail("card", query); res.Code != c.code || strings.Contains(res.Body.String(), "Synthetic title") != (c.code == http.StatusOK) {
+				t.Errorf("names %q, %s %v, %q: %d %s", c.ids, c.level, c.lines, query, res.Code, res.Body.String())
 			}
 		}
 	}

@@ -342,6 +342,12 @@ def naming(rng):
         card.update(
             user_title='Synthetic.', client_processing={'structure': {'title': 'Synthetic.'}}, live_summary={'x': 1}
         )
+    stored = card['transcript_segments'] if isinstance(card['transcript_segments'], list) else []
+    if rng.random() < 0.15 and (placed := [line for line in stored if isinstance(line, dict)]):
+        rng.choice(placed).update(start=35.0, end=15.0)  # a line that ends before it starts
+    if rng.random() < 0.1:
+        # Nobody knows what its recording holds, and it ends before it starts.
+        card.update(v3_recording_ids=['r9'], started_at=at(LENGTH), finished_at=at(0))
     return store, card
 
 

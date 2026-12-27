@@ -194,6 +194,42 @@ func TestAMarkerWithoutATimeCountsFromWhenItWasWritten(t *testing.T) {
 	}
 }
 
+// unchecked is such a deletion that is still to be compared with another conversation.
+type unchecked struct{ undated }
+
+func (u unchecked) ScanChildren([]string, docstore.GroupScan) ([]docstore.ScanRow, error) {
+	return []docstore.ScanRow{{Path: "users/u/deleted_conversations/gone", UpdateTime: time.Time(u.undated), Fields: map[string]any{
+		"deleted_at": "x", uncheckedBeside: map[string]any{"left": []any{"other"}},
+	}}}, nil
+}
+
+func TestAMarkerWithoutATimeCountsFromWhenItWasWrittenAlsoWhileItIsCompared(t *testing.T) {
+	written := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	living := onRecording("first")
+	living["kept"].Fields["started_at"], living["kept"].Fields["finished_at"] = written.Add(-3*time.Hour), written.Add(-2*time.Hour)
+	found, err := deletedBeside(unchecked{undated(written)}, living)
+	if err != nil || found["kept"] != (quoted{until: written.Add(cleanupLead)}) {
+		t.Errorf("%+v, %v; want the changes until a day after it hidden", found, err)
+	}
+}
+
+// Nobody knows when such a deletion was. It hides every change of a conversation that it touches, and none elsewhere.
+func TestADeletionWithoutAMarkerCountsWhereItTouches(t *testing.T) {
+	end := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	card := map[string]any{"started_at": end.Add(-time.Hour), "finished_at": end}
+	for _, touches := range []bool{true, false} {
+		after := lastLine
+		if !touches {
+			after++
+		}
+		span := map[string]any{"conversation_id": "gone", "start": end.Add(after), "end": end.Add(time.Hour)}
+		found := deletedFrom(map[string]any{"deleted_spans": []any{span}}, "kept", card)
+		if got := quotedUntil("kept", card, found, nil); got != (quoted{every: touches}) {
+			t.Errorf("%v after the end: %+v", after, got)
+		}
+	}
+}
+
 func TestAChangeWithoutATimeCountsAsAnOldOne(t *testing.T) {
 	deleted := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	for name, tc := range map[string]struct {
