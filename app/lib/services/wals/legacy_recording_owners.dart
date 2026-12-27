@@ -57,8 +57,8 @@ class LegacyRecordingOwners {
     }
   }
 
-  Future<bool> verifyUpgrade(File file, String name, String uid, int timerStart) async {
-    final reason = await _signIn.check(file, uid, timerStart);
+  Future<bool> verifyUpgrade(File file, String name, String uid, int timerStart, {bool pendantInbox = false}) async {
+    final reason = await _signIn.check(file, uid, timerStart, pendantInbox: pendantInbox);
     if (reason == null) return true;
     withheld.add(name, reason);
     return false;

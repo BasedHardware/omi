@@ -90,13 +90,17 @@ class NativeRecordingSignIn {
     return uid.isNotEmpty && uid != 'legacy' && prefs.uid == uid && prefs.accountSession == _session;
   }
 
-  Future<NativeWithheldReason?> check(File file, String uid, int phoneStart) async {
+  Future<NativeWithheldReason?> check(File file, String uid, int phoneStart, {bool pendantInbox = false}) async {
     final prefs = SharedPreferencesUtil();
     final original = prefs.getString(originalBatchDirectoryKey, defaultValue: prefs.getString('batchAudioDir'));
-    if (!_sameDocuments(original, file.parent.path) || !current(uid)) return NativeWithheldReason.unverifiedDevice;
+    final directoryMatches = pendantInbox
+        ? file.parent.path == prefs.getString('batchAudioDir')
+        : _sameDocuments(original, file.parent.path);
+    if (!directoryMatches || !current(uid)) return NativeWithheldReason.unverifiedDevice;
     final login = await (_login ??= read(uid));
     if (login == null || !login.current() || !current(uid)) return NativeWithheldReason.missingAuthTime;
-    final folder = await (_directoryTime ??= containerCreation(file.parent));
+    final folder =
+        pendantInbox ? await containerCreation(file.parent) : await (_directoryTime ??= containerCreation(file.parent));
     final birth = await creation(file);
     if (_android && birth == null) {
       return _withoutBirth(file, uid, phoneStart, login);

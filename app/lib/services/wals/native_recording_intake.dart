@@ -24,11 +24,11 @@ import 'native_recording_directory.dart';
 
 export 'native_recording_directory.dart' show configureNativeRecordingDirectory;
 
-Future<Directory> nativeRecordingDirectory() async {
+Future<Directory> nativeRecordingDirectory({bool collect = true}) async {
   final uid = SharedPreferencesUtil().uid;
   final documents = await getApplicationDocumentsDirectory();
   await repairNativeRecordingDirectory(documents, uid);
-  await collectNativeRecordings(documents, uid);
+  if (collect) await collectNativeRecordings(documents, uid);
   return documents;
 }
 
@@ -206,7 +206,7 @@ class NativeRecordingIntake {
       DateTime Function()? now})
       : _custody = custody ?? PendantRingCustody.shared,
         _now = now ?? DateTime.now,
-        directory = directory ?? nativeRecordingDirectory,
+        directory = directory ?? (() => nativeRecordingDirectory(collect: false)),
         coverage = coverage ?? WatchLiveCoverage(getApplicationDocumentsDirectory),
         dedupeOff = dedupeOff ?? WatchCopyDedupePolicy.keepRecoveryCopies;
   static const unboundWatchReceiptTimeout = Duration(minutes: 30);
@@ -251,6 +251,7 @@ class NativeRecordingIntake {
     final ownersFile = File('${dir.path}/omibatch_owners.json');
     final owners = await readLegacyOwners(dir);
     owners.queueMatches = ledger.recordingQueueMatches;
+    await collectNativeRecordings(dir, uid, owners: owners);
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('localRecordingJobs') ?? '';
     Map<String, String> jobs;

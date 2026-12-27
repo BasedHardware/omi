@@ -132,7 +132,7 @@ bool _batch(BatchRecordingInfo info) => const {
 /// Only the returning owner opens this inbox. Publish a receipt before moving
 /// the sealed file into the flat WAL store. A crash on either side of the rename
 /// leaves the audio in a location that identifies its owner.
-Future<void> collectNativeRecordings(Directory documents, String uid) async {
+Future<void> collectNativeRecordings(Directory documents, String uid, {LegacyRecordingOwners? owners}) async {
   if (uid.isEmpty || uid == 'legacy') return;
   final inbox = _inbox(documents, uid);
   if (!await _ownsInbox(Directory(inbox), uid)) return;
@@ -141,6 +141,10 @@ Future<void> collectNativeRecordings(Directory documents, String uid) async {
     final name = path.basename(entry.path);
     if (!name.startsWith('audio_omibatch') || name.startsWith('audio_omibatchpark')) continue;
     final info = BatchRecordingInfo.fromFileName(name);
+    if (name.startsWith('audio_omibatchlimitless_') && name.endsWith('.bin') && info == null) {
+      owners?.withheld.add(name, NativeWithheldReason.clock);
+      continue;
+    }
     if (info == null || await _held(entry)) continue;
     try {
       if (info.isWatch) {
@@ -149,6 +153,12 @@ Future<void> collectNativeRecordings(Directory documents, String uid) async {
         continue;
       }
       if (!_batch(info)) continue;
+      // The directory identifies who downloaded the file. The pendant may
+      // have recorded it earlier. Only intake has the current sign-in check.
+      if (info.marker == limitlessBatchRecordingDevice &&
+          (owners == null || !await owners.verifyUpgrade(entry, name, uid, info.timerStart, pendantInbox: true))) {
+        continue;
+      }
       final cut = const Uuid().v4().replaceAll('-', '');
       final destination = File(
         path.join(documents.path, name.replaceFirst('_${info.marker}_', '_${info.marker}_cut${cut}_')),
@@ -230,6 +240,8 @@ Future<int> purgeNativeRecordings(Set<String> owners,
           if (!name.startsWith('audio_omibatch')) continue;
           final info = BatchRecordingInfo.fromFileName(name);
           if (info == null || (!_batch(info) && !info.isWatch)) continue;
+          // Pending pendant downloads have no proven owner, even before the first scan.
+          if (dir == inbox && info.marker == limitlessBatchRecordingDevice) continue;
           File? receipt;
           if (info.isWatch) {
             if (partial) continue;
