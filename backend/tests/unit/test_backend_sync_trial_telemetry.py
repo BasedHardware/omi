@@ -555,6 +555,9 @@ def test_conversation_list_metrics_are_scraped(profile):
     for suffix in ('requests_total', 'documents_total', 'seconds_bucket', 'seconds_count', 'seconds_sum'):
         assert _kept('list_read_' + suffix, rules)
     assert not _kept('list_read_seconds_created', rules)
+    assert _kept('omi_mcp_get_conversations_read_failures_total', rules) == (profile != 'backend_sync')
+    if profile == 'backend_integration':
+        assert not _kept('omi_mcp_get_conversations_read_failures_created', rules)
     if profile != 'backend_sync':
         assert _kept('omi_external_list_http_requests_total', rules)
         assert _kept('omi_external_list_conversation_503_total', rules)

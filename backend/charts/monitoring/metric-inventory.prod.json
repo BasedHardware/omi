@@ -2557,6 +2557,7 @@
         "omi_sync_second_audio_disagreements_total",
         "omi_sync_second_audio_stop_failed_total",
         "omi_conversation_merge_leftover_objects_total",
+        "omi_mcp_get_conversations_read_failures_total",
         "omi_conversation_merge_needs_person_total",
         "omi_mcp_get_conversations_results_total",
         "omi_sync_conversation_erasure_passes_total"

@@ -144,7 +144,7 @@ def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_co
     shared['spec']['targetLabels']['metadata'].append('revision')
     keep = shared['spec']['endpoints'][0]['metricRelabeling'][0]
     keep['regex'] = (
-        'omi_mcp_get_conversations_results_total|'
+        'omi_mcp_get_conversations_(results|read_failures)_total|'
         'list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
         'omi_external_list_(http_requests|conversation_503)_total|' + keep['regex']
     )
