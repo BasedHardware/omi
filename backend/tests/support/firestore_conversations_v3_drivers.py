@@ -219,6 +219,20 @@ def entries():
             patchers=(_decode,),
         ),
         DriverEntry(
+            'database.conversations_v3._mark_deleted_starts',
+            base={
+                'client': CLIENT,
+                'uid': SHAPE_UID,
+                'recordings': {
+                    'source': {
+                        'v3_pending': True,
+                        'started_at': FROZEN_NOW,
+                        'transcript_segments': [{'start': 0, 'end': 5, 'text': 'words'}],
+                    }
+                },
+            },
+        ),
+        DriverEntry(
             'database.conversations_v3._hold_for_pending_siblings',
             base={
                 'coll': ref_collection(f'users/{SHAPE_UID}/conversations'),

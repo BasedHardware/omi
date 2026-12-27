@@ -129,6 +129,8 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     external = row.get('external_data')
     if row.get('sync_merged_from') or (isinstance(external, dict) and external.get('merge_metadata')):
         marker['has_merged_sources'] = True
+    if row.get('v3_derived') is True:  # The builder made it, and its recordings can be planned again.
+        marker['v3_derived'] = True
     # Proves to the rollback of that merge that its own card was deleted, and not another recording with the ID.
     if row.get(TARGET_JOB):
         marker[TARGET_JOB] = row[TARGET_JOB]

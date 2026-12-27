@@ -559,6 +559,8 @@ HEAD_SET_ASIDE_MAX = 32
 HEAD_PEERS_LIMIT = 32
 # How many reads of that size look for the rest of a refused talk (_whole_talks).
 WHOLE_TALK_PAGES = 4
+# How many deletion markers one read takes (_mark_deleted_starts).
+MARKERS_PAGE = 32
 HEAD_PEERS_REACH = timedelta(hours=12)
 # How far apart in time two recordings can be and still hold lines the outline matches: its duplicate rule pairs
 # lines DUPLICATE_OVERLAP_SLACK apart, and a sync copy's phrase is hidden by a live one (a deleted one too) up to
@@ -1074,8 +1076,7 @@ def _talk_check(client, uid, talk, revisions):
             if row is None or span is None or span[1] == FOREVER:
                 return 'unproven', pended, ()
             revised = found[rid].update_time
-            # One that is on a card already comes back with that card.
-            if len(talk) > 1 and (row.get('claims') or not stable_budget_member(row, revised, cutoff)):
+            if len(talk) > 1 and not stable_budget_member(row, revised, cutoff):
                 return 'unproven', pended, ()
             revisions[rid] = revised
         return 'overlap' if len(talk) > 1 else 'alone', pended, talk[1:]
@@ -1086,6 +1087,28 @@ def _talk_check(client, uid, talk, revisions):
 
 def _silence_gap():
     return timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0])
+
+
+def _mark_deleted_starts(client, uid, recordings):
+    """Mark the waiting recordings that start to speak when a deleted conversation began (v3/refused_talks). Its marker is
+    found by that time, so one read answers for all of them. Many deletions between two starts are passed over."""
+    gap, near, tick = _silence_gap(), SET_ASIDE_SLACK, timedelta(microseconds=1)
+    started = {rid: found for rid, row in recordings.items() if (found := refused_talks.starts(row, gap))}
+    ahead = sorted({start for found in started.values() for start, _ in found})
+    markers = client.collection('users').document(uid).collection('deleted_conversations')
+    left = ahead[0] - near if ahead else None
+    while ahead:
+        window = markers.where(filter=FieldFilter('created_at', '>=', left))
+        window = window.where(filter=FieldFilter('created_at', '<=', ahead[-1] + near))
+        page = [(doc.id, doc.to_dict()) for doc in window.order_by('created_at').limit(MARKERS_PAGE).stream()]
+        for cid, marker in page:
+            if not removed_by_merge(marker):
+                refused_talks.mark_begun(uid, recordings, started, cid, marker, near)
+        if len(page) < MARKERS_PAGE:
+            return
+        read = page[-1][1]['created_at']
+        ahead = [start for start in ahead if start + near > read]
+        left = max(ahead[0] - near, read + tick) if ahead else None
 
 
 def _whole_talks(client, uid, refused, loaded, known):
@@ -2091,6 +2114,7 @@ def load(
     for rid in recordings.keys() & (held - size_held):
         recordings[rid][HELD_WHOLE] = True
     refused_talks.mark(recordings, state.get(refused_talks.FIELD))
+    _mark_deleted_starts(client, uid, recordings)
     frozen = sorted(recordings.keys() & size_held)
     if frozen:
         owed = sum(freeze_size_held(recordings[rid]) for rid in frozen)
@@ -2722,7 +2746,7 @@ def commit_projection(
     moved = set()
     coll = user_conversations(client, uid)
     returning = refused_talks.returning(rows, recordings)
-    begins = refused_talks.begun(uid, rows, recordings, _silence_gap()) if key == 'builder' else {}
+    begins = refused_talks.begun(rows, recordings, SET_ASIDE_SLACK) if key == 'builder' else {}
     held = leases.lease_ref(client, uid, key)
     open_ids = [r['id'] for r in rows if r['status'] == 'in_progress' and not r.get('deleted')]
     if len(open_ids) > 1:

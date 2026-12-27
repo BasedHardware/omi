@@ -17,10 +17,13 @@ from uuid import NAMESPACE_URL, uuid5
 from utils.conversations.v3.outline import utc
 
 FIELD = 'v3_refused_talks'
-# Ids remembered per owner, of conversations and of their recordings: about 8 KiB of the lease.
-LIMIT = 128
+# Ids remembered per owner, of conversations and of their recordings: about 6 KiB of the lease, which also has room for
+# full hold lists. Twice what can be held at a time.
+LIMIT = 64
 # Transient load mark: the refused talks in whose minutes the recording says something.
 MARK = '_v3_refused_talks'
+# ... and the deleted conversations that began where the recording starts to speak: {id: (when it began, the line)}.
+BEGAN = '_v3_deleted_began'
 FOREVER = datetime.max.replace(tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 
@@ -52,20 +55,43 @@ def waiting_lines(recording):
     return [(start, end) for start, end in lines(recording) if not any(a <= start and end <= b for a, b in placed)]
 
 
-def begun(uid, rows, recordings, gap):
-    """Where a waiting recording starts to speak after a silence in the middle of a planned card, by the id that this
-    start would give a card: a talk that began there was deleted if the id has a marker. The card has taken its words
-    with earlier speech, or those of a copy that begins a moment before."""
+def starts(recording, gap):
+    """The waiting lines with which the recording starts to speak after a silence. A conversation can have begun there."""
+    if recording.get('v3_pending') is not True:
+        return []
+    waiting, silent_since, found = set(waiting_lines(recording)), None, []
+    for start, end in sorted(lines(recording)) if waiting else ():
+        if (silent_since is None or start > silent_since + gap) and (start, end) in waiting:
+            found.append((start, end))
+        silent_since = max(silent_since or end, end)
+    return found
+
+
+def mark_begun(uid, recordings, started, cid, marker, near):
+    """Mark the recordings that start to speak within ``near`` of the start of a deleted conversation, which is a copy
+    of its first words by another clock. ``started``: ``starts`` by recording. Only a card that the builder made counts:
+    its marker says so, and the id of an older one does."""
+    began = utc(marker.get('created_at'))
+    if not (marker.get('v3_derived') or cid == str(uuid5(NAMESPACE_URL, f'v3:{uid}:{began.isoformat()}'))):
+        return
+    ended = utc(marker.get('finished_at'))
+    for rid, said in started.items():
+        # The mark of this conversation hides its words in the recording. What it says right after them is not deleted.
+        own = any(span.get('conversation_id') == cid for span in recordings[rid].get('deleted_spans') or ())
+        for line in said:
+            inside = line[0] == began or ended and began <= line[0] < ended
+            if inside if own else abs(line[0] - began) <= near:
+                recordings[rid].setdefault(BEGAN, {})[cid] = began, line
+
+
+def begun(rows, recordings, near):
+    """The deleted conversations whose first words a planned card takes with earlier speech, from a copy that begins a
+    moment before or after, or into a card the owner has: {id: {'start', 'recordings': those that start with it}}."""
     found = {}
-    for recording in recordings.values():
-        if recording.get('v3_pending') is not True:
-            continue
-        waiting, silent_since = set(waiting_lines(recording)), None
-        for start, end in sorted(lines(recording)) if waiting else ():
-            if (silent_since is None or start > silent_since + gap) and (start, end) in waiting:
-                if any(row['started_at'] < start <= row['finished_at'] for row in rows):
-                    found[str(uuid5(NAMESPACE_URL, f'v3:{uid}:{start.isoformat()}'))] = start
-            silent_since = max(silent_since or end, end)
+    for rid, recording in recordings.items():
+        for cid, (began, (start, end)) in (recording.get(BEGAN) or {}).items():
+            if any(row['started_at'] - near <= end and start <= row['finished_at'] for row in rows):
+                found.setdefault(cid, {'start': began, 'recordings': []})['recordings'].append(rid)
     return found
 
 
@@ -91,7 +117,9 @@ def refusal(markers, rows, existing, recordings, *, begins, sources, gap):
     said = {rid: waiting_lines(waiting[rid]) for rid in order}
     refused = {}
     for cid, marker in markers.items():
-        silent = set()  # Recordings behind the card that say nothing that has a time.
+        # Recordings that wait with it whatever they say in its minutes: they start with it by another clock, or stand
+        # behind the card and say nothing that has a time.
+        part = set((begins.get(cid) or {}).get('recordings', ()))
         if cid in existing:
             continue
         if cid in remembered:
@@ -99,18 +127,17 @@ def refusal(markers, rows, existing, recordings, *, begins, sources, gap):
         elif cid in planned:
             row = planned[cid]
             talk = _bounded(marker, row['started_at'], row['finished_at'])
-            silent = {rid for rid in sources(row) & waiting.keys() if not lines(waiting[rid])}
+            part |= {rid for rid in sources(row) & waiting.keys() if not lines(waiting[rid])}
         elif cid in begins:
-            start = begins[cid]
-            # A recording that speaks just before the talk began was not a part of it.
-            before = lambda rid: any(a < start <= b + gap for a, b in lines(waiting[rid]))
-            part = [said[rid] for rid in order if not before(rid)]
-            talk = _bounded(marker, start, follow(start, part, gap, FOREVER))
+            start = begins[cid]['start']
+            # Another recording that speaks just before the talk began was not a part of it.
+            before = lambda rid: rid not in part and any(a < start <= b + gap for a, b in lines(waiting[rid]))
+            talk = _bounded(marker, start, follow(start, [said[rid] for rid in order if not before(rid)], gap, FOREVER))
         else:
             continue
         refused[cid] = {
             **{name: talk[name] for name in ('start', 'end', 'over')},
-            'recordings': [rid for rid in order if rid in silent or _speaks(said[rid], talk)],
+            'recordings': [rid for rid in order if rid in part or _speaks(said[rid], talk)],
         }
     return refused
 

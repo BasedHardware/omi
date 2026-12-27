@@ -43,7 +43,7 @@ def refusal(rows, recordings, marker=None, existing=(), begins=None):
         rows,
         dict.fromkeys(existing),
         recordings,
-        begins=begins or {},
+        begins={cid: {'start': at(start), 'recordings': rids} for cid, (start, rids) in (begins or {}).items()},
         sources=store._direct_documents,
         gap=timedelta(minutes=5),
     )
@@ -87,7 +87,7 @@ def test_the_marker_tells_where_the_deleted_conversation_ended(marker, end, wait
 
 def test_a_talk_behind_other_speech_goes_on_with_what_followed_it_then():
     said = saying(e=[(-60, -50), (25, 28), (45, 90)], a=[(0, 9)], b=[(20, 40)], late=[(341, 350)])
-    rows, begins = [card('n', -60, 350, e=(-60, 90), a=(0, 9), b=(20, 40), late=(341, 350))], {'dead': at(0)}
+    rows, begins = [card('n', -60, 350, e=(-60, 90), a=(0, 9), b=(20, 40), late=(341, 350))], {'dead': (0, ['a'])}
     # e speaks just before the talk began, so it was no part of it. What it says in the minutes waits all the same.
     assert refusal(rows, said, begins=begins) == (0, 40, ['e', 'a', 'b'])
     said['late'] = saying(late=[(340, 350)])['late']
@@ -133,58 +133,110 @@ def test_a_refusal_is_pinned_only_when_new_cards_alone_explain_it(markers, head,
     assert error.refused.keys() == markers - {'neighbour', 'stored'}
 
 
+def test_a_recording_that_starts_with_the_talk_by_another_clock_is_a_part_of_it():
+    """Its first line is before the talk began, or after all that the talk said."""
+    rows, begins = [card('n', -60, 350, e=(-60, -50), a=(0, 9), z=(-3, 40))], {'dead': (0, ['a', 'z', 'y'])}
+    said = saying(e=[(-60, -50)], a=[(0, 9)], z=[(-3, 6), (30, 40)], y=[(9, 12)])
+    assert refusal(rows, said, begins=begins) == (0, 40, ['z', 'a', 'y'])
+    assert refusal(rows, said, {'finished_at': at(9)}, begins=begins) == (0, 9, ['z', 'a', 'y'])
+    begins['dead'][1].remove('z')  # Without that it is speech from before.
+    assert refusal(rows, said, begins=begins) == (0, 12, ['z', 'a', 'y'])
+    said['a'][refused_talks.MARK] = {'dead': {'start': at(0), 'end': at(9), 'since': AT, 'recordings': ['a']}}
+    assert refusal(rows, said, begins=begins) == (0, 9, ['z', 'a', 'y'])
+
+
+GAP, NEAR = timedelta(minutes=5), timedelta(seconds=10)
+
+
 @pytest.mark.parametrize(
     'case, starts',
     [
-        ('beside earlier speech', [0]),
-        ('left out for a copy', [0]),
+        ('one line', [0]),
         ('two talks', [0, 400]),
-        ('two talks on two cards', [0]),
         ('no silence between them', [0]),
-        ('the card begins with it', []),
-        ('on no planned card', []),
-        ('after the card', []),
-        ('at the end of the card', [0]),
         ('goes on with what is on a card', []),
         ('begins again after what is on a card', [400]),
         ('landed', []),
         ('hidden by a mark', []),
         ('hidden by a mark, then goes on', [20]),
         ('hidden by a mark in part', []),
-        ('a short line inside a long one', [0]),
+        ('a short line inside a long one', [0, 791]),
     ],
 )
-def test_a_talk_that_starts_inside_a_planned_card_is_looked_up(case, starts):
+def test_a_recording_starts_to_speak_after_a_silence(case, starts):
     lines = {
         'two talks': [(0, 9), (400, 410)],
-        'two talks on two cards': [(0, 9), (400, 410)],
         'no silence between them': [(0, 9), (309, 320), (15, 20)],
         'goes on with what is on a card': [(0, 9), (20, 30)],
         'begins again after what is on a card': [(0, 9), (400, 410)],
         'hidden by a mark, then goes on': [(0, 9), (20, 30)],
-        'a short line inside a long one': [(0, 200), (10, 20), (480, 490)],
+        'a short line inside a long one': [(0, 200), (10, 20), (480, 490), (791, 800)],
     }.get(case, [(0, 9)])
-    recordings = saying(e=[(-60, -50)], a=lines)
-    rows = [card('n', -60, 500, e=(-60, -50), a=(0, 500))]
-    if case == 'left out for a copy':
-        rows, recordings['e'] = [card('n', -1, 8, e=(-1, 8))], saying(e=[(-1, 8)])['e']
-    elif case == 'two talks on two cards':
-        rows = [card('n', -60, 9, a=(0, 9)), card('m', 400, 410, a=(400, 410))]
-    elif case == 'the card begins with it':
-        rows = [card('n', 0, 9, a=(0, 9))]
-    elif case == 'on no planned card':
-        rows = [card('n', 900, 990, e=(900, 990))]
-    elif case in ('after the card', 'at the end of the card'):
-        rows = [card('n', -60, 0 if 'end' in case else -50, e=(-60, -50))]
-    elif 'on a card' in case:
-        recordings['a']['claims'] = [{'conversation_id': 'x', 'start': at(0), 'end': at(9)}]
+    recording = saying(a=lines)['a']
+    if 'on a card' in case:
+        recording['claims'] = [{'conversation_id': 'x', 'start': at(0), 'end': at(9)}]
     elif case == 'landed':
-        recordings['a']['v3_pending'] = False
+        recording['v3_pending'] = False
     elif case.startswith('hidden'):
         begins = at(5 if 'in part' in case else 0)
-        recordings['a']['deleted_spans'] = [{'conversation_id': 'x', 'start': begins, 'end': at(9)}]
-    ids = {str(uuid5(NAMESPACE_URL, f'v3:u:{at(start).isoformat()}')): at(start) for start in starts}
-    assert refused_talks.begun('u', rows, recordings, timedelta(minutes=5)) == ids
+        recording['deleted_spans'] = [{'conversation_id': 'x', 'start': begins, 'end': at(9)}]
+    assert [start for start, _ in refused_talks.starts(recording, GAP)] == [at(start) for start in starts]
+
+
+def id_of(seconds):
+    return str(uuid5(NAMESPACE_URL, f'v3:u:{at(seconds).isoformat()}'))
+
+
+@pytest.mark.parametrize(
+    'said, marker, mark, found',
+    [
+        (0, {}, None, True),
+        (10, {}, None, True),
+        (-10, {}, None, True),
+        (11, {}, None, False),
+        (-11, {}, None, False),
+        (0, {'conversation_id': 'moved'}, None, False),  # Not a card of the builder, as far as anyone can tell.
+        (0, {'conversation_id': 'moved', 'v3_derived': True}, None, True),
+        (5, {}, 'dead', False),  # What the recording says right after its own deleted words.
+        (-5, {}, 'dead', False),
+        (0, {}, 'dead', True),
+        (5, {'finished_at': 9}, 'dead', True),  # The mark is not complete.
+        (9, {'finished_at': 9}, 'dead', False),
+        (5, {}, 'another', True),
+    ],
+)
+def test_a_recording_that_starts_when_a_deleted_conversation_began_is_marked(said, marker, mark, found):
+    recordings = saying(a=[(said, said + 5)], landed=[(0, 5)])
+    if mark:
+        recordings['a']['deleted_spans'] = [{'conversation_id': mark, 'start': at(-90), 'end': at(-80)}]
+        recordings['a']['deleted_spans'][0]['conversation_id'] = id_of(0) if mark == 'dead' else mark
+    marker = {name: at(value) if type(value) is int else value for name, value in marker.items()}
+    cid = marker.pop('conversation_id', id_of(0))
+    started = {rid: lines for rid, row in recordings.items() if (lines := refused_talks.starts(row, GAP))}
+    refused_talks.mark_begun('u', recordings, started, cid, {'created_at': at(0), **marker}, NEAR)
+    line = (at(said), at(said + 5))
+    assert recordings['a'].get(refused_talks.BEGAN) == ({cid: (at(0), line)} if found else None)
+    assert refused_talks.BEGAN not in recordings['landed']
+
+
+@pytest.mark.parametrize(
+    'start, end, found',
+    [
+        (-60, 90, True),
+        (0, 9, True),
+        (19, 90, True),  # The words are left out for a copy that begins ten seconds after they end.
+        (20, 90, False),
+        (-60, 0, True),
+        (-60, -1, False),
+    ],
+)
+def test_only_a_card_of_that_time_is_asked_about_the_deleted_conversation(start, end, found):
+    recordings = {**saying(a=[(0, 9)], b=[(0, 9)], c=[(0, 9)]), 'd': {}}
+    for rid in 'ab':
+        recordings[rid][refused_talks.BEGAN] = {'dead': (at(1), (at(0), at(9)))}
+    rows = [card('far', 5000, 5090, x=(5000, 5090)), card('n', start, end, a=(start, end))]
+    expected = {'dead': {'start': at(1), 'recordings': ['a', 'b']}} if found else {}
+    assert refused_talks.begun(rows, recordings, NEAR) == expected
 
 
 @pytest.mark.parametrize(
@@ -212,13 +264,14 @@ def test_what_a_pass_did_not_load_belongs_to_the_talk_it_goes_on_with(said, end,
 
 def test_the_rest_of_a_talk_is_read_in_pages_without_what_the_pass_had(real, monkeypatch):
     monkeypatch.setattr(store, 'HEAD_PEERS_LIMIT', 2)
-    monkeypatch.setattr(store, 'WHOLE_TALK_PAGES', 5)
     for rid, start in {'n0': 11, 'n1': 12, 'n2': 13, 'n3': 14, 'b': 200, 'd': 450, 'x': 800, 'y': -1300}.items():
         recording(real.rows, rid, start, [(0, 'something else')])
     recording(real.rows, 'earlier', -600, [(0, 'something else'), (605, 'and in the minutes too')])
     recording(real.rows, 'shown', 15, [(0, 'something else')], claims=[claim('live', at(15), 10)])
     loaded, talks = frozenset(('a', 'n1', 'n2', 'n3')), talk_of('a', end=10)
     look = lambda known={}: store._whole_talks(real.strict, 'u', talks, loaded, known)
+    assert look()['dead'] == {**talks['dead'], 'end': at(210), 'recordings': ['a', 'earlier', 'n0', 'b']}  # Four reads.
+    monkeypatch.setattr(store, 'WHOLE_TALK_PAGES', 5)
     assert look()['dead'] == {**talks['dead'], 'end': at(460), 'recordings': ['a', 'earlier', 'n0', 'b', 'd']}
     assert look({'dead': {}}) == talks  # Known already.
     monkeypatch.setattr(store, 'WHOLE_TALK_PAGES', 1)
@@ -270,7 +323,8 @@ def test_what_is_remembered_keeps_its_first_minutes_and_stays_bounded():
     assert len(large['new']['recordings']) == refused_talks.LIMIT - 1 and list(large) == ['new']
 
 
-def test_a_lease_has_room_for_all_that_is_remembered():
+def test_a_lease_has_room_for_all_that_is_remembered_beside_full_hold_lists():
+    """The outline cache leaves 16 KiB of the lease free, and both can fill up before it is saved again."""
     from utils.firestore_document_size import estimate_firestore_document_bytes as size
 
     ids = [f'{number:036d}' for number in range(refused_talks.LIMIT)]
@@ -278,10 +332,16 @@ def test_a_lease_has_room_for_all_that_is_remembered():
         None, {k: v for cid in ids for k, v in talk_of(cid, cid=cid).items()}, frozenset(), at(0)
     )
     few = refused_talks.merged(None, talk_of(*ids, cid=ids[0]), frozenset(), at(0))
+    listed = [f'{number:036d}' for number in range(store.SIZE_QUARANTINE_MAX)]
+    holds = {
+        store.SIZE_QUARANTINE_FIELD: listed,
+        store.SIZE_QUARANTINE_AT_FIELD: dict.fromkeys(listed, at(0)),
+        store.SET_ASIDE_REASON_FIELD: dict.fromkeys(listed, max(store.HEAD_SET_ASIDE_REASONS, key=len)),
+    }
     for talks in (many, few):
         for talk in talks.values():
             talk['counted'] = at(0)
-        assert size({refused_talks.FIELD: talks}, 'users/u/conversation_v3_leases/builder') < 12 * 1024
+        assert size({refused_talks.FIELD: talks, **holds}, 'users/u/conversation_v3_leases/builder') < 16 * 1024
 
 
 def test_a_long_wait_is_told_once_a_day():

@@ -4,7 +4,6 @@ from copy import deepcopy
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
-from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 from google.api_core.exceptions import Aborted, InvalidArgument
@@ -12,7 +11,7 @@ from google.cloud.firestore_v1 import _helpers
 
 from database import conversation_tombstones, conversations_v3 as store, home_feed_writer, memories
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
-from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, preview_wakes, service
+from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, preview_wakes, refused_talks, service
 from utils.observability import queue_flow_transaction
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
@@ -173,12 +172,12 @@ def test_a_rebuild_takes_in_what_the_old_conversation_had(deleted, unlinked, how
 
 @pytest.mark.parametrize('key', ['builder', 'backfill-builder'])
 def test_only_the_live_builder_looks_for_deleted_talks_inside_its_cards(strict, unlinked, key):
-    """A rebuild gives old conversations their v3 form. The ids it would look for name none of them."""
+    """A rebuild gives old conversations their v3 form, and does not ask what was deleted beside them."""
     del strict.rows[MARKER]
     began = AT + timedelta(seconds=30)
-    said = [{'text': 'words', 'start': 0, 'end': 5}]
-    strict.rows[R] = {**RECORDING, 'started_at': began, 'transcript_segments': said}
-    strict.rows[MARKER[:-1] + (str(uuid5(NAMESPACE_URL, f'v3:synthetic:{began.isoformat()}')),)] = {}
+    line = began, began + timedelta(seconds=5)
+    strict.rows[R] = {**RECORDING, 'started_at': began, refused_talks.BEGAN: {'dead': (began, line)}}
+    strict.rows[MARKER[:-1] + ('dead',)] = {}
     planned = card(finished_at=AT + timedelta(seconds=60), backfilled=key != 'builder')
     if key == 'builder':
         with pytest.raises(Conflict, match='^target_deleted$'):

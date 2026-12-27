@@ -60,7 +60,7 @@ def delete_conversation(rows, seconds=0):
     """The owner deleted the conversation that began here: its card is gone and its marker stays."""
     start = AT + timedelta(seconds=seconds)
     cid = str(uuid5(NAMESPACE_URL, f'v3:u:{start.isoformat()}'))
-    rows[MARKERS + cid] = {'conversation_id': cid}
+    rows[MARKERS + cid] = {'conversation_id': cid, 'created_at': start}
     return cid
 
 
@@ -173,7 +173,7 @@ async def test_two_deleted_talks_are_held_one_after_the_other(real):
     assert await service.reconcile('u') == 'committed' and cards(real.rows) == [('c',)]
 
 
-@pytest.mark.parametrize('case', ['recording', 'claimed', 'full', 'edited'])
+@pytest.mark.parametrize('case', ['recording', 'full', 'edited'])
 async def test_when_the_recordings_of_the_talk_are_not_certain_nothing_is_released(
     real, budget_group, monkeypatch, case
 ):
@@ -181,10 +181,6 @@ async def test_when_the_recordings_of_the_talk_are_not_certain_nothing_is_releas
     delete_conversation(real.rows)
     if case == 'recording':  # Still going on: its end is not known.
         recording(real.rows, 'e', 45, status='in_progress')
-    elif case == 'claimed':  # b is also on a conversation the owner has.
-        start = AT + timedelta(seconds=35)
-        real.rows[C + 'b']['claims'] = [claim('live', start, 5)]
-        real.rows[C + 'live'] = derived('live', start, 5, ['b'])
     elif case == 'full':
         monkeypatch.setattr(store, 'HEAD_SET_ASIDE_MAX', 1)
     else:
@@ -372,7 +368,7 @@ def card(cid, start, end, **spans):
     [
         ('both wait', 'overlap', ('b',)),
         ('one is gone', 'unproven', ()),
-        ('one is on a card', 'unproven', ()),
+        ('one is on a card', 'overlap', ('b',)),
         ('one has just changed', 'unproven', ()),
         ('one is still going on', 'unproven', ()),
         ('one landed', 'unproven', ()),

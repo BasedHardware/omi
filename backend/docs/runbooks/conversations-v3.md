@@ -564,22 +564,27 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   same way it is set aside on that attempt. Heads take at most 32 of the 64 slots. The skips and the
   pruning are the size quarantine's.
 - **Deleted target.** A `target_deleted` park is set aside the same way when every tombstoned id it met is a card this
-  plan would make. All pending recordings that say something in the minutes of the earliest refused conversation (or of
-  one that shares a recording with it) are held together, one head slot each. All or none: one that is still going on, is
-  on a card, is unreadable or was edited in the last 75 minutes leaves the owner parked. Everything else is planned
-  without them. Held recordings stay pending. The allowlist does not apply, nor does `pulled_back`. A later recording
-  that speaks in the same minutes is refused by itself and joins them after five parks over 75 minutes. A set-aside
-  clears the backoff so the next seed runs on the post-park wake.
+  plan would make. All pending recordings that say something in the minutes of the earliest refused conversation (or
+  of one that shares a recording with it) are held together, one head slot each, also when other words of theirs are
+  on a card. All or none: one that is still going on, is unreadable or was edited in the last 75 minutes leaves the
+  owner parked. Everything else is planned without them. Held recordings stay pending. The allowlist does not apply,
+  nor does `pulled_back`. A later recording that speaks in the same minutes is refused by itself and joins them after
+  five parks over 75 minutes. A set-aside clears the backoff so the next seed runs on the post-park wake.
 - **Refused conversations.** Each `target_deleted` park writes `v3_refused_talks` on the builder lease: per deleted
-  conversation its minutes, the first refusal and the pending recordings that speak in them, at most 128 ids. The minutes
-  start with the refused card and end where the deletion marker says the conversation ended (markers written since
-  Dec 27 2026), else with the refused card, at the latest when it was deleted; they do not change later. A deletion
-  marker stops one id, and the same words planned with another first line have another id. So a commit is also refused
-  when a card under any other id would newly take what any recording says in those minutes, for as long as the marker
-  stands and one of the listed recordings waits. Words that `deleted_spans` cover do not count, nor do minutes the card
-  already has. Speech at other times is planned as usual. A conversation that would start in the middle of a planned
-  card is looked up by that start too, so its words do not enter a neighbour from the first pass on. Entries exist from
-  the first refusal after this deploy on.
+  conversation its minutes, the first refusal and the pending recordings that speak in them, at most 64 ids, beyond
+  which the entries refused longest ago go. The minutes start with the refused card and end where the deletion marker
+  says the conversation ended (markers written since Dec 27 2026), else with the refused card, at the latest when it
+  was deleted; they do not change later. A deletion marker stops one id, and the same words planned with another first
+  line have another id. So a commit is also refused when a card under any other id would newly take what any recording
+  says in those minutes, for as long as the marker stands and one of the listed recordings waits. Words that
+  `deleted_spans` cover do not count, nor do minutes the card already has. Speech at other times is planned as usual.
+  Entries exist from the first refusal after this deploy on.
+- **Deleted starts.** A load also reads `deleted_conversations` by `created_at`, ten seconds around each time at which
+  a waiting recording starts to speak after a silence: one query per pass, none when nothing new starts, further pages
+  of 32 only when more was deleted there. A card that the builder made (`v3_derived`, or its id is the one of that
+  start) and that began there is then looked up by the save too, so that its words enter no neighbour from the first
+  pass on, also when another device heard them a moment earlier or later. A recording whose `deleted_spans` name that
+  conversation counts only inside its minutes.
 - **Long waits.** A deleted conversation refused again two days or more after its first refusal counts its waiting
   recordings once a day in `omi_conversations_v3_deleted_talk_waits_total{sound}`, and one warning line
   `event=v3_deleted_talk_waits` gives the number of recordings, the days and `sound_days_left`. `sound` is `kept` when

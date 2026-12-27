@@ -223,7 +223,7 @@ BODY_DIGEST = {
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3._whole_talks': '0ee544e2e30623d555de89943391c155bfb5d5d65530a23c368b36b1e87d8776',
     'database.conversations_v3.record_blocked': '6f58491b84b9b6b50f5bc57bfda143b8ed2dc1a2d20ecb7d716bc92168c1b66e',
-    'database.conversations_v3.commit_projection': '0affaa817bb10f62ad31ac2afa2dd3133bae60916d4b40f14770a53ce106f955',
+    'database.conversations_v3.commit_projection': '28784326fa52db258f974c670842e942dad42d77f66c0c79179fd2fcceec0a3a',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
@@ -4484,7 +4484,7 @@ for entry in (
         'A target_deleted refusal also names, from the plan and the tombstone reads it already made, the deleted '
         'conversations and the waiting recordings that speak in their minutes (Conflict.refused, Conflict.head). '
         'Re-reviewed 2026-12-26: the same transactional BatchGet of tombstones takes the ids of remembered refused '
-        'conversations and of starts inside a planned card; point documents only. '
+        'conversations and of the deleted conversations that _mark_deleted_starts found at load; point documents only. '
         'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query. '
         'Re-reviewed 2026-12-12: failed first splits reuse inline sizes for quarantine without additional reads. '
         'SCA-2520 prepares claim growth from the fenced source snapshot and writes immutable parts by digest. '
