@@ -11,7 +11,7 @@
     {
       "file": "002-mobile-ios-home-after-light.png",
       "platform": "mobile-ios",
-      "description": "iOS Home after, light mode. Update it to keep Omi Pro during grace.",
+      "description": "iOS Home after, light mode. Update it to keep Omi Pro during grace. Notice above Listening.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -25,7 +25,7 @@
     {
       "file": "004-mobile-ios-home-after-dark.png",
       "platform": "mobile-ios",
-      "description": "iOS Home after, dark mode. Update it to keep Omi Pro during grace.",
+      "description": "iOS Home after, dark mode. Update it to keep Omi Pro during grace. Notice above Listening.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -39,7 +39,7 @@
     {
       "file": "006-mobile-android-home-after-light.png",
       "platform": "mobile-android",
-      "description": "Google Play Home after, light mode. Neutral plan name without actions during grace.",
+      "description": "Google Play Home after, light mode. Neutral plan name without actions during grace. Notice above Listening.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -53,35 +53,35 @@
     {
       "file": "008-mobile-android-home-after-dark.png",
       "platform": "mobile-android",
-      "description": "Google Play Home after, dark mode. Neutral plan name without actions during grace.",
+      "description": "Google Play Home after, dark mode. Neutral plan name without actions during grace. Notice above Listening.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "009-mobile-ios-home-notice-before-light.png",
       "platform": "mobile-ios",
-      "description": "Home before the fix in light mode. Yearly payment notice only.",
+      "description": "iOS Home before, light mode. Scheduled monthly switch below Listening.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "010-mobile-ios-home-notice-after-light.png",
       "platform": "mobile-ios",
-      "description": "Home after the fix in light mode. Keep-plan wording followed by the full yearly payment notice.",
+      "description": "iOS Home after, light mode. Scheduled monthly switch above Listening.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "011-mobile-ios-home-notice-before-dark.png",
       "platform": "mobile-ios",
-      "description": "Home before the fix in dark mode. Yearly payment notice only.",
+      "description": "iOS Home before, dark mode. Scheduled monthly switch below Listening.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "012-mobile-ios-home-notice-after-dark.png",
       "platform": "mobile-ios",
-      "description": "Home after the fix in dark mode. Keep-plan wording followed by the full yearly payment notice.",
+      "description": "iOS Home after, dark mode. Scheduled monthly switch above Listening.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -110,6 +110,13 @@
       "file": "016-mobile-ios-actions-notice-after-dark.png",
       "platform": "mobile-ios",
       "description": "Renewal action sheet after the fix in dark mode. Keep-plan wording followed by the full yearly payment notice.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "017-mobile-ios-home-notice-order.png",
+      "platform": "mobile-ios",
+      "description": "Home during recording with payment, phone recording, voice setup and review notices.",
       "captured_by": "agent",
       "source": "visual-audit"
     }
