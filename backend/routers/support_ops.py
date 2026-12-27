@@ -36,6 +36,7 @@ from utils.support import (
     dsar_export,
     early_recordings,
     held_uploads,
+    recovery,
     holds,
     retention,
     transcription_credit,
@@ -85,6 +86,7 @@ _COMMAND_ERRORS = (
     dsar_export.DsarExportError,
     retention.RetentionCheckError,
     held_uploads.HeldUploadError,
+    recovery.Refused,
     legal_holds.DestructiveOperationInProgress,
     legal_holds.LegalHoldActive,
     CancelDisabled,
@@ -795,4 +797,66 @@ def held_upload_cancel(
         held_uploads.cancel,
         apply=body.apply,
         attributes={'approval_id': approval_id},
+    )
+
+
+class RecoveryBody(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    apply: bool = False
+    preview: str | None = None
+
+
+@router.post('/recovery/{uid}/retry')
+def retry_upload(
+    uid: str,
+    body: RecoveryBody,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    return run_action(
+        caller,
+        operator,
+        'recovery retry',
+        {'uid': _uid(uid), 'action': 'retry', 'preview': body.preview},
+        recovery.recover,
+        apply=body.apply,
+    )
+
+
+class RestoreBody(RecoveryBody):
+    conversation: str
+    customer_consent: bool = False
+
+
+@router.post('/recovery/{uid}/restore')
+def restore_hidden(
+    uid: str,
+    body: RestoreBody,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    return run_action(
+        caller,
+        operator,
+        'recovery restore',
+        {'uid': _uid(uid), 'action': 'restore', **body.model_dump(exclude={'apply'})},
+        recovery.recover,
+        apply=body.apply,
+    )
+
+
+@router.get('/recovery/{uid}/storage/{segment}')
+def inspect_storage(
+    uid: str,
+    segment: str,
+    operation: str,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    return run_action(
+        caller,
+        operator,
+        'recovery storage',
+        {'uid': _uid(uid), 'action': 'storage', 'segment': segment, 'operation': operation},
+        recovery.recover,
     )

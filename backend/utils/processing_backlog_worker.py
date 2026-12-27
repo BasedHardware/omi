@@ -298,6 +298,7 @@ async def run(
     uid: str,
     *,
     continuation: bool = False,
+    expected_choice: str | None = None,
     max_items: int = PAGE,
     time_budget: float | None = None,
     observe: Any = None,
@@ -319,6 +320,10 @@ async def run(
     if not continuation and not await run_blocking(db_executor, cap_hold.recovery_cooldown, uid):
         return
     job = await run_blocking(db_executor, store.read, uid)
+    if expected_choice is not None and (
+        not is_active(job) or job.get('token') != expected_choice or job.get('automatic') is not False
+    ):
+        return
     # The kill switch stops a release already under way, before it can roll. Its holds stay held.
     if job.get('automatic') and not release_enabled():
         return

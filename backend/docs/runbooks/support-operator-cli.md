@@ -324,3 +324,21 @@ python scripts/support/ops.py --ticket T --actor A --reason R early-recordings u
 - A stopped `open` or `undo` can be run again; it goes on with what is left.
 
 How the servers treat these recordings: `backend/docs/listen_pusher_pipeline/changes/2026-12-26-recordings-before-pairing.md`.
+
+## Single-account recovery
+
+Use the existing authenticated operator and record the request on the private ticket.
+Run the command without write options first. For a permitted retry or restore, append
+`--preview ACTION_ID --apply` to the same command within ten minutes. Preview receipts
+bind the operator, requester, ticket, command and state and can be consumed once.
+A failed apply requires a fresh read before retrying.
+
+- `recovery retry UID` asks the normal worker to retry one step of an active, current-period,
+  customer-initiated Process choice. An attempted step does not confirm a transcript.
+  All allowance, admission and privacy checks still apply. This cannot open the provider gate.
+- `recovery restore UID CONVERSATION --customer-consent` requires the owner's explicit
+  request for that specific conversation on the ticket. This is limited to completed
+  private auto-discards. Never attest on behalf of someone who did not request restoration.
+- `recovery storage UID SEGMENT place|remove` inspects a generation-pinned held input.
+  This is a preview only. Use the reviewed retention procedure for storage changes.
+  The account legal hold commands do not substitute for an audio hold.

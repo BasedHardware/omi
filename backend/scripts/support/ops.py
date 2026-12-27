@@ -54,10 +54,20 @@ sys.path.insert(0, str(ROOT))
 from database import support_actions  # noqa: E402
 from utils.staging_fence import PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES  # noqa: E402
 from utils.support import account, dsar_export, holds, plan_correction, retention, transcription_credit  # noqa: E402
-from utils.support import deletion_requests, early_recordings, uploads  # noqa: E402
+from utils.support import deletion_requests, early_recordings, recovery, uploads  # noqa: E402
 
 Handler = Callable[[argparse.Namespace, support_actions.ActionContext, support_actions.ActionRecord], dict[str, Any]]
-MODULES = (holds, deletion_requests, retention, dsar_export, account, transcription_credit, early_recordings, uploads)
+MODULES = (
+    holds,
+    deletion_requests,
+    retention,
+    dsar_export,
+    account,
+    transcription_credit,
+    early_recordings,
+    recovery,
+    uploads,
+)
 
 
 def _adc_principal() -> str | None:

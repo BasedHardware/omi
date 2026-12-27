@@ -1051,3 +1051,32 @@ def test_uploads_gate_read_is_authenticated_and_audited_before_access(api, monke
     assert audit['command'] == 'uploads status'
     assert audit['outcome'] == 'succeeded'
     assert 'private' not in str(audit)
+
+
+@pytest.mark.parametrize(
+    'verb,payload', [('retry', {}), ('restore', {'conversation': 'private-id', 'customer_consent': True})]
+)
+def test_recovery_audit_and_explicit_preview(api, monkeypatch, verb, payload):
+    execute = Mock(return_value={'attempted': False})
+    monkeypatch.setattr(support_ops.recovery, 'recover', execute)
+    path = f'/v1/support/recovery/{UID}/{verb}'
+    assert api.client.post(path, json=payload).status_code == 401
+    assert _post(api, path, {**payload, 'apply': 'true'}).status_code == 422
+    api.audit.fail = True
+    assert _post(api, path, payload).status_code == 503
+    execute.assert_not_called()
+    api.audit.fail = False
+    assert _post(api, path, payload).json()['apply'] is False
+    assert execute.call_args.args[1].apply is False
+    assert 'private-id' not in str(api.audit.records())
+
+
+def test_storage_cannot_write(api, monkeypatch):
+    path = f'/v1/support/recovery/{UID}/storage/one'
+    execute = Mock(return_value={'state': 'present', 'apply_available': False})
+    monkeypatch.setattr(support_ops.recovery, 'recover', execute)
+    assert api.client.get(path).status_code == 401
+    assert _post(api, path, {'operation': 'remove', 'apply': True}).status_code == 405
+    execute.assert_not_called()
+    assert _get(api, path, operation='remove').json()['apply'] is False
+    assert execute.call_args.args[1].apply is False

@@ -249,3 +249,12 @@ succeeded`. Record the serving revision on the release issue (`SERVING:` line).
 - Stop all access at once: `gcloud run services remove-iam-policy-binding omi-support-api ... --member serviceAccount:support-operator@... --role roles/run.invoker`
   (the service then answers 403 to everyone), or `gcloud run services delete omi-support-api`.
 - The operator CLI (`scripts/support/ops.py`) keeps working throughout; it is the fallback path.
+
+## Single-account recovery
+
+Under the existing operator IAM and audit checks, the CLI recovery actions use
+`POST /v1/support/recovery/{uid}/retry`, `POST /v1/support/recovery/{uid}/restore`
+and `GET /v1/support/recovery/{uid}/storage/{segment}?operation=place|remove`.
+POST bodies default to dry run. Restore requires `conversation` and `customer_consent: true`.
+For a write repeat the same request with `apply: true` and `preview` equal to the dry run action ID.
+Storage only reports metadata. See [single-account recovery](support-operator-cli.md#single-account-recovery).

@@ -5189,17 +5189,23 @@ def discard_by_relevance(
 
 @overload
 def restore_conversation_from_discarded(
-    uid: str, conversation_id: str, *, return_snapshot: Literal[True]
+    uid: str, conversation_id: str, *, guard: Callable[[Any, Any], None] | None = None, return_snapshot: Literal[True]
 ) -> Optional[dict]: ...
 
 
 @overload
 def restore_conversation_from_discarded(
-    uid: str, conversation_id: str, *, return_snapshot: Literal[False] = ...
+    uid: str,
+    conversation_id: str,
+    *,
+    guard: Callable[[Any, Any], None] | None = None,
+    return_snapshot: Literal[False] = ...,
 ) -> bool: ...
 
 
-def restore_conversation_from_discarded(uid: str, conversation_id: str, *, return_snapshot: bool = False):
+def restore_conversation_from_discarded(
+    uid: str, conversation_id: str, *, guard: Callable[[Any, Any], None] | None = None, return_snapshot: bool = False
+):
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
 
@@ -5208,6 +5214,8 @@ def restore_conversation_from_discarded(uid: str, conversation_id: str, *, retur
         snapshot = conversation_ref.get(transaction=transaction)
         if not getattr(snapshot, 'exists', False):
             return False
+        if guard is not None:
+            guard(transaction, snapshot)
         current = snapshot.to_dict() or {}
         if is_soft_deleted(current):
             # Redirect tombstones reuse discarded=True for the indexed hide.

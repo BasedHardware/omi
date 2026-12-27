@@ -848,6 +848,19 @@
       "reviewed": "2026-11-18"
     },
     {
+      "site": "backend/utils/support/audio_protection.py",
+      "expression": "namespace + '_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Support operator / sync custody",
+      "unit": "one audited storage preview for one segment",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 100,
+      "basis": "planning-bound",
+      "source": "One masked point read of the supplied job id, planning for 100 manual previews daily.",
+      "reviewed": "2026-12-27",
+      "retention": "Read-only inspection of an existing job. No change to job or object lifecycle."
+    },
+    {
       "site": "backend/utils/support/uploads.py",
       "expression": "collection_name('sync_content_ledger')",
       "collection_pattern": "sync_content_ledger*",
