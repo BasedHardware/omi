@@ -19,14 +19,16 @@ import (
 )
 
 type betaVector struct {
-	Path      string `json:"path"`
-	Name      string `json:"name"`
-	Providers int    `json:"providers"`
-	Calls     int    `json:"calls"`
-	Headers   int    `json:"headers"`
-	Body      int    `json:"body"`
-	Docs      int    `json:"docs"`
-	Result    int    `json:"result"`
+	Cached    map[string]string `json:"cached"`
+	Down      bool              `json:"down"`
+	Path      string            `json:"path"`
+	Name      string            `json:"name"`
+	Providers int               `json:"providers"`
+	Calls     int               `json:"calls"`
+	Headers   int               `json:"headers"`
+	Body      int               `json:"body"`
+	Docs      int               `json:"docs"`
+	Result    int               `json:"result"`
 }
 
 type betaFixtures struct {
@@ -61,6 +63,10 @@ func (v betaFixtures) expand(t *testing.T, row betaVector) []byte {
 	for _, path := range v.Paths {
 		c.Given.Redis[key(path)] = "cached"
 	}
+	for path, value := range row.Cached {
+		c.Given.Redis[key(path)] = value
+	}
+	c.Given.RedisDown = row.Down
 	var deleted []string
 	if err := json.Unmarshal(result["deleted"], &deleted); err != nil {
 		t.Fatal(err)
@@ -68,6 +74,15 @@ func (v betaFixtures) expand(t *testing.T, row betaVector) []byte {
 	changes := map[string]any{}
 	for _, path := range deleted {
 		changes[key(path)] = nil
+	}
+	if raw, ok := result["written"]; ok {
+		var written map[string]any
+		if err := json.Unmarshal(raw, &written); err != nil {
+			t.Fatal(err)
+		}
+		for path, value := range written {
+			changes[key(path)] = value
+		}
 	}
 	c.When.Method = "POST"
 	c.When.Path = row.Path
@@ -128,13 +143,16 @@ func (v betaFixtures) source(t *testing.T, row betaVector) *githubreleases.Candi
 		t.Fatal(err)
 	}
 	token := "local-github"
-	if row.Name == "no_token" {
+	if strings.HasPrefix(row.Name, "no_token") {
 		token = ""
 	}
 	return githubreleases.NewCandidates(token, nil, localEvidence{target})
 }
 
-func TestDesktopBeta(t *testing.T) {
+func TestDesktopBeta(t *testing.T)      { replayBeta(t, "beta", 55) }
+func TestDesktopIncidents(t *testing.T) { replayBeta(t, "incidents", 60) }
+func replayBeta(t *testing.T, file string, count int) {
+	t.Helper()
 	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
 	if host == "" && os.Getenv("TEST_FIRESTORE_REQUIRED") != "1" {
 		t.Skip("run through scripts/with-firestore.sh")
@@ -144,8 +162,8 @@ func TestDesktopBeta(t *testing.T) {
 	}
 	redis := redistest.Open(t, os.Getenv)
 	var v betaFixtures
-	readPublisherCases(t, "beta", &v)
-	if len(v.Cases) != 55 {
+	readPublisherCases(t, file, &v)
+	if len(v.Cases) != count {
 		t.Fatalf("beta cases %d", len(v.Cases))
 	}
 	var pairs []string
@@ -159,7 +177,31 @@ func TestDesktopBeta(t *testing.T) {
 
 	for _, row := range v.Cases {
 		t.Run(row.Name, func(t *testing.T) {
-			replayOne(t, host, redis, v.expand(t, row), row.Path, publisherMount(v.source(t, row)), nil)
+			source := v.source(t, row)
+			mount := publisherMount(source)
+			if file == "incidents" {
+				mount = operatorMount(source)
+			}
+			replayOne(t, host, redis, v.expand(t, row), row.Path, mount, nil)
 		})
+	}
+}
+
+func betaCacheJSON(t *testing.T, changes map[string]any) {
+	t.Helper()
+	for key, value := range changes {
+		entry, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		text, ok := entry["value"].(string)
+		if !ok {
+			t.Fatalf("unexpected cache value for %s", key)
+		}
+		var body map[string]any
+		if err := json.Unmarshal([]byte(text), &body); err != nil {
+			t.Fatal(err)
+		}
+		entry["value"] = body
 	}
 }

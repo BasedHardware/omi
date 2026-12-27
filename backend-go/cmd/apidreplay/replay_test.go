@@ -65,6 +65,7 @@ type parityCase struct {
 }
 
 type outcome struct {
+	Cost           json.RawMessage   `json:"cost,omitempty"`
 	Status         int               `json:"status"`
 	Headers        map[string]string `json:"headers"`
 	Body           any               `json:"body"`
@@ -230,7 +231,11 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
 	diffKeyed(t, "document", opaqueTokens(in.mask(changed(t, before, after))), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
-	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
+	redisDiff := redisChanges(t, redisBefore, redisAfter)
+	if c.When.Path == "/v2/desktop/beta/breakglass" {
+		betaCacheJSON(t, redisDiff)
+	}
+	written := strings.ReplaceAll(compact(t, redisDiff), project, projectMark)
 	diffKeyed(t, "redis key", in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged), sameRedisEntry)
 	if t.Failed() {
 		t.Logf("shell log:\n%s", kit.Logs())

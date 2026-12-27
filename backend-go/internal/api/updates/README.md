@@ -75,7 +75,7 @@ The same full-mode unit binds reservation and candidate promotion to
 `desktop_beta_admission/control`, create and read `desktop_release_manifests`
 and read and update `desktop_update_channels/macos-beta`. Initial reservation
 creates the control document with promotion paused. An existing operator
-workflow must enable it. The operator routes remain on Python.
+workflow must enable it.
 
 Candidate promotion requires `GITHUB_TOKEN` for release and source evidence
 and access to GitHub release assets. `BETA_CANDIDATE_MAX_AGE_SECONDS` defaults
@@ -95,4 +95,42 @@ against loopback stubs and measures Firestore operations per request.
 scripts/with-firestore.sh scripts/with-redis.sh env PYTHONPATH="$PWD" \
   ../backend/.venv/bin/python internal/api/updates/rules/testdata/record_control.py
 scripts/with-firestore.sh scripts/with-redis.sh go test ./cmd/apidreplay -run TestDesktop
+```
+
+## Desktop release operators
+
+The full-mode `desktop-control` unit also accepts the `Secret-Key` header
+for `ADMIN_KEY` operators. Keep the unit out of deployed allowlists.
+The operations are global and have no account scope, list or paging options.
+
+Registration is blocked by TestRegisteredDeclarations. FastAPI combines
+required header and body validation before checking the operator key.
+Only the signed verifier receives the bounded request body in apix. It
+delegates the key check to AdminKey.Authenticate, while the route manifest
+expects the admin_key class itself. Resolve that contract in apix before
+enabling these routes.
+
+Use the same GitHub token, age setting, control and manifest grants as
+candidate promotion. Emergency rollout also downloads the two installers
+and verifies each digest. Grant Firestore read and create on
+`desktop_beta_breakglass_audits` and read, create and update on both
+`desktop_update_channels/macos-stable` and `desktop_update_channels/macos-beta`.
+No SQL grants or composite indexes are needed.
+
+Both servers read at most one document for admission, two for stable
+promotion and four for breakglass per transaction attempt. Invalid input
+can fail before the first read. Stable promotion and emergency rollout
+delete only the live pointer for the affected channel. Grant Redis DEL
+and, for rollback, EVAL with GET and SET on both live and last-good Beta
+keys. Rollback marks publication pending before commit. Retry with the
+same request ID and identical fields to refresh the cache from the audit.
+Stable retries return only declared pointer and backend observation fields.
+
+Refresh the three compressed fixtures from backend-go. The recorder uses
+the existing pointer vectors and a loopback GitHub stub.
+
+```sh
+scripts/with-firestore.sh scripts/with-redis.sh env PYTHONPATH="$PWD" \
+  ../backend/.venv/bin/python internal/api/updates/rules/testdata/record_operators.py
+scripts/with-firestore.sh scripts/with-redis.sh go test ./cmd/apidreplay -run 'Desktop(Stable|Incidents|Operator)'
 ```

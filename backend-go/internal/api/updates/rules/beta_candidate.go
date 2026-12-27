@@ -18,6 +18,7 @@ const (
 type Candidate struct {
 	tag, version, build, published string
 	metadata                       KeyValues
+	emergency                      bool
 	assets                         map[string]map[string]any
 }
 
@@ -30,12 +31,20 @@ func candidateTimestamp(raw string) bool {
 
 // PublishedCandidate requires a non-live macOS candidate within the configured admission window.
 func PublishedCandidate(tag string, release map[string]any, now time.Time, seconds int64) (Candidate, bool) {
+	return publishedCandidate(tag, release, now, seconds, false)
+}
+
+// EmergencyCandidate requires only the stable artifact set and its structural proof.
+func EmergencyCandidate(tag string, release map[string]any, now time.Time, seconds int64) (Candidate, bool) {
+	return publishedCandidate(tag, release, now, seconds, true)
+}
+func publishedCandidate(tag string, release map[string]any, now time.Time, seconds int64, emergency bool) (Candidate, bool) {
 	version, build, valid := macTag(tag, true)
 	if !valid || release["tag_name"] != tag || release["draft"] != false || release["prerelease"] != false {
 		return Candidate{}, false
 	}
 	metadata := ParseKeyValues(textOf(release["body"]))
-	if metadata.TextOr("channel", "") != "candidate" || !strings.EqualFold(metadata.TextOr("isLive", ""), "false") {
+	if !emergency && (metadata.TextOr("channel", "") != "candidate" || !strings.EqualFold(metadata.TextOr("isLive", ""), "false")) {
 		return Candidate{}, false
 	}
 	published := textOf(release["published_at"])
@@ -47,16 +56,19 @@ func PublishedCandidate(tag string, release map[string]any, now time.Time, secon
 	if elapsed > seconds || elapsed == seconds && now.Nanosecond() > t.Nanosecond() {
 		return Candidate{}, false
 	}
-	return Candidate{tag: tag, version: version, build: build, published: published, metadata: metadata}, true
+	return Candidate{emergency: emergency, tag: tag, version: version, build: build, published: published, metadata: metadata}, true
 }
 
-// BindAssets requires all six distinct assets at their canonical tag URLs.
+// BindAssets checks the distinct release assets at their canonical tag URLs.
 func (c *Candidate) BindAssets(raw any) bool {
 	rows, ok := raw.([]any)
 	if !ok {
 		return false
 	}
 	names := []string{"Omi.zip", "omi.dmg", "Omi.Beta.zip", "omi-beta.dmg", StableSmoke, BetaSmoke}
+	if c.emergency {
+		names = []string{"Omi.zip", "omi.dmg", StableSmoke}
+	}
 	c.assets = map[string]map[string]any{}
 	for _, row := range rows {
 		asset := objectOf(row)
@@ -93,17 +105,22 @@ func (c *Candidate) Digest(name string) string { return textOf(c.assets[name]["d
 
 // SignedManifest binds both installer identities to one merged source commit.
 func (c *Candidate) SignedManifest(source string, stable, beta []byte) (Manifest, bool) {
-	if !c.smoke(stable, source, false) || !c.smoke(beta, source, true) {
+	if !c.smoke(stable, source, false) || (!c.emergency && !c.smoke(beta, source, true)) {
 		return Manifest{}, false
 	}
 	signature := trimPy(c.metadata.TextOr("edSignature", ""))
 	build, ok := Generation(c.build)
-	if !ok || signature == "" || trimPy(c.metadata.TextOr("betaEdSignature", "")) == "" {
+	if !ok || signature == "" || (!c.emergency && trimPy(c.metadata.TextOr("betaEdSignature", "")) == "") {
 		return Manifest{}, false
 	}
 	tier, proof := tierSignedSmoke, BetaSmoke
 	changelog := c.metadata.Changelog
 	mandatory := slices.Contains([]string{"yes", "true", "1"}, strings.ToLower(c.metadata.TextOr("mandatory", "")))
+	if c.emergency {
+		tier, proof = tierEmergency, StableSmoke
+		changelog = []string{}
+		mandatory = false
+	}
 	const env = "desktop-backend-env-v1"
 	m, refused := ValidateManifest(map[string]any{
 		"schema_version": 1, "release_id": c.tag, "platform": "macos", "version": c.version, "build_number": build, "app_source_sha": source,
@@ -143,7 +160,7 @@ func (c *Candidate) smoke(raw []byte, source string, beta bool) bool {
 	if beta && !callbackValid(objectOf(result["notification_callback_canary"]), bundle) {
 		return false
 	}
-	return artifactsMatch(result["artifacts"], c.Digest(zip), c.Digest(dmg))
+	return c.emergency || artifactsMatch(result["artifacts"], c.Digest(zip), c.Digest(dmg))
 }
 
 func passedChecks(raw any, beta bool) bool {
