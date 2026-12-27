@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, List, Literal
 
-from pydantic import BaseModel, Field, model_serializer
+from pydantic import BaseModel, Field, field_validator, model_serializer
 
 from config.plan_catalog import PlanType
 
@@ -444,3 +444,17 @@ class UserSubscriptionResponse(BaseModel):
         if data.get('free_minutes_warning') is None:
             data.pop('free_minutes_warning', None)
         return data
+
+
+class AIUserProfileResponse(BaseModel):
+    profile_text: str | None = None
+    generated_at: Optional[str] = None
+    data_sources_used: int | None = None
+    source: Optional[str] = None
+    refreshed_at: Optional[str] = None
+
+    @field_validator('generated_at', mode='before')
+    @classmethod
+    def legacy_generated_at(cls, value: object) -> object:
+        # Older desktop profiles stored a Firestore Timestamp instead of an ISO string.
+        return value.isoformat() if isinstance(value, datetime) else value
