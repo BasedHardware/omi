@@ -103,6 +103,15 @@ POST_WINDOW_PENDING_OBSERVED_AT = Gauge(
     'Unix time of the last successful delayed erasure count by phase',
     ['phase'],
 )
+POST_WINDOW_FUTURE_STARTS = Gauge(
+    'omi_batch_pipeline_privacy_post_window_future_starts',
+    'Delayed erasure jobs with a start more than ten minutes in the future',
+)
+POST_WINDOW_FUTURE_STARTS.set(float('nan'))
+POST_WINDOW_FUTURE_STARTS_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_future_starts_observed_at_seconds',
+    'Unix time of the last successful count of delayed erasure jobs with future starts',
+)
 POST_WINDOW_OVERDUE = Gauge(
     'omi_batch_pipeline_privacy_post_window_overdue_seconds',
     'How far the oldest delayed conversation erasure is past its planned time, 0 when none is; '
@@ -254,6 +263,11 @@ def observe_post_window_pending(collection, schedule_field: str, phase: str) -> 
         POST_WINDOW_PENDING_OBSERVED_AT.labels(phase).set(time.time())
     except (google_errors.GoogleAPICallError, TimeoutError, IndexError, TypeError, ValueError, AttributeError) as error:
         logger.warning('delayed privacy backlog count unavailable phase=%s error_type=%s', phase, type(error).__name__)
+
+
+def observe_post_window_future_starts(count: int) -> None:
+    POST_WINDOW_FUTURE_STARTS.set(count)
+    POST_WINDOW_FUTURE_STARTS_OBSERVED_AT.set(time.time())
 
 
 def observe_post_window_overdue(seconds: float) -> None:
