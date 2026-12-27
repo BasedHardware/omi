@@ -111,10 +111,9 @@ async def test_cancelled_split_finishes_removal_even_for_late_commit(monkeypatch
     task = asyncio.create_task(controller._rotate_recording(current))
     try:
         await asyncio.wait_for(blocked.wait(), timeout=2)
-        task.cancel()
-        if stage == 'create' or not task.done():
-            with pytest.raises(asyncio.CancelledError):
-                await asyncio.wait_for(task, timeout=1)
+        assert task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=1)
     finally:
         release.set()
         await finish_cleanup()
@@ -126,7 +125,7 @@ async def test_cancelled_split_finishes_removal_even_for_late_commit(monkeypatch
 
 @pytest.mark.parametrize('binding', ['existing', 'adopted', 'not_created'])
 async def test_binding_is_not_proof_this_call_created_the_row(monkeypatch, binding):
-    controller, current, _, calls, written, harness = await reject(monkeypatch)
+    controller, current, _, calls, _, harness = await reject(monkeypatch)
     call = controller.host.persistence.call
 
     async def rebound(fn, *args, **kwargs):
@@ -208,8 +207,8 @@ async def test_returning_phone_gets_answer_during_failed_timeout_split(monkeypat
         return await call(fn, *args, **kwargs)
 
     host.wait = wait
-    controller._read_lifecycle_row = read
-    controller._lifecycle_plan = first_split
+    monkeypatch.setattr(controller, '_read_lifecycle_row', read)
+    monkeypatch.setattr(controller, '_lifecycle_plan', first_split)
     host.persistence.call = delay
     try:
         await asyncio.wait_for(controller.lifecycle_loop(), timeout=4)

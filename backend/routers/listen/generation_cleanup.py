@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Coroutine
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Coroutine
 
 from database.server_batch_audio import close_server_batch_audio
 from utils.conversations import lifecycle
@@ -14,7 +15,18 @@ from utils.observability.recording_rotation import record_rotation
 logger = logging.getLogger(__name__)
 
 
-async def discard(controller: Any, cid: str, sid: str) -> None:
+async def _schedule(work: Coroutine[Any, Any, None], *, wait: bool) -> None:
+    cleanup = start_background_task(work, name='listen_rejected_generations', finish_on_shutdown=True)
+    if wait:
+        # A fast failure can finish cleanup before returning. A slow one must leave time for handover.
+        await asyncio.wait([cleanup], timeout=1)
+
+
+async def discard(controller: Any, cid: str, sid: str, *, wait: bool = True) -> None:
+    await _schedule(_discard(controller, cid, sid), wait=wait)
+
+
+async def _discard(controller: Any, cid: str, sid: str) -> None:
     """Publish the close barrier first. The transaction still decides whether the row is empty."""
     host = controller.host
     if host.state.current_conversation_id == cid:
@@ -31,10 +43,10 @@ async def discard(controller: Any, cid: str, sid: str) -> None:
         logger.warning('event=v3_recording_rotation outcome=successor_cleanup_failed type=%s', type(error).__name__)
     controller._batch_producer_tokens.pop(cid, None)
     if not deleted:
-        kept()
+        _kept()
 
 
-def kept() -> None:
+def _kept() -> None:
     record_rotation('successor_kept')
     logger.warning('event=v3_recording_rotation outcome=successor_kept')
 
@@ -58,26 +70,37 @@ class GenerationCleanup:
         # Never time out a producer claim or a continuation pointer transaction.
         self.deadline.reschedule(None)
 
-    async def finish(self, *, restore_bindings: bool, failed: bool) -> None:
-        if not self.pending:
-            return
-        # A failed split still needs all bindings for its Redis restore decision.
-        if not restore_bindings:
-            for cid in self.pending:
-                self.controller.host.recording_session_ids_by_conversation.pop(cid, None)
-        cleanup = start_background_task(self._discard(), name='listen_rejected_generations', finish_on_shutdown=True)
-        if failed:
-            # Give a fast cleanup a chance to finish. Neither slow storage nor a socket cancellation
-            # may hold up the next lifecycle poll or cancel the independent cleanup.
-            await asyncio.wait([cleanup], timeout=1)
-
-    async def _discard(self) -> None:
+    async def discard_pending(self) -> None:
         for cid, (sid, task) in self.pending.items():
             try:
                 created = await task
             except Exception:
                 # No confirmed create. Never try to infer ownership from a binding or an ambiguous write.
-                kept()
+                _kept()
                 continue
             if created:
-                await discard(self.controller, cid, sid)
+                await _discard(self.controller, cid, sid)
+
+
+@asynccontextmanager
+async def generation_cleanup(
+    controller: Any, previous_id: str | None, *, wrapped: bool
+) -> AsyncIterator[GenerationCleanup]:
+    # A holder must get back to its five-second poll before the returning phone stops waiting.
+    budget = 2 if wrapped and previous_id and controller.batch_producer_token(previous_id) else None
+    deadline = asyncio.timeout(budget)
+    cleanup = GenerationCleanup(controller, deadline)
+    failed = True
+    try:
+        async with deadline:
+            yield cleanup
+        failed = wrapped and not controller._rotation_pointer_confirmed
+    finally:
+        if cleanup.pending:
+            task = asyncio.current_task()
+            cancelled = bool(task and task.cancelling())
+            # A failed split still needs the bindings for its Redis restore decision.
+            if not wrapped or controller._rotation_pointer_confirmed or cancelled:
+                for cid in cleanup.pending:
+                    controller.host.recording_session_ids_by_conversation.pop(cid, None)
+            await _schedule(cleanup.discard_pending(), wait=failed and not cancelled and not deadline.expired())

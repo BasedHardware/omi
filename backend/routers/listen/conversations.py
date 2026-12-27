@@ -68,7 +68,7 @@ from utils.transcribe_decisions import (
 from utils.transcribe_store import calendar_db, conversations_db, redis_db
 from utils.conversations.lifecycle_clocks import speech_clock, utc
 from utils.stt.speech_clock import quiet_since, rotation_due
-from routers.listen.generation_cleanup import GenerationCleanup, discard
+from routers.listen.generation_cleanup import GenerationCleanup, discard, generation_cleanup
 from utils.observability.recording_rotation import record_rotation
 from utils.conversations.v3 import policy as v3_policy
 from config.conversations_v3 import recording_rotation_enabled, rotation_seconds
@@ -877,36 +877,18 @@ class LiveConversationController:
         session = self.host.recording_session_id
         capture = getattr(self.host, 'batch_record_capture', None)
         wrapped = bool(supersede and self._rotation_task is asyncio.current_task())
-        # A holder must get back to its five-second poll before the returning phone stops waiting.
-        budget = 2 if wrapped and previous_id and self.batch_producer_token(previous_id) else None
-        async with asyncio.timeout(budget) as deadline:
-            cleanup = GenerationCleanup(self, deadline)
-            failed = True
-            try:
-                for _ in range(GENERATION_ATTEMPTS):
-                    try:
-                        result = await self._try_generation(
-                            previous_id, cleanup, rollover=rollover, supersede=supersede
-                        )
-                        failed = False
-                        return result
-                    except _RetryGeneration:
-                        self.host.recording_session_id = session
-                        self.host.batch_record_capture = capture
-                        rollover = True
-                record_rotation('attempt_limit')
-                if previous_id is None:
-                    raise WebSocketException(code=1013, reason='Recording unavailable; reconnect')
-                raise RuntimeError('Recording generation attempt limit reached')
-            finally:
-                task = asyncio.current_task()
-                cancelled = bool(task and task.cancelling())
-                await cleanup.finish(
-                    restore_bindings=wrapped
-                    and not self._rotation_pointer_confirmed
-                    and (not cancelled or deadline.expired()),
-                    failed=failed and not cancelled,
-                )
+        async with generation_cleanup(self, previous_id, wrapped=wrapped) as cleanup:
+            for _ in range(GENERATION_ATTEMPTS):
+                try:
+                    return await self._try_generation(previous_id, cleanup, rollover=rollover, supersede=supersede)
+                except _RetryGeneration:
+                    self.host.recording_session_id = session
+                    self.host.batch_record_capture = capture
+                    rollover = True
+            record_rotation('attempt_limit')
+            if previous_id is None:
+                raise WebSocketException(code=1013, reason='Recording unavailable; reconnect')
+            raise RuntimeError('Recording generation attempt limit reached')
 
     async def _try_generation(
         self, previous_id: str | None, cleanup: GenerationCleanup, *, rollover: bool, supersede: str | None
@@ -997,6 +979,7 @@ class LiveConversationController:
                 self.host.batch_record_capture = capture_snapshot(existing)
                 if await self._close_if_unowned_batch_capture():
                     return
+                cleanup.accept(conversation_id)
                 if not await self._resume_writer(conversation_id) or not await self._claim_batch_producer(
                     conversation_id, existing
                 ):
@@ -1144,7 +1127,7 @@ class LiveConversationController:
         if not server_batch_capture_compatible(self.host, self.host.batch_record_capture or {}):
             raise _RetryGeneration
         cleanup.accept(conversation_id)
-        if supersede and fresh and created:
+        if supersede and fresh and created and self._rotation_task is asyncio.current_task():
             self._rotation_successor = conversation_id
         if rollover and not supersede:
             proposed = {'conversation_id': conversation_id, 'recording_session_id': self.host.recording_session_id}
@@ -1155,7 +1138,7 @@ class LiveConversationController:
                     return
                 if resumed:
                     if fresh and created:
-                        await discard(self, conversation_id, proposed['recording_session_id'])
+                        await discard(self, conversation_id, proposed['recording_session_id'], wait=False)
                     return
         pointer_required = bool(supersede and self.host.client_conversation_id and not self.host.is_multi_channel)
         if not pointer_required:
