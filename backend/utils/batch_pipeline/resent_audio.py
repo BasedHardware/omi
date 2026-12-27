@@ -18,7 +18,7 @@ import time
 from collections import Counter as Tally
 from datetime import datetime, timedelta, timezone
 from tempfile import TemporaryDirectory
-from typing import Any, Callable, Literal, get_args
+from typing import Any, Callable, Collection, Literal, get_args
 
 from fastapi import HTTPException
 from prometheus_client import Counter
@@ -229,7 +229,7 @@ class _ResentSave(go_session_audio.Save):
         self._nearby: list[tuple[float, float]] = []
         self._around: tuple[float, float] = (0.0, 0.0)
 
-    def saved_with_deleted(self) -> list[dict]:
+    def settled_with_deleted(self, asked: Collection[str]) -> list[dict]:
         return []  # The phone sends its pieces again, and their next save cuts them.
 
     def left_of(self, row, lines):

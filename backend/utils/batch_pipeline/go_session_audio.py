@@ -443,6 +443,8 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         if stopped := save.stopped(ask=bool(replaced) or save.obligation is None):
             return stopped
     if nothing_new:
+        if replaced:
+            save.lean({key: ''})
         if not save.replace(key, replaced, pcm, start):
             return 'held'
         return 'present' if lines else 'no_retained_text'
@@ -453,13 +455,16 @@ def _save_piece(save: 'Save', piece: dict) -> str:
     if replaced and save.on_hold():
         return 'held'
     save.owe(key)
-    # First the new objects, then the erasure: what the owner has left is never without a stored copy.
+    # First the new objects, then a note about each that was there already, then the erasure: what the owner has left is
+    # never without a stored copy.
     try:
         results = [save.store_again(key, at, sound) for at, sound in piece_audio.slices(pcm, start, again)]
     except Exception as error:
         return _unreadable(error)
     if 'conflict' in results:
         return 'failed'
+    if replaced:
+        save.lean({key: ''})
     if not save.replace(key, replaced, pcm, start):
         return 'held'
     if not lines:
@@ -592,10 +597,12 @@ class Save:
             if not all(_there(blob) for key, blob in self.leaned if key in states and _file(blob) in files):
                 raise GoAdmissionUnavailable('an earlier upload is gone')
 
-    def _leans(self, keys: Collection[str]) -> dict[str, list[dict[str, str]]]:
-        """What these pieces need of stored sound, by the obligation of the save that wrote it."""
+    def _leans(self, keys: Collection[str]) -> dict[str, list[dict[str, Any]]]:
+        """What these pieces need of stored sound, by the obligation of the save that wrote it. Of its own sound this save
+        says so: another one can need the same for the same piece, and only a note of its own does not hold it back."""
+        of = {'session': self.session, 'origin': self.origin}
         return {
-            job: [{'file': file, 'session': self.session, 'origin': self.origin, 'piece': key} for key, file in files]
+            job: [{**of, 'file': file, 'piece': key, 'own': job == self.obligation} for key, file in files]
             for job, files in _by_save([one for one in self.leaned if one[0] in keys]).items()
         }
 
@@ -744,18 +751,19 @@ class Save:
 
     def _changed(self) -> str | None:
         """``_moved`` once more, after what this save wrote was recorded: workerd never changes a saved piece, and it lists
-        one only for a save that asks (``saved_with_deleted``). The next save cuts out what the owner deleted just before.
+        one only for a save that asks (``settled_with_deleted``). The next save cuts out what the owner deleted just before.
         workerd owes it since it recorded the first piece, so it comes also when this one dies here."""
         moved = self._moved()
         self.cut_again = moved == 'target_changed'
         return moved
 
-    def saved_with_deleted(self) -> list[dict]:
-        """The saved pieces with time of a deleted card in them. Their sound was recorded together with that card's."""
+    def settled_with_deleted(self, asked: Collection[str]) -> list[dict]:
+        """The settled pieces with time of a deleted card in them, beside those this save was asked for. Their sound was
+        recorded together with that card's. One whose staged copy is missing can have some too, of a save that died."""
         if self.dry_run or not self.row.get('deleted_spans'):
             return []
-        listed = go_session.unsaved_audio(self.uid, self.session, saved=True)
-        return [piece for piece in listed[1] if piece['saved'] and self.deleted_in(piece)] if listed else []
+        _, listed = go_session.unsaved_audio(self.uid, self.session, saved=True) or ('', [])
+        return [{**piece, 'settled': True} for piece in listed if piece['key'] not in asked and self.deleted_in(piece)]
 
     def _run(self, pieces) -> str:
         """Saves the pieces, and leaves the states still to be recorded in ``states``.
@@ -768,14 +776,16 @@ class Save:
         if self.target != self.origin and not self.dry_run and not self.settle({}):
             return self._moved() or 'left_out'
         advanced = False
-        pieces = [*self.saved_with_deleted(), *pieces]
+        pieces = [*self.settled_with_deleted({piece['key'] for piece in pieces}), *pieces]
         self.beside = [piece for piece in pieces if piece['segments'] and self.deleted_in(piece)]
-        # What is saved is cut before the time can run out. Then the shorter of two pieces with one start goes first: the
+        # What is settled is cut before the time can run out. Then the shorter of two pieces with one start goes first: the
         # longer then adds only the rest, if it is the same sound.
-        for piece in sorted(pieces, key=lambda p: (not p.get('saved'), p['capture_start'], p['capture_end'])):
+        for piece in sorted(pieces, key=lambda p: (not p.get('settled'), p['capture_start'], p['capture_end'])):
             result = _save_piece(self, piece)
             if result in REFUSED or result == 'left_out':
                 return self._moved() or self._refused(result)
+            if piece.get('settled') and result == 'staged_missing':
+                continue  # Known and counted before.
             self.counts[result] += 1
             if result not in ('failed', 'held'):
                 self.states[piece['key']] = STATE.get(result, result)
@@ -788,7 +798,7 @@ class Save:
                 if not self.settle(ready):
                     return 'left_out'
                 self.states = {key: state for key, state in self.states.items() if key in waiting}
-            advanced = advanced or result in FINAL and not piece.get('saved')
+            advanced = advanced or result in FINAL and not piece.get('settled')
             if advanced and not self.dry_run and time.monotonic() >= self.deadline:
                 break
         if self.dry_run:
@@ -1038,8 +1048,8 @@ def erase_unrecorded(uid: str, conversation_id: str, job: str, save: dict[str, A
 
     An object stays while any piece whose sound it holds is recorded, by whichever save and whatever happened to the
     session since, or may still be (``_fates``). One whose erasure was begun goes also when a piece still waits: no save
-    may record it with that object any more, and until it is gone none can store the sound anew. False: ask again later.
-    None: workerd cannot say.
+    may record it with that object any more, and until it is gone none can store the sound anew. False: ask again in a
+    day. None: ask again soon, because workerd cannot say, or a save has just found or recorded one of them.
     """
     if save.get('erased'):
         # The run that began it can have died right after an object was gone.
@@ -1048,7 +1058,7 @@ def erase_unrecorded(uid: str, conversation_id: str, job: str, save: dict[str, A
     written = [blob for blob in piece_audio.written_by(uid, conversation_id, job) if _file(blob) not in kept]
     if not written:
         return True
-    leans: list[dict[str, str]] = save.get('leans') or []
+    leans: list[dict[str, Any]] = save.get('leans') or []
     needs = {_file(blob): {(save['session'], save['origin'], blob.metadata['piece'])} for blob in written}
     for lean in leans:
         if lean['file'] in needs:
@@ -1069,6 +1079,13 @@ def erase_unrecorded(uid: str, conversation_id: str, job: str, save: dict[str, A
             # Before it too: a list that names an erased object plays nothing.
             record_projection_rebuild.mark_due(uid, conversation_id)
             free = session_audio_purge_jobs.claim(job, unowned, leans)
+            # A save that had written down its need can have recorded the piece since the question. None can any more.
+            for session in {of for file in free for of, _, _ in needs[file]}:
+                asked = {file: {key for of, _, key in needs[file] if of == session} for file in free}
+                recorded = go_session.recorded_pieces(uid, session, set[str]().union(*asked.values()))
+                if recorded is None:
+                    return None
+                free = {file for file in free if not asked[file] & recorded}
             gone = [blob for blob in written if _file(blob) in free]
             for blob in gone:
                 try:
@@ -1078,5 +1095,5 @@ def erase_unrecorded(uid: str, conversation_id: str, job: str, save: dict[str, A
         PIECES.labels('erased').inc(len({blob.metadata['piece'] for blob in gone}))
         record_projection_rebuild.mark_due(uid, conversation_id)
         if free != unowned:
-            return False  # A save has just found one of them.
+            return None
     return all('recorded' in of for file, of in left.items() if file not in unowned)

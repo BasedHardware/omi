@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -214,24 +213,25 @@ func TestAnUnfinishedSettleOwesAnotherSave(t *testing.T) {
 	}
 }
 
-// Recorded pieces are listed when a save asks for them, whether or not their staged copy is still there.
+// Pieces that can have stored audio are listed when a save asks for them, whether or not their staged copy is still there.
 func TestSavedPiecesAreListedOnRequest(t *testing.T) {
 	f := newSessionAudioFixture(t)
-	f.seed("owner", "bss_a", "conv-a", 3)
+	f.seed("owner", "bss_a", "conv-a", 4)
 	keys := f.unsaved()
 	f.settle("saved", false, keys[0])
 	f.settle("no_words", false, keys[1])
-	f.exec("UPDATE session_chunks SET object_uri=NULL,object_generation=NULL WHERE chunk_key=$1", keys[0])
-	if left := f.unsaved(); !slices.Equal(left, keys[2:]) {
+	f.settle("staged_missing", false, keys[2])
+	f.exec("UPDATE session_chunks SET object_uri=NULL,object_generation=NULL WHERE chunk_key IN ($1,$2)", keys[0], keys[2])
+	if left := f.unsaved(); !slices.Equal(left, keys[3:]) {
 		t.Fatalf("unsaved = %v", left)
 	}
 	code, reply := f.call("owner", sessionAudioPath, `{"session":"bss_a","saved":true}`)
-	if code != http.StatusOK || len(reply.Chunks) != 2 {
+	if code != http.StatusOK || len(reply.Chunks) != 3 {
 		t.Fatalf("list = %d %v", code, reply)
 	}
 	for _, chunk := range reply.Chunks {
-		recorded := string(chunk.Key) == keys[0]
-		if chunk.Saved != recorded || (chunk.Audio == "") != recorded || strings.Contains(string(chunk.Key), keys[1]) {
+		key := string(chunk.Key)
+		if chunk.Saved != (key == keys[0]) || (chunk.Audio == "") != (key != keys[3]) || key == keys[1] {
 			t.Fatalf("chunk = %+v", chunk)
 		}
 	}

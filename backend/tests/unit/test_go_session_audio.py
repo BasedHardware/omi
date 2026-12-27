@@ -227,7 +227,7 @@ class _World:
             'unlisted_card',
         )  # sessionstore's ``unsavedAudio``.
         assert set(request) <= {'session', 'after', 'saved'}
-        wanted = (*looked_at_again, 'saved') if request.get('saved') else looked_at_again
+        wanted = (*looked_at_again, 'saved', 'staged_missing') if request.get('saved') else looked_at_again
         listed = [{**c, 'saved': self.states.get(c['key']) == 'saved'} for c in self.chunks]
         listed = [chunk for chunk in listed if self.states.get(chunk['key']) in wanted]
         rows = [chunk for chunk in listed if chunk['key'] > request['after']]

@@ -182,7 +182,7 @@ class UploadBeingErased(Exception):
     """A run has begun to erase this upload, so nothing may be recorded with the help of it."""
 
 
-def note(job: str, *, kept: Iterable[str] = (), leans: Iterable[dict[str, str]] = ()) -> bool:
+def note(job: str, *, kept: Iterable[str] = (), leans: Iterable[dict[str, Any]] = ()) -> bool:
     """Tell the runs of a save's row what else its uploads are needed for. False when that row is gone: from then on
     nobody erases them (``claim``), but its last run can have erased some.
 
@@ -212,7 +212,7 @@ def note(job: str, *, kept: Iterable[str] = (), leans: Iterable[dict[str, str]] 
     return run_transactional(client, write, transient=True)
 
 
-def claim(job: str, files: Iterable[str], known: Iterable[dict[str, str]] = ()) -> set[str]:
+def claim(job: str, files: Iterable[str], known: Iterable[dict[str, Any]] = ()) -> set[str]:
     """Which of these uploads the caller may erase now. From here on no save records anything with the help of them.
 
     A file that somebody needs, by a note that is not among the ``known`` ones, stays. So does each one once the row is
@@ -423,6 +423,7 @@ def run(
             raise
         return finish('busy', {'due_at': _now() + timedelta(seconds=BUSY_RETRY_SECONDS)})
     if settled is None or not settled and started < armed_at + UNRECORDED_FOR:
-        return finish('unrecorded', _due(_now() + PASSES[1]))
+        # Soon when nobody could tell: an erasure that broke off holds the session's saves back until a run has ended it.
+        return finish('unrecorded', _due(_now() + PASSES[0 if settled is None else 1]))
     later = [armed_at + after for after in PASSES if armed_at + after > started]
     return finish('erased' if erasable else 'kept', _due(later[0]) if later else None)

@@ -62,7 +62,7 @@ func (s sessionHTTP) audio(w http.ResponseWriter, r *http.Request, uid string) {
 	var request struct {
 		Session string                 `json:"session"`
 		After   session.IdempotencyKey `json:"after"`
-		// Saved asks for the pieces with saved audio too.
+		// Saved asks for the pieces with saved audio too, and for those whose staged copy was missing.
 		Saved bool `json:"saved"`
 	}
 	if !decodeSessionRequest(w, r, &request) || !batchOpaqueID(request.Session, 256) ||

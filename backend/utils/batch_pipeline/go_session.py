@@ -586,7 +586,7 @@ def hand_back_audio(uid, session):
 def unsaved_audio(uid, session, *, saved=False):
     """``(conversation_id, pieces)``: a published session's pieces without saved audio, or None once it is gone.
 
-    ``saved`` lists those with it too. Each piece then says which it is.
+    ``saved`` lists those with it too, and those whose staged copy was missing. Each piece then says whether it has it.
     """
     pieces, after = [], ''
     while True:

@@ -35,8 +35,9 @@ const (
 	// is not saved: its owner had switched storage off, and switching it on again does not take that back.
 	unsavedAudio = `c.uid=s.uid AND c.session_id=s.session_id AND ` + transcribed + ` AND COALESCE(c.result_revision,0)<=s.flushed
 		AND c.staging_purge_at IS NULL AND c.object_uri IS NOT NULL AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))`
-	// savedAudio is a piece of s whose audio is recorded, whether or not its staged copy is still there.
-	savedAudio = `c.uid=s.uid AND c.session_id=s.session_id AND ` + transcribed + ` AND c.audio_state='saved'`
+	// storedAudio is a settled piece of s that can have stored audio: it is recorded, or its staged copy was missing after
+	// an earlier save stored it and died.
+	storedAudio = `c.uid=s.uid AND c.session_id=s.session_id AND ` + transcribed + ` AND c.audio_state IN ('saved','staged_missing')`
 )
 
 // AudioStates are the settled outcomes of one piece, and stay queryable on its
@@ -293,8 +294,8 @@ type AudioPiece struct {
 }
 
 // UnsavedAudio returns a page of one session's published pieces without saved
-// audio, in key order, or with saved those that have it too: a save has to look at them again once their owner deleted a
-// part of the recording. A deleted, unpublished or record session is absent, and so is one that is left out or whose
+// audio, in key order, or with saved also those that have it or can have it: a save has to look at them again once their
+// owner deleted a part of the recording. A deleted, unpublished or record session is absent, and so is one that is left out or whose
 // owner asked to delete an upload in it.
 func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, after session.IdempotencyKey, limit int, saved bool, list AudioLeaveOut) (session.Session, []AudioPiece, error) {
 	if err := a.Err(); err != nil {
@@ -318,7 +319,7 @@ func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, 
 		return row, nil, err
 	}
 	rows, err := s.pool.Query(ctx, "SELECT "+chunkColumns+`,c.audio_state IS NOT DISTINCT FROM 'saved'
-		FROM sessions s JOIN session_chunks c ON (`+unsavedAudio+`) OR ($5 AND `+savedAudio+`)
+		FROM sessions s JOIN session_chunks c ON (`+unsavedAudio+`) OR ($5 AND `+storedAudio+`)
 		WHERE s.uid=$1 AND s.session_id=$2 AND c.chunk_key>$3 ORDER BY c.chunk_key LIMIT $4`, a.Tenant(), id, after, limit, saved)
 	if err != nil {
 		return row, nil, err

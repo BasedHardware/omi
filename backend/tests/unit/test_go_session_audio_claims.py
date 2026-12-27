@@ -16,6 +16,7 @@ from tests.unit.test_go_session_audio_recorded import (
     _dies_before_the_record,
     _is_other_debt,
     _run,
+    _run_each,
     _short_then_long,
 )
 from tests.unit.test_go_session_audio_redirects import SURVIVOR, _merge
@@ -285,3 +286,161 @@ def test_what_was_found_is_noted_too_when_the_owners_settings_end_the_save(world
     world.listed.add(CID)
     _run_alone(world, first)
     assert _seconds(world) == set(range(12))
+
+
+@pytest.mark.parametrize('ends', ['card', 'listed', 'no list'])
+@pytest.mark.parametrize('short', ['its staged copy is gone', 'it was listed later', 'its words moved'])
+def test_another_saves_need_of_the_same_sound_for_the_same_piece_is_not_this_saves_own(world, ends, short):
+    """This save stores the shorter piece and what the longer one adds. Before it ends, another one finds both for the
+    longer piece alone and records it."""
+    _pieces(world, SHORT, LONG)
+    both, lines = list(world.chunks), list(world.row['transcript_segments'])
+
+    def after(*_args):
+        if len(world.bucket.names) != 2:
+            return
+        world.bucket.after = None
+        if short == 'its staged copy is gone':
+            del world.staged[world.name(KEYS[0])]
+        elif short == 'it was listed later':
+            world.chunks = both[1:]
+        else:
+            world.row['transcript_segments'] = [line for line in lines if KEYS[0] not in str(line['speaker_id_scope'])]
+        save()
+        world.chunks = both
+        assert world.states[KEYS[1]] == 'saved'
+        if ends == 'card':
+            _delete(world, (20, 26))
+        elif ends == 'listed':
+            world.listed.add(CID)
+        else:
+            world.on_settle = lambda: (_ for _ in ()).throw(AudioListUnavailable('no list'))
+
+    world.bucket.after = after
+    with contextlib.suppress(AudioListUnavailable):
+        save()
+    assert _seconds(world) == set(range(12))
+
+
+def test_a_save_that_records_between_the_jobs_question_and_its_claim_keeps_its_sound(world, monkeypatch):
+    """An earlier try had written its need down, so the next one adds nothing to it."""
+    first = _short_then_long(world, monkeypatch)
+    (file,) = (name.rpartition('/')[2] for name in world.bucket.names)
+    jobs.note(first, leans=[{'file': file, 'session': SESSION, 'origin': CID, 'piece': KEYS[1], 'own': False}])
+    world.listed.add(CID)
+
+    def meanwhile():
+        world.listed.clear()
+        assert save()['saved'] == 1
+
+    _once(monkeypatch, jobs, 'claim', meanwhile)
+    assert _run(world) == 'unrecorded'
+    row = _owed(world)[first]
+    assert row['due_at'] - jobs._now() <= jobs.PASSES[0]  # Until then no save may record anything with it.
+    assert world.states[KEYS[1]] == 'saved' and _seconds(world) == set(range(12))
+    assert _run(world) == 'kept' and _seconds(world) == set(range(12))
+
+
+def test_the_job_asks_again_within_the_hour_while_nobody_can_tell(world, monkeypatch):
+    first = _short_then_long(world, monkeypatch)
+    world.on_settle = lambda: (_ for _ in ()).throw(AudioListUnavailable('no list'))
+    assert _run(world) == 'unrecorded'
+    assert _owed(world)[first]['due_at'] - jobs._now() <= jobs.PASSES[0]
+    world.on_settle = None
+    assert _run(world) == 'unrecorded'
+    assert _owed(world)[first]['due_at'] - jobs._now() > jobs.PASSES[0]
+
+
+def test_an_erasure_that_broke_off_takes_no_other_waiting_sound_with_it(world, monkeypatch):
+    """Two pieces of one save wait, and the erasure was begun for one of them alone."""
+    _pieces(world, *APART)
+    _dies_before_the_record(world, monkeypatch)
+    ((first, _),) = _owed(world).items()
+    begun, other = sorted(name.rpartition('/')[2] for name in world.bucket.names)
+    assert jobs.claim(first, [begun]) == {begun}
+    _run(world)
+    assert _seconds(world) == set(range(10, 16)) and [name.rpartition('/')[2] for name in world.bucket.names] == [other]
+
+
+@pytest.mark.parametrize('dies', [True, False])
+def test_what_takes_the_place_of_recorded_sound_is_noted_before_that_goes(world, monkeypatch, dies):
+    """One save stores a second piece, the same sound from its middle on. Before that is recorded the owner deletes the
+    first half, and another save cuts the first piece: it finds the rest stored already."""
+    _pieces(world, (0, 12, [(1, 5), (7, 11)]), (6, 12, [(7, 11)]))
+    both, world.chunks = world.chunks, world.chunks[:1]
+    save()
+    world.chunks = both
+    real = go_session_audio.Save._record
+
+    def record(this):
+        raise Killed
+
+    def after(*_args):
+        world.bucket.after = None
+        _delete(world, (0, 6))
+        with monkeypatch.context() as process, contextlib.suppress(Killed):
+            process.setattr(go_session_audio.Save, '_record', record if dies else real)
+            save()
+
+    world.bucket.after = after
+    with contextlib.suppress(GoAdmissionUnavailable):
+        save()
+    world.staged.clear()
+    assert _seconds(world) == set(range(6, 12))
+
+
+@pytest.mark.parametrize('longer', [False, True])
+def test_the_sound_of_a_piece_whose_staged_copy_was_missing_goes_with_its_words(world, monkeypatch, longer):
+    """A save stored it and died, and the next one had no copy. ``longer``: another piece was recorded with its sound."""
+    if longer:
+        _short_then_long(world, monkeypatch)
+    else:
+        _pieces(world, (0, 12, [(1, 5), (7, 11)]))
+        _dies_before_the_record(world, monkeypatch)
+        world.staged.clear()
+    save()
+    assert world.states[KEYS[0]] == 'staged_missing' and _seconds(world) == set(range(12))
+    world.staged.clear()
+    _delete(world, (1, 12))
+    save()
+    assert not _seconds(world) and world.states[KEYS[0]] == 'no_retained_text'
+
+
+def test_but_it_stays_while_words_of_it_are_left_and_is_counted_once(world, monkeypatch):
+    _pieces(world, (0, 12, [(1, 5), (7, 11)]))
+    _dies_before_the_record(world, monkeypatch)
+    world.staged.clear()
+    assert save()['staged_missing'] == 1
+    _delete(world, (0, 6))
+    assert save() == {'saved': 1}
+    assert world.states == {KEYS[0]: 'staged_missing'} and _seconds(world) == set(range(12))
+
+
+def test_a_hidden_line_of_another_piece_keeps_nothing_wherever_it_lies(world, monkeypatch):
+    """The owner cannot see it any more, and it lies outside the time of the deleted card."""
+    _pieces(world, (0, 24, [(1, 5)]), (12, 18, [(13, 17)]))
+    both, world.chunks = world.chunks, world.chunks[:1]
+    _dies_before_the_record(world, monkeypatch)
+    world.chunks = both
+    _delete(world, (0, 6))
+    left_of = go_session_audio.Save.left_of
+    shown = lambda this, row, lines: [line for line in left_of(this, row, lines) if line['start'] != 13]
+    monkeypatch.setattr(go_session_audio.Save, 'left_of', shown)
+    world.staged.clear()
+    save()
+    assert not _seconds(world) & set(range(13, 17))
+
+
+def test_found_sound_of_a_piece_that_still_lacks_a_part_is_noted_as_its_written_sound_is(world, monkeypatch):
+    """A save that died had stored the first part of it. The next one adds the second, and the third has no free name."""
+    _pieces(world, (0, 18, [(1, 5), (7, 11), (13, 17)]))
+    _delete(world, (5, 7), (11, 13))
+    real, results = go_session_audio.Save.store, [True, False, False, True, False]
+    monkeypatch.setattr(go_session_audio.Save, 'store', lambda *args: real(*args) if results.pop(0) else 'conflict')
+    _dies_before_the_record(world, monkeypatch)
+    assert save()['conflict'] == 1 and results == []
+    stored = _seconds(world)
+    assert stored == {*range(5), *range(7, 11)} and world.states == {KEYS[0]: 'conflict'}
+    world.listed.add(CID)
+    _run_each(world)
+    assert _seconds(world) == stored
