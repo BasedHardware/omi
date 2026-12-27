@@ -203,6 +203,7 @@ def test_last_allowance_hold_deactivates_the_owner_hold():
 @pytest.mark.parametrize(
     'state,extra',
     [
+        ('target_held', {}),
         ('retry', {'available_at': 500.0}),
         ('vendor_held', {}),
         ('quarantined', {'recovery_state': 'held'}),
@@ -225,6 +226,10 @@ def test_detached_held_states_are_cancellable(state, extra):
     [
         ('leased', {'token': 'worker', 'lease_until': 220.0}),
         ('result_ready', {}),
+        ('target_held', {'result': {'segments': 1}}),
+        ('target_held', {'recovery_state': 'running'}),
+        ('target_held', {'recovery_state': 'prepared'}),
+        ('future_state', {}),
         ('committed', {}),
         ('provider_running', {}),
         ('record_pending', {}),
@@ -357,11 +362,13 @@ def test_a_held_requeue_that_wins_the_race_is_reported_in_progress_once_leased()
     assert cancel(store).outcome is Outcome.IN_PROGRESS
 
 
-def test_parked_unit_with_a_results_row_is_never_erased():
+@pytest.mark.parametrize('state', ['quarantine_parked', 'target_held'])
+def test_parked_unit_with_a_results_row_is_never_erased(state):
     """A transcript row that exists without job['result'] still protects the unit (mirrors held_requeue_eligible)."""
     store = MemoryStore()
     admit(store, ['a'])
     park(store, 'a')
+    store.rows['jobs', 'a']['state'] = state
     store.rows['results', 'a'] = {'segments': [{'text': 'kept'}]}
     queue_of(store).update(head='', tail='')
     before = deepcopy(store.rows)
@@ -490,10 +497,12 @@ def test_coalesced_and_record_handoff_uploads_are_not_cancellable():
         },
     ],
 )
-def test_processed_upload_reports_conversations_and_deletes_nothing(ledger):
+@pytest.mark.parametrize('sibling', ['ready', 'target_held'])
+def test_processed_upload_reports_conversations_and_deletes_nothing(ledger, sibling):
     store = MemoryStore()
     admit(store, ['a', 'b'], ledger=ledger)
     store.rows['jobs', 'a'].update(state='committed')
+    store.rows['jobs', 'b'].update(state=sibling)
     before = deepcopy(store.rows)
     result = cancel(store)
     assert result.outcome is Outcome.ALREADY_PROCESSED

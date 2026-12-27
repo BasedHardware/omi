@@ -44,7 +44,7 @@ from database import batch_pipeline_privacy_queries as queries
 from database import record_wal_capacity
 from utils.batch_pipeline.record_wal_erasure import conversation_objects
 from database.batch_pipeline_privacy import privacy_owner_key
-from database.batch_pipeline_purge import NAMESPACES
+from database.batch_pipeline_purge import NAMESPACES, keep_pending_audio, purge_match
 from database.batch_pipeline_purge import delete_job as _delete_job
 from database.batch_pipeline_purge import erase_artifact as _erase_artifact
 from database.batch_pipeline_purge import erase_result as _erase_result
@@ -158,7 +158,7 @@ def _fenced_delete(client: Any, reference: Any, fence: Callable[[Any], None]) ->
 def _in_units(
     progress: Progress,
     rows: list[Any],
-    erase: Callable[[Any, Any], None],
+    erase: Callable[[Any, Any], bool | None],
     clock: Callable[[], float],
     settle: Callable[[], None],
 ) -> int:
@@ -175,9 +175,9 @@ def _in_units(
                 and done < UNIT_MAX_ROWS
                 and (done == 0 or (clock() - started < UNIT_BUDGET_SECONDS and not progress.expired()))
             ):
-                erase(pending.pop(0), authority)
+                if erase(pending.pop(0), authority) is not False:
+                    erased += 1
                 done += 1
-            erased += done
     return erased
 
 
@@ -289,16 +289,32 @@ def purge_conversations(
     def settle() -> None:
         progress.settle_stuck(resolve)
 
+    def previously_selected(namespace, segment):
+        # An older discovery pass may have journaled a destination as an owner.
+        # Recheck only linked rows on the resumed page, never the entire journal.
+        _ensure_budget(progress)
+        row = client.collection(f'{namespace}_jobs').document(segment).get().to_dict() or {}
+        if not belongs(row):
+            return True
+        result = client.collection(f'{namespace}_results').document(segment).get().to_dict() or {}
+        return any(purge_match(client, uid, 'jobs', row, result, cid) for cid in members)
+
     def erase_dependent(
         namespace: str, table: str, segments: AbstractSet[str] = frozenset()
-    ) -> Callable[[Any, Any], None]:
-        def erase(item: Any, authority: Any) -> None:
+    ) -> Callable[[Any, Any], bool | None]:
+        def erase(item: Any, authority: Any) -> bool | None:
             snapshot, data = item
+            selected = segments
+            if resuming and table == 'intakes' and not belongs(data):
+                linked = segments & set(data.get('segment_ids') or ())
+                selected = {sid for sid in linked if previously_selected(namespace, sid)}
+                if not selected:
+                    return False
             if (
                 table == 'intakes'
                 and not belongs(data)
                 and data.get('kind') not in INTAKE_RECORD_WAL_KINDS
-                and _intake_scope(data, segments) == 'some'
+                and _intake_scope(data, selected) == 'some'
             ):
                 # A shared capture_span intake reached through only some of its units: erase
                 # those units from it in one fenced transaction; other conversations keep it.
@@ -306,12 +322,18 @@ def purge_conversations(
                     client,
                     namespace,
                     snapshot.reference,
-                    segments,
+                    selected,
                     fence=authority.fence,
                     in_transaction=lambda body: _in_transaction(client, body),
                 )
                 return
             if table == 'artifacts':
+                segment = data.get('segment_id')
+                if segment in segments:
+                    if resuming and not previously_selected(namespace, segment):
+                        return False
+                elif keep_pending_audio(client, namespace, uid, data, members):
+                    return False
                 pending = _erase_artifact(
                     uid, namespace, snapshot, data, remote_delete(authority), fence=authority.fence, client=client
                 )
@@ -391,9 +413,8 @@ def purge_conversations(
                                     _ensure_budget(progress)
                                     result_ref = client.collection(f'{namespace}_results').document(snapshot.id)
                                     result = result_ref.get().to_dict() or {}
-                                projection = result.get('projection') or data.get('projection')
                                 for cid in members:
-                                    if _belongs({**data, 'projection': projection}, cid):
+                                    if purge_match(client, uid, table, data, result, cid):
                                         found[cid].append(snapshot.id)
                             if len(members) == 1 and next(iter(members.values())) is progress:
                                 mark(position, add_segments=(namespace, next(iter(found.values()))))
@@ -440,7 +461,7 @@ def purge_conversations(
                         if belongs(data) or data.get('segment_id') in segments:
                             matches.append((snapshot, data))
                     erased += count_firestore(
-                        _in_units(progress, matches, erase_dependent(namespace, 'artifacts'), clock, settle)
+                        _in_units(progress, matches, erase_dependent(namespace, 'artifacts', segments), clock, settle)
                     )
                     mark(at({'ns': ns_index, 'phase': phase, 'table': 0, 'after': cursor}))
             elif phase == 'segments':
@@ -460,14 +481,27 @@ def purge_conversations(
                             result = client.collection(f'{namespace}_results').document(segment_id).get()
                             bindings.append((segment_id, job, result))
                         done: list[str] = []
+                        kept = 0
 
                         def erase_binding(
                             item: Any, authority: Any, namespace: str = namespace, done: list[str] = done
                         ) -> None:
+                            nonlocal kept
                             segment_id, job, result = item
                             result_data = (result.to_dict() or {}) if result.exists else {}
                             if job.exists:
-                                for uri in _references(job.to_dict() or {}) | _references(result_data):
+                                row = job.to_dict() or {}
+                                if (
+                                    resuming
+                                    and belongs(row)
+                                    and not any(
+                                        purge_match(client, uid, 'jobs', row, result_data, cid) for cid in members
+                                    )
+                                ):
+                                    kept += 1
+                                    done.append(segment_id)
+                                    return
+                                for uri in _references(row) | _references(result_data):
                                     remote_delete(authority)(uid, uri)
                                 _delete_job(client, namespace, job, retain_ordering=True, fence=authority.fence)
                             elif result_data and result_data.get('projection_state') != 'erased':
@@ -487,7 +521,7 @@ def purge_conversations(
                                 erase_binding(item, authority)
                             # Records go only after their binding is gone, under the same ownership.
                             progress.segments_done(namespace, done)
-                        erased += count_firestore(len(done))
+                        erased += count_firestore(len(done) - kept)
                         if len(done) < len(bindings):
                             break  # Budget hit; re-read pending (the rest stays recorded).
                     mark(at({'ns': ns_index, 'phase': phase, 'table': 0, 'after': None}))

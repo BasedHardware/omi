@@ -32,7 +32,7 @@ NAMESPACES = ('batch_pipeline_prod', 'batch_pipeline_dev')
 PAGE_SIZE = 100
 
 
-def _belongs(data: dict, conversation_id: str | None) -> bool:
+def _belongs(data: dict, conversation_id: str | None, *, destinations: bool = True) -> bool:
     if conversation_id is None:
         return True
     binding = data.get('projection_binding') or {}
@@ -40,7 +40,6 @@ def _belongs(data: dict, conversation_id: str | None) -> bool:
         data.get('conversation_id'),
         (data.get('item') or {}).get('conversation_id'),
         data.get('source_conversation_id'),
-        (data.get('projection_binding') or {}).get('target_conversation_id'),
         *(data.get('conversation_ids') or []),
         *(data.get('source_conversation_ids') or []),
         *((data.get('source_alias_fallback') or {}).get('prior_dependencies') or []),
@@ -48,20 +47,66 @@ def _belongs(data: dict, conversation_id: str | None) -> bool:
     entries = data.get('entries')
     if isinstance(entries, list):
         identities.update(entry.get('conversation_id') for entry in entries if isinstance(entry, dict))
+    identities.add((data.get('projection') or {}).get('conversation_id'))
+    if conversation_id in identities or not destinations:
+        return conversation_id in identities
+    if binding.get('target_conversation_id') == conversation_id:
+        return True
     if binding and 'capture_at' in data:
         from utils.sync.capture import chunk_identity
 
-        identities.add(
-            chunk_identity(
-                binding['owner_id'],
-                binding.get('source', 'omi'),
-                binding.get('client_device_id'),
-                binding.get('is_locked', False),
-                data['capture_at'],
-            )
+        return conversation_id == chunk_identity(
+            binding['owner_id'],
+            binding.get('source', 'omi'),
+            binding.get('client_device_id'),
+            binding.get('is_locked', False),
+            data['capture_at'],
         )
-    identities.add((data.get('projection') or {}).get('conversation_id'))
-    return conversation_id in identities
+    return False
+
+
+def purge_match(client, uid, table, data, result, conversation_id):
+    """A pending upload can name a destination other than the conversation that owns it."""
+    projection = result.get('projection') or data.get('projection')
+    if not _belongs({**data, 'projection': projection}, conversation_id):
+        return False
+    own = data.get('conversation_id')
+    if (
+        conversation_id is None
+        or table != 'jobs'
+        or not own
+        or data.get('owner_id') != uid
+        or conversation_id in (own, data.get('capture_source_conversation_id'))
+        or result
+        or projection
+        or data.get('result')
+        or _belongs(data, conversation_id, destinations=False)
+    ):
+        return True
+    # A new or unfamiliar job state is not evidence of processing. Only an independent,
+    # live original can keep input linked solely through a destination.
+    # A read failure aborts the pass. Its own deletion still finds the same unit.
+    user = client.collection('users').document(uid)
+    if user.collection('deleted_conversations').document(own).get().exists:
+        return True
+    row = user.collection('conversations').document(own).get(field_paths=['deleted', 'discarded', 'sync_merged_into'])
+    fields = row.to_dict() or {}
+    return not row.exists or any(fields.get(key) for key in ('deleted', 'discarded', 'sync_merged_into'))
+
+
+def keep_pending_audio(client, namespace, uid, data, members):
+    """An audio receipt can independently name a destination, even after discovery skipped its job."""
+    segment = data.get('segment_id')
+    if not segment or not data.get('uri') or data.get('kind') != 'audio':
+        return False
+    matches = [cid for cid in members if _belongs(data, cid)]
+    if not matches:
+        return False
+    job = client.collection(f'{namespace}_jobs').document(segment).get().to_dict() or {}
+    if job.get('audio_uri') != data['uri']:
+        return False
+    result = result_document(client, namespace, segment).get().to_dict() or {}
+    return all(_belongs(job, cid) and not purge_match(client, uid, 'jobs', job, result, cid) for cid in matches)
 
 
 def _references(data: dict) -> set[str]:
@@ -247,7 +292,7 @@ def retire_recording_audio_job(client, namespace, transaction, artifact, segment
         job.get('owner_id') != receipt['owner_id']
         or job.get('owner_key') != privacy_owner_key(receipt['owner_id'])
         or job.get('state')
-        not in {'ready', 'leased', 'retry', ALLOWANCE_HELD, 'privacy_blocked', 'quarantined', 'dead'}
+        not in {'ready', 'leased', 'retry', ALLOWANCE_HELD, 'target_held', 'privacy_blocked', 'quarantined', 'dead'}
         or job.get('audio_erased_at') is not None
         or not isinstance(audio_uri, str)
         or not audio_uri
@@ -415,9 +460,7 @@ def purge_batch_owner(
                     if table == 'jobs':
                         result_ref = result_document(client, namespace, snapshot.id)
                         result = result_ref.get().to_dict() or {}
-                    matched = _belongs(
-                        {**data, 'projection': result.get('projection') or data.get('projection')}, conversation_id
-                    )
+                    matched = purge_match(client, uid, table, data, result, conversation_id)
                     scope = intake_purge_scope(data, segments) if table == 'intakes' else None
                     if not matched and not (
                         (table in {'artifacts', 'projections'} and data.get('segment_id') in segments) or scope
@@ -433,6 +476,12 @@ def purge_batch_owner(
                     if table in {'jobs', 'results'}:
                         segments.add(snapshot.id)
                     if table == 'artifacts':
+                        if (
+                            conversation_id
+                            and data.get('segment_id') not in segments
+                            and keep_pending_audio(client, namespace, uid, data, (conversation_id,))
+                        ):
+                            continue
                         _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                         deleted += 1
                         continue
@@ -469,6 +518,12 @@ def purge_batch_owner(
                 if data.get('owner_key') == key:
                     continue  # Already handled above, including pending writes.
                 if not _belongs(data, conversation_id) and data.get('segment_id') not in segments:
+                    continue
+                if (
+                    conversation_id
+                    and data.get('segment_id') not in segments
+                    and keep_pending_audio(client, namespace, uid, data, (conversation_id,))
+                ):
                     continue
                 _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                 deleted += 1
