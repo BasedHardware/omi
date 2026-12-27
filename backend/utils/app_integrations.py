@@ -5,7 +5,9 @@ import asyncio
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
-from typing import List
+from collections.abc import Callable
+from functools import partial
+from typing import Any, List
 import os
 import time
 
@@ -248,6 +250,7 @@ async def trigger_external_integrations(
     idempotency_key: str | None = None,
     require_delivery: bool = False,
     last_delivery_attempt: bool = False,
+    still_owed: Callable[[dict[str, Any]], bool] | None = None,
 ) -> list:
     """ON CONVERSATION CREATED — uses asyncio.gather + httpx (Lane 1).
 
@@ -260,6 +263,8 @@ async def trigger_external_integrations(
     `last_delivery_attempt` marks the finalization job's terminal attempt: the
     retry budget is spent, so a failed delivery is dropped with telemetry
     instead of failing the conversation's fanout one final time.
+
+    `still_owed` is asked about the stored row right before each send; False sends nothing.
     """
     if not conversation or conversation.discarded or historical_tier.is_historical(conversation):
         # Historical-tier rows are never exported (config/historical_tier.py).
@@ -338,7 +343,7 @@ async def trigger_external_integrations(
                 headers['X-Omi-Idempotency-Key'] = idempotency_key
             async with get_webhook_semaphore():
                 # Delivery may have waited in the queue after the original claim.
-                sent = await run_blocking(db_executor, as_sent, uid, conversation)
+                sent = await run_blocking(db_executor, partial(as_sent, uid, conversation, still_owed=still_owed))
                 if sent is None:
                     cb.release_unused_probe()
                     return
@@ -471,6 +476,7 @@ async def trigger_external_integrations(
                 journey_attempt.fail('unknown')
                 error_type = type(e).__name__
                 logger.error('Plugin integration processing failed app=%s error=%s', app.id, error_type)
+                cb.release_unused_probe()
                 processing_failures.append(error_type)
                 return
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')

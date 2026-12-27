@@ -750,7 +750,7 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_daily_summary_test_route,
         ),
         CallerWitness(
-            'utils/apps.py:_persona_sources:database.conversations.get_conversations',
+            'utils/apps.py:_recent_conversations:database.conversations.get_conversations',
             'database.conversations.get_conversations',
             'utils.apps.get_conversations',
             ('persona-build',),

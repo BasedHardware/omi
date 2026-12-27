@@ -125,6 +125,7 @@ from utils.conversations.mcp_transcript_search import (
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
 from utils.conversations import media_disclosure
+from utils.conversations.outgoing import ask_again_if_unread
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
@@ -3633,7 +3634,7 @@ def _is_shared(conversation: dict) -> bool:
 
 def _get_conversation_to_email(uid: str, conversation_id: str) -> dict:
     """The conversation as its shared page shows it. 404 when that leaves nothing for the mail to say."""
-    with retry_if_unreadable('conversation'):
+    with retry_if_unreadable('conversation'), ask_again_if_unread():
         stored = _get_conversation_to_share(uid, conversation_id)
         _require_shareable_conversation(uid, conversation_id)
         shown = read_card(uid, conversation_id, stored, owner=False).view

@@ -88,6 +88,12 @@ def test_the_rows_stay_in_their_order(cards):
     assert [row['id'] for row in chat_cards.page_rows(UID, rows, rows)] == ['whole', 'plain', 'card']
 
 
+def test_the_stored_row_is_asked_about_whatever_its_copy_has_lost(cards):
+    copy = {**cards('card')[0], 'transcript_segments': [], 'started_at': None}
+    [shown] = chat_cards.page_rows(UID, cards('card'), [copy])
+    assert [line['text'] for line in shown['transcript_segments']] == ['retained']
+
+
 def test_the_owner_still_reads_a_conversation_merged_from_a_deleted_one(cards, store):
     """An app gets nothing of it. The chat is the owner's own."""
     store._rows['whole']['external_data'] = _merge('past')
