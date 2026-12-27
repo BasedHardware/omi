@@ -75,7 +75,7 @@ from utils.other.storage import (
     get_app_thumbnail_url,
 )
 from utils.screen_frames.store import delete_conversation_screen_frames
-from utils.log_sanitizer import sanitize
+from utils.log_sanitizer import describe_error, sanitize
 from models.calendar_context import CalendarMeetingContext
 from utils.free_tier_processing_policy import client_summaries_at_cap_enabled
 from models.client_processing import PROJECTION_FAMILY_FIELDS, ClientProcessing
@@ -549,7 +549,7 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
                     logger.exception('lazy enrich receipt publish failed uid=%s conv=%s', uid, conversation_id)
             logger.info(f"lazy enrich complete uid={uid} conv={conversation_id}")
         except Exception as e:
-            logger.error(f"lazy enrich failed uid={uid} conv={conversation_id}: {e}")
+            logger.error('lazy enrich failed uid=%s conv=%s: %s', uid, conversation_id, describe_error(e))
             record_lazy_desktop_deferral(event='enrich_failed')
             if idle_first and any(persisted):
                 return

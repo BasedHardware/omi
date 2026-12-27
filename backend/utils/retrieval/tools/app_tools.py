@@ -36,6 +36,7 @@ from database.webhook_health import (
 from models.app import App, ChatTool
 from utils.mcp_client import McpSignInRequired, call_mcp_tool
 from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker, pinned_request
+from utils.log_sanitizer import describe_error
 from utils.executors import db_executor, run_blocking
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 from utils.notifications import send_notification
@@ -779,7 +780,7 @@ def load_app_tools(uid: str) -> List[BaseTool]:
         try:
             app = App(**app_data)
         except Exception as e:
-            logger.error(f"Error parsing app {app_id}: {e}")
+            logger.error(f"Error parsing app {app_id}: {describe_error(e)}")
             continue
 
         # Only load tools if app has chat_tools defined

@@ -25,6 +25,7 @@ from utils.conversations.mcp_transcript_search import (
     search_chat_transcript_chunks,
 )
 from utils.conversations.render import conversations_to_string
+from utils.log_sanitizer import describe_error
 from utils.conversations.transcript_for_llm import owner_safe_transcript_segments
 from utils.conversations.search import (
     conversation_matches_date_range,
@@ -210,7 +211,9 @@ def get_conversations_text(
                     # A legacy/malformed person doc (e.g. missing the required name) must not 500 the
                     # whole conversation list; skip it so that speaker's name just goes unresolved. Mirrors
                     # the deserialize_conversation loop below and search_conversations_text's guard.
-                    logger.warning(f"get_conversations_text skipping malformed person {p.get('id')}: {e}")
+                    logger.warning(
+                        f"get_conversations_text skipping malformed person {p.get('id')}: {describe_error(e)}"
+                    )
                     continue
 
     # Convert to objects
@@ -239,7 +242,7 @@ def get_conversations_text(
                     truncation_notes[conversation.id] = note
             conversations.append(conversation)
         except Exception as e:
-            logger.error(f"Error parsing conversation {conv_data.get('id')}: {e}")
+            logger.error(f"Error parsing conversation {conv_data.get('id')}: {describe_error(e)}")
             continue
 
     for conversation in conversations[:128]:
@@ -430,7 +433,9 @@ def search_conversations_text(
                         # A legacy/malformed person doc (e.g. missing the required name) must not error out the
                         # whole conversation search; skip it so that speaker's name just goes unresolved. Mirrors
                         # the get_conversations_text guard above.
-                        logger.warning(f"search_conversations_text skipping malformed person {p.get('id')}: {e}")
+                        logger.warning(
+                            f"search_conversations_text skipping malformed person {p.get('id')}: {describe_error(e)}"
+                        )
                         continue
 
         # Convert
@@ -518,5 +523,5 @@ def search_conversations_text(
         return result
 
     except Exception as e:
-        logger.error(f"search_conversations_text error: {e}")
+        logger.error(f"search_conversations_text error: {describe_error(e)}")
         return f"Error performing conversation search: {e}"
