@@ -201,7 +201,6 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
     monkeypatch.setattr(merge, '_purge_rederive_priors', MagicMock())
     monkeypatch.setattr(merge.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
     monkeypatch.setattr(merge, 'record_survivor_deleted', MagicMock())
-    monkeypatch.setattr(merge, 'review_journal_erasure', MagicMock())
     monkeypatch.setattr(merge, 'delete_voice_samples_taught_from', MagicMock())
     monkeypatch.setattr(merge.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     cleanup, record, delete_row = MagicMock(), MagicMock(), MagicMock()

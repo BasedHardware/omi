@@ -340,7 +340,6 @@ def test_deleting_a_live_rederived_conversation_purges_its_undo_copies_first():
         ),
         patch.object(merge_mod.conversation_tombstones, 'record_deletion'),
         patch.object(merge_mod, 'record_survivor_deleted'),
-        patch.object(merge_mod, 'review_journal_erasure'),
         patch.object(merge_mod, '_purge_rederive_priors', side_effect=lambda *a: calls.append(a)),
     ):
         merge_mod.delete_conversation_with_sync_sources('u', 'survivor')
@@ -362,7 +361,6 @@ def test_donor_tombstone_failure_prevents_prefix_cleanup():
     merge_mod = sys.modules['utils.conversations.merge_conversations']
     with (
         patch.object(merge_mod, '_purge_rederive_priors'),
-        patch.object(merge_mod, 'review_journal_erasure'),
         patch.object(merge_mod.merged_sources, 'claim', return_value=['donor']),
         patch.object(
             merge_mod.conversation_tombstones, 'record_deletion', side_effect=RuntimeError('tombstone unavailable')

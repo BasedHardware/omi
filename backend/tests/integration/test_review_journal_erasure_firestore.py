@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 from uuid import NAMESPACE_URL, uuid5
 
 from google.api_core.exceptions import InvalidArgument, ServiceUnavailable
@@ -26,14 +27,18 @@ from tests.integration.test_conversation_batch_purge_emulator import (  # noqa: 
 from utils import encryption
 from utils.agent_capabilities import change_view, tools
 from utils.conversations import merge_conversations, merge_conversations_job
+from utils.other import storage
+from utils.other.local_storage import LocalStorageClient
 
 pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def owner(plane, monkeypatch):
+def owner(plane, monkeypatch, tmp_path):
     monkeypatch.setenv('REVIEW_SURFACE_MODE', 'on')
     monkeypatch.setattr(review_store, 'require_enabled', lambda uid: None)
+    monkeypatch.setattr(storage, 'storage_client', LocalStorageClient(tmp_path / 'audio'))
+    monkeypatch.setattr(merge_conversations, 'delete_vector', MagicMock())
     for cid in ('gone', 'kept'):
         _conversation(plane, cid)
     return plane
@@ -282,6 +287,21 @@ def test_a_failed_removal_at_a_joined_recording_stops_the_delete(owner, route, m
     _fail_once(monkeypatch, call=1)
     assert _delete(route, 'kept').status_code == 500
     assert _delete(route, 'kept').status_code == 204
+    assert _entries(owner) == []
+
+
+def test_a_joined_recording_that_moved_on_keeps_its_entries(owner, route):
+    """A merge that stopped half way has pointed it at another conversation, and the old list stays."""
+    _retitle(owner, 'gone')
+    before = _entries(owner)
+    _conversation(owner, 'elsewhere')
+    rows = _user(owner).collection('conversations')
+    rows.document('gone').update({'deleted': True, 'sync_merged_into': 'elsewhere'})
+    for cid in ('kept', 'elsewhere'):
+        rows.document(cid).update({'sync_merged_from': ['gone']})
+    assert _delete(route, 'kept').status_code == 204
+    assert before and _entries(owner) == before
+    assert _delete(route, 'elsewhere').status_code == 204
     assert _entries(owner) == []
 
 

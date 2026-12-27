@@ -30,12 +30,7 @@ from google.api_core import exceptions as google_exceptions
 
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
-from database import (
-    conversation_tombstones,
-    conversations_v3_backfill_runs,
-    merged_sources,
-    review_journal_erasure,
-)
+from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
@@ -1333,10 +1328,6 @@ def delete_conversation_with_sync_sources(
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
     _purge_rederive_priors(uid, [conversation_id, *(row.get('sync_merged_from') or [])])
-    if not merged_into:
-        # Below, a failure at one source is only logged. Here it stops the delete while this row still lists them.
-        for source_id in row.get('sync_merged_from') or []:
-            review_journal_erasure.release_conversation(uid, source_id, merged_into=None, client=conversations_db.db)
     # A merge keeps the words, so it keeps the voices taught from them. If the marker does not say, neither do theirs.
     voice_samples_too = None if merged_into else conversation_tombstones.erases_voice_samples(uid, conversation_id)
     for source_id in row.get('sync_merged_from', []):

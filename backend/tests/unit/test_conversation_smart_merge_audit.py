@@ -549,7 +549,6 @@ def test_survivor_purge_counts_once_after_the_delete(recorded, monkeypatch):
     }
     purged = []
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
-    monkeypatch.setattr(merge_conversations.review_journal_erasure, 'release_conversation', lambda *a, **kw: None)
     monkeypatch.setattr(merge_conversations.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
     monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', lambda *_a, **_k: None)
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
