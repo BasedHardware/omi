@@ -479,6 +479,7 @@ class Redis:
 
     def __init__(self):
         self.rows, self.ends, self.due, self.out = {}, {}, True, []
+        self.bits = {}
 
     def pipeline(self):
         self.out = []
@@ -495,6 +496,16 @@ class Redis:
         row = self.rows.setdefault(key, {})
         row[field.encode()] = str(float(row.get(field.encode(), 0)) + value).encode()
         return self._add(None)
+
+    def setbit(self, key, offset, value):
+        byte, bit = divmod(offset, 8)
+        data = self.bits.setdefault(key, bytearray())
+        data.extend(bytes(max(0, byte + 1 - len(data))))
+        data[byte] |= value << (7 - bit)
+        return self._add(0)
+
+    def get(self, key):
+        return self._add(bytes(self.bits[key]))
 
     def expireat(self, key, when):
         self.ends.setdefault(key, set()).add(when)
@@ -515,20 +526,94 @@ def test_only_group_totals_leave_redis_and_their_end_never_moves(monkeypatch):
     monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: redis)
     monkeypatch.setattr(sync_record_wait_cache, 'GO_MIN_ACCOUNTS', 2)
     add = sync_record_wait_cache.refused_speech_accounts
-    assert add('one', 'same', 60, 0) == {}  # one account is not a group
+    assert add('one', 'same', 60, 0, True) == {}  # one account is not a group
     redis.due = False
-    assert add('one', 'same', 30, 0) == {}  # reported within the last ten minutes
+    assert add('one', 'same', 30, 0, True) == {}  # reported within the last ten minutes
     redis.due = True
-    found = add('two', 'same', 10, 5)
+    found = add('two', 'same', 10, 5, False)
     assert (found['accounts'], found['audio_seconds']) == (2, 100)
     assert (found['largest_share'], found['speech_share']) == (0.9, 0.05)
     # Residuals are -4.5 and 4.5 seconds: sqrt(2 * 40.5) / 100.
     assert found['error'] == pytest.approx(0.09)
     assert not any(b'one' in account or b'two' in account for row in redis.rows.values() for account in row)
-    assert len(redis.ends) == 2 and all(ends == {config.GO_ENDS_AT} for ends in redis.ends.values())
+    assert len(redis.ends) == 3 and all(ends == {config.GO_ENDS_AT} for ends in redis.ends.values())
     assert datetime.fromtimestamp(config.GO_ENDS_AT, timezone.utc) == datetime(2027, 1, 9, tzinfo=timezone.utc)
     redis.execute = MagicMock(side_effect=ConnectionError)
-    assert add('one', 'same', 1, 0) == {}
+    assert add('one', 'same', 1, 0, True) == {}
+
+
+def test_sampled_accounts_keep_gaps_and_unknowns_across_uploads(monkeypatch):
+    redis = Redis()
+    monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: redis)
+    monkeypatch.setattr(sync_record_wait_cache, 'GO_MIN_ACCOUNTS', 2)
+    add = sync_record_wait_cache.refused_speech_accounts
+    add('complete', 'same', 30, 0, True)
+    add('missing', 'same', 30, 6, False)
+    total = add('missing', 'same', 30, 4, False)
+    assert total['sampled_accounts'] == 2 and total['speech_over_10s_accounts'] == 0
+    add('missing', 'same', 30, 0.01, False)
+    add('missing', 'same', 30, 0, True)
+    add('uncertain', 'same', 0, 0, None)
+    add('uncertain', 'same', 30, 0, True)
+    add('unknown only', 'same', 0, 0, None)
+    total = add('unknown only', 'same', 0, 0, None)
+    assert total['accounts'] == 3 and total['audio_seconds'] == 180
+    assert total['sampled_accounts'] == 4
+    assert total['fully_covered_accounts'] == 1
+    assert total['unknown_accounts'] == 2
+    assert total['speech_over_10s_accounts'] == 1
+    assert all(len(row) == 3 for row in redis.rows.values())
+    assert not add('complete', 'changed', 0, 0, None)
+
+
+def test_a_shared_bucket_can_only_rule_out_complete_coverage(monkeypatch):
+    redis = Redis()
+    monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: redis)
+    monkeypatch.setattr(sync_record_wait_cache, 'GO_MIN_ACCOUNTS', 2)
+    seen = {}
+    for i in range(10_000):
+        name = str(i)
+        bucket = hashlib.sha256(name.encode()).hexdigest()[:5]
+        if bucket in seen:
+            break
+        seen[bucket] = name
+    assert seen[bucket] != name
+    add = sync_record_wait_cache.refused_speech_accounts
+    add(name, 'same', 30, 0, True)
+    total = add(seen[bucket], 'same', 30, 0, False)
+    assert total['fully_covered_accounts'] == 0 and total['sampled_accounts'] == 2
+    total = add(name, 'same', 0, 0, None)
+    assert total['unknown_accounts'] == 1 and total['fully_covered_accounts'] == 0
+
+
+def test_account_verdict_counts_even_one_missing_frame_without_running_another_detector(pinned, monkeypatch):
+    report = MagicMock(return_value={})
+    monkeypatch.setattr(measure, 'refused_speech_accounts', report)
+    pinned.rows[UNIT]['duration_seconds'] = 30.0
+    pinned.send()
+    report.assert_called_once_with(UID, 'same', 30, 0, True)
+    pinned.send()
+    assert report.call_count == 1
+    pinned.markers.clear()
+    pinned.sound[UNIT[-1]] = [(pinned.start, pinned.start + 30 - 1 / RATE)]
+    pinned.send()
+    assert not pinned.seen
+    assert report.call_count == 2
+    report.assert_called_with(UID, 'same', 30, 0, False)
+
+
+def test_unknown_after_sample_admission_counts_once_without_touching_upload(pinned, monkeypatch):
+    report = MagicMock(return_value={})
+    monkeypatch.setattr(measure, 'refused_speech_accounts', report)
+    pinned.rows[UNIT].update(state='queued')
+    pinned.send(skew=None)
+    report.assert_not_called()
+    pinned.send()
+    pinned.send()
+    report.assert_called_once_with(UID, 'same', 0, 0, None)
+    monkeypatch.setattr(measure, 'claim_refused_speech_marker', lambda _: None)
+    pinned.send()
+    assert report.call_count == 1
 
 
 def test_speech_beyond_the_clock_edge_is_certain(refused):

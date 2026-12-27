@@ -39,6 +39,7 @@ from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.record_gap_fill import RATE, source_units, wav_pcm
 from utils.batch_pipeline.recording_coverage import (
     MAX_AUDIO_SECONDS,
+    MIN_GAP_SECONDS,
     Unclear as _Unclear,
     phone_clock_offset,
     sound_spans,
@@ -103,7 +104,7 @@ UNPROVEN = 'unproven'
 _slot = threading.BoundedSemaphore(1)
 
 
-def _report(go, outcome, *, uid='', plan=None, age=None, kinds=()) -> None:
+def _report(go, outcome, *, uid='', plan=None, age=None, kinds=(), covered=None) -> None:
     """Count one file. ``go`` is None for an account not pinned to Go, else ``same`` or ``changed`` for its phone id.
     It is ``UNPROVEN`` for any account when the audio, not the session or phone, could not be matched.
 
@@ -123,10 +124,11 @@ def _report(go, outcome, *, uid='', plan=None, age=None, kinds=()) -> None:
         go_files.labels(go, outcome).inc()
         for kind, value in kinds:
             go_seconds.labels(go, plan, age, kind).inc(value)
-        if not kinds:
+        if not uid:
             return
         found = dict(kinds)
-        group = refused_speech_accounts(uid, go, sum(found.values()), found['speech'] + found['edge_speech'])
+        speech = found['speech'] + found['edge_speech'] if kinds else 0.0
+        group = refused_speech_accounts(uid, go, sum(found.values()), speech, covered)
         if group:
             event = {'event': 'refused_speech_go_totals', 'severity': 'INFO', 'phone_id': go}
             event.update((key, round(value, 5)) for key, value in group.items())
@@ -242,8 +244,15 @@ def measure(store, uid, sid, cid, source, device, content_id, offset, go, paths)
     spans = _covered_spans(store, uid, sid, cid, source, device, min(at for at, _ in audio), end, deadline, go)
     near = [(left - CLOCK_EDGE_SECONDS, right + CLOCK_EDGE_SECONDS) for left, right in spans]
     speech = missing = edge_speech = edge = 0.0
+    covered = True
     for at, pcm in audio:
-        for left, right in uncovered(at, at + len(pcm) / 2 / RATE, spans):
+        holes = uncovered(at, at + len(pcm) / 2 / RATE, spans, minimum=0.0)
+        if holes or not pcm:
+            covered = False
+        for left, right in holes:
+            # Even one missing frame rules out full coverage. Keep the existing speech estimate unchanged.
+            if right - left < MIN_GAP_SECONDS:
+                continue
             if time.monotonic() > deadline:
                 return 'too_large'
             piece = pcm[round((left - at) * RATE) * 2 : round((right - at) * RATE) * 2]
@@ -263,7 +272,7 @@ def measure(store, uid, sid, cid, source, device, content_id, offset, go, paths)
         ('edge_non_speech', edge - edge_speech),
     )
     kinds = tuple((kind, max(0.0, value)) for kind, value in kinds)
-    _report(go, 'measured', uid=uid, plan=plan, age=age, kinds=kinds)
+    _report(go, 'measured', uid=uid, plan=plan, age=age, kinds=kinds, covered=covered)
     return 'measured'
 
 
@@ -281,7 +290,9 @@ def _run(*args) -> None:
         _note('measure', error)
     finally:
         if outcome != 'measured':
-            _report(go, outcome)
+            # Only the detached measurement may write account totals. Repeats and the daily cap
+            # never entered the sample. The synchronous upload path only updates local metrics.
+            _report(go, outcome, uid='' if outcome in ('repeat', 'daily_limit') else args[1])
         cpu.inc(time.thread_time() - started)
 
 

@@ -154,29 +154,45 @@ def claim_device_shadow_file(kind: str, file: str) -> str:
         return '-'
 
 
-def refused_speech_accounts(uid: str, phone_id: str, audio: float, speech: float) -> dict:
-    """Add one file to its account. At most every ten minutes, return totals over the sampled accounts.
+def refused_speech_accounts(uid: str, phone_id: str, audio: float, speech: float, covered: bool | None) -> dict:
+    """Add one sampled upload and at most every ten minutes return group totals.
 
-    Only Redis can tell accounts apart. Its sums end at one fixed time, which no update moves. ``error`` is the standard error of speech / audio with whole accounts as the unit, so a few heavy ones widen it.
+    A new window keeps old measurements without a coverage verdict out. Unknown uploads never add
+    account fields. Redis SETBIT records one sticky flag per verdict in a bounded bitmap, high bit
+    first. A bucket collision can hide complete coverage, never turn a gap into complete coverage.
     """
-    key, account = f'sync:refused_speech:accounts:v1:{phone_id}', hashlib.sha256(uid.encode()).hexdigest()
+    key, account = f'sync:refused_speech:accounts:v2:{phone_id}', hashlib.sha256(uid.encode()).hexdigest()
+    verdicts = f'{key}:verdicts'
+    # One byte per bucket (at most 1 MiB per group). A retry can only add a flag.
+    flag = {True: 0, False: 1, None: 2}[covered]
     try:
         with _marker_client().pipeline() as pipe:
-            for kind, value in (('audio', audio), ('speech', speech)):
-                pipe.hincrbyfloat(f'{key}:{kind}', account, value).expireat(f'{key}:{kind}', GO_ENDS_AT)
+            if covered is not None:
+                for kind, value in (('audio', audio), ('speech', speech)):
+                    pipe.hincrbyfloat(f'{key}:{kind}', account, value).expireat(f'{key}:{kind}', GO_ENDS_AT)
+            pipe.setbit(verdicts, int(account[:5], 16) * 8 + flag, 1).expireat(verdicts, GO_ENDS_AT)
             due = pipe.set(f'{key}:reported', '1', ex=600, nx=True).execute()[-1]
         if not due:
             return {}
         with _marker_client().pipeline() as pipe:
-            held, spoken = pipe.hgetall(f'{key}:audio').hgetall(f'{key}:speech').execute()
-        if len(held) < GO_MIN_ACCOUNTS:
+            held, spoken, flags = pipe.hgetall(f'{key}:audio').hgetall(f'{key}:speech').get(verdicts).execute()
+        if len(held) < GO_MIN_ACCOUNTS or held.keys() != spoken.keys() or not flags:
             return {}
+        # 0x80 means only fully covered uploads, 0x40 a gap, 0x20 an unknown outcome.
+        observed = [flags[int(name[:5], 16)] for name in held]
+        if any(not value & 0xC0 for value in observed):
+            return {}
+        unknown_only = flags.count(b'\x20')
         rows = [(float(value), float(spoken.get(name, 0))) for name, value in held.items()]
         total, count = sum(a for a, _ in rows), len(rows)
         share = sum(s for _, s in rows) / total
         spread = sum((s - share * a) ** 2 for a, s in rows)
         return dict(
             accounts=count,
+            sampled_accounts=count + unknown_only,
+            fully_covered_accounts=observed.count(0x80),
+            unknown_accounts=sum(flags.count(bytes([value])) for value in (0x20, 0x60, 0xA0, 0xE0)),
+            speech_over_10s_accounts=sum(s > 10 for _, s in rows),
             audio_seconds=total,
             largest_share=max(a for a, _ in rows) / total,
             speech_share=share,
