@@ -239,6 +239,21 @@ describe('ChatMessages — shared-thread agent cards (B4)', () => {
     expect(screen.getByText('Failed')).not.toBeNull()
   })
 
+  it('keeps the reply pending while a task card trails it', () => {
+    const { rerender } = render(
+      <ChatMessages messages={[assistant(''), spawnCard()]} sending={true} variant="overlay" />
+    )
+    expect(screen.getByRole('status', { name: 'Omi is thinking' })).toBeTruthy()
+    rerender(
+      <ChatMessages messages={[assistant('partial'), spawnCard()]} sending={true} variant="main" />
+    )
+    expect(screen.queryByRole('button', { name: 'Copy message' })).toBeNull()
+    rerender(
+      <ChatMessages messages={[assistant('final'), spawnCard()]} sending={false} variant="main" />
+    )
+    expect(screen.getByRole('button', { name: 'Copy message' })).toBeTruthy()
+  })
+
   it('a card as the last message while sending does NOT show the pending spinner', () => {
     // Regression: a spawn card can land as the last message mid-turn; the card
     // branch must precede the overlay pending-spinner branch (empty content +

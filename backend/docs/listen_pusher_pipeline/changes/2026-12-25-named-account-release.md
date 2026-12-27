@@ -58,17 +58,22 @@ recorded, started after the piece ended, or started more than 12 hours before it
 
 On 859 trial pieces of 60 accounts this rule alone refuses 351 (41%).
 
-Pieces of the GPU route that already waited behind the head leave only through the same checks and the same budget.
-Before, they followed in plain order once the head had left, also after the gate was closed again. Later uploads pass
-a piece the release left held, with the gate open or closed.
+Pieces of the GPU route that were already backlog (uploaded 72 hours or more before the release began) leave only through
+the same checks and the same budget. Before, they followed in plain order once the head had left, also after the gate was
+closed again. Every newer upload keeps plain order and passes a piece the release left held, with the gate open or closed.
 
 **The exclusion list** is the document `backlog_release/exclusions`: `schema_version` 1, `owner_keys`, `piece_keys`
 (`sha256(["owner","piece",generation])`) and `updated_at`. Missing, malformed or older than 24 hours releases nothing.
 An operator writes it before each day of a release; nothing in this change writes it.
 
 **Read outside the commit transaction**, seconds before it at most: the account, its legal hold, its recordings, its
-deletion markers and the stored input. A change in that moment is not seen. The gate, the exclusion list, the account's
+deletion markers and the stored input. The markers are read twice: with the first checks, and again last, after the
+recordings. A delete writes its marker before the recording goes, so one that lands during the checks is seen. One that
+lands after the last read, in the moment before the commit, is not. The gate, the exclusion list, the account's
 deletion and the deletion of the piece's own conversation are read inside it.
+
+**When the gate cannot be read**, the commit call remembers that for a minute and skips the release. A listed account waits
+that minute; for every other account an empty answer stays an empty answer.
 
 **Limits.** 100 pieces an hour for all accounts together and 2,500 per account. A piece costs about 70 document reads
 and one object metadata read.

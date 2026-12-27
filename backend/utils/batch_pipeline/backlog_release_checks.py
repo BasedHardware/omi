@@ -321,13 +321,18 @@ def piece_refusal(
         return refusal
     if refusal := facts.input_refusal(job.get('audio_uri') or ''):
         return refusal
-    return 'recorded' if already_recorded(facts, uid, job) else None
+    if already_recorded(facts, uid, job):
+        return 'recorded'
+    # Again, and last: a delete writes its marker before the recording goes. One that lands during these checks
+    # is missing from the first read and its recording from the one above, but its marker is here.
+    return 'deletion' if deleted(facts.deletions(uid, MAX_DELETIONS_READ), job) else None
 
 
 def queued_behind(owner: dict, job: dict) -> bool:
-    """A piece that was already waiting when this account's release began: it leaves only through these checks.
+    """A piece that was already backlog when this account's release began: it leaves only through these checks.
 
-    One the monthly allowance parked is not theirs: it leaves when the allowance does, as before.
+    One uploaded in the three days before that keeps plain order, as does one the monthly allowance parked: that
+    leaves when the allowance does.
     """
     started = (owner.get(FIELD) or {}).get('started_at')
     enqueued = job.get('enqueued_at')
@@ -335,7 +340,7 @@ def queued_behind(owner: dict, job: dict) -> bool:
         started is not None
         and job.get('fresh_capture') is not True
         and not job.get('idle_backlog')
-        and (enqueued is None or enqueued < started)
+        and (enqueued is None or enqueued <= started - MIN_WAIT_SECONDS)
     )
 
 

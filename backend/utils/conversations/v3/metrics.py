@@ -52,6 +52,11 @@ PARK_DECISIONS = Counter(
     'Background park events by set-aside decision and rejected document kind',
     ['decision', 'rejected_kind'],
 )
+BACKOFF_OWNERS = Counter(
+    'omi_conversations_v3_backoff_owners_total',
+    'Owners parked over two hours with loaded pending speech, sampled at most once per owner per 75 minutes',
+    ['reason'],
+)
 RECENT_SPEECH_BLOCKED = Counter(
     'omi_conversations_v3_recent_speech_blocked_total',
     'Confirmed background park events with recent unplaced speech in the loaded recordings',
@@ -76,6 +81,7 @@ for _reason in (
     'v3_multipart_writer_disabled',
     'v3_source_closure_budget',
 ):
+    BACKOFF_OWNERS.labels(_reason)
     RECENT_SPEECH_BLOCKED.labels(_reason)
     BLOCKED.labels(_reason, 'over_a_day')  # From zero: increase() misses the first count of a new series.
 SET_ASIDE = Counter(
