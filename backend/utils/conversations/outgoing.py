@@ -33,11 +33,14 @@ _TAKEN_BACK = (
     ('processing_tier', 'historical'),
 )
 
+# How a conversation is stored, not what was said in it. One that nothing was taken from keeps its sender's form.
+_FORM = ('recorded_start', 'recorded_end', 'arrival_at', 'clock', 'transcript_segments_compressed')
 
-def read_budget(questions: int = 1) -> ListReadBudget:
-    """What one question about an account's conversations may read. Several of one job share the documents."""
+
+def read_budget() -> ListReadBudget:
+    """What one question about an account's conversations may read."""
     deadline = time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS
-    return ListReadBudget(deadline_monotonic=deadline, max_documents=MAX_DOCUMENTS // questions)
+    return ListReadBudget(deadline_monotonic=deadline, max_documents=MAX_DOCUMENTS)
 
 
 @contextmanager
@@ -50,7 +53,7 @@ def ask_again_if_unread() -> Iterator[None]:
         yield
     except (*READ_ERRORS, conversations_db.transcript_pointer.TranscriptPointerError, ListReadBudgetExhausted) as error:
         raise ConversationMarkersUnavailable('Conversation unavailable') from error
-    except (TypeError, ValueError, zlib.error) as error:
+    except (AttributeError, LookupError, TypeError, ValueError, zlib.error) as error:
         logger.warning('event=conversation_read outcome=undecodable exception_type=%s', type(error).__name__)
         raise ConversationMarkersUnavailable('Conversation undecodable') from error
 
@@ -97,8 +100,13 @@ def as_sent(
     row.setdefault('id', conversation.id)
     with ask_again_if_unread():
         cards = visible_cards(uid, [row], budget=read_budget())
+    if not cards:
+        return None
     try:
-        return deserialize_conversation(cards[0]) if cards else None
+        sent = deserialize_conversation(cards[0])
     except ValidationError as error:
         # The caller had it in one piece, so this row says nothing about whoever would receive it.
         raise ConversationMarkersUnavailable('Conversation unreadable') from error
+    if cards[0] is not row:
+        return sent
+    return sent.model_copy(update={field: getattr(conversation, field) for field in _FORM})

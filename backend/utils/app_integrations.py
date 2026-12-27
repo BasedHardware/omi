@@ -186,6 +186,7 @@ def _handle_webhook_health_action(app_id: str, action: int, error: str):
 
 
 PROACTIVE_NOTI_LIMIT_SECONDS = 30  # 1 noti / 30s
+READ_AGAIN_SECONDS = 2
 
 
 def get_github_docs_content(repo="BasedHardware/omi", path="docs/doc"):
@@ -261,6 +262,9 @@ async def trigger_external_integrations(
     best-effort behavior for non-finalization callers. A retry reaches only the
     apps that have not answered this key yet.
 
+    Without `require_delivery` nobody comes back for a conversation that could not be read, so it is read up to
+    three times here.
+
     `last_delivery_attempt` marks the finalization job's terminal attempt: the
     retry budget is spent, so a failed delivery is dropped with telemetry
     instead of failing the conversation's fanout one final time.
@@ -290,7 +294,7 @@ async def trigger_external_integrations(
     # Keep safe exception type names only; local config errors can contain secret values.
     processing_failures: list[str] = []
 
-    async def _single(app: App):
+    async def _single(app: App, reads_left: int = 0 if require_delivery else 2):
         if not app.external_integration.webhook_url:
             return
 
@@ -469,8 +473,11 @@ async def trigger_external_integrations(
                 )
         except ConversationMarkersUnavailable:
             # Internal read failures must not count against the endpoint's health.
-            journey_attempt.fail('dependency_unavailable')
             cb.release_unused_probe()
+            if reads_left:
+                await asyncio.sleep(READ_AGAIN_SECONDS)
+                return await _single(app, reads_left - 1)
+            journey_attempt.fail('dependency_unavailable')
             if require_delivery:
                 processing_failures.append('visibility_unavailable')
             return

@@ -65,7 +65,7 @@ def test_the_tasks_of_a_recap_share_one_limit_of_reads(cards, monkeypatch):
     assert len(budgets) == 2 and budgets[0] is budgets[1]
 
 
-def test_the_conversations_and_the_tasks_of_a_recap_share_the_documents_of_one_limit(cards, monkeypatch):
+def test_the_conversations_and_the_tasks_of_a_recap_have_a_whole_limit_each(cards, monkeypatch):
     allowed = []
     monkeypatch.setattr(
         outgoing, 'ListReadBudget', lambda **limits: allowed.append(limits['max_documents']) or ListReadBudget(**limits)
@@ -74,7 +74,7 @@ def test_the_conversations_and_the_tasks_of_a_recap_share_the_documents_of_one_l
     monkeypatch.setattr(conversations_db, 'get_conversations_by_id_without_photos', lambda uid, ids, **_: cards(*ids))
     recap_window.as_shown(UID, cards('whole'))
     recap_window.tasks_as_shown(UID, [_task('whole')])
-    assert len(allowed) == 2 and sum(allowed) == outgoing.MAX_DOCUMENTS
+    assert allowed == [outgoing.MAX_DOCUMENTS] * 2
 
 
 def test_the_tasks_of_a_recap_need_no_more_reads_than_the_limit(cards, monkeypatch):

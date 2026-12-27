@@ -1542,8 +1542,10 @@ def try_acquire_user_platform_write_lock(uid: str, platform: str, ttl: int = 600
         return True
 
 
-def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> str:
+def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> Optional[str]:
     """Mark that user has updated personas (expires at the user's next midnight). Returns the mark.
+
+    None: there is one already, for example of a refresh that started at the same moment.
 
     A UTC expiry frees the gate mid-afternoon west of UTC, which hands the user a
     second persona regeneration inside one of their days.
@@ -1555,8 +1557,7 @@ def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> str:
     tomorrow = datetime.combine(now.date() + timedelta(days=1), _time.min, tzinfo=zone)
     ttl = max(1, int((tomorrow - now).total_seconds()))
     mark = uuid4().hex
-    r.set(f'users:{uid}:persona_updated', mark, ex=ttl)
-    return mark
+    return mark if r.set(f'users:{uid}:persona_updated', mark, ex=ttl, nx=True) else None
 
 
 def clear_persona_update_timestamp(uid: str, mark: Optional[str] = None) -> None:

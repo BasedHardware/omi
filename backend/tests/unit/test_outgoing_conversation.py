@@ -21,6 +21,7 @@ from utils import app_integrations, webhooks
 from utils.agent_capabilities import transcripts
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations import outgoing
+from utils.app_integrations import _delivery_payload
 from utils.conversations.outgoing import as_sent
 
 URL = 'https://receiver.example/hook'
@@ -74,7 +75,12 @@ def _spoil_the_corrections(store):
     store._rows['whole'].update(user_corrections=b'broken', user_corrections_compressed=True)
 
 
-spoiled = pytest.mark.parametrize('spoil', [_spoil, _spoil_the_words, _spoil_the_sealed_words, _spoil_the_corrections])
+def _spoil_the_notes(store):
+    store._rows['whole']['structured'] = 'broken'
+
+
+SPOILS = [_spoil, _spoil_the_words, _spoil_the_sealed_words, _spoil_the_corrections, _spoil_the_notes]
+spoiled = pytest.mark.parametrize('spoil', SPOILS)
 
 
 def _becomes(field, value):
@@ -107,6 +113,16 @@ NOTHING = [
 def test_a_conversation_nothing_was_taken_from_is_sent_whole(made):
     conversation = made()
     assert as_sent(UID, conversation) == conversation
+
+
+def test_a_conversation_nothing_was_taken_from_keeps_the_form_of_its_sender(made, store):
+    conversation = made()
+    at = conversation.started_at
+    row = store._rows['whole']
+    row.update(transcript_segments_compressed=True, recorded_start=at, recorded_end=at, arrival_at=at)
+    assert made().arrival_at == at
+    assert _delivery_payload(as_sent(UID, conversation)) == _delivery_payload(conversation)
+    assert _delivery_payload(as_sent(UID, made())) == _delivery_payload(made())
 
 
 def test_words_that_were_taken_out_of_the_stored_card_itself_are_not_sent(made, store):
@@ -203,6 +219,7 @@ def receiver(made, monkeypatch):
     state = SimpleNamespace(
         bodies=[], queued=[], answers=[200], waiting=lambda: None, posted=lambda: None, breaker=MagicMock()
     )
+    state.journey = MagicMock()
 
     class Turn:
         async def __aenter__(self):
@@ -221,6 +238,7 @@ def receiver(made, monkeypatch):
     app.external_integration.webhook_url = URL
     names = {
         'get_webhook_semaphore': Turn,
+        'ClientJourneyAttempt': lambda *_: state.journey,
         'get_webhook_circuit_breaker': lambda _: state.breaker,
         'safe_request_target': lambda url: (url, {'headers': {}, 'extensions': {}}),
         'safe_request_targets': lambda url: [(url, {'headers': {}, 'extensions': {}})],
@@ -247,8 +265,9 @@ def receiver(made, monkeypatch):
     return state
 
 
-def _to_an_app(conversation, **options):
-    asyncio.run(app_integrations.trigger_external_integrations(UID, conversation, require_delivery=True, **options))
+def _to_an_app(conversation, *, require_delivery=True, **options):
+    send = app_integrations.trigger_external_integrations
+    asyncio.run(send(UID, conversation, require_delivery=require_delivery, **options))
 
 
 def _to_the_webhook(conversation):
@@ -431,6 +450,18 @@ def test_names_that_cannot_be_read_do_not_count_against_the_receiver(receiver, m
     monkeypatch.setattr(webhooks, 'populate_speaker_names', MagicMock(side_effect=UNREAD[0]))
     _to_the_webhook(made())
     assert receiver.queued == [{'id': 'whole'}]
+    receiver.breaker.record_failure.assert_not_called()
+
+
+@pytest.mark.parametrize('failed,sent', [(1, 1), (2, 1), (3, 0)])
+def test_a_send_that_nobody_repeats_reads_the_conversation_again(receiver, made, reads, monkeypatch, failed, sent):
+    monkeypatch.setattr(app_integrations, 'READ_AGAIN_SECONDS', 0)
+    conversation = made()
+    reads(*[UNREAD[0]] * failed, None)
+    _to_an_app(conversation, require_delivery=False)
+    assert [_said(body) for body in receiver.bodies] == [UNCUT] * sent
+    assert receiver.breaker.release_unused_probe.call_count == failed
+    assert receiver.journey.fail.call_count == 1 - sent
     receiver.breaker.record_failure.assert_not_called()
 
 
