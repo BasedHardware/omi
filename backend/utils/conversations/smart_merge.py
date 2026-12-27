@@ -97,6 +97,7 @@ from utils.conversations.smart_merge_policy import (
     valid_fragment_id,
 )
 from utils.conversations.smart_merge_state import QUESTION_NAME, QUESTIONS, build_state, state_sha256
+from utils.conversations.media_disclosure import text_is_whole
 from utils.executors import lifecycle_executor, run_blocking
 from utils.llm.jev_client import ask_jev
 from utils.sync.repeat_work_metrics import conversation_scope
@@ -496,6 +497,12 @@ def _decide(
         )
     if check.reason is not None:
         _skip(mode, check.reason, uid, conversation_id, check.gap_seconds)
+        return None
+
+    # The fragment that was joined last is asked about by its own text.
+    read = [row for row in (survivor, new_row, last_fragment_row) if row is not None]
+    if not all(text_is_whole(uid, str(row['id']), dict(row)) for row in read):
+        _skip(mode, SkipReason.CONVERSATION_NOT_ELIGIBLE, uid, conversation_id)
         return None
 
     stored = new_row.get(DECISION_FIELD)

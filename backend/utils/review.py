@@ -67,6 +67,7 @@ def _speaker_item(uid: str, prompt: SpeakerTagPrompt) -> ReviewItem | None:
     conversation = read_product_conversation(conversations.get_conversation, uid, prompt.conversation_id)
     if not conversation or not conversations.is_visible_conversation(conversation):
         return None
+    conversation = without_named_lines(conversation)
     segments = conversation.get('transcript_segments') or []
     target = set(prompt.segment_ids)
     target_index = next((i for i, s in enumerate(segments) if s.get('id') in target), 0)

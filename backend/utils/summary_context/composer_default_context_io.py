@@ -15,6 +15,7 @@ from typing import Any, Collection, Mapping, Sequence
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_firestore_client
+from database.conversation_disclosure import UNMARKED, unmarked_lines
 from models.action_item import source_conversations
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined
 from utils import encryption
@@ -166,6 +167,7 @@ def prior(
                 'episode_id',
                 QUARANTINE_FIELD,
                 'home_hidden_reason',
+                UNMARKED,
             ]
         )
     )
@@ -173,6 +175,8 @@ def prior(
     excluded = {row.get('id') for row in members}
     for row in _query(query, 12, budget):
         if not live(row) or row.get('discarded') or row['id'] in excluded or is_pre_pairing_quarantined(row):
+            continue
+        if unmarked_lines(row):
             continue
         # The durable identity receipt is a compact assignment projection.
         # Do not fetch/decode transcript text or a GCS pointer for matching.

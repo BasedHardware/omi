@@ -26,8 +26,10 @@ from database.firestore_index_registry import (
 CURRENT_CHAT_SESSION_SCAN_LIMIT = 200
 
 from models.chat import Message
+from models.conversation_emoji import NEUTRAL_EMOJI
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import encryption
+from utils.conversations.media_disclosure import without_named_lines
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_stream_list
 from utils.other.portability_read import (
     check_portability_read,
@@ -363,6 +365,24 @@ def add_summary_message(text: str, uid: str) -> Message:
     return ai_message
 
 
+def _attach_conversations(user_ref: Any, messages: List[Dict[str, Any]], conversations_id: Any) -> None:
+    """The conversations that each message cites, read at once, without the deleted lines they name."""
+    conversations: Dict[str, Any] = {}
+    conversations_ref = user_ref.collection('conversations')
+    for doc in db.get_all([conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]):
+        if doc.exists and not is_pre_pairing_quarantined(stored := typed_message_document(doc)):
+            shown = without_named_lines(stored)
+            if shown is not stored:  # The app drops a message whose conversation has no emoji.
+                shown['structured']['emoji'] = NEUTRAL_EMOJI
+            conversations[doc.id] = shown
+    for message in messages:
+        message['memories'] = [
+            conversations[conversation_id]
+            for conversation_id in message.get('memories_id', [])
+            if conversation_id in conversations
+        ]
+
+
 @prepare_for_read(decrypt_func=_prepare_message_for_read)
 def get_app_messages(
     uid: str, app_id: str, limit: int = 20, include_conversations: bool = False
@@ -431,22 +451,7 @@ def get_app_messages(
     if not include_conversations:
         return messages
 
-    # Fetch all conversations at once
-    conversations: Dict[str, Any] = {}
-    conversations_ref = user_ref.collection('conversations')
-    doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
-    docs = db.get_all(doc_refs)
-    for doc in docs:
-        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
-            conversations[doc.id] = conversation
-
-    # Attach conversations to messages
-    for message in messages:
-        message['memories'] = [
-            conversations[conversation_id]
-            for conversation_id in message.get('memories_id', [])
-            if conversation_id in conversations
-        ]
+    _attach_conversations(user_ref, messages, conversations_id)
 
     return messages
 
@@ -542,22 +547,7 @@ def get_messages(
     if not include_conversations:
         return messages
 
-    # Fetch all conversations at once
-    conversations: Dict[str, Any] = {}
-    conversations_ref = user_ref.collection('conversations')
-    doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
-    docs = db.get_all(doc_refs)
-    for doc in docs:
-        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
-            conversations[doc.id] = conversation
-
-    # Attach conversations to messages
-    for message in messages:
-        message['memories'] = [
-            conversations[conversation_id]
-            for conversation_id in message.get('memories_id', [])
-            if conversation_id in conversations
-        ]
+    _attach_conversations(user_ref, messages, conversations_id)
 
     # Fetch file chat
     files: Dict[str, Any] = {}
