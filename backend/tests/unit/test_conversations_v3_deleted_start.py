@@ -138,27 +138,23 @@ async def test_the_markers_are_read_once_for_all_silences_and_not_without_a_new_
     assert await real.run(1) != ['blocked'] and reads(real) == []
 
 
-@pytest.mark.parametrize('others', [0, 3, 40])
-async def test_many_deletions_between_two_starts_are_passed_over(real, monkeypatch, others):
-    """c starts six hours after a. Both conversations were deleted, and so were many between them."""
-    monkeypatch.setattr(store, 'MARKERS_PAGE', 4)
-    delete_conversation(real.rows)
-    for number in range(others):
-        delete_conversation(real.rows, 600 + number)
-    delete_conversation(real.rows, 6 * 3600)
+@pytest.mark.parametrize('others', [0, 3, 300])
+async def test_many_deletions_between_two_starts_are_passed_over(real, others):
+    """c starts six hours after a. Both conversations were deleted, and so were many between them, the last one first."""
+    for seconds in (6 * 3600, *reversed(range(600, 600 + others)), 0):
+        delete_conversation(real.rows, seconds)
     recordings = {rid: dict(real.rows[C + rid]) for rid in 'ac'}
     store._mark_deleted_starts(real.client, 'u', recordings)
     assert all(len(recordings[rid][store.refused_talks.BEGAN]) == 1 for rid in 'ac')
-    assert len(reads(real)) == (1 if others == 0 else 2)
+    assert reads(real) == [32] * (2 if others == 300 else 1)
 
 
-async def test_more_deletions_of_one_moment_than_a_read_takes_are_all_seen(real, monkeypatch):
-    monkeypatch.setattr(store, 'MARKERS_PAGE', 2)
-    for number in range(7):
-        delete_conversation(real.rows, number)
+async def test_more_deletions_of_one_moment_than_a_read_takes_are_all_seen(real):
+    for number in reversed(range(100)):
+        delete_conversation(real.rows, number / 10)
     recordings = {'a': dict(real.rows[C + 'a'])}
     store._mark_deleted_starts(real.client, 'u', recordings)
-    assert len(recordings['a'][store.refused_talks.BEGAN]) == 7 and len(reads(real)) == 4
+    assert len(recordings['a'][store.refused_talks.BEGAN]) == 100 and reads(real) == [32] * 4
 
 
 @pytest.mark.parametrize('mark', ['sync_merged_into', 'kept_by_merge'])
@@ -169,8 +165,9 @@ async def test_a_card_that_a_merge_removed_marks_nothing(real, mark):
     assert store.refused_talks.BEGAN not in recordings['a']
 
 
-async def test_a_deletion_that_is_undone_before_the_save_stops_nothing(today, monkeypatch):
-    """The save reads the marker again."""
+@pytest.mark.parametrize('merged', [False, True])
+async def test_a_deletion_that_is_undone_before_the_save_stops_nothing(today, monkeypatch, merged):
+    """The save reads the marker again. One of a merge can have taken its place."""
     says_it_all(today.rows, 'z', -1)
     del today.rows[C + 'a']
     dead = delete_conversation(today.rows)
@@ -178,7 +175,34 @@ async def test_a_deletion_that_is_undone_before_the_save_stops_nothing(today, mo
 
     def undone(*args):
         look(*args)
-        today.rows.pop(MARKERS + dead, None)
+        if merged:
+            today.rows[MARKERS + dead]['kept_by_merge'] = 'other'
+        else:
+            today.rows.pop(MARKERS + dead, None)
 
     monkeypatch.setattr(store, '_mark_deleted_starts', undone)
     assert await today.run(1) == ['committed'] and not hidden(today, DELETED_WORDS[0])
+
+
+@pytest.mark.parametrize('seconds, begins', [(-4, False), (0, True), (4, True), (20, False)])
+async def test_a_recording_with_the_mark_of_the_deletion_keeps_what_it_said_beside_the_deleted_minutes(
+    real, seconds, begins
+):
+    dead = delete_conversation(real.rows)
+    real.rows[MARKERS + dead]['finished_at'] = at(10)
+    recording(real.rows, 'z', seconds, [(0, AGAIN)])
+    real.rows[C + 'z']['deleted_spans'] = [{'conversation_id': dead, 'start': at(100), 'end': at(110)}]
+    recordings = {'z': dict(real.rows[C + 'z'])}
+    store._mark_deleted_starts(real.client, 'u', recordings)
+    assert (store.refused_talks.BEGAN in recordings['z']) is begins
+
+
+async def test_where_a_recording_starts_to_speak_does_not_depend_on_the_order_of_its_lines(real):
+    recording(real.rows, 'z', 0, [(400, 'third'), (0, 'first'), (12, 'second')])
+    row = {**real.rows[C + 'z'], 'claims': [{'conversation_id': 'live'}]}  # an old claim has no times
+    assert [
+        (start - at(0)).total_seconds() for start, _ in store.refused_talks.starts(row, timedelta(seconds=120))
+    ] == [
+        0,
+        400,
+    ]

@@ -210,6 +210,14 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     assert not tombstones.is_deleted('other-user', 'c')
 
 
+@pytest.mark.parametrize('made_by_the_builder', [True, False])
+def test_the_marker_says_whether_its_recordings_can_be_planned_again(store, made_by_the_builder):
+    if made_by_the_builder:
+        store.rows['users/u/conversations/c']['v3_derived'] = True
+    tombstones.record_deletion('u', 'c')
+    assert store.rows['users/u/deleted_conversations/c'].get('v3_derived') is (True if made_by_the_builder else None)
+
+
 @pytest.mark.parametrize('with_row', [True, False])
 def test_only_a_delete_that_a_person_started_covers_the_voice_samples_and_a_retry_never_undoes_it(store, with_row):
     if not with_row:

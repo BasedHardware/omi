@@ -20,7 +20,9 @@ that the builder made it (`v3_derived`).
 A conversation that waits longer than two days is counted in `omi_conversations_v3_deleted_talk_waits_total` by how long
 the sound of its recordings stays.
 
-Not covered: a copy by a clock that is more than ten seconds off, when nothing is remembered. That needs the deletion to
-mark the owner's other recordings.
+Not covered: a copy by a clock that is more than ten seconds off, when nothing is remembered, and a line that another
+clock, six seconds off or more, puts wholly beside the deleted minutes. Counting the minutes wider for other recordings
+was tried and left out: a recording that goes straight on after them, as a reconnect makes, would wait too. Both need the
+deletion to mark the owner's other recordings.
 
 Nothing is erased. Roll back by revert: old code ignores the new lease field and releases held recordings after a day.
