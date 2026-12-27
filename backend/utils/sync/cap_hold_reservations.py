@@ -378,7 +378,11 @@ def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> 
         )
         return True
 
-    return backfill_usage.publish(client, uid, park)
+    parked = backfill_usage.publish(client, uid, park)
+    if parked:
+        # Outside the transaction so a Firestore retry cannot emit the same transition twice.
+        logger.info('event=cap_hold_redrive outcome=awaiting_audio')
+    return parked
 
 
 def cut_fields(row: dict, receipt: dict) -> dict:

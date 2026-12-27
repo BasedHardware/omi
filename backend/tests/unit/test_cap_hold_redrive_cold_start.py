@@ -76,7 +76,8 @@ def test_default_fleet_snapshot_interval_preserves_freshness_headroom(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_new_handoffs_settle_before_a_large_audio_recheck_backlog(monkeypatch):
+async def test_new_handoffs_settle_before_a_large_audio_recheck_backlog(monkeypatch, caplog):
+    caplog.set_level('INFO', logger=cap_hold_redrive.__name__)
     from unittest.mock import Mock
     from utils.sync import cap_hold_recovery as recovery
 
@@ -85,6 +86,8 @@ async def test_new_handoffs_settle_before_a_large_audio_recheck_backlog(monkeypa
     waiting = dict(state='awaiting_audio', batch_job_id=handle, go_usage_job=handle)
     fresh = dict(state='batch_admitted', batch_job_id=handle)
     rows = {f'a{i:06}': waiting for i in range(100_000)}
+    rows['a000096'] = dict(waiting, partial_audio_blocked=True, partial_audio_unsaved=True)
+    rows['a000097'] = dict(waiting, partial_audio_blocked=True)
     new = {f'z{i:02}' for i in range(50)}
     rows.update(dict.fromkeys(sorted(new), fresh))
     client = Mock()
@@ -170,6 +173,14 @@ async def test_new_handoffs_settle_before_a_large_audio_recheck_backlog(monkeypa
     monkeypatch.setattr(recovery.go_backfill, 'terminal_hold', slow)
     await redrive.sweep()
     assert cursors['awaiting_audio']['after'].endswith('/a000096')
+    pages = [m for m in caplog.messages if 'outcome=audio_page ' in m]
+    assert len(pages) == 4
+    assert 'fetched=41 visited=41' in pages[2] and pages[2].endswith('budget_exit=0')
+    assert (
+        pages[3] == 'event=cap_hold_redrive outcome=audio_page fetched=50 visited=1 duration_seconds=31.000 '
+        'partial_audio_blocked=1 partial_audio_unsaved=1 awaiting_python=0 budget_exit=1'
+    )
+    assert all('synthetic' not in page and handle not in page for page in pages)
 
 
 @pytest.mark.asyncio

@@ -336,8 +336,24 @@ async def sweep() -> dict:
     try:
         limit = max(store.MIN_AUDIO_RECHECK_PAGE, store.HANDOFF_PAGE - len(fresh))
         waiting = await run_blocking(db_executor, store.discover, 'awaiting_audio', limit=limit)
-        visited = await _finish_rows(waiting, counts, deadline=time.monotonic() + 30)
-        if visited < len(waiting):
+        page_started = time.monotonic()
+        visited = await _finish_rows(waiting, counts, deadline=page_started + 30)
+        elapsed = time.monotonic() - page_started
+        budget_exit = visited < len(waiting)
+        # Count flags on visited snapshots, without reading the rows again.
+        observed = [snap.to_dict() or {} for snap in waiting[:visited]]
+        logger.info(
+            'event=cap_hold_redrive outcome=audio_page fetched=%d visited=%d duration_seconds=%.3f '
+            'partial_audio_blocked=%d partial_audio_unsaved=%d awaiting_python=%d budget_exit=%d',
+            len(waiting),
+            visited,
+            elapsed,
+            sum(row.get('partial_audio_blocked') is True for row in observed),
+            sum(row.get('partial_audio_unsaved') is True for row in observed),
+            sum(row.get('state') == 'awaiting_python' for row in observed),
+            int(budget_exit),
+        )
+        if budget_exit:
             await run_blocking(db_executor, store.resume_audio_after, waiting[visited - 1])
     except Exception as error:
         logger.warning('event=cap_hold_redrive outcome=audio_page_deferred exception_type=%s', type(error).__name__)
