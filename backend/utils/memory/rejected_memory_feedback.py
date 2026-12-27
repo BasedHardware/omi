@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Tuple, cast
 
@@ -12,6 +12,8 @@ from cachetools import TTLCache
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from database.conversation_markers import deleted_ids
+from database.conversation_sources import linked_conversation_ids, visible_records
 from database.firestore_index_registry import RECENT_REJECTED_MEMORY_FEEDBACK_QUERY
 from database.memory_collections import MemoryCollections
 from models.memory_evidence import SourceState
@@ -20,6 +22,7 @@ from models.product_memory import (
     MemoryItem,
     MemoryItemStatus,
 )
+from utils.observability.rejection_reuse import RejectionImpact
 
 REJECTED_MEMORY_FEEDBACK_QUERY_LIMIT = 8
 REJECTED_MEMORY_FEEDBACK_SCAN_LIMIT = 24
@@ -35,9 +38,10 @@ class RejectedMemoryFeedback:
     memory_id: str
     content: str
     updated_at: datetime
+    conversation_ids: frozenset[str] = field(default_factory=frozenset, repr=False)
 
 
-_feedback_cache: TTLCache[str, Tuple[RejectedMemoryFeedback, ...]] = TTLCache(
+_feedback_cache: TTLCache[str, tuple[Tuple[RejectedMemoryFeedback, ...], bool]] = TTLCache(
     maxsize=REJECTED_MEMORY_FEEDBACK_CACHE_MAX_USERS,
     ttl=REJECTED_MEMORY_FEEDBACK_CACHE_TTL_SECONDS,
 )
@@ -103,6 +107,7 @@ def get_recent_rejected_memory_examples(
     *,
     db_client: Any,
     now: datetime | None = None,
+    impact: RejectionImpact | None = None,
 ) -> Tuple[str, ...]:
     """Return only the bounded prompt text for L1 extraction."""
     return tuple(
@@ -111,6 +116,7 @@ def get_recent_rejected_memory_examples(
             uid,
             db_client=db_client,
             now=now,
+            impact=impact,
         )
     )
 
@@ -120,6 +126,7 @@ def get_recent_rejected_memory_feedback(
     *,
     db_client: Any,
     now: datetime | None = None,
+    impact: RejectionImpact | None = None,
 ) -> Tuple[RejectedMemoryFeedback, ...]:
     """Return newest prompt-eligible owner rejections through one bounded indexed query.
 
@@ -129,7 +136,16 @@ def get_recent_rejected_memory_feedback(
     with _feedback_cache_lock:
         cached = _feedback_cache.get(uid)
     if cached is not None:
-        return tuple(cached)
+        # A conversation can be marked during the cache TTL, including on another worker.
+        entries, already_filtered = cached
+        linked = {cid for entry in entries for cid in entry.conversation_ids}
+        removed = deleted_ids(uid, linked, client=db_client) if linked else set()
+        visible = tuple(entry for entry in entries if entry.conversation_ids.isdisjoint(removed))
+        if impact is not None:
+            impact.cache_already_filtered = already_filtered
+            if len(visible) != len(entries):
+                impact.previous = tuple(entry.content for entry in entries)
+        return visible
 
     current_time = now or datetime.now(timezone.utc)
     if current_time.tzinfo is None or current_time.utcoffset() is None:
@@ -147,7 +163,8 @@ def get_recent_rejected_memory_feedback(
         field_filter_factory=FieldFilter,
     )
     query = query.order_by("updated_at", direction=firestore.Query.DESCENDING).order_by("__name__")
-    feedback_items: list[RejectedMemoryFeedback] = []
+    candidates: list[Dict[str, Any]] = []
+    items_by_id: dict[str, MemoryItem] = {}
     for snapshot in query.limit(REJECTED_MEMORY_FEEDBACK_SCAN_LIMIT).stream():
         payload = _snapshot_payload(snapshot)
         if not payload:
@@ -160,6 +177,14 @@ def get_recent_rejected_memory_feedback(
             continue
         if not _is_prompt_eligible_rejection(item, uid=uid, cutoff=cutoff):
             continue
+        # Keep explicit links on the stored row that the model may not project.
+        candidates.append(payload)
+        items_by_id[item.memory_id] = item
+
+    feedback_items: list[RejectedMemoryFeedback] = []
+    visible_rows = visible_records(uid, candidates, client=db_client)
+    for row in visible_rows:
+        item = items_by_id[row["memory_id"]]
         normalized_content = bound_rejected_memory_examples([item.content or ""])
         if not normalized_content:
             continue
@@ -168,6 +193,7 @@ def get_recent_rejected_memory_feedback(
                 memory_id=item.memory_id,
                 content=normalized_content[0],
                 updated_at=item.updated_at,
+                conversation_ids=linked_conversation_ids(row),
             )
         )
 
@@ -176,6 +202,12 @@ def get_recent_rejected_memory_feedback(
     for feedback in feedback_items:
         feedback_by_content.setdefault(feedback.content, feedback)
     bounded = tuple(feedback_by_content[content] for content in bounded_contents)
+    filtered = False
+    if len(visible_rows) != len(candidates):
+        previous = bound_rejected_memory_examples([item.content or "" for item in items_by_id.values()])
+        filtered = previous != bounded_contents
+        if filtered and impact is not None:
+            impact.previous = previous
     with _feedback_cache_lock:
-        _feedback_cache[uid] = bounded
+        _feedback_cache[uid] = bounded, filtered
     return bounded

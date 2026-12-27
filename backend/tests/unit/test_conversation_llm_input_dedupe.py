@@ -281,6 +281,41 @@ def test_l1_orchestration_only_stamps_after_replacement_and_skips_exact_retry(en
     assert extract.call_count == 2 and len(stamps) == 2
 
 
+def test_filtered_example_counts_only_an_extra_dispatch(enabled, memory_stack, monkeypatch):
+    from utils.observability import rejection_reuse
+
+    pc, conversation, _ = memory_stack
+    row = {}
+    calls = Mock()
+    guard = Mock()
+    monkeypatch.setattr(rejection_reuse, '_CALLS', calls)
+    monkeypatch.setattr(dedupe, '_stored', lambda *args, **kwargs: row)
+    monkeypatch.setattr(dedupe, 'l1_succeeded', lambda uid, conv, digest, **kw: row.update({dedupe.L1_HASH: digest}))
+
+    def dispatch(*args, **kwargs):
+        kwargs['before_model_call']()
+        return []
+
+    extract = Mock(side_effect=dispatch)
+    monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', extract)
+    original = ('Synthetic rejection',)
+    monkeypatch.setattr(pc, '_rejected_memory_examples_for_l1', lambda *args, **kw: original)
+    pc._extract_memories_canonical('u', conversation, db_client=Mock(), before_model_call=guard)
+    calls.labels.assert_not_called()
+
+    def filtered(uid, *, db_client, impact):
+        impact.previous = original
+        return ()
+
+    monkeypatch.setattr(pc, '_rejected_memory_examples_for_l1', filtered)
+    for _ in range(2):
+        pc._extract_memories_canonical('u', conversation, db_client=Mock(), before_model_call=guard)
+    assert extract.call_count == guard.call_count == 2
+    assert extract.call_args.kwargs['rejected_memory_examples'] == ()
+    calls.labels.assert_called_once_with('confirmed')
+    calls.labels.return_value.inc.assert_called_once_with()
+
+
 def test_l1_failed_extraction_or_replacement_never_stamps(enabled, memory_stack, monkeypatch):
     pc, conversation, service = memory_stack
     stamp = Mock()

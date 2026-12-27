@@ -74,7 +74,13 @@ class _Store:
 
         class Query:
             def document(self, document_id):
+                if path.endswith('/deleted_conversations'):
+                    return store.document(f'{path}/{document_id}')
                 return SimpleNamespace(collection=lambda name: store.collection(f'{path}/{document_id}/{name}'))
+
+            def select(self, fields):
+                assert path.endswith('/deleted_conversations') and fields == []
+                return self
 
             def where(self, *, filter):
                 assert filter.field_path == 'retracted_memory_ids' and filter.op_string == 'array_contains'
@@ -87,6 +93,8 @@ class _Store:
                 return self
 
             def stream(self, **kwargs):
+                if path.endswith('/deleted_conversations'):
+                    return [key for key in store.docs if key.startswith(path + '/')][: self.bound]
                 return [SimpleNamespace(to_dict=lambda r=r: deepcopy(r)) for r in store.receipts.get(self.mid, [])][
                     : self.bound
                 ]
@@ -156,6 +164,65 @@ def store(monkeypatch):
 
 def _refresh(store, *ids):
     return recap_review.refresh_recap_learning_refs(UID, [_summary(*ids)], firestore_client=store)[0]
+
+
+def _evidence(cid, source_type='conversation'):
+    return dict(
+        evidence_id=cid, source_type=source_type, source_id=cid, source_version='v1', artifact_preservation='preserved'
+    )
+
+
+@pytest.mark.parametrize('enabled', ['true', 'false'])
+def test_marked_sources_never_restore_stored_learning_text(store, monkeypatch, enabled):
+    monkeypatch.setenv('DAILY_RECAP_LEARNING_REFS_ENABLED', enabled)
+    links = [_evidence('gone'), _evidence('other')]
+    store.active('mixed')
+    store.docs[f'users/{UID}/memory_items/mixed']['evidence'] = links
+    store.closed('old', superseded_by='mixed')
+    store.docs[f'users/{UID}/memories/legacy'] = {'id': 'legacy', 'evidence': links}
+    store.live['legacy'] = _memory('legacy')
+    store.active('detached')
+    store.docs[f'users/{UID}/memory_items/detached']['evidence'] = [_evidence('gone', 'explicit_user_correction')]
+    if enabled == 'true':
+        assert [ref.memory_id for ref in _refresh(store, 'old', 'legacy').memories_learned] == ['mixed', 'legacy']
+    store.docs[f'users/{UID}/deleted_conversations/gone'] = {}
+    before = deepcopy(store.docs)
+    result = _refresh(store, 'old', 'legacy', 'detached', 'mixed')
+    assert [ref.memory_id for ref in result.memories_learned] == ['detached']
+    assert result.stats.memories_learned_count == 1
+    assert store.docs == before and store.writes == []
+
+
+@pytest.mark.parametrize('path', ['direct', 'successor', 'historical'])
+def test_marker_failure_cannot_fall_back_to_learning_snapshot(store, monkeypatch, path):
+    target = 'new' if path == 'successor' else 'old'
+    if path == 'successor':
+        store.closed('old', superseded_by=target)
+    if path == 'historical':
+        store.docs[f'users/{UID}/memories/old'] = {'id': 'old', 'memory_id': 'gone'}
+    else:
+        store.active(target)
+        store.docs[f'users/{UID}/memory_items/{target}']['evidence'] = [_evidence('gone')]
+    get_all = store.get_all
+
+    def incomplete(refs, **kwargs):
+        return [] if '/deleted_conversations/' in refs[0]._path else get_all(refs, **kwargs)
+
+    monkeypatch.setattr(store, 'get_all', incomplete)
+    raw = _summary('old').model_dump()
+    monkeypatch.setattr(users.daily_summaries_db, 'get_daily_summary', lambda *_: raw)
+    summary = users.get_daily_summary('recap', uid=UID)
+    assert summary.id == 'recap'
+    assert summary.memories_learned == []
+    assert summary.stats.memories_learned_count == 0
+    assert 'old snapshot' not in summary.model_dump_json()
+    assert store.writes == []
+
+
+def test_unresolved_card_after_timeout_cannot_restore_marked_source(store, monkeypatch):
+    store.docs[f'users/{UID}/deleted_conversations/gone'] = {}
+    monkeypatch.setattr(recap_review, '_read_results', lambda *_: {})
+    assert _refresh(store, 'old').memories_learned == []
 
 
 def test_production_shape_retained_legacy_tombstone_does_not_offer_dead_controls(store, monkeypatch):
@@ -536,3 +603,25 @@ def test_only_failed_reference_falls_back_and_successful_successor_still_substit
     assert [r.memory_id for r in result.memories_learned] == ['current', 'fault']
     assert result.memories_learned[1] == _summary('fault').memories_learned[0]
     assert result.stats.memories_learned_count == 2
+
+
+def test_learning_card_counter_counts_same_opens_before_and_after(store, monkeypatch):
+    from collections import Counter
+    from unittest.mock import MagicMock
+
+    store.active('kept')
+    store.active('hidden')
+    store.docs[f'users/{UID}/memory_items/hidden']['evidence'] = [_evidence('gone')]
+    store.docs[f'users/{UID}/deleted_conversations/gone'] = {}
+    counts = Counter()
+    metric = MagicMock()
+    metric.labels.side_effect = lambda state: SimpleNamespace(inc=lambda n: counts.update({state: n}))
+    monkeypatch.setattr(recap_review, '_CARDS', metric)
+    original = [_summary(), _summary('hidden'), _summary('kept'), _summary('hidden', 'kept')]
+    result = recap_review.refresh_recap_learning_refs(UID, original, firestore_client=store)
+    assert [len(row.memories_learned) for row in result] == [0, 0, 1, 1]
+    assert counts == {'already_empty': 1, 'became_empty': 1, 'retained': 2}
+    assert len(store.batches) == 2
+
+    metric.labels.side_effect = RuntimeError('counter unavailable')
+    assert recap_review.refresh_recap_learning_refs(UID, [_summary()], firestore_client=store)[0].id == 'recap'

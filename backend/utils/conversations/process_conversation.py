@@ -200,6 +200,7 @@ from utils.memory.decision_path_telemetry import (
     model_about_disagrees_with_attribution,
 )
 from utils.memory.rejected_memory_feedback import get_recent_rejected_memory_examples
+from utils.observability.rejection_reuse import RejectionImpact
 from testing.parity_pack_v0.live_capture import SurfaceParityCapture
 from utils.memory.canonical_memory_adapter import extraction_memory_id
 from utils.observability.fallback import record_fallback
@@ -1770,10 +1771,12 @@ def _canonical_extraction_unavailable(
     return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL, extractor_error=exc)
 
 
-def _rejected_memory_examples_for_l1(uid: str, *, db_client: Any) -> Tuple[str, ...]:
+def _rejected_memory_examples_for_l1(
+    uid: str, *, db_client: Any, impact: RejectionImpact | None = None
+) -> Tuple[str, ...]:
     """Fetch volatile owner feedback at the conversation orchestration boundary."""
     try:
-        return get_recent_rejected_memory_examples(uid, db_client=db_client)
+        return get_recent_rejected_memory_examples(uid, db_client=db_client, impact=impact)
     except Exception as exc:
         logger.warning("canonical L1 rejection feedback unavailable uid=%s reason=%s", uid, type(exc).__name__)
         record_fallback(
@@ -1917,7 +1920,8 @@ def _extract_memories_canonical(
                 roster=prompt_roster,
                 desktop_meeting_capture=prompt_desktop_capture,
             )
-        rejected_examples = _rejected_memory_examples_for_l1(uid, db_client=db_client)
+        impact = RejectionImpact()
+        rejected_examples = _rejected_memory_examples_for_l1(uid, db_client=db_client, impact=impact)
         if dedupe_enabled() and prompt_prefix is not None:
             l1_digest, matched = llm_input_dedupe.l1_input(
                 uid,
@@ -1932,9 +1936,11 @@ def _extract_memories_canonical(
                     **({'memory_hygiene': True} if memory_gate.enabled else {}),
                 },
                 db_client=db_client,
+                impact=impact,
             )
             if matched:
                 return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL)
+        impact.previous = None
         try:
             extracted_candidates = extract_canonical_l1_memory_candidates(
                 uid,
@@ -1945,7 +1951,7 @@ def _extract_memories_canonical(
                 strict=True,
                 prompt_prefix=prompt_prefix,
                 rejected_memory_examples=rejected_examples,
-                before_model_call=before_model_call,
+                before_model_call=impact.on_dispatch(before_model_call),
             )
         except MemoryExtractionError as exc:
             return _canonical_extraction_unavailable(conversation, source, exc)

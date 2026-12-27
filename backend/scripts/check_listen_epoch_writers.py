@@ -481,6 +481,18 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) memory_items/review_changes docs (review_memory_hygiene.py:335,361,401,408)',
     ),
+    'backend/database/review_queue.py::_advance_legacy_scan_cursor': _writer(
+        NOT_LIVE,
+        'Stores the queue status on the review scan cursor only.',
+    ),
+    'backend/database/review_queue.py::expire_review_conflicts': _writer(
+        NOT_LIVE,
+        'Expires memory_review_queue documents only.',
+    ),
+    'backend/database/review_queue.py::resolve_review_conflict': _writer(
+        NOT_LIVE,
+        'The direct status update on drop targets the selected memory_review_queue document.',
+    ),
     'backend/database/server_batch_audio.py::close_missing_window': _writer(
         BUMP,
         'Sets the watched closed flag server_batch_audio_closed when finalization stops waiting for the first live window; the producer socket can still hold the row',

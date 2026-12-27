@@ -437,7 +437,7 @@ _driver(
 _driver(
     'utils.memory.rejected_memory_feedback.get_recent_rejected_memory_feedback',
     base={'uid': UID},
-    neutrals={'now': NOW},
+    neutrals={'now': NOW, 'impact': (None, 'local checkpoint comparison only')},
     patchers=(_rejected_cache,),
 )
 _driver(

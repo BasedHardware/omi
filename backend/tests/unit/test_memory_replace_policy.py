@@ -187,7 +187,8 @@ def test_canonical_capture_preserves_prior_state_when_candidate_has_any_unground
     mock_service.replace_conversation_memories.assert_not_called()
 
 
-def test_canonical_capture_persists_candidate_predicate_and_arguments(monkeypatch, pc):
+@pytest.mark.parametrize("markers_unavailable", [False, True])
+def test_canonical_capture_persists_candidate_predicate_and_arguments(monkeypatch, pc, markers_unavailable):
     """Object qualifiers and decision states carried by the extraction
     candidate must reach the persisted Memory, not be silently dropped."""
     from models.conversation import Conversation
@@ -244,7 +245,16 @@ def test_canonical_capture_persists_candidate_predicate_and_arguments(monkeypatc
     monkeypatch.setenv('DREAM_AGENT_ELIGIBILITY', 'allowlist')
     monkeypatch.setenv('DREAM_AGENT_UID_ALLOWLIST', '')
     monkeypatch.setattr(observation_intake, 'complete_observation_intake', intake)
+    from database.conversation_markers import ConversationMarkersUnavailable
+
+    feedback = MagicMock(return_value=("Synthetic rejection",))
+    if markers_unavailable:
+        feedback.side_effect = ConversationMarkersUnavailable("lookup interrupted")
+    monkeypatch.setattr(pc, "get_recent_rejected_memory_examples", feedback)
     result = pc._extract_memories_canonical("uid-predicate-persist", conversation, db_client=MagicMock())
+    feedback.assert_called_once()
+    expected = () if markers_unavailable else ("Synthetic rejection",)
+    assert pc.extract_canonical_l1_memory_candidates.call_args.kwargs["rejected_memory_examples"] == expected
     intake.assert_called_once()
     assert intake.call_args.kwargs['memory_ids'] == [
         mock_service.replace_conversation_memories.call_args.args[2][0]['id']
@@ -635,7 +645,7 @@ def test_canonical_capture_rejection_feedback_fetch_is_bounded_to_the_orchestrat
     monkeypatch.setattr(
         pc,
         "get_recent_rejected_memory_examples",
-        lambda uid, *, db_client: (f"rejected-for-{uid}",),
+        lambda uid, *, db_client, impact: (f"rejected-for-{uid}",),
     )
 
     assert pc._rejected_memory_examples_for_l1("uid-feedback", db_client=object()) == ("rejected-for-uid-feedback",)
