@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import stripe
 
 from database import stripe_checkout, users as users_db
-from models.stripe_subscription_write import HANDOVER_FIELD
+from models.stripe_subscription_write import HANDOVER_FIELD, StripeHandover, StripeSubscriptionWrite
 from models.users import Subscription
 from utils import cloud_tasks, stripe as stripe_utils
 from utils.executors import db_executor, run_blocking, stripe_executor
@@ -54,6 +54,89 @@ def fingerprint(uid: str, customer: str, previous: Subscription, expected: dict 
         end,
     )
     return sha256(repr(term).encode()).hexdigest()
+
+
+HOUR = 3600
+
+
+class HoldCheck(BaseModel):
+    """An OIDC-only alarm independent of Stripe event delivery and Stripe availability."""
+
+    model_config = ConfigDict(extra='forbid')
+    uid: str = Field(min_length=1, max_length=128, pattern='^[^/]+$')
+    binding: str = Field(pattern='^[0-9a-f]{64}$')
+    started: int = Field(strict=True, gt=0)
+    due: int = Field(strict=True, gt=0)
+
+    def enqueue(self) -> None:
+        queue, url = _binding()
+        name = 'stripe-hold-' + sha256(self.model_dump_json().encode()).hexdigest()
+        cloud_tasks.enqueue_named_task(
+            queue,
+            url,
+            name,
+            self.model_dump(),
+            audience=url,
+            schedule_at=max(self.due, int(time.time()) + 1),
+            timeout=3,
+        )
+
+    def observe(self) -> None:
+        if stripe_checkout.rollout(self.uid, RULE) == 'legacy':
+            return
+        previous, fields = users_db.get_existing_user_subscription_and_fields(
+            self.uid, ('stripe_customer_id', HANDOVER_FIELD)
+        )
+        customer = fields.get('stripe_customer_id')
+        expected = fields.get(HANDOVER_FIELD)
+        hold = (expected or {}).get('hold')
+        if (
+            not hold
+            or not previous
+            or not customer
+            or not expected
+            or hold.get('started') != self.started
+            or hold.get('lost')
+            or hold['until'] != previous.current_period_end
+            or self.due not in (self.started + HOUR, hold['until'])
+            or fingerprint(self.uid, customer, previous, expected) != self.binding
+        ):
+            return
+        now = int(time.time())
+        if now < self.due:
+            raise HTTPException(503, 'Hold check not due')
+        milestone = 'lost' if now >= hold['until'] else 'alerted'
+        if hold.get(milestone):
+            return
+        updated = dict(expected, hold=dict(hold, **{milestone: True}))
+        saved = users_db.update_user_subscription(
+            self.uid,
+            previous.model_dump(),
+            stripe_write=StripeSubscriptionWrite(previous, None, customer, StripeHandover(expected, updated)),
+        )
+        if saved == 'changed':
+            raise HTTPException(503, 'Hold changed during check')
+
+
+def schedule_checks(uid: str, previous: Subscription, customer: str, state: dict) -> None:
+    hold = state['hold']
+    started = hold['started']
+    # The snapshot predates this write and may contain an older, longer hold.
+    original = previous.model_copy(update={'current_period_end': hold['original']})
+    binding = fingerprint(uid, customer, original, None)
+    due_times = [hold['until']]
+    if started + HOUR < hold['until'] and not hold.get('alerted'):
+        due_times.insert(0, started + HOUR)
+    failed = False
+    for due in due_times:
+        try:
+            HoldCheck(uid=uid, binding=binding, started=started, due=due).enqueue()
+        except Exception:
+            # A failed hour check must not prevent scheduling the expiry (or vice versa).
+            failed = True
+    if failed:
+        billing_ledger.hold_alert('enqueue_error')
+        raise HTTPException(503, 'Hold check unavailable')
 
 
 class Retry(BaseModel):

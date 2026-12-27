@@ -2287,7 +2287,11 @@ async def _write_cancel_grace_end(
 @router.post(
     stripe_handover_retry.PATH, include_in_schema=False, dependencies=[Depends(stripe_handover_retry.verify_task)]
 )
-async def retry_stripe_handover(task: stripe_handover_retry.Retry):
+async def retry_stripe_handover(task: stripe_handover_retry.Retry | stripe_handover_retry.HoldCheck):
+    if isinstance(task, stripe_handover_retry.HoldCheck):
+        if not await run_blocking(db_executor, account_deletion_blocks_user_work, task.uid):
+            await run_blocking(db_executor, task.observe)
+        return {"status": "success"}
     return await _handle_stripe_event({}, retry=task)
 
 

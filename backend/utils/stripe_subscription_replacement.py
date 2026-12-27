@@ -14,7 +14,7 @@ from database import promotion_redemptions, users as users_db
 from models.stripe_subscription_write import StripeHandover, StripeSubscriptionWrite
 from models.users import PlanType, Subscription, SubscriptionStatus
 from utils import late_subscription_event, stripe_uid_heal, stripe as stripe_utils
-from utils.stripe_handover_retry import Decision
+from utils.stripe_handover_retry import Decision, schedule_checks
 from utils.executors import db_executor, run_blocking, stripe_executor
 from utils.observability import billing_ledger
 from utils.observability.fallback import record_fallback
@@ -189,7 +189,7 @@ def _paid_until(live: dict, sub: Subscription, previous: Subscription) -> int:
     return min(live['current_period_end'], sub.current_period_end or 0)
 
 
-async def _save(uid: str, previous: Subscription, customer: str, update: StripeHandover) -> None:
+async def _save(uid: str, previous: Subscription, customer: str, update: StripeHandover) -> bool:
     saved = await run_blocking(
         db_executor,
         users_db.update_user_subscription,
@@ -200,6 +200,7 @@ async def _save(uid: str, previous: Subscription, customer: str, update: StripeH
     if saved == 'changed':
         billing_ledger.BINDING_CHANGED.inc()
         raise HTTPException(503, 'Subscription changed during reconciliation')
+    return saved == 'applied'
 
 
 async def other_customer_event(
@@ -236,8 +237,10 @@ async def other_customer_event(
         restore = hold.get('original') if previous.current_period_end == hold.get('until') else None
         state: dict = dict(expected, candidates=revised)
         if restore:
-            state['hold'] = dict(hold, until=restore)
-        await _save(uid, previous, customer, StripeHandover(expected, state, restore))
+            state['hold'] = dict(hold, until=restore, lost=restore <= time.time())
+        saved = await _save(uid, previous, customer, StripeHandover(expected, state, restore))
+        if saved and restore and not state['hold']['lost']:
+            await run_blocking(db_executor, schedule_checks, uid, previous, customer, state)
         return None
     hint = _renewal_hint(uid, event, bound_id, customer, project)
     if not hint:
@@ -277,7 +280,7 @@ class Pending(HTTPException):
         self.paid_until = paid_until
 
 
-HOLD_SECONDS = 3600
+HOLD_SECONDS = 24 * 3600
 
 
 async def retain_during_retry(
@@ -304,15 +307,31 @@ async def retain_during_retry(
     now = int(time.time())
     hold = expected.get('hold') or {}
     original = hold.get('original', previous.current_period_end)
+    if hold and (previous.current_period_end != hold.get('until') or hold.get('lost')):
+        return
     deadline = hold.get('deadline', now + HOLD_SECONDS)
-    if hold and previous.current_period_end != hold.get('until'):
-        return
-    until = min(deadline, paid_until)
+    until = min(deadline, paid_until, hold.get('until', deadline))
     end = max(original, until) if until > now else original
-    if end == previous.current_period_end:
+    if not hold and end <= original:
         return
-    state = dict(expected, hold=dict(original=original, deadline=deadline, until=end, created=event['created']))
-    await _save(uid, previous, customer, StripeHandover(expected, state, end))
+    state = dict(
+        expected,
+        hold=dict(
+            hold,
+            original=original,
+            started=hold.get('started', now),
+            deadline=deadline,
+            until=end,
+            created=hold.get('created', event['created']),
+            lost=end <= now,
+        ),
+    )
+    if state != expected:
+        if not await _save(uid, previous, customer, StripeHandover(expected, state, end)):
+            return
+    if end > now:
+        # Re-enqueue by deterministic name on redelivery to repair a partial enqueue.
+        await run_blocking(db_executor, schedule_checks, uid, previous, customer, state)
 
 
 def _search(

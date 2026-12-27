@@ -92,6 +92,7 @@ def owner(lane, store, monkeypatch):
     lane.customers = {}
     lane.row = row
     lane.jobs = {}
+    lane.checks = {}
     monkeypatch.setattr(stripe.Customer, 'retrieve', lambda cid: dict(id=cid, metadata={'uid': UID}))
     lane.receipts = {}
     monkeypatch.setenv('SUPERWALL_FIRST_REPORT_TASKS_QUEUE', 'fixture-queue')
@@ -104,6 +105,10 @@ def owner(lane, store, monkeypatch):
         assert queue == 'fixture-queue' and url == audience == 'https://billing.invalid' + stripe_handover_retry.PATH
         assert UID not in task_id and 'sub-a' not in task_id
         assert schedule_at > lane.now and timeout > 0
+        if task_id.startswith('stripe-hold-'):
+            assert schedule_at >= payload['due']
+            lane.checks.setdefault(task_id, payload)
+            return
         lane.jobs.setdefault(task_id, payload)
         lane.receipts[payload['event']] = deepcopy(lane.event)
 
@@ -112,12 +117,14 @@ def owner(lane, store, monkeypatch):
         stripe.Event, 'retrieve', lambda eid: SimpleNamespace(to_dict_recursive=lambda: deepcopy(lane.receipts[eid]))
     )
 
-    def retry(*, auth=True):
+    def retry(*, auth=True, check=None):
         app = FastAPI()
         app.include_router(payment.router)
         if auth:
             app.dependency_overrides[stripe_handover_retry.verify_task] = lambda: 0
-        return TestClient(app).post(stripe_handover_retry.PATH, json=next(iter(lane.jobs.values()))).status_code
+        return (
+            TestClient(app).post(stripe_handover_retry.PATH, json=check or next(iter(lane.jobs.values()))).status_code
+        )
 
     lane.retry = retry
 

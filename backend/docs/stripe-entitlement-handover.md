@@ -53,17 +53,55 @@ A dispute, refund, post-payment credit, missing evidence or a change to
 the original plan disqualifies the hold. Only a matching tier or a
 verified Pro payment covering Plus qualifies. Preserve the
 existing plan and identity through the earlier of that paid period's end
-and one hour from the first hold. The original end and fixed deadline stay
-in the candidate state so repeated failures cannot extend the window.
-A signed cancellation, pause or loss of payment removes that evidence. A single subscription, an
-unverified renewal or conflicting ownership cannot earn a hold. Access
+and 24 hours from the first committed hold. Keep the original end,
+first hold time, paid boundary and fixed deadline. Neither a retry nor a
+later paid-through date can extend the hold. An earlier boundary wins.
+A signed cancellation, pause or loss of payment removes that evidence.
+A single subscription, an unverified renewal or conflicting ownership
+cannot earn a hold. Access
 can lapse if no safe evidence is available or the outage exceeds the cap.
 
-## Observability and schedule events
+## Observability
 
 `omi_stripe_handover_total` uses fixed source and outcome labels.
 `omi_stripe_handover_seconds` records latency by source. Both include
 decisions before broader rollout and contain no account labels.
+
+Two named tasks observe the same binding at one hour and at expiry.
+A shorter paid term gets only the expiry check. They authenticate and
+read the stored state without calling Stripe. A transaction marks each
+milestone once. A changed binding, recovery, deletion or disabled rule
+makes an old check harmless. Either enqueue failure raises an immediate
+alarm and returns 503 so redelivery can repair the missing task.
+
+Count committed holds with
+`sum(increase(omi_stripe_handover_holds_total{outcome="started"}[24h]))`.
+Use the same query with `lost` for a hold that reached its cutoff without
+replacement coverage or was downgraded. `overdue` counts unresolved holds
+at one hour and `recovered` counts recoveries before the cutoff. These
+are operational counters of Stripe coverage changes. They cannot prove
+that the app displayed Basic. A process exit after commit and before
+scraping can lose a sample.
+
+The Grafana rule in `backend/charts/monitoring/pending/stripe-handover.json`
+is staged and paused. Before enabling the feature, validate the three
+`reason` series (overdue, lost, enqueue_error), promote the rule through
+the monitoring review process and verify delivery to the on-call receiver
+in a test environment. The rule has no additional wait. A server or queue
+outage can delay delivery. Check queue health independently. On an alert,
+check delivery failures and verify both subscriptions and payment evidence
+before restoring access. Do not replay a charge.
+
+## Rollback
+
+Restore the saved rollout document in one conditional write against the
+current revision. For a full stop, set `disabled=true` in
+`ops_kill_switches/stripe_entitlement_handover`. No redeploy is required.
+Check that a fresh webhook uses the legacy path and queued work exits.
+In-flight work may finish. A rollback does not unwind completed bindings
+or prolong stored holds.
+
+## Schedule events
 
 A completed or canceled schedule can update only the current Stripe
 binding. Re-read that subscription, verify its owner and use the same

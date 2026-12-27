@@ -2387,7 +2387,17 @@ def update_user_subscription(
             )
             return 'applied' if guard is not None else None
 
-        return run_transactional(client, apply_paid_subscription, transient=True)
+        outcome = run_transactional(client, apply_paid_subscription, transient=True)
+        if handover and outcome == 'applied':
+            from utils.observability.billing_ledger import hold_committed
+
+            hold_committed(
+                handover.expected,
+                handover.remember,
+                paid=subscription_data_to_store.get('plan') in PAID_PLAN_IDS
+                and (subscription_data_to_store.get('current_period_end') or 0) > time.time(),
+            )
+        return outcome
     finally:
         invalidate_subscription(uid)
 

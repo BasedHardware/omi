@@ -1,6 +1,9 @@
 """Closed, zero-initialized billing delivery counters. No account/event labels."""
 
-from prometheus_client import Counter, Histogram
+import logging
+import time
+
+from prometheus_client import Counter, Gauge, Histogram
 
 OUTCOMES = (
     'claimed',
@@ -68,3 +71,41 @@ def record_handover(source: str, outcome: str, elapsed: float) -> None:
         raise ValueError('unknown handover decision')
     HANDOVER.labels(source, outcome).inc()
     HANDOVER_SECONDS.labels(source).observe(elapsed)
+
+
+HOLD_EVENTS = Counter('omi_stripe_handover_holds_total', 'Committed handover holds and their milestones.', ['outcome'])
+HOLD_ALERT = Gauge(
+    'omi_stripe_handover_alert_timestamp_seconds',
+    'Most recent overdue, lost or unmonitored handover hold.',
+    ['reason'],
+)
+for key in ('started', 'overdue', 'lost', 'recovered'):
+    HOLD_EVENTS.labels(key)
+for key in ('overdue', 'lost', 'enqueue_error'):
+    HOLD_ALERT.labels(key)
+
+
+def hold_alert(reason: str) -> None:
+    if reason not in ('overdue', 'lost', 'enqueue_error'):
+        raise ValueError('unknown handover alert')
+    HOLD_ALERT.labels(reason).set(time.time())
+    logging.getLogger(__name__).error('stripe_handover_hold reason=%s', reason)
+
+
+def hold_committed(before: dict | None, after: dict | None, *, paid: bool) -> None:
+    """Count only transitions won by the transaction, never provider or Firestore attempts."""
+    old, new = (before or {}).get('hold') or {}, (after or {}).get('hold') or {}
+    if not old:
+        if new:
+            HOLD_EVENTS.labels('started').inc()
+        return
+    if old.get('lost'):
+        return
+    if new.get('lost') or (not new and (not paid or old['until'] <= time.time())):
+        HOLD_EVENTS.labels('lost').inc()
+        hold_alert('lost')
+    elif not new:
+        HOLD_EVENTS.labels('recovered').inc()
+    elif new.get('alerted') and not old.get('alerted'):
+        HOLD_EVENTS.labels('overdue').inc()
+        hold_alert('overdue')

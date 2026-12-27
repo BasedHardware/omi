@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 from datetime import datetime, timezone
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 from prometheus_client import REGISTRY
@@ -252,7 +254,7 @@ def test_known_candidate_read_failure_is_retryable_even_after_search_deadline(ow
         patch.setattr(stripe.Subscription, 'retrieve', unavailable)
         assert owner.send('delete-a', created=NOW - 301) == 503
     assert owner.row['subscription']['plan'] == before['subscription']['plan'] and not owner.calls
-    assert owner.row['subscription']['current_period_end'] == NOW + 3600
+    assert owner.row['subscription']['current_period_end'] == NOW + 86400
     assert len(owner.jobs) == 1
     assert owner.send('delete-a', created=NOW - 301) == 200
     _assert_b(owner)
@@ -512,8 +514,8 @@ def test_hold_requires_unrevoked_payment_and_never_moves_forward(owner, monkeypa
     monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
     assert owner.send('delete-a') == 503
     end = owner.row['subscription']['current_period_end']
-    assert end == (NOW + 100 if mode in ('unpaid', 'revoked') else NOW + 4200)
-    owner.now += 3700 if mode == 'timeout' else 120
+    assert end == (NOW + 100 if mode in ('unpaid', 'revoked') else NOW + 86400)
+    owner.now += 86401 if mode == 'timeout' else 120
     assert owner.send('delete-a') == 503
     assert owner.row['subscription']['current_period_end'] <= end
     assert len(owner.jobs) == 1
@@ -739,3 +741,183 @@ def test_schedule_task_rechecks_scope_and_owner(owner, change):
     before = deepcopy(owner.row)
     assert owner.retry() == 200
     assert owner.row == before and not owner.calls
+
+
+def _holds():
+    return {
+        k: REGISTRY.get_sample_value('omi_stripe_handover_holds_total', {'outcome': k})
+        for k in ('started', 'overdue', 'lost', 'recovered')
+    }
+
+
+def _begin_hold(owner, monkeypatch, duration=172800):
+    owner.live['sub-b']['current_period_end'] = NOW + duration
+    assert owner.send('renew-b') == 200
+    owner.now = NOW + 600
+    owner.live['sub-a'] = _event('delete-a')['data']['object']
+    with monkeypatch.context() as patch:
+        patch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+        assert owner.send('delete-a') == 503
+    return sorted(owner.checks.values(), key=lambda x: x['due'])
+
+
+@pytest.mark.parametrize('guarded', [False, True])
+def test_hold_alarm_and_expiry_are_independent_of_stripe_delivery(owner, monkeypatch, guarded):
+    owner.checkout_store.rows[BINDING]['enabled'] = guarded
+    before = _holds()
+    hour, expiry = _begin_hold(owner, monkeypatch)
+    started = owner.now
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(owner.now, tz)
+
+    monkeypatch.setattr(users_db, 'datetime', Clock)
+    assert (hour['due'], expiry['due']) == (started + 3600, started + 86400)
+    assert owner.row['subscription']['current_period_end'] == started + 86400
+    assert _holds()['started'] == before['started'] + 1
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    owner.now = started + 3599
+    assert owner.send('delete-a') == 503
+    assert owner.retry(check=hour) == 503
+    assert _holds()['overdue'] == before['overdue']
+    assert len(owner.checks) == 2 and len(owner.jobs) == 1
+    owner.now += 1
+    assert owner.retry(check=hour, auth=False) == 403
+    assert owner.retry(check=hour) == owner.retry(check=hour) == 200
+    assert _holds()['overdue'] == before['overdue'] + 1
+    assert REGISTRY.get_sample_value('omi_stripe_handover_alert_timestamp_seconds', {'reason': 'overdue'}) == owner.now
+    owner.now = started + 86399
+    assert owner.send('delete-a') == 503
+    assert owner.row['subscription']['current_period_end'] == started + 86400
+    assert _holds()['lost'] == before['lost']
+    assert get_user_valid_subscription(UID, provision=False).plan == PlanType.plus
+    owner.now += 1
+    assert owner.retry(check=expiry) == owner.retry(check=expiry) == 200
+    assert owner.send('delete-a') == 503
+    assert owner.row['subscription']['current_period_end'] == owner.now
+    owner.now += 1
+    assert get_user_valid_subscription(UID, provision=False).plan == PlanType.basic
+    assert _holds() == {
+        **before,
+        'started': before['started'] + 1,
+        'overdue': before['overdue'] + 1,
+        'lost': before['lost'] + 1,
+    }
+
+
+@pytest.mark.parametrize('delay', [30, 3600, 86401])
+def test_hold_observer_never_pages_a_recovered_binding(owner, monkeypatch, delay):
+    before = _holds()
+    hour, expiry = _begin_hold(owner, monkeypatch)
+    owner.now += delay
+    assert owner.retry() == 200
+    _assert_b(owner)
+    owner.now = expiry['due'] + 30
+    assert owner.retry(check=hour) == owner.retry(check=expiry) == 200
+    final = 'lost' if delay > 86400 else 'recovered'
+    assert _holds() == {**before, 'started': before['started'] + 1, final: before[final] + 1}
+
+
+def test_short_paid_term_only_queues_its_actual_expiry(owner, monkeypatch):
+    before = _holds()
+    (expiry,) = _begin_hold(owner, monkeypatch, 1900)
+    assert expiry['due'] == NOW + 1900 == owner.row['subscription']['current_period_end']
+    owner.now += 1300
+    assert owner.retry(check=expiry) == 200
+    assert _holds() == {**before, 'started': before['started'] + 1, 'lost': before['lost'] + 1}
+
+
+@pytest.mark.parametrize('change', ['disabled', 'deletion', 'transfer', 'replay', 'binding'])
+def test_hold_observation_is_bound_to_the_original_term(owner, monkeypatch, change):
+    hour, _ = _begin_hold(owner, monkeypatch)
+    before = _holds()
+    if change == 'disabled':
+        owner.checkout_store.rows[HANDOVER]['disabled'] = True
+    elif change == 'deletion':
+        owner.checkout_store.rows[(ACCOUNT_DELETION_COLLECTION, UID)] = {'status': 'pending'}
+    elif change == 'transfer':
+        owner.row['stripe_customer_id'] = 'other'
+    elif change == 'replay':
+        hour['started'] -= 86400
+    elif change == 'binding':
+        hour['binding'] = 'a' * 64
+    owner.now += 3600
+    state = deepcopy(owner.row)
+    assert owner.retry(check=hour) == 200
+    assert _holds() == before and owner.row == state
+
+
+def test_lost_at_downgrade_and_expiration_cannot_be_counted_twice(owner, monkeypatch):
+    before = _holds()
+    hour, expiry = _begin_hold(owner, monkeypatch)
+    owner.live['sub-b']['status'] = 'canceled'
+    assert owner.retry() == 200
+    assert owner.row['subscription']['plan'] == PlanType.basic
+    owner.now = expiry['due']
+    assert owner.retry(check=hour) == owner.retry(check=expiry) == 200
+    assert _holds() == {**before, 'started': before['started'] + 1, 'lost': before['lost'] + 1}
+
+
+@pytest.mark.parametrize('missing', [3600, 86400, None])
+def test_missing_checkpoint_is_repaired_without_moving_first_deadline(owner, monkeypatch, missing):
+    original = cloud_tasks.enqueue_named_task
+
+    def failed(queue, url, task_id, payload, **kw):
+        if task_id.startswith('stripe-hold-') and (missing is None or payload['due'] == owner.now + missing):
+            raise TimeoutError()
+        return original(queue, url, task_id, payload, **kw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cloud_tasks, 'enqueue_named_task', failed)
+        queued = _begin_hold(owner, monkeypatch)
+        assert [c['due'] - owner.now for c in queued] == ([t for t in (3600, 86400) if t != missing] if missing else [])
+    first = owner.now
+    assert (
+        REGISTRY.get_sample_value('omi_stripe_handover_alert_timestamp_seconds', {'reason': 'enqueue_error'}) == first
+    )
+    assert len(owner.jobs) == 1
+    owner.now += 120
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    assert owner.send('delete-a') == 503
+    assert sorted(c['due'] for c in owner.checks.values()) == [first + 3600, first + 86400]
+
+
+def test_hold_alert_rule_is_staged_and_has_no_account_dimension():
+    monitoring = Path(__file__).resolve().parents[2] / 'charts/monitoring'
+    (rule,) = json.loads((monitoring / 'pending/stripe-handover.json').read_text())
+    assert rule['isPaused'] and rule['for'] == '0s'
+    assert rule['labels']['tier'] == 'page' and 'mute_time_intervals' not in rule['notification_settings']
+    assert rule['data'][0]['model']['expr'] == (
+        'time() - max by (reason) (max_over_time(omi_stripe_handover_alert_timestamp_seconds[15m])) < bool 900'
+    )
+    assert rule['data'][-1]['model']['conditions'][0]['evaluator'] == {'params': [0], 'type': 'gt'}
+    for metric in billing_ledger.HOLD_ALERT.collect():
+        assert {tuple(s.labels) for s in metric.samples} == {('reason',)}
+        assert {s.labels['reason'] for s in metric.samples} == {'overdue', 'lost', 'enqueue_error'}
+
+
+def test_shortened_evidence_replaces_expiry_but_cannot_restart_the_hold(owner, monkeypatch):
+    before = _holds()
+    hour, old_expiry = _begin_hold(owner, monkeypatch)
+    started = owner.now
+    candidate = owner.row[HANDOVER_FIELD]['candidates'][0]
+    candidate['paid_until'] = started + 7200
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: (_ for _ in ()).throw(TimeoutError()))
+    owner.now += 60
+    assert owner.send('delete-a') == 503
+    assert owner.row['subscription']['current_period_end'] == started + 7200
+    assert len(owner.checks) == 3
+    early = next(c for c in owner.checks.values() if c['due'] == started + 7200)
+    assert early['binding'] == hour['binding'] == old_expiry['binding']
+    owner.row[HANDOVER_FIELD]['candidates'][0]['paid_until'] = started + 172800
+    owner.now += 60
+    assert owner.send('delete-a') == 503
+    assert owner.row['subscription']['current_period_end'] == started + 7200
+    owner.now = early['due']
+    assert owner.retry(check=early) == 200
+    assert _holds()['lost'] == before['lost'] + 1
+    owner.now = old_expiry['due']
+    assert owner.retry(check=old_expiry) == 200
+    assert _holds()['lost'] == before['lost'] + 1
