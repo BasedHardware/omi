@@ -68,9 +68,11 @@ class Bucket:
     def blob(self, name):
         return _Blob(self, name)
 
-    def list_blobs(self, prefix, **_options):
-        drop = lambda name: lambda **_kwargs: self.names.discard(name)
-        return [SimpleNamespace(name=n, delete=drop(n)) for n in sorted(self.names) if n.startswith(prefix)]
+    def list_blobs(self, prefix, start_offset='', end_offset='~', **_options):
+        blobs = [_Blob(self, n) for n in sorted(self.names) if n.startswith(prefix) and start_offset <= n < end_offset]
+        for blob in blobs:
+            blob.reload()
+        return blobs
 
     def purge(self, uid, cid, **_options):
         self.names = {n for n in self.names if not n.startswith(f'chunks/{uid}/{cid}/')}
@@ -105,9 +107,9 @@ class _Blob:
         if self.bucket.after:
             self.bucket.after(cid, start)
 
-    def delete(self, *, if_generation_match, if_metageneration_match, **_options):
-        assert if_metageneration_match == 1
-        if self.bucket.generations.get(self.name) != if_generation_match:
+    def delete(self, *, if_generation_match=None, if_metageneration_match=None, **_options):
+        assert if_metageneration_match == (1 if if_generation_match else None)  # Both, or a purge of the whole folder.
+        if if_generation_match and self.bucket.generations.get(self.name) != if_generation_match:
             raise PreconditionFailed('another generation', response=SimpleNamespace())
         self.bucket.names.discard(self.name)
 

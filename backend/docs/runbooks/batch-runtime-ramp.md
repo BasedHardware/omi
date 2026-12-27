@@ -187,7 +187,8 @@ Before the switch to `pull_listed`, with saving still `off`, every pod must alre
 `omi_go_batch_audio_leave_out_lines` and an `omi_go_batch_audio_leave_out_age_seconds` that matches the file.
 Each claim, page, hand-back and settlement reopens the file, in every mode. A missing path, empty or invalid file, time
 over five minutes ahead or age over 36 hours means HTTP 503 and no new lease, and counts in
-`omi_go_batch_audio_claim_refused_total` whichever of the four asked. Alerts warn above 30 hours and after
+`omi_go_batch_audio_claim_refused_total` whichever of the four asked. One exception: while saving is `off`, a list that was
+never installed refuses nothing, so sound that phones send again is still recorded. Alerts warn above 30 hours and after
 10 minutes of continuing refusals. Pause the saver and replace the file if validation fails.
 
 Keep refreshing the file as long as the chart names the Secret, also after a switch to `off`: saves handed to Python and

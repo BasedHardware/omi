@@ -988,6 +988,22 @@ def test_session_privacy_wait_is_a_retryable_answer(monkeypatch, tag, branch):
     assert [c._value.get() for c in counters] == [before[0] + int(branch is None), before[1]]
 
 
+@pytest.mark.parametrize(
+    'status, tag, named', [(503, 'leave_out', True), (503, 'store', False), (502, 'leave_out', False)]
+)
+def test_only_a_bad_leave_out_list_says_that_nothing_was_recorded(monkeypatch, status, tag, named):
+    """A save erases what it wrote on this answer. After any other failure workerd may have recorded it."""
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda *args: 'synthetic-oidc')
+    respond = lambda _request: httpx.Response(status, headers={'X-Omi-Session-Rejection': tag})
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        with pytest.raises(go_session.GoAdmissionUnavailable) as caught:
+            go_session.settle_audio('owner', 'session', {'0' * 64: 'saved'}, finished=False)
+    assert isinstance(caught.value, go_session.AudioListUnavailable) == named
+
+
 @pytest.mark.parametrize('tag', ['deleted', 'privacy', 'untrusted-detail', None])
 def test_session_410_submit_accounting(monkeypatch, caplog, tag):
     monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))

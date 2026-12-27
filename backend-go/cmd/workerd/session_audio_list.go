@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,7 +19,10 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 )
 
-const maxAudioListBytes = 1 << 20
+const (
+	maxAudioListBytes = 1 << 20
+	audioListMissing  = "missing"
+)
 
 var (
 	audioListHeader = regexp.MustCompile(`^# version=1 generated_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|\+00:00)) count=([1-9][0-9]*) body_sha256=([0-9a-f]{64})$`)
@@ -69,20 +73,26 @@ func (l *audioList) read(now time.Time) (sessionstore.AudioLeaveOut, time.Durati
 		return sessionstore.AudioLeaveOut{}, 0, ""
 	}
 	data, err := readAudioList(l.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return sessionstore.AudioLeaveOut{}, 0, audioListMissing
+	}
 	if err != nil {
 		return sessionstore.AudioLeaveOut{}, 0, "unavailable"
 	}
 	return parseAudioList(data, now)
 }
 
-// leaveOut returns the current list. Without a valid one it answers 503 and counts why.
+// leaveOut returns the current list. Without a valid one it answers 503, before anything is recorded, and counts why.
+// A list that was never installed stops nothing while the saver may not claim: phones send audio again without it.
 func (s sessionHTTP) leaveOut(w http.ResponseWriter) (sessionstore.AudioLeaveOut, bool) {
 	list, _, reason := s.audioList.read(s.clock.Now())
-	if reason != "" {
-		s.audioList.refused.WithLabelValues(reason).Inc()
-		batchComputeError(w, http.StatusServiceUnavailable)
+	if reason == "" || reason == audioListMissing && !s.pullAudio {
+		return list, true
 	}
-	return list, reason == ""
+	s.audioList.refused.WithLabelValues(reason).Inc()
+	w.Header().Set("X-Omi-Session-Rejection", "leave_out")
+	batchComputeError(w, http.StatusServiceUnavailable)
+	return list, false
 }
 
 func readAudioList(path string) ([]byte, error) {

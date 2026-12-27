@@ -13,14 +13,23 @@ settlement, in every mode, as long as the file is mounted. The saver's key works
 
 A save asks workerd before its first upload and before anything is listed for playback. When the person was put on
 the list meanwhile, or the conversation was merged into a listed one, it takes back what it wrote and ends as `left_out`.
-The session stays owed. Release workerd before the Python services. [Refresh tests](../../../../backend-go/cmd/workerd/session_audio_list_test.go) cover a changed
+The same when workerd says it has no valid list just as the sound is to be recorded. After any other failed answer nothing is
+erased, because workerd may have recorded it. The session stays owed. Release workerd before the Python services. [Refresh tests](../../../../backend-go/cmd/workerd/session_audio_list_test.go) cover a changed
 list between claim and save and a damaged replacement.
 
 `omi_go_session_audio_missing_newest_upload_seconds` is the upload time of the newest staged copy a saver found missing.
 Compare it with the time of the last known loss: anything later is a new one.
 
 A recording keeps the lines of a card its owner deleted, and `deleted_spans` says when that card was. A save stores nothing
-of them. A piece that lies beside a deleted card is stored line by line, without the pauses. While a deletion's cut isn't
-written yet the save waits. When a card is deleted during a save, the save takes back what `workerd` hasn't recorded and the
-next one stores what is left. Audio recorded as saved before the deletion is not changed here.
+of that time, to the nearest sample, and the rest of the piece with its pauses. A line that crosses the edge of a deleted card
+has no text any more, but the sound on its own side stays. Where the owner also edited lines away, only the lines left are
+stored, as before. While a deletion's cut isn't written yet the save waits. When a card is deleted during a save, the save
+takes back what `workerd` hasn't recorded and the next one stores what is left.
+
+A save can break off between storing sound and recording it. When a card is deleted later, the next save lists what lies in
+the piece's time and compares the hashes with the staged sound, so that another device's piece of the same time stays. It
+erases what reaches into the deleted card and stores only what is missing. Under a legal hold it erases nothing, reports
+`held` and leaves the piece owed. If the staged copy is gone, what was stored stays: it can be the only copy.
+
+This covers what a save stores and what it has not had recorded yet.
 [Tests](../../../tests/unit/test_go_session_audio_deleted_card.py) read every stored object back.

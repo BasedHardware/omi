@@ -15,6 +15,7 @@ import pytest
 from starlette.requests import ClientDisconnect, Request
 
 from database import audio_resend
+from database.audio_timeline import parse_span_blob_metadata
 from scripts import load_audio_resend_windows as loader
 from tests.unit.test_go_session_audio import (  # noqa: F401
     CID,
@@ -655,7 +656,7 @@ def _deleted(first, last):
 def test_a_card_the_owner_deleted_gets_no_sound_while_its_words_are_still_in_the_recording(phone):
     phone.world.row['deleted_spans'] = _deleted(14, 26)
     assert phone.send() == 'stored' and phone.asked == 0
-    assert set(phone.world.stored) == {'1790000001.000'}  # The other piece, cut to its line.
+    assert phone.world.stored == {'1790000000.000': (14.0, 'standard')}  # The other piece, up to the deleted card.
 
 
 def test_a_line_split_later_does_not_bring_its_deleted_half_back(phone, monkeypatch):
@@ -667,7 +668,33 @@ def test_a_line_split_later_does_not_bring_its_deleted_half_back(phone, monkeypa
     monkeypatch.setattr(go_session_audio, '_segments', lambda *_args: whole)
     phone.world.row['deleted_spans'] = _deleted(5, 26)
     assert phone.send() == 'stored'
-    assert phone.world.stored == {'1790000001.000': (4.0, 'standard')}
+    assert phone.world.stored == {'1790000000.000': (5.0, 'standard')}
+
+
+def test_what_a_broken_off_send_left_of_a_deleted_card_does_not_stand_in_the_way(phone, monkeypatch):
+    calls, bucket = iter([None, ServiceUnavailable('later')]), phone.world.bucket
+
+    def settle():
+        if error := next(calls, None):
+            raise error
+
+    phone.world.on_settle = settle
+    with pytest.raises(ServiceUnavailable):
+        phone.send()
+    assert len(phone.world.stored) == 2
+    listed = lambda *_args, **_options: [
+        {
+            'path': name,
+            'timestamp': float(name.split('/')[3].split('.opus')[0]),
+            'span': parse_span_blob_metadata(fields),
+        }
+        for name, fields in bucket.metadata.items()
+        if name in bucket.names
+    ]
+    monkeypatch.setattr(storage, 'list_audio_chunks', listed)
+    phone.world.row['deleted_spans'] = _deleted(15, 15.5)
+    assert phone.send() == 'stored'
+    assert phone.world.stored == {'1790000000.000': (15.0, 'standard'), '1790000015.500': (10.5, 'standard')}
 
 
 def test_a_deletion_under_way_is_waited_for(phone):

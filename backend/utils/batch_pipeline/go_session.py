@@ -20,6 +20,7 @@ from config.go_audio_saver import audio_saver_key
 from config.go_batch import session_edge_key, workerd_endpoint
 from utils.batch_pipeline.go_transport import (
     AdmissionFailure,
+    AudioListUnavailable,
     GoAdmissionRefused,
     GoAdmissionUnavailable,
     read_workerd_receipt,
@@ -29,7 +30,8 @@ logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
 _REJECTION_TAGS = frozenset(
     'owner_proof byok_disabled wire envelope manifest expired deleted privacy privacy_pending receipt_conflict '
-    'invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
+    'invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata '
+    'leave_out'.split()
 )
 
 
@@ -407,6 +409,8 @@ def _call(
                 raise AdmissionPrivacyPending('session admission waits for a privacy cleanup', reason=failure) from None
             if status == 410 and reason in {'deleted', 'privacy'}:
                 raise AdmissionPrivacyBlocked('session admission blocked by privacy fence') from None
+        if status == 503 and reason == 'leave_out':
+            raise AudioListUnavailable('no valid audio leave-out list', reason=failure) from None
         # Workerd answers 401 only before admission or after an expired admission rolled back.
         if status in {401, 403, 422}:
             raise GoAdmissionRefused('session workerd refused the request', reason=failure) from None

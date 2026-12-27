@@ -17,6 +17,7 @@ from utils.other import storage
 from utils.sync.merge_audio import pcm16_16k_slice
 
 TOLERANCE = 0.001
+RATE = 16000
 # Encoding is the largest part of a save's CPU. Effort 5 takes about half the CPU of libopus's own 9, at the same size
 # and nearly the same sound.
 OPUS_COMPLEXITY = 5
@@ -30,17 +31,42 @@ def undeleted(uid: str, row: dict, segments: list[dict], *, capture: bool = Fals
 
     ``capture`` also takes a recording whose cards are still being built. Raises while a deletion is under way.
     """
-    numbered = [{**segment, 'id': number} for number, segment in enumerate(segments)]
+    # A word at a single instant holds no sound, and ``disclose`` would call its whole transcript incomplete for ever.
+    numbered = [{**line, 'id': number} for number, line in enumerate(segments) if line['end'] > line['start']]
     shown = disclose(uid, {**row, 'transcript_segments': numbered}, capture=capture)
     if shown.incomplete:
         raise BatchPrivacyBlocked('conversation_deleted')  # Look again later.
     return [segments[line['id']] for line in (shown.row or {}).get('transcript_segments', ())]
 
 
-def touches_deleted(row: dict, start: float, end: float) -> bool:
-    """Whether the owner deleted a card over any of this time."""
-    spans = ((utc_datetime(span['start']), utc_datetime(span['end'])) for span in row.get('deleted_spans') or [])
-    return any(not (a and b) or (a.timestamp() < end and b.timestamp() > start) for a, b in spans)
+def deleted_times(row: dict, segments: list[dict], shown: list[dict]) -> list[tuple[float, float]]:
+    """When the recording holds what its owner deleted: the deleted cards' time, and hidden lines that lie outside it."""
+    times = []
+    for span in row.get('deleted_spans') or []:
+        first, last = utc_datetime(span['start']), utc_datetime(span['end'])
+        if first is None or last is None:
+            raise BatchPrivacyBlocked('conversation_deleted')
+        times.append((first.timestamp(), last.timestamp()))
+    origin, kept, cards = row['started_at'].timestamp(), {id(line) for line in shown}, list(times)
+    for line in segments:
+        first, last = origin + line['start'], origin + line['end']
+        # A line that crosses the edge of a deleted card is hidden whole, but only the card's side of its sound is.
+        if last > first and id(line) not in kept and not any(first < b and last > a for a, b in cards):
+            times.append((first, last))
+    return times
+
+
+def without(parts: list[tuple[float, float]], times: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The parts less these times, to the nearest sample."""
+    for first, last in times:
+        after = last + 0.5 / RATE
+        parts = [
+            (a, b)
+            for start, end in parts
+            for a, b in ((start, min(end, first)), (max(start, after) if end > last else end, end))
+            if b - a > TOLERANCE
+        ]
+    return parts
 
 
 def retained_segments(row: dict, segments: list[dict], start: float, end: float, unit: str) -> list[dict]:
@@ -66,32 +92,40 @@ def retained_segments(row: dict, segments: list[dict], start: float, end: float,
     return retained
 
 
-def slices(wav: bytes, start: float, parts: list[tuple[float, float]] | None) -> list[tuple[float, bytes]]:
+def samples_of(wav: bytes) -> bytes:
+    """The piece's sound as 16 kHz mono PCM16, what is hashed and stored."""
+    return AudioSegment.from_wav(io.BytesIO(wav)).set_frame_rate(RATE).set_channels(1).set_sample_width(2).raw_data
+
+
+def slices(pcm: bytes, start: float, parts: list[tuple[float, float]] | None) -> list[tuple[float, bytes]]:
     """``(timestamp, PCM16)`` of the whole piece, or of the given parts on the piece's clock."""
-    sound = AudioSegment.from_wav(io.BytesIO(wav)).set_frame_rate(16000).set_channels(1).set_sample_width(2)
-    pcm = sound.raw_data
     if parts is None:
         return [(start, pcm)] if pcm else []
     return [(start + a, cut) for a, b in parts if (cut := pcm16_16k_slice(pcm, a, b))]
 
 
-def copies(uid: str, conversation_id: str, start: float, end: float) -> list[Any]:
-    """What earlier saves stored of this whole piece, each object with its generation."""
-    bucket, found = storage.get_private_cloud_sync_bucket(), []
-    for beside in range(BESIDE + 1):
-        for name in names(uid, conversation_id, start + beside / 1000, 'standard'):
-            blob = bucket.blob(name)
-            try:
-                blob.reload(timeout=10, retry=None)
-            except NotFound:
-                continue
-            stored = blob.metadata or {}
-            span = parse_span_blob_metadata(stored)
-            # Only a save writes both marks. Its length is the sound's, the piece's times are the recording's clock.
-            own = stored.get('rendition') == 'sync-pcm-reencode' and 'pcm_sha256' in stored
-            if span and own and abs(span['samples'] / 16000 - end + start) <= 0.1:
-                found.append(blob)
-    return found
+def saved_near(uid: str, conversation_id: str, start: float, end: float) -> list[Any]:
+    """The objects of saves in this time, each with its generation. One can be of another device's piece."""
+    folder = f'chunks/{uid}/{conversation_id}/'
+    around = {'start_offset': f'{folder}{start - 1:.3f}', 'end_offset': f'{folder}{end + 1:.3f}'}
+    found = storage.get_private_cloud_sync_bucket().list_blobs(prefix=folder, timeout=10, retry=None, **around)
+    # Only a save writes both marks.
+    marks = lambda stored: stored.get('rendition') == 'sync-pcm-reencode' and stored.get('pcm_sha256')
+    return [blob for blob in found if marks(blob.metadata or {})]
+
+
+def place_in(blob: Any, pcm: bytes, start: float) -> tuple[float, float] | None:
+    """Where in this piece the object's sound is, or None when it is no part of it. Its hash decides, not its name."""
+    span = parse_span_blob_metadata(blob.metadata)
+    if span is None or span['sample_rate'] != RATE:
+        return None
+    first, samples = round((span['start'] - start) * RATE), span['samples']
+    # ``store`` may have moved the name some milliseconds on, and the clock rounds to a sample.
+    for at in (first - beside * RATE // 1000 + off for beside in range(BESIDE + 1) for off in (0, -1, 1)):
+        sound = pcm[2 * at : 2 * (at + samples)] if at >= 0 else b''
+        if len(sound) == 2 * samples and hashlib.sha256(sound).hexdigest() == blob.metadata['pcm_sha256']:
+            return at / RATE, (at + samples) / RATE
+    return None
 
 
 def compare(bucket, name: str, timestamp: float, samples: int, pcm: bytes | None = None) -> str | int | None:

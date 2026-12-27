@@ -223,12 +223,18 @@ class _ResentSave(go_session_audio.Save):
         super().__init__(*args)
         if self.target != self.origin:
             raise _Merged
-        self.segments = piece_audio.undeleted(self.uid, self.row, self.segments)  # Waits for unfinished cards too.
         self.wavs, self.consent = wavs, consent
-        self.lines, self.rules, self.changed = _lines(self.segments), _rules(self.row), False
+        self.lines, self.rules, self.changed = _lines(self.shown), _rules(self.row), False
         self._taken: list[tuple[float, float, str]] | None = None
         self._nearby: list[tuple[float, float]] = []
         self._around: tuple[float, float] = (0.0, 0.0)
+
+    def left_of(self, row, lines):
+        return piece_audio.undeleted(self.uid, row, lines)  # Waits for unfinished cards too.
+
+    def saved_near(self, start: float, end: float) -> list[Any]:
+        self._taken = None  # What is found may be erased, so ``store`` lists again.
+        return super().saved_near(start, end)
 
     def run(self, pieces):
         self._around = min(p['capture_start'] for p in pieces), max(p['capture_end'] for p in pieces)
@@ -264,7 +270,7 @@ class _ResentSave(go_session_audio.Save):
         if _rules(row) != self.rules:
             return 'sync_off'
         try:
-            left = piece_audio.undeleted(self.uid, row, self.lines_of(row))
+            left = self.left_of(row, self.lines_of(row))
         except (
             BatchPrivacyBlocked,
             ValueError,

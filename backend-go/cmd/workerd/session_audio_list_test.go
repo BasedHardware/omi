@@ -215,3 +215,32 @@ func TestAudioListedAfterClaim(t *testing.T) {
 		}
 	}
 }
+
+// A phone sends its audio again also where the list was never installed. Any other fault of the list, and a missing one
+// while the saver may claim, is refused by name: the caller then knows that nothing was recorded.
+func TestAudioListNeverInstalled(t *testing.T) {
+	s := newListedSaver(t)
+	s.seed("owner", "bss_a", "conv", 1)
+	edge := []byte(strings.Repeat("e", 32))
+	off := http.NewServeMux()
+	sessionHTTP{store: s.s, queue: s.q, secret: edge, clock: clock.Fixed{T: s.now}, saverKey: s.key, audioList: s.list}.mount(off)
+	subject := base64.RawURLEncoding.EncodeToString([]byte("owner")) + ":" + strconv.FormatInt(s.now.Unix()+30, 10)
+	check := func(mux *http.ServeMux, status int, tag string) {
+		t.Helper()
+		for _, path := range []string{sessionAudioPath, sessionAudioSavedPath} {
+			w := audioRequest(mux, edge, "POST", path, subject, `{"session":"bss_a"}`)
+			if got := w.Header().Get("X-Omi-Session-Rejection"); w.Code != status || got != tag {
+				t.Fatal(path, w.Code, got)
+			}
+		}
+	}
+	check(off, 200, "")
+	check(s.mux, 503, "leave_out")
+	replaceAudioFile(t, s.list.path, "damaged")
+	check(off, 503, "leave_out")
+	replaceAudioFile(t, s.list.path, audioFile(s.now.Add(-37*time.Hour), audioEntry("u", "other")))
+	check(off, 503, "leave_out")
+	replaceAudioFile(t, s.list.path, audioFile(s.now, audioEntry("u", "other")))
+	check(off, 200, "")
+	check(s.mux, 200, "")
+}

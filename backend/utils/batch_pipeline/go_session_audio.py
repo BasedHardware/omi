@@ -6,7 +6,6 @@ out of order. A piece whose audio cannot be saved gets a state on its row, never
 """
 
 import logging
-import math
 import time
 from collections import Counter as Tally
 from dataclasses import dataclass
@@ -40,7 +39,7 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.batch_pipeline import go_session, piece_audio
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.contracts import Priority, WorkItem
-from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
+from utils.batch_pipeline.go_transport import AudioListUnavailable, GoAdmissionUnavailable
 from utils.batch_pipeline.projection_errors import projection_exception_transient
 from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
 from utils.batch_pipeline.session_objects import fetch_session_audio
@@ -74,6 +73,8 @@ NEWEST_MISSING = Gauge(
 STATE = {'stored': 'saved', 'present': 'saved'}
 # The states nobody looks at again, so every save that settles one leaves less to do.
 FINAL = ('stored', 'present', 'no_words', 'staged_missing')
+# ``held``: a legal hold keeps what an earlier save stored of a card its owner has deleted since. Nothing is written
+# beside it, and the piece stays owed: once the hold is over a save erases it and stores the rest.
 SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'staged_missing')
 # The owed outcomes are asked for again; the others are final. ``merging``: a merge is running on the target.
 # ``target_changed``: the target was merged away or deleted while the audio was written.
@@ -108,7 +109,7 @@ BATCH = 50
 GATE_WAITS = (1, 2, 4)  # Seconds between tries to erase while another deletion of the owner's is running.
 # A save ends here and workerd asks for the next one, because it holds a pool thread that may be held for 60 s.
 SAVE_SECONDS = 45
-for _outcome in (*SETTLED, 'row_sync_off', 'failed', 'erased'):
+for _outcome in (*SETTLED, 'row_sync_off', 'failed', 'held', 'erased'):
     PIECES.labels(_outcome)
 for _outcome in ('saved', 'unlisted', 'gate_busy', *REFUSED, *OWED, *(f'row_sync_off_{kind}' for kind in ROW_SYNC_OFF)):
     SESSIONS.labels(_outcome)
@@ -331,16 +332,19 @@ def _save_piece(save: 'Save', piece: dict) -> str:
 
     if not piece['segments']:
         return 'no_words'
-    cut = piece_audio.touches_deleted(save.row, start, end)
-    if cut and not save.dry_run:
-        save.take_back(key, start, end)
-    retained = piece_audio.retained_segments(save.row, save.segments, start, end, f'final:batch:{key}')
-    if not retained:
+    lines: list = piece_audio.retained_segments(save.row, save.segments, start, end, f'final:batch:{key}')
+    parts = _parts(lines, piece['segments'])
+    # Beside a card its owner deleted everything but that card's time is stored, pauses too.
+    gone = [(a - start, b - start) for a, b in save.deleted if a < end and b > start]
+    if gone:
+        parts = piece_audio.without([(0.0, end - start)] if parts is None else parts, gone)
+        lines = piece_audio.without([(line['start'], line['end']) for line in lines], gone)
+    # A save that broke off can have stored more of it than its owner has left now.
+    earlier = save.saved_near(start, end) if gone and not save.dry_run else []
+    if not lines and not earlier:
         return 'no_retained_text'
     if not piece['audio_uri']:
-        return 'staged_missing'
-    # Beside a card the owner deleted only the lines that are left are stored, never the whole piece.
-    parts = _parts(retained, math.inf if cut else piece['segments'])
+        return 'staged_missing' if lines else 'no_retained_text'
     item = _Piece(
         segment_id=key,
         owner_id=save.uid,
@@ -355,8 +359,19 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         try:
             wav = save.fetch(item)
         except NotFound:
-            return _missing(piece['audio_uri'])
-        cuts = piece_audio.slices(wav, start, parts)
+            # What an earlier save stored stays: it can be the only copy of what the owner has left.
+            return _missing(piece['audio_uri']) if lines else 'no_retained_text'
+        pcm = piece_audio.samples_of(wav)
+        if earlier:
+            stored = save.take_back(key, earlier, pcm, start, gone)
+            if stored is None:
+                return 'held'
+            if not lines:
+                return 'no_retained_text'
+            parts = piece_audio.without(parts or [], stored)
+            if not parts:
+                return 'present'
+        cuts = piece_audio.slices(pcm, start, parts)
         # Read after the fetch: the owner may have turned sync off (SCA-9622) or changed the protection level since.
         refusal, level = save.check_owner()
         if refusal:
@@ -365,7 +380,7 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         if save.obligation is None and not save.settle({}):
             return 'left_out'
         save.owe()
-        results = [save.store(at, pcm, created) for at, pcm in cuts]
+        results = [save.store(at, sound, created) for at, sound in cuts]
     except Exception as error:
         if transient(error):
             raise
@@ -396,7 +411,9 @@ class Save:
         self.last_try = last_try
         self.client, self.uid, self.session, self.origin, self.target = client, uid, session, origin, target
         self.row, self.level, self.dry_run, self.deadline = row, level, dry_run, deadline
-        self.segments = piece_audio.undeleted(uid, row, self.lines_of(row), capture=True)
+        self.segments = self.lines_of(row)
+        self.shown = self.left_of(row, self.segments)
+        self.deleted = piece_audio.deleted_times(row, self.segments, self.shown)
         self.artifacts = artifacts_for(FirestoreStore(f'batch_pipeline_{current_stage()}'))
         self.counts: Tally[str] = Tally()
         self.obligation: str | None = None
@@ -406,6 +423,10 @@ class Save:
 
     def lines_of(self, row: dict) -> list[dict]:
         return _segments(self.uid, row)
+
+    def left_of(self, row: dict, lines: list[dict]) -> list[dict]:
+        """The lines of cards the owner still has. Raises while a deletion is under way."""
+        return piece_audio.undeleted(self.uid, row, lines, capture=True)
 
     def target_now(self) -> tuple[str, str, dict | None]:
         return _target(self.client, self.uid, self.session, self.origin)
@@ -438,7 +459,17 @@ class Save:
     def settle(self, states: dict[str, str]) -> bool:
         """Have workerd record these states. When it takes no more, what it never recorded of this save is erased."""
         into = None if self.target == self.origin else self.target
-        if go_session.settle_audio(self.uid, self.session, states, finished=False, into=into):
+        try:
+            taken = go_session.settle_audio(self.uid, self.session, states, finished=False, into=into)
+        except AudioListUnavailable:
+            # It answers this before it records anything. The next list may name this person, and then nobody asks again.
+            if self.unsettled:
+                try:
+                    self.erase(self.unsettled)
+                except legal_holds.LegalHoldActive:
+                    pass  # It keeps everything the owner has.
+            raise
+        if taken:
             self.unsettled = [(key, blob) for key, blob in self.unsettled if key not in states]
             return True
         if self.unsettled:
@@ -469,13 +500,26 @@ class Save:
                 self.counts['stored'] -= 1
         self.unsettled = [(key, blob) for key, blob in self.unsettled if key not in erased]
 
-    def take_back(self, key: str, start: float, end: float) -> None:
-        """A save that broke off can have stored this whole piece before the owner deleted a card in it."""
-        if whole := piece_audio.copies(self.uid, self.target, start, end):
+    def saved_near(self, start: float, end: float) -> list[Any]:
+        LISTINGS.inc()
+        return piece_audio.saved_near(self.uid, self.target, start, end)
+
+    def take_back(
+        self, key: str, earlier: list[Any], pcm: bytes, start: float, gone: list[tuple[float, float]]
+    ) -> list[tuple[float, float]] | None:
+        """Erase what earlier saves stored of this piece where it reaches into deleted time.
+
+        Returns the times of what else they stored, which needs no second copy, or None when a legal hold forbids it.
+        Only this piece's own sound counts: another device's piece can lie at the same time.
+        """
+        own = [(place, blob) for blob in earlier if (place := piece_audio.place_in(blob, pcm, start))]
+        reaching = [blob for (a, b), blob in own if any(a < last and b > first for first, last in gone)]
+        if reaching:
             try:
-                self.erase([(key, blob) for blob in whole])
+                self.erase([(key, blob) for blob in reaching])
             except legal_holds.LegalHoldActive:
-                pass  # A hold keeps everything the owner has.
+                return None
+        return [place for place, blob in own if blob not in reaching]
 
     def _relist(self) -> str:
         """A save running beside this one may have listed what was just erased, and one listed object that is gone
@@ -530,7 +574,7 @@ class Save:
             if result in REFUSED or result == 'left_out':
                 return self._moved() or result
             self.counts[result] += 1
-            if result != 'failed':
+            if result not in ('failed', 'held'):
                 self.states[piece['key']] = STATE.get(result, result)
             # workerd never changes a saved piece, so one that may still be erased waits.
             waiting = {key for key, _ in self.unchecked}
@@ -558,10 +602,11 @@ class Save:
         if written and not self.settle(written):
             return 'left_out'
         self.states = {key: state for key, state in self.states.items() if key not in written}
-        if self.obligation is not None and not self.counts['failed']:
+        owed = 'failed' if self.counts['failed'] else 'blocked' if self.counts['held'] else None
+        if self.obligation is not None and owed is None:
             session_audio_purge_jobs.retire(self.obligation)
         published = self._publish()
-        return 'failed' if self.counts['failed'] and published != 'handed_back' else published
+        return published if owed is None or published == 'handed_back' else owed
 
     def _publish(self) -> str:
         """``saved``, or ``unlisted`` when the playback list stays unwritten: the audio is stored, and the recording
