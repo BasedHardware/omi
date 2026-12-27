@@ -15,7 +15,6 @@ from prometheus_client import REGISTRY
 from database.batch_pipeline_upload_metrics import FULL_COMPLETIONS, observe_full_completion
 from utils.batch_pipeline import live_upload
 from utils.conversations.v3 import metrics as v3_metrics
-from utils.conversations.v3 import service as v3_service
 from utils.sync import designed_refusal, staging_bytes
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -177,17 +176,6 @@ def test_live_pending_age_counts_only_loaded_pending_rows():
 
 def test_live_pending_age_has_no_identity_labels():
     assert v3_metrics.LIVE_PENDING_AGE._labelnames == ()
-
-
-def test_reconcile_observes_pending_age_after_the_live_load_only():
-    source = inspect.getsource(inspect.unwrap(v3_service.reconcile))
-    selection = inspect.getsource(v3_service._eligible_recordings)
-    assert 'eligible = [r for r in recordings.values() if policy.builder_eligible(r)]' in selection
-    assert 'return eligible' in selection
-    load = source.index('eligible = _eligible_recordings(recordings, existing, derive=derive)')
-    observe = source.index('observe_live_pending_age(eligible, now)')
-    assert observe > load
-    assert 'if not derive and not on_open:' in source[load:observe]
 
 
 @pytest.fixture()

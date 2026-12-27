@@ -216,6 +216,24 @@ async def test_conflict_outcome_survives_telemetry_failure_after_projection_comm
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['live', 'on_open', 'derive'])
+async def test_reconcile_observes_pending_age_after_the_live_load_only(strict, monkeypatch, mode):
+    now = T0 + timedelta(days=1)
+    put_recording(strict, speech(2), status='completed', landed=T0)
+    strict.rows[path('removed')] = dict(strict.rows[path('r')], id='removed', deleted=True)
+    observed = []
+
+    def observe(rows, when):
+        observed.append(([r['id'] for r in rows], when))
+
+    monkeypatch.setattr(service.metrics, 'observe_live_pending_age', observe)
+    await reconcile_at(
+        strict, monkeypatch, now, on_open=mode == 'on_open', derive_run='backfill' if mode == 'derive' else None
+    )
+    assert observed == ([(['r'], now)] if mode == 'live' else [])
+
+
+@pytest.mark.asyncio
 async def test_live_recording_inside_the_lock_delay_keeps_one_open_card(strict, monkeypatch):
     # (a) A ten-minute recording arrives a minute at a time; its latest speech stays inside the lock delay.
     timing(monkeypatch, 900, 900)
