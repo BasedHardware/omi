@@ -268,15 +268,18 @@ class SourceRemoved(LookupError):
     """A message refers to a conversation its owner has deleted."""
 
 
-def shared_summary_source_gone(uid: str, row: dict, *, client) -> bool:
-    """A recap mixes every source in its text, so one that is gone or untrusted closes the public link."""
+def shared_summary_source_gone(uid: str, row: dict, *, client, known: dict | None = None) -> bool:
+    """A recap mixes every source in its text, so one that is gone or untrusted closes the public link.
+
+    ``known`` keeps what was read, as for ``any_hidden``.
+    """
     # Only the link asks for these. For its owner a recap goes with the conversations it names itself.
     if not earlier_recaps_readable(row):
         raise ConversationMarkersUnavailable('Conversation visibility unavailable')
     if not summary_sources_readable(row):
         return True
     named = {key for key in summary_sources(row) if key}
-    return any_hidden(uid, named | set(earlier_recap_ids(row)), set(), client=client)
+    return any_hidden(uid, named | set(earlier_recap_ids(row)), set(), client=client, known=known)
 
 
 def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False, budget=None) -> set[str]:

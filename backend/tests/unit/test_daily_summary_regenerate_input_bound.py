@@ -14,6 +14,8 @@ os.environ.setdefault(
 
 from testing.import_isolation import AutoMockModule, stub_modules
 
+pytestmark = pytest.mark.usefixtures('recap_sources_there')
+
 
 def _make_fakes() -> dict:
     names = [

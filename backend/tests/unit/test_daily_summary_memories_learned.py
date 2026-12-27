@@ -9,8 +9,10 @@ non-empty, so older clients see exactly the message they saw before.
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from models.daily_summary_payload import DailySummaryDayStatsPayload, LearnedMemoryRef
-from models.memories import MemoryCategory, MemoryDB
+from models.memories import Evidence, MemoryCategory, MemoryDB
 from models.notification_message import NotificationMessage
 from routers.users import DailySummaryResponse
 from routers import users as users_router
@@ -20,6 +22,8 @@ from utils.memory.learned_today import (
     memory_review_card_block,
     select_memories_learned,
 )
+
+pytestmark = pytest.mark.usefixtures('recap_sources_there')
 
 DAY_START = datetime(2026, 9, 1, 7, 0, tzinfo=timezone.utc)
 DAY_END = DAY_START + timedelta(hours=24)
@@ -38,6 +42,19 @@ def _memory(memory_id: str, **overrides) -> MemoryDB:
     }
     payload.update(overrides)
     return MemoryDB(**payload)
+
+
+def _evidence(*conversation_ids):
+    return [
+        Evidence.from_source(
+            source_id=key,
+            source_type='conversation',
+            source_signal='transcribed',
+            extractor_id='synthetic',
+            extractor_version='1',
+        )
+        for key in conversation_ids
+    ]
 
 
 def _select(memories, **kwargs):
@@ -105,16 +122,24 @@ def test_memory_from_another_days_conversation_is_excluded():
     assert [ref.memory_id for ref in picked] == ['today']
 
 
-def test_memory_without_a_conversation_falls_back_to_the_local_day_window():
-    inside = _memory('manual', conversation_id=None, created_at=DAY_START + timedelta(hours=3))
-    outside = _memory('yesterday', conversation_id=None, created_at=DAY_START - timedelta(hours=3))
+def test_memory_is_shown_only_if_the_recap_names_all_its_conversations():
+    """Else deleting the other conversation would leave its words in the card."""
+    both = _memory('both', evidence=_evidence('c1', 'c2'))
+    other = _memory('other', evidence=_evidence('c1', 'c-not-summarised'))
+    assert [ref.memory_id for ref in _select([both, other])] == ['both']
+
+
+def test_memory_added_by_hand_falls_back_to_the_local_day_window():
+    by_hand = {'conversation_id': None, 'manually_added': True}
+    inside = _memory('manual', **by_hand, created_at=DAY_START + timedelta(hours=3))
+    outside = _memory('yesterday', **by_hand, created_at=DAY_START - timedelta(hours=3))
     picked = _select([inside, outside])
     assert [ref.memory_id for ref in picked] == ['manual']
 
 
 def test_window_fallback_is_inert_without_a_window():
     picked = _select(
-        [_memory('manual', conversation_id=None)],
+        [_memory('manual', conversation_id=None, manually_added=True)],
         window_start=None,
         window_end=None,
     )
@@ -122,7 +147,12 @@ def test_window_fallback_is_inert_without_a_window():
 
 
 def test_naive_timestamps_are_treated_as_utc():
-    naive = _memory('naive', conversation_id=None, created_at=DAY_START.replace(tzinfo=None) + timedelta(hours=2))
+    naive = _memory(
+        'naive',
+        conversation_id=None,
+        manually_added=True,
+        created_at=DAY_START.replace(tzinfo=None) + timedelta(hours=2),
+    )
     picked = _select([naive])
     assert [ref.memory_id for ref in picked] == ['naive']
     assert picked[0].captured_at.tzinfo is not None

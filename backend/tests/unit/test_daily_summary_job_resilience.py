@@ -201,11 +201,17 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
         'database.conversation_markers': _module(
             'database.conversation_markers', ConversationMarkersUnavailable=type('Unavailable', (RuntimeError,), {})
         ),
-        'database.recap_sources': _module('database.recap_sources', OWNER='owner', may_be_sent=lambda *_args: True),
+        'database.recap_sources': _module(
+            'database.recap_sources',
+            OWNER='owner',
+            may_be_sent=lambda *_args: True,
+            usable_conversations=lambda _uid, rows: rows,
+        ),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
             create_daily_summary=lambda *_args: 'summary-id',
+            was_sent=lambda *_args: False,
             mark_daily_summary_delivery_completed=lambda *_args: None,
         ),
     }
@@ -786,11 +792,17 @@ def _loaded_send_path(
         'database.conversation_markers': _module(
             'database.conversation_markers', ConversationMarkersUnavailable=type('Unavailable', (RuntimeError,), {})
         ),
-        'database.recap_sources': _module('database.recap_sources', OWNER='owner', may_be_sent=lambda *_args: True),
+        'database.recap_sources': _module(
+            'database.recap_sources',
+            OWNER='owner',
+            may_be_sent=lambda *_args: True,
+            usable_conversations=lambda _uid, rows: rows,
+        ),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
             create_daily_summary=lambda *_args: 'summary-id',
+            was_sent=lambda *_args: False,
             mark_daily_summary_delivery_completed=lambda *_args: None,
         ),
     }

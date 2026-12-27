@@ -4,6 +4,7 @@ Each write reads the account's deletion state in its own transaction and is refu
 longer be written.
 """
 
+from collections.abc import Callable
 from typing import Any
 
 from google.cloud.firestore_v1 import transactional
@@ -24,12 +25,15 @@ def set_for_account(
     during_grace: bool = False,
     first_write: dict[str, Any] | None = None,
     attempts: int = 3,
+    read_first: Callable[[Any], dict[str, Any]] | None = None,
 ) -> None:
     """Write ``ref`` unless the account is in deletion.
 
     ``during_grace`` is for work that was already running when the owner asked for the deletion. It still
     lands while the owner can cancel, so that a cancelled deletion loses nothing.
     ``first_write`` holds fields added only when ``ref`` does not exist yet.
+    ``read_first`` reads in the same transaction. It returns fields that replace the given ones, or raises to refuse
+    the write.
     """
     check = require_account_not_erasing if during_grace else require_active_account
 
@@ -39,6 +43,8 @@ def set_for_account(
         data = fields
         if first_write and not ref.get(transaction=transaction).exists:
             data = {**fields, **first_write}
+        if read_first is not None:
+            data = {**data, **read_first(transaction)}
         if create:
             transaction.create(ref, data)
         else:

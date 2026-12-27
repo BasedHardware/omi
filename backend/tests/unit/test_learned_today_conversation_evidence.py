@@ -3,8 +3,10 @@
 `MemoryDB.conversation_id` is a single scalar that `memory_item_to_memorydb`
 overwrites once per conversation-sourced evidence row, so a memory supported by
 two conversations keeps only the last one. Matching on that scalar alone dropped
-memories genuinely produced by one of the summarised day's conversations.
+memories genuinely produced by the summarised day's conversations.
 `MemoryService.retract_conversation_memories` already matches evidence this way.
+A memory that another conversation supports as well is left out: the recap does not
+name that conversation, so its deletion could not take the memory out of the card.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -41,16 +43,19 @@ def _memory(memory_id: str, **overrides) -> MemoryDB:
 
 
 def _select(memories):
-    return select_memories_learned(memories, conversation_ids=['c-today'], window_start=DAY_START, window_end=DAY_END)
-
-
-def test_evidence_from_a_summarised_conversation_counts_even_when_the_scalar_points_elsewhere():
-    merged = _memory(
-        'merged',
-        conversation_id='c-yesterday',
-        evidence=[_evidence('c-yesterday'), _evidence('c-today')],
+    return select_memories_learned(
+        memories, conversation_ids=['c-today', 'c-later'], window_start=DAY_START, window_end=DAY_END
     )
+
+
+def test_every_summarised_conversation_of_the_evidence_counts():
+    merged = _memory('merged', conversation_id='c-later', evidence=[_evidence('c-today'), _evidence('c-later')])
     assert [ref.memory_id for ref in _select([merged])] == ['merged']
+
+
+def test_a_memory_that_another_day_supports_as_well_is_left_out():
+    merged = _memory('merged', conversation_id='c-today', evidence=[_evidence('c-yesterday'), _evidence('c-today')])
+    assert _select([merged]) == []
 
 
 def test_a_memory_with_no_evidence_from_the_day_is_still_excluded():
@@ -58,8 +63,17 @@ def test_a_memory_with_no_evidence_from_the_day_is_still_excluded():
     assert _select([other]) == []
 
 
+def test_a_memory_without_a_conversation_is_shown_only_if_its_owner_added_it():
+    unknown = _memory('unknown', conversation_id=None)
+    developer = _memory('developer', conversation_id=None, evidence=[_evidence('key', source_type='developer_api')])
+    by_hand = _memory('by hand', conversation_id=None, manually_added=True)
+    assert [ref.memory_id for ref in _select([unknown, developer, by_hand])] == ['by hand']
+
+
 def test_non_conversation_evidence_does_not_attribute_a_memory_to_the_day():
-    api = _memory('api', conversation_id=None, evidence=[_evidence('c-today', source_type='developer_api')])
+    api = _memory(
+        'api', conversation_id=None, manually_added=True, evidence=[_evidence('c-today', source_type='developer_api')]
+    )
     api.created_at = DAY_START - timedelta(days=3)
     assert _select([api]) == [], 'only conversation evidence attributes a memory to the summarised set'
 

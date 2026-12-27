@@ -246,6 +246,8 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_deleted_conversation_effects_emulator.py
   run_proof "daily recap follows its source conversations (every read, push and webhook)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_recap_sources_emulator.py
+  run_proof "a new recap is written and saved only from conversations that are there" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_recap_rewrite_emulator.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider \
     tests/integration/test_owner_data_registry_emulator.py \

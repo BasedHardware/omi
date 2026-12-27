@@ -480,3 +480,14 @@ def nothing_deleted(monkeypatch):
     monkeypatch.setattr(media_disclosure, 'get_firestore_client', MagicMock)
     monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda uid, ids, **kwargs: set())
     monkeypatch.setattr(media_disclosure, 'has_markers', lambda uid, **kwargs: False)
+
+
+@pytest.fixture
+def recap_sources_there(monkeypatch):
+    """Every conversation of a new recap is there: for suites whose rows do not come from a store."""
+    # Imported here: a suite can have its own stand-ins for these modules.
+    recap_sources, daily_summaries = map(
+        importlib.import_module, ('database.recap_sources', 'database.daily_summaries')
+    )
+    monkeypatch.setattr(recap_sources, '_hidden_now', lambda uid, ids, *args, **kwargs: set())
+    monkeypatch.setattr(daily_summaries, 'was_sent', lambda uid, day: False)

@@ -15,8 +15,8 @@ from utils.memory import memory_service
 
 @pytest.fixture
 def readers(account, monkeypatch):
-    """Every restricted label, as processed and as waiting rows, next to one ordinary memory."""
-    account.rows[:] = [row('plain', PLAIN, visibility='public')]
+    """Every restricted label, as processed and as waiting rows, next to one ordinary memory the owner added."""
+    account.rows[:] = [row('plain', PLAIN, visibility='public', user_asserted=True)]
     for index, label in enumerate(sorted(RESTRICTED_SENSITIVITY_LABELS)):
         for state in ('processed', 'pending'):
             account.rows.append(

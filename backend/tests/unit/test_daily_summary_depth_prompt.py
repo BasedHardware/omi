@@ -39,14 +39,22 @@ def test_generation_uses_account_depth(ext, stored_depth, expected_text, exclude
         ext.goals_db.get_user_goals.assert_not_called()
 
 
-def test_deep_reflection_uses_only_earlier_recaps_and_active_goals(ext):
+def test_a_discarded_conversation_is_not_in_the_prompt(ext):
+    _configure(ext)
+    noise = _Convo('noise', discarded=True)
+
+    ext.generate_comprehensive_daily_summary('user-1', [noise, _Convo('conversation-1')], '2026-09-30')
+
+    for call in ext.conversations_to_string.call_args_list:
+        assert [conversation.id for conversation in call.args[0]] == ['conversation-1']
+    ext.conversations_to_string.assert_called()
+
+
+def test_deep_reflection_uses_active_goals_and_no_earlier_recaps(ext):
     _configure(ext)
     ext.users_db.get_user_profile = MagicMock(
         return_value={'time_zone': 'UTC', 'language': 'en', 'daily_summary_depth': 'deep'}
     )
-    ext.daily_summaries_db.get_daily_summaries.return_value = [
-        {'date': '2026-09-29', 'headline': 'Made progress', 'overview': 'Shipped the first prototype.'}
-    ]
     ext.goals_db.get_user_goals.return_value = [
         {'title': 'Finish the project', 'description': 'Ship a working release'}
     ]
@@ -54,9 +62,8 @@ def test_deep_reflection_uses_only_earlier_recaps_and_active_goals(ext):
     ext.generate_comprehensive_daily_summary('user-1', [_Convo('conversation-1')], '2026-09-30')
 
     prompt = ext.get_llm.return_value.invoke.call_args.args[0]
-    assert '2026-09-29: Made progress — Shipped the first prototype.' in prompt
     assert 'Finish the project: Ship a working release' in prompt
-    ext.daily_summaries_db.get_daily_summaries.assert_called_once_with('user-1', limit=3, end_date='2026-09-29')
+    ext.daily_summaries_db.get_daily_summaries.assert_not_called()
     ext.goals_db.get_user_goals.assert_called_once_with('user-1', limit=3)
 
 
@@ -92,7 +99,7 @@ def test_deep_reflection_missing_optional_context_still_generates(ext):
     ext.users_db.get_user_profile = MagicMock(
         return_value={'time_zone': 'UTC', 'language': 'en', 'daily_summary_depth': 'deep'}
     )
-    ext.daily_summaries_db.get_daily_summaries.side_effect = RuntimeError('unavailable')
+    ext.goals_db.get_user_goals.side_effect = RuntimeError('unavailable')
 
     ext.generate_comprehensive_daily_summary('user-1', [_Convo('conversation-1')], '2026-09-30')
 

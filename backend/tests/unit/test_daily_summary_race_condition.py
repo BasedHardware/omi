@@ -139,6 +139,7 @@ def notification_harness() -> Iterator[SimpleNamespace]:
         'database.daily_summaries',
         get_daily_summary_by_date=MagicMock(return_value=None),
         create_daily_summary=MagicMock(return_value='summary-123'),
+        was_sent=MagicMock(return_value=False),
         mark_daily_summary_delivery_completed=MagicMock(),
     )
     redis_db = _module(
@@ -189,7 +190,12 @@ def notification_harness() -> Iterator[SimpleNamespace]:
         'database.conversation_markers': _module(
             'database.conversation_markers', ConversationMarkersUnavailable=type('Unavailable', (RuntimeError,), {})
         ),
-        'database.recap_sources': _module('database.recap_sources', OWNER='owner', may_be_sent=lambda *_args: True),
+        'database.recap_sources': _module(
+            'database.recap_sources',
+            OWNER='owner',
+            may_be_sent=lambda *_args: True,
+            usable_conversations=lambda _uid, rows: rows,
+        ),
         'database.daily_summaries': daily_summaries_db,
         'models.notification_message': _module(
             'models.notification_message',

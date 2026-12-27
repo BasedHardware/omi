@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from types import ModuleType, SimpleNamespace
 from zoneinfo import ZoneInfo
 
+pytestmark = pytest.mark.usefixtures('recap_sources_there')
+
 
 @pytest.fixture(autouse=True)
 def _stubbed_recap_inputs(monkeypatch):

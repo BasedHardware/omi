@@ -86,28 +86,30 @@ def _is_eligible(memory: "MemoryDB") -> bool:
     return True
 
 
-def _from_day(
+def from_day(
     memory: "MemoryDB", *, conversation_ids: frozenset[str], start: Optional[datetime], end: Optional[datetime]
 ) -> bool:
     """Attribute a memory to the day the summary was built from.
 
-    Primary rule: the memory points at one of the conversations the summary was
-    generated from. Fallback (a memory with no conversation evidence, e.g. a
-    manual capture): its `created_at` falls inside the summary's local-day
-    window. A memory that points at a conversation *outside* the summarised set
-    is deliberately excluded — it belongs to another day's card.
+    Primary rule: the memory points only at conversations the summary was
+    generated from. Fallback for one the owner added by hand, which has no
+    conversation: its `created_at` falls inside the summary's local-day window.
+    Any other memory without a conversation is left out, as nobody can tell
+    where it came from. The text of a new recap has the same rule. A memory that
+    points at a conversation *outside* the summarised set is deliberately
+    excluded, also if it points at one of the set as well: the recap does not
+    name that conversation, so nothing would take the memory out of the card
+    when it is deleted.
     """
     # `MemoryDB.conversation_id` is NOT the only conversation evidence on this
     # model: `memory_item_to_memorydb` walks every evidence row and overwrites
     # `conversation_id` with each conversation-sourced `source_id`, so a memory
-    # supported by two conversations keeps only the last one. Matching on that
-    # scalar alone would reject a memory genuinely produced by one of today's
-    # conversations because a later merge attributed it elsewhere.
-    # `MemoryService.retract_conversation_memories` already matches evidence the
-    # same way.
+    # supported by two conversations keeps only the last one.
     evidence_ids = _conversation_evidence(memory)
     if evidence_ids:
-        return bool(evidence_ids & conversation_ids)
+        return evidence_ids <= conversation_ids
+    if not memory.manually_added:
+        return False
     window_start = _aware(start)
     window_end = _aware(end)
     created_at = _aware(memory.created_at)
@@ -118,13 +120,9 @@ def _from_day(
 
 def _conversation_evidence(memory: "MemoryDB") -> frozenset[str]:
     """Every conversation this memory carries evidence from."""
-    found: set[str] = set()
-    if memory.conversation_id:
-        found.add(memory.conversation_id)
-    for evidence in memory.evidence or []:
-        if evidence.source_id and evidence.source_type == 'conversation':
-            found.add(evidence.source_id)
-    return frozenset(found)
+    from database.conversation_sources import memory_conversation_ids  # local: imports Firestore
+
+    return frozenset(key for key in memory_conversation_ids(memory) if key)
 
 
 def _rank(memory: "MemoryDB") -> _MemoryRank:
@@ -152,7 +150,7 @@ def select_memories_learned(
     candidates = [
         memory
         for memory in memories
-        if _is_eligible(memory) and _from_day(memory, conversation_ids=wanted, start=window_start, end=window_end)
+        if _is_eligible(memory) and from_day(memory, conversation_ids=wanted, start=window_start, end=window_end)
     ]
     candidates.sort(key=_rank)
     return [

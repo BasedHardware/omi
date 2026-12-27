@@ -12,6 +12,8 @@ from fastapi import HTTPException
 
 import utils.other.notifications as notif
 
+pytestmark = pytest.mark.usefixtures('recap_sources_there')
+
 
 @pytest.fixture(autouse=True)
 def _stubbed_recap_inputs(monkeypatch):
@@ -231,6 +233,7 @@ def test_create_route_happy_path():
     import routers.users as users_router
 
     patches = _route_patches(users_router)
+    patches['daily_summaries_db'].get_daily_summary.return_value = {'id': 'new-1', 'date': '2026-08-20'}
     request = users_router.CreateDailySummaryRequest(date='2026-08-20')
     with patch.multiple(users_router, **patches):
         result = users_router.create_user_daily_summary(request, uid='u1', x_app_platform='macos')

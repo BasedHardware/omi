@@ -273,14 +273,15 @@ class Account:
         self.client, self.uid = client, uid
         self.user = client.collection('users').document(uid)
 
-    def put(self, rows):
+    def put(self, rows, *, merge=False):
         for path, row in rows.items():
             if path[0] == '/':
                 self.client.document(path[1:]).set(row)
                 continue
             owner = self.client.collection('users').document('someone-else') if path[0] == '!' else self.user
             collection, key = path.lstrip('!').split('/')
-            owner.collection(collection).document(key).set({'id': key, **row})
+            document = owner.collection(collection).document(key)
+            document.delete() if row is None else document.set({'id': key, **row}, merge=merge)
 
     def recap(self, key='recap', date=DAY, **fields):
         row = {

@@ -9,6 +9,8 @@ import pytest
 from config import refactor_modes
 from utils.other import notifications as notif
 
+pytestmark = pytest.mark.usefixtures('recap_sources_there')
+
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 END = START + timedelta(days=1, microseconds=-1)
 

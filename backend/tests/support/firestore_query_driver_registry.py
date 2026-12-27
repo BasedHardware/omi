@@ -194,9 +194,12 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.recap_sources.later_deletion': '2628b2d27be5c1a49b835b28bacd62671dd47bc4aff74b25e0774ff99c61b484',
+    'database.recap_sources.ready_to_store': '038335aa23523327112eca9facd41d2477ab583dc494f7774d78cdaa49a3429b',
+    'database.daily_summaries.update_daily_summary': 'c5799ed60d1ec8fd806bd15664d5761b1adb1714bb09b84d32658c0d058e92c4',
     'database.daily_summaries._shown': '38c10bf781f4d6484853f937e82c491c4bc9909f88be26c60c69c84eb1f1f486',
     'database.daily_summaries.get_daily_summary': 'f9ff69a3ec687a2e5c854dd79604ae8bb45d8c84e76b82ea726b532cc5375364',
-    'database.daily_summaries._may_be_public': '2635bc63586e90e6560b07734168954ec6933137733456b0bcf923166ba1c390',
+    'database.daily_summaries._may_be_public': 'a60a571ecf85797d7331d309446216e45ca8b8782a96a9362961c815e4da6992',
     'database.daily_summaries.may_be_shared': '3d45e410aeecca6e82a224395e44790d549c7a3438a8dec08c296e811cec0bd4',
     'database.public_sources._Behind._on_record': '3a216c586016f5411738f391d515512306ce3625304b1578d1745962db507bec',
     'database.recap_sources.visible_summaries': '9ed4f1388721b6c7e66f222437fbb8685e85b5f9e70005beb0a967ec9b88c10a',
@@ -1927,6 +1930,20 @@ for _key, _reason in {
             body_digest=BODY_DIGEST[f'database.recap_sources.{_key}'],
         )
     )
+for _key, _reason in {
+    'recap_sources.later_deletion': 'asks for markers by id, at most 30 per query',
+    'recap_sources.ready_to_store': 'its only queries are those of later_deletion',
+    'daily_summaries.update_daily_summary': 'writes one document; its queries have their own entries',
+}.items():
+    _add(
+        CoveredByEntry(
+            f'database.{_key}',
+            covered_by=('database.recap_sources._those_stored',),
+            reason=_reason,
+            expect_observed=False,
+            body_digest=BODY_DIGEST[f'database.{_key}'],
+        )
+    )
 _add(
     CoveredByEntry(
         'database.conversations._collect_visible_conversation_page',
@@ -2380,12 +2397,14 @@ _add(
         },
     )
 )
+_add(DriverEntry('database.daily_summaries.was_sent', base={'uid': UID, 'date': '2026-01-01'}))
 _add(
     DriverEntry(
         'database.daily_summaries.without_deleted_days',
         base={'uid': UID},
         domains={'summaries': [[{'date': '2026-01-01'}], [{'date': '2026-01-01', 'created_at': T0}]]},
         neutrals={
+            'transaction': (None, 'transaction binding only'),
             'client': (None, 'defaults to the shared Firestore client'),
             'budget': (None, 'timeout and accounting only'),
         },

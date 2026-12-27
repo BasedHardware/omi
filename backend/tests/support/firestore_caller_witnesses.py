@@ -396,7 +396,7 @@ def _run_daily_summary_regenerate(monkeypatch: pytest.MonkeyPatch, capture: Help
         monkeypatch,
         users_router.daily_summaries_db,
         'get_daily_summary',
-        lambda uid, summary_id: {'id': summary_id, 'date': '2026-01-15'},
+        lambda uid, summary_id, **k: {'id': summary_id, 'date': '2026-01-15'},
     )
     _stub(monkeypatch, users_router, 'get_generic_cache', lambda key: None)
     _stub(monkeypatch, users_router, 'set_generic_cache', lambda *a, **k: None)

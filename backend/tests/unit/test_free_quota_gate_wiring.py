@@ -152,7 +152,7 @@ class TestDailySummaryGates:
             # Gate passed; endpoint proceeded to the summary lookup (404, not 402).
             assert exc_info.value.status_code == 404
             gate.assert_called_once()
-            summaries_db.get_daily_summary.assert_called_once_with('u1', 'summary-1')
+            summaries_db.get_daily_summary.assert_called_once_with('u1', 'summary-1', reader='owner')
 
 
 # ---------------------------------------------------------------------------

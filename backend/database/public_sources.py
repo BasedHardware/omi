@@ -16,7 +16,12 @@ from database.conversation_markers import (
     names_a_document,
 )
 from database.firestore_retry import FIRESTORE_NO_RETRY
-from models.pre_pairing_quarantine import OPENED_FIELD, PAIRING_READ_FIELDS, is_pairing_pending
+from models.pre_pairing_quarantine import (
+    OPENED_FIELD,
+    PAIRING_READ_FIELDS,
+    is_pairing_pending,
+    is_pre_pairing_quarantined,
+)
 from utils.observability import merge_markers
 
 # As in archive_links.resolve. What lies further away can't be shown.
@@ -74,8 +79,18 @@ def _listed(row: dict, path: tuple[str, ...]) -> list[str]:
 class _Behind:
     """The rows and deletion markers of some conversations, and of all that was merged into or from them."""
 
-    def __init__(self, uid: str, ids: set[str], *, client, known: dict[str, dict], allow: Callable[[int], float]):
+    def __init__(
+        self,
+        uid: str,
+        ids: set[str],
+        *,
+        client,
+        known: dict[str, dict],
+        allow: Callable[[int], float],
+        for_owner: bool = False,
+    ):
         self.uid, self.client, self.known, self.allow = uid, client, known, allow
+        self.for_owner = for_owner
         self.user = client.collection('users').document(uid)
         self.rows: dict[str, dict | None] = {}
         self.markers: dict[str, dict | None] = {}
@@ -152,9 +167,13 @@ class _Behind:
         into: set[str] = {merged_into} if merged_into else set()
         if row is None:
             return into
-        if row.get('id') not in (None, key) or row.get('owner_uid') not in (None, self.uid):
+        if row.get('id') not in (None, key):
             raise _Hidden
-        if is_pairing_pending(row):
+        if self.for_owner:
+            if is_pre_pairing_quarantined(row):
+                raise _Hidden
+            return self._made_of(key, row) | into
+        if row.get('owner_uid') not in (None, self.uid) or is_pairing_pending(row):
             raise _Hidden
         try:
             allowed = pairing_allows(self.uid, row, firestore_client=self.client, strict=True, anchors=self.anchors)
@@ -162,11 +181,14 @@ class _Behind:
             raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
         if not allowed or any(row.get(field) for field in _ERASED):
             raise _Hidden
+        return self._made_of(key, row) | into
+
+    def _made_of(self, key: str, row: dict) -> set[str]:
         self.by_hand[key] = {donor for path in _MERGED_BY_HAND for donor in _listed(row, path)} - {key}
         self.donors[key] = self.by_hand[key] | (set(_listed(row, _MERGED_BY_SYNC)) - {key})
         recordings = set(_listed(row, _RECORDINGS))
         self.recordings |= recordings
-        return into | self.donors[key] | recordings
+        return self.donors[key] | recordings
 
     def _merged_into(self, key: str) -> str | None:
         """Where a merge took the words. A marker decides over the row. The one of an owner's deletion names nothing.
@@ -229,6 +251,7 @@ def any_hidden(
     client,
     known: dict[str, dict] | None = None,
     allow: Callable[[int], float] = lambda _documents: BATCH_READ_SECONDS,
+    for_owner: bool = False,
 ) -> bool:
     """Whether a conversation behind a public answer, or anything it was made from, is gone or untrusted.
 
@@ -236,9 +259,17 @@ def any_hidden(
     named by the row of their conversation, which lists only stored ones: a missing one was removed.
     ``known`` keeps what was read for the next question about the same conversations. ``allow`` is asked before each
     read of that many documents: it answers how long the read may take, or raises.
+    ``for_owner`` asks for the person themselves: only what is gone or marked is hidden from them, not what is unproven.
     """
     try:
-        behind = _Behind(uid, named | mentioned, client=client, known={} if known is None else known, allow=allow)
+        behind = _Behind(
+            uid,
+            named | mentioned,
+            client=client,
+            known={} if known is None else known,
+            allow=allow,
+            for_owner=for_owner,
+        )
         named = named | behind.recordings
         return not (
             all(behind.ends_live(key, may_be_missing=key not in named) for key in named | mentioned)

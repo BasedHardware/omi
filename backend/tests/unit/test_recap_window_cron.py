@@ -8,6 +8,8 @@ import pytest
 
 import utils.other.notifications as notif
 
+pytestmark = pytest.mark.usefixtures('recap_sources_there')
+
 
 def _previous_end() -> datetime:
     # Keep the previous recap strictly within the 7-day since_last cap regardless of wall-clock date.

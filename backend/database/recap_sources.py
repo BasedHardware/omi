@@ -1,4 +1,5 @@
-"""What is left of a stored daily recap for each reader once one of its conversations is gone.
+"""What is left of a stored daily recap for each reader once one of its conversations is gone, and what a new recap
+may be made from.
 
 ``OWNER`` is the person in their own app: they keep the parts that come from other conversations. ``OUTSIDE`` is
 everything else: the developer API, MCP, the public link, the push and the webhook. It gets a whole recap or none.
@@ -6,7 +7,9 @@ Reads only: the stored recap is never changed here.
 """
 
 import logging
+import time
 from collections.abc import Callable, Mapping, Sized
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, NamedTuple, TypeVar
 
@@ -32,9 +35,14 @@ from database.conversation_sources import (
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.public_sources import any_hidden
 from models import daily_summary as recap_models
-from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, QUARANTINE_REASON, is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import (
+    PAIRING_READ_FIELDS,
+    QUARANTINE_REASON,
+    is_pre_pairing_quarantined,
+    utc_datetime,
+)
 from utils.observability.fallback import record_fallback
-from utils.other.list_budget import LIST_READ_MIN_RPC_SECONDS, ListReadBudgetExhausted
+from utils.other.list_budget import LIST_READ_MIN_RPC_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
 logger = logging.getLogger(__name__)
 T = TypeVar('T')
@@ -70,6 +78,12 @@ _MARKED = (
 # one and a half times as many as there are sources: looking up a source reads its row and that of each recording. With
 # more, every source is looked up.
 _FEW = 20
+# What the checks of one new recap may read, 5,000 documents in all: the conversations of the day, the tasks from
+# other ones, and then three times everything again, before the recap is stored, pushed and sent to the webhook.
+_DAY, _TASKS, _AGAIN = 1_000, 250, 1_250
+_CHECK_SECONDS = 5.0
+# A recap takes conversations of the last three days (``recap_window.LOOKBACK``) and is written once a day.
+_LAST_CHANCE = timedelta(days=2)
 
 # The entries of a recap, and those of them that hold its text.
 _ENTRIES = SUMMARY_SOURCE_FIELDS
@@ -440,10 +454,20 @@ def _sources_readable(row: Mapping) -> bool:
     return summary_sources_readable(row) and earlier_recaps_readable(row)
 
 
-def hidden_conversations(uid: str, ids: set[str], *, client=None, budget=None, page=None) -> set[str]:
+def hidden_conversations(
+    uid: str,
+    ids: set[str],
+    *,
+    client=None,
+    budget=None,
+    page=None,
+    unclear_is_hidden: bool = False,
+    reader: str = OUTSIDE,
+) -> set[str]:
     """Which of these conversations nobody outside may get anything from: the rule of the public link, for each.
 
-    Raises if one can't be read.
+    For the ``OWNER`` those that only wait for a proof don't count. Raises if one can't be read. A broken deletion
+    marker is no answer either, unless ``unclear_is_hidden``.
     """
     from database._client import db
 
@@ -458,8 +482,14 @@ def hidden_conversations(uid: str, ids: set[str], *, client=None, budget=None, p
 
     def hidden(some: list[str]) -> set[str]:
         """Halves them until it is known."""
-        if not some or not any_hidden(uid, set(some), set(), client=client, known=known, allow=allow):
-            return set()
+        try:
+            if not some or not any_hidden(
+                uid, set(some), set(), client=client, known=known, allow=allow, for_owner=reader == OWNER
+            ):
+                return set()
+        except UnclearMerge:
+            if not unclear_is_hidden:
+                raise
         if len(some) == 1:
             return set(some)
         middle = len(some) // 2
@@ -654,7 +684,7 @@ def may_be_sent(uid: str, row: Mapping, *, client=None) -> bool:
     """Whether a recap lists its conversations and the public link would show each of them. Raises if one can't be read."""
     if not row.get('conversation_refs') or not _sources_readable(row):
         return False
-    return not hidden_conversations(uid, summary_conversation_ids(row), client=client)
+    return not _hidden_now(uid, summary_conversation_ids(row), _allow(_AGAIN), client=client)
 
 
 def summary_is_whole(uid: str, row: Mapping, *, client=None) -> bool:
@@ -663,3 +693,149 @@ def summary_is_whole(uid: str, row: Mapping, *, client=None) -> bool:
         return may_be_sent(uid, row, client=client)
     except ConversationMarkersUnavailable:
         return False
+
+
+def _allow(documents: int) -> ListReadBudget:
+    """What one check for a new recap may use."""
+    return ListReadBudget(deadline_monotonic=time.monotonic() + _CHECK_SECONDS, max_documents=documents)
+
+
+def _hidden_now(
+    uid: str, ids: set[str], budget: ListReadBudget, *, client=None, page=None, reader: str = OUTSIDE
+) -> set[str]:
+    """Which of these this reader may get nothing from. Raises if that can't be found out within the budget."""
+    if not ids:
+        return set()
+    page = one_page() if page is None else page
+    try:
+        # A broken marker stays broken. The recap goes on without that conversation.
+        return hidden_conversations(
+            uid, ids, client=client, budget=budget, page=page, unclear_is_hidden=True, reader=reader
+        )
+    except ListReadBudgetExhausted as error:
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable') from error
+
+
+def usable_conversations(uid: str, rows: list[dict], reader: str = OUTSIDE, *, client=None) -> list[dict]:
+    """The conversations a new recap may be written from. Raises if they can't be checked.
+
+    A recap that is sent as well (``OUTSIDE``) leaves out a recording that still waits for its proof: the recap of one
+    of the next days takes it. If the wait outlasts those days no recap has it, and that is reported. A day with
+    nothing else uses it: its recap is there for the owner, and is not sent before the proof.
+    A recap for the ``OWNER`` alone keeps it, and stays closed to everybody else until then.
+
+    If there are too many to check, the oldest are left out, and that is reported.
+    """
+    rows = [row for row in rows if not row.get('discarded')]
+    never = datetime.min.replace(tzinfo=timezone.utc)
+    newest = sorted(rows, key=lambda row: utc_datetime(row.get('started_at')) or never, reverse=True)
+    keys = [str(row['id']) for row in newest]
+    budget, page = _allow(_DAY), one_page()
+    usable: set[str] = set()
+    waiting: set[str] = set()
+    for start in range(0, len(keys), 50):
+        some = set(keys[start : start + 50])
+        try:
+            hidden = _hidden_now(uid, some, budget, client=client, page=page, reader=reader)
+            if hidden and reader == OUTSIDE:
+                waiting |= hidden - _hidden_now(uid, hidden, budget, client=client, page=page, reader=OWNER)
+            usable |= some - hidden
+        except ConversationMarkersUnavailable:
+            if not start or budget.exhaustion_reason != 'documents':
+                raise
+            logger.warning('daily_summary_input_unchecked uid=%s kept=%d dropped=%d', uid, start, len(keys) - start)
+            record_fallback(
+                component='daily_summary',
+                from_mode='full_day',
+                to_mode='truncated_day',
+                reason='quota',
+                outcome='degraded',
+                log=logger,
+            )
+            break
+    if waiting and usable:
+        _report_waiting([row for row in rows if str(row['id']) in waiting])
+    return [row for row in rows if str(row['id']) in (usable or waiting)]
+
+
+def _report_waiting(rows: list[dict]) -> None:
+    """A recap goes out without these. The next ones look back three days, so an old one has no other chance."""
+    late = datetime.now(timezone.utc) - _LAST_CHANCE
+    lost = sum((utc_datetime(row.get('started_at')) or late) <= late for row in rows)
+    logger.info('event=daily_summary_waits_for_proof later=%d lost=%d', len(rows) - lost, lost)
+    record_fallback(
+        component='daily_summary',
+        from_mode='full_day',
+        to_mode='without_unproven_lost' if lost else 'without_unproven_yet',
+        reason='other',
+        outcome='degraded',
+        log=logger,
+    )
+
+
+def usable_tasks(uid: str, tasks: list[dict], day: set[str], reader: str = OUTSIDE, *, client=None) -> list[dict]:
+    """The tasks a new recap may repeat. ``day`` holds its own conversations, which were just checked.
+
+    A task can come from another conversation, or outlive its own. It costs the recap nothing but itself.
+    """
+    named = {task['conversation_id'] for task in tasks if task.get('conversation_id')}
+    other = {key for key in named - day if names_a_document(key)}
+    try:
+        usable = day | other - _hidden_now(uid, other, _allow(_TASKS), client=client, reader=reader)
+    except ConversationMarkersUnavailable as error:
+        usable = day
+        record_fallback(
+            component='daily_summary',
+            from_mode='all_tasks',
+            to_mode='tasks_of_the_day',
+            reason='timeout' if error.budget_or_timeout else 'error',
+            outcome='degraded',
+            log=logger,
+        )
+    return [task for task in tasks if not task.get('conversation_id') or task['conversation_id'] in usable]
+
+
+def ready_to_store(uid: str, recap: Mapping, *, client) -> Callable[[Any], None]:
+    """Raises if its owner may not see something any more that a new recap was made from.
+
+    Returns the question for the transaction that stores it. That raises if one of the conversations, or anything
+    they were found to be made of, was deleted since.
+    """
+    if not _sources_readable(recap):
+        raise ConversationMarkersUnavailable('A source of the recap cannot be looked up')
+    ids, page = summary_conversation_ids(recap), one_page()
+    if _hidden_now(uid, ids, _allow(_AGAIN), client=client, page=page, reader=OWNER):
+        raise ConversationMarkersUnavailable('A source of the recap is gone')
+    deleted_since = later_deletion(uid, page.known, client=client)
+
+    def nothing_deleted_since(transaction) -> None:
+        if deleted_since(transaction):
+            raise ConversationMarkersUnavailable('A source of the recap was deleted while it was written')
+
+    return nothing_deleted_since
+
+
+def later_deletion(uid: str, known: Mapping[str, Mapping], *, client) -> Callable[[Any], bool]:
+    """The question whether one of the conversations that a check read, see ``any_hidden``, was deleted since."""
+    markers = client.collection('users').document(uid).collection('deleted_conversations')
+    read = known.get('deleted_conversations', {})
+    keys = sorted(key for key, marker in read.items() if marker is None)
+    questions = [
+        markers.where(filter=FieldFilter('__name__', 'in', [markers.document(key) for key in group])).limit(1)
+        for group in (keys[start : start + 30] for start in range(0, len(keys), 30))
+    ]
+    # A merge left these. Its owner can still delete one, which changes the marker.
+    merged = {key: marker for key, marker in read.items() if marker is not None}
+
+    def deleted_since(transaction) -> bool:
+        deleted = any(list(question.select([]).stream(transaction=transaction)) for question in questions)
+        for start in range(0, 0 if deleted else len(merged), 100):
+            batch = sorted(merged)[start : start + 100]
+            refs = [markers.document(key) for key in batch]
+            docs = client.get_all(refs, field_paths=MERGE_FIELDS, transaction=transaction)
+            now = {doc.id: as_deleted(doc.to_dict() or {}) if doc.exists else None for doc in docs}
+            # An answer that leaves one out doesn't say that it is unchanged.
+            deleted = deleted or now != {key: merged[key] for key in batch}
+        return deleted
+
+    return deleted_since

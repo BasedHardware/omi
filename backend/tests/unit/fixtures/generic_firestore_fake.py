@@ -124,7 +124,7 @@ class FakeQuery:
         query._fields = list(fields)
         return query
 
-    def stream(self, retry=None, timeout=None):
+    def stream(self, transaction=None, retry=None, timeout=None):
         prefix = f'{self._collection_path}/'
         matches = []
         for path, data in self._db.docs.items():

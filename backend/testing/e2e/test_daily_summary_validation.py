@@ -280,6 +280,7 @@ def test_regenerate_invalid_output_preserves_stored_recap_then_retry_replaces_in
 ):
     original = _summary('original', visibility='shared', created_at='2026-10-01T22:00:00Z')
     ref = _seed(fake_firestore, original)
+    fake_firestore.collection('users').document('123').collection('conversations').document('c').set({'id': 'c'})
     monkeypatch.setattr(generation_seams.conversations_db, 'get_conversations', lambda *a, **k: [{'id': 'c'}])
     monkeypatch.setattr(generation_seams, 'deserialize_conversations', lambda rows: rows)
     monkeypatch.setattr(generation_seams, 'bound_daily_summary_conversations', lambda *a: a[-1])
