@@ -42,6 +42,7 @@ final class OnboardingPersistenceClearingTests: XCTestCase {
       "sbOnboardingShortcutsCompleted",
       "onboardingRole",
       DefaultsKey.onboardingSystemAudioSkipped.rawValue,
+      DefaultsKey.onboardingMicTurnedRecordingOff.rawValue,
       OnboardingFlow.completionOwnerKey,
     ]
     for key in required {
