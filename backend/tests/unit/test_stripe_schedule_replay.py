@@ -1,10 +1,15 @@
 """An old schedule must not replace another subscription's paid period."""
 
+from copy import deepcopy
+
 import pytest
 import stripe
 
-from database import stripe_event_ledger
+from database import stripe_event_ledger, users
+from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
+from database.users import get_existing_user_subscription_and_fields, update_user_subscription
 from models.users import PlanType, Subscription
+from tests.unit.test_stripe_missing_customer import USER, store
 from tests.unit.test_subscription_ingestion_characterization import (
     EVENTS,
     NOW,
@@ -60,10 +65,14 @@ def test_concurrent_checkout_wins_even_after_schedule_read(ending, monkeypatch):
     assert ending.calls == []
 
 
-def test_expired_other_plan_does_not_block_the_schedule(ending):
-    ending.current = _replacement().model_copy(update={'current_period_end': NOW - 1})
+@pytest.mark.parametrize('provider', [None, 'play'])
+def test_local_expiry_is_not_evidence_another_plan_did_not_renew(ending, monkeypatch, provider):
+    # B renewed, but its update may still be undelivered. A has no authority to resolve B.
+    ending.current = _replacement().model_copy(update={'current_period_end': NOW - 1, 'provider': provider})
+    original = ending.current.model_copy(deep=True)
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: pytest.fail('unrelated schedule'))
     assert _post_webhook().status_code == 200
-    assert ending.current.plan == PlanType.basic
+    assert ending.current == original and ending.calls == []
 
 
 @pytest.mark.parametrize('ledger', [False, True])
@@ -141,3 +150,32 @@ def test_unresolved_paid_price_retries_instead_of_downgrading(ending):
     assert _post_webhook().status_code == 503
     assert ending.current.plan == PlanType.plus
     assert ending.calls == []
+
+
+@pytest.mark.parametrize('case,code', [('legacy', 200), ('customer', 503), ('changed', 503), ('delete', 200)])
+def test_schedule_rechecks_current_customer_and_deletion_during_save(ending, store, monkeypatch, case, code):
+    monkeypatch.setattr(users, 'get_existing_user_subscription_and_fields', get_existing_user_subscription_and_fields)
+    monkeypatch.setattr(users, 'update_user_subscription', update_user_subscription)
+    row = store.rows[USER]
+    row.update(subscription=ending.current.model_dump(), stripe_customer_id='cus-fixture')
+    original = deepcopy(row['subscription'])
+
+    def retrieve(subscription_id):
+        if case == 'legacy':
+            ending.stripe_obj['metadata'] = {}
+        if case == 'customer':
+            ending.stripe_obj['customer'] = 'cus-wrong'
+        if case == 'changed':
+            row['stripe_customer_id'] = 'cus-new'
+        if case == 'delete':
+            store.rows[ACCOUNT_DELETION_COLLECTION, USER[1]] = {'wipe_status': 'pending'}
+        return stripe.Subscription.construct_from(ending.stripe_obj, 'fixture')
+
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', retrieve)
+    assert _post_webhook().status_code == code
+    if case == 'legacy':
+        assert store.rows[USER]['subscription']['plan'] == PlanType.basic
+        assert [name for name, _ in ending.calls] == ['credits']
+    else:
+        assert store.rows[USER]['subscription'] == original
+        assert ending.calls == []

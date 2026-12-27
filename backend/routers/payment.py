@@ -377,6 +377,7 @@ async def _scheduled_plan(uid: str, subscription_id: str, fence: StripeSubscript
         or type(end) is not int
         or end <= 0
     ):
+        logger.warning('Stripe schedule owner or subscription state could not be verified')
         raise HTTPException(503, 'Cannot verify scheduled subscription')
     grace = await _schedule_cancel_grace(live)
     plan = _build_subscription_from_stripe_object(live, **grace)
@@ -2965,11 +2966,11 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 )
             except Exception as error:
                 raise HTTPException(503, 'Cannot verify schedule binding') from error
-            if play_stripe_guard.live_play_row(current) or (
-                current
-                and current.stripe_subscription_id != subscription_id
-                and is_paid_plan(current.plan)
-                and (current.current_period_end is None or current.current_period_end >= int(time.time()))
+            # A schedule only manages its own binding. A local end can precede the
+            # renewal webhook. Leaving it intact neither extends nor grants access.
+            if current and (
+                current.provider == 'play'
+                or (is_paid_plan(current.plan) and current.stripe_subscription_id != subscription_id)
             ):
                 return {"status": "success"}
             # A checkout can still win during the provider read. Compare the binding again at commit.
