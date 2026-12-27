@@ -1,11 +1,14 @@
 """A sealed live utterance arrives again in smaller phone files."""
 
+import logging
 from collections import Counter
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import Aborted
 from database import conversations as db
 from utils.sync import absorption_metrics as metrics, assignment, intake_completion, recording_lineage
 from utils.batch_pipeline import projection_parts
@@ -189,6 +192,9 @@ def test_committed_late_file_decision(batch_projection, monkeypatch, case):
         head = head + ['additional']
     elif case == 'disabled':
         monkeypatch.setenv('SYNC_LINEAGE_LIVE_DEDUPE_ENABLED', 'false')
+        monkeypatch.setenv('SYNC_SAFETY_WAL_DEDUPE_ENABLED', 'true')
+        # Keep append observations active. Expose any accidental access to unset live coverage.
+        monkeypatch.setattr(assignment, 'suppress', nullcontext)
     elif case == 'unbound_multi':
         lane.context.pop('capture_evidence_claims')
         lines[1]['speaker_id'] = 2
@@ -265,7 +271,47 @@ def test_failed_commit_does_not_count(batch_projection, monkeypatch):
     assert counts() == before
 
 
-def test_only_fixed_labels_and_consumed_once(monkeypatch):
+def test_aborted_assignment_retries_and_counts_only_after_commit(batch_projection, monkeypatch):
+    lane = batch_projection
+    prepare(lane)
+    monkeypatch.setattr(triggers, 'committed_sync_assignment', Mock())
+    project(lane, 'quiet', [])
+    before = counts()
+    snapshot = deepcopy(lane.client.rows)
+    transaction = lane.client.transaction
+    attempts = []
+
+    def retry_once(*args, **kwargs):
+        tx = transaction(*args, **kwargs)
+        tx._max_attempts = 2
+
+        def commit():
+            if not tx.has_written:
+                return
+            attempts.append(counts())
+            if len(attempts) == 1:
+                # The strict fixture applies writes immediately. Undo them before the SDK retries.
+                lane.client.rows.clear()
+                lane.client.rows.update(deepcopy(snapshot))
+                tx.has_written = False
+                for writes in (tx.sets, tx.creates, tx.updates, tx.deletes):
+                    writes.clear()
+                raise Aborted('synthetic conflict')
+
+        tx._commit = commit
+        return tx
+
+    monkeypatch.setattr(lane.client, 'transaction', retry_once)
+    classify = Mock(wraps=assignment.late_upload_result)
+    monkeypatch.setattr(assignment, 'late_upload_result', classify)
+    assert Counter(project(lane, 'head', WORDS[:23])) == Counter(WORDS + WORDS[:23])
+    assert classify.call_count == 2
+    assert attempts == [before, before]
+    assert counts() - before == {'kept_no_proof': 1}
+
+
+def test_only_fixed_labels_and_consumed_once(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
     before = counts()
     assert set(before) == {
         'repeat',
@@ -276,7 +322,9 @@ def test_only_fixed_labels_and_consumed_once(monkeypatch):
         'kept_no_proof',
         'kept_other',
     }
-    metrics.record_late_upload('arbitrary input')
+    marker = 'synthetic-private-marker'
+    metrics.record_late_upload(marker)
+    assert set(counts()) == set(before)
     row = {'_sync_lineage_dedupe': {'late_upload': 'repeat'}}
     log_append_observations(row)
     log_append_observations(row)
@@ -284,11 +332,13 @@ def test_only_fixed_labels_and_consumed_once(monkeypatch):
     assert row == {}
 
     def unavailable():
-        raise RuntimeError
+        raise RuntimeError(marker)
 
     monkeypatch.setattr(metrics._LATE_RESULTS['repeat'], 'inc', unavailable)
     metrics.record_late_upload('repeat')
     assert counts() - before == {'repeat': 1}
+    assert 'phase=emit_late_upload outcome=dropped' in caplog.text
+    assert marker not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -408,6 +458,42 @@ def test_retained_label_limits(case):
         case, 'kept_no_proof'
     )
     assert metrics.late_upload_result(segment, live, kept=True, bound=True, covered=False) == expected
+
+
+@pytest.mark.parametrize('edge', ['prefix', 'suffix'])
+@pytest.mark.parametrize('ms, expected', [(100, 'kept_no_proof'), (101, 'kept_clock')])
+def test_matching_edge_clock(edge, ms, expected):
+    origin = 1_700_000_000
+    live = dict(
+        started_at=datetime.fromtimestamp(origin, timezone.utc),
+        transcript_segments=[live_line('reference', 0, 20, WORDS)],
+        record_projection_revision=1,
+        record_landed_units={'revision': 1, 'scopes': [SCOPE]},
+    )
+    offset, words = (0, WORDS[:8]) if edge == 'prefix' else (16, WORDS[-8:])
+    segment = dict(start=0, end=4, timestamp=origin + offset + ms / 1000, text=' '.join(words))
+    assert metrics.late_upload_result(segment, live, kept=True, bound=True, covered=False) == expected
+
+
+def test_exact_limits_and_private_inputs(caplog):
+    marker = 'synthetic-private-speech'
+    words = [marker] + WORDS
+    line = live_line('private-line-id', 0, 20, words + ['x'] * (256 - len(words)))
+    live = dict(
+        started_at=datetime.fromtimestamp(1000, timezone.utc),
+        record_projection_revision=1,
+        record_landed_units={'revision': 1, 'scopes': [SCOPE]},
+        transcript_segments=[dict(line, speaker_id_scope='other')] * 63 + [line],
+    )
+    segment = dict(line, timestamp=1000)
+    before = counts()
+    with caplog.at_level(logging.INFO):
+        result = metrics.late_upload_result(segment, live, kept=True, bound=True, covered=False)
+        metrics.record_late_upload(result)
+    assert counts() - before == {'kept_no_proof': 1}
+    for private in (marker, line['id'], SCOPE):
+        assert private not in caplog.text
+        assert private not in repr(metrics.LATE_UPLOADS.collect())
 
 
 def test_classification_caps_raw_input_and_stops_at_fourth_match():

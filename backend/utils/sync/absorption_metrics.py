@@ -140,7 +140,11 @@ def record_assignment_metrics(conversation: dict) -> None:
 
 LATE_UPLOADS = Counter(
     'omi_sync_late_upload_decisions_total',
-    'Acknowledged late non-record batch decisions per worker, suppressed or retained with matching live words',
+    'Acknowledged late non-record batch decisions per worker. repeat means no speech survived filtering. '
+    'kept_* requires an exact live token prefix or suffix. kept_no_link means neither bound nor stamp_overridden '
+    'proved the chosen target. kept_no_proof means the fresh assignment frame check did not cover the line. '
+    'Neither label explains retention. The groups cannot yield a repeat rate. '
+    'This is not a census of finished recordings.',
     ['result'],
 )
 _LATE_RESULTS = {

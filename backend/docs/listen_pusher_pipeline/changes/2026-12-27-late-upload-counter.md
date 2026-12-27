@@ -14,7 +14,8 @@ leave a decision unobserved. A receipt can contain multiple units.
 For kept speech, require an exact token prefix or suffix of a single known
 landed scope. Case and punctuation matter. Skip more than 64 stored lines or
 three matching lines. Each side is limited to 4096 characters and 256 tokens.
-The first applicable observation wins.
+The first applicable observation wins. The filler check strips ASCII punctuation
+only, so a Unicode ellipsis can make a filler count as a substantive token.
 
 - kept_no_link means neither bound nor stamp_overridden proved the chosen target.
 - kept_multiple_speakers means several known live speakers.
@@ -23,6 +24,9 @@ The first applicable observation wins.
 - kept_no_proof means the fresh assignment frame check did not cover the line.
 - kept_other means that check found coverage but the speech still survived.
 
-Frame coverage alone cannot identify word occurrences. These labels describe
-observed decisions and cannot give exact totals for uploads or confirmed repeats.
+Neither kept_no_link nor kept_no_proof explains why speech was retained.
+Other target selection or receipt checks may have succeeded. The repeat and
+kept_* groups have different inclusion rules and cannot yield a repeat rate.
+The watermark and projection revision do not establish completion, so this
+counter is not a census of finished recordings.
 No extra database reads or persistent fields. See the [counter tests](../../../tests/unit/test_batch_pipeline_late_upload_counter.py).
