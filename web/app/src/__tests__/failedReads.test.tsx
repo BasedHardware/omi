@@ -1,4 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 
@@ -63,6 +70,8 @@ import { MemoriesPage } from '@/components/memories/MemoriesPage';
 import { ConversationPreviewPanel } from '@/components/recaps/ConversationPreviewPanel';
 import { RecapDetailPanel } from '@/components/recaps/RecapDetailPanel';
 import { SettingsPage } from '@/components/settings/SettingsPage';
+import { useChat } from '@/hooks/useChat';
+import { useActionItems } from '@/hooks/useActionItems';
 import { TaskHub } from '@/components/tasks/TaskHub';
 
 const app = {
@@ -113,11 +122,13 @@ const answers: [string, unknown][] = [
   ['/v1/users/store-recording-permission', { store_recording_permission: true }],
   ['/v1/users/training-data-opt-in', { opted_in: false }],
 ];
+let taskPage: ((offset: number) => Response) | undefined;
 let failing: string[] = [];
 let status = 503;
 let requests: string[] = [];
 
 beforeEach(() => {
+  taskPage = undefined;
   failing = [];
   status = 503;
   requests = [];
@@ -138,6 +149,10 @@ beforeEach(() => {
       requests.push(`${init?.method ?? 'GET'} ${path}`);
       if (failing.some((prefix) => path.startsWith(prefix)))
         return new Response('{}', { status });
+      if (taskPage && path.startsWith('/v1/action-items?'))
+        return taskPage(
+          Number(new URL(path, 'https://example.test').searchParams.get('offset')),
+        );
       const answer = answers.find(([prefix]) => path.startsWith(prefix));
       return Response.json(answer ? answer[1] : {});
     }),
@@ -167,13 +182,6 @@ const pages: Page[] = [
     fails: '/v1/goals/all',
     what: 'your goals',
     empty: /Set a goal and Omi will track/,
-  },
-  {
-    page: 'tasks',
-    node: () => <TaskHub />,
-    fails: '/v1/action-items',
-    what: 'your tasks',
-    empty: /No tasks yet/,
   },
   {
     page: 'memories',
@@ -350,4 +358,288 @@ it('does not call a case missing while it is read again', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(screen.queryByText('Case Not Found')).toBeNull();
   expect(await screen.findByText('FU-abc123')).toBeVisible();
+});
+
+const task = (description: string) => ({
+  id: description.replaceAll(' ', '-'),
+  description,
+  completed: false,
+});
+const partial = [task('Known task')];
+
+it.each([
+  { name: 'Tasks', page: <TaskHub />, empty: /No tasks yet/ },
+  { name: 'Home', page: <HomePage />, empty: /Nothing's waiting on you/ },
+])(
+  '$name distinguishes complete, more, unavailable and interrupted task reads',
+  async ({ name, page, empty }) => {
+    for (const [reason, response] of [
+      ['unavailable', () => new Response('{}', { status: 503 })],
+      [
+        'partial',
+        () => Response.json({ action_items: partial, has_more: true, truncated: true }),
+      ],
+      [
+        'empty but truncated',
+        () =>
+          Response.json(
+            { action_items: [] },
+            {
+              headers: { 'X-Omi-List-Truncated': 'true' },
+            },
+          ),
+      ],
+    ] as const) {
+      taskPage = response;
+      requests = [];
+      const view = render(page);
+      const notice =
+        reason === 'partial'
+          ? 'Couldn’t load all your tasks'
+          : 'Couldn’t load your tasks';
+      await screen.findByText(notice);
+      if (reason === 'partial' && name === 'Tasks') {
+        for (const mode of ['List', 'Hub']) {
+          fireEvent.click(screen.getByRole('button', { name: mode }));
+          expect(screen.getByText(notice)).toBeInTheDocument();
+        }
+      }
+      expect(screen.queryByText(empty), reason).toBeNull();
+      expect(requests.filter((r) => r.includes('/action-items?'))).toHaveLength(1);
+      taskPage = () => Response.json({ action_items: [], has_more: false });
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(await screen.findByText(empty)).toBeInTheDocument();
+      expect(screen.queryByText(notice)).toBeNull();
+      view.unmount();
+    }
+
+    const offsets: number[] = [];
+    taskPage = (offset) => {
+      offsets.push(offset);
+      // The server filters invisible rows after applying its offset and limit.
+      return Response.json({
+        action_items:
+          offset === 1000
+            ? [task('Later still')]
+            : offset
+            ? [task('Later task')]
+            : partial,
+        has_more: offset < 1000,
+      });
+    };
+    const location = window.location.href;
+    if (name === 'Tasks') window.history.replaceState(null, '', '?highlight=Later-still');
+    render(page);
+    window.history.replaceState(null, '', location);
+    if (name === 'Tasks') fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    await screen.findByText('Known task');
+    if (name === 'Tasks') {
+      const search = screen.getByRole('textbox', { name: 'Search tasks...' });
+      fireEvent.change(search, { target: { value: 'Later' } });
+      expect(await screen.findByText('Later task')).toBeInTheDocument();
+      expect(offsets).toEqual([0, 500]);
+      fireEvent.change(search, { target: { value: 'Later still' } });
+      expect(screen.queryByText(/No tasks match/)).toBeNull();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Load more results' }));
+      });
+      expect(screen.getByText('Later still')).toBeInTheDocument();
+      expect(search).toHaveValue('Later still');
+      expect(offsets).toEqual([0, 500, 1000]);
+      expect(screen.queryByText('Load more results')).toBeNull();
+    } else {
+      expect(offsets).toEqual([0]);
+      expect(screen.getByRole('link', { name: 'Load more results' })).toHaveAttribute(
+        'href',
+        '/tasks',
+      );
+    }
+  },
+);
+
+it('focuses a highlighted task on a later page when the user has not started searching', async () => {
+  const location = window.location.href;
+  window.history.replaceState(null, '', '?highlight=Later-still');
+  taskPage = (offset) =>
+    Response.json({
+      action_items: offset === 1000 ? [task('Later still')] : partial,
+      has_more: offset < 1000,
+    });
+  render(<TaskHub />);
+  window.history.replaceState(null, '', location);
+  fireEvent.click(await screen.findByText('Load more results'));
+  await screen.findByText('Later still');
+  await waitFor(() =>
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({
+      behavior: 'smooth',
+      block: 'nearest',
+    }),
+  );
+});
+
+it('reads one older chat page on demand, retaining newer rows across failure and retry', async () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({ id: String(101 - i) }));
+  const fetchPage = vi
+    .fn()
+    .mockImplementationOnce(async (url: string) => {
+      const limit = new URL(url, 'https://example.test').searchParams.get('limit');
+      return Response.json(rows.slice(0, Number(limit ?? 100)));
+    })
+    .mockResolvedValueOnce(new Response('{}', { status: 503 }))
+    .mockResolvedValueOnce(Response.json([rows[99], rows[100]]));
+  vi.stubGlobal('fetch', fetchPage);
+  const { result } = renderHook(() => useChat({ chatSessionId: 'session' }));
+  await act(() => result.current.loadHistory());
+  expect(fetchPage).toHaveBeenCalledTimes(1);
+  expect(result.current.messages).toHaveLength(100);
+  expect(result.current.historyStatus).toBe('more');
+  await act(() => result.current.loadOlder());
+  expect(result.current.historyStatus).toBe('unavailable');
+  expect(result.current.messages).toHaveLength(100);
+  await act(() => result.current.loadOlder());
+  expect(result.current.historyStatus).toBe('complete');
+  expect(result.current.messages.map((m) => m.id)).toEqual(
+    rows.reverse().map((m) => m.id),
+  );
+  expect(fetchPage).toHaveBeenCalledTimes(3);
+  for (const [url] of fetchPage.mock.calls.slice(1)) {
+    expect(url).toContain('chat_session_id=session');
+    expect(url).toContain('offset=100');
+  }
+});
+
+it.each([
+  [0, "Nothing's waiting on you."],
+  [6, '2 more in Tasks'],
+] as const)(
+  'Home knows the open count after %i open tasks followed by completed ones',
+  async (open, label) => {
+    taskPage = () =>
+      Response.json({
+        action_items: Array.from({ length: 20 }, (_, i) => ({
+          ...task(String(i)),
+          completed: i >= open,
+        })),
+        has_more: true,
+      });
+    render(<HomePage />);
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(screen.queryByText('Load more results')).toBeNull();
+  },
+);
+
+function pagedTasks(count: number) {
+  const rows = Array.from({ length: count }, (_, i) => task(String(i)));
+  taskPage = (offset) =>
+    Response.json({
+      action_items: rows.slice(offset, offset + 500),
+      has_more: rows.length > offset + 500,
+    });
+  return rows;
+}
+
+it.each(['complete', 'snooze'] as const)(
+  'does not skip tasks moved past the page boundary by %s',
+  async (action) => {
+    const rows = pagedTasks(1200);
+    const { result } = renderHook(() => useActionItems());
+    await waitFor(() => expect(result.current.items).toHaveLength(1000));
+    const ids = rows.splice(0, 3);
+    rows.push(...ids);
+    await act(() =>
+      action === 'complete'
+        ? result.current.bulkComplete(ids.map((i) => i.id))
+        : result.current.bulkSnooze(
+            ids.map((i) => i.id),
+            3,
+          ),
+    );
+    await act(() => result.current.loadMore!());
+    expect(requests.at(-1)).toContain('offset=997');
+    expect(new Set(result.current.items.map((i) => i.id)).size).toBe(1200);
+  },
+);
+
+it('keeps extra pages across deletes without reloading and continues from the shifted boundary', async () => {
+  const rows = pagedTasks(1700);
+  const { result } = renderHook(() => useActionItems());
+  await waitFor(() => expect(result.current.items).toHaveLength(1000));
+  await act(() => result.current.loadMore!());
+  for (const row of rows.splice(0, 7)) await act(() => result.current.removeItem(row.id));
+  expect(requests.filter((r) => r.startsWith('GET'))).toHaveLength(3);
+  expect(result.current.items).toHaveLength(1493);
+  await act(() => result.current.loadMore!());
+  expect(requests.at(-1)).toContain('offset=1493');
+  expect(result.current.items).toEqual(rows);
+});
+
+it('keeps the requested page and a tick that overlapped it', async () => {
+  const rows = pagedTasks(1200);
+  const { result } = renderHook(() => useActionItems());
+  await waitFor(() => expect(result.current.items).toHaveLength(1000));
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetchPage = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementationOnce(async (...args) => {
+    const page = await fetchPage(...args);
+    await held;
+    return page;
+  });
+  let reading!: Promise<void>;
+  act(() => {
+    reading = result.current.loadMore!();
+  });
+  await waitFor(() => expect(requests.at(-1)).toContain('offset=1000'));
+  await act(() => result.current.toggleComplete('0', true));
+  rows.push({ ...rows.shift()!, completed: true });
+  await act(async () => {
+    release();
+    await reading;
+  });
+  expect(result.current.items).toHaveLength(1200);
+  expect(result.current.items.find((i) => i.id === '0')?.completed).toBe(true);
+});
+
+it('does not claim that nothing matches beyond the task scan limit', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  taskPage = (offset) =>
+    Response.json({
+      action_items: offset === 1999 ? [] : partial,
+      has_more: offset < 1999,
+    });
+  render(<TaskHub />);
+  await screen.findByText('Known task');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search tasks...' }), {
+    target: { value: 'missing' },
+  });
+  for (const offset of [1000, 1500, 1999]) {
+    await act(async () => {
+      fireEvent.click(screen.getByText('Load more results'));
+    });
+    expect(requests.at(-1)).toContain('offset=' + offset);
+    if (offset === 1500) expect(requests.at(-1)).toContain('limit=499');
+  }
+  expect(screen.queryByText(/No tasks match/)).toBeNull();
+  expect(screen.getByText('Couldn’t load your tasks')).toBeInTheDocument();
+  expect(screen.queryByText('Load more results')).toBeNull();
+});
+
+it('looks past one malformed message skipped by the server', async () => {
+  const rows = Array.from({ length: 102 }, (_, i) => ({ id: String(i) }));
+  vi.stubGlobal('fetch', async (input: string) => {
+    const params = new URL(input, 'https://example.test').searchParams;
+    const start = Number(params.get('offset'));
+    return Response.json(
+      rows
+        .slice(start, start + Number(params.get('limit')))
+        .filter((row) => row.id !== '5'),
+    );
+  });
+  const { result } = renderHook(() => useChat());
+  await act(() => result.current.loadHistory());
+  expect(result.current.historyStatus).toBe('more');
+  await act(() => result.current.loadOlder());
+  expect(result.current.messages).toHaveLength(101);
 });
