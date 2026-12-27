@@ -491,7 +491,7 @@ void main() {
       db.dispose();
     }
     await saveDeletedAccountUids(['deferred']);
-    await clearFinishedDeletion(_LeftScreen(), accountToDelete());
+    await clearFinishedDeletion(_LeftScreen(), accountToDelete(), confirmed: true);
 
     final remaining = sqlite3.open(file.path, mode: OpenMode.readOnly);
     try {
@@ -516,7 +516,7 @@ void main() {
       await provider.checkAccountDeletion(refresh: true);
       final files = await record(_owner);
 
-      await clearFinishedDeletion(_LeftScreen(), asked);
+      await clearFinishedDeletion(_LeftScreen(), asked, confirmed: true);
       await (await restart()).stop();
       await restart();
 
@@ -526,7 +526,7 @@ void main() {
   }
 
   test('the deletion screen holds back an older answer until it is finished', () async {
-    final finished = clearFinishedDeletion(_LeftScreen(), accountToDelete());
+    final finished = clearFinishedDeletion(_LeftScreen(), accountToDelete(), confirmed: true);
     expect(finishingDeletionUid, _owner);
     await finished;
     expect(finishingDeletionUid, isNull);
