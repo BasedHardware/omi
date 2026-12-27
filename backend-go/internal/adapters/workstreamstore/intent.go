@@ -14,6 +14,7 @@ import (
 // Intents holds the action-item cache fence across the entire receipt transaction.
 type Intents struct {
 	*Store
+	Index *AssociationIndex
 	Items interface {
 		Begin(context.Context, string) func(context.Context, bool)
 	}
@@ -46,9 +47,11 @@ func (s Intents) ResolveIntent(ctx context.Context, call apix.Call, in workstrea
 	now := s.clock.Now().UTC().Truncate(time.Microsecond)
 	var result workstreams.IntentReceipt
 	changed := false
+	var stream workstreams.Workstream
 	release := s.Items.Begin(ctx, owner)
 	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		changed = false
+		stream = workstreams.Workstream{}
 		if e := checkGeneration(tx, owner, in.Generation); e != nil {
 			return e
 		}
@@ -74,13 +77,19 @@ func (s Intents) ResolveIntent(ctx context.Context, call apix.Call, in workstrea
 		if e != nil {
 			return e
 		}
+		stream = w.stream
 		return tx.Create(ref, intentReceipt{result, hash})
 	})
 	release(ctx, err == nil && changed)
+	if err == nil {
+		// A derived index failure never changes the committed receipt.
+		s.refreshIndex(ctx, call, result.StreamID, in.Generation, stream)
+	}
 	return result, err
 }
 
 type intentWrite struct {
+	stream     workstreams.Workstream
 	legacyGoal *docstore.Ref
 	tx         *docstore.Tx
 	owner      string
@@ -242,7 +251,7 @@ func (w *intentWrite) createStream(ref docstore.Ref, desc, key, summary string) 
 	if r.GoalID != nil {
 		fields["goal_id"] = *r.GoalID
 	}
-	if _, err = decodeWorkstream(fields); err != nil {
+	if w.stream, err = decodeWorkstream(fields); err != nil {
 		return err
 	}
 	if err = w.tx.Create(ref, fields); err != nil {
@@ -258,8 +267,12 @@ func (w *intentWrite) validateLink(task, row map[string]any, linked bool) error 
 		return workstreams.ErrWorkflowConflict
 	}
 	if row != nil {
-		if _, err := decodeWorkstream(row); err != nil {
+		stream, err := decodeWorkstream(row)
+		if err != nil {
 			return err
+		}
+		if gen == w.in.Generation || linked && gen == 0 {
+			w.stream = stream
 		}
 		if row["goal_id"] != task["goal_id"] {
 			return workstreams.ErrWorkflowConflict

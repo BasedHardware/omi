@@ -590,6 +590,19 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         _count_query_shape(cost)
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
 
+        if any(row['lane'] == 'workstream.index' for row in stub.rows):
+            from tests.port_task_index import install_task_index
+
+            install_task_index(stub.url)
+
+        if any(row['lane'] == 'reminder.fcm' for row in stub.rows):
+            from firebase_admin import _http_client, messaging
+            from google.auth.credentials import AnonymousCredentials
+
+            service = messaging._get_messaging_service(None)
+            service._fcm_url = stub.url + '/v1/projects/demo-tasks/messages:send'
+            service._client = _http_client.JsonHttpClient(credential=AnonymousCredentials())
+
         if unit == 'memory-list' and ['Authorization', 'Bearer synthetic-owner'] in when['headers']:
             # Only the external token verifier is stubbed. Exercise the real owner check.
             from unittest.mock import Mock
@@ -634,6 +647,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             emitted = {field: finish() for field, finish in finishers.items()}
         finished = time.time()
         after = emulator.dump()
+        if stub.calls and all(call['lane'] == 'reminder.fcm' for call in stub.calls):
+            stub.calls.sort(key=lambda call: call['body_sha256'])
     finally:
         stub.close()
 

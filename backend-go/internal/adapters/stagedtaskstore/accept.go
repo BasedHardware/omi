@@ -15,10 +15,11 @@ import (
 )
 
 type promotionWrite struct {
-	tx  *docstore.Tx
-	uid string
-	gen int64
-	now time.Time
+	reminder document
+	tx       *docstore.Tx
+	uid      string
+	gen      int64
+	now      time.Time
 }
 
 func (w *promotionWrite) id(prefix, key string) string {
@@ -78,9 +79,11 @@ func (p Promoter) accept(ctx context.Context, c apix.Call, gen int64, candidate 
 		}
 		finish := p.beginCandidateWrite(ctx, c.Tenant())
 		release := p.Items.Begin(ctx, c.Tenant())
+		var reminder document
 		err := p.write(ctx, c, gen, func(w *promotionWrite) error {
 			var e error
 			taskID, e = w.resolve(id)
+			reminder = w.reminder
 			return e
 		})
 		release(ctx, err == nil)
@@ -89,6 +92,9 @@ func (p Promoter) accept(ctx context.Context, c apix.Call, gen int64, candidate 
 			return nil, err
 		}
 		if err = p.finishLocal(ctx, c, gen, id); err != nil {
+			return nil, err
+		}
+		if err = p.sendReminder(ctx, c, taskID, reminder); err != nil {
 			return nil, err
 		}
 	}
@@ -182,6 +188,7 @@ func (w *promotionWrite) createAcceptedTask(raw, d document, summary *summaryLin
 	if err = w.set("candidates", id, raw); err != nil {
 		return "", err
 	}
+	w.reminder = task
 	return taskID, w.set(outbox, id, queue)
 }
 

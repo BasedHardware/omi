@@ -22,7 +22,10 @@ type itemInvalidator interface {
 // Promoter coordinates Candidate and action-item commits with their cache fences.
 type Promoter struct {
 	*ResolutionStore
-	Items             itemInvalidator
+	Items  itemInvalidator
+	Sender interface {
+		Reminder(ctx context.Context, uid, taskID, description, due string) error
+	}
 	EmptyTTL          time.Duration
 	RemindersDisabled bool
 }
@@ -235,4 +238,37 @@ func (p Promoter) retire(ctx context.Context, c apix.Call, ids ...string) error 
 		}
 		return nil
 	})
+}
+
+// Use the winning transaction's task after dispatch. A receipt replay
+// leaves reminder nil, even after a transaction retry.
+func (p Promoter) sendReminder(ctx context.Context, c apix.Call, id string, task document) error {
+	if p.Sender == nil || id == "" || task == nil || rules.Fields(task).Hidden() || rules.Fields(task).Deleted() {
+		return nil
+	}
+	if pyvalue.Truthy(task["reminder_origin"]) && (p.RemindersDisabled || oneOf(object(task["due"])["kind"], "date", "none", "unresolved")) {
+		return nil
+	}
+	due := ""
+	if !pyvalue.Truthy(task["completed"]) && (task["status"] == nil || task["status"] == "active") {
+		switch at := task["due_at"].(type) {
+		case time.Time:
+			due = iso(at)
+		case string:
+			due = legacyDeadline(at)
+		}
+	}
+	return p.Sender.Reminder(ctx, c.Tenant(), id, stringField(task, "description"), due)
+}
+
+// prepare_action_item_for_read converts legacy ISO strings to UTC and
+// drops malformed timestamps before deciding whether to cancel the alarm.
+func legacyDeadline(value string) string {
+	value = strings.Replace(value, " ", "T", 1)
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04Z07:00", "2006-01-02T15:04:05Z0700", "2006-01-02T15:04Z0700", "2006-01-02T15:04:05", "2006-01-02T15:04", time.DateOnly} {
+		if t, err := time.Parse(layout, value); err == nil {
+			return iso(t.Truncate(time.Microsecond))
+		}
+	}
+	return ""
 }
