@@ -51,22 +51,30 @@ func storedVector(raw any) ([]float64, error) {
 }
 
 func (s *Store) voiceprint(uid string, p, user fields, now time.Time) ([]float64, error) {
+	voice, _, err := s.resolveVoiceprint(uid, p, user, now)
+	return voice, err
+}
+
+// The bool distinguishes a usable enrollment from the legacy audio fallback.
+func (s *Store) resolveVoiceprint(uid string, p, user fields, now time.Time) ([]float64, bool, error) {
 	if truthy(p["speaker_auto_enroll_revoked"]) {
-		return nil, nil
+		return nil, false, nil
 	}
 	var legacy []float64
-	var err error
 	if field[int64](p, "speech_samples_version") >= 3 && truthy(p["speech_samples"]) && truthy(p["speaker_embedding"]) {
+		var err error
 		legacy, err = storedVector(p["speaker_embedding"])
+		if err != nil || legacy == nil {
+			return nil, false, err
+		}
 	}
-	if s.DisableAutoEnroll || truthy(p["is_dismissed"]) || !retainsVoices(user) {
-		return legacy, err
+	if !s.DisableAutoEnroll && !truthy(p["is_dismissed"]) && retainsVoices(user) {
+		enrolled := s.autoVector(uid, p, user, now)
+		if enrolled != nil && (legacy == nil || distance(legacy, enrolled) <= .35) {
+			return enrolled, true, nil
+		}
 	}
-	enrolled := s.autoVector(uid, p, user, now)
-	if enrolled == nil || legacy != nil && distance(legacy, enrolled) > .35 || err != nil {
-		return legacy, err
-	}
-	return enrolled, nil
+	return legacy, false, nil
 }
 
 func (s *Store) autoVector(uid string, p, user fields, now time.Time) []float64 {

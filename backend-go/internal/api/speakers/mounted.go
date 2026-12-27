@@ -28,8 +28,8 @@ type Profiles interface {
 // MountedMetadata adds the lookup used by the expanded profile.
 type MountedMetadata interface {
 	Metadata
-	DeletePerson(context.Context, apix.Call, string) error
-	RetractProfile(context.Context, apix.Call, string, string) ([]string, error)
+	DeletePerson(context.Context, apix.Call, string, func(apix.Call) error) error
+	RetractProfile(context.Context, apix.Call, string, string, func(apix.Call, []string) error) error
 	SampleAt(context.Context, apix.Call, string, int) (string, error)
 	RemoveSample(context.Context, apix.Call, string, string) error
 	SamplePaths(context.Context, apix.Call, string) ([]string, error)

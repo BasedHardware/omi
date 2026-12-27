@@ -50,7 +50,7 @@ func deleteSample(s MountedMetadata, p Profiles) apix.HandlerFunc {
 		if len(r.names) > 0 && r.names[len(r.names)-1] != name {
 			return nil, &apix.Error{Status: 409, Reason: "sample_changed", Detail: "Sample list changed"}
 		}
-		if err = p.DeleteSample(ctx, c, r.person, name); err != nil {
+		if err = p.DeleteSample(ctx, c, r.person, path); err != nil {
 			return nil, internalError("profile_unavailable")
 		}
 		if err = s.RemoveSample(ctx, c, r.person, path); err != nil {
@@ -100,15 +100,18 @@ func deleteExtra(s MountedMetadata, p Profiles) apix.HandlerFunc {
 				return nil, internalError("profile_unavailable")
 			}
 		} else {
-			if err := p.DeleteSample(ctx, c, r.person, r.file); err != nil {
+			// A failed direct delete must not skip the remaining samples or
+			// let the metadata commit. Missing objects are safe to retry.
+			storageErr := p.DeleteSample(ctx, c, r.person, r.file)
+			err := s.RetractProfile(ctx, c, r.person, r.memory, func(call apix.Call, paths []string) error {
+				storageErr = errors.Join(storageErr, p.DeletePaths(ctx, call, r.person, paths))
+				return storageErr
+			})
+			if storageErr != nil {
 				return nil, internalError("profile_unavailable")
 			}
-			paths, err := s.RetractProfile(ctx, c, r.person, r.memory)
 			if err != nil {
 				return nil, internalError("invalid_state")
-			}
-			if err = p.DeletePaths(ctx, c, r.person, paths); err != nil {
-				return nil, internalError("profile_unavailable")
 			}
 		}
 		return map[string]string{"status": "ok"}, nil
@@ -120,14 +123,14 @@ var ErrAccountBusy = errors.New("account gate busy")
 
 func deletePerson(s MountedMetadata, p Profiles) apix.HandlerFunc {
 	return apix.Typed(func(in apix.Input) (string, *apix.Error) { return in.Path("person_id"), nil }, func(ctx context.Context, c apix.Call, id string) (struct{}, error) {
-		if err := s.DeletePerson(ctx, c, id); err != nil {
+		err := s.DeletePerson(ctx, c, id, func(call apix.Call) error {
+			return p.DeleteDirectory(ctx, call, id)
+		})
+		if err != nil {
 			if errors.Is(err, ErrAccountBusy) {
 				return struct{}{}, &apix.Error{Status: 409, Reason: "account_gate_busy", Detail: "account_gate_busy", Header: map[string]string{"Retry-After": "2"}}
 			}
 			return struct{}{}, internalError("invalid_state")
-		}
-		if err := p.DeleteDirectory(ctx, c, id); err != nil {
-			return struct{}{}, internalError("profile_unavailable")
 		}
 		return struct{}{}, nil
 	}, func(struct{}) apix.Output {

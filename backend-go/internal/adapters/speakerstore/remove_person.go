@@ -3,6 +3,7 @@ package speakerstore
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -11,7 +12,7 @@ import (
 
 // DeletePerson revokes voice learning before removing the person.
 // Both commits advance the generation when the person exists.
-func (s *Store) DeletePerson(ctx context.Context, c apix.Call, id string) error {
+func (s *Store) DeletePerson(ctx context.Context, c apix.Call, id string, purge func(apix.Call) error) error {
 	uid := c.Tenant()
 	ref, err := docstore.Doc("users", uid, "people", id)
 	if err != nil {
@@ -21,36 +22,61 @@ func (s *Store) DeletePerson(ctx context.Context, c apix.Call, id string) error 
 	if err != nil {
 		return err
 	}
-	err = s.docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
+	version, err := s.revokePerson(ctx, c, id, ref, gen)
+	if err != nil {
+		return err
+	}
+	// Keep the row until the entire directory has been removed.
+	if err = purge(c); err != nil {
+		return err
+	}
+	return s.docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
+		// A later edit may name objects added while the list was in flight.
+		if !version.IsZero() {
+			if deleteErr := tx.DeleteAtVersion(ref, version); deleteErr != nil {
+				return deleteErr
+			}
+		}
+		return tx.IncrementCounters(gen, fields{"generation": int64(1)})
+	})
+}
+
+func (s *Store) revokePerson(ctx context.Context, c apix.Call, id string, ref, gen docstore.Ref) (time.Time, error) {
+	uid := c.Tenant()
+	var version time.Time
+	var changed bool
+	commit, err := s.docs.FencedCommitTime(ctx, c, uid, func(tx *docstore.Tx) error {
 		if gateErr := s.checkAccount(tx, uid); gateErr != nil {
 			return gateErr
 		}
 		var person fields
-		exists, readErr := tx.Get(ref, &person)
+		current, readErr := tx.GetVersion(ref, &person)
 		if readErr != nil {
 			return readErr
 		}
 		if revokeErr := s.revokeVoice(tx, uid, id); revokeErr != nil {
 			return revokeErr
 		}
-		if !exists {
+		// A retry can find an already revoked row. A no-op does not
+		// advance its version to the transaction's commit time.
+		version, changed = current, false
+		if current.IsZero() {
 			return nil
 		}
+		if _, hasPool := person["speaker_auto_enroll_pool"]; !hasPool && person["speaker_auto_enroll_revoked"] == true {
+			return tx.IncrementCounters(gen, fields{"generation": int64(1)})
+		}
+		changed = true
 		patch := fields{"speaker_auto_enroll_pool": docstore.DeleteField, "speaker_auto_enroll_revoked": true, "updated_at": s.Clock.Now().UTC()}
 		if writeErr := tx.Update(ref, patch); writeErr != nil {
 			return writeErr
 		}
 		return tx.IncrementCounters(gen, fields{"generation": int64(1)})
 	})
-	if err != nil {
-		return err
+	if changed {
+		return commit, err
 	}
-	return s.docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
-		if deleteErr := tx.Delete(ref); deleteErr != nil {
-			return deleteErr
-		}
-		return tx.IncrementCounters(gen, fields{"generation": int64(1)})
-	})
+	return version, err
 }
 
 func (s *Store) checkAccount(tx *docstore.Tx, uid string) error {
@@ -105,8 +131,11 @@ func (s *Store) revokeVoice(tx *docstore.Tx, uid, id string) error {
 
 // DeleteDirectory enumerates and deletes the person's samples even on retry.
 func (p *Profile) DeleteDirectory(ctx context.Context, c apix.Call, id string) error {
-	if p.objects == nil || c.Err() != nil {
-		return c.Err()
+	if p.objects == nil || !docstore.StorableID(id) {
+		return speakers.ErrInvalidState
+	}
+	if err := c.Err(); err != nil {
+		return err
 	}
 	paths, err := p.objects.List(ctx, c.Tenant()+"/people_profiles/"+id+"/")
 	if err != nil {

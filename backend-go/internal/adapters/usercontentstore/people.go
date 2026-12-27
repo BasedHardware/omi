@@ -231,7 +231,7 @@ func (s *Store) CreatePerson(ctx context.Context, c apix.Call, name string) (use
 	var result record
 	err = s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 		scan := personScan()
-		scan.Fields = append(scan.Fields, "speaker_embedding", "label_evidence", "voice_learning_job", "conversation_count", "last_heard_at", "talk_seconds", "auto_conversation_count")
+		scan.Fields = append(scan.Fields, "speaker_auto_enroll_pool", "speaker_auto_enroll_revoked", "speaker_embedding", "label_evidence", "voice_learning_job", "conversation_count", "last_heard_at", "talk_seconds", "auto_conversation_count")
 		scan.Filters = []docstore.Filter{{Field: "name", Operator: "==", Value: name}}
 		match, lookupErr := findPerson(tx, parent, scan, func(string) bool { return true })
 		if lookupErr != nil {
@@ -268,7 +268,7 @@ func (s *Store) CreatePerson(ctx context.Context, c apix.Call, name string) (use
 }
 
 func (s *Store) projectNameHit(tx *docstore.Tx, owner string, row record) (record, error) {
-	if row["voice_learning_job"] == nil {
+	if row["voice_learning_job"] == nil && !pyvalue.Truthy(row["speaker_auto_enroll_pool"]) {
 		if row["voice_learning_state"] != "needs_more_speech" {
 			row["voice_needed_seconds"] = nil
 		}

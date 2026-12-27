@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -247,7 +249,11 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		speakerDocuments(t, uid, actual)
 		speakerDocuments(t, caseUID, wanted)
 	}
-	diffKeyed(t, "document", actual, wanted, nil)
+	// Firestore tags distinguish numeric types on the wire. After opening
+	// compressed fields, keep the decoder's int64 and float64 distinct too.
+	diffKeyed(t, "document", actual, wanted, func(_ *testing.T, a, b any) bool {
+		return sameStored(a, b)
+	})
 	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
 	diffKeyed(t, "redis key", in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged), sameRedisEntry)
 	if t.Failed() {
@@ -375,6 +381,21 @@ func opaqueTokens(v any) any {
 		}
 	}
 	return v
+}
+
+// sameStored compares decoded JSON directly. Marshaling would turn a
+// whole float64 into the same token as an int64.
+func sameStored(a, b any) bool {
+	switch v := a.(type) {
+	case map[string]any:
+		w, ok := b.(map[string]any)
+		return ok && maps.EqualFunc(v, w, sameStored)
+	case []any:
+		w, ok := b.([]any)
+		return ok && slices.EqualFunc(v, w, sameStored)
+	default:
+		return a == b
+	}
 }
 
 // same compares two JSON-shaped values by their canonical encoding (sorted keys).

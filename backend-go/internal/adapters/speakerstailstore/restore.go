@@ -1,7 +1,6 @@
 package speakerstailstore
 
 import (
-	"encoding/json"
 	"math"
 	"strconv"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 )
 
 const assignments = "manual_speaker_assignments"
@@ -67,7 +67,7 @@ func (s *Store) restoreReceipt(tx *docstore.Tx, uid string, r api.Speaker, limit
 	} else {
 		receipt["generation"] = 1
 	}
-	data, err := json.Marshal(receipt)
+	data, err := transcriptparts.EncodeJSON(receipt)
 	if err != nil {
 		return api.ErrReceipt
 	}

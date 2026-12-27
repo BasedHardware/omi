@@ -26,7 +26,10 @@ func (s *Store) projectLearning(tx *docstore.Tx, owner string, person fields, pe
 		if person["voice_learning_state"] == "pending" {
 			person["voice_learning_state"] = "unknown"
 		}
-		return person, nil
+		if person["voice_learning_state"] != "needs_more_speech" {
+			person["voice_needed_seconds"] = nil
+		}
+		return s.projectEnrollment(tx, owner, person, nil)
 	}
 
 	ref, err := docstore.Doc("users", owner, "speaker_learning_jobs", cid)
@@ -42,7 +45,29 @@ func (s *Store) projectLearning(tx *docstore.Tx, owner string, person fields, pe
 		// An unreadable ledger falls back to the original row without any edits.
 		ledgerState = learningState{}
 	}
-	return ledgerState.project(person, cid, jid), nil
+	return s.projectEnrollment(tx, owner, ledgerState.project(person, cid, jid), ledgerState.user)
+}
+
+// Reuse the authority read during reconciliation, which may have already
+// staged ledger writes. A person without a job still needs owner consent.
+func (s *Store) projectEnrollment(tx *docstore.Tx, owner string, person, user fields) (fields, error) {
+	if s.DisableAutoEnroll || !truthy(person["speaker_auto_enroll_pool"]) {
+		return person, nil
+	}
+	if user == nil {
+		ref, err := docstore.Doc("users", owner)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = tx.Get(ref, &user); err != nil {
+			return nil, err
+		}
+	}
+	if _, enrolled, err := s.resolveVoiceprint(owner, person, user, s.Clock.Now()); err == nil && enrolled {
+		delete(person, "speaker_embedding")
+		person["voice_readiness"], person["voice_learning_state"] = "ready", "learned"
+	}
+	return person, nil
 }
 
 func (s *Store) reconcile(tx *docstore.Tx, ref docstore.Ref, owner, cid string, now time.Time, people map[string]fields) (learningState, error) {
@@ -113,6 +138,9 @@ func readLearning(tx *docstore.Tx, owner, cid string, jobs fields, people map[st
 	}
 	if w.user, err = get(); err != nil {
 		return w, err
+	}
+	if w.user == nil {
+		w.user = fields{}
 	}
 	for _, raw := range jobs {
 		job := fieldMap(raw)

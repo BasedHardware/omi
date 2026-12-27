@@ -3,6 +3,7 @@ package speakerstore
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -46,18 +47,20 @@ func (p *Profile) Additional(ctx context.Context, call apix.Call) ([]string, err
 	return urls, nil
 }
 
-func (s *Store) activePerson(ctx context.Context, call apix.Call, id string) (fields, error) {
+func (s *Store) activePerson(ctx context.Context, call apix.Call, id string) (fields, time.Time, error) {
 	owner := call.Tenant()
 	ref, err := docstore.Doc("users", owner, "people", id)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	var row fields
+	var version time.Time
 	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		row = nil
 		var raw fields
-		found, readErr := tx.Get(ref, &raw)
-		if readErr != nil || !found || raw["is_dismissed"] == true {
+		var readErr error
+		version, readErr = tx.GetVersion(ref, &raw)
+		if readErr != nil || version.IsZero() || raw["is_dismissed"] == true {
 			return readErr
 		}
 		if _, exists := raw["id"]; !exists {
@@ -66,12 +69,12 @@ func (s *Store) activePerson(ctx context.Context, call apix.Call, id string) (fi
 		row, readErr = s.projectLearning(tx, owner, raw, map[string]fields{id: raw})
 		return readErr
 	})
-	return row, err
+	return row, version, err
 }
 
 // SamplePaths reads a single active person's stored paths without listing GCS.
 func (s *Store) SamplePaths(ctx context.Context, call apix.Call, id string) ([]string, error) {
-	row, err := s.activePerson(ctx, call, id)
+	row, _, err := s.activePerson(ctx, call, id)
 	if err != nil || !truthy(row["speech_samples"]) {
 		return nil, err
 	}
@@ -85,7 +88,9 @@ func (s *Store) SamplePaths(ctx context.Context, call apix.Call, id string) ([]s
 		if !ok {
 			return nil, speakers.ErrInvalidState
 		}
-		paths = append(paths, path)
+		if ownSample(call.Tenant(), id, path) {
+			paths = append(paths, path)
+		}
 	}
 	return paths, nil
 }

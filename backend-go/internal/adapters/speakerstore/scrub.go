@@ -1,7 +1,6 @@
 package speakerstore
 
 import (
-	"encoding/json"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
@@ -43,7 +42,7 @@ func (s *Store) ScrubTranscript(tx *docstore.Tx, uid, cid string, owner fields) 
 	if err != nil || !changed {
 		return err
 	}
-	encoded, err := json.Marshal(segments)
+	encoded, err := transcriptparts.EncodeJSON(segments)
 	if err != nil {
 		return err
 	}

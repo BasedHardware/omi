@@ -2,6 +2,8 @@ package speakerstore
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"slices"
 	"strings"
 
@@ -12,8 +14,11 @@ import (
 
 // DeleteAdditional checks the legacy recording exists before deleting it.
 func (p *Profile) DeleteAdditional(ctx context.Context, c apix.Call, file string) error {
-	if p.objects == nil || c.Err() != nil {
-		return c.Err()
+	if p.objects == nil {
+		return speakers.ErrInvalidState
+	}
+	if err := c.Err(); err != nil {
+		return err
 	}
 	path := c.Tenant() + "/additional_profile_recordings/" + file
 	exists, err := p.objects.Exists(ctx, path)
@@ -23,69 +28,81 @@ func (p *Profile) DeleteAdditional(ctx context.Context, c apix.Call, file string
 	return p.objects.Delete(ctx, path)
 }
 
-// DeletePaths removes retracted contributions after their metadata commits.
+func ownSample(owner, id, name string) bool {
+	relative, ok := strings.CutPrefix(name, owner+"/people_profiles/"+id+"/")
+	return ok && relative != "." && fs.ValidPath(relative) && !strings.Contains(relative, `\`)
+}
+
+// DeletePaths attempts every owned object. A missing object counts as
+// deleted, so an interrupted request can repeat the entire list.
 func (p *Profile) DeletePaths(ctx context.Context, c apix.Call, id string, paths []string) error {
-	if p.objects == nil {
-		return nil
-	}
-	prefix := c.Tenant() + "/people_profiles/" + id + "/"
-	for _, path := range paths {
-		if !strings.HasPrefix(path, prefix) {
+	var failed error
+	for _, name := range paths {
+		if !ownSample(c.Tenant(), id, name) {
+			continue
+		}
+		if p.objects == nil {
 			return speakers.ErrInvalidState
 		}
 		if err := c.Err(); err != nil {
 			return err
 		}
-		if err := p.objects.Delete(ctx, path); err != nil {
-			return err
+		if err := p.objects.Delete(ctx, name); err != nil {
+			failed = errors.Join(failed, err)
 		}
 	}
-	return nil
+	return failed
 }
 
-// RetractProfile removes only the teaching segments attributed to this memory.
-func (s *Store) RetractProfile(ctx context.Context, c apix.Call, id, memory string) ([]string, error) {
-	person, err := s.activePerson(ctx, c, id)
+// RetractProfile plans against a versioned snapshot. Storage calls stay
+// outside retryable transactions. Until they finish, the original names
+// and teaching source are the retry record.
+func (s *Store) RetractProfile(ctx context.Context, c apix.Call, id, memory string, remove func(apix.Call, []string) error) error {
+	person, version, err := s.activePerson(ctx, c, id)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	ids, err := teachingIDs(person, memory)
 	if err != nil || len(ids) == 0 {
-		return nil, err
+		return err
+	}
+	update := fields{}
+	paths, err := retract(person, memory, ids, update)
+	if err != nil {
+		return err
 	}
 	owner := c.Tenant()
+	// Keep unowned names without carrying forward retracted voice evidence.
+	owned := paths[:0]
+	for _, name := range paths {
+		if ownSample(owner, id, name) {
+			owned = append(owned, name)
+		} else {
+			update["speech_samples"] = append(field[[]any](update, "speech_samples"), name)
+		}
+	}
+	if err = remove(c, owned); err != nil {
+		return err
+	}
 	ref, err := docstore.Doc("users", owner, "people", id)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	gen, err := docstore.Doc("users", owner, "people_meta", "generation")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var removed []string
-	err = s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
-		removed = nil
-		var row fields
-		found, readErr := tx.Get(ref, &row)
-		if readErr != nil || !found {
-			return readErr
-		}
-		update := fields{"updated_at": s.Clock.Now().UTC()}
-		removed, readErr = retract(row, memory, ids, update)
-		if readErr != nil {
-			return readErr
-		}
-		if writeErr := tx.Update(ref, update); writeErr != nil {
+	return s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
+		update["updated_at"] = s.Clock.Now().UTC()
+		if writeErr := tx.UpdateAtVersion(ref, update, version); writeErr != nil {
 			return writeErr
 		}
 		return tx.IncrementCounters(gen, fields{"generation": int64(1)})
 	})
-	return removed, err
 }
 
-// Check the contribution sources both when selecting segments and when
-// re-reading the pool after the object delete. An invalid entry makes the
-// list of samples to retain unreliable.
+// Check contributions before deleting any pooled paths. An invalid entry
+// makes the list of samples to retain unreliable.
 func profileEntries(person fields) ([]any, error) {
 	base := fieldMap(person["person_voice_base"])
 	if base == nil && truthy(person["person_voice_base"]) {

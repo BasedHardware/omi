@@ -99,3 +99,12 @@ func compareRecurring(t *testing.T, owner string, docs map[string]any) {
 		asObject(entry)["stringValue"] = "<verified>"
 	}
 }
+
+func TestStoredSegmentNumbers(t *testing.T) {
+	segment := func(value any) any {
+		return []any{map[string]any{"start": value}}
+	}
+	if sameStored(segment(5.0), segment(int64(5))) || !sameStored(segment(5.0), segment(5.0)) {
+		t.Fatal("stored times must retain their numeric type")
+	}
+}

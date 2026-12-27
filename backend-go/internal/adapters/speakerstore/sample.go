@@ -3,6 +3,7 @@ package speakerstore
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -11,7 +12,7 @@ import (
 
 // SampleAt resolves the requested index before the object delete.
 func (s *Store) SampleAt(ctx context.Context, c apix.Call, id string, index int) (string, error) {
-	row, err := s.activePerson(ctx, c, id)
+	row, _, err := s.activePerson(ctx, c, id)
 	if err != nil {
 		return "", err
 	}
@@ -32,6 +33,11 @@ func (s *Store) SampleAt(ctx context.Context, c apix.Call, id string, index int)
 	if !ok {
 		return "", speakers.ErrInvalidState
 	}
+	// A legacy bare name is relative to the person. Never redirect a
+	// different folder's object to a same-named file here.
+	if strings.Contains(path, "/") && !ownSample(c.Tenant(), id, path) {
+		return "", speakers.ErrSampleMissing
+	}
 	return path, nil
 }
 
@@ -49,13 +55,19 @@ func sampleList(row fields, key string) ([]any, error) {
 
 // DeleteSample constructs the object name inside the requested person's directory.
 func (p *Profile) DeleteSample(ctx context.Context, c apix.Call, id, name string) error {
-	if p.objects == nil || c.Err() != nil {
-		return c.Err()
-	}
-	if !docstore.StorableID(id) || !docstore.StorableID(name) {
+	if p.objects == nil {
 		return speakers.ErrInvalidState
 	}
-	return p.objects.Delete(ctx, c.Tenant()+"/people_profiles/"+id+"/"+name)
+	if err := c.Err(); err != nil {
+		return err
+	}
+	if !strings.Contains(name, "/") {
+		name = c.Tenant() + "/people_profiles/" + id + "/" + name
+	}
+	if !docstore.StorableID(id) || !ownSample(c.Tenant(), id, name) {
+		return speakers.ErrInvalidState
+	}
+	return p.objects.Delete(ctx, name)
 }
 
 // RemoveSample looks up the path again in the current list, since indexes

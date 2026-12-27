@@ -19,9 +19,12 @@ func removeContribution(row fields, path string, update fields) error {
 	texts := field[[]any](base, "transcripts")
 	if slices.Contains(samples, any(path)) {
 		var paths, transcripts = []any{}, []any{}
-		for i := 0; i < min(len(samples), len(texts)); i++ {
-			if samples[i] != path {
-				paths = append(paths, samples[i])
+		for i, sample := range samples {
+			if sample == path {
+				continue
+			}
+			paths = append(paths, sample)
+			if i < len(texts) {
 				transcripts = append(transcripts, texts[i])
 			}
 		}
