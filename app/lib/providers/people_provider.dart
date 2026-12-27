@@ -228,7 +228,7 @@ class PeopleProvider extends BaseProvider {
     if (generation != _sessionGeneration) return false;
     final index = people.indexWhere((p) => p.id == person.id);
     if (updated && index != -1) {
-      people[index] = person.copyWith(name: name, updatedAt: DateTime.now());
+      people[index] = people[index].copyWith(name: name, updatedAt: DateTime.now());
       people.sort((a, b) => a.name.compareTo(b.name));
       _cachePeople();
     }

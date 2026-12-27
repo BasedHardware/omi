@@ -60,6 +60,66 @@ void main() {
     }
   });
 
+  test('saving a rename after a failed pin does not restore the pin', () async {
+    final reply = Completer<bool>();
+    final provider = PeopleProvider(setPinned: (_, __) => reply.future, renamePerson: (_, __) async => true);
+    addTearDown(provider.dispose);
+    final pin = provider.setPinned(alice.id, true);
+    final dialogPerson = provider.people.first;
+    expect(dialogPerson.pinned, isTrue);
+    reply.complete(false);
+    expect(await pin, isFalse);
+
+    expect(await provider.updatePersonProvider(dialogPerson, 'Alicia'), isTrue);
+    for (final person in [provider.people.first, SharedPreferencesUtil().cachedPeople.first]) {
+      expect(person.name, 'Alicia');
+      expect(person.pinned, isFalse);
+      expect(person.pinnedAt, isNull);
+    }
+  });
+
+  test('rename preserves a pending pin until its failure rolls back only the pin', () async {
+    final renameReply = Completer<bool>();
+    final pinReply = Completer<bool>();
+    final provider = PeopleProvider(setPinned: (_, __) => pinReply.future, renamePerson: (_, __) => renameReply.future);
+    addTearDown(provider.dispose);
+    final rename = provider.updatePersonProvider(provider.people.first, 'Alicia');
+    final pin = provider.setPinned(alice.id, true);
+    renameReply.complete(true);
+    expect(await rename, isTrue);
+    expect(provider.people.first.pinned, isTrue);
+    expect(SharedPreferencesUtil().cachedPeople.first.pinned, isFalse);
+
+    pinReply.complete(false);
+    expect(await pin, isFalse);
+    for (final person in [provider.people.first, SharedPreferencesUtil().cachedPeople.first]) {
+      expect(person.name, 'Alicia');
+      expect(person.pinned, isFalse);
+      expect(person.pinnedAt, isNull);
+    }
+  });
+
+  test('saving a rename does not restore a sample deleted while the dialog was open', () async {
+    SharedPreferencesUtil().cachedPeople = [
+      alice.copyWith(speechSamples: ['sample.wav'])
+    ];
+    final provider = PeopleProvider(
+      renamePerson: (_, __) async => true,
+      deleteSample: (_, __, ___) async => true,
+      loadPeople: () async => null,
+    );
+    addTearDown(provider.dispose);
+    final dialogPerson = provider.people.single;
+    await provider.deletePersonSample(alice.id, 'sample.wav');
+    expect(provider.people.single.speechSamples, isEmpty);
+
+    expect(await provider.updatePersonProvider(dialogPerson, 'Alicia'), isTrue);
+    for (final person in [provider.people.single, SharedPreferencesUtil().cachedPeople.single]) {
+      expect(person.name, 'Alicia');
+      expect(person.speechSamples, isEmpty);
+    }
+  });
+
   test('a rename the server did not accept keeps the old name', () async {
     final provider = PeopleProvider();
 
