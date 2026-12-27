@@ -278,6 +278,54 @@ func TestNamedLine(t *testing.T) {
 	}
 }
 
+// TestAWordWhereTheCardEndsAndADeletedTimeBegins is a word at a single instant there. It goes, and the copy a client holds
+// is replaced, when the card itself names that time. A time that only the recording names does not reach it.
+func TestAWordWhereTheCardEndsAndADeletedTimeBegins(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	end, written, read := at.Add(time.Minute), at.Add(2*time.Minute), at.Add(time.Hour)
+	gone := map[string]any{"conversation_id": "gone", "start": end, "end": end.Add(15 * time.Second)}
+	for _, c := range []struct {
+		name                         string
+		recorded, claimed, byTheCard bool
+		lines                        int
+		from                         time.Time
+	}{
+		{"no recording", false, false, true, 1, written},
+		{"its time, named by the card", true, true, true, 1, read},
+		{"its time, named by the recording", true, true, false, 1, written},
+		{"a legacy card that names it", true, false, true, 0, written},
+		{"a legacy card whose recording names it", true, false, false, 2, written},
+	} {
+		recording := map[string]any{"id": "r0", "recording": true, "claims": []any{}, "$written": read}
+		card := readmodel.Row{"id": "c", "started_at": at, "finished_at": end, "updated_at": written, "transcript_segments": []any{
+			map[string]any{"id": "line", "start": 20.0, "end": 25.0, "text": "Synthetic."},
+			map[string]any{"id": "word", "start": 60.0, "end": 60.0, "text": "Synthetic."}}}
+		if c.recorded {
+			card["v3_recording_ids"] = []any{"r0"}
+		}
+		if c.claimed {
+			recording["claims"] = []any{map[string]any{"conversation_id": "c", "start": at, "end": end}}
+		}
+		if c.byTheCard {
+			card["v3_beside_unmarked"] = []any{gone}
+		} else {
+			recording["deleted_spans"] = []any{gone}
+		}
+		docs := map[string]map[string]any{"conversations/r0": recording, "": {"created_at": at.Add(-time.Hour)}}
+		shown, _, err := New(&memory{docs: docs}, owner).Project(card)
+		if hidden := errors.Is(err, ErrHidden); hidden != (c.lines == 0) || err != nil && !hidden {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if lines := as[[]any](shown["transcript_segments"]); len(lines) != c.lines {
+			t.Errorf("%s: %v", c.name, lines)
+		}
+		if from := as[time.Time](shown["updated_at"]); c.lines == 1 && !from.Equal(c.from) {
+			t.Errorf("%s: from %v", c.name, from)
+		}
+	}
+}
+
 // TestUnreadIsNeverShown fails each read a card needs, one at a time: the answer is always
 // ErrUnread, never the card and never Python's 404, which a phone takes as a deleted conversation.
 func TestUnreadIsNeverShown(t *testing.T) {
