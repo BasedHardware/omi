@@ -769,6 +769,51 @@ void main() {
     expect(host.conversations.keys, contains('unseen'));
   });
 
+  for (final outcome in ['end', 'failed', 'missing advance', 'missing more']) {
+    test('Siri resumes a verified conversation prefix before pruning: $outcome', () async {
+      final host = _SnapshotHost();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      host.conversations['unseen'] =
+          SiriConversation(id: 'unseen', title: 'Keep', summary: 'Private', startedAtMs: now, updatedAtMs: now);
+      final requests = <ApiRequest>[];
+      final api = ConversationApi(
+          baseUrl: 'http://localhost/',
+          send: (request) async {
+            requests.add(request);
+            if (requests.length == 1) {
+              return http.Response('[]', 200, headers: {
+                'x-omi-list-truncated': 'true',
+                if (outcome != 'missing advance') 'x-omi-conversation-page-size': '512',
+                if (outcome != 'missing more') 'x-omi-has-more': 'true',
+                'x-omi-next-cursor': 'opaque',
+              });
+            }
+            if (requests.length == 2) return http.Response('', 429);
+            return outcome == 'end'
+                ? http.Response('[]', 200, headers: {'x-omi-has-more': 'false'})
+                : http.Response('', 503);
+          });
+      final siri = SiriIntegration.forTest(host, 'siri-fetch-owner',
+          conversationApi: api,
+          taskPageFetcher: ({required limit, required offset, required completed}) async =>
+              const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false)),
+          memoryPageFetcher: ({required limit, required offset, cursor}) async => const GetMemoriesResult([], true),
+          delay: (_) async {});
+
+      await siri.refreshOwnerWideIndex();
+      expect(requests.first.headers['X-Omi-List-Resume'], '1');
+      final positions = requests.map((request) {
+        final query = Uri.parse(request.url).queryParameters;
+        return (query['offset'], query['cursor']);
+      });
+      expect(positions, [
+        ('0', null),
+        if (!outcome.startsWith('missing')) ...[('512', 'opaque'), ('512', 'opaque')],
+      ]);
+      expect(host.conversations.containsKey('unseen'), outcome != 'end');
+    });
+  }
+
   test('typed list APIs preserve server truncation headers for safe reconciliation', () async {
     const headers = {'x-omi-list-truncated': 'true'};
     final conversations = await ConversationApi(

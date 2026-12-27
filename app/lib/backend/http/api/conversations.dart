@@ -924,6 +924,7 @@ class ConversationApi {
   final ApiSend? _send;
 
   Future<ApiResult<List<ServerConversation>>> list({
+    bool acceptVerifiedPrefix = false,
     bool acceptHomeListTranscriptEvidence = false,
     int limit = 50,
     int offset = 0,
@@ -940,6 +941,7 @@ class ConversationApi {
     String? homeMode,
   }) =>
       _listHomeConversations(this,
+          acceptVerifiedPrefix: acceptVerifiedPrefix,
           acceptHomeListTranscriptEvidence: acceptHomeListTranscriptEvidence,
           limit: limit,
           offset: offset,

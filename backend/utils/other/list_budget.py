@@ -189,6 +189,7 @@ class ListReadBudget:
         self._list_markers: tuple[int, int | None] = (0, None)
         self.visibility_pending = False
         self.large_conversation_page = False
+        self.require_full_conversation_page = False
         self.standard_conversation_page = False
         self.used_deadline_queries = False
         self.strict_documents = strict_documents
