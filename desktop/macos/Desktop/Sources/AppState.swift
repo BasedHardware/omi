@@ -649,6 +649,8 @@ class AppState: ObservableObject {
   /// Tests only: replaces the on-device re-arm (fresh Parakeet + CoreAudio
   /// rebuild) during conversation rotation, so a stop can land in that await.
   var localRotationRearmOverrideForTesting: (@MainActor () async -> Void)?
+  /// Between two tries to cut a recording at the end of a login.
+  var waitBeforeNextCut: @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(100)) }
   /// True while a bridge-owned hermetic capture session is active (T2 E2E only).
   var automationCaptureTestSessionActive = false
   var currentBackendConversationId: String?

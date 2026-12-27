@@ -179,6 +179,7 @@ extension AuthService {
             defaults.set(isSignedIn, forKey: .authIsSignedIn)
             defaults.set(email, forKey: .authUserEmail)
             defaults.set(userId, forKey: .authUserId)
+            if isSignedIn, let userId { SignInHistory(defaults: defaults).noteSignedIn(userId) }
             defaults.synchronize()
             return true
           } ?? false

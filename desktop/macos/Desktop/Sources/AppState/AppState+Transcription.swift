@@ -661,6 +661,8 @@ extension AppState {
         recordSilentMicDiagnostic(detection: nil, phase: "armed_retry", result: "idle_meeting")
         armedMicrophoneRecovery.cancel()
       }
+    } else {
+      SignInHistory().markForRecording(listening: true)
     }
 
     guard meetingStateReady else {

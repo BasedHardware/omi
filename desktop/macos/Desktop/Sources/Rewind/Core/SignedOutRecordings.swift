@@ -78,21 +78,28 @@ struct SignedOutRecordings: Sendable {
   /// Runs on every open of the database, before anything else can read it, and again later in case
   /// something failed. Safe to repeat after a crash: the file has the same name every time, and the
   /// rows go only once it is on disk. One that cannot be moved is still never uploaded.
-  func setAside(from database: DatabasePool, includingRunning: Bool, history: SignInHistory = SignInHistory()) {
+  ///
+  /// `stopping` are the capture attempts whose last words are still being transcribed. They need
+  /// their row, so it goes with a later pass.
+  func setAside(
+    from database: DatabasePool, includingRunning: Bool, except stopping: Set<String>,
+    history: SignInHistory = SignInHistory()
+  ) {
     for id in ids where id.hasSuffix(Self.keptSuffix) {
       attempt("bring back") {
-        _ = try database.write { try restore(file(id), into: $0) }
-        try FileManager.default.removeItem(at: file(id))
+        let contents = try read(file(id))
+        _ = try database.write { try restore(contents, into: $0) }
+        try forget(file(id), in: database)
       }
     }
     let waiting = Self.waiting(history)
     var sessions: [Int64] = []
     attempt("find") {
       sessions = try database.read {
-        try Int64.fetchAll(
-          $0, sql: "SELECT id FROM transcription_sessions WHERE \(waiting.sql) AND (? OR status != 'recording')",
+        try TranscriptionSessionRecord.fetchAll(
+          $0, sql: "SELECT * FROM transcription_sessions WHERE \(waiting.sql) AND (? OR status != 'recording')",
           arguments: waiting.arguments + [includingRunning])
-      }
+      }.filter { !stopping.contains($0.captureAttemptId ?? "") }.compactMap(\.id)
     }
     for id in sessions {
       attempt("set aside") { try database.write { try setAside(session: id, $0) } }
@@ -137,30 +144,61 @@ struct SignedOutRecordings: Sendable {
     try handle.synchronize()
   }
 
+  private func read(_ file: URL) throws -> Contents {
+    try JSONDecoder().decode(Contents.self, from: Data(contentsOf: file))
+  }
+
   // MARK: - The answer
 
-  func delete(_ id: String) throws { try FileManager.default.removeItem(at: file(id)) }
+  func delete(_ id: String, in database: DatabasePool) async throws {
+    // Its row is still there when it could not be taken out after the file was written.
+    if let contents = try? read(file(id)) {
+      try await database.write { db in
+        if let left = try stored(contents, db)?.id { try TranscriptionSessionRecord.deleteOne(db, key: left) }
+      }
+    }
+    try FileManager.default.removeItem(at: file(id))
+  }
 
   /// The recording's new row. The answer is on disk first, so a crash cannot ask again.
   func keep(_ id: String, in database: DatabasePool) async throws -> TranscriptionSessionRecord? {
+    let contents = try read(file(id))
     let kept = file(id + Self.keptSuffix)
     try FileManager.default.moveItem(at: file(id), to: kept)
+    let record: TranscriptionSessionRecord?
     do {
-      let record = try await database.write { try restore(kept, into: $0) }
-      try FileManager.default.removeItem(at: kept)
-      return record
+      record = try await database.write { try restore(contents, into: $0) }
     } catch {
       try? FileManager.default.moveItem(at: kept, to: file(id))
       throw error
     }
+    // `setAside` may have done all of this meanwhile, and takes care of a file that stays.
+    attempt("finish keeping") { try forget(kept, in: database) }
+    return record
   }
 
-  private func restore(_ file: URL, into db: Database) throws -> TranscriptionSessionRecord? {
-    var contents = try JSONDecoder().decode(Contents.self, from: Data(contentsOf: file))
-    let known = try TranscriptionSessionRecord.fetchOne(
-      db, sql: "SELECT * FROM transcription_sessions WHERE clientConversationId = ?",
-      arguments: [contents.session["clientConversationId"]])
-    if let known { return known }
+  /// The row must survive a power loss before its file may go.
+  private func forget(_ kept: URL, in database: DatabasePool) throws {
+    guard FileManager.default.fileExists(atPath: kept.path) else { return }
+    let busy = try database.writeWithoutTransaction { try Int.fetchOne($0, sql: "PRAGMA wal_checkpoint(FULL)") }
+    guard busy == 0 else { throw DatabaseError(resultCode: .SQLITE_BUSY) }
+    try FileManager.default.removeItem(at: kept)
+  }
+
+  /// The recording's row, if the database has it: the old one, or the one it came back as.
+  private func stored(_ contents: Contents, _ db: Database) throws -> TranscriptionSessionRecord? {
+    try TranscriptionSessionRecord.fetchOne(
+      db, sql: "SELECT * FROM transcription_sessions WHERE clientConversationId = ? OR (id = ? AND startedAt = ?)",
+      arguments: [contents.session["clientConversationId"], contents.session["id"], contents.session["startedAt"]])
+  }
+
+  private func restore(_ kept: Contents, into db: Database) throws -> TranscriptionSessionRecord? {
+    if var record = try stored(kept, db) {
+      record.signedOutStretch = Self.answered
+      try record.update(db)
+      return record
+    }
+    var contents = kept
     contents.session["signedOutStretch"] = .text(Self.answered)
     if contents.session["status"] != .text(TranscriptionSessionStatus.recording.rawValue) {
       contents.session["status"] = .text(TranscriptionSessionStatus.pendingUpload.rawValue)
@@ -260,7 +298,8 @@ extension TranscriptionStorage {
   /// An account can come back without its database being opened again.
   func setAsideSignedOutRecordings() async throws {
     let database = try await ensureInitialized()
-    await RewindDatabase.shared.signedOutRecordings()?.setAside(from: database, includingRunning: false)
+    await RewindDatabase.shared.signedOutRecordings()?.setAside(
+      from: database, includingRunning: false, except: AppState.pendingCaptureStops)
   }
 
   func signedOutRecordings() async throws -> [SignedOutRecordings.Item] {
@@ -269,8 +308,8 @@ extension TranscriptionStorage {
   }
 
   func deleteSignedOutRecording(_ id: String) async throws {
-    _ = try await ensureInitialized()
-    try await RewindDatabase.shared.signedOutRecordings()?.delete(id)
+    let database = try await ensureInitialized()
+    try await RewindDatabase.shared.signedOutRecordings()?.delete(id, in: database)
   }
 
   /// Put the recording back; from here on it is saved like any other. Returns its row.

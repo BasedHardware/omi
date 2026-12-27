@@ -12,11 +12,12 @@ struct SignInHistory {
     var to: Date?
   }
 
-  private struct State: Codable {
+  private struct State: Codable, Equatable {
     /// The account that is or was signed in last.
     var owner: String?
     /// Since nobody is signed in.
     var open: Stretch?
+    /// The microphone was on during it.
     var openHasRecording = false
     /// Ended by the account that was signed in before.
     var settled: [String] = []
@@ -51,13 +52,16 @@ struct SignInHistory {
 
   private func change(_ edit: (inout State) -> Void) {
     Self.lock.withLock {
-      var state = state
-      edit(&state)
-      defaults.set(try? JSONEncoder().encode(state), forKey: .signInHistory)
+      let old = state
+      var new = old
+      edit(&new)
+      guard new != old else { return }
+      defaults.set(try? JSONEncoder().encode(new), forKey: .signInHistory)
     }
   }
 
-  /// Runs before the new session itself is stored, so nothing is uploaded before it is known.
+  /// Runs before the new session itself is stored, so nothing is uploaded before it is known, and
+  /// once more after it, for a recording that started in between.
   func noteSignedIn(_ ownerID: String, at date: Date = Date()) {
     change { $0.signIn(ownerID, at: date) }
   }
@@ -70,15 +74,16 @@ struct SignInHistory {
     }
   }
 
-  /// The mark for a recording that starts now; nil while an account is signed in.
+  /// The mark for a recording that is open now; nil while an account is signed in. An open one may
+  /// still be waiting for a meeting with the microphone off.
   @discardableResult
-  func markForRecording(at date: Date = Date()) -> String? {
-    guard !defaults.bool(forKey: .authIsSignedIn) else { return nil }
+  func markForRecording(listening: Bool = false, at date: Date = Date()) -> String? {
     var mark: String?
     change {
+      guard !defaults.bool(forKey: .authIsSignedIn) else { return }
       let stretch = $0.open ?? Stretch(id: UUID().uuidString, from: date)
       $0.open = stretch
-      $0.openHasRecording = true
+      if listening { $0.openHasRecording = true }
       mark = stretch.id
     }
     return mark

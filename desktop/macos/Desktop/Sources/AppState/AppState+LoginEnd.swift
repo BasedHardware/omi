@@ -30,7 +30,7 @@ extension AppState {
       }
       return
     }
-    SignInHistory().markForRecording()
+    SignInHistory().markForRecording(listening: isLiveCapturing)
     // A rotation that is already running may have opened the next row while still signed in. What
     // stays in one row is not lost: `SignedOutRecordings.waiting` sees that it goes on for longer.
     for _ in 0..<50 {
@@ -39,7 +39,7 @@ extension AppState {
         case .busy = await finishConversation(
           finalizationReason: .sessionEnded, allowEmptyRotation: true, finishedAt: Date())
       else { return }
-      try? await Task.sleep(for: .milliseconds(100))
+      await waitBeforeNextCut()
     }
   }
 }

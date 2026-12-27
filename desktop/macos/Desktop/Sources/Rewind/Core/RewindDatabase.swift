@@ -494,6 +494,7 @@ actor RewindDatabase {
       }
     }
 
+    let stopping = await AppState.pendingCaptureStops
     guard initGeneration == expectedGeneration,
       targetUserId() == expectedUserId
     else {
@@ -533,7 +534,7 @@ actor RewindDatabase {
     }
 
     // Before anything else can read them.
-    SignedOutRecordings(ownerDirectory: omiDir).setAside(from: activeQueue, includingRunning: true)
+    SignedOutRecordings(ownerDirectory: omiDir).setAside(from: activeQueue, includingRunning: true, except: stopping)
 
     dbQueue = activeQueue
     // Bump the pool epoch on every (re)open so storage actors that cached the
