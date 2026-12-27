@@ -5,9 +5,6 @@ persistent memory and knowledge graph your AI agents share (Claude, Cursor,
 Daebot, the MIND app). Each conversation becomes a private MIND entry with its
 summary, action items and transcript, so any MIND-connected agent can recall it later.
 
-Don't want to host anything? Use the hosted app at
-https://omi-mind.vercel.app ([source](https://github.com/theastraway/omi-mind)).
-
 ## Features
 
 - Memory-creation trigger: one MIND entry per Omi conversation
