@@ -1098,46 +1098,42 @@ def get_action_items(
     cursor: Optional[str] = None,
     updated_since: Optional[str] = None,
     uid: str = Depends(get_uid_with_mcp_action_items_read),
+    request: Request = None,
 ):
     logger.info(f"get_action_items {uid} completed={completed} limit={limit} offset={offset}")
     limit = max(1, min(limit, 500))
     offset = max(0, offset)
 
-    if updated_since is not None:
-        sync_since = _parse_updated_since(updated_since)
+    sync_since = _parse_updated_since(updated_since)
+    if sync_since is not None:
         if completed is not None or due_start_date is not None or due_end_date is not None:
             raise HTTPException(
-                status_code=400,
-                detail="completed/due-date filters are not supported with updated_since.",
+                status_code=400, detail="completed/due-date filters are not supported with updated_since."
             )
         if offset != 0:
             raise HTTPException(status_code=400, detail="offset is not supported with updated_since; use cursor.")
-        try:
-            items, next_cursor = mcp_action_item_handlers.action_items_sync_page_core(
-                uid,
-                updated_since=sync_since,
-                limit=limit,
-                cursor_token=cursor,
-                cursor_kind="rest_get_action_items",
-            )
-        except ToolExecutionError as e:
-            raise _http_error_from_tool_error(e)
-        _next_cursor_header(response, next_cursor)
-        return _validate_simple_action_items(items, uid)
 
+    budget = list_read_budget_for_request(request, route='mcp_action_items', owner_uid=uid)
+    page = dict(limit=limit, cursor_token=cursor, cursor_kind="rest_get_action_items", budget=budget)
     try:
-        items, next_cursor = mcp_action_item_handlers.action_items_list_page_core(
-            uid,
-            completed=completed,
-            due_start=due_start_date,
-            due_end=due_end_date,
-            limit=limit,
-            offset=offset,
-            cursor_token=cursor,
-            cursor_kind="rest_get_action_items",
-        )
+        if sync_since is not None:
+            items, next_cursor = mcp_action_item_handlers.action_items_sync_page_core(
+                uid, updated_since=sync_since, **page
+            )
+        else:
+            items, next_cursor = mcp_action_item_handlers.action_items_list_page_core(
+                uid, completed=completed, due_start=due_start_date, due_end=due_end_date, offset=offset, **page
+            )
+    except (DeadlineExceeded, ListReadBudgetExhausted, ConversationMarkersUnavailable):
+        budget.mark_partial()
+        raise _http_error_from_tool_error(mcp_action_item_handlers.action_items_unavailable()) from None
     except ToolExecutionError as e:
-        raise _http_error_from_tool_error(e)
+        error = _http_error_from_tool_error(e)
+        if error.status_code == 503:
+            budget.mark_partial()
+        raise error from e
+    finally:
+        finish_list_budget(response, budget)
     _next_cursor_header(response, next_cursor)
     return _validate_simple_action_items(items, uid)
 
