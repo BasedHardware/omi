@@ -64,12 +64,22 @@ async def test_failed_check(records, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('malformed', ['a/b', ''])
-async def test_a_malformed_id_skips_only_its_own_row(records, monkeypatch, malformed):
-    monkeypatch.setattr(search, 'keyword_search_conversation_ids', lambda **kw: ['ok', malformed, 'fine'])
-    result = await search.OwnerSearch('owner').search(Search(query='Synthetic', collections=['conversations']))
-    assert [item['ref'] for item in result['results']] == ['conversations/ok', 'conversations/fine']
-    assert records == [['ok', 'fine']]
+@pytest.mark.parametrize('malformed', ['a/b', '', 'ok#part/b'])
+async def test_a_malformed_id_is_dropped_from_its_page(records, monkeypatch, malformed):
+    monkeypatch.setattr(search, 'keyword_search_conversation_ids', lambda **kw: [malformed, 'fine', malformed])
+    result = await search.OwnerSearch('owner').search(Search(query='Synthetic', collections=['conversations'], limit=3))
+    assert [item['ref'] for item in result['results']] == ['conversations/fine']
+    assert records == [['fine']]
+    assert result['cursors'] == {'conversations': 'lexical:2'}
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_id_is_not_left_for_later(records, monkeypatch):
+    monkeypatch.setattr(search, 'keyword_search_conversation_ids', lambda **kw: ['ok', 'a/b'])
+    result = await search.OwnerSearch('owner').search(Search(query='Synthetic', collections=['conversations'], limit=1))
+    assert [item['ref'] for item in result['results']] == ['conversations/ok']
+    assert result['skipped_refs'] == [] and not result['truncated']
+    assert result['cursors'] == {'conversations': 'lexical:2'}
 
 
 @pytest.mark.parametrize('cause', [ListReadBudgetExhausted('documents'), DeadlineExceeded('slow'), TimeoutError()])

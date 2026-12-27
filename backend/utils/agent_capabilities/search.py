@@ -123,8 +123,7 @@ class OwnerSearch:
         return await run_blocking(db_executor, dream_reads.read_record, self.uid, base_ref(ref))
 
     async def _marked(self, collection, ids):
-        """The IDs with a delete record, and those known to have none. A malformed ID is in neither."""
-        ids = [key for key in ids if key and '/' not in key]
+        """The IDs with a delete record, and those known to have none."""
         if collection != 'conversations' or not ids:
             return set(), set()
         marked = await run_blocking(db_executor, conversation_markers.deleted_ids, self.uid, ids, batch_get=True)
@@ -190,7 +189,7 @@ class OwnerSearch:
                         start_date=int(request.start.timestamp()) if request.start else None,
                         end_date=int(request.end.timestamp()) if request.end else None,
                     )
-                    refs = ['conversations/' + key for key in ids]
+                    refs = ['conversations/' + key for key in ids if key and '/' not in key]
                     # Ranked recall orders one pool of MAX_POOL per search; no page exists past it.
                     ranked = lexical_recall_enabled() and bool(plan_query(query))
                     if len(ids) >= request.limit and not (ranked and page * request.limit >= MAX_POOL):
@@ -208,7 +207,7 @@ class OwnerSearch:
                         starts_at=int(request.start.timestamp()) if request.start else None,
                         ends_at=int(request.end.timestamp()) if request.end else None,
                     )
-                    refs = ['conversations/' + key for key in ids]
+                    refs = ['conversations/' + key for key in ids if key and '/' not in key]
                 elif collection == 'memory_items' and query and request.mode == 'semantic':
                     counts['embedding_token_upper_bound'] += len(query.encode()) * 6
                     with track_search_coverage() as coverage:
