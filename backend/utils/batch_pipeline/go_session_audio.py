@@ -317,6 +317,11 @@ def _missing(audio_uri: str) -> str:
 def _save_piece(save: 'Save', piece: dict) -> str:
     """What happened to one piece: a member of ``SETTLED``, ``failed`` or a refusal by the owner."""
     start, end, key = piece['capture_start'], piece['capture_end'], piece['key']
+
+    def created(blob: Any) -> None:
+        save.unchecked.append((key, blob))
+        save.unsettled.append((key, blob))
+
     if not piece['segments']:
         return 'no_words'
     retained = piece_audio.retained_segments(save.row, save.segments, start, end, f'final:batch:{key}')
@@ -349,7 +354,6 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         if save.obligation is None and not save.settle({}):
             return 'left_out'
         save.owe()
-        created = lambda blob: [written.append((key, blob)) for written in (save.unchecked, save.unsettled)]
         results = [save.store(at, pcm, created) for at, pcm in cuts]
     except Exception as error:
         if transient(error):
