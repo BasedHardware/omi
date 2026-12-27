@@ -4,7 +4,7 @@ import asyncio
 import json
 import zlib
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 import httpx
 import pytest
@@ -12,11 +12,13 @@ from google.api_core.exceptions import ServiceUnavailable
 
 from database import conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable, InvalidConversationReference
+from database.review_store import ReviewConflict
 from database.transcript_pointer import MultipartPointerReadExpired
 from tests.unit.test_integration_deleted_pieces import _claim
 from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
 from tests.unit.test_share_email_reader_rule import CUT, UNCUT, _said, cards, unreadable  # noqa: F401
 from utils import app_integrations, webhooks
+from utils.agent_capabilities import transcripts
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations import outgoing
 from utils.conversations.outgoing import as_sent
@@ -85,13 +87,21 @@ def _becomes(field, value):
 # Its owner, a repair or a failure took it back.
 TAKEN_BACK = [
     _becomes('discarded', True),
+    _becomes('recording', True),
     _becomes('home_hidden', True),
     _becomes('v3_quiet_repair', True),
     _becomes('status', 'failed'),
     _becomes('data_protection_level', 'private'),
     _becomes('processing_tier', 'historical'),
 ]
-NOTHING = [_delete_whole, _delete_a_source_of_whole, _lock_whole, _lose_the_recording, *TAKEN_BACK]
+NOTHING = [
+    _delete_whole,
+    _delete_a_source_of_whole,
+    _lock_whole,
+    _lose_the_recording,
+    _becomes('deleted', True),
+    *TAKEN_BACK,
+]
 
 
 def test_a_conversation_nothing_was_taken_from_is_sent_whole(made):
@@ -104,6 +114,20 @@ def test_words_that_were_taken_out_of_the_stored_card_itself_are_not_sent(made, 
     left = [{'start': 1, 'end': 2, 'is_user': True, 'text': 'retained'}]
     store._rows['whole']['transcript_segments'] = zlib.compress(json.dumps(left).encode())
     assert _said(as_sent(UID, conversation))[-1] == ['retained']
+
+
+def test_words_that_their_owner_corrected_are_not_sent_as_they_were(made, store, monkeypatch):
+    first, *others = UNCUT[-1]
+    line = {'segment_id': 'a', 'segment_index': 0, 'start': 0, 'kind': 'transcript', 'undone': False}
+    entry = {**line, 'before': first, 'after': 'corrected'}
+    store._rows['whole']['has_transcript_corrections'] = True
+    load = Mock(return_value=[entry])
+    monkeypatch.setattr(transcripts, 'load_entries', load)
+    conversation = made()
+    assert _said(as_sent(UID, conversation))[-1] == ['corrected', *others]
+    for load.side_effect in (ServiceUnavailable('synthetic'), ReviewConflict('synthetic')):
+        with pytest.raises(ConversationMarkersUnavailable):
+            as_sent(UID, conversation)
 
 
 def test_a_cut_conversation_is_sent_without_the_deleted_words(made):

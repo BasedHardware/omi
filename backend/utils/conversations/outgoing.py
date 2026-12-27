@@ -24,6 +24,8 @@ MAX_DOCUMENTS = 10_000
 # A conversation that became one of these while its send waited is announced to nobody.
 _TAKEN_BACK = (
     ('discarded', True),
+    ('deleted', True),
+    ('recording', True),
     ('home_hidden', True),
     ('v3_quiet_repair', True),
     ('status', 'failed'),
@@ -57,9 +59,16 @@ def stored_row(uid: str, conversation_id: str) -> dict[str, Any] | None:
     """The stored conversation with all of its words, or ConversationMarkersUnavailable. None: there is none."""
     with ask_again_if_unread():
         row = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
-    if row is not None and row.pop('_recovery_transcript_decoded', None) is False:
+    if row is None:
+        return None
+    if row.pop('_recovery_transcript_decoded', None) is False:
         # The reader gives such a row without its lines, as if nothing had been said.
         raise ConversationMarkersUnavailable('Conversation undecodable')
+    if row.get('has_transcript_corrections') and any(
+        'original_text' not in line for line in row.get('transcript_segments') or []
+    ):
+        # The reader could not apply them, and shows the words its owner has corrected.
+        raise ConversationMarkersUnavailable('Corrections unreadable')
     return row
 
 

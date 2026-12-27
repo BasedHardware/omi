@@ -8,6 +8,7 @@ persona regeneration, with its LLM calls, inside one of their own days.
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import fakeredis
 import pytest
 
 from database import redis_db
@@ -71,3 +72,18 @@ def test_the_ttl_is_never_zero_or_negative(ttl, monkeypatch):
     redis_db.set_persona_update_timestamp('uid_1', kiritimati)
 
     assert ttl['ttl'] >= 1
+
+
+def test_a_refresh_that_failed_frees_only_the_gate_it_closed(monkeypatch):
+    server = fakeredis.FakeServer()
+    monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis(server=server))
+    monkeypatch.setattr(redis_db, 'request_deadline_redis_client', lambda: fakeredis.FakeRedis(server=server))
+    failed = redis_db.set_persona_update_timestamp('uid_1')
+    redis_db.clear_persona_update_timestamp('uid_1')
+    rebuilt = redis_db.set_persona_update_timestamp('uid_1')
+
+    redis_db.clear_persona_update_timestamp('uid_1', failed)
+    assert not redis_db.can_update_persona('uid_1')
+
+    redis_db.clear_persona_update_timestamp('uid_1', rebuilt)
+    assert redis_db.can_update_persona('uid_1')
