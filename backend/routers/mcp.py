@@ -53,7 +53,7 @@ from dependencies import (
 )
 from database.person_aliases import normalized_person_alias
 from utils.other.endpoints import with_rate_limit, with_rate_limit_context
-from utils.log_sanitizer import sanitize_pii
+from utils.log_sanitizer import describe_error, sanitize_pii
 from utils.memory.product_authorization import (
     ProductAuthorizationContext,
     authorize_memory_external_default_memory_read,
@@ -735,7 +735,9 @@ def _card_list_payload(page: List[Dict[str, Any]], zone: Any) -> List[SimpleConv
         try:
             valid_conversations.append(SimpleConversation.model_validate(card))
         except Exception as e:  # noqa: BLE001 - one bad record must not 500 the page
-            logger.warning(f"Skipping malformed conversation {conv.get('id', 'unknown')} in MCP list: {e}")
+            logger.warning(
+                f"Skipping malformed conversation {conv.get('id', 'unknown')} in MCP list: {describe_error(e)}"
+            )
     return [
         SimpleConversation.model_validate(localize_timestamps(conv.model_dump(), zone)) for conv in valid_conversations
     ]
@@ -872,7 +874,9 @@ def _conversations_with_transcripts(
         try:
             model = ListedConversationWithTranscript.model_validate(card)
         except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
-            logger.warning(f"Skipping malformed conversation {conv.get('id', 'unknown')} in MCP list: {e}")
+            logger.warning(
+                f"Skipping malformed conversation {conv.get('id', 'unknown')} in MCP list: {describe_error(e)}"
+            )
             continue
         # Same localize-then-revalidate step as the card list, then pydantic's JSON form,
         # so timestamps serialize exactly as they do without include_transcript.
@@ -963,7 +967,9 @@ def search_conversations(
         try:
             valid.append(SimpleConversation.model_validate(card))
         except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
-            logger.warning(f"Skipping malformed conversation {card.get('id', 'unknown')} in MCP search: {e}")
+            logger.warning(
+                f"Skipping malformed conversation {card.get('id', 'unknown')} in MCP search: {describe_error(e)}"
+            )
     return [SimpleConversation.model_validate(localize_timestamps(conv.model_dump(), zone)) for conv in valid]
 
 
@@ -1040,7 +1046,7 @@ def _conversation_detail_payload(uid: str, conversation_id: str, budget: ListRea
     try:
         return FullConversation.model_validate(payload)
     except Exception as e:  # noqa: BLE001 - malformed legacy record must not 500
-        logger.warning(f"Conversation {conversation_id} failed MCP response validation: {e}")
+        logger.warning(f"Conversation {conversation_id} failed MCP response validation: {describe_error(e)}")
         raise HTTPException(status_code=404, detail="Conversation not found")
 
 
@@ -1082,7 +1088,7 @@ def _validate_simple_action_items(items: Sequence[Any], uid: str) -> List[dict]:
                 valid_items.append(item.model_dump())
         except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
             item_id = item.get("id") if isinstance(item, dict) else getattr(item, "id", "unknown")
-            logger.warning(f"Skipping malformed action item {item_id} for uid {uid}: {e}")
+            logger.warning(f"Skipping malformed action item {item_id} for uid {uid}: {describe_error(e)}")
             continue
     return valid_items
 
@@ -1375,7 +1381,7 @@ def get_people(uid: str = Depends(get_uid_with_mcp_people_read)):
                 valid_people.append(person.model_dump())
         except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
             person_id = person.get("id") if isinstance(person, dict) else getattr(person, "id", "unknown")
-            logger.warning(f"Skipping malformed person {person_id} for uid {uid}: {e}")
+            logger.warning(f"Skipping malformed person {person_id} for uid {uid}: {describe_error(e)}")
             continue
     return valid_people
 

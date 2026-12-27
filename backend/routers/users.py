@@ -178,7 +178,7 @@ from database.speaker_evidence_verification import observe_sweep
 from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
 from utils.hidden_paywall_signups import start_hidden_signup_check
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
-from utils.log_sanitizer import sanitize
+from utils.log_sanitizer import describe_error, sanitize
 from utils.llm.followup import followup_question_prompt
 from utils.notifications import send_notification, send_training_data_submitted_notification
 from utils.llm.external_integrations import generate_comprehensive_daily_summary
@@ -533,7 +533,9 @@ def set_user_geolocation(geolocation: GeolocationInput, uid: str = Depends(auth.
 
             cache_user_geolocation(uid, validated_geolocation.model_dump())
         except Exception as e:
-            logger.error(f"Error processing geolocation update, caching new location anyway. Error: {e}")
+            logger.error(
+                f"Error processing geolocation update, caching new location anyway. Error: {describe_error(e)}"
+            )
             cache_user_geolocation(uid, validated_geolocation.model_dump())
     else:
         # No previous location, so cache the new one

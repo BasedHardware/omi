@@ -88,6 +88,13 @@ def sanitize_validation_error(error: _ValidationErrorLike) -> str:
     return sanitize(json.dumps(safe_errors, default=str))
 
 
+def describe_error(error: BaseException) -> str:
+    """Name an error for a log line. A validation error keeps its field names, never the values it refused."""
+    if isinstance(error, ValueError) and callable(getattr(error, 'errors', None)):
+        return sanitize_validation_error(cast(_ValidationErrorLike, error))
+    return f'{type(error).__name__}: {sanitize(error)}'
+
+
 _PROVIDER_DIAGNOSTIC_PHRASES = (
     'organization_balance_exhausted',
     'organization_monthly_budget_exhausted',

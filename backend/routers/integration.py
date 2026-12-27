@@ -42,6 +42,7 @@ from utils.conversations.process_conversation import process_conversation
 from utils.conversations.search import search_conversations
 from utils.other.endpoints import check_rate_limit_inline
 from utils.executors import run_blocking, db_executor, postprocess_executor, critical_executor
+from utils.log_sanitizer import describe_error
 import logging
 
 logger = logging.getLogger(__name__)
@@ -279,7 +280,7 @@ def get_memories_via_integration(
             exposed = truncate_locked_memory_preview(memory)
             memory_items.append(integration_models.MemoryItem(**exposed.model_dump(mode='json')))
         except Exception as e:  # noqa: BLE001 - intentional broad catch: skip any malformed record
-            logger.error(f"Error parsing memory {getattr(memory, 'id', None)}: {str(e)}")
+            logger.error(f"Error parsing memory {getattr(memory, 'id', None)}: {describe_error(e)}")
             continue
 
     return {"memories": memory_items}
@@ -416,7 +417,7 @@ def get_conversations_via_integration(
             # Convert to dict with exclude_none=True to remove null values
             conversation_items.append(item)
         except Exception as e:
-            logger.error(f"Error parsing conversation {conv.get('id')}: {str(e)}")
+            logger.error(f"Error parsing conversation {conv.get('id')}: {describe_error(e)}")
             continue
 
     # Create response with exclude_none=True
@@ -553,7 +554,7 @@ def search_conversations_via_integration(
 
             conversation_items.append(item)
         except Exception as e:
-            logger.error(f"Error parsing conversation {conv.get('id')}: {str(e)}")
+            logger.error(f"Error parsing conversation {conv.get('id')}: {describe_error(e)}")
             continue
 
     # Create response with pagination info
@@ -753,7 +754,7 @@ def get_tasks_via_integration(
         except Exception as e:  # noqa: BLE001 - intentional broad catch: skip any malformed record
             # One malformed/legacy record must not 500 the whole page; skip it (mirrors the
             # conversation conversion guard in get_conversations_via_integration).
-            logger.error(f"Error parsing task {task_data.get('id')}: {str(e)}")
+            logger.error(f"Error parsing task {task_data.get('id')}: {describe_error(e)}")
             continue
 
     response = integration_models.TasksResponse(tasks=task_items)

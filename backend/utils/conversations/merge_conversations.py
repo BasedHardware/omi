@@ -40,6 +40,7 @@ from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from models.structured import Structured
+from utils.log_sanitizer import describe_error
 from utils.memory.memory_service import MemoryService
 from utils.metrics import OMI_SYNC_BRIDGE_AUDIO_COPY_TOTAL
 from utils.memory.retraction_scope import (
@@ -615,10 +616,10 @@ def perform_merge_async(
             if making_summary or isinstance(e, SkippedAudioNotCovered):
                 _release_stopped_merge(merge_job_id, merge_lease_epoch)
             return False
-        logger.error(f"Merge failed with exception: {e}")
+        logger.error(f"Merge failed with exception: {describe_error(e)}")
         import traceback
 
-        traceback.print_exc()
+        traceback.print_tb(e.__traceback__)
         _handle_merge_failure(
             uid,
             conversation_ids,

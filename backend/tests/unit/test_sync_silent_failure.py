@@ -828,6 +828,7 @@ class TestProcessSegmentReal:
         fakes['database.sync_ledger'].try_mark_sync_content_side_effect = MagicMock(return_value=True)
         fakes['utils.sync.content_id'].compute_sync_segment_id = MagicMock(return_value='segment-id')
         fakes['utils.log_sanitizer'].sanitize = lambda value: value
+        fakes['utils.log_sanitizer'].describe_error = lambda error: type(error).__name__
         fakes['utils.encryption'].encrypt = MagicMock()
         fakes['utils.encryption'].decrypt = MagicMock(
             side_effect=AssertionError('flag-off processing must not read held provider results')
@@ -1554,6 +1555,7 @@ class TestVoiceMessageRuntimeErrorHandling:
         fakes['utils.notifications'].send_client_displayed_notification_async = AsyncMock()
         fakes['utils.retrieval.graph'].execute_graph_chat_stream = MagicMock()
         fakes['utils.log_sanitizer'].sanitize = lambda v: v
+        fakes['utils.log_sanitizer'].describe_error = lambda error: type(error).__name__
         fakes['database.redis_db'].r = MagicMock()
         fakes['database.chat'].add_message = MagicMock()
         fakes['database.chat'].get_messages = MagicMock(return_value=[])

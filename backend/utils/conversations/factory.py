@@ -2,6 +2,7 @@ import logging
 from typing import Any, Callable, List, Mapping, Optional, Sequence, Union
 
 from models.conversation import Conversation
+from utils.log_sanitizer import describe_error
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,9 @@ def deserialize_conversations(
             if on_error is not None:
                 on_error(item, exc)
             else:
-                logger.warning(f"Skipping malformed conversation record during batch deserialization: {exc}")
+                logger.warning(
+                    f"Skipping malformed conversation record during batch deserialization: {describe_error(exc)}"
+                )
     return results
 
 
