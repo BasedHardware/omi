@@ -366,7 +366,7 @@ def test_folder_name_firestore_read_uses_budget_and_converts_deadline(monkeypatc
     budget = ListReadBudget(deadline_monotonic=time.monotonic() + 10)
 
     with pytest.raises(ListReadBudgetExhausted):
-        folders_db.FirestoreFolders('owner', firestore_client=client)._list_with_budget(budget=budget)
+        folders_db.FirestoreFolders('owner', firestore_client=client).list_with_budget(budget=budget)
 
     assert folder_query.stream.call_args.kwargs['timeout'] <= 10
     assert budget.exhaustion_reason == 'deadline'

@@ -222,15 +222,16 @@ class FirestoreFolders:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> Page[FolderEntity]:
-        return self._list_with_budget(limit=limit, cursor=cursor)
+        return self.list_with_budget(limit=limit, cursor=cursor)
 
-    def _list_with_budget(
+    def list_with_budget(
         self,
         *,
         limit: int | None = None,
         cursor: str | None = None,
         budget: ListReadBudget | None = None,
     ) -> Page[FolderEntity]:
+        """List folders with an optional request budget; not part of FoldersRepo."""
         if limit is not None and limit <= 0:
             raise ValueError('limit must be positive')
         # Keep the serving query shape; keyset filtering is over the existing ordered
@@ -657,7 +658,7 @@ def _rehome_folder_conversations(
 
 
 def get_folders(uid: str, *, firestore_client: Any = None, budget: ListReadBudget | None = None) -> list[FolderEntity]:
-    return FirestoreFolders(uid, firestore_client=firestore_client)._list_with_budget(budget=budget).items
+    return FirestoreFolders(uid, firestore_client=firestore_client).list_with_budget(budget=budget).items
 
 
 def get_folder(uid: str, folder_id: str, *, firestore_client: Any = None) -> FolderEntity | None:
