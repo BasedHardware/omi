@@ -28,6 +28,28 @@ class SelectorTest(unittest.TestCase):
                     self.assertEqual(selector.select(paths, []), '')
             build.assert_not_called()
 
+    def test_deletion_and_hold_files_remain_mandatory_even_for_an_unrelated_diff(self):
+        proofs = list(selector.inventory())
+        selected = selector.select(['README.md'], proofs).split(',')
+        for filename in (
+            'test_memory_outbox_erasure_firestore.py',
+            'test_account_deletion_recheck_firestore.py',
+            'test_audio_link_cleanup_emulator.py',
+            'test_bpp_generation_fence_emulator.py',
+            'test_go_queue_erase_marker.py',
+            'test_jobstore_production_copy_postgres.py',
+        ):
+            path = 'tests/integration/' + filename
+            [index] = [i for i, (_, files, _) in enumerate(proofs) if path in files]
+            self.assertIn(str(index), selected, filename)
+            command = proofs[index][2]
+            self.assertIn(path, command.split())
+            self.assertNotIn('-k', command.split())
+            if filename.endswith('_postgres.py'):
+                self.assertIn('OMI_REQUIRE_STORE_BACKENDS=emulator,postgres', command.split())
+                self.assertIn('-u OMI_TEST_POSTGRES_DSN', command)
+                self.assertIn('-u OMI_TEST_POSTGRES_IAM', command)
+
     def test_pushd_recordings(self):
         proofs = list(selector.inventory())
         index = str(next(i for i, (label, _, _) in enumerate(proofs) if label == 'pushd Python recordings'))

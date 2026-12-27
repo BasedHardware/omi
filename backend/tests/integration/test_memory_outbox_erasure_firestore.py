@@ -45,6 +45,9 @@ def test_reclaimed_projection_can_repair_during_irreversible_wipe(status, event_
     control.set({**_control(), "uid": uid})
     item.set({**_item(), "uid": uid})
     event.set({**_event(event_id, event_type=event_type), "uid": uid})
+    # The lease is checked against Firestore read_time, not the fixture date.
+    now = event.get().read_time
+    replacement_deliveries = []
     other_projection = ("other-owner", memory_id)
     projections = {other_projection}
 
@@ -74,9 +77,9 @@ def test_reclaimed_projection_can_repair_during_irreversible_wipe(status, event_
             uid=uid,
             config=CanonicalMemoryOutboxWorkerConfig(worker_id="replacement"),
             side_effects=adapters(write_projection),
-            now=NOW + timedelta(minutes=6),
+            now=now + timedelta(minutes=6),
         )
-        assert replacement["delivered_count"] == 1
+        replacement_deliveries.append(replacement["delivered_count"])
         projections.discard((uid, memory_id))
         wipe = db.batch()
         wipe.delete(item)
@@ -94,8 +97,10 @@ def test_reclaimed_projection_can_repair_during_irreversible_wipe(status, event_
         uid=uid,
         config=CanonicalMemoryOutboxWorkerConfig(worker_id="original"),
         side_effects=adapters(late_projection),
-        now=NOW,
+        now=now,
     )
+    # The worker turns exceptions inside the adapter into delivery failures.
+    assert replacement_deliveries == [1]
     assert result["delivered_count"] == 0
     assert result["ack_failed_count"] == 1
     assert projections == {other_projection}
@@ -153,17 +158,18 @@ def test_concurrent_graph_promotion_survives_grace_and_restoration(monkeypatch):
         monkeypatch.setattr(short_term_promotion, "_delete_atom_projection_and_citations", begin_grace_before_cleanup)
         monkeypatch.setattr(short_term_promotion, "delete_atom_keyword_doc", delete_keyword)
         monkeypatch.setattr(short_term_promotion, "sync_atom_keyword_index_for_item", write_keyword)
+        now = event.get().read_time
         config = CanonicalMemoryOutboxWorkerConfig(worker_id="projection-owner")
         side_effects = short_term_promotion._canonical_outbox_side_effects(db_client=db)
         result = run_canonical_memory_outbox_worker_tick(
-            db_client=db, uid=uid, config=config, side_effects=side_effects, now=NOW
+            db_client=db, uid=uid, config=config, side_effects=side_effects, now=now
         )
         assert result["deferred_for_deletion_grace_count"] == 1
         assert assertion.get().to_dict() == promoted_assertion
         assert node.get().to_dict()["memory_ids"] == ["mem-1"]
         marker.set({"wipe_status": "cancelled"})
         restored = run_canonical_memory_outbox_worker_tick(
-            db_client=db, uid=uid, config=config, side_effects=side_effects, now=NOW + timedelta(minutes=1)
+            db_client=db, uid=uid, config=config, side_effects=side_effects, now=now + timedelta(minutes=1)
         )
         assert restored["delivered_count"] == 1
         assert keywords == {(uid, "mem-1")}

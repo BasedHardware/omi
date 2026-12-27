@@ -94,7 +94,9 @@ proof_weight() {
     "record replay"*) echo 42 ;;
     "v3 multipart transcripts"*) echo 40 ;;
     "summary task recovery"*) echo 34 ;;
+    "audio link erasure"*) echo 29 ;;
     "LLM gateway idempotency"*) echo 19 ;;
+    "job-store deletion"* | "generation deletion fence"*) echo 11 ;;
     "v3 builder pass"*) echo 18 ;;
     "pull batch parity"*) echo 17 ;;
     "v3 Finish"*) echo 17 ;;
@@ -166,6 +168,22 @@ run_proof() {
 all_proofs() {
 # These require real transaction retries and the lifecycle network guard;
 # ordinary unit shards intentionally do not stand up emulator services.
+run_proof "memory outbox erasure" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_memory_outbox_erasure_firestore.py
+run_proof "account deletion recheck and holds" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_account_deletion_recheck_firestore.py
+run_proof "audio link erasure and holds" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_audio_link_cleanup_emulator.py
+run_proof "generation deletion fence and holds" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_bpp_generation_fence_emulator.py
+run_proof "Go queue erase marker" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_go_queue_erase_marker.py
+# The fixture starts a disposable Postgres on a private Unix socket. Never use an inherited database.
+run_proof "job-store deletion and held primary copies" \
+  env -u OMI_TEST_POSTGRES_IAM -u OMI_TEST_POSTGRES_DSN -u OMI_TEST_POSTGRES_ALLOW_REMOTE \
+    OMI_REQUIRE_STORE_BACKENDS=emulator,postgres \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_jobstore_production_copy_postgres.py
+
 run_proof "v3 Finish (bounded source query and concurrent window fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_finish_emulator.py
 run_proof "v3 multipart transcripts (atomic claims, bounded parts, and erasure)" \
