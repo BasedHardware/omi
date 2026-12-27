@@ -83,6 +83,8 @@
 {"method": "POST", "path": "/v2/agent/vm/stop-self", "python": "served", "records": null}
 {"method": "GET", "path": "/v2/desktop/prompts", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/dev/user/conversations", "python": "served", "records": null}
+{"method": "POST", "path": "/v1/mobile/device-diagnostics", "python": "served", "records": "get_current_user_uid"}
+{"method": "PUT", "path": "/v1/users/release-channel", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/metrics", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/flags", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/frame-requests/temporary/{request_id}/image", "python": "served", "records": "get_current_user_uid"}
@@ -105,6 +107,9 @@
 {"method": "GET", "path": "/v1/users/me/paywall", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/me/trial", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/me/usage", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/admin/fair-use/case/{case_ref}", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/admin/fair-use/flagged", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/fair-use/status", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/folders/{folder_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/folders", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/folders/{folder_id}", "python": "served", "records": "get_current_user_uid"}

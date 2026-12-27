@@ -302,6 +302,12 @@ async def sweep(_retry: int = Depends(verify_cloud_tasks_oidc)):
     return {'enqueued': enqueued, 'backfill_started': await _start_planned()}
 
 
+@router.post('/v1/conversations-v3/sweep-transcript-parts', include_in_schema=False)
+async def sweep_transcript_parts(_retry: int = Depends(verify_cloud_tasks_oidc)):
+    await recovery_sweep.sweep_transcript_parts()
+    return {'outcome': 'finished'}
+
+
 class BackfillRequest(BaseModel):
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
     run_id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9-]+$')

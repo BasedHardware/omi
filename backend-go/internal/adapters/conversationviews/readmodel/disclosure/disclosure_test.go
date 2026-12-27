@@ -95,9 +95,9 @@ func decoded(t *testing.T, v any) any {
 
 // memory is the owner's documents, with each read counted; read number fail does not answer.
 type memory struct {
-	docs        map[string]map[string]any
-	reads, fail int
-	err         error
+	docs              map[string]map[string]any
+	reads, fail, keys int
+	err               error
 }
 
 func (m *memory) next() error {
@@ -107,7 +107,13 @@ func (m *memory) next() error {
 	return nil
 }
 
+func (m *memory) HoldClear() (bool, error) {
+	m.keys++
+	return (docstore.DeletionState{Hold: m.docs["hold"]}).HoldClear(), m.next()
+}
+
 func (m *memory) Get(path []string, dst any) (bool, error) {
+	m.keys++
 	if err := m.next(); err != nil {
 		return false, err
 	}
@@ -126,6 +132,7 @@ func (m *memory) GetMany(collection string, ids []string) ([]docstore.Snapshot, 
 }
 
 func (m *memory) GetMasked(collection string, ids, fields []string) ([]docstore.Snapshot, error) {
+	m.keys += len(ids)
 	if err := m.next(); err != nil {
 		return nil, err
 	}
