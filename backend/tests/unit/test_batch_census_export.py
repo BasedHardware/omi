@@ -33,8 +33,6 @@ from database import batch_census_export
 from database.batch_census_export import StockSample, sample_entry
 from utils.observability import batch_census as metrics
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
 REPO = Path(__file__).resolve().parents[3]
 MONITORING = REPO / 'backend/charts/monitoring'
 GENERATOR = REPO / 'backend/scripts/generate_batch_census_alerts.py'
@@ -1438,7 +1436,7 @@ def test_census_series_survive_the_sync_scrape_and_ingestion_allowlist():
     assert queried
     assert queried <= set(json.loads((MONITORING / 'metric-inventory.prod.json').read_text())['declared_metrics'])
 
-    gmp = load_cloud_run_gmp(REPO / 'backend/deploy/cloud_run_gmp_sync.yaml')
+    gmp = yaml.safe_load((REPO / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
     keep = next(item for item in gmp['spec']['endpoints'][0]['metricRelabeling'] if item['action'] == 'keep')['regex']
     for name in queried:
         assert re.fullmatch(keep, name), f'{name} is dropped by the sync GMP keep rule'
@@ -1561,7 +1559,7 @@ def test_hourly_age_families_fit_both_backend_sync_profiles():
     import yaml
 
     for profile in ('cloud_run_gmp_backend_sync.yaml', 'cloud_run_gmp_sync.yaml'):
-        spec = load_cloud_run_gmp(REPO / 'backend/deploy' / profile)['spec']
+        spec = yaml.safe_load((REPO / 'backend/deploy' / profile).read_text())['spec']
         for name in (metrics.OLDER_UNITS._name, metrics.AGE_OBSERVED_AT._name):
             for rule in spec['endpoints'][0]['metricRelabeling']:
                 value = ';'.join(name if source == '__name__' else '' for source in rule['sourceLabels'])

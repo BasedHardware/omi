@@ -13,13 +13,12 @@ from pathlib import Path
 import re
 
 import pytest
+import yaml
 
 from config import reliability_experiments
 from database import conversations_v3 as store
 from tests.unit.test_conversations_v3_review import AT, builder, source
 from utils.conversations.v3 import outline, service
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 EXPERIMENT = 'outline_keep_stored'
 LATER = AT + timedelta(hours=1)
@@ -257,7 +256,7 @@ async def test_a_backfill_pass_never_keeps_unvisited_rows(builder, monkeypatch):
 
 @pytest.mark.parametrize('target', ['sync', 'backend_sync', 'backend_integration'])
 def test_outline_counters_survive_gmp_relabeling(target):
-    config = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / f'deploy/cloud_run_gmp_{target}.yaml')
+    config = yaml.safe_load((Path(__file__).resolve().parents[2] / f'deploy/cloud_run_gmp_{target}.yaml').read_text())
     keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
     for counter in (
         service.metrics.OUTLINE_REUSE,

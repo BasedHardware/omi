@@ -20,11 +20,10 @@ from pinecone.exceptions import (
 import pytest
 from prometheus_client import CollectorRegistry, Counter, generate_latest
 import urllib3.exceptions
+import yaml
 
 from database import pinecone_partition_index as adapter
 from database import pinecone_query_metrics as metrics
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 
 @pytest.fixture
@@ -431,7 +430,7 @@ def test_cloud_run_profiles_admit_meter_counters():
         'cloud_run_gmp_backend_integration.yaml',
     )
     for profile in profiles:
-        config = load_cloud_run_gmp(root / 'deploy' / profile)
+        config = yaml.safe_load((root / 'deploy' / profile).read_text())
         rules = config['spec']['endpoints'][0]['metricRelabeling']
         for name in names:
             assert all(

@@ -323,7 +323,7 @@ intake. Zero through ten minutes is fresh. Other sessions catch up. Each
 group gets 16 attempts, with unused slots available to the other group.
 Owners take turns within each group. At most four distinct sessions run at
 once. A failed attempt waits 30 seconds before this replica tries again, and
-the wait doubles with each failure in a row, to 15 minutes at most. Success or
+the wait doubles with each failure in a row, to 15 minutes at most (10 to 15, spread by session). Success or
 new text resets it. Retries run after first attempts, at most four a pass and
 the longest overdue first, so failing sessions add at most one attempt to a
 pass. A session another replica is publishing is skipped, not waited for.
@@ -408,6 +408,7 @@ not prove a transcript reached a conversation.
 | An idle class lends its slots and owners rotate | `TestPublishRotatesOwnersAndBorrowsVacancies` |
 | A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
 | Failures in a row back off from 30 seconds to 15 minutes; a missing conversation by its age | `TestPublicationDelayDoublesPerFailure` |
+| Sessions that fail together don't all retry in the same minute | `TestLongestPublicationWaitsSpread` |
 | New text ends a failure's wait and count, but not a rollover's park | `TestPublicationHoldEndsWithNewText` |
 | Fifty failing sessions delay a fresh one by one attempt at most, and none is dropped | `TestFiftyFailingSessionsDoNotDelayAFreshOne` |
 | A shutdown during the first create does not cut it off | `TestShutdownLetsTheFirstCreateFinish` |

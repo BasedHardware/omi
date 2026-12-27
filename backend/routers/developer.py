@@ -2942,6 +2942,7 @@ def delete_conversation_endpoint(
                         uid,
                         conversation_id,
                         source_ids=source_ids,
+                        owner_delete=True,
                         keep_shared_originals=released_audio_purge_paused(),
                     )
                 except StoragePrefixPurgeError as error:
