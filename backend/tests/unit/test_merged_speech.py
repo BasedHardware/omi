@@ -431,3 +431,44 @@ def test_typed_parts_preserve_recording_lines(card, store, monkeypatch, seed):
                 assert all(s['text'] in words for s in base['transcript_segments'])
             if held and not store.tombstones:
                 assert current == base
+
+
+def _a_strangers_view(card):
+    """What somebody the card was shared with reads of it. Its owner still reads it."""
+    assert media.read_card(UID, 'visible', card, owner=True).view
+    view = media.read_card(UID, 'visible', card).view
+    return view and [s['text'] for s in view['transcript_segments']]
+
+
+def test_a_stranger_reads_the_rest_of_a_card_whose_target_also_lists_its_parts(card, store):
+    card['sync_merged_from'] = ['old', 'middle', 'new']
+    store.tombstones.add('old')
+    assert _a_strangers_view(card) == ['middle', 'new']
+
+
+def test_a_stranger_reads_nothing_of_a_whole_card_with_a_deleted_part(card, store):
+    del card['merge_target_job_id']  # Without the job no part is looked at.
+    store._rows['rec']['claims'][0]['start'] = at(0)
+    store.tombstones.add('old')
+    assert media.read_card(UID, 'visible', card, owner=True).view is card
+    assert _a_strangers_view(card) is None
+
+
+def test_a_stranger_reads_nothing_of_a_merge_that_cannot_tell_its_parts(card, store):
+    del card['external_data']['merge_metadata']['source_details'][1]['speech']
+    store.tombstones.add('old')
+    assert _a_strangers_view(card) is None
+
+
+@pytest.mark.parametrize('holder', ['card', 'recording'])
+def test_a_stranger_reads_nothing_of_a_card_with_a_deleted_upload_in_it(card, store, holder):
+    store.tombstones.add('upload')
+    (card if holder == 'card' else store._rows['rec'])['sync_merged_from'] = ['upload']
+    card['transcript_segments'].append(line(2.5, 'unclaimed'))
+    assert _a_strangers_view(card) is None
+
+
+def test_a_stranger_reads_nothing_of_a_card_whose_list_of_uploads_cannot_be_read(card):
+    card['sync_merged_from'] = 'old'
+    card['transcript_segments'].append(line(2.5, 'unclaimed'))
+    assert _a_strangers_view(card) is None

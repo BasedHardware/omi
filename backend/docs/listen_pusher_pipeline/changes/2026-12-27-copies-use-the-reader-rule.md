@@ -18,6 +18,8 @@ What is made from a conversation asks the same rule as the page of that conversa
   It lists the tasks of conversations that are shown whole.
 - The shared page, and all that shows a stranger one conversation, asks about the conversations that were merged
   into it as the lists for apps do. It follows 16 merges in a row and asks about 500 conversations at most.
+  A card that knows which words came with which conversation still shows a stranger the words of the others, without
+  title and summary.
 
 A check that cannot be read stops each of these, and a request answers 503. It costs the reads of the page: about two
 small documents for each recording, and the conversation itself before each send.

@@ -343,12 +343,25 @@ def _origins_kept(uid: str, row: dict[str, Any], page: _Page, client: Any, marke
 
 
 def _merge_kept(
-    uid: str, cid: str, row: dict[str, Any], sources: dict[str, _Source], client: Any, user: Any, markers: Any
+    uid: str,
+    cid: str,
+    row: dict[str, Any],
+    sources: dict[str, _Source],
+    client: Any,
+    user: Any,
+    markers: Any,
+    *,
+    parts_checked: bool = False,
 ) -> bool:
     """``_origins_kept`` for a card that is read alone. A card that nothing was merged into costs no read.
 
-    False also for one that would need too many.
+    False also for one that would need too many. ``parts_checked`` leaves out what a person merged into the card:
+    ``_ordinary_windows`` has judged each part of it.
     """
+    if parts_checked:
+        judged, listed = _merged_from(row) or [], row.get('sync_merged_from')
+        left = [rid for rid in listed if rid not in judged] if isinstance(listed, list) else listed
+        row = {**row, 'external_data': None, 'sync_merged_from': left}
     found = [source for source, _ in sources.values() if source]
     donors = set[str]().union(*(_ids(item.get('sync_merged_from')) for item in [row, *found]))
     if _merged_from(row) == [] and not any(item.get('sync_merged_from') for item in [row, *found]):
@@ -370,6 +383,13 @@ def _merge_kept(
 HIDDEN_PARTS = Counter(
     'omi_conversation_merge_hidden_speech_total', 'Merged speech parts withheld on a read', ['reason']
 )
+
+
+def _knows_its_parts(row: dict[str, Any]) -> bool:
+    """Whether ``_ordinary_windows`` can tell which words of the card came with which merged conversation."""
+    details = row['external_data']['merge_metadata'].get('source_details') if _merged_from(row) else None
+    typed = isinstance(details, list) and all(isinstance(detail, dict) and 'speech' in detail for detail in details)
+    return bool(details) and typed
 
 
 def _ordinary_windows(
@@ -742,7 +762,7 @@ def read_card(
     if no deleted time and no locked recording reaches it, and otherwise only the lines the check leaves. Its owner
     gets the card as stored if nothing was taken from it. No view of a ``listed`` one, read without its lines, means
     that only they can tell. Without ``page`` a stranger gets nothing of a card that a deleted conversation was merged
-    into, as an app does.
+    into, as an app does, unless the card knows which words are from which conversation.
     """
     ids = row.get('v3_recording_ids')
     # A page has asked by now what was merged into its cards.
@@ -795,10 +815,8 @@ def read_card(
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
-        if asks_origins and not _merge_kept(uid, cid, row, sources, client, user, markers):
-            return CardRead(None)
         if not ids:
-            return CardRead(row)
+            return CardRead(row if _merge_kept(uid, cid, row, sources, client, user, markers) else None)
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
@@ -846,6 +864,11 @@ def read_card(
             view = _owner_text(row) if owner and clear else None
         else:
             view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
+        if asks_origins and view is not None:
+            # A reduced view has no title or summary, and none of the words of a merged part that is gone.
+            checked = view is not row and _knows_its_parts(row)
+            if not _merge_kept(uid, cid, row, sources, client, user, markers, parts_checked=checked):
+                return CardRead(None)
         if view is not None and view is not row:
             if cuts and (owner or page is None):
                 # A cut must supersede the cached full card, including on the owner's list.
