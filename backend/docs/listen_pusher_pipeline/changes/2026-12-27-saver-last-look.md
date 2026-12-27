@@ -17,10 +17,13 @@ second pass in the same save cuts out what was deleted in between. The rest of t
 - **Two saves can share an object.** A save that finds sound of a piece stored by an earlier one writes that down in the
   earlier one's job before it records the piece, and before it erases what that sound replaces. The job then asks about
   that piece too. Before it erases an object the job writes that down in the same place, and no save can record anything
-  with it from then on. It asks once more after that, for a save that came in between. A save that may not record what it
-  wrote erases only what no other save has recorded or needs, also when both need it for the same piece.
+  with it from then on. It asks once more after that, for a save that came in between, and leaves what a save had noted to
+  its next run an hour later: the record can be on its way. If that object was recorded after all, saves can use it again.
+  A save that may not record what it wrote erases only what no other save has recorded or needs, also when both need it for
+  the same piece.
 - **A piece without words left goes also without its staged copy.** The marks on an object now say whose sound it is. One
-  that holds words of another piece stays, and so does one from before the marks.
+  of another piece without words goes too. One that holds words of another piece stays, and so does one from before the
+  marks.
 - **A recording with an upload that its owner asked to delete is not saved at all**, whichever part of it carries the
   request, also when the request came to nothing. This is asked when a save is handed out and again when its pieces are
   recorded. The second question is asked under the lock of the owner's own privacy changes.

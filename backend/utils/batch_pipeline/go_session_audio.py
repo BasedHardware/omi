@@ -342,13 +342,14 @@ def _missing(audio_uri: str) -> str:
 
 def _no_copy(save: 'Save', piece: dict, lines: list, earlier: list[Any]) -> str:
     """No staged copy. What an earlier save stored stays: it can be the only copy of what the owner has left. Of a piece
-    without any words left only deleted sound is stored, and what lies around it."""
+    without any words left only deleted sound is stored, and what lies around it, also with such a piece's mark."""
     if not lines:
         start, key = piece['capture_start'], piece['key']
         own = [
             blob
             for blob in earlier
-            if blob.metadata.get('piece') == key
+            if (of := blob.metadata.get('piece'))
+            and (of == key or not save.has_words_of(of))
             and not save.others_in(
                 key, start, [piece_audio.span_of(blob, start) or (0.0, piece['capture_end'] - start)]
             )
@@ -549,6 +550,12 @@ class Save:
         said = [(zero + line['start'], zero + line['end']) for line in self.segments if line['unit'] != unit]
         said = piece_audio.without(said, [(a - start, b - start) for a, b in self.deleted])
         return [(a, b) for a, b in parts if any(a < last and b > first for first, last in said)]
+
+    def has_words_of(self, key: str) -> bool:
+        """Whether the owner still has words of this piece in the conversation."""
+        zero, unit = self.row['started_at'].timestamp(), f'final:batch:{key}'
+        said = [(zero + line['start'], zero + line['end']) for line in self.segments if line['unit'] == unit]
+        return bool(piece_audio.without(said, self.deleted))
 
     def replace(self, key: str, replaced: list[tuple[tuple[float, float], Any]], pcm: bytes, start: float) -> bool:
         """Erase these objects of earlier saves. What this save wrote of their sound takes their place, so no refusal that
@@ -1049,7 +1056,7 @@ def erase_unrecorded(uid: str, conversation_id: str, job: str, save: dict[str, A
     An object stays while any piece whose sound it holds is recorded, by whichever save and whatever happened to the
     session since, or may still be (``_fates``). One whose erasure was begun goes also when a piece still waits: no save
     may record it with that object any more, and until it is gone none can store the sound anew. False: ask again in a
-    day. None: ask again soon, because workerd cannot say, or a save has just found or recorded one of them.
+    day. None: ask again soon, because workerd cannot say, or a save has found or recorded one of them.
     """
     if save.get('erased'):
         # The run that began it can have died right after an object was gone.
@@ -1073,13 +1080,17 @@ def erase_unrecorded(uid: str, conversation_id: str, job: str, save: dict[str, A
         fates.update({(session, origin, key): fate for key, fate in found.items()})
     left = {file: {fates.get(piece) for piece in of} for file, of in needs.items()}
     begun = set(save.get('erased') or [])
+    if safe := {file for file in begun if 'recorded' in left.get(file, ())}:
+        session_audio_purge_jobs.note(job, kept=safe)  # Its erasure ends here, so a save may use it again.
     unowned = {file for file, of in left.items() if of == {None} or file in begun and 'recorded' not in of}
     if unowned:
         with storage.audio_purge_gate(uid):
             # Before it too: a list that names an erased object plays nothing.
             record_projection_rebuild.mark_due(uid, conversation_id)
             free = session_audio_purge_jobs.claim(job, unowned, leans)
-            # A save that had written down its need can have recorded the piece since the question. None can any more.
+            # What a save has noted goes in the next run: its record can be on the way, and is there or refused by then.
+            free -= {lean['file'] for lean in leans} - begun
+            # Of the rest a save can have recorded a piece since the question. None can any more.
             for session in {of for file in free for of, _, _ in needs[file]}:
                 asked = {file: {key for of, _, key in needs[file] if of == session} for file in free}
                 recorded = go_session.recorded_pieces(uid, session, set[str]().union(*asked.values()))

@@ -198,7 +198,7 @@ def note(job: str, *, kept: Iterable[str] = (), leans: Iterable[dict[str, Any]] 
         if not save:
             return False
         new = [lean for lean in leans if lean not in (save.get('leans') or [])]
-        if {lean['file'] for lean in leans} & set(save.get('erased') or []):
+        if {lean['file'] for lean in leans} & (set(save.get('erased') or []) - set(save.get('kept') or [])):
             raise UploadBeingErased
         changes: dict[str, Any] = {}
         if new:

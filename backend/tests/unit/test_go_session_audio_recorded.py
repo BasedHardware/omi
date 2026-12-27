@@ -432,6 +432,8 @@ def test_what_a_save_noted_and_then_did_not_record_keeps_nothing(world, monkeypa
     assert KEYS[1] not in world.states and _owed(world)[first]['save']['leans']
     world.listed.add(CID)
     _run_each(world)
+    assert _seconds(world)  # Until the next run its record could still be on the way.
+    _run_each(world)
     assert not _seconds(world)
 
 

@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+from unittest.mock import Mock
 
 import pytest
 
@@ -20,7 +21,7 @@ from tests.unit.test_go_session_audio_recorded import (
     _short_then_long,
 )
 from tests.unit.test_go_session_audio_redirects import SURVIVOR, _merge
-from utils.batch_pipeline import go_session, go_session_audio
+from utils.batch_pipeline import go_session, go_session_audio, piece_audio
 from utils.batch_pipeline.go_transport import AudioListUnavailable, GoAdmissionUnavailable
 
 APART = (0, 6, [(1, 5)]), (10, 16, [(11, 15)])
@@ -118,12 +119,23 @@ def test_a_run_whose_debt_was_ended_meanwhile_erases_nothing(world, monkeypatch)
     assert world.states[KEYS[1]] == 'saved' and _seconds(world) == set(range(12))
 
 
-def test_an_earlier_note_does_not_let_a_save_record_what_is_being_erased(world, monkeypatch):
-    """The first try noted it and died. Then a run finds the person on the list, and just after that they are off it."""
+def _noted_before(world, monkeypatch):
+    """The first try to save the longer piece wrote its need of the stored one's sound down and died."""
     first = _short_then_long(world, monkeypatch)
     (file,) = (name.rpartition('/')[2] for name in world.bucket.names)
-    jobs.note(first, leans=[{'file': file, 'session': SESSION, 'origin': CID, 'piece': KEYS[1], 'own': False}])
+    jobs.note(first, leans=[_need(file)])
+    return first, file
+
+
+def _need(file, piece=KEYS[1]):
+    return {'file': file, 'session': SESSION, 'origin': CID, 'piece': piece, 'own': False}
+
+
+def test_an_earlier_note_does_not_let_a_save_record_what_is_being_erased(world, monkeypatch):
+    """A run finds the person on the list and begins the erasure. Just before the next one ends it they are off it."""
+    _noted_before(world, monkeypatch)
     world.listed.add(CID)
+    assert _run(world) == 'unrecorded' and _seconds(world) == set(range(6))
 
     def meanwhile():
         world.listed.clear()
@@ -322,11 +334,29 @@ def test_another_saves_need_of_the_same_sound_for_the_same_piece_is_not_this_sav
     assert _seconds(world) == set(range(12))
 
 
+def test_a_save_that_is_about_to_record_keeps_the_sound_that_was_noted_before(world, monkeypatch):
+    """It has nothing to add to that note. While its record is on the way, a run of the job begins and ends."""
+    first, _ = _noted_before(world, monkeypatch)
+    settle = go_session.settle_audio
+
+    def slowly(uid, session, states, **options):
+        if states:
+            monkeypatch.setattr(go_session, 'settle_audio', settle)
+            world.listed.add(CID)
+            assert _run_alone(world, first) == 'unrecorded'
+            world.listed.clear()
+        return settle(uid, session, states, **options)
+
+    monkeypatch.setattr(go_session, 'settle_audio', slowly)
+    save()
+    assert world.states[KEYS[1]] == 'saved' and _seconds(world) == set(range(12))
+    _run_each(world)
+    assert _seconds(world) == set(range(12))
+
+
 def test_a_save_that_records_between_the_jobs_question_and_its_claim_keeps_its_sound(world, monkeypatch):
     """An earlier try had written its need down, so the next one adds nothing to it."""
-    first = _short_then_long(world, monkeypatch)
-    (file,) = (name.rpartition('/')[2] for name in world.bucket.names)
-    jobs.note(first, leans=[{'file': file, 'session': SESSION, 'origin': CID, 'piece': KEYS[1], 'own': False}])
+    first, file = _noted_before(world, monkeypatch)
     world.listed.add(CID)
 
     def meanwhile():
@@ -338,7 +368,10 @@ def test_a_save_that_records_between_the_jobs_question_and_its_claim_keeps_its_s
     row = _owed(world)[first]
     assert row['due_at'] - jobs._now() <= jobs.PASSES[0]  # Until then no save may record anything with it.
     assert world.states[KEYS[1]] == 'saved' and _seconds(world) == set(range(12))
+    with pytest.raises(jobs.UploadBeingErased):
+        jobs.note(first, leans=[_need(file, KEYS[0])])
     assert _run(world) == 'kept' and _seconds(world) == set(range(12))
+    assert jobs.note(first, leans=[_need(file, KEYS[0])]) and jobs.claim(first, [file]) == set()
 
 
 def test_the_job_asks_again_within_the_hour_while_nobody_can_tell(world, monkeypatch):
@@ -403,6 +436,87 @@ def test_what_takes_the_place_of_recorded_sound_is_noted_before_that_goes(world,
         save()
     world.staged.clear()
     assert _seconds(world) == set(range(6, end))
+
+
+@pytest.mark.parametrize('end', [12, 18])
+def test_a_save_that_dies_at_that_note_has_erased_nothing(world, monkeypatch, end):
+    """``end``: whether the rest of the first piece has to be stored again, or all of it is there already."""
+    _pieces(world, (0, end, [(at + 1, at + 5) for at in range(0, end, 6)]), (6, 12, [(7, 11)]))
+    both, world.chunks = world.chunks, world.chunks[:1]
+    save()
+    world.chunks = both
+    lean = go_session_audio.Save.lean
+
+    def dies(this, states):
+        if states:
+            raise Killed
+        return lean(this, states)
+
+    def after(*_args):
+        world.bucket.after = None
+        _delete(world, (0, 6))
+        with monkeypatch.context() as process, contextlib.suppress(Killed):
+            process.setattr(go_session_audio.Save, 'lean', dies)
+            save()
+
+    world.bucket.after = after
+    with contextlib.suppress(GoAdmissionUnavailable):
+        save()
+    world.staged.clear()
+    assert set(range(6, end)) <= _seconds(world)
+
+
+def test_what_is_only_found_when_the_rest_is_stored_is_noted_before_the_old_object_goes(world, monkeypatch):
+    """Another save stores it right after this one has listed what is there, and dies. So does this one."""
+    _pieces(world, (0, 12, [(1, 5), (7, 11)]), (6, 12, [(7, 11)]))
+    both, world.chunks = world.chunks, world.chunks[:1]
+    save()
+    _delete(world, (0, 6))
+    near = piece_audio.saved_near
+
+    def dies():
+        with monkeypatch.context() as process, pytest.raises(Killed):
+            process.setattr(go_session_audio.Save, '_record', Mock(side_effect=Killed))
+            save()
+
+    def listed(*args):
+        monkeypatch.setattr(piece_audio, 'saved_near', near)
+        found = near(*args)
+        world.chunks = both[1:]
+        dies()
+        world.chunks = both[:1]
+        return found
+
+    monkeypatch.setattr(piece_audio, 'saved_near', listed)
+    dies()
+    assert _seconds(world) == set(range(6, 12)) and world.states == {KEYS[0]: 'saved'}
+    world.chunks = both
+    world.listed.add(CID)
+    for _ in range(2):
+        _run_each(world)
+    assert _seconds(world) == set(range(6, 12))
+
+
+@pytest.mark.parametrize('left', [False, True])
+def test_without_a_staged_copy_the_mark_of_a_piece_without_words_keeps_nothing(world, monkeypatch, left):
+    """The shorter piece was stored by a save that died, and settled while cloud sync was off. The longer one was recorded
+    with its sound, and loses all its words. ``left``: the shorter one still has some, so its sound is its own affair.
+    """
+    _chunks(world, (0, 12, [(1, 3), (9, 11)]), (0, 18, [(1, 3), (13, 17)]), (30, 36, [(31, 35)]))
+    _delete(world, (5, 6))
+    both, world.chunks = world.chunks, world.chunks[:1]
+    _dies_before_the_record(world, monkeypatch)
+    world.user['private_cloud_sync_enabled'] = False
+    save()
+    world.user['private_cloud_sync_enabled'] = True
+    world.chunks = both
+    save()
+    assert [world.states[chunk['key']] for chunk in both] == ['sync_off', 'saved', 'saved']
+    assert _seconds(world) == {*range(5), *range(6, 18), *range(30, 36)}
+    world.staged.clear()
+    _delete(world, *([(1, 3), (5, 6), (13, 17)] if left else [(1, 17)]))
+    save()
+    assert _seconds(world) == {*(range(12) if left else ()), *range(30, 36)} - {5}
 
 
 @pytest.mark.parametrize('longer', [False, True])

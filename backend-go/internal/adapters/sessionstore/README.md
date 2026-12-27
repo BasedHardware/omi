@@ -65,10 +65,11 @@ happened to it since, so that only audio nobody recorded is erased.
 `waitingAudio` keeps the place of the first waiting session in process memory (`audioPlace`), so that a claim does not
 walk past every older settled piece again. It never decides who may be claimed: `expiringAudio` checks each session.
 
-A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
-owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
-still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
-workerd).
+A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save to be stored, also not
+after its owner switched storage on again. One that was saved before is still listed for a save that asks for the saved
+pieces, so that a deletion can be cut out of its sound. Its words can't turn the conversation's cloud sync on either,
+whatever a save that was still out answers. The erasure settles it as `sync_off`
+(`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in workerd).
 
 | `audio_state` | Meaning | Asked for again |
 | --- | --- | --- |
