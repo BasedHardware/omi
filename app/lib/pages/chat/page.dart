@@ -349,6 +349,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   Widget build(BuildContext context) {
     super.build(context);
     final docked = widget.resting || OmiPanes.isDocked(context);
+    final rail = OmiSideRail.shownIn(context);
 
     return ChatEntrance(
       child: Selector2<MessageProvider, ConnectivityProvider, Object>(
@@ -392,11 +393,11 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
             curve: Curves.easeOut,
             // Docked there is no page underneath to look through to.
             color: isGlass && !docked ? Colors.transparent : OmiColors.surface0,
-            child: _ShortWindow(
+            child: _sideRail(_ShortWindow(
               child: Scaffold(
                 key: scaffoldKey,
                 backgroundColor: Colors.transparent,
-                appBar: ChatHeader(provider: provider, docked: docked, closable: !widget.resting),
+                appBar: ChatHeader(provider: provider, docked: docked, closable: !widget.resting, rail: rail),
                 endDrawer: ChatAppsDrawer(
                   onSelectApp: (id) => _handleAppSelection(id, context.read<AppProvider>()),
                   onEnableApps: _navigateToChatAppsPage,
@@ -462,7 +463,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                             child: KeyedSubtree(
                               key: _composerKey,
                               child: _ComposerRoom(
-                                headerHeight: ChatHeader(provider: provider).preferredSize.height,
+                                headerHeight: ChatHeader(provider: provider, rail: rail).preferredSize.height,
                                 child: _buildComposer(context, provider, connectivityProvider),
                               ),
                             ),
@@ -473,11 +474,53 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                   ),
                 ),
               ),
-            ),
+            )),
           );
         },
       ),
     );
+  }
+
+  /// iPhone Duo's side strip: Close at the top and the mic at the foot. The chat resting beside Home
+  /// has nothing to close.
+  Widget _sideRail(Widget child) => OmiSideRail(
+        leave: widget.resting ? null : const OmiCloseButton.circled(key: Key('chat_close'), diameter: kOmiMinTapTarget),
+        foot: [if (OmiSideRail.shownIn(context)) _railMic()],
+        child: child,
+      );
+
+  /// Whether the mic stands at the foot of the side rail instead of in the composer: until something
+  /// is typed, said or being answered, and while no keyboard covers the rail's foot.
+  bool _micInRail(BuildContext context, MessageProvider provider, {required bool voiceActive, required String draft}) =>
+      OmiSideRail.shownIn(context) &&
+      MediaQuery.viewInsetsOf(context).bottom == 0 &&
+      provider.chatAtCap == null &&
+      !provider.canStopReply &&
+      !voiceActive &&
+      draft.isEmpty;
+
+  Widget _railMic() => Consumer<VoiceRecorderProvider>(
+        builder: (context, voice, _) => ValueListenableBuilder<TextEditingValue>(
+          valueListenable: textController,
+          builder: (context, value, _) {
+            final provider = context.read<MessageProvider>();
+            if (!_micInRail(context, provider, voiceActive: voice.isActive, draft: value.text)) {
+              return const SizedBox.shrink();
+            }
+            return OmiRailPrimaryButton(
+              key: const Key('chat_rail_mic'),
+              icon: const FaIcon(FontAwesomeIcons.microphone, size: 22),
+              label: context.l10n.startVoiceRecording,
+              onPressed: () => _startVoice(voice),
+            );
+          },
+        ),
+      );
+
+  void _startVoice(VoiceRecorderProvider voice) {
+    OmiHaptics.light();
+    FocusScope.of(context).unfocus();
+    voice.startRecording();
   }
 
   Future<void> _loadOlderMessages(MessageProvider provider) async {
@@ -763,15 +806,14 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                                   },
                                 );
                               }
+                              if (_micInRail(context, provider, voiceActive: voiceActive, draft: value.text)) {
+                                return const SizedBox.shrink();
+                              }
                               if (value.text.isEmpty) {
                                 return ChatComposerRoundButton(
                                   icon: const FaIcon(FontAwesomeIcons.microphone),
                                   label: context.l10n.startVoiceRecording,
-                                  onPressed: () {
-                                    OmiHaptics.light();
-                                    FocusScope.of(context).unfocus();
-                                    voiceRecorderProvider.startRecording();
-                                  },
+                                  onPressed: () => _startVoice(voiceRecorderProvider),
                                 );
                               }
                               final hasText = value.text.trim().isNotEmpty;
