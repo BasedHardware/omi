@@ -504,7 +504,7 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         pair_keys = review_people.keys(merge)
         clear = {}
         update: dict[str, Any] = {'change': change}
-        if pair_keys:
+        if merge is not None and pair_keys:
             roots = {target.id: current for collection, target, _, current in rows if collection == 'knowledge_nodes'}
             # A newer merge may own the earlier blocks for this whole group.
             # Undo it first, even if it changed only the survivor's redirect.
