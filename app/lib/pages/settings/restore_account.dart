@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/startup/launch_shell.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
@@ -11,6 +13,7 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/auth/finish_account_deletion.dart';
+import 'package:omi/utils/auth/deletion_answer.dart';
 import 'package:omi/utils/auth/settle_deleted_account.dart';
 
 class RestoreAccount extends StatefulWidget {
@@ -53,6 +56,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
     bool stillHere() => mounted && !accountToDeleteReplaced(asked);
     try {
       asked = accountToDelete();
+      final token = SharedPreferencesUtil().authToken;
       // From here the server's word decides about recordings, also if the app closes before it has used the answer.
       if (restoring) await endUnfinishedDeletion(asked.uid);
       final result = restoring
@@ -69,7 +73,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
         } else {
           // An accepted deletion is finished on the phone, also when the page is gone. It checks the context itself.
           // ignore: use_build_context_synchronously
-          await clearFinishedDeletion(page, asked);
+          await clearFinishedDeletion(page, asked, token: token);
           if (stillHere()) widget.onFinished();
         }
       } else if (mounted && stillHere()) {
@@ -264,6 +268,9 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
         builder: (context, snapshot) {
           final result = snapshot.data;
           if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
+            if (confirmsPutOffDeletion(data)) {
+              return FinishPutOffDeletion(checkAgain: _retry, onFinished: widget.onFinished);
+            }
             if (!data.pendingDeletion) return widget.productBuilder(context);
             return RestoreAccount(
               status: data,
@@ -277,10 +284,13 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
           if (snapshot.connectionState != ConnectionState.done) return LaunchWaiting(onRetry: _retry);
           return Scaffold(
             backgroundColor: OmiColors.surface0,
-            body: OmiErrorState(
-              key: const Key('deletion_status_retry'),
-              message: context.l10n.somethingWentWrong,
-              onRetry: _retry,
+            body: AskAboutPutOffDeletion(
+              ask: _retry,
+              child: OmiErrorState(
+                key: const Key('deletion_status_retry'),
+                message: context.l10n.somethingWentWrong,
+                onRetry: _retry,
+              ),
             ),
           );
         },

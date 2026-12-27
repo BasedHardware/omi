@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -5,6 +7,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/services.dart';
@@ -12,6 +15,7 @@ import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/legacy_pendant_cleanup.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/auth/clear_deleted_account_session.dart';
+import 'package:omi/utils/auth/deletion_answer.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:omi/utils/auth/settle_deleted_account.dart';
@@ -106,9 +110,29 @@ bool accountToDeleteReplaced(AccountToDelete asked) =>
 /// Shared with the normal deletion flow: erase local audio only after the server accepts deletion. [asked] is
 /// [accountToDelete] from before the request. If the account has signed in again or was restored since, the answer is out
 /// of date: the account check (`settleDeletedAccount`) decides, and nothing is erased here.
+///
+/// Erases only when the server says that the account of [token] (from before the request) is being deleted by the request
+/// that was answered with [wipeAt], or when the caller has just heard that ([confirmed]). Otherwise the deletion is put
+/// off (`deletion_answer.dart`).
 Future<void> clearFinishedDeletion(BuildContext context, AccountToDelete asked,
-    {@visibleForTesting LocalWalSync? phone}) async {
+    {String token = '',
+    DateTime? wipeAt,
+    bool confirmed = false,
+    VoidCallback? onConfirmed,
+    @visibleForTesting LocalWalSync? phone}) async {
   if (_returned(asked)) return;
+  if (!confirmed) {
+    // First, so an app closed while the server is asked asks again.
+    if (!accountToDeleteReplaced(asked)) await putOffDeletion(asked.uid, token, wipeAt);
+    final stands = await deletionStands(token, wipeAt);
+    if (!stands || _returned(asked)) {
+      if (context.mounted && !accountToDeleteReplaced(asked)) {
+        unawaited(context.read<AuthenticationProvider>().checkAccountDeletion(refresh: true));
+      }
+      return;
+    }
+  }
+  if (!accountToDeleteReplaced(asked)) onConfirmed?.call();
   await whileFinishingDeletion(asked.uid, () => _clearFinishedDeletion(context, asked, phone));
   // Back during the clean-up: what the account records from now on waits for the server's answer.
   if (_returned(asked)) {
@@ -117,12 +141,16 @@ Future<void> clearFinishedDeletion(BuildContext context, AccountToDelete asked,
   }
 }
 
+@visibleForTesting
+LocalWalSync? phoneForDeletionTesting;
+
 Future<void> _clearFinishedDeletion(BuildContext context, AccountToDelete asked, LocalWalSync? phoneOverride) async {
   final uid = asked.uid;
   final deleted = await readDeletedAccountUids();
   if (_returned(asked)) return;
   final owners = withDeletedAccountUid(deleted, uid);
-  LocalWalSync audio() => phoneOverride ?? ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
+  LocalWalSync audio() =>
+      phoneOverride ?? phoneForDeletionTesting ?? ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
   if (!context.mounted || accountReplaced(AuthService.instance, uid)) {
     if (uid.isEmpty) return;
     try {

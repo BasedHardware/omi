@@ -27,8 +27,9 @@ Widget deletionTestHost(Widget child) => MaterialApp(
       home: child,
     );
 
-Future<void> confirmStep(WidgetTester tester, DeletionPendingData data) async {
-  await tester.pumpWidget(deletionTestHost(DeleteAccount(loadPendingData: () async => data)));
+Future<void> confirmStep(WidgetTester tester, DeletionPendingData data,
+    [Widget Function(Widget child) host = deletionTestHost]) async {
+  await tester.pumpWidget(host(DeleteAccount(loadPendingData: () async => data)));
   await tester.tap(find.text('Privacy concerns'));
   await tester.pump();
   await tester.tap(find.text('Continue'));
@@ -50,8 +51,7 @@ void main() {
     AuthService.installLocalHarnessTokenGateway(session = _Session());
   });
 
-  testWidgets('a deletion is the one of the account that asked for it, whoever is signed in at the answer',
-      (tester) async {
+  testWidgets('an accepted deletion erases nothing until the server has confirmed it', (tester) async {
     SharedPreferences.setMockInitialValues({'uid': 'owner'});
     await SharedPreferencesUtil.init();
     await tester.pumpWidget(deletionTestHost(RestoreAccount(
@@ -71,7 +71,8 @@ void main() {
     // Erasing the audio waits for real files, which the clock of the test does not move.
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
-    expect(await readDeletedAccountUids(), ['owner']);
+    await tester.pump(const Duration(seconds: 5));
+    expect(await readDeletedAccountUids(), isEmpty);
     expect(SharedPreferencesUtil().uid, 'next');
   });
 
