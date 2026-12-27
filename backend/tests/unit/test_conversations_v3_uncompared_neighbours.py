@@ -186,7 +186,7 @@ async def test_a_card_with_a_line_in_deleted_time_is_rewritten_and_stays_owed(wo
     world.reload(client)
     world.cards.pop('gone', None)
     row = world.cards['kept']
-    assert not row['structured'].get('overview') and row[CLEAN_OF] == []
+    assert not row['structured'].get('overview') and row[CLEAN_OF] == [] and CLEANED_AT not in row
     assert marker(client)[UNCHECKED]['blind'] == ['kept']
     assert world.shown() == ('', ''), 'the reader goes on withholding title and summary'
 
@@ -561,6 +561,16 @@ async def test_a_repeated_deletion_gives_the_living_lines_back(world, covered): 
     world.cards.pop('gone', None)
     assert [s['text'] for s in world.view('kept')['transcript_segments']] == [OWN, MORE]
     assert not world.leaks()
+
+
+async def test_a_repeated_deletion_does_not_name_a_line_that_its_recording_marks(world):  # noqa: F811
+    two_lines(world)
+    client = world.firestore()
+    for _ in range(2):
+        world.commit_deletion('gone', client)
+        apply_field_deletes(client)
+        assert [mark['id'] for mark in client.rows[path('conversations', 'live')][UNREAD_LINES]] == ['live-40']
+        assert UNMARKED not in kept(client) and UNCHECKED not in marker(client)
 
 
 async def test_a_repeated_deletion_that_cannot_read_either_keeps_the_time(world):  # noqa: F811

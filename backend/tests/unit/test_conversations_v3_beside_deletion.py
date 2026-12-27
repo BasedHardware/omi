@@ -474,6 +474,21 @@ async def test_a_deletion_this_soon_after_the_end_is_marked_as_compared(world, g
     assert (CLEANED_AT in card) is marked and world.shown() == ('About kept', 'Summary of kept')
 
 
+async def test_a_card_looked_at_for_another_reason_gets_no_mark_for_a_deletion_that_far_away(world):
+    """Its last line runs past its end. The change journal reads no line, and asks for the mark by the end alone."""
+    world.store(
+        [recording('live', (0, 75, OWN), (170, 210, GONE))],
+        [
+            conversation('kept', 0, 50, [('live', 0, 75, OWN)], summary_covers_through=None),
+            conversation('gone', 170, 210, [('live', 170, 210, GONE)]),
+        ],
+    )
+    outcomes, clean = [], beside._clean
+    world.monkeypatch.setattr(beside, '_clean', lambda *a: outcomes.append(clean(*a)) or outcomes[-1])
+    world.delete('gone')
+    assert outcomes == ['kept'] and not {CLEAN_OF, CLEANED_AT} & world.cards['kept'].keys()
+
+
 @pytest.mark.parametrize('before', [True, False], ids=['before', 'after'])
 async def test_a_title_of_the_shared_outline_that_names_the_deleted_words_is_made_again(world, before):
     apart(world, before=before, title=f'Paint and the {SECRET}')
@@ -881,6 +896,7 @@ async def test_a_merged_conversation_stops_being_clean_with_a_source_that_is_not
     client = world.firestore()
     store.transfer_claims('u', [second], first, firestore_client=client)
     assert client.rows[path('conversations', 'first')][CLEAN_OF] == []
+    assert CLEANED_AT not in client.rows[path('conversations', 'first')]
 
 
 @pytest.mark.parametrize('title', [None, f'The {SECRET}'])
@@ -1498,6 +1514,7 @@ async def test_a_recording_without_room_for_the_deleted_time_is_counted_and_the_
     assert marker(client)[UNCHECKED]['left'] == ['kept'], 'another look may find room'
     world.notes()
     assert world.shown() == ('', '') and not world.leaks() and not world.cards['kept'][CLEAN_OF]
+    assert CLEANED_AT not in world.cards['kept'], 'the change journal takes the time for a comparison'
 
 
 async def test_the_marks_spare_the_time_of_another_living_conversation(world):
