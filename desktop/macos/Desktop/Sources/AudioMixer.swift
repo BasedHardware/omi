@@ -86,6 +86,15 @@ class AudioMixer: @unchecked Sendable {
     log("AudioMixer: Started (mode=\(outputMode == .mono ? "mono" : "stereo"))")
   }
 
+  /// Send the old conversation's partial samples before switching destinations.
+  /// No capture callback can race the old service's last drain or overtake it.
+  func rotateConversation(_ switchDestination: () -> Void) {
+    bufferLock.withLock {
+      if isRunning { processBuffers(flush: true) }
+      switchDestination()
+    }
+  }
+
   /// Stop the mixer and flush remaining audio
   func stop() {
     bufferLock.lock()

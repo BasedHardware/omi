@@ -331,7 +331,7 @@ class TranscriptionService: @unchecked Sendable {
     self.onError = onError
     self.onConnected = onConnected
     self.onDisconnected = onDisconnected
-    self.shouldReconnect = true
+    audioBufferLock.withLock { shouldReconnect = true }
     self.reconnectAttempts = 0
 
     connect()
