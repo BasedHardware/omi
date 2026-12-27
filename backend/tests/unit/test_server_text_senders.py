@@ -268,7 +268,13 @@ async def _chat(monkeypatch, owner, messages):
     refused = server_text_send.REFUSED.labels('request')
     before = refused._value.get()
     with pytest.raises(HTTPException) as answer:
-        await desktop_chat.chat_completions({'messages': messages}, uid=owner, x_app_platform='macos')
+        await desktop_chat.chat_completions(
+            {'messages': messages},
+            uid=owner,
+            x_app_platform='macos',
+            x_app_version=None,
+            x_omi_chat_contract_version=None,
+        )
     return answer.value, refused._value.get() - before
 
 
