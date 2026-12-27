@@ -972,6 +972,27 @@ def test_a_query_that_answers_short_never_brings_words_back(account, http, monke
     assert KEPT in text and GONE not in text
 
 
+@pytest.fixture
+def reported(monkeypatch):
+    """The checks that did not get all they asked for."""
+    calls = MagicMock()
+    monkeypatch.setattr(recap_sources, 'record_fallback', calls)
+    return calls
+
+
+@pytest.fixture
+def fetched(account, monkeypatch):
+    """The names of the documents that were asked for by name."""
+    names, api = [], account.client._firestore_api
+    real = api.batch_get_documents
+    monkeypatch.setattr(
+        api,
+        'batch_get_documents',
+        lambda request, **options: (names.extend(request['documents']), real(request=request, **options))[1],
+    )
+    return names
+
+
 def nobody_else_gets_it(account, http):
     """Programs of others are told to come back later."""
     for path in ('/v1/dev/user/daily-summaries', '/v1/dev/user/daily-summaries/recap'):
@@ -987,7 +1008,7 @@ def nobody_else_gets_it(account, http):
 @pytest.mark.parametrize('how', ['fails', 'leaves one out'])
 @pytest.mark.parametrize('broken', ['conversations', 'merges by hand'])
 def test_a_recap_whose_sources_cannot_be_looked_up_stays_but_goes_nowhere(
-    account, http, sent, monkeypatch, broken, how
+    account, http, sent, reported, monkeypatch, broken, how
 ):
     if (broken, how) == ('merges by hand', 'leaves one out'):
         pytest.skip('a query has no fixed number of answers')
@@ -995,8 +1016,6 @@ def test_a_recap_whose_sources_cannot_be_looked_up_stays_but_goes_nowhere(
     account.put(MANY_DELETIONS)
     row = account.recap()
     hits = outage(monkeypatch, account, broken, how=how)
-    counted = MagicMock()
-    monkeypatch.setattr(recap_sources, 'record_fallback', counted)
 
     shown = {
         'list': http.get('/v1/users/daily-summaries').text,
@@ -1006,7 +1025,7 @@ def test_a_recap_whose_sources_cannot_be_looked_up_stays_but_goes_nowhere(
         'chat': chat(account),
     }
     assert hits and all(KEPT in text and GONE in text for text in shown.values()), shown
-    assert {call.kwargs['to_mode'] for call in counted.call_args_list} == {'markers_only'}
+    assert {call.kwargs['to_mode'] for call in reported.call_args_list} == {'markers_only'}
     assert daily_summaries.get_daily_summaries(account.uid, reader=OWNER) == [row]
     if broken == 'conversations':
         nobody_else_gets_it(account, http)
@@ -1048,13 +1067,11 @@ def test_if_the_small_question_fails_every_source_is_looked_up(account, http, mo
 
 @pytest.mark.parametrize('others', [{}, MANY_DELETIONS], ids=['few deletions', 'many deletions'])
 def test_without_the_deletion_records_the_owner_keeps_the_recap_and_nobody_else_gets_it(
-    account, http, sent, monkeypatch, others
+    account, http, sent, reported, monkeypatch, others
 ):
     account.put({**THERE['stored'], 'deleted_conversations/unrelated': {}, **others})
     row = account.recap()
     outage(monkeypatch, account, 'deleted_conversations')
-    counted = MagicMock()
-    monkeypatch.setattr(recap_sources, 'record_fallback', counted)
 
     shown = {path: http.get(f'/v1/users/daily-summaries{path}') for path in ('', '/recap', '/search?query=synthetic')}
     shown['create'] = http.post('/v1/users/daily-summaries', json={'date': DAY})
@@ -1062,7 +1079,7 @@ def test_without_the_deletion_records_the_owner_keeps_the_recap_and_nobody_else_
         (200, True, True)
     }
     assert KEPT in chat(account)
-    assert {call.kwargs['to_mode'] for call in counted.call_args_list} == {'unchecked'}
+    assert {call.kwargs['to_mode'] for call in reported.call_args_list} == {'unchecked'}
     nobody_else_gets_it(account, http)
     assert http.get('/v1/daily-summaries/recap/shared').status_code == 503
     assert http.patch('/v1/users/daily-summaries/recap/visibility?value=shared').status_code == 503
@@ -1139,22 +1156,15 @@ def test_an_answer_that_leaves_a_source_out_is_asked_for_again(account, monkeypa
     assert len(hits) >= 2
 
 
-def test_finding_the_hidden_ones_reads_each_conversation_once(account, monkeypatch):
+def test_finding_the_hidden_ones_reads_each_conversation_once(account, fetched):
     names = [f'{side}-{n}' for n in range(6) for side in ('before', 'there')]
     account.put({**{f'conversations/{name}': {} for name in names}, **DELETED['marker']})
     account.put({'deleted_conversations/a gone one': {}, 'deleted_conversations/z gone one': {}})
     gone = {'a gone one', 'source', 'z gone one'}
-    read, api = [], account.client._firestore_api
-    real = api.batch_get_documents
-    monkeypatch.setattr(
-        api,
-        'batch_get_documents',
-        lambda request, **options: (read.extend(request['documents']), real(request=request, **options))[1],
-    )
 
     assert recap_sources.hidden_conversations(account.uid, {*gone, *names}) == gone
 
-    assert read and len(read) == len(set(read))
+    assert fetched and len(fetched) == len(set(fetched))
 
 
 @pytest.mark.parametrize('merge', [MERGED_BY_HAND, MERGED_EARLIER, {'sync_merged_from': ['source']}])
@@ -1192,17 +1202,10 @@ def test_a_missing_conversation_is_noticed_among_any_number(account):
     assert [(row['id'], len(row['conversation_refs'])) for row in rows] == [('whole', 64)]
 
 
-def test_a_list_reads_each_source_once_and_stops_at_its_limit(account, monkeypatch):
+def test_a_list_reads_each_source_once_and_stops_at_its_limit(account, fetched):
     account.put({'deleted_conversations/unrelated': {}})
     for day in range(1, 29):
         account.recap(f'{day}', date=f'2026-11-{day:02}', **LIVE)
-    read, api = [], account.client._firestore_api
-    real = api.batch_get_documents
-    monkeypatch.setattr(
-        api,
-        'batch_get_documents',
-        lambda request, **options: (read.extend(request['documents']), real(request=request, **options))[1],
-    )
     page = lambda documents: daily_summaries.get_daily_summaries(
         account.uid,
         limit=28,
@@ -1211,7 +1214,7 @@ def test_a_list_reads_each_source_once_and_stops_at_its_limit(account, monkeypat
     )
 
     assert len(page(40)) == 28
-    assert sorted(name.rsplit('/', 2)[1] for name in read) == ['conversations', 'deleted_conversations']
+    assert sorted(name.rsplit('/', 2)[1] for name in fetched) == ['conversations', 'deleted_conversations']
     with pytest.raises((ListReadBudgetExhausted, ConversationMarkersUnavailable)):
         page(29)
 
