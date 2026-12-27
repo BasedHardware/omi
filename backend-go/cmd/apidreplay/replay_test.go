@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,13 +43,14 @@ const (
 type parityCase struct {
 	ID    string `json:"id"`
 	Given struct {
-		IDSeed                int                        `json:"id_seed"`
-		Objects               map[string]any             `json:"objects"`
 		Variables             map[string]string          `json:"env"`
 		Clock                 time.Time                  `json:"clock"`
 		Firestore             map[string]json.RawMessage `json:"firestore"`
 		Redis                 map[string]string          `json:"redis"`
+		RedisZSets            map[string]map[string]int  `json:"redis_zsets"`
 		RedisDown             bool                       `json:"redis_down"`
+		IDSeed                int                        `json:"id_seed"`
+		Objects               map[string]any             `json:"objects"`
 		DeletionAtExpiryCheck map[string]json.RawMessage `json:"deletion_at_expiry_check"`
 		Disconnect            string                     `json:"disconnect"`
 	} `json:"given"`
@@ -144,6 +146,10 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		id == "owner-people-people-encrypted-assignment" {
 		uid = caseUID
 	}
+	// Task receipt IDs are derived from the exact synthetic owner.
+	if taskCase(id) {
+		uid = "uid-test-tasks"
+	}
 	raw = renameOwner(raw, uid)
 	var c parityCase
 	if err := json.Unmarshal(raw, &c); err != nil {
@@ -189,6 +195,13 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 			t.Fatal(setErr)
 		}
 	}
+	for key, set := range c.Given.RedisZSets {
+		for member, score := range set {
+			if _, setErr := rdb.Do(ctx, "ZADD", key, strconv.Itoa(score), member); setErr != nil {
+				t.Fatal(setErr)
+			}
+		}
+	}
 	fixed := clock.Fixed{T: c.Given.Clock}
 	e := env{IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
@@ -229,9 +242,18 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
-	diffKeyed(t, "document", opaqueTokens(in.mask(changed(t, before, after))), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
+	actualDocs, wantDocs := in.mask(changed(t, before, after)), normal(t, want.FirestoreAfter)
+	if taskCase(id) {
+		taskSourceVersions(actualDocs)
+		taskSourceVersions(wantDocs)
+	}
+	diffKeyed(t, "document", opaqueTokens(actualDocs), opaqueTokens(wantDocs), nil)
 	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
-	diffKeyed(t, "redis key", in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged), sameRedisEntry)
+	actual, expected := in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged)
+	if taskCase(id) {
+		actual, expected = taskVersions(t, actual), taskVersions(t, expected)
+	}
+	diffKeyed(t, "redis key", actual, expected, sameRedisEntry)
 	if t.Failed() {
 		t.Logf("shell log:\n%s", kit.Logs())
 	}

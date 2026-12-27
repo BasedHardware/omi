@@ -1111,6 +1111,14 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
+  "backend/utils/conversations/teaching_placement.py:get_conversation": {
+    "policy": "both",
+    "reason": "Source check for voice teaching, used when the selected row has no version. Compares lifecycle, claims, cuts and blocks with that row and returns nothing to a caller."
+  },
+  "backend/utils/conversations/teaching_placement.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Source check for voice teaching. Field-masked to lifecycle, claims, cuts and blocks: reads no title, summary or transcript and returns nothing to a caller."
+  },
   "backend/utils/speaker_identification.py:get_conversation": {
     "policy": "both",
     "reason": "Explicit capture, audio, recording, sync or finalization metadata exception; recording processing has a no-model exit."

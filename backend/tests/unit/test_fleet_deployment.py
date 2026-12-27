@@ -144,7 +144,7 @@ def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_co
     shared['spec']['targetLabels']['metadata'].append('revision')
     keep = shared['spec']['endpoints'][0]['metricRelabeling'][0]
     keep['regex'] = (
-        'omi_mcp_get_conversations_results_total|'
+        'omi_mcp_get_conversations_(results|read_failures)_total|'
         'list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
         'omi_external_list_(http_requests|conversation_503)_total|' + keep['regex']
     )
@@ -154,6 +154,10 @@ def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_co
         '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|batch_compute_admission_stage_seconds_(bucket|count|sum)|',
         1,
     )
+    # Only backend-sync handles Cloud Tasks deliveries to V3 reconcile.
+    sync_only = '|reconcile_final_refusals'
+    assert keep['regex'].count(sync_only) == 1
+    keep['regex'] = keep['regex'].replace(sync_only, '', 1)
     assert integration == shared
 
 

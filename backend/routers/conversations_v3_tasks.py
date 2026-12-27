@@ -66,6 +66,36 @@ class ReconcileRequest(BaseModel):
         return handler(trigger)
 
 
+# Cloud Tasks maxAttempts includes the initial delivery. Keep in sync with the queues
+# (no maxRetryDuration). Unknown queues have no proven last attempt.
+_RECONCILE_ATTEMPTS = {
+    'conversations-v3': 10,
+    'conversations-v3-summary': 10,
+    'conversations-v3-memory': 10,
+    'conversations-v3-user': 25,
+}
+
+
+def _observe_final_refusal(request: Request, retry: int, body: ReconcileRequest, reason: str) -> None:
+    def record():
+        queue = request.headers.get('x-cloudtasks-queuename')
+        if queue is None or retry + 1 != _RECONCILE_ATTEMPTS.get(queue):
+            return
+        task_type = (
+            'outline_open'
+            if body.stage == 'outline_open'
+            else wake_attribution.name_class(request.headers.get('x-cloudtasks-taskname'))
+        )
+        metrics.FINAL_REFUSALS.labels(task_type, reason).inc()
+
+    metrics.safe_metric(record)
+
+
+def _refuse(seen: dict, reason: RetryReason):
+    seen['refusal'] = reason.value
+    return retry_response(reason)
+
+
 async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
     seen = {} if seen is None else seen
     if body.stage == 'outline_open':
@@ -97,7 +127,7 @@ async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
     seen['outcome'] = outcome
     if outcome in ('busy', 'deferred'):
         # Contract (d): a task target answers an expected retry with 409, never 503.
-        return retry_response(RetryReason.LOCKED)
+        return _refuse(seen, RetryReason.LOCKED)
     return {'outcome': outcome}
 
 
@@ -109,7 +139,15 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
     task_name = request.headers.get('x-cloudtasks-taskname')
     with count_delivery_writes() as writes, wake_attribution.delivery(task_name, body.c1_cohort, body.c1_wake_ms):
         try:
-            return await _reconcile(body, request, _retry, seen)
+            result = await _reconcile(body, request, _retry, seen)
+        except Exception as error:
+            reason = 'http_error' if isinstance(error, HTTPException) else 'unexpected'
+            _observe_final_refusal(request, _retry, body, reason)
+            raise
+        else:
+            if 'refusal' in seen:
+                _observe_final_refusal(request, _retry, body, seen['refusal'])
+            return result
         finally:
             wake_attribution.delivered(
                 task_name,
@@ -177,14 +215,14 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
         ):
             seen['outcome'] = 'continued'
             return {'outcome': 'continued'}
-        return retry_response(RetryReason.POLICY_DEFER)
+        return _refuse(seen, RetryReason.POLICY_DEFER)
     except Exception as error:
         # Keep the shared boundary's metric, but adapt its mobile 503 contract
         # to the task-target 409 contract; Cloud Tasks ignores Retry-After.
         if isinstance(error, HTTPException):
             if is_retryable_processing_http_exception(error):
                 seen['outcome'] = 'retry'
-                return retry_response(RetryReason.DEPENDENCY_WARMING)
+                return _refuse(seen, RetryReason.DEPENDENCY_WARMING)
             raise
         if os.getenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'on').strip().lower() != 'off':
             retry_class = exhausted_transaction_retry_class(error)
@@ -198,14 +236,14 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
             if retry_class is not None:
                 metrics.RACES.labels(retry_class).inc()
                 seen['outcome'] = 'retry'
-                return retry_response(reason)
+                return _refuse(seen, reason)
         # Classify and record provider faults with the shared adapter, then use
         # the contract-(d) response shape for this Cloud Tasks target.
         retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_reconcile')
         if retryable is None:
             raise
         seen['outcome'] = 'retry'
-        return retry_response(RetryReason.DEPENDENCY_WARMING)
+        return _refuse(seen, RetryReason.DEPENDENCY_WARMING)
 
 
 class MemoryRequest(BaseModel):

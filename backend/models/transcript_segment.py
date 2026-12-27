@@ -350,8 +350,8 @@ class TranscriptSegment(BaseModel):
     def get_timestamp_string(self, *, elapsed: bool = False) -> str:
         if elapsed:
             return f'{format_elapsed(self.start)} - {format_elapsed(self.end)}'
-        start_duration = timedelta(seconds=int(self.start))
-        end_duration = timedelta(seconds=int(self.end))
+        start_duration = timedelta(seconds=max(0, int(self.start)))
+        end_duration = timedelta(seconds=max(0, int(self.end)))
         return f'{str(start_duration).split(".")[0]} - {str(end_duration).split(".")[0]}'
 
     @staticmethod

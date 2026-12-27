@@ -321,6 +321,9 @@ def _seed_side_stores(given: dict, fake_redis) -> None:
             raise ValueError(f'given.redis_sets[{key!r}] must be a list of strings')
         if members:
             fake_redis.sadd(key, *members)
+    for key, scores in (given.get("redis_zsets") or {}).items():
+        if scores:
+            fake_redis.zadd(key, scores)
     if given.get('objects'):
         from fakes.storage import FakeStorageClient
 
