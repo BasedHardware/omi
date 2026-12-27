@@ -3614,12 +3614,8 @@ async def test_oversized_conversation_finalization_terminalizes_on_first_failure
     else:
         raised = root
     monkeypatch.setattr(finalization_router, 'finalize_persisted_conversation', AsyncMock(side_effect=raised))
-    close_calls: list[tuple] = []
-    monkeypatch.setattr(
-        finalization_router.lifecycle_service,
-        'close_oversized_in_progress_conversation',
-        lambda uid, cid, *, quiet_for: close_calls.append((uid, cid, quiet_for)) or 'closed',
-    )
+    close_mock = MagicMock()
+    monkeypatch.setattr(finalization_router.lifecycle_service, 'close_oversized_in_progress_conversation', close_mock)
     terminal = MagicMock(return_value='dead_letter')
     retryable = MagicMock(return_value=True)
     monkeypatch.setattr(finalization_router, 'final_attempt_failed', terminal)
@@ -3632,7 +3628,7 @@ async def test_oversized_conversation_finalization_terminalizes_on_first_failure
 
     assert response.status_code == 200
     assert json.loads(response.body) == {'status': 'dead_letter'}
-    assert close_calls == [('uid-1', 'conversation-1', timedelta(0))]
+    close_mock.assert_not_called()
     terminal.assert_called_once_with('job-1', 2, 3, 1, failure_code='document_size_limit')
     retryable.assert_not_called()
 
@@ -3661,8 +3657,6 @@ async def test_oversized_error_for_other_document_does_not_terminalize_conversat
     error = ConversationFinalizationError('processing_failed')
     error.__cause__ = _size_limit_error('users/uid-1/conversations/other-conversation')
     monkeypatch.setattr(finalization_router, 'finalize_persisted_conversation', AsyncMock(side_effect=error))
-    close_mock = MagicMock()
-    monkeypatch.setattr(finalization_router.lifecycle_service, 'close_oversized_in_progress_conversation', close_mock)
     terminal = MagicMock(return_value='dead_letter')
     retryable = MagicMock(return_value=True)
     monkeypatch.setattr(finalization_router, 'final_attempt_failed', terminal)
@@ -3674,30 +3668,151 @@ async def test_oversized_error_for_other_document_does_not_terminalize_conversat
     )
 
     assert response.status_code == 500
-    close_mock.assert_not_called()
     terminal.assert_not_called()
     retryable.assert_called_once()
 
 
 @pytest.mark.anyio
-async def test_oversized_finalization_dead_letters_even_when_close_raises_and_honors_completed_fanout(
-    monkeypatch, caplog
-):
+async def test_oversized_finalization_terminalizes_bound_processing_row_and_honors_completed_fanout(monkeypatch):
     monkeypatch.setattr(finalization_router, 'run_blocking', _inline_run_blocking)
 
-    def raise_on_close(uid, conversation_id, *, quiet_for):
-        raise RuntimeError('transient firestore error during oversized close')
+    class _FakeSnap:
+        def __init__(self, data):
+            self._data = data
+            self.exists = data is not None
 
-    monkeypatch.setattr(
-        finalization_router.lifecycle_service,
-        'close_oversized_in_progress_conversation',
-        raise_on_close,
+        def to_dict(self):
+            return dict(self._data) if self._data is not None else None
+
+    class _FakeSubCollection:
+        def __init__(self):
+            self.docs = {}
+
+        def limit(self, _n):
+            return self
+
+        def stream(self, transaction=None):
+            return iter(())
+
+        def document(self, doc_id):
+            if doc_id not in self.docs:
+                self.docs[doc_id] = _FakeRef(doc_id, None, f'processing_attention_items/{doc_id}')
+            return self.docs[doc_id]
+
+    class _FakeParentDoc:
+        def __init__(self):
+            self.subcollections = {}
+
+        def collection(self, name):
+            return self.subcollections.setdefault(name, _FakeSubCollection())
+
+    class _FakeParentCollection:
+        def __init__(self):
+            self.parent = _FakeParentDoc()
+
+    class _FakeRef:
+        def __init__(self, doc_id, data, path):
+            self.id = doc_id
+            self.data = data
+            self.path = path
+            self.parent = _FakeParentCollection()
+
+        def get(self, transaction=None):
+            return _FakeSnap(self.data)
+
+        def collection(self, _name):
+            return _FakeSubCollection()
+
+    class _FakeTxn:
+        def __init__(self):
+            self.updates = []
+            self.sets = []
+
+        def set(self, ref, payload, merge=False):
+            self.sets.append((ref, payload))
+            if merge and ref.data is not None:
+                ref.data.update(payload)
+            else:
+                ref.data = dict(payload)
+
+        def update(self, ref, payload):
+            self.updates.append((ref, payload))
+            if ref.data is not None:
+                for key, value in payload.items():
+                    if value is jobs_db.firestore.DELETE_FIELD:
+                        ref.data.pop(key, None)
+                    else:
+                        ref.data[key] = value
+
+    job_ref = _FakeRef(
+        'job-oversized-1',
+        {
+            'status': 'leased',
+            'uid': 'uid-1',
+            'conversation_id': 'conv-1',
+            'finalization_revision': 1,
+            'dispatch_generation': 2,
+            'lease_epoch': 5,
+            'attempt_count': 1,
+            'fanout_status': 'pending',
+            'processing_trigger': 'capture_end',
+            'created_at': datetime(2026, 1, 1, tzinfo=timezone.utc),
+        },
+        'conversation_finalization_jobs/job-oversized-1',
     )
-    terminal = MagicMock(return_value='dead_letter')
-    monkeypatch.setattr(finalization_router, 'final_attempt_failed', terminal)
+    conversation_ref = _FakeRef(
+        'conv-1',
+        {
+            'status': 'processing',
+            'discarded': False,
+            'finalization_job_id': 'job-oversized-1',
+            'finalization_revision': 1,
+            'transcript_segments': [{'text': 'oversized transcript segment'}],
+        },
+        'users/uid-1/conversations/conv-1',
+    )
+
+    def _run_dead_letter(
+        job_id,
+        dispatch_generation,
+        lease_epoch,
+        retry_count,
+        *,
+        failure_code='final_attempt_failed',
+        firestore_client=None,
+    ):
+        txn = _FakeTxn()
+        return jobs_db._mark_finalization_dead_letter_txn(
+            txn,
+            job_ref,
+            dispatch_generation,
+            lease_epoch,
+            retry_count,
+            datetime(2026, 1, 1, 0, 5, tzinfo=timezone.utc),
+            lambda uid, cid: conversation_ref,
+            None,
+            failure_code,
+        )
+
+    def _run_budget_requeue(job_id, dispatch_generation, lease_epoch, cause, *, firestore_client=None):
+        return jobs_db._grant_finalization_budget_requeue_txn(
+            _FakeTxn(),
+            job_ref,
+            dispatch_generation,
+            lease_epoch,
+            cause,
+            datetime(2026, 1, 1, 0, 5, tzinfo=timezone.utc),
+        )
+
+    monkeypatch.setattr(jobs_db, 'grant_finalization_budget_requeue', _run_budget_requeue)
+    monkeypatch.setattr(jobs_db, 'mark_finalization_dead_letter', _run_dead_letter)
+    monkeypatch.setattr(jobs_db, 'get_finalization_job', lambda job_id, **kwargs: dict(job_ref.data))
+    monkeypatch.setattr(finalization_service, 'record_capture_finalization_terminal', MagicMock())
+    monkeypatch.setattr(finalization_service, 'record_conversation_finalization_client_terminal', MagicMock())
+    monkeypatch.setattr(finalization_service, 'sync_conversation_search_index_public', MagicMock(), raising=False)
 
     response = await finalization_router._terminalize_oversized_finalization_job(
-        {'uid': 'uid-1', 'conversation_id': 'conv-1', 'fanout_status': 'pending'},
+        dict(job_ref.data),
         'job-oversized-1',
         2,
         5,
@@ -3705,8 +3820,11 @@ async def test_oversized_finalization_dead_letters_even_when_close_raises_and_ho
     )
     assert response.status_code == 200
     assert json.loads(response.body) == {'status': 'dead_letter'}
-    terminal.assert_called_once_with('job-oversized-1', 2, 5, 1, failure_code='document_size_limit')
-    assert 'listen finalization oversized in_progress close skipped' in caplog.text
+    assert job_ref.data['status'] == 'dead_letter'
+    assert job_ref.data['last_failure_code'] == 'document_size_limit'
+    assert conversation_ref.data['status'] != 'processing'
+    assert conversation_ref.data['status'] in {'completed', 'failed'}
+    assert conversation_ref.data['finalization_status'] == 'dead_letter'
 
     completed = MagicMock(return_value=True)
     monkeypatch.setattr(jobs_db, 'mark_finalization_completed', completed)

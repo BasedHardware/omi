@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
 import logging
 from typing import Any
 
@@ -176,19 +175,6 @@ async def _terminalize_oversized_finalization_job(
         record_capture_finalization_terminal('success', job.get('created_at'))
         record_conversation_finalization_client_terminal('success', job)
         return JSONResponse(status_code=200, content={'status': 'done'})
-    try:
-        await run_blocking(
-            db_executor,
-            lifecycle_service.close_oversized_in_progress_conversation,
-            job['uid'],
-            job['conversation_id'],
-            quiet_for=timedelta(0),
-        )
-    except Exception:
-        logger.warning(
-            'listen finalization oversized in_progress close skipped job_hash=%s',
-            finalization_diagnostic_id(job_id),
-        )
     disposition = await run_blocking(
         db_executor,
         final_attempt_failed,
