@@ -89,6 +89,7 @@ from models.app import (
     redact_app_credentials,
 )
 from utils.conversations.factory import deserialize_conversations
+from utils.conversations.media_disclosure import visible_cards
 from utils.conversations.render import conversations_to_string
 from utils import stripe
 from utils.llm.persona import condense_conversations, condense_memories, generate_persona_description, condense_tweets
@@ -1055,9 +1056,11 @@ async def _persona_sources(
 
     # Get and condense recent conversations
     all_conversations = await run_blocking(db_executor, get_conversations, uid, limit=10)
-    conversations = deserialize_conversations(
-        [c for c in all_conversations if unanswered_refresh or not c.get('is_locked')]
-    )
+    rows = [c for c in all_conversations if unanswered_refresh or not c.get('is_locked')]
+    # Whoever talks to the persona hears from them only what an app could read. The rule leaves a locked row
+    # to its caller, so it is asked about each one as if it were not.
+    rows = await run_blocking(db_executor, visible_cards, uid, [{**row, 'is_locked': False} for row in rows])
+    conversations = deserialize_conversations(rows)
     conversation_history = conversations_to_string(conversations)
     with track_usage(uid, Features.PERSONA):
         conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])

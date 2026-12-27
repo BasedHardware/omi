@@ -180,7 +180,7 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
             NotificationMessage=notification_message,
         ),
         'utils.conversations.media_disclosure': _module(
-            'utils.conversations.media_disclosure', without_named_lines=lambda row: row
+            'utils.conversations.media_disclosure', visible_cards=lambda _uid, rows, **_: rows
         ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',
@@ -763,7 +763,7 @@ def _loaded_send_path(
             r=FakeRedis(),
         ),
         'utils.conversations.media_disclosure': _module(
-            'utils.conversations.media_disclosure', without_named_lines=lambda row: row
+            'utils.conversations.media_disclosure', visible_cards=lambda _uid, rows, **_: rows
         ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',

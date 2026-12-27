@@ -46,13 +46,13 @@ def rw(store):
         r for r in sorted(store.recaps, key=lambda r: r['date'], reverse=True) if r['date'] >= start_date
     ][:limit]
     disclosure = ModuleType('utils.conversations.media_disclosure')
-    disclosure.without_named_lines = lambda row: row
-    stubs = {
+    disclosure.visible_cards = lambda _uid, rows, **_: rows
+    fakes = {
         'database.conversations': conversations,
         'database.daily_summaries': summaries,
-        disclosure.__name__: disclosure,
+        'utils.conversations.media_disclosure': disclosure,
     }
-    with stub_modules(stubs):
+    with stub_modules(fakes):
         yield load_module_fresh('utils.other.recap_window', 'utils/other/recap_window.py')
 
 
