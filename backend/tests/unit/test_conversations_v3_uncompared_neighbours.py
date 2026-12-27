@@ -844,18 +844,16 @@ async def test_a_card_that_was_compared_keeps_its_notes_when_another_is_lost(
     assert UNCHECKED not in marker(client)
 
 
-@pytest.mark.parametrize('lost', [True, False])
-async def test_a_card_nobody_compared_is_looked_at_only_when_another_is_lost(world, monkeypatch, lost):  # noqa: F811
+@pytest.mark.parametrize('left, seen', [(['other'], ['other']), (['lost'], ['near', 'other'])])
+async def test_a_card_nobody_compared_is_looked_at_only_when_another_is_lost(world, left, seen):  # noqa: F811
     """The same, but the request ended before the comparison: the marker names none that was compared."""
-    two_devices(world, (51, 95, OWN), v3_process_pending=True)
-    client = world.firestore()
+    client = three_beside(world)
     deleted_without_the_step(world, client)
-    marker(client)[UNCHECKED]['left'] = ['lost'] if lost else []
-    looked = []
-    real = beside._clean
-    monkeypatch.setattr(beside, '_clean', lambda tx, uid, ref, *a: looked.append(ref.id) or real(tx, uid, ref, *a))
+    marker(client)[UNCHECKED]['left'] = left
+    assert all(kept(client, cid)['structured'].get('title') for cid in ('near', 'other'))
     finish(client)
-    assert looked == (['kept'] if lost else []) and 'compared' not in marker(client).get(UNCHECKED, {})
+    assert [cid for cid in ('near', 'other') if not kept(client, cid)['structured'].get('title')] == seen
+    assert 'compared' not in marker(client).get(UNCHECKED, {})
 
 
 async def test_more_conversations_than_are_read_stay_unchecked_when_none_shares_the_recording(

@@ -174,10 +174,10 @@ async def test_a_deletion_while_the_model_reads_stores_nothing(page, live, state
 
 @live
 @pytest.mark.parametrize('broken', ['not a list', {'ids': ['mac-45']}, [{'conversation_id': 'gone'}]])
-async def test_marks_that_cannot_be_read_stop_the_summary(page, live, broken):
+async def test_marks_that_cannot_be_read_do_not_stop_the_summary(page, live, broken):
+    """They hide nothing, so the living conversation gets its summary."""
     page.rows[KEPT][UNMARKED] = broken
-    frames = await page.open(live)
-    assert not page.read and frames[-1].startswith('error: ') and SECRET not in ''.join(frames)
+    assert told(await page.open(live))['structured']['title'] == 'Garden' and len(page.read) == 1
 
 
 @live
