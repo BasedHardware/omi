@@ -62,6 +62,7 @@
 {"method": "GET", "path": "/{$}", "python": "absent", "records": null}
 {"method": "POST", "path": "/v2/agent/provision", "python": "served", "records": null}
 {"method": "POST", "path": "/v2/agent/vm/stop-self", "python": "served", "records": null}
+{"method": "POST", "path": "/v2/chat/completions", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v2/desktop/previews/{slug}", "python": "served", "records": null}
 {"method": "POST", "path": "/v2/desktop/beta/breakglass", "python": "served", "records": null}
 {"method": "POST", "path": "/v2/desktop/beta/candidates/reserve", "python": "served", "records": null}
@@ -70,6 +71,7 @@
 {"method": "POST", "path": "/v2/desktop/previews/publish", "python": "served", "records": null}
 {"method": "PUT", "path": "/v2/desktop/beta/admission", "python": "served", "records": null}
 {"method": "GET", "path": "/v2/desktop/prompts", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v2/realtime/usage", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/dev/user/conversations", "python": "served", "records": null}
 {"method": "GET", "path": "/metrics", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/flags", "python": "served", "records": "get_current_user_uid"}

@@ -119,8 +119,10 @@ allowlist before any client opens.
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
+| desktop-chat | 1 | 0 | 0 | 0 | 0 |
 | desktop-control | 7 | 0 | 0 | 0 | 0 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
+| desktop-realtime | 1 | 0 | 0 | 0 | 0 |
 | developer-cards | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |

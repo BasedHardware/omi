@@ -13,7 +13,7 @@ import (
 
 func TestDesktopClientUnitsStayOff(t *testing.T) {
 	t.Parallel()
-	names := []string{"desktop-control", "screen-admission", "voice-proxy"}
+	names := []string{"desktop-chat", "desktop-control", "desktop-realtime", "screen-admission", "voice-proxy"}
 	reg := registeredUnits()
 	units, err := reg.resolve(ModeFull, names)
 	if err != nil || len(units) != len(names) {

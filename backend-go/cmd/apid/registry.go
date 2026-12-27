@@ -41,6 +41,7 @@ func requiresRedis(name string) bool {
 		"chat-sessions",
 		"conversations",
 		"desktop-prompts",
+		"desktop-realtime",
 		"entitlements",
 		"folders",
 		"insights",

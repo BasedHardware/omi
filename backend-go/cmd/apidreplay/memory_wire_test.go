@@ -46,7 +46,7 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 		if taskIntegrationCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("task integration reads exceed Python budget")
 		}
-		if (taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
+		if desktopCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("Firestore reads exceed Python budget for %s", id)
 		}
 		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)

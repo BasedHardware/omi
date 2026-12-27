@@ -12,7 +12,7 @@ import (
 )
 
 func desktopCase(id string) bool {
-	return strings.HasPrefix(id, "desktop-control-") || strings.HasPrefix(id, "screen-admission-") || strings.HasPrefix(id, "voice-proxy-")
+	return strings.HasPrefix(id, "desktop-chat-") || strings.HasPrefix(id, "desktop-realtime-") || strings.HasPrefix(id, "desktop-control-") || strings.HasPrefix(id, "screen-admission-") || strings.HasPrefix(id, "voice-proxy-")
 }
 
 func TestScreenAdmissionPython(t *testing.T) {
