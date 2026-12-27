@@ -716,10 +716,13 @@ def committed_receipt(uid, epoch, content_id):
     return receipt
 
 
-def status(uid, handle, *, replay=False):
+def status(uid, handle, *, replay=False, timeout=None):
     if not is_handle(handle):
         return None
-    reply = _call('GET', '/internal/batch/session-status/' + handle, uid, **({'replay': True} if replay else {}))
+    options = {'replay': True} if replay else {}
+    if timeout is not None:
+        options.update(timeout=timeout, token_timeout=timeout)
+    reply = _call('GET', '/internal/batch/session-status/' + handle, uid, **options)
     if reply is not None and reply.get('job_id') != handle:
         raise GoAdmissionUnavailable('session status receipt mismatch', reason=AdmissionFailure.RECEIPT_MISMATCH)
     return reply

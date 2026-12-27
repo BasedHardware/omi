@@ -4,6 +4,7 @@ The async coordinator borrows leaf workers. Audio stays held until transcription
 content persistence and idempotent usage settlement succeed, including silence.
 """
 
+from contextvars import ContextVar
 from functools import partial
 import logging
 import threading
@@ -470,6 +471,45 @@ def _copy_confirmed(row: dict, receipt: dict) -> bool | None:
     return None
 
 
+class StatusBudget:
+    """Reserve before submitting work so concurrent owners cannot overspend the same second."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._remaining = 10.0
+
+    def reserve(self):
+        with self._lock:
+            wait = min(1.0, self._remaining)
+            self._remaining -= wait
+            return wait
+
+    def refund(self, unused):
+        if unused > 0:
+            with self._lock:
+                self._remaining += unused
+
+
+status_budget: ContextVar[StatusBudget | None] = ContextVar('cap_hold_status_budget', default=None)
+
+
+def _optional_status(uid, job):
+    budget = status_budget.get()
+    wait = budget.reserve() if budget else 1.0
+    if not wait:
+        return None
+    started = time.monotonic()
+    lookup = sync_executor.submit(go_session.status, uid, job, timeout=wait)
+    try:
+        result = lookup.result(timeout=max(0.0, wait - (time.monotonic() - started)))
+        if budget:
+            budget.refund(wait - (time.monotonic() - started))
+        return result
+    finally:
+        # Charge the full reservation on timeout; an in-flight read may still finish.
+        lookup.cancel()
+
+
 def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
     # Capture identity and time stay in the original encrypted metadata. A target
     # can differ from the final conversations. Never infer the latter from time.
@@ -478,12 +518,7 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
         if job.startswith('bp_go_'):
             if not go_session.is_handle(job) or type(receipt.get('segments')) is not int:
                 return {}
-            # Bound this optional lookup independently of the terminal receipt.
-            lookup = sync_executor.submit(go_session.status, uid, job)
-            try:
-                status = lookup.result(timeout=1) or {}
-            finally:
-                lookup.cancel()
+            status = _optional_status(uid, job) or {}
             if (
                 status.get('job_id') != job
                 or status.get('status') != 'completed'
