@@ -85,10 +85,10 @@ RESTRICTED_EXECUTE_PAGES = 4
 ACCOUNT_DELETED_SCAN = 500
 # David, 2026-12-17 (SCA-9622 comment 01a28603): erase the dead recording_policy batch_live_v1
 # heads, transcribe the capture spans behind them. While the reason restriction keeps
-# recording_policy out, this percent of owners (stable hash) still runs their recording_policy
-# intents in dead-heads-only mode: a receipt is erased only when its job is a head the scheduler
-# retired as recording_privacy_changed. 0 is the kill switch; Release owns the ramp.
-DEAD_HEAD_PERCENT_ENV = 'BATCH_PRIVACY_LATE_SWEEP_RECORDING_DEAD_HEAD_PERCENT'
+# recording_policy out, this token in it runs recording_policy intents in dead-heads-only mode:
+# a receipt is erased only when its job is a head the scheduler retired as
+# recording_privacy_changed. Removing the token is the kill switch; Release owns rollout.
+DEAD_HEADS = 'recording_policy_dead_heads'
 DEAD_HEAD_REASON = BatchPrivacyReason.RECORDING_PRIVACY_CHANGED.value
 LIVE_JOB_STATES = frozenset({'ready', 'leased', 'retry', ALLOWANCE_HELD})
 # Proof that history cannot settle parks the intent (no schedule, row kept)
@@ -879,33 +879,25 @@ def _step(client, event, now, counts, dead_heads_only=False) -> str:
 
 
 def _execute_reasons() -> frozenset[str] | None:
-    """Release can restrict the first execution pass, e.g. to account_deleted."""
+    """Release can restrict the first execution pass, e.g. to account_deleted (plus DEAD_HEADS)."""
     configured = {
         item.strip() for item in os.getenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', '').split(',') if item.strip()
     }
-    return frozenset(configured & REASONS) if configured else None
-
-
-def _dead_head_owner(uid) -> bool:
-    """Whether the dead-head ramp admits this owner (stable across ticks and replicas)."""
-    percent = _env_int(DEAD_HEAD_PERCENT_ENV, 0, 0, 100)
-    if not percent or not isinstance(uid, str):
-        return False
-    return int(hashlib.sha256(uid.encode()).hexdigest(), 16) % 100 < percent
+    return frozenset(configured & (REASONS | {DEAD_HEADS})) if configured else None
 
 
 def _dead_heads_only(data, reasons) -> bool:
-    """A restricted pass runs a recording_policy intent only for its dead heads, on ramped owners."""
+    """A restricted pass with the dead-heads token runs a recording_policy intent only for its dead heads."""
     return (
         reasons is not None
-        and data.get('reason') == 'recording_policy'
+        and DEAD_HEADS in reasons
         and 'recording_policy' not in reasons
-        and _dead_head_owner(data.get('uid'))
+        and data.get('reason') == 'recording_policy'
     )
 
 
 def _execution_candidates(client, now, cap, reasons):
-    """Due execution rows the reason restriction (or the dead-head ramp) admits, oldest first."""
+    """Due execution rows the reason restriction (or its dead-heads token) admits, oldest first."""
     size = max(cap, RESTRICTED_EXECUTE_SCAN) if reasons is not None else cap
     after = None
     for _ in range(RESTRICTED_EXECUTE_PAGES if reasons is not None else 1):

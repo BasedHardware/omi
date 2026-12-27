@@ -192,18 +192,17 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
    to four pages of 500 rows (2,000 reads) per tick. Completed erasures cannot be
    undone. To stop the passes, roll the reconciler hosts back.
 2. Dead recording heads (SCA-6348, David's SCA-9622 decision of 2026-12-17):
-   while the restriction excludes `recording_policy`,
-   `BATCH_PRIVACY_LATE_SWEEP_RECORDING_DEAD_HEAD_PERCENT` (0–100, default 0,
-   stable owner hash) admits that share of owners' `recording_policy` intents in
-   dead-heads-only mode. A matching receipt is erased only when its job is a head
+   while the restriction excludes `recording_policy`, the extra token
+   `recording_policy_dead_heads` (e.g. `account_deleted,recording_policy_dead_heads`)
+   runs `recording_policy` intents in dead-heads-only mode. A matching receipt is erased only when its job is a head
    the scheduler retired as `recording_privacy_changed`. A `ready`, `leased`,
    `retry` or allowance-held job makes the intent wait (`waiting_for_head`, off
    the due queue for 5 minutes). Finished, other-reason and missing jobs are
    kept and counted in
    `omi_batch_pipeline_privacy_post_window_operations_total{sink="skipped_*"}`.
    The intent completes only after every receipt is erased or skipped. Kill
-   switch: set the percent to 0; already-erased heads stay erased. Release owns
-   the ramp and brings 100% to David.
+   switch: remove the token; already-erased heads stay erased. Release owns the
+   rollout and brings the prod step to David.
 2. During tokenless-write qualification, raise only `bpp_tokenless_write_shadow`.
    Require a timestamped readback of six consecutive hours with evaluated
    comparisons at both `probe` and `lease` and zero `mismatch_outside_window`

@@ -1,6 +1,6 @@
 """Dead-heads-only recording_policy execution (SCA-6348, David's SCA-9622 2026-12-17 decision).
 
-The fleet restriction keeps recording_policy out of execution. A ramped owner's intent still erases
+The fleet restriction keeps recording_policy out of execution. With its dead-heads token an intent erases
 the receipts of heads the scheduler retired as recording_privacy_changed, waits on live jobs, and
 never touches capture spans the owner's setting allows us to transcribe.
 Run: firebase emulators:exec --only firestore --project demo-omi \
@@ -72,8 +72,7 @@ def plane(monkeypatch, tmp_path):
     monkeypatch.setattr(_client, '_data_plane_firestore_client', client)
     storage = LocalStorageClient(tmp_path / 'late-purge')
     monkeypatch.setenv('BUCKET_BATCH_PIPELINE', BUCKET)
-    monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted')
-    monkeypatch.setenv(sweeps.DEAD_HEAD_PERCENT_ENV, '100')
+    monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', f'account_deleted,{sweeps.DEAD_HEADS}')
     monkeypatch.setattr(sweeps, 'create_storage_client', lambda: storage)
     monkeypatch.setattr(sweeps, 'purge_owner', lambda namespace, owner: 0)
     uid = f'synthetic-dead-head-{uuid4().hex[:10]}'
@@ -193,11 +192,11 @@ def test_re_enabling_sync_mid_run_keeps_the_obligation(plane, monkeypatch):
     assert not intent.reference.get().exists and not blob.exists() and not dead.get().exists
 
 
-def test_kill_switch_keeps_recording_policy_out_of_execution(plane, monkeypatch):
+def test_without_the_token_recording_policy_stays_out_of_execution(plane, monkeypatch):
     dead, _, blob = plane.unit('a-dead', 'privacy_blocked', sweeps.DEAD_HEAD_REASON)
     intent, clock = _opt_out(plane, monkeypatch)
     blob.upload_from_string(b'in-flight audio')
-    monkeypatch.setenv(sweeps.DEAD_HEAD_PERCENT_ENV, '0')
+    monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted')
 
     for _ in range(3):
         assert sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.client) == {}

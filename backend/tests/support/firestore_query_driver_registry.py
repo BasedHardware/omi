@@ -234,7 +234,7 @@ BODY_DIGEST = {
     # due_jobs past rows outside the reason restriction or owner share; census in late_sweep_backlog.
     # Re-reviewed (SCA-6348 dead heads): only the admission predicate and a mode flag changed; same queries.
     'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'e409a46d2c87b654416585d5c629364e107c62fddb136d12343224254bc70be7',
-    'database.batch_privacy_late_sweeps._execution_candidates': 'a2a3b7f735fc08d8e7ff9829d074885695c6f071a2d27013012a9f927b05bc63',
+    'database.batch_privacy_late_sweeps._execution_candidates': 'd778979194081f0610d32512d176d57491a2f126edb9c1383bc405cebb8e5aaa',
     'database.batch_privacy_late_sweeps._count': '1d0f2a0724be87826c3ced23fce12e569cf1a17c43ca51477bafd80dfd676d19',
     'database.batch_privacy_late_sweeps._publish_backlog': '1978babe750f3a00173df5669bac7734854d37074b40cc7028d0f3bf2d785241',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'c8c4b99c1205b380259f79e63b74795be0b0cf43c0f5845e7161879d17f001ee',
