@@ -177,3 +177,87 @@ func withRepeats(ctx context.Context, tx pgx.Tx, uid string, chunks []session.Ch
 	}
 	return chunks, nil
 }
+
+// attachUpload adds the upload to the chunks an earlier one admitted.
+func attachUpload(ctx context.Context, tx pgx.Tx, uid, handle string, keys []string, details session.UploadDetails) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `WITH mine AS (SELECT chunk_key FROM session_chunks
+  WHERE uid=$1 AND chunk_key=ANY($2) AND NOT upload_ids @> ARRAY[$3::text] ORDER BY chunk_key FOR NO KEY UPDATE)
+ UPDATE session_chunks c SET upload_ids=array_append(upload_ids,$3),
+ upload_details=upload_details||jsonb_build_object($3::text,jsonb_build_array($4::int,$5::text))
+ FROM mine WHERE c.uid=$1 AND c.chunk_key=mine.chunk_key`, uid, keys, handle, details.Files, details.Lane)
+	return err
+}
+
+// priorChunks runs under the tenant lock. A publication can hold a closed
+// session while it waits for its successor. Lock failed repeats before a new
+// chunk can bind to that successor, regardless of their order in the upload.
+func (s *Store) priorChunks(ctx context.Context, tx pgx.Tx, uid string, chunks []session.Chunk, kind session.Kind) (map[session.IdempotencyKey]session.Chunk, []int, error) {
+	prior := make(map[session.IdempotencyKey]session.Chunk)
+	var failures []session.IdempotencyKey
+	var retries []int
+	for i, c := range chunks {
+		row, err := lookup(ctx, tx, uid, c.Key)
+		if errors.Is(err, session.ErrAbsent) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if row.Kind != kind {
+			return nil, nil, session.ErrChunkKind
+		}
+		prior[c.Key] = row
+		if s.SecondTranscriber && kind == session.ExternalUpload && row.State == session.Failed && c.State == session.Pending {
+			failures = append(failures, row.Key)
+			retries = append(retries, i)
+		}
+	}
+	if len(failures) != 0 {
+		if err := lockSessionsOf(ctx, tx, uid, failures); err != nil {
+			return nil, nil, err
+		}
+	}
+	return prior, retries, nil
+}
+
+// A fresh neighbour should see an eligible empty session, but returning a
+// reservation can lock completed chunks across the month. Bind every fresh
+// chunk before the first refund.
+func (s *Store) bindUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, out *admittedUpload) ([]bool, []string, error) {
+	prior, retries, err := s.priorChunks(ctx, tx, uid, chunks, details.Kind)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, i := range retries {
+		if _, err = tx.Exec(ctx, prepareEmptySQL, uid, chunks[i].Key, chunks[i].Metadata); err != nil {
+			return nil, nil, err
+		}
+	}
+	out.chunks = make([]session.Chunk, len(chunks))
+	fresh := make([]bool, len(chunks))
+	var repeated []string
+	for i, c := range chunks {
+		row, exists := prior[c.Key]
+		if exists {
+			repeated = append(repeated, string(row.Key))
+		} else {
+			row, err = s.admitChunk(ctx, tx, handle, c, details)
+			if err != nil {
+				return nil, nil, err
+			}
+			prior[c.Key] = row
+			fresh[i] = true
+		}
+		out.chunks[i] = row
+	}
+	for _, i := range retries {
+		out.chunks[i], fresh[i], err = s.reopenExpired(ctx, tx, out.chunks[i], chunks[i])
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return fresh, repeated, nil
+}

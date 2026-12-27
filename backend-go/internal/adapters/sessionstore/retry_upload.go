@@ -133,6 +133,9 @@ func (s *Store) retryManifest(ctx context.Context, tx pgx.Tx, uid, content, hand
 	if err := s.lockUpload(ctx, tx, uid); err != nil {
 		return nil, err
 	}
+	if err := lockSessionsOf(ctx, tx, uid, keys); err != nil {
+		return nil, err
+	}
 	rows, err := tx.Query(ctx, retrySQL, uid, content, epoch, handle, keys, privacy, target)
 	if err != nil {
 		return nil, err

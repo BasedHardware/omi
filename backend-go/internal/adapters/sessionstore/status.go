@@ -42,7 +42,7 @@ type UploadResult struct {
 // collation while session_chunks.uid has "C": compare it with the parameter
 // so queue_tenants_pkey stays usable.
 const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,result,metadata,result_revision,
-			upload_details,ready_at,allowance_deadline,settled_at,authorized_at,object_uri,
+			upload_details,ready_at,allowance_deadline,settled_at,authorized_at,paid,object_uri,
 			staging_purge_at,staging_purge_if_refused_at,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT CASE WHEN c.state='complete' AND c.metadata ? 'phone_retry'
 		 AND (c.metadata ? 'phone_retry_blocked' OR c.result IS NULL OR COALESCE(c.result_revision,0)<=0 OR s.session_id IS NULL)

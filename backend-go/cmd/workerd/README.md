@@ -568,6 +568,17 @@ that cannot be compared with the chunk because its bounds or the capture clock a
 usable, and `invalid_binding` a broken merge chain. Ordinary sends wait for another check.
 For a final try, `send_blocked` also includes a definitive policy or binding refusal.
 The worker drops any reply immediately. `unavailable` is a check that could not be read.
+`omi_session_vendor_lost_replies_total{route}` counts paid replies that were dropped because
+the check after the reply gave no answer until five seconds before the lease ended. It counts
+once the refusal is on record. The chunk is then pending again and its next send is paid for a
+second time, except after a final try, which ends the chunk as failed.
+A deletion, a block, a cut, a lost lease, a saved reply and a check that a later read answered
+are not counted. The text stays in memory until the check allows it, so a dropped reply is
+never stored, and the vendor's copy is removed once the refusal is on record. A deletion that
+commits after the check is read again under the recording's lock when the reply is written
+(`sessionstore/README.md`, "Lock order"). When a pass ends before its reply could be written,
+the row may still name the vendor's job, so its copy stays for a resume, or for the staging
+sweep if the recording was deleted.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and

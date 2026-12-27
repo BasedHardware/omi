@@ -130,7 +130,15 @@ func (k keptAudio) seal(name, kind, body string) {
 // completeGPU settles the chunk as a GPU success, with its result object staged.
 func (k keptAudio) completeGPU() {
 	k.t.Helper()
+	k.reportGPU(rules.ComputeReady, func() {})
+	k.want(session.Complete, session.GPU)
+}
+
+// reportGPU runs meanwhile between the grant and the report of a GPU success.
+func (k keptAudio) reportGPU(want rules.ComputeDisposition, meanwhile func()) {
+	k.t.Helper()
 	report := k.claimGPU(nil)
+	meanwhile()
 	report.Action, report.Evidence = rules.ComputeComplete, rules.ComputeEvidence{}
 	report.Lease.JobKey = "job"
 	name := "results/" + strings.Repeat("0", 32)
@@ -138,10 +146,9 @@ func (k keptAudio) completeGPU() {
 	report.Result = &batch.ResultReceipt{Operation: queue.OperationID("job", "session-transcribe"), Outcome: rules.Success,
 		Object: batch.ObjectRef{URI: "gs://fixture/" + k.prefix + name, Generation: 7}}
 	receipt, err := k.gpu.Settle(k.t.Context(), report)
-	if err != nil || receipt.Disposition != rules.ComputeReady {
+	if err != nil || receipt.Disposition != want {
 		k.t.Fatalf("GPU completion: %+v %v", receipt, err)
 	}
-	k.want(session.Complete, session.GPU)
 }
 
 func (k keptAudio) purge() {

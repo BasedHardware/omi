@@ -2,44 +2,40 @@ package sessionstore
 
 import (
 	"context"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// Each closed conversation in a row adds one hop. The cap only stops corrupt data.
-const maxSuccessors = 64
-
 // closeSession stops binding audio to a session whose conversation takes no more speech, and moves
 // the refused chunks to the session that follows it. The caller holds the session row lock.
 //
 // The successor's ID depends only on the closed session, so a chunk that settles after the close
-// joins the chunks moved before it. Locks go from a session to its successor, never back.
+// joins the chunks moved before it. Locks go from a session to its successor, never back, and then to
+// the chunks (README, "Lock order").
 func closeSession(ctx context.Context, tx pgx.Tx, row session.Session, closed session.ClosedError) error {
-	// A late edit or share can close a card during vendor work. Never
-	// move the retry to a successor or acknowledge it as published.
-	if len(closed.BlockedRetries) > 0 {
-		tag, err := tx.Exec(ctx, `UPDATE session_chunks SET metadata=metadata||'{"phone_retry_blocked":true}'::jsonb
-			WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($3) AND metadata ? 'phone_retry'`, row.UID, row.ID, closed.BlockedRetries)
-		if err != nil {
+	var next string
+	var err error
+	if len(closed.Keys) > 0 {
+		if next, err = successor(ctx, tx, row); err != nil {
 			return err
-		}
-		if tag.RowsAffected() != int64(len(closed.BlockedRetries)) {
-			return session.ErrInvalid
 		}
 	}
+	if err = lockChunks(ctx, tx, row.UID, slices.Concat(closed.BlockedRetries, closed.Keys)); err != nil {
+		return err
+	}
+	if err = blockRetries(ctx, tx, row, closed.BlockedRetries); err != nil {
+		return err
+	}
 	if len(closed.Keys) > 0 {
-		next, err := successor(ctx, tx, row)
-		if err != nil {
-			return err
-		}
 		if err = moveChunks(ctx, tx, row.UID, row.ID, next, closed.Keys); err != nil {
 			return err
 		}
 	}
 	// Give up the moved range, or deleting this conversation would refuse the other one's audio.
-	_, err := tx.Exec(ctx, `UPDATE sessions s SET closed_at=COALESCE(s.closed_at,clock_timestamp()),
+	_, err = tx.Exec(ctx, `UPDATE sessions s SET closed_at=COALESCE(s.closed_at,clock_timestamp()),
 		capture_start_s=COALESCE(kept.first,s.capture_start_s),capture_end_s=COALESCE(kept.last,s.capture_end_s),
 		revision=CASE WHEN $4 THEN 0 ELSE s.revision END,
 		flushed=CASE WHEN $4 THEN 0 WHEN $3 THEN s.flushed ELSE s.revision END,
@@ -50,9 +46,23 @@ func closeSession(ctx context.Context, tx pgx.Tx, row session.Session, closed se
 	return err
 }
 
+// blockRetries keeps phone retries where they are. A late edit or share can close a card during vendor
+// work. Never move the retry to a successor or acknowledge it as published.
+func blockRetries(ctx context.Context, tx pgx.Tx, row session.Session, keys []session.IdempotencyKey) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	tag, err := tx.Exec(ctx, `UPDATE session_chunks SET metadata=metadata||'{"phone_retry_blocked":true}'::jsonb
+		WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($3) AND metadata ? 'phone_retry'`, row.UID, row.ID, keys)
+	if err == nil && tag.RowsAffected() != int64(len(keys)) {
+		err = session.ErrInvalid
+	}
+	return err
+}
+
 func successor(ctx context.Context, tx pgx.Tx, row session.Session) (string, error) {
 	id := row.ID
-	for range maxSuccessors {
+	for range session.MaxSuccessors {
 		id = session.SuccessorID(id)
 		var usable bool
 		// The no-op update takes the row lock.

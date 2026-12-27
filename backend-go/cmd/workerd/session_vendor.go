@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
@@ -217,8 +219,24 @@ func (s sessionGPU) vendorAllowed(ctx, check context.Context, a queue.Admitting,
 		}
 		write, cancel := pg.Cleanup(ctx, 5*time.Second)
 		defer cancel()
-		return false, s.store.RefuseVendor(write, a, held, err, stage)
+		refused := s.store.RefuseVendor(write, a, held, err, stage)
+		// The reply was paid for and nothing forbade it. The chunk is back in the queue, or failed after its final try.
+		if refused == nil && stage == sessionstore.AfterReply && !deleted && !sessionstore.UnsettledDeletion(err) &&
+			errors.Is(check.Err(), context.DeadlineExceeded) && s.lostReplies != nil {
+			s.lostReplies.WithLabelValues(string(held.Chunk.Route)).Inc()
+		}
+		return false, refused
 	}
+}
+
+func newLostReplies(registry *prometheus.Registry) *prometheus.CounterVec {
+	lost := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_lost_replies_total",
+		Help: "Paid vendor replies dropped because the deletion check gave no answer before the lease ran out. Each chunk goes back for another paid send, unless this was its final try."}, []string{"route"})
+	for _, route := range []session.Route{session.Soniox, session.Modulate} {
+		lost.WithLabelValues(string(route))
+	}
+	registry.MustRegister(lost)
+	return lost
 }
 
 // vendorSpeech is the speech a vendor chunk may be sent for.
@@ -261,7 +279,7 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	if err != nil && len(transcript.Utterances) == 0 {
 		var m session.Metadata
 		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil && m.VendorResend != session.ResendFinal {
-			return s.emptyHandover(ctx, a, held, transcript, speechSeconds)
+			return s.emptyHandover(ctx, a, held, transcript, speechSeconds, m.VendorResend == "")
 		}
 	}
 	if err != nil {
@@ -277,9 +295,10 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	cancel()
 	// Retry only the fenced SQL write, within the original pass budget.
 	// A lost acknowledgement cannot overwrite a receipt or resend audio.
-	for err != nil && !errors.Is(err, session.ErrLease) {
+	for err != nil && !errors.Is(err, session.ErrLease) && !errors.Is(err, session.ErrDeleted) {
 		select {
 		case <-ctx.Done():
+			// The row may still name this job. The next pass or the staging sweep removes its copy.
 			return errors.Join(err, ctx.Err())
 		case <-time.After(time.Second):
 			err = s.store.RecordVendorReceipt(ctx, a, c.Key, token, result)
@@ -289,6 +308,9 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	// Discard the vendor copy even though the transcript was refused.
 	if transcript.Release != nil {
 		transcript.Release()
+	}
+	if errors.Is(err, session.ErrDeleted) {
+		return nil // The chunk is closed without the text. Staged audio follows its own cleanup rules.
 	}
 	if err != nil {
 		return err
@@ -302,12 +324,12 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 // emptyHandover settles an empty reply for audio the GPU failed as Python
 // does: Modulate's gets one Soniox try, and Soniox's closes the chunk complete
 // with no words.
-func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64) error {
+func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64, firstSend bool) error {
 	c, token := held.Chunk, held.Reservation()
 	if transcript.Release != nil {
 		defer transcript.Release()
 	}
-	if c.Route == session.Modulate {
+	if c.Route == session.Modulate && firstSend {
 		moved, err := s.store.HandoverSoniox(ctx, a, c.Key, token)
 		if err == nil && !moved {
 			err = session.ErrLease

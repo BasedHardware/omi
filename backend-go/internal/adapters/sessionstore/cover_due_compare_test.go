@@ -16,7 +16,7 @@ const oldCoverDueSQL = `WITH page AS (SELECT DISTINCT uid FROM sessions WHERE ui
    WHERE (SELECT true FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id=k.id)
       OR (SELECT true FROM session_record_retention r WHERE r.uid=c.uid AND r.conversation_id=k.id AND r.blocked))
   AND ((` + pendingCover + ` AND c.allowance_deadline<=statement_timestamp()+interval '24 hours')
-   OR (` + expiredHold + ` AND ` + expiredCopy + ` AND (o.drained IS NULL OR ` + chunkEpoch + `>o.drained))))
+   OR (` + expiredCover + ` AND ` + expiredCopy + ` AND (o.drained IS NULL OR ` + chunkEpoch + `>o.drained))))
  FROM o ORDER BY o.uid`
 
 // Compare ordered rows including NULL oldest (owners that advance only the cursor).

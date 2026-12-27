@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -15,7 +16,8 @@ import (
 )
 
 // RecordVendorReceipt commits the normalized reply under the one-shot grant
-// before the vendor copy is removed. Accounting stays in settle.
+// before the vendor copy is removed. Accounting stays in settle. The reply of a
+// deleted recording is refused with ErrDeleted, which closes its chunk without the text.
 func (s *Store) RecordVendorReceipt(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, result session.Result) error {
 	if err := a.Err(); err != nil {
 		return err
@@ -23,21 +25,39 @@ func (s *Store) RecordVendorReceipt(ctx context.Context, a queue.Admitting, key 
 	if !result.Paid || result.Failed || result.Payload == nil || !(result.SpeechSeconds > 0 && result.SpeechSeconds <= 7200) {
 		return session.ErrInvalid
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks SET result=$4,speech_seconds=$5,paid=true
-		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
-		  AND route IN ('soniox','modulate') AND result IS NULL AND $5 <= capture_end_s-capture_start_s+0.0000625`,
-		a.Tenant(), key, token, result.Payload, result.SpeechSeconds)
-	if err == nil && tag.RowsAffected() == 0 {
-		return session.ErrLease
+	uid := a.Tenant()
+	var gone erasedReply
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) (err error) {
+		if gone, err = refuseErased(ctx, tx, uid, key, token, result.Paid); err != nil || gone.closed {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE session_chunks SET result=$4,speech_seconds=$5,paid=true
+			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
+			  AND route IN ('soniox','modulate') AND result IS NULL AND $5 <= capture_end_s-capture_start_s+0.0000625`,
+			uid, key, token, result.Payload, result.SpeechSeconds)
+		if err == nil && tag.RowsAffected() == 0 {
+			return session.ErrLease
+		}
+		return err
+	})
+	if err != nil || !gone.closed {
+		return err
 	}
-	return err
+	s.afterErased(gone, result.Paid)
+	if gone.charged != "" {
+		s.releaseSettled(ctx, a, gone.charged)
+	}
+	return session.ErrDeleted
 }
 
-const replayReceiptSQL = `SELECT uid,chunk_key,reservation,result,speech_seconds,paid FROM session_chunks
-			WHERE state='reserved' AND authorized_at IS NOT NULL AND result IS NOT NULL
-			  AND ready_at<=statement_timestamp()
-			  AND (route=$1 OR ($1='' AND lease_until<=statement_timestamp()))
-			ORDER BY lease_until LIMIT 1 FOR UPDATE SKIP LOCKED`
+// A receipt whose session is busy waits for the next pass, so a chunk is never
+// held here while its session is waited for.
+const replayReceiptSQL = `SELECT c.uid,c.chunk_key,c.reservation,c.result,c.speech_seconds,c.paid
+			FROM session_chunks c JOIN sessions s USING(uid,session_id)
+			WHERE c.state='reserved' AND c.authorized_at IS NOT NULL AND c.result IS NOT NULL
+			  AND c.ready_at<=statement_timestamp()
+			  AND (c.route=$1 OR ($1='' AND c.lease_until<=statement_timestamp()))
+			ORDER BY c.lease_until LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED FOR UPDATE OF c SKIP LOCKED`
 
 // ReplayVendorReceipt settles one saved reply without another grant or upload.
 // An empty route limits the expiry sweep to abandoned reservations.
@@ -48,6 +68,7 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 	var key session.IdempotencyKey
 	var audio settledAudio
 	var result session.Result
+	var gone erasedReply
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, replayReceiptSQL, route).
 			Scan(&uid, &key, &token, &result.Payload, &result.SpeechSeconds, &result.Paid)
@@ -58,7 +79,7 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			return err
 		}
 		var handles []string
-		changed, err = s.settle(ctx, tx, uid, key, token, result, &handles, &actual, &charged, &audio)
+		changed, gone, err = s.settle(ctx, tx, uid, key, token, result, &handles, &actual, &charged, &audio)
 		if err != nil || !changed || s.KeepStagedAudio {
 			return err
 		}
@@ -75,22 +96,31 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND result IS NOT NULL`, uid, key, token)
 		return false, errors.Join(err, deferErr)
 	}
-	if changed && err == nil && charged != "" {
+	if err == nil && gone.closed {
+		s.afterErased(gone, result.Paid)
+		if gone.charged != "" {
+			s.releaseReplayed(ctx, uid, gone.charged)
+		}
+		return true, nil // Handled, so the caller goes on with the next one.
+	}
+	if err != nil || !changed {
+		return false, err
+	}
+	if charged != "" {
 		s.releaseReplayed(ctx, uid, charged)
 	}
-	if changed && err == nil && s.observeRoute != nil {
+	if s.observeRoute != nil {
 		s.observeRoute(actual, "settled")
 	}
-	if changed && err == nil && s.ObserveCompleted != nil {
+	if s.ObserveCompleted != nil {
 		s.ObserveCompleted("complete", 1)
 	}
-	if changed && err == nil {
-		s.observeSettled(audio, result)
-	}
-	return changed && err == nil, err
+	s.observeSettled(audio, result)
+	return true, nil
 }
 
-// Settle applies the result, dirty revision and accounting as one transaction.
+// Settle applies the result, dirty revision and accounting as one transaction. For a deleted recording it closes the
+// chunk without the text and reports no change, so the caller cleans up as after a repeated report.
 func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, result session.Result) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
@@ -105,25 +135,42 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 	var audio settledAudio
 	uid := a.Tenant()
 	var handles []string
-	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		updated, err := s.settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio)
-		changed = updated
+	var gone erasedReply
+	apply := func(tx pgx.Tx) (err error) {
+		charged = "" // An aborted try may have set it.
+		changed, gone, err = s.settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio)
 		return err
-	})
-	if changed && err == nil && charged != "" {
+	}
+	err := pg.InTx(ctx, s.pool, apply)
+	// An older uploader can still take the chunk before its session.
+	// Retry only a confirmed deadlock abort, with the same grant and
+	// result. The vendor call and all post-commit work stay outside.
+	var aborted *pgconn.PgError
+	if errors.As(err, &aborted) && aborted.Code == "40P01" && ctx.Err() == nil && a.Err() == nil {
+		err = pg.InTx(ctx, s.pool, apply)
+	}
+	if err != nil {
+		return false, err
+	}
+	if gone.closed {
+		s.afterErased(gone, result.Paid)
+		charged = gone.charged
+	}
+	if charged != "" {
 		s.releaseSettled(ctx, a, charged)
 	}
-	if changed && err == nil {
-		s.afterSettle(route, result, audio)
+	if !changed {
+		return false, nil
 	}
+	s.afterSettle(route, result, audio)
 	// A transcript is not terminal until its revision has been published.
-	if changed && err == nil && len(handles) > 0 && (result.Failed || result.Payload == nil) && s.ReceiptCandidates != nil {
+	if len(handles) > 0 && (result.Failed || result.Payload == nil) && s.ReceiptCandidates != nil {
 		s.ReceiptCandidates(ctx, uid, handles)
 	}
-	if changed && err == nil && !result.Failed && s.ObserveCompleted != nil {
+	if !result.Failed && s.ObserveCompleted != nil {
 		s.ObserveCompleted("complete", 1)
 	}
-	return changed && err == nil, err
+	return true, nil
 }
 
 // A closed grant can also be an expired attempt. A transcript is durable
@@ -156,11 +203,26 @@ func (s *Store) retriesVendor(result session.Result) bool {
 	return result.Failed && result.VendorError && s.SecondError
 }
 
-// settle also returns the month whose claim reserved the chunk's seconds, empty when none did.
-func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio) (bool, error) {
+// repeatedSettlement accepts a report that already settled the chunk in the same way.
+func repeatedSettlement(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, state session.State, result session.Result) error {
+	var same bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
+		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND settled_at IS NOT NULL
+		  AND `+matchingSettlement+`)`, uid, key, token, state, result.Payload != nil).Scan(&same)
+	if err == nil && !same {
+		return session.ErrLease
+	}
+	return err
+}
+
+// settle also returns the month whose claim reserved the chunk's seconds, empty when none did, or what it closed for a
+// deleted recording. A failure brings no text, so it does not wait for a busy session.
+func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio) (bool, erasedReply, error) {
 	state := session.Complete
 	if result.Failed {
 		state = session.Failed
+	} else if gone, err := refuseErased(ctx, tx, uid, key, token, result.Paid); err != nil || gone.closed {
+		return false, gone, err
 	}
 	var sid string
 	var byok, ordinary, fresh, counted, dated, publish bool
@@ -168,17 +230,10 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 	var period string
 	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result)).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, &audio.extra)
 	if errors.Is(err, pgx.ErrNoRows) {
-		var same bool
-		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
-			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND settled_at IS NOT NULL
-			  AND `+matchingSettlement+`)`, uid, key, token, state, result.Payload != nil).Scan(&same)
-		if readErr == nil && !same {
-			return false, session.ErrLease
-		}
-		return false, readErr
+		return false, erasedReply{}, repeatedSettlement(ctx, tx, uid, key, token, state, result)
 	}
 	if err != nil {
-		return false, err
+		return false, erasedReply{}, err
 	}
 	// A BYOK chunk keeps its own speech_seconds and paid mark as cost evidence,
 	// but owner_usage meters platform funding only. A chunk is metered once, when
@@ -186,12 +241,12 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 	if !byok && !result.Failed {
 		result.Paid = result.Paid && !counted
 		if writeErr := meterOwner(ctx, tx, uid, result); writeErr != nil {
-			return false, writeErr
+			return false, erasedReply{}, writeErr
 		}
 		due = ordinary && result.SpeechSeconds > 0 && *charged != "" && dated && !s.DisableRepeatCheck
 		if ordinary && result.SpeechSeconds > 0 && !due {
 			if writeErr := recordSpeech(ctx, tx, uid, period, result.SpeechSeconds, fresh, *charged != ""); writeErr != nil {
-				return false, writeErr
+				return false, erasedReply{}, writeErr
 			}
 		}
 	}
@@ -210,7 +265,7 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 				THEN COALESCE((SELECT revision FROM advanced),0) ELSE backfill_revision END
 		WHERE uid=$1 AND chunk_key=$3`, uid, sid, key, due)
 	}
-	return true, err
+	return true, erasedReply{}, err
 }
 
 // byokChunk is true for a chunk the edge admitted with BYOK funding. Funding
@@ -285,7 +340,7 @@ const waitingSQL = `WITH files AS (
  CASE WHEN c.state='complete' THEN c.speech_seconds ELSE c.capture_end_s-c.capture_start_s END AS seconds,
  c.state='failed' OR c.metadata ? 'hold_content' OR (c.state='pending' AND ` + parkedChunk + `) AS open
  FROM session_chunks c WHERE c.uid=$1 AND c.kind='external_upload' AND NOT ` + byokChunk + `
- AND (c.state IN ('pending','reserved') OR (` + expiredHold + ` AND ` + copyKept + `)
+ AND (c.state IN ('pending','reserved') OR (` + expiredCover + ` AND ` + copyKept + `)
   OR (c.state='complete' AND (c.metadata ? 'speech_due' OR (c.metadata ? 'hold_content' AND c.settled_at>=to_timestamp($5)))))
  ), months AS (
  SELECT to_char(to_timestamp(at) AT TIME ZONE 'UTC','YYYY-MM') AS period FROM unnest(ARRAY[$3::float8,$4::float8]) AS at

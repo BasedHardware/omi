@@ -134,6 +134,9 @@ func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile
 func (s *Store) decideSpeech(ctx context.Context, uid string, d dueFile, repeat float64) (float64, error) {
 	var seconds float64
 	txErr := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := leaveToCleanup(ctx, tx, uid); err != nil {
+			return err
+		}
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
 		}

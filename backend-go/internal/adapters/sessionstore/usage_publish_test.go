@@ -2,6 +2,8 @@ package sessionstore
 
 import (
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -258,6 +260,64 @@ func TestHeldAudioThatFitsIsReleasedWhenSettlingGivesSecondsBack(t *testing.T) {
 	}
 	if held, used := chunkSeconds(t, s, "free", true), reservedSeconds(t, s, "free", "monthly:"+month); held != 0 || used != 8*1080 {
 		t.Fatalf("held %v, reserved %v; want 0 and %v", held, used, 8*1080)
+	}
+}
+
+// The seconds that a deleted recording reserved go back as soon as its answer closes the chunk, by whichever way it comes.
+func TestADeletedRecordingGivesItsReservedSecondsBack(t *testing.T) {
+	words := session.Result{Payload: []byte(`{"speech_seconds":1}`), SpeechSeconds: 100, Paid: true}
+	for _, way := range []string{"record", "settle", "replay"} {
+		t.Run(way, func(t *testing.T) {
+			s := claimStore(t, map[string]map[string]any{"free": {}})
+			s.Plans.Clock = clock.System{}
+			claim := &session.AllowanceClaim{Seconds: 600, Period: thisMonth()}
+			admitWithMetadata(t, s, "free", 1000, 600, `{}`, claim)
+			admitWithMetadata(t, s, "free", 9000, 300, `{}`, claim)
+			if held := chunkSeconds(t, s, "free", true); held != 300 {
+				t.Fatalf("held %v at first, want 300", held)
+			}
+			leases, err := s.Claim(t.Context(), session.GPU, 1, 7200, time.Minute)
+			if err != nil || len(leases) != 1 {
+				t.Fatal(leases, err)
+			}
+			key, token := leases[0].Chunk.Key, leases[0].Reservation()
+			if _, err = s.pool.Exec(t.Context(), "UPDATE session_chunks SET route='soniox',authorized_at=now() WHERE chunk_key=$1", key); err != nil {
+				t.Fatal(err)
+			}
+			if err = s.queue.Tenant(t.Context(), "free", func(sc *queue.Scope) error {
+				if way == "replay" {
+					if e := s.RecordVendorReceipt(t.Context(), sc.Admitting(), key, token, words); e != nil {
+						return e
+					}
+				}
+				if _, e := s.pool.Exec(t.Context(), "UPDATE sessions SET deleted_at=now() WHERE session_id=$1", leases[0].Chunk.SessionID); e != nil {
+					return e
+				}
+				if way == "record" {
+					if e := s.RecordVendorReceipt(t.Context(), sc.Admitting(), key, token, words); !errors.Is(e, session.ErrDeleted) {
+						return fmt.Errorf("record = %w", e)
+					}
+				}
+				if way == "settle" {
+					changed, e := s.Settle(t.Context(), sc.Admitting(), key, token, words)
+					if changed {
+						t.Error("the text of a deleted recording was settled")
+					}
+					return e
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if way == "replay" {
+				if replayed, e := s.ReplayVendorReceipt(t.Context(), session.Soniox); e != nil || !replayed {
+					t.Fatal(replayed, e)
+				}
+			}
+			if held, used := chunkSeconds(t, s, "free", true), reservedSeconds(t, s, "free", "monthly:"+thisMonth()); held != 0 || used != 300 {
+				t.Fatalf("held %v, reserved %v; want 0 and 300", held, used)
+			}
+		})
 	}
 }
 

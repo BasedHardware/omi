@@ -132,7 +132,7 @@ const settleReservedSQL = `WITH done AS (
  SELECT chunk_key, (metadata->>'free_reserved')::float8 AS reserved,
   CASE WHEN state='complete' THEN LEAST((metadata->>'free_reserved')::float8, speech_seconds) ELSE 0 END AS kept
  FROM session_chunks WHERE uid=$1 AND metadata->>'free_period'=$2 AND state IN ('complete','failed')
- AND NOT COALESCE(metadata ? 'free_settled',false) FOR UPDATE
+ AND NOT COALESCE(metadata ? 'free_settled',false) ORDER BY chunk_key FOR UPDATE
  ), marked AS (
  UPDATE session_chunks c SET metadata=c.metadata||'{"free_settled":true}'::jsonb
  FROM done d WHERE c.uid=$1 AND c.chunk_key=d.chunk_key RETURNING d.reserved-d.kept AS refund)
@@ -407,6 +407,9 @@ func releasable(ctx context.Context, tx database, uid string, plan AudioPlan) (l
 
 // releaseChosen unparks what the plan covers and records the answer for a replay.
 func releaseChosen(ctx context.Context, tx pgx.Tx, uid, digest string, plan AudioPlan, remaining, rate float64) (state string, done released, err error) {
+	if err = lockHeld(ctx, tx, uid); err != nil {
+		return "", done, err
+	}
 	var waiting bool
 	err = tx.QueryRow(ctx, releaseHeldSQL,
 		uid, plan.paid(), remaining, plan.PaidUntil, rate, plan.period(), nil).Scan(&waiting, &done.Seconds, &done.Chunks)

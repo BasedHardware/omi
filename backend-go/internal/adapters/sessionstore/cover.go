@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -54,9 +55,13 @@ const coverAccess = `NOT ` + byokChunk + ` AND ` + visibleSession + `
   AND r.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')))`
 
 const pendingCover = `(c.state='pending' AND ` + parkedChunk + `)`
+
+// expiredCover leaves out a chunk that expired with its last attempt used: only a new upload starts its attempts again.
+const expiredCover = `(` + expiredHold + ` AND c.attempts<3)`
+
 const ownerCoverable = ` FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
  WHERE c.uid=$1 AND t.entitlement_check_at IS NULL AND ` + coverAccess + `
- AND (` + pendingCover + ` OR (` + expiredHold + ` AND ` + expiredFence + `))`
+ AND (` + pendingCover + ` OR (` + expiredCover + ` AND ` + expiredFence + `))`
 
 // Oldest first, so a finite allowance pays for the audio closest to deletion.
 const oldestFirst = ` ORDER BY c.capture_start_s,c.chunk_key`
@@ -67,7 +72,7 @@ const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_start_s,c.capt
  COALESCE(NULLIF(c.metadata->>'source',''),'omi'),COALESCE(c.metadata->>'client_device_id',''),
  c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
  AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false)` +
-	ownerCoverable + oldestFirst
+	ownerCoverable
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
 // reopened chunk's session may have closed as empty when the hold ran out. A
@@ -134,18 +139,19 @@ type coverPick struct {
 	recorded []float64
 }
 
-// pickCovered locks what the owner's cover may release and picks up to limit
-// seconds of it. The rest is only counted. An expired chunk is picked only while
+// pickCovered locks what the owner's cover may release, by key as a deletion does, and picks up
+// to limit seconds of it, oldest first. The rest is only counted. An expired chunk is picked only while
 // its row names a copy that copies found. One not looked up, there or in recorded,
 // waits for the next call.
 func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies map[stagedCopy]bool, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
 	var pick coverPick
 	var out PaidRelease
-	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid)
+	rows, err := tx.Query(ctx, coveredSQL+` ORDER BY c.chunk_key FOR UPDATE OF c`, uid)
 	if err != nil {
 		return pick, out, err
 	}
 	chunks, err := pgx.CollectRows(rows, scanCovered)
+	slices.SortStableFunc(chunks, func(a, b coveredChunk) int { return cmp.Compare(a.at.start, b.at.start) })
 	for _, c := range chunks {
 		stored, checked := copies[stagedCopy{c.key, c.generation}]
 		seconds, read := recorded[c.key]
@@ -204,6 +210,14 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 	return out, err
 }
 
+func copiedKeys(copies map[stagedCopy]bool) []session.IdempotencyKey {
+	keys := make([]session.IdempotencyKey, 0, len(copies))
+	for c := range copies {
+		keys = append(keys, c.key)
+	}
+	return keys
+}
+
 // releaseCoveredOnce answers a key that released something with its first state.
 func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key string, plan AudioPlan, copies map[stagedCopy]bool, recorded map[session.IdempotencyKey]float64) (PaidRelease, error) {
 	var out PaidRelease
@@ -219,6 +233,10 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 	prior := tx.QueryRow(ctx, "SELECT state FROM session_audio_reservations WHERE uid=$1 AND request_key=$2", uid, digest).Scan(&out.State)
 	if !errors.Is(prior, pgx.ErrNoRows) {
 		return out, prior
+	}
+	// Before a finite claim, which settles finished chunks and the month's reservation.
+	if err := lockSessionsOf(ctx, tx, uid, copiedKeys(copies)); err != nil {
+		return out, err
 	}
 	limit, period := CoverReleaseSeconds, ""
 	if plan.metered() {
@@ -275,7 +293,7 @@ const coverDueSQL = `WITH page AS MATERIALIZED (SELECT DISTINCT uid FROM session
   UNION ALL
   SELECT c.uid,c.session_id,c.received_at,` + chunkEpoch + ` FROM session_chunks c
   WHERE c.uid>$1 AND c.uid<=(SELECT max(uid) FROM page) AND NOT ` + byokChunk + `
-   AND ` + expiredHold + ` AND ` + expiredCopy + `),
+   AND ` + expiredCover + ` AND ` + expiredCopy + `),
  drained AS MATERIALIZED (SELECT owners.uid,(SELECT e.sealed_through FROM session_engine_seals e
   WHERE e.uid=owners.uid AND ` + drainedSeal + `) AS sealed_through
   FROM (SELECT DISTINCT uid FROM risk WHERE epoch IS NOT NULL) owners),

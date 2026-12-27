@@ -33,10 +33,59 @@
 | Only a committed backfill manifest has a receipt. A sealed epoch preserves it and a second owner cannot read it. | `TestBackfillReceiptSurvivesReplayAndSeal` |
 | A Soniox staging path waits out the vendor lease, then goes to one sweeper per 15 minutes until its DELETE is confirmed. Rows hold no owner, so erasure keeps the duty. | `TestSonioxStagingWaitsForItsPassThenRetriesUntilForgotten`, `TestSonioxStagingOutlivesTheVendorPass` in workerd |
 | `PromoteFinished` promotes only a finished recording whose latest revision is published with every chunk settled, and only under its current Finish. | `TestNativeRecordPublishesWithoutDebounceAndPromotesOnce`, `TestNativeFinishOrderingReopensPromotionOnlyForNewerFinish` in workerd |
-| A chunk whose allowance hold ran out starts again when its audio is uploaded again. It takes the new copy, route and metadata, keeps its session and recording binding, and gets one new allowance decision with the rest of that upload. A stored copy under a hold is reused, and the new wait runs from this upload. A chunk whose stored copy is gone when a vendor worker reads it ends like an expired hold, gives its reserved minutes back, and may be sent again. A failure for any other reason keeps its state. | `TestExpiredHoldIsTranscribedWhenSentAgainWithMinutes`, `TestExpiredHoldIsHeldOnceWhenSentAgainWithoutMinutes`, `TestResendKeepsOtherFailuresOfHeldAudioClosed`, `TestAHeldCopySentAgainIsTranscribed`, `TestAHeldCopySentAgainWithoutMinutesGetsItsFullTime`, `TestAHeldCopyThatIsGoneMayBeSentAgain`, `TestAReplacedCopyIsNotTakenForGone` in workerd |
+| A chunk whose allowance hold ran out starts again when its audio is uploaded again. It takes the new copy, route and metadata, keeps its session and recording binding, and gets one new allowance decision with the rest of that upload. A stored copy under a hold is reused, and the new wait runs from this upload. A chunk whose stored copy is gone when a vendor worker reads it ends like an expired hold, gives its reserved minutes back, and may be sent again, also when a cleanup of the owner is in the way at the last attempt. A last vendor claim without a saved job that ends before its grant, because its worker died or could not hand it back, ends its chunk the same way; its reserved minutes go back with the next upload or correction of the month, and a release does not start it again. A failure for any other reason keeps its state. | `TestExpiredHoldIsTranscribedWhenSentAgainWithMinutes`, `TestExpiredHoldIsHeldOnceWhenSentAgainWithoutMinutes`, `TestResendKeepsOtherFailuresOfHeldAudioClosed`, `TestAHeldCopySentAgainIsTranscribed`, `TestAHeldCopySentAgainWithoutMinutesGetsItsFullTime`, `TestAHeldCopyThatIsGoneMayBeSentAgain`, `TestAReplacedCopyIsNotTakenForGone`, `TestACopyThatIsGoneMayBeSentAgainAfterACleanupOnItsLastTry`, `TestALastTryThatWasNeverGrantedLeavesTheRecordingToThePhone`, `TestALastTryDoesNotReopenWhatIsOver` in workerd, `TestAReleaseLeavesAChunkWithoutAttemptsToANewUpload` |
 | Tombstoning a deleted session settles its unclaimable pending chunks and expired unauthorized reservations, `Release` settles chunks of already-deleted sessions directly to `failed`, and `SealEpoch` settles any pre-existing orphaned deleted-session chunks while still waiting on active/authorized leases and unfinished privacy purges. | `TestSealEpochSettlesOrphanedDeletedSessionChunks` |
 | `SealEpochEarly` reports the receipts final without waiting for chunks, sessions or summaries, which finish in the sealed epoch. An unfinished purge still holds them back. A recording-policy refusal may seal; a deletion may not. | `TestEarlySealHandsOverReceiptsWhileTheEpochFinishes`, `TestEarlySealKeepsPrivacyRefusals`, `TestEarlySealReportsAFinishedDeletion` in workerd |
 | The file speech an owner has waiting to be counted is read through a partial index, however long the owner's history. | `TestDueSpeechPlan` |
+
+## Lock order
+
+A transaction that needs several of these rows takes them in this order:
+
+1. `queue_tenants`: admissions and releases of one owner take turns.
+2. `sessions`: a publication holds this one while it writes to Firestore.
+3. `session_chunks`
+4. `owner_usage`, then `session_audio_reservations`
+
+Two writers that disagree deadlock, and Postgres kills one of them. The same holds within one table: a writer that
+takes several rows takes them by id. A release of held audio goes by capture time, so it first locks every held chunk
+of the owner by key (`lockHeld`), as a deletion does, and a refusal locks all chunks that its steps may change. Of two
+sessions where one follows the other, the closed one comes first (`session.LockOrder`), because a closing recording goes
+from its session to the successor, whose id is a hash and can sort before its own. A poll that takes a chunk and its session together uses `SKIP LOCKED` on both, and
+the expiry that runs with a claim (`expireClaims`) leaves a busy chunk to the next claim. A repeated external upload locks failed sessions before binding fresh chunks to possible
+successors. An eligible expired chunk makes its empty session available to adjacent chunks in that upload. Only
+after binding does the first refund lock completed chunks from other sessions in the same month. After a vendor send, replacing a copy
+keeps the remaining vendor and its speech spans, including after an empty Modulate reply. A saved vendor job or the paid mark of a discarded reply prevents reopening even if the last lease expired before grant.
+A temporary privacy refusal preserves the paid mark when it drops an expiring Soniox job.
+The ordinary retry can still run after the block lifts. The mark alone adds no owner usage.
+A native recording upload that combines a fresh successor with a repeated older chunk still locks in upload order. It can deadlock with publication of the older session.
+During version overlap, Settle retries a PostgreSQL deadlock abort once with the same grant and result. It cannot
+retry a transaction aborted in a different process. Upgrade all apid instances before workerd and roll back in reverse.
+The tests are in `reopen_order_test.go`, `lock_order_test.go`, `lock_rows_test.go`, `lock_chunks_test.go`, `cleanup_lock_test.go` and `cover_lock_test.go`.
+
+An answer to a paid call (`RecordVendorReceipt`, `Settle`, `ReplayVendorReceipt`) locks its session first and then reads
+the deletion in a new statement (`lockSettling`). A deletion notice locks the sessions it names before it is stored, and
+a fence or a publication that finds its card deleted holds the session too. So one of them commits first. Either the text
+was there before the deletion, whose cleanup erases it, or the answer closes its chunk as `failed`: the paid mark stays,
+and no text, usage, vendor job or reserved seconds do (`refuseErased`). A replay passes over a busy session. An account
+deletion or a refusal ends open grants under the chunk's lock, so a later answer finds none. One edge is left to the
+cleanup and the publication check: a publication that finds a card deleted locks its own session, not other sessions of
+phone files that name the same card. The tests are in `session_reply_deletion_test.go` in workerd.
+
+Four places go back, each for a stated reason:
+
+- The recovery of interrupted work (`recover.go`) reopens a failed chunk and touches its session last. It takes only
+  published sessions, and the one writer that takes a failed chunk while it holds a session is a first publication.
+- A release corrects the month's reservation for finished chunks, then takes waiting ones. A settle holds neither
+  kind, and every other writer of both holds `queue_tenants`, except the cleanup below.
+- A failed chunk that gets another try takes its month back (`retake`) before the next chunk is taken. A settle that
+  corrects the month never holds a failed chunk, and the other writers hold `queue_tenants`.
+- The cleanup of a deleted session locks the session, then removes its chunks one by one and gives back what each one
+  reserved. It holds the owner's privacy lock alone. An upload and a paid release share that lock. A release
+  after a settle, the late count of a phone file (`decideSpeech`) and the closing of a chunk whose copy is gone
+  (`CloseCopyGone`) give up when it is taken, and a later one tries again. `CloseCopyGone` hands its claim back
+  without the attempt, so a cleanup can't use up the chunk's last one. The owner's own Process choice
+  (`ProcessHeld`) does not take it yet.
 
 ## Playable audio
 

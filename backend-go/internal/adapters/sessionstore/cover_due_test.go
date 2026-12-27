@@ -61,3 +61,17 @@ func TestCoverDueListsOwnersAtRiskOldestAudioFirst(t *testing.T) {
 		t.Fatalf("order = %v", owners)
 	}
 }
+
+func TestCoverDueSkipsExpiredAudioWithNoAttemptsLeft(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	f.expire("owner")
+	f.exec(`UPDATE session_chunks SET attempts=2 WHERE uid='owner'`)
+	if owners := f.due(); !slices.Equal(owners, []string{"owner"}) {
+		t.Fatalf("one attempt left: %v", owners)
+	}
+	f.exec(`UPDATE session_chunks SET attempts=3 WHERE uid='owner'`)
+	if owners := f.due(); len(owners) != 0 {
+		t.Fatalf("no attempts left: %v", owners)
+	}
+}

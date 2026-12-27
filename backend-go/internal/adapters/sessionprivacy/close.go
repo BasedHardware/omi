@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // CloseConversation stops a conversation's sessions from taking more audio, unless one still
@@ -25,7 +26,7 @@ func (s Store) CloseConversation(ctx context.Context, uid, conversation string) 
 			return err
 		}
 		// Wait for a publication or a settling chunk before looking.
-		if _, err = tx.Exec(ctx, "SELECT FROM sessions WHERE "+matchesPurge+" ORDER BY session_id FOR NO KEY UPDATE", uid, conversation); err != nil {
+		if err = lockSessions(ctx, tx, uid, conversation); err != nil {
 			return err
 		}
 		if err = tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM sessions s WHERE s.`+matchesPurge+` AND s.deleted_at IS NULL
@@ -37,4 +38,27 @@ func (s Store) CloseConversation(ctx context.Context, uid, conversation string) 
 		return err
 	})
 	return closed && err == nil, err
+}
+
+// lockSessions locks a conversation's sessions in the order of every other writer.
+func lockSessions(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
+	return lockWhere(ctx, tx, uid, conversation, matchesPurge)
+}
+
+// lockNamed locks every session that a deletion of this id speaks of. matchesPurge leaves out a recording that has its
+// own conversation by now, while vendor sends and answers refuse it as well (deletedBinding in sessionstore).
+func lockNamed(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
+	return lockWhere(ctx, tx, uid, conversation, "uid=$1 AND (session_id=$2 OR conversation_id=$2 OR target_conversation_id=$2)")
+}
+
+func lockWhere(ctx context.Context, tx pgx.Tx, uid, conversation, where string) error {
+	rows, err := tx.Query(ctx, "SELECT session_id FROM sessions WHERE "+where, uid, conversation)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	return pg.LockSessions(ctx, tx, uid, session.LockOrder(ids))
 }

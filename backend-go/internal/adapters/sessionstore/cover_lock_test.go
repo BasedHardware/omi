@@ -56,3 +56,67 @@ func TestAReleaseWaitsForARefusalInProgress(t *testing.T) {
 		t.Fatal("reopened audio of a refused owner")
 	}
 }
+
+// A deletion found while publishing holds the session and then fails its waiting chunks.
+func TestAReleaseAndADeletedSessionTakeTheirLocksInOneOrder(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	admitRecording(t, f.Store, "owner", 1060, 40)
+	f.exec(`UPDATE session_chunks SET ready_at='infinity',allowance_deadline=COALESCE(allowance_deadline,statement_timestamp()+interval '1 day')`)
+	f.expire("owner")
+	var id string
+	if err := f.pool.QueryRow(t.Context(), "SELECT session_id FROM sessions").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	err := pg.InTx(t.Context(), f.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), "SELECT FROM sessions FOR NO KEY UPDATE"); err != nil {
+			return err
+		}
+		go func() {
+			_, releaseErr := f.ReleasePaid(t.Context(), "owner", "payment", &session.AllowanceClaim{Funded: true}, false)
+			released <- releaseErr
+		}()
+		waitForRowLock(t.Context(), t, f.Store)
+		return markSessionDeleted(t.Context(), tx, "owner", id)
+	})
+	if releaseErr := <-released; err != nil || releaseErr != nil {
+		t.Fatalf("deletion: %v; release: %v", err, releaseErr)
+	}
+	if open := f.one("SELECT count(*) FROM session_chunks WHERE state<>'failed'"); open != 0 {
+		t.Fatalf("%v chunks of a deleted session are waiting for work", open)
+	}
+}
+
+// A finite allowance settles the finished chunks of the month before it reopens expired ones.
+func TestAFiniteReleaseAndSavedAudioTakeTheirLocksInOneOrder(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	admitRecording(t, f.Store, "owner", 1060, 40)
+	f.expire("owner")
+	f.exec(`UPDATE session_chunks SET state='complete',settled_at=now(),result='{}',result_revision=1,paid=true,speech_seconds=1,allowance_deadline=NULL,ready_at=now(),
+		metadata=metadata||'{"free_period":"2026-12","free_reserved":40}'::jsonb WHERE capture_start_s=1060`)
+	f.exec(`UPDATE sessions SET revision=1,flushed=1,conversation_id='conversation',audio_retry_at=now()`)
+	if n := f.one("SELECT count(DISTINCT session_id) FROM session_chunks"); n != 1 {
+		t.Fatal(n)
+	}
+	var id string
+	if err := f.pool.QueryRow(t.Context(), "SELECT session_id FROM sessions").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.queue.Tenant(t.Context(), "owner", func(sc *queue.Scope) error {
+		b := lockBench{Store: f.Store, t: t, a: sc.Admitting()}
+		saved, released := b.race(id, func(ctx context.Context) error {
+			return b.SettleAudio(ctx, b.a, id, map[string][]string{"saved": {string(clipKey(1060))}}, true, time.Now())
+		}, func(ctx context.Context) error {
+			_, err := b.ReleasePaid(ctx, "owner", "payment", &session.AllowanceClaim{Seconds: 100000, Period: "2026-12"}, false)
+			return err
+		})
+		if saved != nil || released != nil {
+			t.Fatalf("saved audio: %v; metered release: %v", saved, released)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

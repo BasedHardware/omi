@@ -172,6 +172,7 @@ func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, 
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, sampler *leader, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
 	gpu.store.ObserveDeletion = newDeletionMetrics(registry)
 	gpu.store.ObserveServerText = newServerTextMetrics(registry)
+	gpu.lostReplies = newLostReplies(registry)
 	var count429 map[session.Route]func()
 	if s.routeMetrics {
 		count429 = registerRoutes(registry, gpu, sampler)

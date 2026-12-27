@@ -119,6 +119,8 @@ const refusalPause = `make_interval(secs=>spread.jitter*LEAST($7::float8,GREATES
 // needs a change to the card waits up to 15 minutes, the rest up to 2.
 // A saved Soniox job is kept only if it outlives the pause, or the sweep would
 // delete the job that the next pass resumes.
+// A saved job proves a previous send even if this check runs before grant.
+// Preserve that evidence when the job pointer expires.
 // A provider reply is not owner usage. Never store its text on this path.
 func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, cause error, stage VendorStage) error {
 	if err := a.Err(); err != nil {
@@ -138,9 +140,12 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
  state=CASE WHEN $4 OR `+finalTry+` THEN 'failed' ELSE 'pending' END,
  settled_at=CASE WHEN $4 OR `+finalTry+` THEN statement_timestamp() END,
  attempts=attempts-CASE WHEN $4 OR `+finalTry+` THEN 0 ELSE 1 END,
- metadata=CASE WHEN $5 OR NOT EXISTS(SELECT FROM soniox_staging j WHERE j.path=metadata->>'vendor_job'
-   AND j.retry_at > statement_timestamp()+`+refusalPause+`+interval '2 minutes') THEN metadata-'vendor_job' ELSE metadata END,
- paid=paid OR $5,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
+ (metadata,paid)=(SELECT CASE WHEN $5 OR expired THEN c.metadata-'vendor_job' ELSE c.metadata END,
+                         c.paid OR $5 OR expired
+   FROM (SELECT COALESCE(c.metadata ? 'vendor_job',false) AND NOT EXISTS(
+       SELECT FROM soniox_staging j WHERE j.path=c.metadata->>'vendor_job'
+         AND j.retry_at > statement_timestamp()+`+refusalPause+`+interval '2 minutes') AS expired) job),
+ lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
  ready_at=statement_timestamp()+`+refusalPause+`
  FROM (SELECT 0.8+0.4*random() AS jitter) spread
  WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'

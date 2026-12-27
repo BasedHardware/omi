@@ -123,7 +123,8 @@ func (s *Store) FailVendor(ctx context.Context, a queue.Admitting, held Lease, c
 	return false, err
 }
 
-// A GPU chunk out of attempts goes to the vendors, as a reported failure does.
+// A GPU chunk out of attempts goes to the vendors, as a reported failure does. A chunk whose
+// session is busy is left for the next pass: its result may be waiting for that session.
 const expireAuthorizedSQL = `WITH due AS (
 		SELECT c.uid,c.chunk_key,c.route,CASE WHEN ` + visibleSession + ` AND ` + recordEligible + ` THEN
 			CASE WHEN c.route='gpu' AND c.attempts < $1 THEN 'gpu'
@@ -132,7 +133,7 @@ const expireAuthorizedSQL = `WITH due AS (
 				WHEN ` + mayResend + ` THEN ` + otherVendor + ` END END AS next
 		FROM session_chunks c JOIN sessions s USING(uid,session_id)
 		WHERE c.state='reserved' AND c.authorized_at IS NOT NULL AND c.lease_until<=statement_timestamp() AND c.result IS NULL
-		ORDER BY c.uid,c.chunk_key FOR UPDATE OF c SKIP LOCKED
+		ORDER BY c.uid,c.chunk_key FOR NO KEY UPDATE OF s SKIP LOCKED FOR UPDATE OF c SKIP LOCKED
 	), failed AS (
 		UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true,
 			ready_at=CASE WHEN $3 AND ` + secondError + ` THEN statement_timestamp()+interval '24 hours' ELSE c.ready_at END,

@@ -255,17 +255,13 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 
 func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
+	freshRows, repeated, err := s.bindUpload(ctx, tx, uid, handle, chunks, details, &out)
+	if err != nil {
+		return out, err
+	}
 	var pending []string
-	out.chunks = make([]session.Chunk, 0, len(chunks))
-	for _, c := range chunks {
-		row, fresh, err := s.admitChunk(ctx, tx, handle, c, details)
-		if err == nil && !fresh {
-			row, fresh, err = s.reopenExpired(ctx, tx, row, c)
-		}
-		if err != nil {
-			return out, err
-		}
-		out.chunks = append(out.chunks, row)
+	for i, row := range out.chunks {
+		fresh := freshRows[i]
 		out.inserted = out.add(row, fresh) || out.inserted
 		if fresh && row.State == session.Pending {
 			pending = append(pending, string(row.Key))
@@ -281,20 +277,20 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
-	if err := stampAdmission(ctx, tx, uid, details.Kind, pending, plan); err != nil {
-		return out, err
-	}
-	if details.Kind == session.ExternalUpload {
-		return out, nil
-	}
 	if err := s.applyRecordChunks(ctx, tx, uid, out.chunks, details); err != nil {
 		return out, err
 	}
-	return out, nil
+	if err := attachUpload(ctx, tx, uid, handle, repeated, details); err != nil {
+		return out, err
+	}
+	return out, stampAdmission(ctx, tx, uid, details.Kind, pending, plan)
 }
 
-// applyRecordChunks applies record evidence once per session across every bound chunk.
+// applyRecordChunks applies the record evidence, if any, once per bound session.
 func (s *Store) applyRecordChunks(ctx context.Context, tx pgx.Tx, uid string, chunks []session.Chunk, details session.UploadDetails) error {
+	if details.Kind == session.ExternalUpload {
+		return nil
+	}
 	var applied []string
 	for _, c := range chunks {
 		if c.SessionID == "" || slices.Contains(applied, c.SessionID) {
@@ -391,36 +387,26 @@ func (s *Store) commitUpload(ctx context.Context, a queue.Admitting, handle stri
 	return out, err
 }
 
-func (s *Store) admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
-	out, err := lookup(ctx, tx, c.UID, c.Key)
-	switch {
-	case err == nil && out.Kind != details.Kind:
-		return session.Chunk{}, false, session.ErrChunkKind
-	case err == nil:
-		_, writeErr := tx.Exec(ctx, `UPDATE session_chunks SET upload_ids=array_append(upload_ids,$3),
- upload_details=upload_details||jsonb_build_object($3::text,jsonb_build_array($4::int,$5::text))
-			WHERE uid=$1 AND chunk_key=$2 AND NOT upload_ids @> ARRAY[$3::text]`, c.UID, c.Key, handle, details.Files, details.Lane)
-		return out, false, writeErr
-	case !errors.Is(err, session.ErrAbsent):
-		return session.Chunk{}, false, err
-	}
+// admitChunk runs under the tenant lock, after looking up the upload's keys.
+func (s *Store) admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, error) {
 	if c.State != session.Pending && c.State != session.Silent {
-		return session.Chunk{}, false, session.ErrChunkState
+		return session.Chunk{}, session.ErrChunkState
 	}
 	c.SessionID = ""
 	if c.State == session.Pending {
 		if bindErr := s.bindSession(ctx, tx, &c, details.Kind); bindErr != nil {
-			return session.Chunk{}, false, bindErr
+			return session.Chunk{}, bindErr
 		}
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO session_chunks AS c
+	var out session.Chunk
+	err := tx.QueryRow(ctx, `INSERT INTO session_chunks AS c
 		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details,kind)
 		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),
         CASE WHEN $10::jsonb ? 'journal_generation' THEN $10::jsonb || jsonb_build_object('journal_content',$15::text)
              ELSE $10::jsonb END,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),$14)
 		RETURNING `+chunkColumns, c.UID, c.Key, c.SessionID, c.CaptureStart, c.CaptureEnd,
 		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane, details.Kind, details.ContentID).Scan(chunkFields(&out)...)
-	return out, err == nil, err
+	return out, err
 }
 
 type sessionCandidate struct {
