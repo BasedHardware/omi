@@ -180,13 +180,15 @@ def window_end(rollout_completed_at, receipt, project, serving_identity):
 
     recorded = datetime.fromisoformat(receipt['recorded_at']).timestamp()
     earliest = int(max(rollout_completed_at, recorded)) + 1
-    pods = window_pods(receipt['live_identity'], earliest)
+    snapshots = [receipt['live_identity']]
     for offset in range(0, MAX_COUNTER_WAIT_SECONDS + 1, SCRAPE_INTERVAL_SECONDS):
         start = earliest + offset
         # Probe settled instants. GMP can report up before it exports the counters.
         time.sleep(max(0, start + SETTLE_SECONDS - time.time()))
-        # Include scale-ups since the receipt snapshot without losing an unscraped pod.
-        pods.update(window_pods(serving_identity(), start))
+        # A pod too new for one start can qualify for the next even if it has
+        # since scaled down. Recheck all snapshots against the proposed start.
+        snapshots.append(serving_identity())
+        pods = set().union(*(window_pods(snapshot, start) for snapshot in snapshots))
         expression = f'sum by (pod, status_class) ({METRIC}{{{selector_for(pods)}}})'
         # Each reader has a 30s deadline, shorter than the interval between probes.
         rows = vector(Prometheus(project).query(expression, start))
