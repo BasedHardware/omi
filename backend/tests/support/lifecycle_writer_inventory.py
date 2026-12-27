@@ -2032,6 +2032,12 @@ FIELD_SITES = {
             ('failure_code', 'phase', 'status', 'updated_at'),
         ),
         (
+            'postpone_cleanup.commit',
+            'status',
+            "'queued'",
+            ('attempt_count', 'dispatch_generation', 'reconcile_after_at', 'status', 'updated_at'),
+        ),
+        (
             'wait_for_audio.commit',
             'status',
             "'queued'",

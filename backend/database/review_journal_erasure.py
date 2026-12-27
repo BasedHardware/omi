@@ -27,7 +27,7 @@ class MergedCardGone(Exception):
     """The merged card disappeared before it took over the entries, and its owner did not delete it."""
 
 
-def stored_ids(change: ReviewChange, edited: Iterable[str] = ()) -> dict[str, list[str]]:
+def stored_ids(change: ReviewChange, edited: Iterable[str] = ()) -> dict[str, list[str] | str]:
     edited = set(edited)
     quoted = sorted(change.cited_conversation_ids - edited)
     named = sorted(edited | set(quoted))
@@ -129,8 +129,9 @@ def _write(client: Any, entries: list[Any], write: Any) -> None:
 
 def _edited(content: dict) -> set[str]:
     """The conversations that this entry changed, from its own record of the edit."""
-    edits = [edit['document_id'] for edit in content.get('edits') or [] if edit['collection'] == 'conversations']
-    return {*edits, (content.get('transcript_overlay') or {}).get('conversation_id')}
+    edits = {edit['document_id'] for edit in content.get('edits') or [] if edit['collection'] == 'conversations'}
+    line_edit = (content.get('transcript_overlay') or {}).get('conversation_id')
+    return edits | ({line_edit} if line_edit else set())
 
 
 def _without_quote(uid: str, row: dict, conversation_ids: list[str]) -> dict | None:
@@ -148,7 +149,7 @@ def _without_quote(uid: str, row: dict, conversation_ids: list[str]) -> dict | N
         change['after'] = None  # The title of the other conversation.
     if 'memory_hygiene' in content:
         content['memory_hygiene']['edit']['reason'] = ''
-    left = {field: firestore.ArrayRemove(conversation_ids) for field in (CONVERSATION_IDS, QUOTED_IDS)}
+    left: dict[str, Any] = {field: firestore.ArrayRemove(conversation_ids) for field in (CONVERSATION_IDS, QUOTED_IDS)}
     if _damaged(row):
         edited, named = _edited(store.require_doc(uid, row)), _ids(row, CONVERSATION_IDS)
         if edited & gone:
@@ -272,15 +273,17 @@ def _give(uid: str, owner: Any, conversation_id: str, merged_into: str, client: 
     @firestore.transactional
     def by_id(transaction, after):
         page = _page(owner, [conversation_id], after, transaction)
-        card = living_survivor(transaction, owner, merged_into) if page else None
-        if page and card is None:
+        if not page:
+            return page
+        card = living_survivor(transaction, owner, merged_into)
+        if card is None:
             return None
         for snapshot in page:
             row = snapshot.to_dict()
             named, quoted = _ids(row, CONVERSATION_IDS), _ids(row, QUOTED_IDS)
             # In the merged conversation an entry can edit one source and quote another. Then it goes with its edit.
             edited = renamed(named - quoted, card.id)
-            update = {CONVERSATION_IDS: sorted(renamed(named, card.id))}
+            update: dict[str, Any] = {CONVERSATION_IDS: sorted(renamed(named, card.id))}
             if not _damaged(row):
                 update[QUOTED_IDS] = sorted(renamed(quoted, card.id) - edited) or firestore.DELETE_FIELD
             if row.get(EXCERPT_ID) == conversation_id:
