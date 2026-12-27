@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-import yaml
 from prometheus_client import CollectorRegistry, generate_latest
 
 from database.batch_pipeline_store import FirestoreStore
@@ -15,6 +14,8 @@ from database.jobstore.index_store import IndexStore
 from utils.batch_pipeline import projection_discovery as discovery
 from utils.batch_pipeline import projection_overlap as overlap
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 
 def observer():
@@ -177,9 +178,7 @@ def test_only_known_firestore_read_adapters_are_observed(monkeypatch):
 
 def test_new_families_survive_existing_cloud_run_keep_filter():
     backend = Path(__file__).resolve().parents[2]
-    rules = yaml.safe_load((backend / 'deploy/cloud_run_gmp_sync.yaml').read_text())['spec']['endpoints'][0][
-        'metricRelabeling'
-    ]
+    rules = load_cloud_run_gmp(backend / 'deploy/cloud_run_gmp_sync.yaml')['spec']['endpoints'][0]['metricRelabeling']
     _, registry, _ = observer()
     obs = overlap.OverlapObserver(registry=CollectorRegistry())
     obs.observe('batch_pipeline_prod', ['synthetic'], 'legacy')

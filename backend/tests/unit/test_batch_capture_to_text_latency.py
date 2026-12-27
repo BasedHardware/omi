@@ -9,10 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 
 from config import reliability_experiments
 from utils.batch_pipeline import capture_latency
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -135,7 +136,7 @@ def test_it_is_observed_once_after_a_committed_speech_write_only():
 
 @pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml'])
 def test_the_series_leave_the_services_that_project(profile):
-    config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
+    config = load_cloud_run_gmp(BACKEND / 'deploy' / profile)
     rules = config['spec']['endpoints'][0]['metricRelabeling']
     keep = next(rule for rule in rules if rule['action'] == 'keep')
     for suffix in ('bucket', 'count', 'sum'):

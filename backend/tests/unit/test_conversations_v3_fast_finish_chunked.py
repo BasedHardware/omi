@@ -17,7 +17,6 @@ from pathlib import Path
 
 import fakeredis
 import pytest
-import yaml
 
 from database import conversations as conversations_db
 from database import conversations_v3
@@ -26,6 +25,8 @@ from utils.batch_pipeline import live
 from utils.conversations.v3 import fast_finish
 from utils.executors import FAST_FINISH_CHUNK_WORKERS, MonitoredThreadPoolExecutor, get_fast_finish_chunk_executor
 from utils.stt import language_gate, pre_recorded, prerecorded_deadline
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 UID = 'owner-uid-0000000000000000000'
 START = datetime(2026, 11, 24, 3, 0, tzinfo=timezone.utc)
@@ -2231,7 +2232,7 @@ def test_cloud_run_scrapes_the_chunk_metrics(monkeypatch, filename):
     monkeypatch.setenv('K_REVISION', 'backend-integration-test')
     fast_finish.register_metrics()
     profile = Path(__file__).resolve().parents[2] / 'deploy' / filename
-    rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    rules = load_cloud_run_gmp(profile)['spec']['endpoints'][0]['metricRelabeling']
     (rule,) = [r for r in rules if r['action'] == 'keep' and r['sourceLabels'] == ['__name__']]
     for metric in (
         fast_finish.OUTCOMES,

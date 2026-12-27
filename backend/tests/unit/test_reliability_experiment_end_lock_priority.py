@@ -15,7 +15,6 @@ from pathlib import Path
 
 import fakeredis
 import pytest
-import yaml
 from starlette.requests import Request
 
 from config import reliability_experiments
@@ -25,6 +24,8 @@ from database import redis_db
 from routers import conversations_v3_tasks as route
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401  (builder is a fixture)
 from utils.conversations.v3 import Conflict, end_priority, handoff, metrics, pass_budget, service
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 EXPERIMENT = 'end_lock_priority'
 BACKEND = Path(__file__).resolve().parents[2]
@@ -622,7 +623,7 @@ async def test_the_route_acknowledges_a_background_task_that_stepped_aside(monke
 
 @pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'])
 def test_the_new_series_survive_the_sync_scrape_allow_lists(profile):
-    config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
+    config = load_cloud_run_gmp(BACKEND / 'deploy' / profile)
     rules = [rule['regex'] for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep']
     names = [f'omi_conversations_v3_end_lock_wait_seconds_{suffix}' for suffix in ('bucket', 'count', 'sum')]
     for name in [*names, 'omi_conversations_v3_end_lock_yields_total', 'omi_conversations_v3_reconciles_total']:
