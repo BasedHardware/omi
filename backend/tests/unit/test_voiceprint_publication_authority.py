@@ -253,3 +253,31 @@ def test_owner_window_must_not_include_opted_out_same_voice_segment():
     consented = set(authorized_owner_segments(conv, ['s', 'optout']))
     assert service.owner_clip_window(conv, ['s'], consented=consented) is None, 'clip contains opted-out speech'
     assert service.owner_clip_window(conv, ['s'], consented={'s', 'optout'}) is not None
+
+
+@pytest.mark.parametrize(
+    'state', ['ordinary', 'v3_audio_erased', 'v3_audio_purge_pending', 'deleted_spans', 'send_blocked_spans']
+)
+def test_voice_teaching_uses_only_present_speech(state):
+    from datetime import timedelta
+    from database import speaker_profile_authority as authority
+
+    row = owner_source()
+    row['started_at'] = NOW
+    row['transcript_segments'].append(dict(id='guest', person_id='p', start=10, end=17, is_user=False, text='hello'))
+    row['manual_speaker_assignments']['segments']['guest'] = dict(
+        generation=1, person_id='p', is_user=False, use_for_speech_training=True
+    )
+    partial = state.endswith('_spans')
+    for start, end in [(0, 4), (12, 17)]:
+        if partial:
+            row[state] = [dict(start=NOW + timedelta(seconds=start), end=NOW + timedelta(seconds=end))]
+        elif state != 'ordinary':
+            row[state] = True
+        store = StrictFirestore({USER: {}, CONV: row})
+        user = store.collection('users').document('u')
+        assert authority.person_teaching_authorized(store.transaction(), user, 'p', 'u', 'c', ['guest'], 1) is (
+            state == 'ordinary' or (partial and start == 0)
+        )
+        assert bool(pool(store)) is (state == 'ordinary' or (partial and start == 12))
+        assert bool(pool(store, segment_ids=None)) is (state == 'ordinary')
