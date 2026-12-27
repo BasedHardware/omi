@@ -30,7 +30,7 @@ from google.api_core import exceptions as google_exceptions
 
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
-from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources
+from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources, recording_cuts
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
@@ -1277,6 +1277,7 @@ def _merged_by_hand(row: Dict) -> Dict[str, List[str]]:
     """What a merge made this row from. A voice sample names the conversation it was cut from."""
     merge = ((row.get('external_data') or {}).get('merge_metadata')) or {}
     return {
+        **({'recordings': sorted(ids)} if (ids := recording_cuts.recording_ids(row)) else {}),
         'merge_sources': merge.get('source_conversation_ids') or [],
         'merge_ancestors': [*(merge.get('earlier_source_ids') or []), *(merge.get('joined_source_ids') or [])],
     }
@@ -1286,12 +1287,8 @@ def hide_held_voice_samples(uid: str, conversation_id: str) -> None:
     """A delete accepted under a legal hold hides the voices taught from the conversation and erases nothing."""
     if not conversation_tombstones.erases_voice_samples(uid, conversation_id):
         return
-    row = (
-        conversations_db.get_conversation_raw_snapshot(
-            uid, conversation_id, field_paths=['sync_merged_from', 'external_data']
-        )
-        or {}
-    )
+    fields = ['sync_merged_from', 'external_data', 'v3_recording_ids', 'recording_pieces']
+    row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=fields) or {}
     joined_ids = row.get('sync_merged_from') or []
     delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], retain=True, **_merged_by_hand(row))
 

@@ -39,6 +39,7 @@ from models.conversation_enums import CategoryEnum
 from models.conversation import AppResult
 from models.screen_activity import ScreenActivityCoverage
 from utils.conversations.render import populate_speaker_names
+from utils.observability import transcript_omissions
 from utils.conversations.mcp_transcript_search import attach_match_snippets_to_conversations
 from utils.apps import update_personas_async
 from utils.llm.memories import identify_category_for_memory
@@ -735,7 +736,7 @@ def _card_list_payload(page: List[Dict[str, Any]], zone: Any) -> List[SimpleConv
         try:
             valid_conversations.append(SimpleConversation.model_validate(card))
         except Exception as e:  # noqa: BLE001 - one bad record must not 500 the page
-            logger.warning(f"Skipping malformed conversation {conv.get('id', 'unknown')} in MCP list: {e}")
+            transcript_omissions.record_invalid_row('mcp_rest_list', e)
     return [
         SimpleConversation.model_validate(localize_timestamps(conv.model_dump(), zone)) for conv in valid_conversations
     ]
@@ -806,6 +807,7 @@ def _conversations_with_transcripts(
         page,
         chunk=_REST_LIST_TRANSCRIPT_READ_CHUNK,
         on_batch=name_speakers,
+        site='mcp_rest_list',
         budget=budget,
         extra_field_paths=_REST_CONVERSATION_EXTRA_FIELD_PATHS,
     )
@@ -872,7 +874,7 @@ def _conversations_with_transcripts(
         try:
             model = ListedConversationWithTranscript.model_validate(card)
         except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
-            logger.warning(f"Skipping malformed conversation {conv.get('id', 'unknown')} in MCP list: {e}")
+            transcript_omissions.record_invalid_row('mcp_rest_list', e)
             continue
         # Same localize-then-revalidate step as the card list, then pydantic's JSON form,
         # so timestamps serialize exactly as they do without include_transcript.
@@ -963,7 +965,7 @@ def search_conversations(
         try:
             valid.append(SimpleConversation.model_validate(card))
         except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
-            logger.warning(f"Skipping malformed conversation {card.get('id', 'unknown')} in MCP search: {e}")
+            transcript_omissions.record_invalid_row('mcp_rest_search', e)
     return [SimpleConversation.model_validate(localize_timestamps(conv.model_dump(), zone)) for conv in valid]
 
 

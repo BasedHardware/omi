@@ -50,6 +50,10 @@ class ReceiptError(ValueError):
     """The runtime state cannot prove the requested deployment identity."""
 
 
+class ReceiptNotReady(ReceiptError):
+    """The Deployment and its ready pods have not converged yet."""
+
+
 def _canonical_sha256(value: Any) -> str:
     payload = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     return "sha256:" + hashlib.sha256(payload).hexdigest()
@@ -366,10 +370,6 @@ def validate_live_identity(
     replicas = status.get("replicas", 0)
     ready_replicas = status.get("readyReplicas", 0)
     available_replicas = status.get("availableReplicas", 0)
-    if not isinstance(generation, int) or observed_generation != generation:
-        raise ReceiptError("live Pusher Deployment generation is not fully observed")
-    if not isinstance(replicas, int) or replicas < 1 or ready_replicas != replicas or available_replicas != replicas:
-        raise ReceiptError("live Pusher Deployment is not fully ready and available")
     template = spec.get("template") if isinstance(spec.get("template"), dict) else {}
     pod_spec = template.get("spec") if isinstance(template.get("spec"), dict) else {}
     template_images = [
@@ -381,6 +381,10 @@ def validate_live_identity(
     ]
     if template_images != [expected_image]:
         raise ReceiptError("live Pusher Deployment template does not use the exact candidate digest")
+    if not isinstance(generation, int) or observed_generation != generation:
+        raise ReceiptNotReady("live Pusher Deployment generation is not fully observed")
+    if not isinstance(replicas, int) or replicas < 1 or ready_replicas != replicas or available_replicas != replicas:
+        raise ReceiptNotReady("live Pusher Deployment is not fully ready and available")
 
     items = pods.get("items") if isinstance(pods.get("items"), list) else []
     identities: list[dict[str, Any]] = []
@@ -418,14 +422,16 @@ def validate_live_identity(
         pod_uid = pod_metadata.get("uid")
         if not isinstance(pod_name, str) or not pod_name or not isinstance(pod_uid, str) or not pod_uid:
             raise ReceiptError("a live Pusher pod identity is incomplete")
-        if not isinstance(image_id, str) or not image_id.endswith(f"@{digest}") or statuses[0].get("ready") is not True:
+        if not isinstance(image_id, str) or not image_id.endswith(f"@{digest}"):
             raise ReceiptError("a live Pusher pod has not started the exact candidate digest as Ready")
+        if statuses[0].get("ready") is not True:
+            raise ReceiptNotReady("a live Pusher pod has not started the exact candidate digest as Ready")
         template_hashes.add((pod_metadata.get("labels") or {}).get("pod-template-hash"))
         # Qualification and canary receipts require exactly three fields per pod.
         pod_created_at[pod_name] = pod_metadata.get("creationTimestamp")
         identities.append({"name": pod_name, "uid": pod_uid, "image_id": image_id})
     if len(identities) != replicas:
-        raise ReceiptError("live Pusher pod identities do not cover every ready replica")
+        raise ReceiptNotReady("live Pusher pod identities do not cover every ready replica")
     identities.sort(key=lambda item: str(item["name"]))
     return {
         "deployment_name": deployment_name,
