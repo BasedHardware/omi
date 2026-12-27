@@ -32,6 +32,8 @@ func deferredReason(route, reason string) bool {
 	return route == routeList && (reason == reasonUnsupported || reason == reasonPendingAudioList || reason == conversations.ReasonCompactRows)
 }
 
+const routeActions = "convwrite"
+
 // classifiedReasons are the reasons classify gives a component error, on either route.
 func classifiedReasons() []string {
 	return []string{
@@ -44,6 +46,7 @@ func classifiedReasons() []string {
 // start, so a gate reading a counter tells zero from not exported.
 func routeReasons() map[string][]string {
 	return map[string][]string{
+		routeActions: {reasonPaidLockHeal},
 		routeList: append([]string{
 			conversations.ReasonQueryInvalid, conversations.ReasonDateOffset, conversations.ReasonCursorPartial,
 			conversations.ReasonCompactRows, reasonCutoffMissing, reasonPendingAudioList, reasonRedisUnset,
@@ -114,6 +117,11 @@ func (m *ReadMetrics) refused(route string, r refusal) {
 	if m != nil {
 		m.counter(route, r.reason).WithLabelValues(route, r.reason).Inc()
 	}
+}
+
+// RefuseActionRecovery counts a refused lock check separately from detail GETs.
+func (m *ReadMetrics) RefuseActionRecovery() {
+	m.refused(routeActions, refusal{reasonPaidLockHeal, conversations.ErrUnsupported})
 }
 
 func (m *ReadMetrics) forwarded(r refusal) {

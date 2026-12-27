@@ -61,7 +61,9 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
-the worker Deployment.
+the worker Deployment. The session privacy schema replays under a 500 ms lock limit, so
+live writers win. The command pauses 5 s after a lost lock race and tries again until 80 s
+have passed, then ends with `privacy_migration_lock_timeout`; run it again.
 
 ## Final try after two vendor errors
 
@@ -537,6 +539,16 @@ Firestore document or field size rejection. Each failed attempt also logs
 `go_batch_publication_failed` with its cause, the chunks and stored result bytes
 it read, and how many revisions the conversation lags, never an identifier or
 text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsItsSize`).
+
+An oversized transcript keeps its place in the retry schedule when more words
+arrive, since they cannot make it smaller. Other failures start again with new words
+(`TestPublicationHoldEndsWithNewText`, `TestOversizedHoldOutlastsNewText`).
+
+`omi_go_batch_capture_to_text_seconds` measures the end of the sound to its first
+words in the conversation, with Python's `omi_batch_pipeline_capture_to_text_seconds`
+buckets. `arrival` is `on_time` (at most 10 minutes old when received), `late` (6 hours)
+or `backlog`. Silence, estimated clocks, words added after an explicit Finish and
+pieces still waiting are not observed.
 
 ## Compute route metrics
 

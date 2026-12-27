@@ -72,6 +72,7 @@ from utils.memory.index_window_cursor import (
     encode_cursor as encode_memory_window_cursor,
     query_scope as memory_window_scope,
 )
+from database import merged_sources
 from database.folders import FirestoreFolders
 from database.action_items import FirestoreActionItems
 from database.goals import FirestoreGoals
@@ -217,6 +218,7 @@ BODY_DIGEST = {
     'utils.support.held_uploads._held_ledger_rows': '1288c3ab0c5cb26aebe0c23476e79e2dc7051817fbf3689a356ce6b09adb3a51',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
     'utils.support.holds._held_deferred_deletes': '612a521045553ef1b02d1eb81aac37a3c63a75c598ce5e99484c007c7c87e878',
+    'utils.support.uploads._receipts': 'da1c50e02551d9b0e3564c16ff74195e295fc89fcc272254eee9127332b9b415',
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
@@ -1233,6 +1235,7 @@ _add(
 _add(DriverEntry('database.apps.get_personas_by_username_db', base={'persona_id': 'persona-1'}))
 _add(DriverEntry('database.apps.persona_username_owners_db', base={'username': 'shape-name'}))
 _add(DriverEntry('database.apps.username_owner_db', base={'username': 'shape-name'}))
+_add(DriverEntry('database.apps.reviewed_app_ids_by_uid', base={'uid': UID}))
 _add(
     CoveredByEntry(
         'database.apps.claim_username',
@@ -1317,7 +1320,7 @@ _add(
     DriverEntry(
         'database.calendar_meetings.list_meetings',
         base={'uid': UID},
-        domains={'start_date': [None, T0], 'end_date': [None, T1]},
+        domains={'start_date': [None, T0], 'end_date': [None, T1], 'newest_first': [False, True]},
         neutrals={'limit': _LIMIT},
     )
 )
@@ -1660,7 +1663,13 @@ for _queue_age_read, _queue_age_reason in (
             _queue_age_reason,
         )
     )
-_add(DriverEntry('database.transcript_part_retirement.sweep_due_parts', base={'now': T0}))
+_add(
+    DriverEntry(
+        'database.transcript_part_retirement.sweep_due_parts',
+        base={'now': T0},
+        domains={'raise_on_error': [False, True]},
+    )
+)
 
 _add(
     DriverEntry(
@@ -5115,6 +5124,15 @@ _add(
 
 _add(
     DriverEntry(
+        'utils.enrichment.tail_repair.due_markers',
+        neutrals={'now': (T0.timestamp(), 'retry clock operand only'), 'limit': _LIMIT},
+        domains={'after': [None, (T0.timestamp(), 'tail-synthetic')]},
+    )
+)
+
+
+_add(
+    DriverEntry(
         'utils.enrichment.outbox.due_rows',
         neutrals={
             'now': (T0.timestamp(), 'operand clock only'),
@@ -5553,6 +5571,11 @@ for _key, _reason in (
         'order_by, no composite index), field-masked, explicit limit; legacy protocol filtered in Python.',
     ),
     (
+        'utils.support.uploads._receipts',
+        'Support operator uploads status only. One account, field mask, no filter and a limit. '
+        'Automatic single-field index, no composite.',
+    ),
+    (
         'utils.support.retention._select_conversations',
         'Support operator CLI `retention check` only: one account\'s conversations, created_at range with '
         'order on the same field and an explicit cap (single-field index, no composite).',
@@ -5889,7 +5912,7 @@ for _entry in (
     DriverEntry(
         'database.merged_sources.listed_by_a_living',
         base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
-        domains={'tx': [None, ref_transaction()]},
+        domains={'tx': [None, ref_transaction()], 'lists': [merged_sources.LISTS, merged_sources.NAMES]},
     ),
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',

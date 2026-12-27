@@ -45,12 +45,15 @@ def setup_step(agent: str) -> Dict[str, str]:
     ``no_universal_links`` keeps the phone's browser: routines get their token on the web only, and chats in the
     ChatGPT app cannot take events. ``surface=work`` with ``prompt`` types the message into a Work chat, which can
     subscribe with its first message. ``q`` would send it to Instant, which cannot subscribe at all.
+
+    ``auth/login`` opens ``next`` at once for a signed-in person and asks everybody else to log in first. Without it
+    ChatGPT lets a signed-out person send the message, and then no plugin gets it.
     """
     message = _SETUP_MESSAGES[agent]
     if agent == 'claude':
         return {'message': message, 'url': 'https://claude.ai/code/routines/new#no_universal_links'}
-    typed = quote(message, safe='')
-    return {'message': message, 'url': f'https://chatgpt.com/?no_universal_links=1&surface=work&prompt={typed}'}
+    chat = quote(f"/?no_universal_links=1&surface=work&prompt={quote(message, safe='')}", safe='')
+    return {'message': message, 'url': f'https://chatgpt.com/auth/login?no_universal_links=1&next={chat}'}
 
 
 class RoutineTrigger(NamedTuple):

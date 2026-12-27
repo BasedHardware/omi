@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -162,7 +163,7 @@ func decodeTarget(in apix.Input) (request, *apix.Error) {
 }
 
 func decodeFlagged(in apix.Input) (request, *apix.Error) {
-	limit, refusal := queryLimit(in, 50, 1, 200, true)
+	limit, refusal := queryLimit(in, 50, 200, true)
 	if refusal != nil {
 		return request{}, refusal
 	}
@@ -177,11 +178,14 @@ func decodeFlagged(in apix.Input) (request, *apix.Error) {
 }
 
 func decodeReportDates(in apix.Input) (request, *apix.Error) {
-	limit, refusal := queryLimit(in, 30, 1, 90, false)
+	limit, refusal := queryLimit(in, 30, 90, false)
 	return request{limit: limit}, refusal
 }
 
-func queryLimit(in apix.Input, fallback, low, high int, clamp bool) (int, *apix.Error) {
+var groupedLimit = regexp.MustCompile(`^[+-]?[0-9]+(_[0-9]+)+$`)
+
+func queryLimit(in apix.Input, fallback, high int, clamp bool) (int, *apix.Error) {
+	const low = 1
 	raw := query(in, "limit")
 	if raw == "" && len(in.Query("limit")) == 0 {
 		return fallback, nil
@@ -189,6 +193,9 @@ func queryLimit(in apix.Input, fallback, low, high int, clamp bool) (int, *apix.
 	value := strings.TrimSpace(raw)
 	if whole, fraction, ok := strings.Cut(value, "."); ok && fraction != "" && strings.Trim(fraction, "0") == "" {
 		value = whole
+	}
+	if groupedLimit.MatchString(value) {
+		value = strings.ReplaceAll(value, "_", "")
 	}
 	n, err := strconv.Atoi(value)
 	switch {

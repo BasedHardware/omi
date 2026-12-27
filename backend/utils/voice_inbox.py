@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from config.agent_handoff import button_to_agent_enabled
 from config.mcp_agents import APP_KEY_SUFFIX, BUTTON_AGENT_NAMES, button_agent_for_id, button_agent_id
 import database.button_agents as button_agents_db
 import database.lead_agent as lead_agent_db
@@ -78,7 +79,7 @@ def resolve_hosted_agent(uid: str, agent: str) -> Optional[LeadAgent]:
 
 def resolve_lead_agent(uid: str) -> Optional[LeadAgent]:
     """The agent that takes the next prompt. None when Omi answers, also while the chosen agent cannot be reached."""
-    agent_id = lead_agent_db.stored_lead_agent_id(uid)
+    agent_id = lead_agent_db.stored_lead_agent_id(uid) if button_to_agent_enabled() else None
     if agent_id is None:
         return None
     hosted = button_agent_for_id(agent_id)

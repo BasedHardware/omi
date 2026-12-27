@@ -1035,6 +1035,10 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
+  "backend/utils/enrichment/tail_repair.py:collection": {
+    "policy": "conversations",
+    "reason": "The retry transaction reads the marked conversation by exact owner and ID, rechecks the tombstone and owner epoch, and rejects recording and v3-derived rows."
+  },
   "backend/utils/enrichment/unpark.py:collection": {
     "policy": "conversations",
     "reason": "The unpark transaction reads the conversation by exact ID after validating the user and conversation IDs against the outbox row key."
@@ -1110,6 +1114,14 @@
   "backend/utils/speaker_auto_enroll.py:get_conversation": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
+  },
+  "backend/utils/conversations/teaching_placement.py:get_conversation": {
+    "policy": "both",
+    "reason": "Source check for voice teaching, used when the selected row has no version. Compares lifecycle, claims, cuts and blocks with that row and returns nothing to a caller."
+  },
+  "backend/utils/conversations/teaching_placement.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Source check for voice teaching. Field-masked to lifecycle, claims, cuts and blocks: reads no title, summary or transcript and returns nothing to a caller."
   },
   "backend/utils/speaker_identification.py:get_conversation": {
     "policy": "both",

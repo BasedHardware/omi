@@ -338,6 +338,14 @@ The mobile `/v2/voice-messages` route uses the same pre-recorded decode and VAD 
 finds no speech, the SSE response ends with a typed `error:` frame whose error is `no_speech` and whose outcome is `expected_silence`; it
 never completes as an empty HTTP 200, and it records no chat-quota question.
 
+Room noise can pass VAD and come back as a stock word in an unrelated language. The same `no_speech` frame ends the stream when the
+transcript is one short word (once or repeated), every letter belongs to a script the user's primary language is not written in, and
+neither their live language profile nor a longer message among their last 30 main-chat rows shows that language
+(`utils/stt/stray_language.py`). Short means at most three letters in Chinese, Japanese, Korean and Thai script, where a few letters
+hold a whole question, and eight elsewhere. The check keeps Latin text and questions with numbers. A longer message in several
+scripts can show more than one language. A single fragment must still fit one language. An unset or `multi` primary language
+keeps the question, as does a failed lookup, which counts in `omi_fallback_total`.
+
 Every `/v4/listen` stream receives a durable, user-scoped `recording_session`
 resource before it creates or resumes a conversation. A client-generated
 `client_conversation_id` remains that resource's ID when present; legacy
@@ -392,7 +400,9 @@ timestamp compatibility path only.
 route on a mismatch. `shadow` has the same routing behavior for validation-only rollout; `enforce` promotes the canonical durable binding
 and rejects durable-store failures. Mapping conflicts, stale-event discards, and legacy fallback paths use shared fallback telemetry for the
 cutover gate. The resource contains only IDs, phase, sequence, schema version, and timestamps; it never stores transcript content,
-credentials, or raw WebSocket payloads.
+credentials, or raw WebSocket payloads. When empty cleanup discards a matching active session, it writes `empty_row_removed_at` in the same
+transaction that removes the conversation. Reconnecting to a missing conversation leaves the timestamp untouched. A `discarded` phase
+alone does not establish why the row is missing.
 
 The same recording ID is always a retry of its original generation: after a terminal result the backend returns that canonical binding and
 its terminal envelope instead of rebinding it. A silence or status rollover on a live WebSocket receives a fresh server-generated recording
