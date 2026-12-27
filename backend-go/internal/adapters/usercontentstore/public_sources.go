@@ -238,7 +238,7 @@ func unclearMerge(marker record, id string) bool {
 	_, isBool := marker["kept_by_merge"].(bool)
 	return marker["conversation_id"] != nil && marker["conversation_id"] != id ||
 		marker["kept_by_merge"] != nil && !isBool ||
-		marker["sync_merged_into"] != nil && !(isText && docstore.StorableID(into))
+		marker["sync_merged_into"] != nil && (!isText || !docstore.StorableID(into))
 }
 
 // mergedInto is where a merge took the words of a conversation, empty for nowhere. A marker decides

@@ -37,10 +37,11 @@ func (s *Store) sharedRecap(ctx context.Context, c docstore.Live, id string) (re
 		if !readable {
 			return usercontent.ErrMissing
 		}
-		sources := append(named, earlier...)
+		sources := slices.Concat(named, earlier)
 		slices.Sort(sources)
 		gone, readErr := anyHidden(tx, c.Tenant(), slices.Compact(sources))
-		if refs, _ := row["conversation_refs"].([]any); readErr == nil && !gone && len(refs) == 0 {
+		refs, listed := row["conversation_refs"].([]any)
+		if readErr == nil && !gone && (!listed || len(refs) == 0) {
 			gone, readErr = deletedDay(tx, row)
 		}
 		if readErr == nil && gone {
@@ -71,8 +72,7 @@ func deletedDay(tx docstore.TenantReadTx, row record) (bool, error) {
 		query.Filters = []docstore.Filter{{Field: "deleted_at", Operator: ">=", Value: written.Add(-recapWritingTime)}}
 	}
 	// It doesn't store its time zone: the day goes from UTC+14 to UTC-12.
-	date, _ := row["date"].(string)
-	day, err := time.Parse("2006-1-2", date)
+	day, err := time.Parse("2006-1-2", playback.Text(row["date"]))
 	first, end := day.Add(-14*time.Hour), day.Add(36*time.Hour)
 	records, covered := 0, false
 	readErr := tx.StreamChildren(query, func(found docstore.ScanRow) (bool, error) {
@@ -136,25 +136,34 @@ func recapSources(row record) (ids []string, readable bool) {
 			if !ok {
 				return nil, false
 			}
-			value := fields[source.field]
-			values, several := value.([]any)
-			if value != nil && several != (source.field == "conversation_ids") {
+			named, ok := entrySources(fields[source.field], source.field)
+			if !ok {
 				return nil, false
 			}
-			if !several {
-				values = []any{value}
-			}
-			for _, value := range values {
-				id, ok := value.(string)
-				if nothing := value == nil || ok && id == ""; nothing && source.field != "id" {
-					continue
-				}
-				if !ok || !docstore.StorableID(id) {
-					return nil, false
-				}
-				ids = append(ids, id)
-			}
+			ids = append(ids, named...)
 		}
+	}
+	return ids, true
+}
+
+// entrySources lists the conversations one entry names in a field. Only conversation_refs has to name one.
+func entrySources(value any, field string) (ids []string, readable bool) {
+	values, several := value.([]any)
+	if value != nil && several != (field == "conversation_ids") {
+		return nil, false
+	}
+	if !several {
+		values = []any{value}
+	}
+	for _, value := range values {
+		id, ok := value.(string)
+		if nothing := value == nil || ok && id == ""; nothing && field != "id" {
+			continue
+		}
+		if !ok || !docstore.StorableID(id) {
+			return nil, false
+		}
+		ids = append(ids, id)
 	}
 	return ids, true
 }

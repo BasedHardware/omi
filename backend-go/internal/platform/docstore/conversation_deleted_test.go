@@ -59,7 +59,7 @@ func TestConversationTombstoneNamesWhatWasMerged(t *testing.T) {
 		"malformed": {merge(map[string]any{"source_conversation_ids": "a", "earlier_source_ids": []any{"", 7, nil, "b"}}), []string{"b"}},
 	} {
 		marker := ConversationTombstone("id", tc.row, time.Now())
-		if got, _ := marker["merged_source_ids"].([]string); !slices.Equal(got, tc.want) {
+		if got, ok := marker["merged_source_ids"].([]string); ok != (tc.want != nil) || !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
 		if marker["external_data"] != nil {
@@ -68,7 +68,7 @@ func TestConversationTombstoneNamesWhatWasMerged(t *testing.T) {
 	}
 	for _, listed := range []int{maxMergedSources, len(many)} {
 		marker := ConversationTombstone("id", map[string]any{"sync_merged_from": many[:listed]}, time.Now())
-		if got, _ := marker["merged_source_ids"].([]string); len(got) != maxMergedSources {
+		if got, ok := marker["merged_source_ids"].([]string); !ok || len(got) != maxMergedSources {
 			t.Errorf("kept %d of %d sources", len(got), listed)
 		}
 	}

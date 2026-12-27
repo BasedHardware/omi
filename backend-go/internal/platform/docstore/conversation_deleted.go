@@ -31,14 +31,21 @@ const maxMergedSources = 500
 // It mirrors merged_sources (backend/database/conversation_tombstones.py): after the deletion nothing
 // else ties those ids to it.
 func mergedSources(row map[string]any) []string {
-	external, _ := row["external_data"].(map[string]any)
-	merge, _ := external["merge_metadata"].(map[string]any)
+	lists := []any{row["sync_merged_from"]}
+	if external, ok := row["external_data"].(map[string]any); ok {
+		if merge, ok := external["merge_metadata"].(map[string]any); ok {
+			lists = []any{merge["source_conversation_ids"], merge["earlier_source_ids"], row["sync_merged_from"]}
+		}
+	}
 	var sources []string
 	seen := map[string]bool{}
-	for _, field := range []any{merge["source_conversation_ids"], merge["earlier_source_ids"], row["sync_merged_from"]} {
-		ids, _ := field.([]any)
+	for _, list := range lists {
+		ids, ok := list.([]any)
+		if !ok {
+			continue
+		}
 		for _, value := range ids {
-			if id, _ := value.(string); id != "" && !seen[id] && len(sources) < maxMergedSources {
+			if id, ok := value.(string); ok && id != "" && !seen[id] && len(sources) < maxMergedSources {
 				seen[id] = true
 				sources = append(sources, id)
 			}
