@@ -42,6 +42,8 @@ the minimal upload/status hooks. GPU runtime/model implementations live under
   the capture high watermark never regresses. Historical dead heads are redriven.
 - Privacy-fenced recovery is isolated by `database/batch_pipeline_recovery.py`;
   it revokes leases without clearing privacy fences or resurrecting content.
+- When the Python pump releases a failed flight, the charged attempt follows
+  the same retry cap as lease expiry. A refunded attempt still uses defer.
 - Dedicated GPUs receive conversation-sized units (intake maximum one hour).
   The shared-live pool kind is retired; the scheduler never leases work onto a
   live GPU.

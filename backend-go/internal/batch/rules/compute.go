@@ -52,8 +52,8 @@ func DecideCompute(in ComputeInput, inputURIHash string) (ComputeDecision, error
 	case ComputeDefer:
 		return deferCompute(in), nil
 	case ComputeRelease:
-		// Voluntary release spends the attempt and bypasses the expiry cap.
-		// scheduler.py:1187–1200.
+		// Go applies ExpiryMaxAttempts only on expiry. The Python pump also
+		// applies its retry cap when releasing a charged attempt.
 		return retryCompute(in, "lease_released"), nil
 	case ComputeExpire:
 		// retry_policy.py:64–82 and utils/capture/retry_cap.py:29–36.
