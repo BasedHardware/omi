@@ -249,7 +249,6 @@ def test_committed_late_file_decision(batch_projection, monkeypatch, case):
 
 
 def test_failed_commit_does_not_count(batch_projection, monkeypatch):
-    monkeypatch.setattr(triggers, 'committed_sync_assignment', lambda *args, **kwargs: None)
     lane = batch_projection
     prepare(lane)
     project(lane, 'quiet', [])
