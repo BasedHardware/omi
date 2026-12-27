@@ -24,6 +24,15 @@ var ErrSubscription = errors.New("entitlements: malformed subscription")
 // ErrGrant reports an applicable grant that cannot be read.
 var ErrGrant = errors.New("entitlements: malformed referral grant")
 
+// UnlimitedTranscription reports whether the catalog grants uncapped transcription.
+func UnlimitedTranscription(plan string) bool {
+	switch plan {
+	case "unlimited", "unlimited_v2", "architect", "operator":
+		return true
+	}
+	return false
+}
+
 // PhoneProfile accepts a validated plan ID or the empty ID for an inactive subscription.
 func PhoneProfile(plan string) string {
 	switch plan {

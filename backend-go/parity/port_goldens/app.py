@@ -10,286 +10,43 @@ carries from one case to the next; that is what makes a recording independent of
 from __future__ import annotations
 
 import datetime as _dt
-import hashlib
 import json
-import os
 import re
-import socket
-import sys
 import threading
 import time
-import uuid as _uuid
-from collections import Counter
 from contextlib import ExitStack, contextmanager, nullcontext
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-from .providers import PROVIDER_BASE_URL_ENV, ProviderStub, redirect_github_api, redirect_twilio_api
+from .disconnect import disconnect_at
+from .emitters import chat_events, diagnostic_objects, fair_use_metrics
+from .providers import ProviderStub
+from .recording_setup import (
+    BACKEND_DIR as BACKEND_DIR,
+    E2E_DIR as E2E_DIR,
+    PROJECT,
+    TEST_ADMIN_KEY as TEST_ADMIN_KEY,
+    TEST_SECRETS as TEST_SECRETS,
+    _Blocked,
+    _Cost,
+    _count_query_shape,
+    _hermetic_app,
+    freeze_clock,
+    parity_id as parity_id,
+    parse_instant,
+    patch_chat_requests,
+    seed_ids,
+)
 from .snapshot import SERVER_TIME, Emulator, changed_documents
 
-BACKEND_DIR = Path(__file__).resolve().parents[3] / 'backend'
-E2E_DIR = BACKEND_DIR / 'testing' / 'e2e'
-
-# The synthetic principal: `Authorization: Bearer <TEST_ADMIN_KEY><uid>` is the admin-key
-# impersonation form utils/other/endpoints.py accepts. The value is the Go shell's test key
-# (apitest.TestAdminKey in backend-go/internal/platform/apix/apitest), so one header works on
-# both runtimes; backend-go/cmd/parityd has a test that the two stay equal.
-TEST_ADMIN_KEY = 'apitest-admin-key-0123456789abcdef'
-# Shared-secret variables a route compares a header against. Invented values, the same in
-# every recording; a Go draft is wired with the same strings in its cmd/parityd/unit_<id>.go.
-TEST_SECRETS = {
-    'DESKTOP_PREVIEW_PUBLISH_KEY': 'apitest-preview-publish-key-0123456789abcdef',
-    'BETA_PROMOTION_TOKEN': 'apitest-beta-promotion-token-0123456789abcdef',
-}
 DEFAULT_CLOCK = '2026-01-02T03:04:05Z'
-PROJECT = '<project>'
 QUIESCE_SECONDS = 20.0
 TRANSPORT_HEADERS = {
     'content-length', 'content-encoding', 'vary', 'date', 'server', 'connection', 'transfer-encoding', 'keep-alive',
 }  # fmt: skip
 EPOCH_NANOS = re.compile(r'(?<!\d)\d{19}(?!\d)')
 ISO_TIME = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$')
-
-_real_datetime = _dt.datetime
-
-
-def parse_instant(text: str) -> _dt.datetime:
-    return _real_datetime.fromisoformat(text.replace('Z', '+00:00')).astimezone(_dt.timezone.utc)
-
-
-def freeze_clock(instant: _dt.datetime) -> None:
-    """Freeze datetime before the app imports it."""
-    epoch = instant.timestamp()
-
-    class _Meta(type):
-        # Only the stand-in answers for every datetime; its subclasses keep the ordinary check.
-        def __instancecheck__(cls, obj):
-            if cls.__dict__.get('_parity_frozen'):
-                return isinstance(obj, _real_datetime)
-            return type.__instancecheck__(cls, obj)
-
-        def __subclasscheck__(cls, sub):
-            if cls.__dict__.get('_parity_frozen'):
-                return issubclass(sub, _real_datetime)
-            return type.__subclasscheck__(cls, sub)
-
-    class FrozenDatetime(_real_datetime, metaclass=_Meta):
-        _parity_frozen = True
-
-        @classmethod
-        def now(cls, tz=None):
-            return cls.fromtimestamp(epoch) if tz is None else cls.fromtimestamp(epoch, tz)
-
-        @classmethod
-        def utcnow(cls):
-            return cls.fromtimestamp(epoch, _dt.timezone.utc).replace(tzinfo=None)
-
-        @classmethod
-        def today(cls):
-            return cls.fromtimestamp(epoch)
-
-    FrozenDatetime.__name__ = FrozenDatetime.__qualname__ = 'datetime'
-    FrozenDatetime.__module__ = 'datetime'
-    _dt.datetime = FrozenDatetime
-
-
-def parity_id(seed: int, n: int) -> _uuid.UUID:
-    """The n-th generated id of a case: both runtimes derive it the same way."""
-    raw = bytearray(hashlib.sha256(f'parity-id:{seed}:{n}'.encode()).digest()[:16])
-    raw[6] = (raw[6] & 0x0F) | 0x40
-    raw[8] = (raw[8] & 0x3F) | 0x80
-    return _uuid.UUID(bytes=bytes(raw))
-
-
-def seed_ids(seed: int) -> None:
-    """Replace `uuid.uuid4` and Firestore's automatic document id with a seeded sequence."""
-    drawn = {'n': 0}
-
-    def next_id() -> _uuid.UUID:
-        drawn['n'] += 1
-        return parity_id(seed, drawn['n'])
-
-    _uuid.uuid4 = next_id
-    import google.cloud.firestore_v1.base_collection as base_collection
-
-    alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
-
-    def auto_id() -> str:
-        number = next_id().int
-        return ''.join(alphabet[(number >> (6 * i)) % 62] for i in range(20))
-
-    base_collection._auto_id = auto_id
-
-
-class _Blocked:
-    """Outbound attempts the network guard refused. Any entry fails the case."""
-
-    def __init__(self) -> None:
-        self.attempts: list[str] = []
-
-    def wrap(self, name: str) -> None:
-        guarded = (
-            getattr(socket, name) if name in {'create_connection', 'getaddrinfo'} else getattr(socket.socket, name)
-        )
-        blocked = self
-
-        def recording(*args, **kwargs):
-            try:
-                return guarded(*args, **kwargs)
-            except AssertionError as error:
-                blocked.attempts.append(str(error))
-                raise
-
-        if name in {'create_connection', 'getaddrinfo'}:
-            setattr(socket, name, recording)
-        else:
-            setattr(socket.socket, name, recording)
-
-
-class _Cost:
-    """The state object testing/firestore_operation_meter.py counts into."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self.counts: Counter[str] = Counter()
-        self.cost_measured = False
-
-    def add_firestore_operations(self, **counts: int) -> None:
-        with self._lock:
-            self.counts.update(counts)
-
-    def total(self) -> int:
-        with self._lock:
-            return sum(self.counts.values())
-
-    def summary(self) -> dict[str, int]:
-        c = self.counts
-        return {
-            # Billed-equivalent reads, the measure backend-go's docstore accounting uses: one per
-            # looked-up document (found or missing), one per query result, one for a query that
-            # returns nothing, plus the rows a query offset skips.
-            'firestore_reads': c['document_reads'] + c['query_documents'] + c['empty_queries'] + c['offset_reads'],
-            'firestore_writes': c['writes'],
-            'firestore_deletes': c['deletes'],
-        }
-
-
-def _count_query_shape(cost: _Cost) -> None:
-    """Add what the shared meter does not count: empty queries and offset rows."""
-    from google.cloud.firestore_v1.services.firestore.client import FirestoreClient
-    from testing import firestore_operation_meter as meter
-
-    inner = FirestoreClient.run_query
-
-    def run_query(self, *args, **kwargs):
-        stream = inner(self, *args, **kwargs)
-        if meter._active_state() is None:
-            return stream
-        request = kwargs.get('request', args[0] if args else None)
-        query = getattr(request, 'structured_query', None)
-        if query is None and isinstance(request, dict):
-            query = request.get('structured_query')
-        offset = int(getattr(query, 'offset', 0) or (query.get('offset', 0) if isinstance(query, dict) else 0) or 0)
-        if offset:
-            cost.add_firestore_operations(offset_reads=offset)
-
-        def counted():
-            documents = 0
-            for item in stream:
-                if meter.query_document_name(item):
-                    documents += 1
-                yield item
-            if documents == 0 and offset == 0:
-                cost.add_firestore_operations(empty_queries=1)
-
-        return counted()
-
-    FirestoreClient.run_query = run_query
-
-
-def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str, env: dict | None = None):
-    """Import the real app the way the hermetic e2e harness does, minus its Firestore fake."""
-    for path in (str(BACKEND_DIR), str(E2E_DIR)):
-        if path not in sys.path:
-            sys.path.insert(0, path)
-    os.chdir(BACKEND_DIR)
-    for name in PROVIDER_BASE_URL_ENV:
-        os.environ[name] = stub.url
-
-    import conftest as hermetic  # sets the e2e environment and installs the socket guard on import
-
-    if socket.socket.connect is not hermetic._guarded_socket_connect:
-        raise RuntimeError('the hermetic network guard is not active')
-    for name in ('connect', 'connect_ex', 'sendto', 'create_connection', 'getaddrinfo'):
-        blocked.wrap(name)
-
-    os.environ.update(
-        FIREBASE_PROJECT_ID=project,
-        GOOGLE_CLOUD_PROJECT=project,
-        ADMIN_KEY=TEST_ADMIN_KEY,
-        MEMORY_ENABLED='on',  # testing/e2e/run.sh: the intake fence fails closed when unset
-        **TEST_SECRETS,
-    )
-    os.environ.pop('GITHUB_TOKEN', None)
-    redirect_github_api(stub.url)
-    if unit == 'phone-calls':
-        os.environ.update(
-            TWILIO_ACCOUNT_SID='ACtest00000000000000000000000000',
-            TWILIO_AUTH_TOKEN='test-auth-token-0000000000000000',
-            TWILIO_API_KEY_SID='SKtest00000000000000000000000000',
-            TWILIO_API_KEY_SECRET='test-api-key-secret-000000000000',
-            TWILIO_TWIML_APP_SID='APtest00000000000000000000000000',
-            BASE_API_URL='https://api.example.test',
-        )
-        redirect_twilio_api(stub.url)
-    if unit == 'apps-catalog':
-        for name in ('MARKETPLACE_APP_REVIEWERS', 'ANDROID_BILLING', 'OMI_PLUGIN_TRANSPORT_JSON'):
-            os.environ.pop(name, None)
-        os.environ['BUCKET_APP_THUMBNAILS'] = 'app-thumbnails'
-    # given.env: per-case variables, applied last and before the app is imported. An empty
-    # string removes the variable, so a case can unset what the e2e environment sets.
-    for name, value in (env or {}).items():
-        if not isinstance(value, str):
-            raise ValueError(f'given.env[{name!r}] must be a string')
-        if value:
-            os.environ[name] = value
-        else:
-            os.environ.pop(name, None)
-
-    import google.auth
-    import google.auth.credentials
-
-    google.auth.default = lambda scopes=None, request=None, **kwargs: (
-        google.auth.credentials.AnonymousCredentials(),
-        project,
-    )
-
-    import fakes.firestore as fake_firestore_module
-    from fakes.redis import setup_fake_redis
-    from fakes.storage import setup_fake_storage
-
-    fake_firestore_module.patch_google_firestore = lambda: None  # the real SDK, on the emulator
-    fake_redis = setup_fake_redis()
-    setup_fake_storage()
-
-    import database._client as db_client
-
-    app = hermetic._create_backend_app(db_client.db, fake_redis, None)
-    # The harness relinks `redis_db.r` but not the bounded client that deadline-bound
-    # requests use (`request_deadline_redis_client`), which would keep its own fake: a
-    # write through it would be invisible to the case. Both name one store in production.
-    import database.redis_db as redis_db
-
-    bounded = redis_db._REQUEST_DEADLINE_REDIS_CLIENT
-    for module in list(sys.modules.values()):
-        for name, value in list(vars(module).items()) if module is not None else ():
-            if value is bounded:
-                setattr(module, name, fake_redis)
-    if db_client.db.project != project:
-        raise RuntimeError(f'the app opened Firestore project {db_client.db.project!r}, not {project!r}')
-    return app, fake_redis
 
 
 def given_documents(given: dict) -> dict:
@@ -316,8 +73,9 @@ def _seed_side_stores(given: dict, fake_redis) -> None:
             raise ValueError(f'given.redis_sets[{key!r}] must be a list of strings')
         if members:
             fake_redis.sadd(key, *members)
-    for key, entries in (given.get('redis_zsets') or {}).items():
-        fake_redis.zadd(key, entries)
+    for key, scores in (given.get("redis_zsets") or {}).items():
+        if scores:
+            fake_redis.zadd(key, scores)
     for key, entries in (given.get('redis_hashes') or {}).items():
         fake_redis.hset(key, mapping=entries)
     if given.get('objects'):
@@ -389,67 +147,9 @@ def redis_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, An
     return out
 
 
-@emitter('fair_use_metrics')
-def _fair_use_metrics(run: Run):
-    if not run.case['given'].get('observe_fair_use'):
-        return lambda: None
-    from utils.metrics import OMI_FALLBACK_TOTAL
-    from utils.observability.fair_use import STAGE_DECAY_TOTAL, STAGE_DWELL_SECONDS
-
-    def finish():
-        return [
-            {'name': sample.name, 'labels': sample.labels, 'value': sample.value}
-            for metric in (STAGE_DWELL_SECONDS, STAGE_DECAY_TOTAL, OMI_FALLBACK_TOTAL)
-            for family in metric.collect()
-            for sample in family.samples
-            if sample.value and not sample.name.endswith('_created')
-        ]
-
-    return finish
-
-
-@emitter('diagnostic_objects')
-def _diagnostic_objects(run: Run):
-    if run.case['unit'] != 'device-diagnostics':
-        return lambda: None
-    import base64
-
-    from fakes.storage import FakeBlob, get_storage_dir
-    from utils.other import device_diagnostics_storage, storage
-
-    # The emulator bucket is local. Exercise the same two Firestore checks
-    # as a concrete bucket before writing to the fake.
-    os.environ.update(OMI_ENV_STAGE='test', PROVIDER_MODE='test')
-    storage.uses_real_gcs_bucket = lambda bucket: True
-    given = run.case['given']
-
-    def ticket(n):
-        # Ticket generation is after admission and before the external write fence.
-        if marker := given.get('deletion_at_ticket'):
-            run.emulator.seed(marker)
-        return given['ticket']
-
-    device_diagnostics_storage.secrets = SimpleNamespace(token_hex=ticket)
-    if failure := given.get('fail_upload'):
-        upload = FakeBlob.upload_from_string
-
-        def fail_upload(blob, *args, **kwargs):
-            target = 'index' if blob.name.startswith('diagnostics/tickets/') else 'bundle'
-            if target == failure:
-                raise OSError('synthetic upload failure')
-            return upload(blob, *args, **kwargs)
-
-        FakeBlob.upload_from_string = fail_upload
-    bucket = Path(get_storage_dir()) / storage.get_private_cloud_sync_bucket().name
-
-    def finish():
-        return {
-            str(p.relative_to(bucket)): base64.b64encode(p.read_bytes()).decode()
-            for p in bucket.rglob('*')
-            if p.is_file()
-        }
-
-    return finish
+emitter('fair_use_metrics')(fair_use_metrics)
+emitter('diagnostic_objects')(diagnostic_objects)
+emitter('chat_events')(chat_events)
 
 
 @emitter('redis_changed')
@@ -652,10 +352,20 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
         install_firestore_meter()
         _count_query_shape(cost)
-        app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
+        env = given.get('env')
+        if unit == 'chat-data' and given.get('history_payload'):
+            env = {**(env or {}), 'OMI_FLAGS_FIRESTORE_PROJECT': project}
+        app, fake_redis = _hermetic_app(project, stub, blocked, unit, env)
+        if unit == 'convwrite' and given.get('history_rule'):
+            from utils import omi_flags
+
+            key = 'free-history-30d'
+            flag = omi_flags.FlagRule(key, active=True, rollout_percentage=100, payload=given['history_rule'])
+            omi_flags.snapshot = lambda: omi_flags.Snapshot(1, {key: flag})
+            omi_flags.snapshot_age_seconds = lambda: 0.0
 
         if (
-            unit == 'memory-list' and ['Authorization', 'Bearer synthetic-owner'] in when['headers']
+            unit in ('memory-list', 'convwrite') and ['Authorization', 'Bearer synthetic-owner'] in when['headers']
         ) or (
             unit in ('dream-cohort', 'fair-use', 'device-diagnostics')
             and ['Authorization', 'Bearer synthetic-uid-test-w1'] in when['headers']
@@ -667,11 +377,30 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
             auth.verify_id_token = Mock(return_value={'uid': 'uid-test-w1'})
 
+        if unit == 'chat-data' and when['path'] == '/v2/messages/share':
+            from firebase_admin import auth
+
+            def directory_user(uid):
+                assert uid == 'uid-test-w1'
+                return SimpleNamespace(uid=uid, email=None, email_verified=False, phone_number=None,
+                                       display_name=given.get('firebase_name'), photo_url=None, disabled=False)
+
+            auth.get_user = directory_user
+
         # A seeded document's update time is a server timestamp too; under load seeding runs
         # seconds before the request, so the masked window starts here.
         seeded = time.time()
         emulator.clear()
         emulator.seed(given_documents(given))
+        if unit == 'chat-data' and given.get('history_payload'):
+            emulator.seed({
+                'omi_flags_meta/state': {'fields': {'version': {'integerValue': '1'}}},
+                'omi_flags/free-history-30d': {'fields': {
+                    'active': {'booleanValue': True},
+                    'rollout_percentage': {'integerValue': '100'},
+                    'payload': {'stringValue': given['history_payload']},
+                }},
+            })
         _seed_side_stores(given, fake_redis)
         before = emulator.dump()
         run = Run(case=case, project=project, app=app, fake_redis=fake_redis, emulator=emulator)
@@ -682,10 +411,30 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         from fastapi.testclient import TestClient
 
         logging.disable(logging.CRITICAL)
+        if given.get('disconnect'):
+            app = disconnect_at(app, stub, given['disconnect'])
         client = TestClient(app, raise_server_exceptions=False)
         baseline = set(threading.enumerate())
         started = time.time()
         with ExitStack() as stack:
+            patch_chat_requests(stack, unit, given)
+            if unit == 'task-provider' and given.get('deletion_at_expiry_check'):
+                from utils import task_integrations_ops
+
+                check_token = task_integrations_ops.ensure_valid_oauth_token
+
+                async def delete_then_check(*args, **kwargs):
+                    # The connection has been read, but no provider request has started.
+                    emulator.seed(given['deletion_at_expiry_check'])
+                    return await check_token(*args, **kwargs)
+
+                stack.enter_context(patch.object(task_integrations_ops, 'ensure_valid_oauth_token', delete_then_check))
+            if unit == 'x-account':
+                random = stack.enter_context(patch('utils.x_connector.secrets'))
+                random.token_bytes.side_effect = bytes
+                random.token_urlsafe.return_value = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+            if unit in ('task-oauth', 'integration-url'):
+                stack.enter_context(patch('secrets.token_urlsafe', return_value='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))
             if unit == 'telemetry':
                 from database import csat
 
@@ -697,6 +446,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             # fake afterwards, as they do for every other case.
             with _redis_outage(fake_redis) if given.get('redis_down') else nullcontext():
                 response = client.request(when['method'], when['path'], **request)
+                if given.get('disconnect') and not app.fired:
+                    raise AssertionError('disconnect point never reached')
                 quiet = _quiesce(cost, baseline)
             # Emitters finish before the frozen `time.time` is released: fakeredis stamps each
             # expiry on that clock, so a key written with a TTL reads as expired on the real one.
