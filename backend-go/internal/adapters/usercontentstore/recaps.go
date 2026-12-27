@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"strings"
 	"time"
 
@@ -340,6 +341,9 @@ func recapFieldValid(key string, value any) bool {
 			return true
 		}
 	case "duration_seconds", "total_conversations", "total_duration_minutes", "action_items_count", "memories_created", "action_items_created", "watching_minutes", "proactive_moments", "memories_learned_count", "summarized_conversations", "reported_device_watching_minutes", "minutes":
+		if n, ok := value.(float64); ok {
+			return n >= math.MinInt64 && n < -float64(math.MinInt64) && n == math.Trunc(n)
+		}
 		_, ok := value.(int64)
 		return ok
 	default:
