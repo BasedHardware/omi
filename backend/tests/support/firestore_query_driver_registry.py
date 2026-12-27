@@ -217,6 +217,7 @@ BODY_DIGEST = {
     'utils.support.held_uploads._held_ledger_rows': '1288c3ab0c5cb26aebe0c23476e79e2dc7051817fbf3689a356ce6b09adb3a51',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
     'utils.support.holds._held_deferred_deletes': '612a521045553ef1b02d1eb81aac37a3c63a75c598ce5e99484c007c7c87e878',
+    'utils.support.uploads._receipts': 'da1c50e02551d9b0e3564c16ff74195e295fc89fcc272254eee9127332b9b415',
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
@@ -5552,6 +5553,11 @@ for _key, _reason in (
         'Internal support API `held-uploads` only (audited, ticket-scoped, approver-gated): one account\'s '
         'sync_content_ledger rows with a single equality filter on status (automatic single-field index, no '
         'order_by, no composite index), field-masked, explicit limit; legacy protocol filtered in Python.',
+    ),
+    (
+        'utils.support.uploads._receipts',
+        'Support operator uploads status only. One account, field mask, no filter and a limit. '
+        'Automatic single-field index, no composite.',
     ),
     (
         'utils.support.retention._select_conversations',

@@ -242,6 +242,10 @@ elif [[ "$phase" == run ]]; then
   failures+=("deletion and hold proofs: loopback emulator required")
 fi
 
+run_proof "v3 backfill notes" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_conversations_v3_backfill.py
+run_proof "Listen rollover cache and finalization" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_listen_rollover_delivery.py
 run_proof "v3 Finish (bounded source query and concurrent window fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_finish_emulator.py
 run_proof "v3 multipart transcripts (atomic claims, bounded parts, and erasure)" \
