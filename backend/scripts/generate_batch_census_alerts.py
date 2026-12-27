@@ -320,6 +320,50 @@ def rules() -> list[dict]:
     )
     paid_hold_age['for'] = '10m'
     rendered.append(paid_hold_age)
+    link_age = paid_age.replace('paid_oldest', 'link_oldest')
+    link_clock = paid_clock.replace('paid_observed', 'link_observed')
+    link_review = _blind_rule(
+        'omi-cap-link-review',
+        'Held source link needs review after seven days',
+        f'max({link_age} and (time() - {link_clock} < 1800))',
+        'The retained source rotation has an unresolved conversation link at least seven days old.',
+        threshold=7 * 86400,
+        pending='1m',
+    )
+    link_review['noDataState'] = 'OK'
+    link_review['data'][0]['datasourceUid'] = 'gmp-cloud-run'
+    link_review['data'][0]['model']['datasource']['uid'] = 'gmp-cloud-run'
+    link_review['labels'].update(queue='cap_hold', severity='warning')
+    link_review['notification_settings'].update(group_wait='5m', group_interval='1h', repeat_interval='24h')
+    link_review['annotations'].update(
+        scope='Unresolved upload links in current and last complete retained-source rotations.',
+        user_impact='A pending link can defer application of an earlier owner request.',
+        verification='Check the last complete rotation, oldest unresolved age and daily lookup attempts.',
+        safe_next_action='Request a manual review. Never treat age or incomplete linkage as authority to erase.',
+    )
+    rendered.append(link_review)
+    rotation_age = paid_age.replace('paid_oldest', 'retained_rotation')
+    rotation_clock = paid_clock.replace('paid_observed', 'retained_rotation_observed')
+    rotation = _blind_rule(
+        'omi-cap-rotation-age',
+        'Held source rotation older than one day',
+        f'max({rotation_age} and (time() - {rotation_clock} < 1800))',
+        'The retained source cursor has not finished its open rotation within one day.',
+        threshold=86400,
+        pending='5m',
+    )
+    rotation['noDataState'] = 'OK'
+    rotation['data'][0]['datasourceUid'] = 'gmp-cloud-run'
+    rotation['data'][0]['model']['datasource']['uid'] = 'gmp-cloud-run'
+    rotation['labels'].update(queue='cap_hold', severity='warning')
+    rotation['notification_settings'].update(group_wait='5m', group_interval='1h', repeat_interval='24h')
+    rotation['annotations'].update(
+        scope='Dated retained sources with a recently observed cursor.',
+        user_impact='A slow rotation can delay owner requests and link verification.',
+        verification='Check index readiness, visits, deferred checks and sweep duration.',
+        safe_next_action='Check the read budget before changing capacity. Preserve the cursor and hold checks.',
+    )
+    rendered.append(rotation)
     snapshot_blind = _blind_rule(
         SNAPSHOT_BLIND_UID,
         'Batch stuck-state census has not completed',

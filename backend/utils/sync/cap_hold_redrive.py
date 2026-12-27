@@ -257,6 +257,15 @@ async def _settle_fleet_snapshot(task: asyncio.Task[Any] | None) -> None:
 
 
 async def sweep() -> dict:
+    # run_blocking copies this context to each worker. Concurrent sweeps get separate budgets.
+    token = cap_hold_recovery.status_budget.set(cap_hold_recovery.StatusBudget())
+    try:
+        return await _sweep()
+    finally:
+        cap_hold_recovery.status_budget.reset(token)
+
+
+async def _sweep() -> dict:
     if not enabled():
         return {'disabled': True}
     sweep_started = time.monotonic()

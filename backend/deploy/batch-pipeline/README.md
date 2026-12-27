@@ -9,6 +9,12 @@ the returned ACTIVE states before any cohort rollout. This uses Firestore Admin
 index manifest intentionally rejects `ttl=true`, so TTL has a separate manifest.
 No policy has been applied by this change.
 
+Before the retained-source visitor ships, Infra must verify both the ascending
+collection-group index on `stt_cap_holds.retained_at` and the 30-day aggregate
+window TTL. Preview the latter with
+`scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/audio-erasure-debt-ttl.json`.
+Only the aggregate expires. The source record keeps its own deletion evidence.
+
 `account-privacy-receipt-retention.json` separately declares a 90-day replay
 window for the derived `account_operations` receipts. Preview it with
 `scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/account-privacy-receipt-retention.json`.

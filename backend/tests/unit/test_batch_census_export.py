@@ -2075,3 +2075,21 @@ def test_missing_stock_page_aggregates_registered_stocks_before_subtracting(tmp_
     path = tmp_path / 'tests.yaml'
     path.write_text(yaml.safe_dump(tests))
     subprocess.run([executable, 'test', 'rules', str(path)], check=True, capture_output=True, timeout=60)
+
+
+def test_retained_link_requires_human_review_after_seven_days():
+    rule = next(rule for rule in _rendered_rules().rules() if rule['uid'] == 'omi-cap-link-review')
+    assert rule['labels']['audience'] == 'human'
+    assert not rule['notification_settings'].get('mute_time_intervals')
+    assert 'link_observed_at_seconds' in rule['data'][0]['model']['expr']
+    assert rule['data'][1]['model']['expression'] == '$A > 604800'
+    assert rule['notification_settings']['repeat_interval'] == '24h'
+
+
+def test_retained_rotation_warns_after_one_day():
+    rule = next(rule for rule in _rendered_rules().rules() if rule['uid'] == 'omi-cap-rotation-age')
+    assert rule['labels']['audience'] == 'human'
+    assert not rule['notification_settings'].get('mute_time_intervals')
+    assert 'retained_rotation_age_seconds' in rule['data'][0]['model']['expr']
+    assert 'retained_rotation_observed_at_seconds' in rule['data'][0]['model']['expr']
+    assert rule['data'][1]['model']['expression'] == '$A > 86400'

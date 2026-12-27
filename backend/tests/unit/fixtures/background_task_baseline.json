@@ -1,13 +1,6 @@
 {
   "entries": [
     {
-      "path": "routers/users.py",
-      "function": "set_private_cloud_sync",
-      "kind": "BackgroundTasks.add_task",
-      "count": 1,
-      "why": "After commit only. This accelerates the bounded recheck. The saved privacy choice and source manifest survive SIGKILL and the request-backed daily sweep rechecks them independently."
-    },
-    {
       "path": "utils/stt/server_text.py",
       "function": "OwnerList.start",
       "kind": "executor.submit",

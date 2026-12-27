@@ -377,3 +377,58 @@ alert or dashboard to production.
 `disabled` without sampling; existing series then go stale and the snapshot
 blind alarm fires, which is the intended signal. Removing the scheduler job is a
 complete rollback: nothing else reads this signal. For queue flow counters, set `QUEUE_FLOW_METRICS_ENABLED=false` on the emitters.
+
+### Held source link review
+
+The daily retained-source rotation follows processing settlement. It reserves at most
+one lookup per source per UTC day and stops at seven attempts or seven days.
+A restarted page keeps its reservation. The source stays closed to playback and
+recognition while the work is pending. Owner and account deletion keep their
+existing hold checks.
+
+For `omi-cap-link-review`, check the oldest pending age and observation time
+alongside `omi_held_content_link_attempts_total`. The age covers the current
+and last completed rotation. Refer unresolved links to the on-call owner for
+manual review. Never infer a destination from a timestamp or erase by age.
+Only verified destinations and final deletion records can authorize cleanup
+through this path. A link can remain unknown after its status record has gone.
+
+For `omi-cap-rotation-age`, an open rotation has lasted over 24 hours.
+Check the index, cursor observation time, scheduler responses and
+`omi_held_content_retained_visits_total` by outcome. The alarm requires
+a cursor read within 30 minutes. A disabled sweep stops daily retries
+and needs a scheduler check. Restore the visitor before enabling writes.
+
+At one scheduled page every two minutes, 720 pages of 800 manifests
+budget 576,000 returned rows per day. This is a planning ceiling for
+scheduled page queries only. The 30-second processing limit may leave
+an unread tail that the next query fetches again. Each tick also reads
+the cursor. Each visited owner costs a fresh preference lookup per page.
+Each distinct live destination normally costs two reads (card and marker).
+Budget another 50 manifests per direct owner request. Replays, retries,
+merges, final deletion checks, holds and link updates incur separate reads.
+A complete rotation may take multiple days. Check latency and read costs
+before increasing the page size. An unresolved or shared source stays closed.
+
+On a short page budget the next sweep resumes at the first unvisited
+row, even across UTC midnight. The frozen cutoff excludes new arrivals
+until the next rotation. When the final response has fewer distinct
+destinations than successful segments, count it as `non_unique`, keep
+the candidate IDs and stop retrying. It remains part of unknown linkage
+in the window. A candidate ID alone never authorizes erasure.
+
+Only the daily visitor acts on a late storage preference. It checks a
+continuous 24 hours from the last disable commit against the server read
+clock and rechecks the current revision under the hold gate. A missing
+or stale clock increments `omi_held_content_retained_undated_opt_out_total`
+per check. These observations are not unique owners. Explicit deletions
+keep their own authorization path. Keep retention writes disabled until
+both the visitor and the daily lookup and preference safeguards are deployed.
+
+The ten-second optional status budget belongs to settlement only.
+The subsequent daily visitor uses its own 30-second page and a one-second
+lookup limit. It opens a rotation with a conditional cursor write before
+the first query. A failed first query leaves the start time intact.
+Reserve five seconds before starting another source. If a later row
+times out near the deadline, retry it first on the next sweep. A source
+that times out alone can be deferred until the next rotation.

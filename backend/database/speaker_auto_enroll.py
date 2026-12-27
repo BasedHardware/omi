@@ -269,6 +269,18 @@ def update_privacy(
                 PRIVACY_VERSION: version + 1,
                 **({OWNER_INDEX: [], policy.AUTHORITY_FIELD: {}} if withdrawn else {}),
             }
+            if changes_cloud_sync:
+                # The same commit records the start of the latest explicit refusal.
+                # Bind it to the privacy revision so an old writer cannot reuse it.
+                disabled = updates['private_cloud_sync_enabled'] is False
+                patch['private_cloud_sync_disabled_at'] = firestore.SERVER_TIMESTAMP if disabled else None
+                patch['private_cloud_sync_disabled_version'] = version + 1 if disabled else None
+            elif (
+                owner.get('private_cloud_sync_enabled') is False
+                and type(owner.get('private_cloud_sync_disabled_version')) is int
+                and owner['private_cloud_sync_disabled_version'] == version
+            ):
+                patch['private_cloud_sync_disabled_version'] = version + 1
             pending = owner.get(recurring_voice_privacy.SCRUB_FIELD)
             revoked_links = owner.get(recurring_voices.REVOKED_LINKS) is True
             needs_scrub = withdrawn and (bool(owner.get(recurring_voices.INDEX)) or revoked_links)

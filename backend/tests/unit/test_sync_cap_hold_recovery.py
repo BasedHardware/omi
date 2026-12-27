@@ -949,3 +949,118 @@ async def test_pacing_denial_still_finalizes_previously_completed_siblings(state
     recovery.finalize_recovered_sync_segment.assert_called_once()
     assert state.row['finalized_paths'] == ['completed.wav']
     recovery.process_segment.assert_not_called()
+
+
+async def test_two_sweeps_one_page_one_paid_dispatch_and_intact_source(state, monkeypatch):
+    import asyncio
+    from utils.sync import cap_hold_redrive as redrive
+
+    monkeypatch.setenv('CAP_HOLD_SOURCE_RETENTION_ENABLED', 'true')
+    monkeypatch.setattr(recovery.legal_holds, 'background_erase_gate', lambda uid: nullcontext())
+    key = ('users', 'synthetic', 'stt_cap_holds', 'hold')
+    client = StrictFirestore({key: {'state': 'held', 'seconds': 20, 'audio_path': 'original'}})
+    ref = client.document('/'.join(key))
+    get = ref.get
+
+    def fresh(*args, **kwargs):
+        if kwargs == {'timeout': 5, 'retry': None}:
+            # The transaction fixture only models <=3s reads. Supply the
+            # separate versioned manifest read used after settlement.
+            return SimpleNamespace(update_time=1, to_dict=lambda: dict(client.rows[key]))
+        return get(*args, **kwargs)
+
+    ref.get = fresh
+    ref.update = lambda fields, **kw: client.rows[key].update(fields)
+    stale = SimpleNamespace(id='hold', reference=ref, to_dict=Mock(return_value=dict(client.rows[key])))
+    choice = SimpleNamespace(reference=SimpleNamespace(path='users/synthetic/processing_backlog/current'))
+    monkeypatch.setattr(recovery.cap_hold, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(recovery.cap_hold, 'external_write_fence', lambda uid: nullcontext())
+    monkeypatch.setattr(recovery.cap_hold, 'checkpoint', state.checkpoint)
+    monkeypatch.setattr(recovery, '_selected_lane', AsyncMock(return_value='sync'))
+    monkeypatch.setattr(recovery.cap_hold_admission, 'enabled_for', lambda *a, **kw: False)
+    monkeypatch.setattr(recovery, '_storage_disabled', lambda uid: False)
+    monkeypatch.setattr(recovery, '_erase', Mock())
+    monkeypatch.setattr(redrive, 'enabled', lambda: True)
+    monkeypatch.setattr(redrive, '_schedule_fleet_snapshot', lambda: None)
+    monkeypatch.setattr(redrive, 'run_blocking', recovery.run_blocking)
+    monkeypatch.setattr(redrive.store, 'discover', lambda *a, **kw: [])
+    monkeypatch.setattr(redrive, 'execution_admission_configured', lambda: True)
+    monkeypatch.setattr(redrive, '_paid_choices', AsyncMock(return_value=[choice]))
+    monkeypatch.setattr(redrive, 'parallel_drain_enabled', lambda: False)
+    monkeypatch.setattr(redrive, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(redrive, 'recovery_cohort_admits', lambda uid: True)
+    monkeypatch.setattr(redrive.funded_processing, 'enabled', lambda uid: True)
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    prepare = recovery.prepare_audio
+    results = []
+
+    async def pause_after_claim(*args):
+        entered.set()
+        await release.wait()
+        return await prepare(*args)
+
+    async def same_page(uid, **kwargs):
+        results.append(await recovery.recover_selected(uid, stale))
+        return False
+
+    monkeypatch.setattr(recovery, 'prepare_audio', pause_after_claim)
+    monkeypatch.setattr(redrive.processing_backlog_worker, 'run', same_page)
+    first = asyncio.create_task(redrive.sweep())
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(redrive.sweep(), 2)
+        assert results == [False]
+    finally:
+        release.set()
+        await first
+    assert results == [False, True]
+    recovery.process_segment.assert_called_once()
+    recovery.record_usage.assert_called_once()
+    recovery._erase.assert_not_called()
+    assert client.rows[key]['state'] == 'retained'
+    assert client.rows[key]['audio_path'] == 'original'
+
+
+async def test_sweep_shares_ten_seconds_of_optional_status_wait_and_resets(monkeypatch):
+    from utils.sync import cap_hold_redrive as redrive
+
+    job = 'bp_go_' + '1' * 64
+    waits = []
+
+    def timed_out(timeout):
+        waits.append(timeout)
+        raise TimeoutError
+
+    lookup = Mock()
+    lookup.result.side_effect = timed_out
+    submit = Mock(return_value=lookup)
+    monkeypatch.setattr(recovery, 'sync_executor', SimpleNamespace(submit=submit))
+
+    async def page():
+        import asyncio
+        from utils.executors import run_blocking, storage_executor
+
+        def owner_work():
+            assert recovery.status_budget.get() is not None
+            return recovery.retained_links('synthetic', {'batch_job_id': job}, {'segments': 1})
+
+        for _ in range(3):
+            results = await asyncio.gather(*(run_blocking(storage_executor, owner_work) for _ in range(16)))
+            assert results == [{}] * 16
+        return {}
+
+    monkeypatch.setattr(redrive, '_sweep', page)
+    for expected in (10, 20):
+        await redrive.sweep()
+        assert submit.call_count == expected
+        assert sum(waits) <= expected
+        assert recovery.status_budget.get() is None
+
+
+def test_fast_status_refunds_unused_time():
+    budget = recovery.StatusBudget()
+    for _ in range(50):
+        assert budget.reserve() == 1
+        budget.refund(0.9)
+    assert budget.reserve() == 1

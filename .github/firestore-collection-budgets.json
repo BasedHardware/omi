@@ -35,6 +35,17 @@
   },
   "budgets": [
     {
+      "collection": "stt_cap_holds",
+      "owner": "Backend Sync",
+      "unit": "one scheduled retained-source page, manifest query only",
+      "reads_per_unit_budget": 800,
+      "reads_per_day_budget": 576000,
+      "basis": "planning-bound",
+      "source": "backend/database/cap_hold_redrive.py retained_page, 800 rows per call at 720 scheduled calls per day. See backend/docs/runbooks/batch-stuck-census.md for retries, owner calls and related reads.",
+      "retention": "The source record remains until verified erasure. There is no age-based erasure.",
+      "reviewed": "2026-12-27"
+    },
+    {
       "collection": "audio_erasure_debt_windows",
       "owner": "Backend Sync",
       "unit": "one completed UTC rotation",

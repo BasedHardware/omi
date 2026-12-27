@@ -4,6 +4,7 @@ The async coordinator borrows leaf workers. Audio stays held until transcription
 content persistence and idempotent usage settlement succeed, including silence.
 """
 
+from contextvars import ContextVar
 from functools import partial
 import logging
 import os
@@ -439,10 +440,6 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
         await run_blocking(storage_executor, directory.cleanup)
 
 
-def storage_disabled(uid: str) -> bool:
-    return _storage_disabled(uid)
-
-
 def _retention_enabled() -> bool:
     value = os.getenv('CAP_HOLD_SOURCE_RETENTION_ENABLED', 'false')
     if value not in ('true', 'false'):
@@ -484,7 +481,51 @@ def _copy_confirmed(row: dict, receipt: dict) -> bool | None:
     return None
 
 
-def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
+class StatusBudget:
+    """Reserve before submitting work so concurrent owners cannot overspend the same second."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._remaining = 10.0
+
+    def reserve(self):
+        with self._lock:
+            if self._remaining < 1:
+                return 0.0
+            self._remaining -= 1
+            return 1.0
+
+    def refund(self, unused: float) -> None:
+        if unused > 0:
+            with self._lock:
+                self._remaining += unused
+
+
+status_budget: ContextVar[StatusBudget | None] = ContextVar('cap_hold_status_budget', default=None)
+
+
+def _optional_status(uid: str, job: str) -> dict[str, Any] | None:
+    budget = status_budget.get()
+    wait = budget.reserve() if budget else 1.0
+    if not wait:
+        return None
+    started = time.monotonic()
+    lookup = None
+    try:
+        lookup = sync_executor.submit(go_session.status, uid, job, timeout=wait)
+        return lookup.result(timeout=max(0.0, wait - (time.monotonic() - started)))
+    except TimeoutError:
+        # A timed-out future may still occupy its worker.
+        budget = None
+        raise
+    finally:
+        if budget:
+            budget.refund(wait - (time.monotonic() - started))
+        if lookup is not None:
+            lookup.cancel()
+
+
+def retained_links(uid: str, row: dict, receipt: dict) -> dict:
     # Capture identity and time stay in the original encrypted metadata. A target
     # can differ from the final conversations. Never infer the latter from time.
     job = row.get('batch_job_id') or ''
@@ -492,12 +533,7 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
         if job.startswith('bp_go_'):
             if not go_session.is_handle(job) or type(receipt.get('segments')) is not int:
                 return {}
-            # Bound this optional lookup independently of the terminal receipt.
-            lookup = sync_executor.submit(go_session.status, uid, job, timeout=1)
-            try:
-                status = lookup.result(timeout=1) or {}
-            finally:
-                lookup.cancel()
+            status = _optional_status(uid, job) or {}
             if (
                 status.get('job_id') != job
                 or status.get('status') != 'completed'
@@ -538,6 +574,19 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
         if not isinstance(new, list) or not isinstance(updated, list):
             return {}
         ids = sorted(set(new + updated))
+        if (
+            complete
+            and len(ids) == len(new + updated) < receipt['segments'] <= 128
+            and all(isinstance(key, str) and 0 < len(key) <= 128 for key in ids)
+        ):
+            # Go compacts shared destinations and emits no ID for silence.
+            # A final response can identify candidates without proving coverage.
+            return {
+                'retained_conversation_ids': ids,
+                'retained_segments': receipt['segments'],
+                'retained_links_complete': False,
+                'retained_link_non_unique': True,
+            }
         if ids and len(ids) <= 128 and all(isinstance(key, str) and 0 < len(key) <= 128 for key in ids):
             total = result.get('total_segments')
             if (
@@ -558,7 +607,27 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
 
 def _retain_source(uid: str, snapshot: Any, row: dict, receipt: dict, reason: str) -> None:
     # Settlement can race a purge, another sweep or owner cancellation.
-    links = _retained_links(uid, row, receipt)
+    links = retained_links(uid, row, receipt)
+    job = row.get('batch_job_id')
+    if (
+        links.get('retained_links_complete') is not True
+        and not links.get('retained_link_non_unique')
+        and isinstance(job, str)
+        and go_session.is_handle(job)
+        and job == row.get('whole_audio_job') == receipt.get('job_id')
+        and type(receipt.get('segments')) is int
+        and type(row.get('whole_audio_segments')) is int
+        and 0 < receipt['segments'] == row['whole_audio_segments'] <= 128
+        and receipt.get('projected') is True
+        and receipt.get('cancelled') is False
+        and not any(row.get(k) for k in ('text_coverage', 'source_slice', 'audio_parts'))
+    ):
+        # Persist the verified binding even if this pass could not ask for status.
+        links.update(
+            retained_link_pending=True,
+            retained_link_attempts=0,
+            retained_link_receipt={k: receipt[k] for k in ('job_id', 'segments', 'projected', 'cancelled')},
+        )
     # Serialize the decision with the compatible rollback reader. Keep the
     # optional RPC outside the gate and compare the manifest again inside it.
     with legal_holds.background_erase_gate(uid):
@@ -568,7 +637,20 @@ def _retain_source(uid: str, snapshot: Any, row: dict, receipt: dict, reason: st
 def _park_source(snapshot: Any, row: dict, reason: str, links: dict) -> None:
     fresh = snapshot.reference.get(timeout=5, retry=None)
     current = fresh.to_dict() or {}
-    if any(current.get(k) != row.get(k) for k in ('state', 'audio_path', 'audio_generation', 'batch_job_id')):
+    if any(
+        current.get(k) != row.get(k)
+        for k in (
+            'state',
+            'audio_path',
+            'audio_generation',
+            'batch_job_id',
+            'whole_audio_job',
+            'whole_audio_segments',
+            'source_slice',
+            'text_coverage',
+            'audio_parts',
+        )
+    ):
         return
     if current.get('state') != 'batch_admitted' and not cleanup_due(current):
         return
@@ -644,7 +726,7 @@ def _settle_and_erase(uid: str, snapshot: Any, row: dict) -> None:
         # Preserve any known legacy destinations as evidence only. A partial
         # receipt can never authorize automatic erasure of the whole source.
         if not row.get('batch_job_id'):
-            update.update(_retained_links(uid, row, {}))
+            update.update(retained_links(uid, row, {}))
         update['retained_links_complete'] = False
         snapshot.reference.update(update, option=firestore.LastUpdateOption(fresh.update_time))
         UNDATED_RETENTION.labels('failed_reconciliation' if failed else 'retain_audio').inc()
