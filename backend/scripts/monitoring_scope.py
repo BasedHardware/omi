@@ -10,7 +10,7 @@ dashboard files, alert sources, and individually named alert UIDs it selects.
 Fail-closed rules, all enforced offline before any Grafana call:
 
 * a scope must name an existing alert source and at least one dashboard,
-  except for the alert-only device-signals scope;
+  except for the alert-only device-signals and conversations-v3 scopes;
 * dashboard files are bare filenames resolved under the dashboards tree, and
   alert sources are paths under ``alerts/``; nothing is globbed or guessed;
 * two scopes may not select the same dashboard file or alert UID, so no object
@@ -102,7 +102,15 @@ def load(path: Path = SCOPES, *, dashboards: Path = DASHBOARDS, monitoring: Path
             raise ValueError(f'{name}: scope must declare exactly {",".join(FIELDS)}')
         if not isinstance(entry['description'], str) or not entry['description'].strip():
             raise ValueError(f'{name}: description must be a nonempty string')
-        if name == 'device-signals':
+        if name == 'conversations-v3':
+            if (
+                entry['dashboard_files'] != []
+                or entry['alert_sources'] != ['alerts/conversations-v3.json']
+                or entry['alert_uids'] != []
+            ):
+                raise ValueError('conversations-v3 must select only the builder alert source')
+            dashboards_in_scope = ()
+        elif name == 'device-signals':
             if (
                 entry['dashboard_files'] != []
                 or entry['alert_sources'] != ['alerts/device-signals-prometheus.json']
@@ -167,6 +175,8 @@ def select_uids(scope: Scope) -> list[str]:
         if uid in uids:
             raise ValueError(f'{scope.name}: rule {uid} is selected by both a source and alert_uids')
         uids.append(uid)
+    if scope.name == 'conversations-v3' and set(uids) != {'omi-v3-recent-speech-park', 'omi-v3-backoff-owners'}:
+        raise ValueError('conversations-v3 requires exactly the two reviewed builder alerts')
     if scope.name == 'device-signals':
         if not set(DEVICE_SIGNAL_SHADOWS).issubset(uids):
             raise ValueError('device-signals source is missing a reviewed shadow')
