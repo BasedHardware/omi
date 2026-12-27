@@ -25,6 +25,9 @@ class VerifyBackendReleaseFloorTest(unittest.TestCase):
         self.old = self.commit()
         self.floor = self.commit()
         self.workerd = self.commit()
+        self.running = 'gcr.io/based-hardware/workerd@sha256:' + 'b' * 64
+        self.inspections = self.repo / 'inspections'
+        self.outputs = self.repo / 'outputs'
         self.config = self.repo / 'backend/deploy/release_floor.json'
         self.config.parent.mkdir(parents=True)
         self.config.write_text(json.dumps(dict(
@@ -94,8 +97,13 @@ class VerifyBackendReleaseFloorTest(unittest.TestCase):
         (root / 'ledger-control').symlink_to(self.repo)
         for tool, body in {
             'docker': """
-                test "$4" = "$EXPECTED_IMAGE" || exit 2
+                echo "$4" >> "$INSPECTIONS"
                 case "$6" in *org.opencontainers.image.revision*) ;; *) exit 2 ;; esac
+                if test "$4" = "$RUNNING_IMAGE"; then
+                  echo "$RUNNING_LABEL"
+                  exit "$RUNNING_STATUS"
+                fi
+                test "$4" = "$EXPECTED_IMAGE" || exit 2
                 echo "$LABEL"
                 exit "$STATUS"
             """,
@@ -106,7 +114,13 @@ class VerifyBackendReleaseFloorTest(unittest.TestCase):
                   *) exit 2 ;;
                 esac
             """,
-            'kubectl': 'test "$3" = rollout',
+            'kubectl': """
+                case "$*" in
+                  "-n prod get deployment/$RELEASE "*) echo "$RUNNING_IMAGE" ;;
+                  "-n prod rollout status "*) ;;
+                  *) exit 2 ;;
+                esac
+            """,
         }.items():
             path = self.repo / tool
             path.write_text('#!/bin/sh\n' + body)
@@ -114,8 +128,12 @@ class VerifyBackendReleaseFloorTest(unittest.TestCase):
         repository = 'gcr.io/based-hardware/workerd'
         digest = 'sha256:' + 'a' * 64
         release = env.get('RELEASE', 'prod-omi-batchshadow')
-        stored = f'{repository}@sha256:' + 'b' * 64
-        container = {'image': env.pop('image', stored)}
+        container = {'image': env.pop('image', self.running)}
+        if name == 'Verify workerd install floor':
+            self.outputs.write_text('')
+        if name == 'Restore prior revision after a failed install':
+            saved = dict(line.split('=', 1) for line in self.outputs.read_text().splitlines())
+            env.update(RESTORE_IMAGE=saved.get('restore_image', ''), RESTORE_SHA=saved.get('restore_sha', ''))
         manifest = {'kind': 'Deployment', 'metadata': {'name': release},
                     'spec': {'template': {'spec': {'containers': [container]}}}}
         self.written = self.repo / 'written'
@@ -125,6 +143,9 @@ class VerifyBackendReleaseFloorTest(unittest.TestCase):
         return subprocess.run(
             ['bash', '-e', '-c', step['run']], cwd=root / step.get('working-directory', '.'),
             env={**os.environ, 'PATH': f"{self.repo}{os.pathsep}{os.environ['PATH']}", 'RUNNER_TEMP': str(self.repo),
+                 'GITHUB_OUTPUT': str(self.outputs), 'INSPECTIONS': str(self.inspections),
+                 'RUNNING_IMAGE': self.running, 'RUNNING_LABEL': env.get('LABEL', self.workerd),
+                 'RUNNING_STATUS': env.get('STATUS', '0'),
                  'GITHUB_STEP_SUMMARY': str(self.summary), 'WRITTEN': str(self.written), 'REPOSITORY': repository,
                  'EXPECTED_IMAGE': f'{repository}@{digest}' if name == 'Verify workerd install floor' else container['image'],
                  'WORKERD_DIGEST': digest, 'ADMITTED_SHA': self.release, 'LABEL': self.workerd, 'STATUS': '0',
@@ -148,12 +169,86 @@ class VerifyBackendReleaseFloorTest(unittest.TestCase):
         for step in ('Roll back to requested revision', 'Restore prior revision after a failed install'):
             for label in (self.floor, self.workerd, self.release):
                 with self.subTest(step=step, label=label):
+                    if step.startswith('Restore'):
+                        before = self.workerd_step('Verify workerd install floor', RUNNING_LABEL=label)
+                        self.assertEqual(before.returncode, 0, before.stderr)
                     result = self.workerd_step(step, LABEL=label)
                     self.assertEqual(result.returncode, int(label == self.floor), result.stderr)
                     self.assertEqual(self.written.exists(), label != self.floor)
                     if label == self.floor:
                         self.assertIn(self.floor, self.summary.read_text())
                         self.assertIn(self.workerd, self.summary.read_text())
+
+    def test_first_shadow_install_has_no_restore_target(self):
+        result = self.workerd_step('Verify workerd install floor', REVISION='0', RUNNING_STATUS='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs.read_text(), '')
+        self.assertNotIn(self.running, self.inspections.read_text())
+
+    def test_normal_restore_uses_one_preinstall_inspection(self):
+        before = self.workerd_step('Verify workerd install floor', RUNNING_LABEL=self.release)
+        self.assertEqual(before.returncode, 0, before.stderr)
+        result = self.workerd_step('Restore prior revision after a failed install')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.written.exists())
+        self.assertIn(f'restore_sha={self.release}', self.outputs.read_text())
+        self.assertIn(f'restore_image={self.running}', self.outputs.read_text())
+        self.assertEqual(self.inspections.read_text().splitlines().count(self.running), 1)
+
+    def test_restore_with_registry_offline(self):
+        before = self.workerd_step('Verify workerd install floor')
+        self.assertEqual(before.returncode, 0, before.stderr)
+        self.inspections.unlink()
+        result = self.workerd_step('Restore prior revision after a failed install', STATUS='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.written.exists())
+        self.assertFalse(self.inspections.exists())
+
+    def test_restore_refuses_changed_digest_even_with_same_label(self):
+        before = self.workerd_step('Verify workerd install floor')
+        self.assertEqual(before.returncode, 0, before.stderr)
+        other = 'gcr.io/based-hardware/workerd@sha256:' + 'c' * 64
+        result = self.workerd_step('Restore prior revision after a failed install', image=other)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.written.exists())
+        self.assertIn('does not match', self.summary.read_text())
+
+    def test_live_image_must_match_before_install_and_after_restore(self):
+        other = 'gcr.io/based-hardware/workerd@sha256:' + 'c' * 64
+        mismatch = self.workerd_step('Verify workerd install floor', RUNNING_IMAGE=other)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertEqual(self.outputs.read_text(), '')
+        before = self.workerd_step('Verify workerd install floor')
+        self.assertEqual(before.returncode, 0, before.stderr)
+        result = self.workerd_step('Restore prior revision after a failed install', RUNNING_IMAGE=other)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(self.written.exists())
+        self.assertIn('Restored image differs', result.stderr)
+
+    def test_missing_restore_outputs_do_not_fall_back_to_registry(self):
+        self.outputs.write_text('')
+        result = self.workerd_step('Restore prior revision after a failed install')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.written.exists())
+        self.assertFalse(self.inspections.exists())
+
+    def test_running_below_floor_warns_before_install_and_cannot_return(self):
+        before = self.workerd_step('Verify workerd install floor', RUNNING_LABEL=self.floor)
+        self.assertEqual(before.returncode, 0, before.stderr)
+        self.assertIn('::warning::', before.stdout)
+        self.assertIn(self.floor, self.summary.read_text())
+        self.assertIn(self.workerd, self.summary.read_text())
+        result = self.workerd_step('Restore prior revision after a failed install')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(self.floor, self.summary.read_text())
+        self.assertFalse(self.written.exists())
+
+    def test_missing_running_label_stops_install(self):
+        for failure in ({'RUNNING_LABEL': ''}, {'RUNNING_STATUS': '1'}, {'RUNNING_LABEL': 'f' * 40}):
+            with self.subTest(failure=failure):
+                result = self.workerd_step('Verify workerd install floor', **failure)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.outputs.read_text(), '')
 
     def test_missing_workerd_policy_does_not_use_python_floor(self):
         self.config.parent.mkdir(parents=True, exist_ok=True)

@@ -88,9 +88,13 @@ def stored_image(revision):
         raise ValueError(f'Cannot identify one image in {release} revision {revision}.') from exc
 
 
-def workerd_sha(image):
+def check_workerd_image(image):
     if not isinstance(image, str) or not re.fullmatch(r'gcr[.]io/based-hardware/workerd@sha256:[0-9a-f]{64}', image):
         raise ValueError('Expected a digest-pinned production workerd image.')
+
+
+def workerd_sha(image):
+    check_workerd_image(image)
     return subprocess.check_output(
         ['docker', 'buildx', 'imagetools', 'inspect', image, '--format',
          '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}'], text=True
@@ -105,6 +109,8 @@ def main():
     target.add_argument('--workerd-sha')
     target.add_argument('--workerd-image')
     target.add_argument('--workerd-revision')
+    target.add_argument('--record-workerd-restore')
+    target.add_argument('--workerd-restore', nargs=3, metavar=('REVISION', 'IMAGE', 'SHA'))
     parser.add_argument('--project')
     parser.add_argument('--region')
     args = parser.parse_args()
@@ -115,7 +121,21 @@ def main():
     floor = sha = None
     try:
         floor = read_floor(workerd)
-        if args.workerd_revision is not None:
+        if args.record_workerd_restore is not None:
+            image = stored_image(args.record_workerd_restore)
+            live = subprocess.check_output(
+                ['kubectl', '-n', os.environ['NAMESPACE'], 'get', 'deployment/' + os.environ['RELEASE'],
+                 '-o', 'jsonpath={.spec.template.spec.containers[0].image}'], text=True
+            ).strip()
+            if live != image:
+                raise ValueError('The running image does not match the Helm revision.')
+            sha = workerd_sha(image)
+        elif args.workerd_restore is not None:
+            revision, image, sha = args.workerd_restore
+            check_workerd_image(image)
+            if stored_image(revision) != image:
+                raise ValueError('The restore image does not match the image recorded before install.')
+        elif args.workerd_revision is not None:
             sha = workerd_sha(stored_image(args.workerd_revision))
         elif args.workerd_image is not None:
             sha = workerd_sha(args.workerd_image)
@@ -128,7 +148,19 @@ def main():
         object_type = subprocess.check_output(['git', 'cat-file', '-t', sha], stderr=subprocess.PIPE, text=True)
         if object_type.strip() != 'commit':
             raise ValueError(f'{service} release {sha} is not a commit.')
-        if subprocess.run(['git', 'merge-base', '--is-ancestor', floor, sha]).returncode:
+        ancestry = subprocess.run(['git', 'merge-base', '--is-ancestor', floor, sha]).returncode
+        if args.record_workerd_restore is not None:
+            if ancestry == 1:
+                warning = (f'Running workerd {sha} is below floor {floor}. Install may proceed, '
+                           'but automatic restore is unavailable. Fix forward if the install fails.')
+                print(f'::warning::{warning}')
+                with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+                    print(f'- **Warning:** {warning}', file=summary)
+            elif ancestry != 0:
+                raise ValueError('Cannot establish ancestry for the running image.')
+            with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+                print(f'restore_image={image}\nrestore_sha={sha}', file=output)
+        elif ancestry:
             if workerd:
                 raise ValueError('Deploy a fix on top of the workerd floor.')
             raise ValueError(

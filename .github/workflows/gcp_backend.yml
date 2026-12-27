@@ -1744,9 +1744,11 @@ jobs:
           persist-credentials: false
 
       - name: Verify workerd install floor
+        id: install_floor
         if: env.ACTION == 'install'
         working-directory: ledger-control
         env:
+          REVISION: ${{ steps.before.outputs.revision }}
           ADMITTED_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
         run: |
@@ -1754,6 +1756,12 @@ jobs:
           # Tree reuse can give an admitted chart an image built at a different commit.
           python3 .github/scripts/verify_backend_release_floor.py --workerd-sha "$ADMITTED_SHA"
           python3 .github/scripts/verify_backend_release_floor.py --workerd-image "$REPOSITORY@$WORKERD_DIGEST"
+          # A first shadow install has no predecessor. Otherwise stop while the live release is intact
+          # if we cannot establish its identity. Recovery must not depend on registry availability.
+          if [[ "$RELEASE" != prod-omi-batchshadow || "$REVISION" != 0 ]]; then
+            python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q PyYAML==6.0.3
+            python3 .github/scripts/verify_backend_release_floor.py --record-workerd-restore "$REVISION"
+          fi
 
       - name: Verify release identity
         if: env.ACTION == 'install' || env.ACTION == 'migrate' || env.ACTION == 'ledger'
@@ -1894,7 +1902,6 @@ jobs:
           if [[ "$(jq -r 'max_by(.revision).revision' <<< "$history")" != "$REVISION" ]]; then
             # The last attempt failed. Go on only if everything it could have touched is still as this revision set it.
             kubectl -n "$NAMESPACE" get -f "$RUNNER_TEMP/prior.yaml" -o json > "$RUNNER_TEMP/prior-live.json"
-            python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q PyYAML==6.0.3
             python3 .github/scripts/helm_unchanged_since.py "$RUNNER_TEMP/prior.yaml" "$RUNNER_TEMP/prior-live.json"
           fi
           manifest_sha="$(shasum -a 256 "$RUNNER_TEMP/prior.yaml" | cut -d' ' -f1)"
@@ -2101,6 +2108,8 @@ jobs:
         if: failure() && env.ACTION == 'install' && steps.install.outcome != 'skipped'
         env:
           REVISION: ${{ steps.before.outputs.revision }}
+          RESTORE_IMAGE: ${{ steps.install_floor.outputs.restore_image }}
+          RESTORE_SHA: ${{ steps.install_floor.outputs.restore_sha }}
         run: |
           set -euo pipefail
           if [[ "$REVISION" == 0 ]]; then
@@ -2108,7 +2117,7 @@ jobs:
             echo "- **First install failed; no prior revision to restore.**" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          (cd ledger-control && python3 .github/scripts/verify_backend_release_floor.py --workerd-revision "$REVISION")
+          (cd ledger-control && python3 .github/scripts/verify_backend_release_floor.py --workerd-restore "$REVISION" "$RESTORE_IMAGE" "$RESTORE_SHA")
           if [[ "$RELEASE" == prod-omi-workerd ]]; then
             prior_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REVISION" --all -o json)"
             install_values="$(cat "$RELEASE_VALUES")"
@@ -2123,6 +2132,8 @@ jobs:
             helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
           fi
           kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=5m
+          restored="$(kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          [[ "$restored" == "$RESTORE_IMAGE" ]] || { echo "::error::Restored image differs from the recorded image." >&2; exit 1; }
           {
             echo "- **Install failed; restored Helm revision \`$REVISION\`.**"
             echo "- Helm rollback never changes the database. If the restored image rejects the current migration checksums, fix forward."
