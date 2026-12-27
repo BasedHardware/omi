@@ -84,6 +84,8 @@ void main() {
       final b = 'audio_${marker}_${prefix}opus_fs320_16000_1_fs320_$stamp.bin';
       await File('${dir.path}/$a').writeAsBytes([1, 0, 0, 0, 11]);
       await File('${dir.path}/$b').writeAsBytes([1, 0, 0, 0, 22]);
+      await nativeReceipt(File('${dir.path}/$a'));
+      await nativeReceipt(File('${dir.path}/$b'));
       await (await custodyLedger()).intakeNativeRecordings();
       final ledger = await custodyLedger();
       final view = LocalRecordingsProvider(ledger: ledger, initialize: false);
@@ -173,6 +175,7 @@ void main() {
     const name = 'audio_omibatch_opus_fs320_16000_1_fs320_1798111000.bin';
     final source = File('${dir.path}/$name');
     await source.writeAsBytes([1, 0, 0, 0, 11]);
+    await nativeReceipt(source);
     final ledger = await custodyLedger();
     await ledger.intakeNativeRecordings();
     final wal = (await ledger.getAllWals()).single;
@@ -225,6 +228,7 @@ void main() {
       const name = 'audio_omibatch_opus_fs320_16000_1_fs320_1798111000.bin';
       final source = File('${dir.path}/$name');
       await source.writeAsBytes([1, 0, 0, 0, 11]);
+      await nativeReceipt(source);
       final ledger = await custodyLedger();
       await ledger.intakeNativeRecordings();
       final wal = (await ledger.getAllWals()).single;
@@ -249,6 +253,7 @@ void main() {
     const name = 'audio_omibatch_opus_fs320_16000_1_fs320_1798111000.bin';
     final file = File('${dir.path}/$name');
     await file.writeAsBytes([1, 0, 0, 0, 11]);
+    await nativeReceipt(file);
     final ledger = await custodyLedger();
     await ledger.intakeNativeRecordings();
     final wal = (await ledger.getAllWals()).single;

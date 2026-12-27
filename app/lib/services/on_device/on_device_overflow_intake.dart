@@ -7,6 +7,7 @@ import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'package:omi/services/wals/legacy_recording_owners.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
+import 'package:omi/services/wals/native_custody_diagnostics.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/batch_recording.dart';
 
@@ -103,7 +104,7 @@ void resetOnDeviceOverflowIntakeForTesting([LocalWalSyncImpl? ledger]) {
   }
 }
 
-Stream<FileSystemEntity> _defaultListDirectory(Directory dir) => dir.list();
+Stream<FileSystemEntity> _defaultListDirectory(Directory dir) => dir.list(followLinks: false);
 
 /// Overflow discovery belongs to on-device custody, including in its background
 /// isolate. It no longer depends on Home's view or the retired owners writer.
@@ -270,13 +271,18 @@ Future<bool> _scanOnDeviceOverflow({
     final name = overflowFileBasename(entry.path);
     if (name == null) continue;
 
+    if (ledger.nativeWalForFileName(name) == null) {
+      await ledger.readNativeFilesFromHistory([name]);
+      if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return false;
+    }
     final existing = ledger.nativeWalForFileName(name);
     if (existing != null) {
       var needsPersist = false;
       if (existing.ownerUid == null || existing.ownerUid!.isEmpty || existing.ownerUid == 'legacy') {
         final info = BatchRecordingInfo.fromFileName(name);
         if (info != null) {
-          final owner = await (await loadOwners()).resolve(entry, name, uid, timerStart: info.timerStart);
+          final owner =
+              await (await loadOwners()).resolve(entry, name, uid, timerStart: info.timerStart, indexed: true);
           if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return false;
           if (owner != null && owner.isNotEmpty) {
             existing.ownerUid = owner;
@@ -334,6 +340,7 @@ Future<bool> _scanOnDeviceOverflow({
   // The headless on-device worker calls this intake without Home/native intake.
   // Re-admit legacy rows whose owner was just resolved into its existing ledger.
   if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return false;
+  (owners?.withheld ?? NativeWithheldCounts()).flush(overflowOnly: true);
   await ledger.rehydrateForCurrentUser();
   return !unresolvedOverflow && generation == ledger.sessionGeneration && uid == SharedPreferencesUtil().uid;
 }

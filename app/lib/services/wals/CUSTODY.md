@@ -89,14 +89,15 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `WAL Custody Audit` records aggregate per-frame audit agreement, disagreement, unknown
    proof and persisted receipt releases by build.
 3. **Owner before anything.** A WAL's `ownerUid` is set before it is listed, played, uploaded or
-   deleted. Watch copies take the owner from their iPhone receipt. Other native files take the
-   signed-in uid at intake, the same as every other producer. Once registered, the ledger
-   keeps that owner across account changes. During upgrade, an existing legacy owners-file stamp
-   is preserved (including parked foreign-account WALs). A malformed owners file stays intact:
-   potentially legacy-stamped files are deferred, with telemetry on each deferral. Intake continues
-   for receipt-owned Watch files and non-Watch files whose native creation timestamp AND file mtime
-   are newer than the owners file mtime; these cannot have a legacy stamp. Overflow uses the same
-   resolver. New ownership is never assigned while signed out.
+   deleted. Watch copies take the owner from their iPhone receipt.
+   Native batch and overflow writers receive a directory with a durable account receipt before
+   capture. Intake records the owner beside each sealed file before moving it into the WAL store.
+   Legacy receipts and indexed owners survive account changes. An older unindexed file without a
+   receipt needs a verified sign-in, a matching container and both a phone start and a filesystem
+   birth time more than ten minutes after sign-in. A clock disagreement over five minutes, a
+   missing birth time, an ambiguous boundary or an invalid receipt keeps the file on disk. Intake
+   retries unavailable sign-in evidence on the next pass. Watch and locked park keep their
+   dedicated receipts. New ownership is never assigned while signed out.
 4. **Idempotent intake.** Registering the same native file twice is a no-op, keyed by file name.
    A file already uploaded under the old path (its job id in the legacy `localRecordingJobs`
    sidecar) is registered as `uploaded` with that job id, so the shared poller finishes it rather
@@ -120,9 +121,8 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    for another explicit retry. Acceptance wakes the shared coordinator to reconcile even when
    automatic uploading is disabled. This replaces acceptance-time release to preserve Home recovery. Everything else is visible on the Sync page, as every other custody WAL already is.
 
-Native batch directory and WAL documents directory must match. A mismatch (for example a stale
-absolute path after an iOS update moves the app container) emits `Native Custody Observed /
-directory_mismatch`, repoints `batchAudioDir` at the documents directory, and scans there.
+The native inbox lives under Documents. After a container move, intake saves the old path for
+upgrade checks and repoints capture to the signed-in account's inbox in the new container.
 
 On-device transcript exports send one from-segments request of at most 500 segments. A longer group
 splits between recordings; one recording over the limit keeps its audio and waits. The chunked continuation export (flag

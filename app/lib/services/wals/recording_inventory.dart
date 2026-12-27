@@ -1,4 +1,5 @@
 import 'live_wal_receipt.dart';
+import 'native_withheld_counts.dart';
 import 'orphan_dry_run_metrics.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'dart:convert';
@@ -1021,4 +1022,5 @@ Future<Map<String, Object?>> captureRecordingInventory({
       frameCache: frameCache,
       freeBytes: freeBytes,
     ))
-        .summary;
+        .summary
+      ..['native_withheld'] = NativeWithheldCounts.snapshot;

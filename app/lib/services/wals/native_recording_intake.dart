@@ -5,7 +5,6 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
@@ -20,16 +19,15 @@ import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'legacy_recording_owners.dart';
 import 'native_custody_diagnostics.dart';
+import 'native_recording_directory.dart';
+
+export 'native_recording_directory.dart' show configureNativeRecordingDirectory;
 
 Future<Directory> nativeRecordingDirectory() async {
-  final configured = SharedPreferencesUtil().getString('batchAudioDir');
+  final uid = SharedPreferencesUtil().uid;
   final documents = await getApplicationDocumentsDirectory();
-  if (configured.isNotEmpty && path.normalize(path.absolute(configured)) != path.normalize(documents.absolute.path)) {
-    // A stale absolute path, e.g. after an iOS update moved the app container. Ledger paths resolve
-    // against documents, so scan there and repoint native capture at it rather than halting intake.
-    nativeCustodyObserved(NativeCustodyObservedOutcome.directoryMismatch);
-    await SharedPreferencesUtil().saveString('batchAudioDir', documents.path);
-  }
+  await repairNativeRecordingDirectory(documents, uid);
+  await collectNativeRecordings(documents, uid);
   return documents;
 }
 
@@ -250,7 +248,7 @@ class NativeRecordingIntake {
         if (existing.ownerUid == null || existing.ownerUid!.isEmpty || existing.ownerUid == 'legacy') {
           final owner = info.isWatch
               ? await watchRecordingOwner(dir, name)
-              : await owners.resolve(file, name, uid, timerStart: info.timerStart);
+              : await owners.resolve(file, name, uid, timerStart: info.timerStart, indexed: true);
           if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
           if (owner == null || owner.isEmpty) {
             complete = false;
@@ -406,6 +404,7 @@ class NativeRecordingIntake {
       }
     }
     if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
+    owners.withheld.flush();
     if (complete && jobs.isEmpty && owners.corruptModified == null) {
       await prefs.remove('localRecordingJobs');
       if (await ownersFile.exists()) await ownersFile.delete();
@@ -471,7 +470,7 @@ Future<({int frames, int bytes})> _readFraming(String path) async {
 Future<List<String>> _listBatchFileNames(String dirPath) => offUiIsolate(
     () => [
           // omi-perf-allow: sync-file-io -- runs on the offUiIsolate worker, never the UI isolate
-          for (final entry in Directory(dirPath).listSync())
+          for (final entry in Directory(dirPath).listSync(followLinks: false))
             if (entry is File) entry.path.substring(entry.path.lastIndexOf('/') + 1),
         ].where((name) => name.startsWith('audio_omibatch')).toList(),
     size: 1,

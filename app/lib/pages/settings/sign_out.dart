@@ -39,7 +39,6 @@ const Set<String> kPreferencesKeptOnSignOut = {
   ...SharedPreferencesUtil.phoneAudioRetentionKeys,
   SharedPreferencesUtil.recordingBoundaryKey,
   SharedPreferencesUtil.pendingRecordingBoundaryKey,
-  'batchAudioDir',
   // Disk migration receipts survive with their owner-stamped source recordings.
   'localRecordingJobs',
   'localRecordingJobsCorrupt',

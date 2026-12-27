@@ -50,6 +50,8 @@ typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String
 /// See [SharedPreferencesUtil.savedDeviceOwnership].
 typedef SavedDeviceOwnership = ({String uid, String id, bool? paired, BtDevice? omi});
 
+const originalBatchDirectoryKey = 'originalBatchAudioDir';
+
 class SharedPreferencesUtil {
   // The policy belongs to this phone's recordings, including while signed out.
   static const recordingBoundaryKey = 'recordingsAtSignOut';
@@ -2162,6 +2164,9 @@ class SharedPreferencesUtil {
     }
     final changed = key == 'btDevice' && _preferences?.getString(key) != value;
     final ownerChanged = key == 'uid' && _preferences?.get(key) != value;
+    if (ownerChanged && (uid.isNotEmpty || getString('batchAudioDir').contains('/.capture-'))) {
+      _detachRecordingDirectory();
+    }
     final write = _preferences?.setString(key, value);
     if (ownerChanged) LocalSttCustody.accountChanged();
     LocalSttCustody.preferenceChanged(key);
@@ -2187,7 +2192,15 @@ class SharedPreferencesUtil {
     return await write ?? false;
   }
 
+  // Stop new files entering the old account's directory before publishing a new uid.
+  void _detachRecordingDirectory() {
+    for (final key in const ['batchAudioDir', originalBatchDirectoryKey]) {
+      if (_preferences?.containsKey(key) == true) _preferences?.remove(key).ignore();
+    }
+  }
+
   Future<bool> remove(String key) async {
+    if (key == 'uid') _detachRecordingDirectory();
     if (key == 'appsList' || key == 'uid') _appsListRevision++;
     if (key == 'uid') _conversationCacheReadSession++;
     final removal = _preferences?.remove(key);
@@ -2204,6 +2217,7 @@ class SharedPreferencesUtil {
   Future<bool> clear({Set<String> keep = const {}}) => LocalSttCustody.clearAccount(() => _clear(keep));
 
   Future<bool> _clear(Set<String> keep) async {
+    _detachRecordingDirectory();
     final retirementClock = _retirementClock;
     _retirementClock = null;
     _conversationCacheReadSession++;

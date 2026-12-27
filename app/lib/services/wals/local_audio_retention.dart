@@ -1,9 +1,10 @@
 import 'dart:convert';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
 import 'package:omi/services/wals/wal.dart';
 
-/// The 7-day / 2 GB on-phone audio policy for new installs (ruling David 2026-11-29). Pure: it
+/// The 7-day / 2 GB on-phone audio policy for new installs (ruling David 2026-11-29). It
 /// decides which retained recordings may go and in what order; `LocalWalSyncImpl` deletes them.
 ///
 /// Only two kinds of file are ever deletable here: pendant playback copies (never custody; they go
@@ -127,6 +128,17 @@ class LocalAudioRetention {
   /// Whether retention may ever delete [wal].
   static bool deletable(Wal wal) {
     if (wal.storage != WalStorage.disk) return false;
+    // Retention considers every account's rows. A native recording can
+    // leave this phone only under its proven owner's storage policy.
+    if (wal.fileBasename.startsWith('audio_omibatch')) {
+      final owner = wal.ownerUid;
+      if (owner == null ||
+          owner.trim().isEmpty ||
+          owner == 'legacy' ||
+          owner != SharedPreferencesUtil.rawPreferences?.get('uid')) {
+        return false;
+      }
+    }
     // A playback copy is never custody: always deletable, and deleted first.
     if (wal.playbackCopy) return true;
     return !wal.needsAudioProofForCleanup &&

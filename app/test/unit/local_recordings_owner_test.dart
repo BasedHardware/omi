@@ -41,6 +41,7 @@ void main() {
 
   test('intake stamps the signed-in owner once and survives an account switch', () async {
     await audio(name);
+    await nativeReceipt(File('${dir.path}/$name'));
     final ledger = await custodyLedger();
     final intake = NativeRecordingIntake(ledger);
     await Future.wait([intake.scan(), intake.scan()]);
@@ -74,6 +75,7 @@ void main() {
 
   test('a new native recording with an accepted legacy job counts as fresh pending work', () async {
     await audio(name);
+    await nativeReceipt(File('${dir.path}/$name'));
     await SharedPreferencesUtil().saveString('localRecordingJobs', jsonEncode({name: 'accepted-job'}));
     final before = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final ledger = await custodyLedger();
@@ -117,7 +119,9 @@ void main() {
     final newName = 'audio_omibatchphone_opus_16000_1_fs320_$newer.bin';
     final overflow = 'audio_omibatchoverflow_opus_16000_1_fs320_$newer.bin';
     await audio(newName);
+    await nativeReceipt(File('${dir.path}/$newName'));
     await audio(overflow);
+    await nativeReceipt(File('${dir.path}/$overflow'));
     final ledger = await custodyLedger();
     await ledger.intakeNativeRecordings();
     await ledger.intakeNativeRecordings();
@@ -164,6 +168,7 @@ void main() {
   });
   test('deferred legacy migration does not hide rows already owned by the ledger', () async {
     await audio(name);
+    await nativeReceipt(File('${dir.path}/$name'));
     final ledger = await custodyLedger();
     await ledger.intakeNativeRecordings();
     await File('${dir.path}/omibatch_owners.json').writeAsString('{broken');
@@ -177,6 +182,7 @@ void main() {
   test('waiting recordings survive pre-upgrade unstamped index, signed-out cold start, and same-account re-login',
       () async {
     await audio(name);
+    await nativeReceipt(File('${dir.path}/$name'));
     final ledger = await custodyLedger();
     await ledger.intakeNativeRecordings();
     // Simulate a pre-upgrade wals.json entry whose ownerUid was not yet stamped on disk.
@@ -214,11 +220,13 @@ void main() {
         'upgrade receipts for $unstampedOwner survive sign-out, foreign login and same-owner restart without re-upload',
         () async {
       await audio(name);
+      await nativeReceipt(File('${dir.path}/$name'));
       final ledger = await custodyLedger();
       await ledger.intakeNativeRecordings();
       final wal = (await ledger.getAllWals()).single;
       wal.ownerUid = unstampedOwner;
       await ledger.persistRetryMetadata(wal);
+      await File('${dir.path}/$name.owner.json').delete();
       await File('${dir.path}/omibatch_owners.json').writeAsString(jsonEncode({name: 'owner'}));
       await SharedPreferencesUtil().saveString('localRecordingJobs', jsonEncode({name: 'accepted-job'}));
       await SharedPreferencesUtil().saveString('localRecordingJobsCorrupt', 'quarantined');
@@ -253,11 +261,13 @@ void main() {
 
   test('indexed unstamped batch with corrupt ownership stays recoverable but unexposed', () async {
     await audio(name);
+    await nativeReceipt(File('${dir.path}/$name'));
     final ledger = await custodyLedger();
     await ledger.intakeNativeRecordings();
     final wal = (await ledger.getAllWals()).single;
     wal.ownerUid = null;
     await ledger.persistRetryMetadata(wal);
+    await File('${dir.path}/$name.owner.json').delete();
     await File('${dir.path}/omibatch_owners.json').writeAsString('{broken');
     final view = LocalRecordingsProvider(ledger: ledger, initialize: false);
     await view.refresh();
@@ -270,6 +280,7 @@ void main() {
   });
   test('post-auth refresh does not join an obsolete signed-out refresh', () async {
     await audio(name);
+    await nativeReceipt(File('${dir.path}/$name'));
     final initial = await custodyLedger();
     await initial.intakeNativeRecordings();
     SharedPreferencesUtil().uid = '';
@@ -289,11 +300,13 @@ void main() {
     test('headless overflow intake restores $unstampedOwner rows without a Home refresh', () async {
       const overflow = 'audio_omibatchoverflow_opus_16000_1_fs320_1720000000.bin';
       await audio(overflow);
+      await nativeReceipt(File('${dir.path}/$overflow'));
       final initial = await custodyLedger();
       await intakeOnDeviceOverflow(initial);
       final wal = (await initial.getAllWals()).single;
       wal.ownerUid = unstampedOwner;
       await initial.persistRetryMetadata(wal);
+      await File('${dir.path}/$overflow.owner.json').delete();
       await File('${dir.path}/omibatch_owners.json').writeAsString(jsonEncode({overflow: 'owner'}));
       final restarted = await custodyLedger();
       expect(await restarted.getAllWals(), isEmpty);
