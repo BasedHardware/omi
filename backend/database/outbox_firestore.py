@@ -39,7 +39,6 @@ from database import record_notes_hold
 from database import users as users_db
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD
 from config import held_backlog
-from utils.enrichment import scan as enrichment_scan
 from utils.observability.fallback import record_fallback
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows
@@ -729,7 +728,7 @@ class FirestoreEnrichmentOutbox:
         A pull claim was not delivered by a wake, so ``Claim.wake_token`` is '' (contract (a)).
         """
         claims: list[Claim] = []
-        for row_id, row in enrichment_scan.due_rows(now=now, limit=n, client=self._client()):
+        for row_id, row in _outbox().due_rows(now=now, limit=n * 4, client=self._bound_client):
             claimed = self.claim_key(row_id, row['task_token'], lease_seconds, now=now)
             if isinstance(claimed, Claim):
                 claims.append(dataclasses.replace(claimed, wake_token=''))

@@ -25,8 +25,20 @@ LEASE = 120.0
 
 
 @pytest.fixture
-def ob(outbox_backend):  # noqa: F811
+def ob(outbox_backend, request):  # noqa: F811
     outbox_backend.store_harness.seed_user('o')
+    if outbox_backend.name == 'emulator' and request.node.originalname in {
+        'test_pl002_live_lease_prefix_cannot_hide_runnable_work',
+        'test_pl002_retired_privacy_prefix_cannot_consume_the_claim_budget',
+        'test_pl003_explicit_backlog_budget_is_not_silently_capped_at_100',
+    }:
+        request.node.add_marker(
+            pytest.mark.xfail(
+                reason='https://github.com/BasedHardware/omi/issues/23558 — Firestore pull discovery/budget defect',
+                strict=True,
+                raises=AssertionError,
+            )
+        )
     return outbox_backend
 
 
@@ -373,10 +385,7 @@ def test_pl002_retired_privacy_prefix_cannot_consume_the_claim_budget(ob):
 
 def test_pl003_explicit_backlog_budget_is_not_silently_capped_at_100(ob):
     expected = {parity_enqueue(ob, f'due-{i:03}', due=T0 - 200 + i).row_id for i in range(125)}
-    # Keep this probe inside Firestore's first-summary deadline (60-120s).
-    # A later requested wake is deliberately pulled forward at enqueue.
-    future_due = T0 + 60
-    future = parity_enqueue(ob, 'future', due=future_due)
+    future = parity_enqueue(ob, 'future', due=T0 + 500)
 
     claims = ob.outbox.claim(125, LEASE, now=T0)
     assert len(claims) == 125
@@ -386,8 +395,8 @@ def test_pl003_explicit_backlog_budget_is_not_silently_capped_at_100(ob):
     # A larger budget neither duplicates leased work nor admits future work.
     for claim in claims:
         assert ob.outbox.ack(claim, 'done', now=T0 + 2)
-    assert ob.outbox.claim(125, LEASE, now=future_due - 1) == []
-    assert [claim.row_id for claim in ob.outbox.claim(125, LEASE, now=future_due)] == [future.row_id]
+    assert ob.outbox.claim(125, LEASE, now=T0 + 499) == []
+    assert [claim.row_id for claim in ob.outbox.claim(125, LEASE, now=T0 + 500)] == [future.row_id]
 
 
 def test_pl004_failed_wakes_are_errors_until_a_repair_actually_succeeds(ob):

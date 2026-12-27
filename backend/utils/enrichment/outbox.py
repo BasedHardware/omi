@@ -1524,6 +1524,23 @@ def sweep(
     return counts
 
 
+def due_rows(*, now: float, limit: int, client: Any = None) -> list[tuple[str, Row]]:
+    """Pull mode: up to ``limit`` due, unleased, awake rows as ``(document_id, row)`` (single-field index)."""
+    query = (
+        (client or get_firestore_client())
+        .collection(COLLECTION)
+        .where('due_at', '<=', now)
+        .order_by('due_at')
+        .limit(max(1, min(100, limit)))
+    )
+    rows = []
+    for snapshot in query.stream():
+        row = snapshot.to_dict() or {}
+        if not row.get('dormant') and row.get('lease_until', 0) <= now and row.get('task_token'):
+            rows.append((snapshot.id, row))
+    return rows
+
+
 def mark_effects(uid: str, conversation_id: str, language: str, *, immediate: bool = False) -> None:
     """Blind-write lazy debt: no extra Firestore read on visible completion.
 
