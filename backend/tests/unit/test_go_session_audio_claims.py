@@ -20,7 +20,7 @@ from tests.unit.test_go_session_audio_recorded import (
     _short_then_long,
 )
 from tests.unit.test_go_session_audio_redirects import SURVIVOR, _merge
-from utils.batch_pipeline import go_session_audio
+from utils.batch_pipeline import go_session, go_session_audio
 from utils.batch_pipeline.go_transport import AudioListUnavailable, GoAdmissionUnavailable
 
 APART = (0, 6, [(1, 5)]), (10, 16, [(11, 15)])
@@ -122,7 +122,7 @@ def test_an_earlier_note_does_not_let_a_save_record_what_is_being_erased(world, 
     """The first try noted it and died. Then a run finds the person on the list, and just after that they are off it."""
     first = _short_then_long(world, monkeypatch)
     (file,) = (name.rpartition('/')[2] for name in world.bucket.names)
-    jobs.note(first, leans=[{'file': file, 'session': SESSION, 'origin': CID, 'piece': KEYS[1]}])
+    jobs.note(first, leans=[{'file': file, 'session': SESSION, 'origin': CID, 'piece': KEYS[1], 'own': False}])
     world.listed.add(CID)
 
     def meanwhile():
@@ -351,6 +351,21 @@ def test_the_job_asks_again_within_the_hour_while_nobody_can_tell(world, monkeyp
     assert _owed(world)[first]['due_at'] - jobs._now() > jobs.PASSES[0]
 
 
+def test_nor_does_it_erase_while_nobody_can_tell_right_after_its_claim(world, monkeypatch):
+    """The answer before the claim is not enough: a save can have recorded the piece in between."""
+    first = _short_then_long(world, monkeypatch)
+    world.listed.add(CID)
+    real, stored = go_session.recorded_pieces, set(world.bucket.names)
+
+    def then_not(*args):
+        monkeypatch.setattr(go_session, 'recorded_pieces', lambda *_: None)
+        return real(*args)
+
+    monkeypatch.setattr(go_session, 'recorded_pieces', then_not)
+    assert _run(world) == 'unrecorded' and set(world.bucket.names) == stored
+    assert _owed(world)[first]['due_at'] - jobs._now() <= jobs.PASSES[0]
+
+
 def test_an_erasure_that_broke_off_takes_no_other_waiting_sound_with_it(world, monkeypatch):
     """Two pieces of one save wait, and the erasure was begun for one of them alone."""
     _pieces(world, *APART)
@@ -363,10 +378,11 @@ def test_an_erasure_that_broke_off_takes_no_other_waiting_sound_with_it(world, m
 
 
 @pytest.mark.parametrize('dies', [True, False])
-def test_what_takes_the_place_of_recorded_sound_is_noted_before_that_goes(world, monkeypatch, dies):
-    """One save stores a second piece, the same sound from its middle on. Before that is recorded the owner deletes the
-    first half, and another save cuts the first piece: it finds the rest stored already."""
-    _pieces(world, (0, 12, [(1, 5), (7, 11)]), (6, 12, [(7, 11)]))
+@pytest.mark.parametrize('end', [12, 18])
+def test_what_takes_the_place_of_recorded_sound_is_noted_before_that_goes(world, monkeypatch, end, dies):
+    """One save stores a second piece, the same sound from second 6 on. Before that is recorded the owner deletes what
+    comes before it, and another save cuts the first piece: it finds the rest stored already, or most of it."""
+    _pieces(world, (0, end, [(at + 1, at + 5) for at in range(0, end, 6)]), (6, 12, [(7, 11)]))
     both, world.chunks = world.chunks, world.chunks[:1]
     save()
     world.chunks = both
@@ -386,7 +402,7 @@ def test_what_takes_the_place_of_recorded_sound_is_noted_before_that_goes(world,
     with contextlib.suppress(GoAdmissionUnavailable):
         save()
     world.staged.clear()
-    assert _seconds(world) == set(range(6, 12))
+    assert _seconds(world) == set(range(6, end))
 
 
 @pytest.mark.parametrize('longer', [False, True])
