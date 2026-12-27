@@ -86,7 +86,8 @@ class NativeRecordingSignIn {
     if (folder == null || birth == null || birth < folder) return NativeWithheldReason.unverifiedDevice;
     // Limitless supplies a pendant timestamp. Its download starts on this
     // phone at file creation, irrespective of when the pendant recorded it.
-    final start = file.uri.pathSegments.last.startsWith('audio_omibatchlimitless_') ? birth : phoneStart;
+    final limitless = file.uri.pathSegments.last.startsWith('audio_omibatchlimitless_');
+    final start = limitless ? birth : phoneStart;
     if (start < folder) return NativeWithheldReason.unverifiedDevice;
     final modified = (await file.lastModified()).millisecondsSinceEpoch ~/ 1000;
     final phone = now().millisecondsSinceEpoch ~/ 1000;
@@ -100,6 +101,13 @@ class NativeRecordingSignIn {
     }
     if (start < login.auth || birth < login.auth) return NativeWithheldReason.beforeSignIn;
     if (start <= login.auth + 600 || birth <= login.auth + 600) return NativeWithheldReason.withinTenMinutes;
+    if (limitless) {
+      // The pendant keeps its recordings across an account change, so the
+      // recording itself must also follow this sign-in.
+      if (phoneStart > birth + 300) return NativeWithheldReason.clock;
+      if (phoneStart < login.auth) return NativeWithheldReason.beforeSignIn;
+      if (phoneStart <= login.auth + 600) return NativeWithheldReason.withinTenMinutes;
+    }
     if (!login.current() || !current(uid)) return NativeWithheldReason.missingAuthTime;
     return null;
   }

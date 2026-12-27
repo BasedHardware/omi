@@ -23,8 +23,8 @@ void main() {
   const paths = MethodChannel('plugins.flutter.io/path_provider');
   final messenger = TestDefaultBinaryMessengerBinding.instance;
 
-  String name(String marker) =>
-      'audio_${marker}_opus_fs320_16000_1_fs320_${marker == 'omibatchlimitless' ? start - 86400 : start}.bin';
+  int recorded(String marker) => marker == 'omibatchlimitless' ? start - 86400 : start;
+  String name(String marker) => 'audio_${marker}_opus_fs320_16000_1_fs320_${recorded(marker)}.bin';
   File audio(String marker) => File('${documents.path}/${name(marker)}');
 
   LegacyRecordingOwners scan() => LegacyRecordingOwners({}, null,
@@ -61,7 +61,7 @@ void main() {
       Future<void> intake() => marker == 'omibatchoverflow'
           ? intakeOnDeviceOverflow(ledger, force: true, readLegacyOwners: (_) async => owners)
           : NativeRecordingIntake(ledger, readLegacyOwners: (_) async => owners).scan();
-      for (final login in [null, start + 1, start - 600]) {
+      for (final login in [null, start + 1, recorded(marker) - 600]) {
         auth = login;
         owners = scan();
         await intake();
@@ -70,7 +70,7 @@ void main() {
         expect(await file.exists(), isFalse);
         expect(await ledger.getAllWals(), isEmpty);
       }
-      auth = start - 601;
+      auth = recorded(marker) - 601;
       owners = scan();
       await intake();
       await ledger.intakeNativeRecordings();
@@ -104,16 +104,42 @@ void main() {
     });
   }
 
-  test('Limitless uses the download birth, never the earlier pendant time, even for a sealed file', () async {
+  test('Limitless needs the pendant recording and its download after the sign-in, even for a sealed file', () async {
     const marker = 'omibatchlimitless';
     final file = await audio(marker).writeAsBytes(frames);
     final ledger = await custodyLedger();
     Future<void> intake() => NativeRecordingIntake(ledger, readLegacyOwners: (_) async => scan()).scan();
-    birth = auth! + 600;
+    Future<void> closed(String reason) async {
+      await intake();
+      expect(await ledger.getAllWals(), isEmpty, reason: reason);
+      expect(await File('${file.path}.owner.json').exists(), isFalse, reason: reason);
+      expect(await file.readAsBytes(), frames, reason: reason);
+    }
+
+    auth = birth - 900;
+    await closed('recorded before another account signed in, downloaded 15 minutes after');
+    for (final seconds in [300, 600]) {
+      auth = recorded(marker) - seconds;
+      await closed('recorded $seconds seconds after the sign-in');
+    }
+    Future<String?> download(int pendant) async {
+      final name = 'audio_omibatchlimitless_opus_fs320_16000_1_fs320_$pendant.bin';
+      final file = await File('${documents.path}/$name').writeAsBytes(frames);
+      final receipt = File('${file.path}.owner.json');
+      final owner = await scan().resolve(file, name, 'owner', timerStart: pendant);
+      expect(await receipt.exists(), owner != null);
+      if (owner != null) await receipt.delete();
+      await file.delete();
+      return owner;
+    }
+
+    auth = start - 600;
+    expect(await download(start + 200), isNull, reason: 'downloaded ten minutes after the sign-in');
+    auth = start - 7 * 86400;
+    expect(await download(start + 301), isNull, reason: 'a pendant clock ahead of the download');
+    expect(await download(start + 300), 'owner');
+
     await intake();
-    expect(await ledger.getAllWals(), isEmpty);
-    expect(await File('${file.path}.owner.json').exists(), isFalse);
-    birth = start;
     await intake();
     final row = (await ledger.getAllWals()).single;
     expect(row.timerStart, start - 86400);
