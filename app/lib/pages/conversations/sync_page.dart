@@ -14,7 +14,7 @@ import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart'
-    show AutoUploadOffLine, canRetryDailyUpload, parkedOnPhone, walAttentionLabel, walWaitingLabel;
+    show AutoUploadOffLine, canCheckPark, canRetryDailyUpload, parkedOnPhone, walAttentionLabel, walWaitingLabel;
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -188,6 +188,7 @@ class WalListItem extends StatelessWidget {
       case WalSyncDisplayState.uploaded:
         return (OmiColors.textSecondary, l.syncSectionUploaded);
       case WalSyncDisplayState.retrying:
+        if (_members.every(parkedOnPhone)) return (OmiColors.textTertiary, l.syncCardPausedOnPhone);
         // No retry starts by itself while automatic upload is off.
         if (uploadOff != null && walWaitsForManualSync(wal)) return (OmiColors.textTertiary, l.syncStatusAutoUploadOff);
         return (OmiColors.textSecondary, l.syncStatusRetrying);
@@ -208,7 +209,7 @@ class WalListItem extends StatelessWidget {
         // Nothing moves audio off the device by itself either: it says where it is, as the
         // multi-file page does.
         if (uploadOff != null && walIsOnDevice(wal)) return (OmiColors.textTertiary, l.syncStatusOnDevice);
-        return (OmiColors.textTertiary, walWaitingLabel([wal], l, uploadOff));
+        return (OmiColors.textTertiary, walWaitingLabel(_members, l, uploadOff));
       case WalSyncDisplayState.syncing:
         return (OmiColors.textTertiary, l.syncStatusWaiting);
     }
@@ -225,10 +226,8 @@ class WalListItem extends StatelessWidget {
     final uploadRefusal = state == WalSyncDisplayState.uploadRejected;
     if (!wal.onDeviceOnly &&
         !uploadRefusal &&
-        (hasError ||
-            walRetryCanHelp(wal) ||
-            state == WalSyncDisplayState.retrying ||
-            (_members.length == 1 && canRetryDailyUpload(wal)))) {
+        (_members.any(canRetryDailyUpload) ||
+            (!parkedOnPhone(wal) && (hasError || walRetryCanHelp(wal) || state == WalSyncDisplayState.retrying)))) {
       return OmiButton.secondary(
         label: context.l10n.tryAgain,
         size: OmiButtonSize.compact,
@@ -662,7 +661,9 @@ class _SyncPageState extends State<SyncPage> {
     final isActive = syncProvider.isSyncing;
     final views = syncProvider.derivedWals;
     final pending = views.pendingMembers;
-    if (!identical(_audio?.source, pending)) _audio = PendingAudio(pending, parked: parkedOnPhone);
+    if (!identical(_audio?.source, pending) || _audio?.hasParked == true) {
+      _audio = PendingAudio(pending, parked: parkedOnPhone);
+    }
     final audio = _audio!;
     // Upload completion depends on rows that have left pending, not byte progress.
     final key = (
@@ -761,11 +762,13 @@ class _SyncPageState extends State<SyncPage> {
       title = l.uploadsNotGoingThrough;
       subtitle = l.uploadsSafeOnPhone(_pending.phoneCount);
       action = pill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
-    } else if (audio.hasWaiting) {
+    } else if (audio.hasWaiting || (audio.hasParked && pending.any(canCheckPark))) {
       final seconds = audio.waitingSeconds;
-      title = seconds > 0
-          ? l.syncCardReadyAmount(dur(seconds))
-          : l.syncCardReadyCount(audio.waitingRecordings(nowSeconds: clock.now().millisecondsSinceEpoch ~/ 1000));
+      title = !audio.hasWaiting
+          ? l.syncCardPausedOnPhone
+          : seconds > 0
+              ? l.syncCardReadyAmount(dur(seconds))
+              : l.syncCardReadyCount(audio.waitingRecordings(nowSeconds: clock.now().millisecondsSinceEpoch ~/ 1000));
       // Recordings kept for the owner are not in the ready amount; name them once, apart.
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);

@@ -9,7 +9,7 @@ import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/local_storage_page.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart'
-    show AutoUploadOffLine, canRetryDailyUpload, parkedOnPhone, walAttentionLabel, walWaitingLabel;
+    show AutoUploadOffLine, canCheckPark, canRetryDailyUpload, parkedOnPhone, walAttentionLabel, walWaitingLabel;
 import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/widgets/synced_history_footer.dart';
@@ -318,6 +318,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       action = pill(l.sync, OmiColors.accent, startSync);
     } else if (waitingWals.any((w) => !walIsConversationCopy(w) && parkedOnPhone(w))) {
       title = l.syncCardPausedOnPhone;
+      if (waitingWals.any(canCheckPark)) action = pill(l.sync, OmiColors.accent, startSync);
     } else if (heldOnly) {
       // Only after every action the user can take: held audio needs nothing from them here.
       title = heldTitle;
@@ -1002,7 +1003,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     final state = wal.syncDisplayState;
     var (color, _, label) = _rowVisual(state, rejectionReason: wal.uploadRejectionReason);
     final off = autoUploadOffShown(syncing: context.read<SyncProvider>().syncState.isSyncing);
-    if (state == WalSyncDisplayState.waiting) {
+    if (state == WalSyncDisplayState.waiting ||
+        (state == WalSyncDisplayState.retrying && (block ?? [wal]).every(parkedOnPhone))) {
       label = walWaitingLabel(block ?? [wal], context.l10n, off);
     } else if (state == WalSyncDisplayState.retrying && off != null && (block ?? [wal]).any(walWaitsForManualSync)) {
       // No retry starts by itself while automatic upload is off.
@@ -1024,7 +1026,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       // A row leaving the device draws its download meter; no spinner beside it.
       return _rowDownloadFraction(wal) != null ? const SizedBox.shrink() : const OmiSpinner(size: OmiSpinnerSize.small);
     }
-    if (walRetryCanHelpOrRetrying(wal) || canRetryDailyUpload(wal)) {
+    if (walRetryCanHelpOrRetrying(wal)) {
       return OmiButton.secondary(
         label: context.l10n.tryAgain,
         size: OmiButtonSize.compact,
@@ -1050,8 +1052,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   /// and not a local-only recording.
   static bool walRetryCanHelpOrRetrying(Wal wal) =>
       !wal.onDeviceOnly &&
+      !parkedOnPhone(wal) &&
       wal.uploadRejectionReason != WalUploadRejection.tooLarge &&
-      (isRetryableSyncState(wal.syncDisplayState) || wal.syncDisplayState == WalSyncDisplayState.retrying);
+      (isRetryableSyncState(wal.syncDisplayState) ||
+          wal.syncDisplayState == WalSyncDisplayState.retrying ||
+          canRetryDailyUpload(wal));
 
   /// Confirmed audio/window verdicts no upload can resolve, plus the
   /// deterministic too-large refusal. Spent budgets and other request

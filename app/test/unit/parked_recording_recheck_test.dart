@@ -167,8 +167,39 @@ void main() {
     restart();
     answer = (id) async => id.isEmpty ? SyncPrivacyAnswer.none : SyncPrivacyAnswer.allowed;
     await recheck([file('a', ''), (path: path('b'), conversationId: 'b', recordingSessionId: 'other', askable: true)]);
-    expect(asked, ['/s', 'b/other']);
+    expect(asked, ['b/other', '/s']);
     expect([parked('a'), parked('b')], [true, false]);
+  });
+
+  test('a denial earlier in the same batch also prevents a session-only question', () async {
+    await parkedByOldBuild(['a', 'b']);
+    restart();
+    answer = (id) async => id.isEmpty ? SyncPrivacyAnswer.allowed : SyncPrivacyAnswer.refused;
+    await recheck([file('a', ''), file('b', 'card')]);
+    expect(asked, ['card/s']);
+    expect([parked('a'), parked('b')], [true, true]);
+  });
+
+  test('ten inconclusive bindings rotate across restart, with known cards served first', () async {
+    final names = List.generate(12, (i) => 'f$i');
+    await parkedByOldBuild([...names, 'known']);
+    restart();
+    final batch = [
+      for (final name in names) (path: path(name), conversationId: '', recordingSessionId: name, askable: true),
+      file('known'),
+    ];
+    answer = (id) async => id.isNotEmpty || asked.last == '/f11' ? SyncPrivacyAnswer.allowed : SyncPrivacyAnswer.none;
+    await recheck(batch);
+    expect(asked.first, 'known/s');
+    expect(asked, hasLength(10));
+    expect(parked('known'), isFalse);
+    now = now.add(const Duration(hours: 1));
+    restart();
+    await recheck(batch);
+    expect(asked.sublist(10, 13), ['/f9', '/f10', '/f11']);
+    expect(parked('f11'), isFalse);
+    expect(parked('f0'), isTrue);
+    expect(posts, 0);
   });
 
   test('a denied session-only check survives restart and manual sync', () async {

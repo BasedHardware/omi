@@ -11,6 +11,7 @@ import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -81,6 +82,8 @@ void main() {
   late List<List<String>> uploads;
   Object? uploadFailure;
   late SyncUploadGate gate;
+  late RecordingWaitDeferrals waits;
+  late DateTime clock;
   late LocalWalSyncImpl localSync;
   late _LocalSyncs stores;
   SyncProvider? provider;
@@ -102,7 +105,10 @@ void main() {
 
     uploads = [];
     uploadFailure = null;
+    clock = DateTime.now();
+    waits = RecordingWaitDeferrals(() => clock);
     gate = SyncUploadGate(
+      recordingWaits: waits,
       limiter: SyncRateLimiter.instance,
       uploader: (files,
           {onUploadProgress,
@@ -228,6 +234,31 @@ void main() {
     ]);
     expect(copy.onDeviceOnly, isTrue);
   });
+
+  for (final action in ['file', 'recording', 'all']) {
+    test('manual $action sends a daily 503 file but leaves a privacy refusal parked', () async {
+      final now = clock.millisecondsSinceEpoch ~/ 1000;
+      final daily = await diskWal('daily.bin', timerStart: now - 600);
+      final refused = await diskWal('refused.bin', timerStart: now - 500);
+      final syncProvider = await start([daily, refused]);
+      await waits.defer({'wal:daily.bin'}, 30);
+      clock = clock.add(const Duration(hours: 73));
+      await waits.defer({'wal:daily.bin'}, 30);
+      await waits.defer({'wal:refused.bin'}, null, park: true);
+      clock = clock.add(const Duration(minutes: 1));
+      expect(gate.canRetry503(daily.filePath), isTrue);
+      if (action == 'file') {
+        await syncProvider.syncWal(daily);
+      } else if (action == 'recording') {
+        await syncProvider.retryRecordingFiles([refused, daily]);
+      } else {
+        await syncProvider.syncWalsAfterConfirmation();
+      }
+      expect(uploads.expand((batch) => batch), ['daily.bin']);
+      expect(refused.status, WalStatus.miss);
+      expect(await File('${tempDir.path}/refused.bin').exists(), isTrue);
+    });
+  }
 
   test('the Needs Attention retry uploads a recording whose automatic budget is spent', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;

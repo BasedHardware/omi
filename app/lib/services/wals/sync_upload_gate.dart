@@ -208,6 +208,8 @@ class SyncUploadGate {
 
   bool isParkedFile(String? filePath) => _recordingWaits.isParked(RecordingWaitDeferrals.key(filePath: filePath));
 
+  bool mayRecheckFile(String? filePath) => _recordingWaits.mayRecheck(RecordingWaitDeferrals.key(filePath: filePath));
+
   bool canRetry503(String? filePath) => _recordingWaits.canRetry503(RecordingWaitDeferrals.key(filePath: filePath));
 
   Future<void> retry503(Iterable<String?> paths) =>
@@ -259,7 +261,16 @@ class SyncUploadGate {
     };
     final refusedSessions = refused.map((pair) => pair.$2).toSet();
     final recordings = <(String, String), Set<String>>{};
-    for (final MapEntry(key: recording, value: files) in byRecording.entries) {
+    // Preserve the existing queue's priority. Unbound sessions can keep returning no answer.
+    final unbound = [
+      for (final (cid, sid) in byRecording.keys)
+        if (cid.isEmpty) sid
+    ];
+    final order = byRecording.keys
+        .where((key) => key.$1.isNotEmpty)
+        .followedBy(_recordingWaits.unboundOrder(unbound).map((sid) => ('', sid)));
+    for (final recording in order) {
+      final files = byRecording[recording]!;
       if (recordings.length >= allowance) break;
       // The question says no reason is stored, so one file with a known refusal rules out the whole recording.
       if (refused.contains(recording) || refused.contains(('', recording.$2))) continue;
@@ -279,6 +290,7 @@ class SyncUploadGate {
         await _uploadMutex.acquire();
         try {
           if (!valid()) return;
+          if (conversation.isEmpty && refusedSessions.contains(recording)) continue;
           var answer = SyncPrivacyAnswer.none;
           try {
             answer = await _parkCheck(conversation, recording, valid);
@@ -289,10 +301,14 @@ class SyncUploadGate {
           if (answer == SyncPrivacyAnswer.none) {
             failed = true;
             // A missing binding can be specific to this session. Let other recordings use their reserved checks.
-            if (conversation.isEmpty) continue;
+            if (conversation.isEmpty) {
+              _recordingWaits.deferUnbound(recording);
+              continue;
+            }
             return;
           }
           final allowed = answer == SyncPrivacyAnswer.allowed;
+          if (!allowed) refusedSessions.add(recording);
           final answered = _recordingWaits.answerParkCheck(keys, allowed: allowed);
           if (answered > 0) {
             _emitTelemetry(

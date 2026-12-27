@@ -243,6 +243,34 @@ void main() {
     expect(sync.retries, [daily]);
   });
 
+  for (final page in _pages.entries) {
+    for (final reason in ['unknown', 'account', 'denied']) {
+      testWidgets('${page.key}: with auto upload off, Sync can check a $reason hold only if recoverable',
+          (tester) async {
+        String id(String value) => sha256.convert(utf8.encode(value)).toString();
+        final file = _phone(2, held: false, tries: 0, session: 'sid');
+        final key = id('wal:${file.filePath}');
+        final saved = jsonEncode({
+          'owner': 'owner-a',
+          'waits': {
+            key: [-1, reason == 'denied' ? 31 : 120, DateTime.now().millisecondsSinceEpoch - 1000],
+          },
+          if (reason == 'account')
+            'accountDisabled': {
+              key: [id('f'), 0],
+            },
+        });
+        await _pump(tester, page.value(), _Sync([file]), extra: {
+          'recordingCustodyWaitsV2.${id('owner-a')}': saved,
+        });
+        expect(find.text('Sync'), reason == 'denied' ? findsNothing : findsOneWidget);
+        expect(find.text('Try Again'), findsNothing);
+        expect(find.text('Your audio is saved on this phone.'), findsWidgets);
+        expect(find.text('1m ready to sync'), findsNothing);
+      });
+    }
+  }
+
   group('held candidates', () {
     test('backups, playback, record-wait copies and released files never count (#28564)', () {
       final waitCopy = _phone(5)..noteRecordWait(nowSeconds: _start, longestServerHint: false);

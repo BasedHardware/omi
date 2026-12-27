@@ -4342,10 +4342,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// Past that limit an upload cannot succeed, so those files are left out.
   Iterable<ParkedRecordingFile> _parkedRecheckCandidates(Iterable<Wal> wals) {
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
+    // Keep denied siblings in view even when a batch hold or spent retry budget excludes them from this drain.
+    final admitted = Set<Wal>.identity()..addAll(wals);
     final rows = [
-      for (final wal in wals)
+      for (final wal in _wals)
         if ((wal.filePath?.isNotEmpty ?? false) &&
-            (wal.conversationId == null || wal.conversationId!.isEmpty || wal.conversationId!.trim().isNotEmpty) &&
+            _uploadGate.isParkedFile(wal.filePath) &&
             (wal.recordingSessionId?.trim().isNotEmpty ?? false))
           wal,
     ]..sort((a, b) => a.timerStart.compareTo(b.timerStart));
@@ -4353,7 +4355,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           path: wal.filePath!,
           conversationId: wal.conversationId ?? '',
           recordingSessionId: wal.recordingSessionId!,
-          askable: wal.timerStart > nowSeconds - serverSyncLookbackSeconds &&
+          askable: admitted.contains(wal) &&
+              (wal.conversationId == null || wal.conversationId!.isEmpty || wal.conversationId!.trim().isNotEmpty) &&
+              wal.timerStart > nowSeconds - serverSyncLookbackSeconds &&
               isAutoUploadEligible(wal, nowSeconds: nowSeconds) &&
               !_isDiscardedRecording(wal),
         ));

@@ -47,7 +47,7 @@ String walAttentionLabel(WalSyncDisplayState state, AppLocalizations l, {String?
 /// The status of a recording no upload is running for. "Waiting to sync" promises the app sends it
 /// by itself; with automatic upload [off], a recording on the phone waits for the user's Sync.
 String walWaitingLabel(Iterable<Wal> wals, AppLocalizations l, AutoUploadOff? off) {
-  if (wals.any(parkedOnPhone)) return l.syncCardPausedOnPhone;
+  if (wals.isNotEmpty && wals.every(parkedOnPhone)) return l.syncCardPausedOnPhone;
   return off != null && wals.any(walWaitsForManualSync) ? l.syncStatusAutoUploadOff : l.syncStatusWaiting;
 }
 
@@ -55,6 +55,11 @@ bool parkedOnPhone(Wal wal) =>
     wal.storage == WalStorage.disk &&
     wal.status == WalStatus.miss &&
     SyncUploadGate.instance.isParkedFile(wal.filePath);
+
+bool canCheckPark(Wal wal) =>
+    parkedOnPhone(wal) &&
+    (wal.recordingSessionId?.trim().isNotEmpty ?? false) &&
+    SyncUploadGate.instance.mayRecheckFile(wal.filePath);
 
 bool canRetryDailyUpload(Wal wal) =>
     walWaitsForManualSync(wal) &&

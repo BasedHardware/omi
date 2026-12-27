@@ -166,6 +166,20 @@ class RecordingWaitDeferrals {
     return !_accountHolds.containsKey(id) && _waits[id]!.baseSeconds != _answeredPark;
   }
 
+  bool mayRecheck(String? key) =>
+      isUnexplainedPark(key) || (isParked(key) && _accountHolds.containsKey(_storageKey(key!)));
+
+  // Only a hash is persisted. Resume after the last inconclusive session, including after a restart.
+  String? _unboundCursor;
+  void deferUnbound(String session) => _unboundCursor = _storageKey('session:$session');
+
+  Iterable<String> unboundOrder(List<String> sessions) sync* {
+    final cursor = _unboundCursor;
+    final offset = cursor == null ? 0 : sessions.indexWhere((sid) => _storageKey('session:$sid') == cursor) + 1;
+    yield* sessions.skip(offset);
+    yield* sessions.take(offset);
+  }
+
   /// How many recordings may be asked about now. Zero until this account's cloud sync is confirmed on.
   int get parkCheckAllowance {
     _loadOwner();
@@ -511,6 +525,7 @@ class RecordingWaitDeferrals {
     _savedAt = null;
     _enabledOwner = null;
     _parkChecks = [];
+    _unboundCursor = null;
     _nextParkCheckMs = 0;
     _accountHolds.clear();
     _waits.clear();
@@ -550,6 +565,9 @@ class RecordingWaitDeferrals {
         }
       }
       _refusals.load(decoded, _waits.containsKey);
+      if (decoded['unboundCursor'] case final String cursor when RegExp(r'^[a-f0-9]{64}$').hasMatch(cursor)) {
+        _unboundCursor = cursor;
+      }
       final holds = decoded['accountDisabled'];
       if (holds is Map<String, dynamic>) {
         for (final entry in holds.entries) {
@@ -617,6 +635,7 @@ class RecordingWaitDeferrals {
         _ownerKey(owner),
         jsonEncode({
           if (owner == prefs.uid) 'owner': owner else 'ownerHash': _storageKey(owner),
+          if (_unboundCursor != null) 'unboundCursor': _unboundCursor,
           if (_daily.isNotEmpty) 'daily': _daily.toList(),
           if (_manual503After.isNotEmpty) 'manual503After': Map.of(_manual503After),
           if (_nextParkCheckMs > 0)
