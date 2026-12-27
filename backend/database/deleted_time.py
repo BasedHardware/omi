@@ -372,11 +372,12 @@ def _first_connection(
         key = f'connection:{found.since}:{device}:{source}'
         row = {'what': 'connection', 'device': device, 'source': source, 'own_provider': own_provider}
         now = datetime.now(timezone.utc)
-        _held(uid, key).create(
-            {**row, 'start': max(connected, found.since), 'last_at': now}, retry=None, timeout=ACCOUNT_READ_SECONDS
-        )
-    except AlreadyExists:
-        return found.since
+        try:
+            _held(uid, key).create(
+                {**row, 'start': max(connected, found.since), 'last_at': now}, retry=None, timeout=ACCOUNT_READ_SECONDS
+            )
+        except AlreadyExists:
+            return found.since
     except Exception as error:  # noqa: BLE001 - unknown is not "seen before"
         alarm(Alarm.FIRST_CONNECTION, error)
         return None
