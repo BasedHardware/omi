@@ -1,7 +1,10 @@
 """Edit-journal entries go with their conversation, on the real delete route and a real Firestore. Invented data only."""
 
 from datetime import datetime, timezone
+import hashlib
+import json
 from types import SimpleNamespace
+from uuid import NAMESPACE_URL, uuid5
 
 from google.api_core.exceptions import InvalidArgument, ServiceUnavailable
 from google.cloud import firestore
@@ -20,6 +23,7 @@ from tests.integration.test_conversation_batch_purge_emulator import (  # noqa: 
     plane,
     route,
 )
+from utils import encryption
 from utils.agent_capabilities import change_view, tools
 from utils.conversations import merge_conversations, merge_conversations_job
 
@@ -54,6 +58,40 @@ def _conversation(owner, cid, segments=None):
 
 def _edit(owner, cid, text='Changed line.'):
     assert review_transcript_changes.edit_user_segment(owner.uid, cid, 'line-' + cid, text) == 'ok'
+
+
+def _go_edit(owner, cid):
+    """The rows of a line edit by backend-go (convwritestore/correction.go), which names no conversation in clear."""
+    now = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
+    stamp, line = {'__review_datetime__': '2026-12-21T12:00:00.123456789Z'}, 'line-' + cid
+    change_id = str(uuid5(NAMESPACE_URL, 'go-edit-' + cid))
+    texts = {'before': 'Invented line of ' + cid, 'after': 'Changed line.', 'created_at': stamp, 'undone': False}
+    correction = {
+        **texts,
+        **{'segment_id': line, 'legacy_anchor': False, 'conversation_id': cid, 'segment_index': 0, 'start': 0},
+        **{'kind': 'transcript', 'source': 'user', 'change_id': change_id, 'depends_on': []},
+    }
+    change = {
+        **texts,
+        **{'change_id': change_id, 'kind': 'other', 'edit_kind': 'transcript', 'title': 'Edit transcript'},
+        'refs': [{'type': 'conversation', 'id': cid, 'label': None}],
+    }
+    overlay = {
+        **{'conversation_id': cid, 'original_anchor_indices': [0], 'original_fingerprint': '0' * 64},
+        **{'corrections': [correction], 'before': {}, 'after': {}},
+    }
+
+    def sealed(value):
+        return {'review_encrypted_v1': encryption.encrypt(json.dumps(value), owner.uid)}
+
+    source = {'source': sealed([correction])}
+    _user(owner).collection('transcript_corrections').document(cid).set(source)
+    _user(owner).collection('conversations').document(cid).update(
+        {'transcript_correction_overlay': source, 'has_transcript_corrections': True}
+    )
+    entry = _user(owner).collection('review_changes').document(hashlib.sha256(change_id.encode()).hexdigest())
+    row = {'change': sealed(change), 'transcript_overlay': sealed(overlay)}
+    entry.create({**row, 'created_at': now, 'edit_key': 'user:transcript:' + change_id})
 
 
 def _merged_row(owner):
@@ -166,6 +204,15 @@ def test_a_line_edit_without_a_stored_id_goes_too(owner, route):
     _without_ids(owner)
     assert _delete(route).status_code == 204
     assert set(_journal(owner)[0]) == {'kept'}
+
+
+def test_a_line_edit_written_by_go_goes_too(owner, route):
+    for cid in ('gone', 'kept'):
+        _go_edit(owner, cid)
+        assert _line(owner, cid) == 'Changed line.'
+    assert _delete(route).status_code == 204
+    assert set(_journal(owner)[0]) == {'kept'}
+    assert not _user(owner).collection('transcript_corrections').document('gone').get().exists
 
 
 @pytest.mark.parametrize('stored_id', [True, False])
