@@ -497,6 +497,7 @@ class PureStreamingSttSocket implements IPureSocket {
   Timer? _keepAliveTimer;
 
   WebSocketChannel? _channel;
+  int _generation = 0;
 
   final StreamingSttConfig config;
 
@@ -529,19 +530,26 @@ class PureStreamingSttSocket implements IPureSocket {
     CustomSttLogService.instance.info(config.serviceId, 'Connecting...');
     _status = PureSocketStatus.connecting;
 
+    final generation = ++_generation;
     try {
-      _channel = _channelFactory(config.url, config.headers);
-
-      await _channel!.ready;
+      final channel = _channel = _channelFactory(config.url, config.headers);
+      await channel.ready;
+      if (generation != _generation) return false;
 
       _status = PureSocketStatus.connected;
       DebugLogManager.logEvent('streaming_stt_connected', {'service_id': config.serviceId, 'url': config.url});
       onConnected();
 
-      _channel!.stream.listen(
-        _handleMessage,
-        onError: (err, trace) => onError(err, trace),
-        onDone: () => onClosed(_channel?.closeCode),
+      channel.stream.listen(
+        (message) {
+          if (generation == _generation) _handleMessage(message);
+        },
+        onError: (err, trace) {
+          if (generation == _generation) onError(err, trace);
+        },
+        onDone: () {
+          if (generation == _generation) onClosed(channel.closeCode);
+        },
         cancelOnError: true,
       );
 
@@ -554,12 +562,12 @@ class PureStreamingSttSocket implements IPureSocket {
         'service_id': config.serviceId,
         'error': e.toString(),
       });
-      _status = PureSocketStatus.notConnected;
+      if (generation == _generation) _status = PureSocketStatus.notConnected;
       return false;
     } on SocketException catch (e) {
       CustomSttLogService.instance.error(config.serviceId, 'Socket error: $e');
       DebugLogManager.logWarning('streaming_stt_socket_error', {'service_id': config.serviceId, 'error': e.toString()});
-      _status = PureSocketStatus.notConnected;
+      if (generation == _generation) _status = PureSocketStatus.notConnected;
       return false;
     } on WebSocketChannelException catch (e) {
       CustomSttLogService.instance.error(config.serviceId, 'WebSocket error: $e');
@@ -567,7 +575,7 @@ class PureStreamingSttSocket implements IPureSocket {
         'service_id': config.serviceId,
         'error': e.toString(),
       });
-      _status = PureSocketStatus.notConnected;
+      if (generation == _generation) _status = PureSocketStatus.notConnected;
       return false;
     } catch (e) {
       CustomSttLogService.instance.error(config.serviceId, 'Connection error: $e');
@@ -575,7 +583,7 @@ class PureStreamingSttSocket implements IPureSocket {
         'service_id': config.serviceId,
         'error': e.toString(),
       });
-      _status = PureSocketStatus.notConnected;
+      if (generation == _generation) _status = PureSocketStatus.notConnected;
       return false;
     }
   }
@@ -713,14 +721,18 @@ class PureStreamingSttSocket implements IPureSocket {
 
   @override
   Future disconnect() async {
+    final generation = _generation;
+    final channel = _channel;
+    if (channel == null) return;
     _keepAliveTimer?.cancel();
     sendCloseSignal();
 
     // Give time for final results
     await Future.delayed(const Duration(milliseconds: 500));
 
-    _channel?.sink.close();
-    _status = PureSocketStatus.disconnected;
+    // The provider can close during the final-results wait and trigger a reconnect.
+    if (generation != _generation) return;
+    _closeChannelQuietly(channel);
     CustomSttLogService.instance.info(config.serviceId, 'Disconnected');
     onClosed();
   }
@@ -728,10 +740,9 @@ class PureStreamingSttSocket implements IPureSocket {
   @override
   Future stop() async {
     DebugLogManager.logEvent('streaming_stt_stopping', {'service_id': config.serviceId});
-    await disconnect();
-    _keepAliveTimer?.cancel();
     _frameBuffer.clear();
     _bufferedBytes = 0;
+    await disconnect();
   }
 
   @override
@@ -747,6 +758,9 @@ class PureStreamingSttSocket implements IPureSocket {
 
   @override
   void onClosed([int? closeCode]) {
+    if (_channel == null) return;
+    _generation++;
+    _channel = null;
     _status = PureSocketStatus.disconnected;
     _keepAliveTimer?.cancel();
     CustomSttLogService.instance.warning(config.serviceId, 'Closed with code: $closeCode');
@@ -756,6 +770,7 @@ class PureStreamingSttSocket implements IPureSocket {
 
   @override
   void onError(Object err, StackTrace trace) {
+    _generation++;
     CustomSttLogService.instance.error(config.serviceId, 'Error: $err');
     DebugLogManager.logError(err, trace, 'streaming_stt_error', {'service_id': config.serviceId});
     // cancelOnError means onDone never fires after a stream error, so tear the
