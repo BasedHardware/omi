@@ -147,12 +147,16 @@ extension SettingsContentView {
               Text("Screen capture is paused when these apps are active")
                 .scaledFont(size: OmiType.body)
                 .foregroundColor(Ink.secondary)
+
+              Text("Older memories without an app name aren't used in chat. They stay in Memories.")
+                .scaledFont(size: OmiType.body)
+                .foregroundColor(Ink.secondary)
             }
 
             Spacer()
 
             Button("Reset to Defaults") {
-              rewindSettings.resetToDefaults()
+              rewindSettings.resetExclusions()
             }
             .buttonStyle(OmiButtonStyle(.primary, size: .compact))
           }
@@ -160,7 +164,7 @@ extension SettingsContentView {
           GlassSeparator()
 
           // List of excluded apps
-          if rewindSettings.excludedApps.isEmpty {
+          if rewindSettings.allExcludedApps.isEmpty {
             HStack {
               Spacer()
               VStack(spacing: OmiSpacing.sm) {
@@ -178,14 +182,14 @@ extension SettingsContentView {
             // A rule between rows rather than a gap between them. A column of thirty app names on
             // one card ran together at `OmiSpacing.sm`: nothing said where one row ended, so it
             // read as a block of text with icons in it. The inset hairline is what makes it a list.
-            let excluded = Array(rewindSettings.excludedApps).sorted()
+            let excluded = Array(rewindSettings.allExcludedApps).sorted()
             LazyVStack(spacing: 0) {
               ForEach(excluded, id: \.self) { appName in
                 if appName != excluded.first { SettingsRowDivider() }
                 ExcludedAppRow(
                   appName: appName,
                   onRemove: {
-                    rewindSettings.includeApp(appName)
+                    rewindSettings.stopExcluding(appName)
                   }
                 )
                 .padding(.vertical, SettingsGlassMetrics.rowVerticalPadding)
@@ -200,7 +204,7 @@ extension SettingsContentView {
             title: "Add App to Exclusion List",
             placeholder: "App name (e.g., Passwords)",
             addButtonTitle: "Add",
-            existingApps: rewindSettings.excludedApps,
+            existingApps: rewindSettings.allExcludedApps,
             builtInApps: TaskAssistantSettings.builtInExcludedApps,
             onAdd: { appName in
               rewindSettings.excludeApp(appName)

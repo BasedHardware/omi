@@ -2511,7 +2511,7 @@ class ChatProvider: ObservableObject {
   /// Loads prompt knowledge from the released local memory and profile stores.
   private func refreshMemoriesForPrompt() async {
     do {
-      cachedMemories = try await MemoryStorage.shared.getLocalMemories(limit: 50)
+      cachedMemories = try await MemoryStorage.shared.memoriesForModel(limit: 50)
       memoriesLoaded = true
       log("ChatProvider refreshed \(cachedMemories.count) memories from local DB")
     } catch {

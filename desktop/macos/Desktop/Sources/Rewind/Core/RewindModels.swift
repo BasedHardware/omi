@@ -419,7 +419,7 @@ class RewindSettings: ObservableObject {
     didSet {
       for appName in oldValue.symmetricDifference(excludedApps) {
         RewindCaptureExclusionGeneration.setExcluded(
-          appName, excluded: excludedApps.contains(appName))
+          appName, excluded: isAppExcluded(appName))
       }
       let array = Array(excludedApps)
       defaults.set(array, forKey: "rewindExcludedApps")
@@ -450,13 +450,13 @@ class RewindSettings: ObservableObject {
     } else {
       self.excludedApps = Self.defaultExcludedApps
     }
-    RewindCaptureExclusionGeneration.setInitialExcludedApps(self.excludedApps)
+    RewindCaptureExclusionGeneration.setInitialExcludedApps(self.allExcludedApps)
 
   }
 
   /// Check if an app is excluded from screen capture
   func isAppExcluded(_ appName: String) -> Bool {
-    excludedApps.contains(appName)
+    allExcludedApps.contains(appName)
   }
 
   func effectiveCaptureInterval(isOnBattery: Bool) -> Double {

@@ -241,7 +241,8 @@ struct GeminiHomeSuggestionGenerator: HomeSuggestionGenerating {
     // nil = that fetch failed (vs. succeeded with no data) — the distinction
     // drives outage-vs-thin classification below.
     async let memoriesFetch = { () async -> [ServerMemory]? in
-      try? await APIClient.shared.getMemories(limit: 200, authorizationSnapshot: snapshot)
+      try? await MemoryStorage.shared.onlyForModel(
+        APIClient.shared.getMemories(limit: 200, authorizationSnapshot: snapshot))
     }()
     async let conversationsFetch = { () async -> [ServerConversation]? in
       try? await APIClient.shared.getConversations(

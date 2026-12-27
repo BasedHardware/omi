@@ -60,7 +60,7 @@ final class RewindFrameLoader {
         loadData: { screenshot in
           try await ScreenContextWorkContextBuilder.loadScreenshotDataEnsuringStorage(for: screenshot)
         },
-        excludedApps: { RewindSettings.shared.excludedApps }
+        excludedApps: { RewindSettings.shared.allExcludedApps }
       )
     }
   }
