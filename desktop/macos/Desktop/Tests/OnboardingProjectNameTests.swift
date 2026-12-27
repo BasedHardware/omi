@@ -10,6 +10,11 @@ final class OnboardingProjectNameTests: XCTestCase {
     XCTAssertNil(OnboardingProjectName.ofFile(at: "~/Projects/Example.xcodeproj", in: "Projects"))
   }
 
+  func testADocumentThatIsAFolderIsNoProject() {
+    XCTAssertNil(OnboardingProjectName.ofFile(at: "~/Documents/Letter.rtfd/TXT.rtf", in: "Documents"))
+    XCTAssertNil(OnboardingProjectName.ofBuildFile("~/Developer/Example.xcodeproj/package.json"))
+  }
+
   func testTheFolderOfAFileIsItsProjectAtAnyDepth() {
     XCTAssertEqual(OnboardingProjectName.ofFile(at: "~/Documents/Garden/plan.pdf", in: "Documents"), "Garden")
     XCTAssertEqual(
@@ -29,7 +34,7 @@ final class OnboardingProjectNameTests: XCTestCase {
 
   func testTheUserNameIsNoProject() {
     let home = FileManager.default.homeDirectoryForCurrentUser
-    for name in [NSUserName(), home.lastPathComponent, NSUserName().uppercased()] {
+    for name in [NSUserName(), NSFullUserName(), home.lastPathComponent, NSUserName().uppercased()] {
       XCTAssertNil(OnboardingProjectName.ofFile(at: "~/Documents/\(name)/plan.pdf", in: "Documents"))
       XCTAssertNil(OnboardingProjectName.ofBuildFile("/Users/\(name)/package.json"))
     }

@@ -1,7 +1,8 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// The project that an indexed file belongs to. Setup saves these names to the person's account,
-/// so only a folder may give one, never a file and never the person's user name.
+/// so only a folder may give one, never a document and never the person's own name.
 enum OnboardingProjectName {
   /// The folder that holds a build file such as `package.json`.
   static func ofBuildFile(_ path: String) -> String? {
@@ -22,9 +23,16 @@ enum OnboardingProjectName {
     let trimmed = folder.trimmingCharacters(in: .whitespacesAndNewlines)
     let home = FileManager.default.homeDirectoryForCurrentUser.lastPathComponent
     let excluded = [
-      "", "/", "~", "Users", "Documents", "Projects", "Downloads", "Desktop", "Library", NSUserName(), home,
+      "", "/", "~", "Users", "Documents", "Projects", "Downloads", "Desktop", "Library", NSUserName(), NSFullUserName(),
+      home,
     ]
-    return excluded.contains(where: { isSame($0, trimmed) }) ? nil : trimmed
+    return isDocument(trimmed) || excluded.contains(where: { isSame($0, trimmed) }) ? nil : trimmed
+  }
+
+  /// Many documents are folders that macOS shows as one file, such as "Letter.rtfd".
+  private static func isDocument(_ folder: String) -> Bool {
+    UTType(filenameExtension: (folder as NSString).pathExtension, conformingTo: .directory)?
+      .conforms(to: .package) ?? false
   }
 
   private static func isSame(_ one: String, _ other: String) -> Bool {
