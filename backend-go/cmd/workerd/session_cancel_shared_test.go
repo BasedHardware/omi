@@ -185,9 +185,6 @@ func TestOwnerCancelLetsAnotherUploadOfTheSameAudioIn(t *testing.T) {
 		t.Fatalf("not taken: %+v, reserved %v", one, f.reserved())
 	}
 	f.wantDeleted(both)
-	f.exec("UPDATE session_chunks SET state='failed',settled_at=now(),allowance_deadline=now(),metadata=metadata||'{\"already_recorded\":4}' WHERE state='pending'")
-	f.wantDeleted(both) // The new one was set aside as a repeat, which is not the old one's state.
-	f.exec("UPDATE session_chunks SET state='pending',settled_at=NULL,allowance_deadline=NULL,metadata=metadata-'already_recorded' WHERE metadata ? 'already_recorded'")
 	// The deleted upload itself never starts the audio again, also not beside the new one.
 	if _, err := f.send(600, clipAt(handoverKeyStart), clipAt(5000)); !errors.Is(err, session.ErrDeleted) || f.reserved() != 10 {
 		t.Fatalf("the deleted upload came back: %v, reserved %v", err, f.reserved())
@@ -210,6 +207,11 @@ func TestOwnerCancelLetsAnotherUploadOfTheSameAudioIn(t *testing.T) {
 	// Its owner has now deleted exactly this audio, so no other upload brings it back.
 	if again := f.mustSend(600, clipAt(5000), clipAt(9000)); f.one("SELECT count(*) FROM session_chunks WHERE state='pending'") != 1 || len(again.Chunks) != 2 {
 		t.Fatalf("deleted audio came back: %+v", again)
+	}
+	// Audio that a later upload had set aside as a repeat is still deleted here, and not waiting.
+	f.exec("UPDATE session_chunks SET allowance_deadline=now(),authorized_at=NULL,metadata=metadata||'{\"already_recorded\":4}' WHERE state='failed'")
+	for _, handle := range []string{both, one.Handle} {
+		f.wantDeleted(handle)
 	}
 }
 
