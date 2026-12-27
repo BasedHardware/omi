@@ -236,3 +236,22 @@ def test_notification_enrichment_uses_auth_and_fcm_pool_without_consuming_db_poo
             (notifications.db_executor, notification_db.get_all_tokens),
             (notifications.postprocess_executor, notifications._send_messages),
         ]
+
+
+def test_terminal_check_after_token_read_stops_both_transports():
+    with _loaded_notifications() as (notifications, notification_db, messaging, _cache):
+        calls = []
+        messaging.send_each = lambda _messages: calls.append('sent')
+
+        def tokens(uid):
+            calls.append('tokens')
+            return ['synthetic-token']
+
+        def refused():
+            calls.append('checked')
+            return False
+
+        notification_db.get_all_tokens = tokens
+        notifications.send_notification('owner', 'test', 'body', before_send=refused)
+        asyncio.run(notifications.send_notification_async('owner', 'test', 'body', before_send=refused))
+        assert calls == ['tokens', 'checked', 'tokens', 'checked']

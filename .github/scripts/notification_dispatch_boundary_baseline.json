@@ -3,7 +3,6 @@
   "backend/routers/apps.py": 2,
   "backend/routers/developer.py": 2,
   "backend/routers/notifications.py": 1,
-  "backend/routers/users.py": 1,
   "backend/utils/app_integrations.py": 1,
   "backend/utils/chat.py": 2,
   "backend/utils/conversations/process_conversation.py": 1,

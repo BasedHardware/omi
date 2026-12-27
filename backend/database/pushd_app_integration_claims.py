@@ -74,7 +74,11 @@ if redis.call('HGET', KEYS[1], 'state') ~= 'accepted'
   or tonumber(redis.call('HGET', KEYS[1], 'lease_until_ms') or '0') <= tonumber(ARGV[2]) then return 0 end
 local field = 'effect:' .. ARGV[3]
 if redis.call('HGET', KEYS[1], field) ~= 'started' then return 0 end
-redis.call('HSET', KEYS[1], field, 'done')
+if ARGV[5] == 'unsent' then
+  redis.call('HDEL', KEYS[1], field)
+else
+  redis.call('HSET', KEYS[1], field, 'done')
+end
 redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[4]))
 return 1
 """
@@ -318,7 +322,7 @@ def begin_effect(claim_value: Claim, effect_id: str, *, request_checked: bool = 
     return int(result) == 1
 
 
-def finish_effect(claim_value: Claim, effect_id: str) -> bool:
+def finish_effect(claim_value: Claim, effect_id: str, *, unsent: bool = False) -> bool:
     effect = hashlib.sha256(effect_id.encode('utf-8')).hexdigest()
     result = redis_db.r.eval(
         _FINISH_EFFECT,
@@ -328,12 +332,21 @@ def finish_effect(claim_value: Claim, effect_id: str) -> bool:
         _now_ms(),
         effect,
         RETENTION_SECONDS * 1000,
+        'unsent' if unsent else 'done',
     )
     return int(result) == 1
 
 
 def finish_request(claim_value: Claim, *, failed: bool = False) -> bool:
-    state = 'failed' if failed else 'done'
+    return _end_lease(claim_value, 'failed' if failed else 'done')
+
+
+def release_request(claim_value: Claim) -> bool:
+    # Keep the effect ledger. A subsequent claim may start only the outstanding work.
+    return _end_lease(claim_value, 'accepted')
+
+
+def _end_lease(claim_value: Claim, state: str) -> bool:
     result = redis_db.r.eval(
         _FINISH_REQUEST,
         1,
@@ -438,6 +451,7 @@ __all__ = [
     'claim',
     'finish_effect',
     'finish_request',
+    'release_request',
     'guarded_incr',
     'guarded_set',
     'publish_effect',

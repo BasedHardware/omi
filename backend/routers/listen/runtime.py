@@ -30,11 +30,13 @@ from models.message_event import (
     FreemiumThresholdReachedEvent,
     MessageEvent,
     MessageServiceStatusEvent,
+    ProactiveMessageEvent,
 )
 from models.users import PlanType
 from utils.analytics import billable_transcription_seconds, billable_transcription_window_seconds, record_usage
 from utils.usage_provenance import live_usage_metadata
 from utils.apps import is_audio_bytes_app_enabled
+from utils.conversations import transcript_delivery
 from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
@@ -310,6 +312,15 @@ class ListenSessionRuntime:
     async def asend_event(self, event: MessageEvent | CaptureCommittedEvent) -> bool:
         if not self.state.active:
             return False
+        if isinstance(event, ProactiveMessageEvent):
+            if event.conversation_id is None:
+                current = await run_blocking(db_executor, transcript_delivery.account_allowed, self.request.uid)
+            else:
+                current = await run_blocking(
+                    db_executor, transcript_delivery.allowed, self.request.uid, event.conversation_id, None, False, True
+                )
+            if not current or not self.state.active:
+                return False
         try:
             await self.request.websocket.send_json(event.to_json())
             return True

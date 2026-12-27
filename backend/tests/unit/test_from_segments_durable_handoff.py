@@ -424,12 +424,13 @@ class Sinks:
         monkeypatch.setattr(realtime_webhooks, 'user_webhook_status_db', lambda *_: True)
         monkeypatch.setattr(realtime_webhooks, 'get_user_webhook_db', lambda *_: 'https://example.invalid/rt')
         monkeypatch.setattr(realtime_webhooks, 'get_enabled_apps', lambda _uid: ['app'])
-        monkeypatch.setattr(realtime_webhooks, '_has_realtime_app', lambda _uid: True)
+        monkeypatch.setattr(realtime_webhooks, '_realtime_app_count', lambda _uid: True)
         monkeypatch.setattr(realtime_webhooks._dispatcher, 'submit', submit)
 
 
 @pytest.fixture
 def sinks(monkeypatch):
+    monkeypatch.setattr("utils.conversations.transcript_delivery.allowed", lambda *_: True)
     return Sinks(monkeypatch)
 
 

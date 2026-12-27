@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from config.backend_sync_callers import APP_INTEGRATIONS_CALLER_ENV, LEARNING_CALLER_ENV, LEGACY_CALLER_ENVS
 from database import pushd_app_integration_claims as claims
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.cloud_tasks import verify_configured_cloud_tasks_oidc
 from utils.app_integrations import trigger_realtime_audio_bytes, trigger_realtime_integrations
@@ -131,6 +132,9 @@ class RequestOwner:
     async def begin(self, effect_id: str) -> bool:
         return await run_blocking(db_executor, self.begin_sync, effect_id)
 
+    async def release_unsent(self, effect_id: str) -> bool:
+        return await run_blocking(db_executor, claims.finish_effect, self.claim, effect_id, unsent=True)
+
     def finish_sync(self, effect_id: str) -> bool:
         return claims.finish_effect(self.claim, effect_id)
 
@@ -166,7 +170,7 @@ def _revalidate_before_claim(uid: str) -> None:
 
 async def _run_accepted(owner: RequestOwner, payload: RealtimeIntegrationsRequest) -> None:
     refresher = start_background_task(_refresh_lease(owner), name='pushd_app_integrations_lease')
-    failed = False
+    failed = pending = False
     try:
         await owner.check()
         await trigger_realtime_integrations(
@@ -176,6 +180,8 @@ async def _run_accepted(owner: RequestOwner, payload: RealtimeIntegrationsReques
             client_kind=bounded_client_kind(payload.client_kind),
             ownership=owner,
         )
+    except ConversationMarkersUnavailable:
+        pending = True
     except (claims.AppIntegrationAccountBlocked, claims.AppIntegrationOwnershipLost):
         failed = True
     except Exception as exc:
@@ -185,7 +191,10 @@ async def _run_accepted(owner: RequestOwner, payload: RealtimeIntegrationsReques
         refresher.cancel()
         await asyncio.gather(refresher, return_exceptions=True)
         try:
-            await run_blocking(db_executor, claims.finish_request, owner.claim, failed=failed)
+            if pending:
+                await run_blocking(db_executor, claims.release_request, owner.claim)
+            else:
+                await run_blocking(db_executor, claims.finish_request, owner.claim, failed=failed)
         except Exception:
             logger.warning('pushd app integration terminal record unavailable')
         _slots.release()

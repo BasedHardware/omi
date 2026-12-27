@@ -179,7 +179,7 @@ from utils.hidden_paywall_signups import start_hidden_signup_check
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
 from utils.llm.followup import followup_question_prompt
-from utils.notifications import send_notification, send_training_data_submitted_notification
+from utils.notifications import send_training_data_submitted_notification
 from utils.llm.external_integrations import generate_comprehensive_daily_summary
 from utils.other.notifications import (
     DAILY_SUMMARY_DECLINE_LOCKED,
@@ -187,7 +187,6 @@ from utils.other.notifications import (
     generate_daily_summary_on_demand,
     local_day_bounds_utc,
 )
-from models.notification_message import NotificationMessage
 from models.daily_summary import DailySummariesResponse, DailySummaryResponse
 from utils.daily_summary_search import DAILY_SUMMARY_SEARCH_WINDOW, filter_daily_summaries
 from utils.daily_summary_validation import (
@@ -197,7 +196,7 @@ from utils.daily_summary_validation import (
     validate_daily_summaries,
 )
 from utils.other.daily_recap import delivery_allowed as daily_summary_delivery_allowed
-from utils.memory.learned_today import memories_learned_payload, memory_review_card_block
+from utils.memory.learned_today import memories_learned_payload
 from utils.memory.recap_review import refresh_recap_learning_refs
 from utils.other import endpoints as auth
 from utils.other import recap_window
@@ -2100,33 +2099,12 @@ def test_daily_summary(
     summary_data['coverage_basis'] = recap_window.COVERAGE_BASIS
     summary_id = daily_summaries_db.create_daily_summary(uid, summary_data)
 
-    # Send notification
-    daily_summary_title = f"{summary_data.get('day_emoji', '📅')} {summary_data.get('headline', 'Your Daily Summary')}"
-    summary_body = summary_data.get('overview', 'Tap to see your daily summary')
-    if len(summary_body) > 150:
-        summary_body = summary_body[:147] + "..."
+    from utils.other.notifications import DailySummaryDeliveryError, _deliver_current_day_summary
 
-    # Native review card for the memories this day produced. The message text is
-    # unchanged, so a client that does not know the block renders exactly what it
-    # rendered before; the block is omitted entirely when nothing qualifies.
-    review_block = memory_review_card_block(
-        summary_id,
-        date=date_str,
-        memories_learned=summary_data.get('memories_learned') or [],
-    )
-
-    ai_message = NotificationMessage(
-        text=summary_body,
-        from_integration='false',
-        type='day_summary',
-        notification_type='daily_summary',
-        navigate_to=f"/daily-summary/{summary_id}",
-        content_blocks=[review_block] if review_block else None,
-    )
-
-    send_notification(
-        uid, daily_summary_title, summary_body, NotificationMessage.get_message_as_dict(ai_message), tokens=tokens
-    )
+    try:
+        _deliver_current_day_summary(uid, date_str, {**summary_data, 'id': summary_id}, tokens)
+    except DailySummaryDeliveryError:
+        raise HTTPException(status_code=409, detail='Daily summary saved without a push') from None
 
     return {
         'status': 'ok',

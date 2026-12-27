@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
 from config.action_item_reminder_policy import should_schedule_action_item_reminder
 from firebase_admin import messaging, auth
+from utils.delivery_guard import PerAttempt, send_checked
 import database.notifications as notification_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.executors import db_executor, postprocess_executor, run_blocking
@@ -307,7 +308,11 @@ def _send_to_user(
         return 0
 
     try:
-        response = _send_messages(messages)
+        response = (
+            send_checked(messaging, messages, before_send)
+            if isinstance(before_send, PerAttempt)
+            else _send_messages(messages)
+        )
         success_count, invalid_tokens = _collect_send_results(response, tokens)
     except Exception as e:
         logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
@@ -338,6 +343,7 @@ async def _send_to_user_async(
     client_displayed: bool = False,
     display_title: Optional[str] = None,
     display_body: Optional[str] = None,
+    before_send: Optional[Callable[[], bool]] = None,
 ) -> int:
     """Async boundary for the synchronous token store and Firebase Admin SDK."""
     try:
@@ -369,7 +375,20 @@ async def _send_to_user_async(
     ]
 
     try:
-        response = await run_blocking(postprocess_executor, _send_messages, messages)
+        if before_send is None:
+            response = await run_blocking(postprocess_executor, _send_messages, messages)
+        else:
+
+            def send_if_current():
+                if not before_send():
+                    return None
+                if isinstance(before_send, PerAttempt):
+                    return send_checked(messaging, messages, before_send)
+                return _send_messages(messages)
+
+            response = await run_blocking(postprocess_executor, send_if_current)
+            if response is None:
+                return 0
         success_count, invalid_tokens = _collect_send_results(response, tokens)
     except Exception as e:
         logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
@@ -389,14 +408,20 @@ async def _send_to_user_async(
 
 
 def send_notification(
-    user_id: str, title: str, body: str, data: Optional[Dict[str, Any]] = None, tokens: Optional[List[str]] = None
+    user_id: str,
+    title: str,
+    body: str,
+    data: Optional[Dict[str, Any]] = None,
+    tokens: Optional[List[str]] = None,
+    *,
+    before_send: Optional[Callable[[], bool]] = None,
 ) -> None:
     """Send notification to all user's devices. Optionally pass pre-fetched tokens to avoid DB lookup."""
     logger.info(f'send_notification to user {user_id}')
     body = to_plain_text(body)
     tag = _generate_notification_tag(user_id, title, body, data)
     notification = messaging.Notification(title=title, body=body)
-    _send_to_user(user_id, tag, notification=notification, data=data, tokens=tokens)
+    _send_to_user(user_id, tag, notification=notification, data=data, tokens=tokens, before_send=before_send)
 
 
 def send_notification_result(
@@ -421,14 +446,22 @@ def send_notification_result(
 
 
 async def send_notification_async(
-    user_id: str, title: str, body: str, data: Optional[Dict[str, Any]] = None, tokens: Optional[List[str]] = None
+    user_id: str,
+    title: str,
+    body: str,
+    data: Optional[Dict[str, Any]] = None,
+    tokens: Optional[List[str]] = None,
+    *,
+    before_send: Optional[Callable[[], bool]] = None,
 ) -> None:
     """Async counterpart used by event-loop callers while preserving the sync public API."""
     logger.info(f'send_notification to user {user_id}')
     body = to_plain_text(body)
     tag = _generate_notification_tag(user_id, title, body, data)
     notification = messaging.Notification(title=title, body=body)
-    await _send_to_user_async(user_id, tag, notification=notification, data=data, tokens=tokens)
+    await _send_to_user_async(
+        user_id, tag, notification=notification, data=data, tokens=tokens, before_send=before_send
+    )
 
 
 def send_client_displayed_notification(

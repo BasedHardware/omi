@@ -314,3 +314,34 @@ def test_regenerate_invalid_output_preserves_stored_recap_then_retry_replaces_in
 def test_owner_routes_still_require_authentication(client):
     for path in ('/v1/users/daily-summaries', '/v1/dev/user/daily-summaries'):
         assert client.get(path).status_code == 401
+
+
+@pytest.mark.parametrize('available', [True, False])
+def test_requested_summary_rechecks_after_storage(
+    client, auth_headers, fake_firestore, generation_seams, monkeypatch, conversation_fixture, live_user, available
+):
+    from utils.other import notifications
+
+    card = _seed_source_day(fake_firestore, conversation_fixture)
+    monkeypatch.setattr(generation_seams.notification_db, 'get_all_tokens', lambda uid: ['synthetic-token'])
+    monkeypatch.setattr(generation_seams, '_memories_learned_payload', lambda *a, **k: [])
+    summary = _summary('day', conversation_refs=[{'id': card.id}])
+    monkeypatch.setattr(generation_seams, 'generate_comprehensive_daily_summary', lambda *a, **k: summary)
+    create = generation_seams.daily_summaries_db.create_daily_summary
+    sent = []
+
+    def store(uid, data):
+        key = create(uid, data)
+        card.update({'home_hidden': not available})
+        return key
+
+    def push(*args, before_send, **kwargs):
+        if before_send():
+            sent.append(True)
+        return len(sent)
+
+    monkeypatch.setattr(generation_seams.daily_summaries_db, 'create_daily_summary', store)
+    monkeypatch.setattr(notifications, 'send_notification_result', push)
+    response = client.post('/v1/users/daily-summary-settings/test', json={'date': '2026-10-01'}, headers=auth_headers)
+    assert response.status_code == (200 if available else 409), response.text
+    assert len(sent) == int(available)

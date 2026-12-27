@@ -18,7 +18,7 @@ async def test_webhook_runs_when_realtime_integration_fails():
     # Both sinks carry the client population, so a failure in one client can be
     # told apart from a platform-wide one.
     integration.assert_awaited_once_with("uid-1", segments, "conversation-1", client_kind="mobile_ios")
-    webhook.assert_awaited_once_with("uid-1", segments, client_kind="mobile_ios")
+    webhook.assert_awaited_once_with("uid-1", segments, conversation_id="conversation-1", client_kind="mobile_ios")
 
 
 @pytest.mark.asyncio
@@ -38,6 +38,6 @@ async def test_webhook_starts_while_realtime_integration_is_blocked():
         task = asyncio.create_task(_dispatch_transcript_item("uid-1", segments, "conversation-1"))
         await started.wait()
         await asyncio.sleep(0)
-        webhook.assert_awaited_once_with("uid-1", segments, client_kind="unknown")
+        webhook.assert_awaited_once_with("uid-1", segments, conversation_id="conversation-1", client_kind="unknown")
         release.set()
         await task

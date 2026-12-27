@@ -277,6 +277,21 @@ def transcription_failed(row):
     )
 
 
+def created_waiting(row):
+    """A temporary source state must not consume the destination's delivery budget."""
+    return (
+        not row.get('deleted')
+        and not row.get('discarded')
+        and (
+            not str(row.get('status') or '').strip()
+            or row.get('status') in ('processing', 'merging', 'in_progress')
+            or bool(row.get('pre_pairing_quarantine_hold'))
+            or bool((row.get('sync_processing_hold') or {}).get('held'))
+            or bool(row.get('sync_bridge_pending'))
+        )
+    )
+
+
 def created_eligible(row):
     """A visible, completed, notes-bearing derived row owes one conversation-created delivery.
 

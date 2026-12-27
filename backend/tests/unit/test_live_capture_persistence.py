@@ -70,7 +70,7 @@ async def test_known_window_persists_and_wire_stays_clean(monkeypatch, telemetry
     loop_task = asyncio.create_task(stack.processor.process_loop())
     stack.tasks.append(loop_task)
     transcript_frames = []
-    stack.host.transcript_send = transcript_frames.append
+    stack.host.transcript_send = lambda segments, origin: transcript_frames.append(segments)
     try:
         await stack.host.speakers.refresh_for_conversation(CONV)
         assert await stack.receiver.initialize_stt()

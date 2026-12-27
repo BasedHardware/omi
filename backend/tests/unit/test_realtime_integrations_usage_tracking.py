@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, Iterator
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -246,6 +246,13 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         'utils.subscription': _module(
             'utils.subscription',
         ),
+        'database.conversation_markers': _module(
+            'database.conversation_markers', deleted_ids=lambda *_: set(), ConversationMarkersUnavailable=RuntimeError
+        ),
+        'utils.conversations.history_gate': _module('utils.conversations.history_gate', apply=lambda uid, rows: rows),
+        'utils.conversations.transcript_delivery': _module(
+            'utils.conversations.transcript_delivery', allowed=lambda *_: True
+        ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',
             deserialize_conversations=MagicMock(return_value=[]),
@@ -399,7 +406,7 @@ async def test_realtime_message_uses_async_notification_boundary(integration_har
     ), patch.object(app, 'send_app_notification_async', notifier):
         result = await app.trigger_realtime_integrations('user-message', [{'text': 'hello'}], 'conv-1')
 
-    notifier.assert_awaited_once_with('user-message', 'Test App', 'app-1', 'A useful notification')
+    notifier.assert_awaited_once_with('user-message', 'Test App', 'app-1', 'A useful notification', before_send=ANY)
     assert result == [{'id': 'msg-1'}]
 
 

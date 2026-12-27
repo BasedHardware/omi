@@ -351,6 +351,8 @@ DEV_CLOUD_RUN_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_client_device_signal_',
     'prometheus.googleapis.com/omi_firestore_documents_per_operation/',
     'prometheus.googleapis.com/omi_journey_accepted_total/',
+    'prometheus.googleapis.com/omi_client_journey_source_',
+    'prometheus.googleapis.com/omi_live_transcript_fragments_total/',
     'prometheus.googleapis.com/omi_journey_terminal_total/',
     'prometheus.googleapis.com/omi_queue_oldest_ready_age_seconds/',
     'prometheus.googleapis.com/omi_queue_oldest_ready_sample_unknown/',
@@ -387,6 +389,8 @@ DEV_CLOUD_RUN_SYNC_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_sync_dispatch_attempts_total/',
     'prometheus.googleapis.com/omi_sync_transcription_job_total/',
     'prometheus.googleapis.com/omi_journey_accepted_total/',
+    'prometheus.googleapis.com/omi_client_journey_source_',
+    'prometheus.googleapis.com/omi_live_transcript_fragments_total/',
     'prometheus.googleapis.com/omi_journey_terminal_total/',
     'prometheus.googleapis.com/omi_firestore_documents_per_operation/',
     'prometheus.googleapis.com/omi_capture_finalization_failures_total/',
@@ -420,6 +424,8 @@ PROD_CLOUD_RUN_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_client_journey_accepted_total/',
     'prometheus.googleapis.com/omi_client_journey_duration_seconds/',
     'prometheus.googleapis.com/omi_client_journey_terminal_total/',
+    'prometheus.googleapis.com/omi_client_journey_source_',
+    'prometheus.googleapis.com/omi_live_transcript_fragments_total/',
     'prometheus.googleapis.com/omi_client_telemetry_rejected_total/',
     'prometheus.googleapis.com/omi_conversation_summary_vector_upserts_total/',
     'prometheus.googleapis.com/omi_firestore_documents_per_operation/',
@@ -470,6 +476,7 @@ PROD_CLOUD_RUN_SYNC_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_sync_intake',
     'prometheus.googleapis.com/omi_journey_',
     'prometheus.googleapis.com/omi_client_journey_',
+    'prometheus.googleapis.com/omi_live_transcript_fragments_total/',
     'prometheus.googleapis.com/omi_owner_recognition_conversations_total/',
     'prometheus.googleapis.com/omi_conversation_relevance_decision_total/',
     'prometheus.googleapis.com/omi_conversation_summary_vector_upserts_total/',
@@ -830,6 +837,10 @@ def test_cloud_run_metrics_are_renamed_back_to_their_plain_prometheus_names(env)
     "mangled,plain",
     [
         (
+            "stackdriver_prometheus_target_prometheus_googleapis_com_omi_live_transcript_fragments_total_counter",
+            "omi_live_transcript_fragments_total",
+        ),
+        (
             "stackdriver_prometheus_target_prometheus_googleapis_com_omi_journey_accepted_total_counter",
             "omi_journey_accepted_total",
         ),
@@ -958,6 +969,20 @@ def test_record_dead_letter_alert_metrics_survive_each_ingestion_allowlist(path,
                 assert matched, (profile, name)
             elif relabel['action'] == 'drop':
                 assert not matched, (profile, name)
+
+
+@pytest.mark.parametrize('profile', ['sidecar', 'sync', 'backend_sync', 'backend_integration'])
+def test_delivery_counters_survive_cloud_run_collection(profile):
+    config = yaml.safe_load((REPO / 'backend/deploy' / f'cloud_run_gmp_{profile}.yaml').read_text())
+    for metric in (
+        'omi_live_transcript_fragments_total',
+        'omi_client_journey_source_checks_total',
+        'omi_client_journey_source_check_seconds_bucket',
+    ):
+        for rule in config['spec']['endpoints'][0]['metricRelabeling']:
+            if rule['action'] in ('keep', 'drop'):
+                value = ';'.join(metric if key == '__name__' else '' for key in rule['sourceLabels'])
+                assert bool(re.fullmatch(rule['regex'], value)) == (rule['action'] == 'keep'), (profile, metric)
 
 
 def test_batch_privacy_dead_letter_stock_and_timestamp_share_gmp_scrape_paths():

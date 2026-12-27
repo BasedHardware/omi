@@ -4,6 +4,7 @@ from config.llm_spend import pinecone_enabled
 import asyncio
 from collections.abc import Mapping
 from datetime import datetime, timezone
+from functools import partial
 from zoneinfo import ZoneInfo
 from typing import List
 import os
@@ -23,6 +24,9 @@ from utils.http_client import (
     latest_wins_start,
     latest_wins_check,
 )
+from utils.conversations import transcript_delivery
+from utils.delivery_guard import PerAttempt
+from utils import live_delivery_metrics
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.async_tasks import gather_safe
 import utils.dev_cache as dev_cache
@@ -89,6 +93,10 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+class IntegrationSourcePending(RuntimeError):
+    """The source cannot yet be confirmed. Keep its durable delivery pending."""
+
+
 class ExternalIntegrationFanoutError(RetryableDependencyFailure):
     """At least one durable finalization webhook did not acknowledge delivery.
 
@@ -130,24 +138,33 @@ def _drop_exhausted_delivery(app_id: str, reason: str) -> None:
     )
 
 
-def _notify_app_owner(app_id: str, title: str, body: str):
+def _notify_app_owner(app_id: str, title: str, body: str, *, source_check=None):
     """Send a push notification to the app owner about webhook health."""
     try:
         app_data = get_app_by_id_db(app_id)
         if app_data and app_data.get('uid'):
-            send_notification(app_data['uid'], title, body)
+            owner = app_data['uid']
+
+            def allowed():
+                return (source_check is None or source_check()) and transcript_delivery.account_allowed(owner)
+
+            if allowed():
+                send_notification(owner, title, body, before_send=PerAttempt(allowed))
     except Exception as e:
         logger.warning(f'Failed to notify app owner for {app_id}: {e}')
 
 
-def _handle_webhook_health_action(app_id: str, action: int, error: str):
+def _handle_webhook_health_action(app_id: str, action: int, error: str, source_check=None):
     """Handle graduated response from webhook health tracking.
     action: 0=nothing, 1=day1 warn, 2=day2 warn, 3=auto-disable,
     4=redirect not followed (notify only)
     """
+    if source_check is not None and action and not source_check():
+        return
+    notify = partial(_notify_app_owner, source_check=source_check) if source_check else _notify_app_owner
     if action == ACTION_REDIRECT_NOT_FOLLOWED:
         logger.warning(f'Webhook health: app {app_id} endpoint redirects and was not delivered. {error}')
-        _notify_app_owner(
+        notify(
             app_id,
             'Webhook Endpoint Redirects',
             f'Your app webhook returned a redirect ({error[:40]}), so the payload was not delivered. '
@@ -156,7 +173,7 @@ def _handle_webhook_health_action(app_id: str, action: int, error: str):
         )
     elif action == ACTION_WARN_DAY1:
         logger.warning(f'Webhook health: app {app_id} failing for 24h+ (day 1 warning). Last error: {error}')
-        _notify_app_owner(
+        notify(
             app_id,
             'Webhook Failing',
             f'Your app webhook has been failing for 24+ hours. Error: {error[:100]}. '
@@ -164,7 +181,7 @@ def _handle_webhook_health_action(app_id: str, action: int, error: str):
         )
     elif action == ACTION_WARN_DAY2:
         logger.warning(f'Webhook health: app {app_id} failing for 48h+ (day 2 final warning). Last error: {error}')
-        _notify_app_owner(
+        notify(
             app_id,
             'Webhook Final Warning',
             f'Your app webhook has been failing for 48+ hours. Error: {error[:100]}. '
@@ -174,7 +191,7 @@ def _handle_webhook_health_action(app_id: str, action: int, error: str):
         logger.error(f'Webhook health: auto-disabling app {app_id} after 72h+ of failures. Last error: {error}')
         disable_app_in_firestore(app_id, error, 72)
         delete_app_cache_by_id(app_id)
-        _notify_app_owner(
+        notify(
             app_id,
             'Webhook Auto-Disabled',
             f'Your app has been auto-disabled after 72+ hours of webhook failures. Error: {error[:100]}. '
@@ -239,8 +256,11 @@ async def trigger_external_integrations(
     idempotency_key: str | None = None,
     require_delivery: bool = False,
     last_delivery_attempt: bool = False,
-) -> list:
+) -> list | None:
     """ON CONVERSATION CREATED — uses asyncio.gather + httpx (Lane 1).
+
+    Durable callers get None when no destination accepted the message, a list
+    (possibly empty) on acknowledgement, and an exception for a retry.
 
     Finalization workers provide a durable key so a lease replay can safely
     retry an interrupted external fanout without creating a second effect.
@@ -254,11 +274,11 @@ async def trigger_external_integrations(
     """
     if not conversation or conversation.discarded or historical_tier.is_historical(conversation):
         # Historical-tier rows are never exported (config/historical_tier.py).
-        return []
+        return None if require_delivery else []
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
-        return []
+        return None if require_delivery else []
     if conversation.is_locked:
-        return []
+        return None if require_delivery else []
 
     client_kind = resolve_client_kind(
         x_app_platform=getattr(conversation, 'client_platform', None),
@@ -267,24 +287,30 @@ async def trigger_external_integrations(
     apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_on_conversation_creation() and app.enabled]
     if not filtered_apps:
-        return []
+        return None if require_delivery else []
 
+    source_check = partial(transcript_delivery.allowed, uid, conversation.id, None, require_delivery)
+    health_check = partial(transcript_delivery.allowed, uid, conversation.id)
+    acknowledged = False
     messages: list = []
     failed_deliveries: list[str] = []
     # Keep safe exception type names only; local config errors can contain secret values.
     processing_failures: list[str] = []
 
     async def _single(app: App):
+        nonlocal acknowledged
         if not app.external_integration.webhook_url:
             return
 
         if await run_blocking(db_executor, is_app_webhook_disabled, app.id):
             return
 
-        if idempotency_key and await run_blocking(
-            db_executor, redis_db.is_app_delivery_settled, idempotency_key, app.id
-        ):
-            return
+        if idempotency_key:
+            receipt = await run_blocking(db_executor, redis_db.app_delivery_receipt, idempotency_key, app.id)
+            if receipt:
+                if receipt == 'ack':
+                    acknowledged = True
+                return
 
         conversation_dict = redact_conversation_for_integration(conversation_to_dict(conversation))
 
@@ -348,6 +374,9 @@ async def trigger_external_integrations(
                         transport.delivery_headers(uid, url, payload, idempotency_key=idempotency_key or None)
                     )
                 client = get_pinned_delivery_client() if transport else get_webhook_client()
+                if not await run_blocking(db_executor, source_check):
+                    cb.release_unused_probe()
+                    return
                 try:
                     response = await client.post(
                         pinned_url,
@@ -357,12 +386,17 @@ async def trigger_external_integrations(
                         follow_redirects=False,
                     )
                 except (httpx.RequestError, TimeoutError) as e:
+                    if not await run_blocking(db_executor, source_check):
+                        cb.release_unused_probe()
+                        return
                     is_timeout = isinstance(e, (httpx.TimeoutException, TimeoutError))
                     journey_attempt.fail('upstream_timeout' if is_timeout else 'provider_error')
                     cb.record_failure()
                     error_str = type(e).__name__
                     action = await run_blocking(db_executor, record_app_webhook_failure, app.id, 0, error_str)
-                    await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str)
+                    await run_blocking(
+                        db_executor, _handle_webhook_health_action, app.id, action, error_str, health_check
+                    )
                     logger.error('Plugin integration request failed app=%s error=%s', app.id, error_str)
                     if require_delivery:
                         if last_delivery_attempt:
@@ -370,6 +404,14 @@ async def trigger_external_integrations(
                         else:
                             failed_deliveries.append(app.id)
                     return
+            if 200 <= response.status_code < 300:
+                # A local follow-up can fail independently of the remote acknowledgement.
+                acknowledged = True
+                if idempotency_key:
+                    await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
+            elif not await run_blocking(db_executor, source_check):
+                cb.release_unused_probe()
+                return
             if response.status_code < 200 or response.status_code >= 300:
                 journey_attempt.fail('upstream_rejected')
                 cb.record_failure()
@@ -377,7 +419,7 @@ async def trigger_external_integrations(
                 action = await run_blocking(
                     db_executor, record_app_webhook_failure, app.id, response.status_code, error_str
                 )
-                await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str)
+                await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str, health_check)
                 logger.info(
                     f'App integration failed {app.id} status: {response.status_code} result: {sanitize(response.text[:100])}'
                 )
@@ -404,7 +446,9 @@ async def trigger_external_integrations(
                             outcome='degraded',
                         )
                         if idempotency_key:
-                            await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
+                            await run_blocking(
+                                db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id, rejected=True
+                            )
                 return
 
             journey_attempt.succeed()
@@ -415,24 +459,33 @@ async def trigger_external_integrations(
             except Exception:
                 message = ''
             if message and isinstance(message, str):
-                # Before the app counts as settled: a retry skips a settled app, so its words must be kept by then.
-                try:
-                    stored = await run_blocking(
-                        db_executor,
-                        add_app_message,
-                        message,
-                        app.id,
-                        uid,
-                        conversation.id,
-                        delivery_key=idempotency_key,
-                    )
-                except Exception as e:
-                    logger.error('App message was not stored app=%s error=%s', app.id, type(e).__name__)
-                    processing_failures.append(type(e).__name__)
+                for attempt in range(2):
+                    try:
+                        if not await run_blocking(db_executor, source_check):
+                            return
+                        stored = await run_blocking(
+                            db_executor,
+                            add_app_message,
+                            message,
+                            app.id,
+                            uid,
+                            conversation.id,
+                            delivery_key=idempotency_key,
+                            source_fence=lambda tx, client: transcript_delivery.visible_in(
+                                tx, client, uid, conversation.id, None, False
+                            ),
+                        )
+                        break
+                    except Exception as e:
+                        if not idempotency_key or attempt:
+                            logger.error('App message was not stored app=%s error=%s', app.id, type(e).__name__)
+                            processing_failures.append(type(e).__name__)
+                            return
+                if stored is None:
                     return
                 messages.append(stored)
-            if idempotency_key:
-                await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
+            if not await run_blocking(db_executor, health_check):
+                return
             await run_blocking(db_executor, record_app_webhook_success, app.id)
 
             if app.uid is not None:
@@ -469,11 +522,14 @@ async def trigger_external_integrations(
                 logger.error('Plugin integration processing failed app=%s error=%s', app.id, error_type)
                 processing_failures.append(error_type)
                 return
+            if not await run_blocking(db_executor, source_check):
+                cb.release_unused_probe()
+                return
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
             cb.record_failure()
             error_str = type(e).__name__
             action = await run_blocking(db_executor, record_app_webhook_failure, app.id, 0, error_str)
-            await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str)
+            await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str, health_check)
             logger.error('Plugin integration request failed app=%s error=%s', app.id, type(e).__name__)
             if require_delivery:
                 if last_delivery_attempt:
@@ -482,8 +538,14 @@ async def trigger_external_integrations(
                     failed_deliveries.append(app.id)
             return
 
-    await gather_safe(*[_single(app) for app in filtered_apps], label="trigger_integrations", max_concurrency=10)
+    results = await gather_safe(
+        *[_single(app) for app in filtered_apps], label="trigger_integrations", max_concurrency=10
+    )
 
+    if require_delivery and any(not result.ok for result in results):
+        raise ExternalIntegrationFanoutError('Incomplete integration delivery')
+    if 'visibility_unavailable' in processing_failures:
+        raise IntegrationSourcePending('visibility_unavailable')
     if processing_failures:
         raise RuntimeError(
             f'{len(processing_failures)} finalization app integrations failed during processing '
@@ -493,7 +555,7 @@ async def trigger_external_integrations(
     if failed_deliveries:
         raise ExternalIntegrationFanoutError(f'{len(failed_deliveries)} durable integration deliveries failed')
 
-    return messages
+    return messages if acknowledged or not require_delivery else None
 
 
 async def trigger_realtime_integrations(
@@ -504,6 +566,7 @@ async def trigger_realtime_integrations(
     *,
     client_kind: ClientKind = 'unknown',
     ownership=None,
+    session_id: str | None = None,
 ):
     logger.debug(f"trigger_realtime_integrations {uid}")
     """REALTIME STREAMING"""
@@ -518,6 +581,7 @@ async def trigger_realtime_integrations(
         source=source,
         client_kind=bounded_client_kind(client_kind),
         ownership=ownership,
+        session_id=session_id,
     )
 
 
@@ -627,7 +691,7 @@ def _proactive_daily_cap_reached(uid: str) -> bool:
     return (get_daily_notification_count(uid, _user_day_zone(uid)) or 0) >= MAX_DAILY_NOTIFICATIONS
 
 
-def _process_proactive_notification(uid: str, app: App, data, ownership=None):
+def _process_proactive_notification(uid: str, app: App, data, ownership=None, source_check=None):
     """Process proactive notifications for external/third-party apps.
 
     ``data`` is the webhook response's ``notification`` object. The realtime
@@ -690,11 +754,16 @@ def _process_proactive_notification(uid: str, app: App, data, ownership=None):
         if ownership is None or ownership.begin_sync(f'app:{app.id}:prompt_too_long_fcm'):
             if ownership is not None:
                 ownership.check_sync()
+            if source_check is not None and not source_check():
+                if ownership is not None:
+                    ownership.finish_sync(f'app:{app.id}:prompt_too_long_fcm')
+                return None
             send_app_notification(
                 uid,
                 app.name,
                 app.id,
                 f"Prompt too long: {len(prompt)}/{max_prompt_char_limit} characters. Please shorten.",
+                before_send=source_check,
             )
             if ownership is not None:
                 ownership.finish_sync(f'app:{app.id}:prompt_too_long_fcm')
@@ -745,12 +814,17 @@ def _process_proactive_notification(uid: str, app: App, data, ownership=None):
 
     if ownership is not None:
         ownership.check_sync()
+    if source_check is not None and not source_check():
+        if ownership is not None:
+            ownership.finish_sync(f'app:{app.id}:proactive_processor')
+        return None
     with track_usage(uid, Features.PROACTIVE_NOTIFICATION):
         message = get_llm('app_integration').invoke(prompt).content
     if ownership is not None:
         # A non-cancellable provider call may finish after lease loss. Its output
         # is discarded before any user-facing effect.
         ownership.check_sync()
+        ownership.finish_sync(f'app:{app.id}:proactive_processor')
     if not message or len(message) < min_message_char_limit:
         logger.info(f"Plugins {app.id}, message too short {uid}")
         return None
@@ -759,12 +833,18 @@ def _process_proactive_notification(uid: str, app: App, data, ownership=None):
     if ownership is None or ownership.begin_sync(fcm_effect):
         if ownership is not None:
             ownership.check_sync()
-        send_app_notification(uid, app.name, app.id, message)
+        if source_check is not None and not source_check():
+            if ownership is not None:
+                ownership.finish_sync(fcm_effect)
+            return None
+        send_app_notification(uid, app.name, app.id, message, before_send=source_check)
         if ownership is not None:
             ownership.finish_sync(fcm_effect)
     else:
         return None
 
+    if source_check is not None and not source_check():
+        return None
     rate_effect = f'app:{app.id}:proactive_rate_limit'
     if ownership is None or ownership.begin_sync(rate_effect):
         if ownership is not None:
@@ -806,6 +886,8 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
         return {}
 
     version = latest_wins_start(uid)
+
+    source_check = partial(transcript_delivery.account_allowed, uid)
 
     async def _single(app: App):
         if not latest_wins_check(uid, version):
@@ -851,6 +933,9 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
                 if transport:
                     headers.update(transport.raw_delivery_headers(uid, url, body))
                 client = get_pinned_delivery_client() if transport else get_webhook_client()
+                if not await run_blocking(db_executor, source_check):
+                    cb.release_unused_probe()
+                    return
                 response = await client.post(
                     pinned_url,
                     content=body,
@@ -858,6 +943,9 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
                 )
+            if not await run_blocking(db_executor, source_check):
+                cb.release_unused_probe()
+                return
             if response.status_code >= 200 and response.status_code < 300:
                 cb.record_success()
                 await run_blocking(db_executor, record_app_webhook_success, app.id)
@@ -868,13 +956,16 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
                 action = await run_blocking(
                     db_executor, record_app_webhook_failure, app.id, response.status_code, error_str
                 )
-                await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str)
+                await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str, source_check)
                 logger.warning(f'trigger_realtime_audio_bytes {app.id} status: {response.status_code}')
         except Exception as e:
+            if not await run_blocking(db_executor, source_check):
+                cb.release_unused_probe()
+                return
             cb.record_failure()
             error_str = type(e).__name__
             action = await run_blocking(db_executor, record_app_webhook_failure, app.id, 0, error_str)
-            await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str)
+            await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str, source_check)
             logger.error(f"Plugin integration error: {e}")
 
     chunk_size = 8
@@ -894,6 +985,7 @@ async def _async_trigger_realtime_integrations(
     *,
     client_kind: ClientKind = 'unknown',
     ownership=None,
+    session_id: str | None = None,
 ) -> dict:
     if ownership is not None:
         await ownership.check()
@@ -904,11 +996,22 @@ async def _async_trigger_realtime_integrations(
 
     results = {}
 
+    source_check = partial(transcript_delivery.allowed, uid, conversation_id, session_id, False, True, segments)
+
+    async def current_source():
+        return await run_blocking(db_executor, source_check)
+
+    async def ready_to_post():
+        return await run_blocking(
+            db_executor, transcript_delivery.allowed, uid, conversation_id, session_id, True, True, segments
+        )
+
     async def _single(app: App):
         if not app.external_integration.webhook_url:
             return
         webhook_effect = f'app:{app.id}:webhook'
         if await run_blocking(db_executor, is_app_webhook_disabled, app.id):
+            live_delivery_metrics.outcome('disabled')
             return
         if ownership is not None:
             await ownership.check()
@@ -943,6 +1046,7 @@ async def _async_trigger_realtime_integrations(
             return
 
         payload = {"session_id": uid, "segments": [transcript_segment_for_client(s) for s in segments]}
+        webhook_pending = False
         try:
             headers = dict(pin_kwargs['headers'])
             async with get_webhook_semaphore():
@@ -951,8 +1055,31 @@ async def _async_trigger_realtime_integrations(
                 client = get_pinned_delivery_client() if transport else get_webhook_client()
                 if ownership is not None:
                     await ownership.check()
-                    if not await ownership.begin(webhook_effect):
+                    if not await ready_to_post():
+                        journey_attempt.fail('privacy_blocked')
+                        cb.release_unused_probe()
                         return
+                    if not await ownership.begin(webhook_effect):
+                        live_delivery_metrics.outcome('duplicate')
+                        cb.release_unused_probe()
+                        return
+                    # The lease round trip can outlive the first snapshot. Only undo a
+                    # reservation when we know transport has not even been entered.
+                    try:
+                        ready = await ready_to_post()
+                    except ConversationMarkersUnavailable:
+                        await ownership.release_unsent(webhook_effect)
+                        raise
+                    if not ready:
+                        await ownership.finish(webhook_effect)
+                        journey_attempt.fail('privacy_blocked')
+                        cb.release_unused_probe()
+                        return
+                    webhook_pending = True
+                elif not await current_source():
+                    journey_attempt.fail('privacy_blocked')
+                    cb.release_unused_probe()
+                    return
                 response = await client.post(
                     pinned_url,
                     json=payload,
@@ -960,6 +1087,14 @@ async def _async_trigger_realtime_integrations(
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
                 )
+            if 200 <= response.status_code < 300:
+                live_delivery_metrics.outcome('delivered')
+            if not await current_source():
+                cb.release_unused_probe()
+                if ownership is not None:
+                    await ownership.finish(webhook_effect)
+                return
+            webhook_pending = False
             if response.status_code < 200 or response.status_code >= 300:
                 if ownership is not None:
                     await ownership.finish(webhook_effect)
@@ -970,7 +1105,7 @@ async def _async_trigger_realtime_integrations(
                 action = await run_blocking(
                     db_executor, record_app_webhook_failure, app.id, response.status_code, error_str
                 )
-                await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str)
+                await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str, source_check)
                 logger.info(
                     f'trigger_realtime_integrations {app.id} status: {response.status_code} results: {sanitize(response.text[:100])}'
                 )
@@ -1015,17 +1150,26 @@ async def _async_trigger_realtime_integrations(
                 process_notification = app.has_capability("proactive_notification") and 'notification' in response_data
                 if ordinary_ok:
                     if ownership is None:
-                        await send_app_notification_async(uid, app.name, app.id, ordinary_message)
+                        if not await current_source():
+                            return
+                        await send_app_notification_async(
+                            uid, app.name, app.id, ordinary_message, before_send=source_check
+                        )
                         results[app.id] = ordinary_message
                     else:
                         effect = f'app:{app.id}:ordinary_fcm'
                         if await ownership.begin(effect):
                             await ownership.check()
-                            await send_app_notification_async(uid, app.name, app.id, ordinary_message)
+                            if not await current_source():
+                                await ownership.finish(effect)
+                                return
+                            await send_app_notification_async(
+                                uid, app.name, app.id, ordinary_message, before_send=source_check
+                            )
                             await ownership.finish(effect)
                             results[app.id] = ordinary_message
 
-                if process_notification:
+                if process_notification and await current_source():
                     with track_usage(uid, Features.REALTIME_INTEGRATIONS):
                         message = await run_blocking(
                             postprocess_executor,
@@ -1034,6 +1178,7 @@ async def _async_trigger_realtime_integrations(
                             app,
                             response_data.get('notification'),
                             ownership,
+                            source_check,
                         )
                     if message:
                         results[app.id] = message
@@ -1045,9 +1190,17 @@ async def _async_trigger_realtime_integrations(
                         raise
                 pass
 
+        except ConversationMarkersUnavailable:
+            cb.release_unused_probe()
+            raise
         except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):
             raise
         except Exception as e:
+            if not await current_source():
+                cb.release_unused_probe()
+                if ownership is not None and webhook_pending:
+                    await ownership.finish(webhook_effect)
+                return
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
             cb.record_failure()
             error_str = type(e).__name__
@@ -1057,19 +1210,43 @@ async def _async_trigger_realtime_integrations(
                 except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):
                     raise
             action = await run_blocking(db_executor, record_app_webhook_failure, app.id, 0, error_str)
-            await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str)
+            await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str, source_check)
             logger.error(f"App integration error: {e}")
             return
 
-    await gather_safe(*[_single(app) for app in filtered_apps], label="realtime_integrations", max_concurrency=10)
+    async def deliver(app):
+        with live_delivery_metrics.fragments('app', len(segments)):
+            try:
+                await _single(app)
+            except ConversationMarkersUnavailable:
+                # Only this destination is pending. Release the HTTP slot while waiting.
+                await asyncio.sleep(0.25)
+                await _single(app)
+
+    deliveries = await gather_safe(
+        *[deliver(app) for app in filtered_apps if app.external_integration.webhook_url],
+        label="realtime_integrations",
+        max_concurrency=10,
+    )
 
     app_name_by_id = {app.id: app.name for app in filtered_apps}
     messages = []
+
+    def source_fence(transaction, client):
+        return transcript_delivery.visible_in(transaction, client, uid, conversation_id, session_id, True)
+
     for key, message in results.items():
-        if not message:
+        if not message or not await current_source():
             continue
         if ownership is None:
-            messages.append(await run_blocking(db_executor, add_app_message, message, key, uid))
+            stored = await run_blocking(
+                db_executor, add_app_message, message, key, uid, conversation_id, source_fence=source_fence
+            )
+            if stored is None:
+                continue
+            messages.append(stored)
+            if not await current_source():
+                continue
             await run_blocking(
                 db_executor,
                 redis_db.publish_proactive_message,
@@ -1082,6 +1259,9 @@ async def _async_trigger_realtime_integrations(
         else:
             app_message_effect = f'app:{key}:chat_message'
             if await ownership.begin(app_message_effect):
+                if not await current_source():
+                    await ownership.finish(app_message_effect)
+                    continue
                 stored = await run_blocking(
                     db_executor,
                     add_app_message,
@@ -1089,14 +1269,20 @@ async def _async_trigger_realtime_integrations(
                     key,
                     uid,
                     conversation_id,
+                    source_fence=source_fence,
                     request_id=ownership.claim.request_id,
                     owner_token=ownership.claim.token,
                     owner_epoch=ownership.claim.epoch,
                 )
                 await ownership.finish(app_message_effect)
+                if stored is None:
+                    continue
                 messages.append(stored)
             publish_effect = f'app:{key}:listen_publish'
             if await ownership.begin(publish_effect):
+                if not await current_source():
+                    await ownership.finish(publish_effect)
+                    continue
                 await run_blocking(
                     db_executor,
                     publish_proactive_message,
@@ -1107,10 +1293,15 @@ async def _async_trigger_realtime_integrations(
                     conversation_id,
                 )
 
+    for delivery in deliveries:
+        if isinstance(delivery.exception, ConversationMarkersUnavailable):
+            raise delivery.exception
     return messages
 
 
-def send_app_notification(user_id: str, app_name: str, app_id: str, message: str, target: str = 'app'):
+def send_app_notification(
+    user_id: str, app_name: str, app_id: str, message: str, target: str = 'app', *, before_send=None
+):
     dispatch_notification(
         NotificationIntent.app_integration(
             user_id=user_id,
@@ -1118,13 +1309,14 @@ def send_app_notification(user_id: str, app_name: str, app_id: str, message: str
             app_id=app_id,
             message=message,
             target=target,
+            before_send=PerAttempt(before_send) if before_send else None,
             source='app_integrations.internal',
         )
     )
 
 
 async def send_app_notification_async(
-    user_id: str, app_name: str, app_id: str, message: str, target: str = 'app'
+    user_id: str, app_name: str, app_id: str, message: str, target: str = 'app', *, before_send=None
 ) -> None:
     """Async notification boundary for realtime integration coordinators."""
     await dispatch_notification_async(
@@ -1134,6 +1326,7 @@ async def send_app_notification_async(
             app_id=app_id,
             message=message,
             target=target,
+            before_send=PerAttempt(before_send) if before_send else None,
             source='app_integrations.realtime',
         )
     )

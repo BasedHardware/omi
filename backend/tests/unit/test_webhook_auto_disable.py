@@ -272,6 +272,9 @@ class TestDevWebhookAutoDisable:
 
     @pytest.fixture(autouse=True)
     def _stub_webhook_db_lookups(self, monkeypatch):
+        monkeypatch.setattr(webhooks_module.transcript_delivery, "allowed", lambda *_: True)
+        monkeypatch.setattr(webhooks_module.transcript_delivery, "account_allowed", lambda *_: True)
+        monkeypatch.setattr(webhooks_module.transcript_delivery, "summary_allowed", lambda *_: True)
         monkeypatch.setattr("utils.webhooks.user_webhook_status_db", MagicMock(return_value=True))
         monkeypatch.setattr("utils.webhooks.get_user_webhook_db", MagicMock(return_value="https://example.com/webhook"))
         monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [(2, 1, 6, "", ("8.8.8.8", 0))])
@@ -366,7 +369,9 @@ class TestDevWebhookAutoDisable:
         assert mock_client.post.await_count == 1, "deterministic 4xx must not be retried"
         assert sleep_calls == []
         # The exhausted-delivery terminal path is intact: DLQ gets the final response.
-        assert mock_run_blocking.await_count == 2
+        calls = [call.args[1] for call in mock_run_blocking.await_args_list]
+        assert calls.count(webhooks_module.transcript_delivery.account_allowed) == 2
+        assert calls.count(enqueue_dev_webhook_dlq) == 1
         assert mock_run_blocking.await_args.args[1] is enqueue_dev_webhook_dlq
         assert mock_run_blocking.await_args.kwargs["status_code"] == status_code
         idempotency_keys = [call.kwargs["headers"]["Idempotency-Key"] for call in mock_client.post.await_args_list]
@@ -430,7 +435,9 @@ class TestDevWebhookAutoDisable:
             )
 
         assert response.status_code == 503
-        assert mock_run_blocking.await_count == 2
+        calls = [call.args[1] for call in mock_run_blocking.await_args_list]
+        assert calls.count(webhooks_module.transcript_delivery.account_allowed) == 2
+        assert calls.count(enqueue_dev_webhook_dlq) == 1
         mock_run_blocking.assert_awaited_with(
             db_executor,
             enqueue_dev_webhook_dlq,
@@ -1856,6 +1863,9 @@ class TestDevWebhookIntegrationPaths:
 
     @pytest.fixture(autouse=True)
     def _stub_webhook_db_lookups(self, monkeypatch):
+        monkeypatch.setattr(webhooks_module.transcript_delivery, "allowed", lambda *_: True)
+        monkeypatch.setattr(webhooks_module.transcript_delivery, "account_allowed", lambda *_: True)
+        monkeypatch.setattr(webhooks_module.transcript_delivery, "summary_allowed", lambda *_: True)
         monkeypatch.setattr("utils.webhooks.deleted_ids", lambda uid, ids: set())
         monkeypatch.setattr("utils.webhooks.user_webhook_status_db", MagicMock(return_value=True))
         monkeypatch.setattr("utils.webhooks.get_user_webhook_db", MagicMock(return_value="https://example.com/webhook"))

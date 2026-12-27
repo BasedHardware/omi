@@ -79,6 +79,8 @@ stackdriver:
       - 'prometheus.googleapis.com/omi_sync_dispatch_attempts_total/'
       - 'prometheus.googleapis.com/omi_sync_transcription_job_total/'
       - 'prometheus.googleapis.com/omi_journey_accepted_total/'
+      - 'prometheus.googleapis.com/omi_client_journey_source_'
+      - 'prometheus.googleapis.com/omi_live_transcript_fragments_total/'
       - 'prometheus.googleapis.com/omi_journey_terminal_total/'
       - 'prometheus.googleapis.com/omi_firestore_documents_per_operation/'
       - 'prometheus.googleapis.com/omi_capture_finalization_failures_total/'

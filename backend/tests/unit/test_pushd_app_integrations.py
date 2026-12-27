@@ -27,6 +27,21 @@ def claim_redis(monkeypatch):
     return redis, now
 
 
+def test_retry_reclaims_only_outstanding_destinations(claim_redis):
+    first = claims.claim('uid-1', 'request-1').claim
+    assert claims.begin_effect(first, 'sent')
+    assert claims.finish_effect(first, 'sent')
+    assert not claims.finish_effect(first, 'sent', unsent=True)
+    assert claims.begin_effect(first, 'pending')
+    assert claims.finish_effect(first, 'pending', unsent=True)
+    assert claims.release_request(first)
+    second = claims.claim('uid-1', 'request-1').claim
+    assert second.token != first.token
+    assert not claims.begin_effect(second, 'sent')
+    assert claims.begin_effect(second, 'pending')
+    assert not claims.release_request(first)
+
+
 def test_competing_claim_and_takeover_preserve_started_effects(claim_redis):
     _redis, now = claim_redis
     first = claims.claim('uid-1', 'request-1')
@@ -522,3 +537,51 @@ async def test_cancelled_handler_keeps_slot_until_blocked_admission_settles(monk
         await asyncio.gather(*background_tasks, return_exceptions=True)
         executor.shutdown(wait=True)
         pushd_route._slots = original_slots
+
+
+@pytest.mark.parametrize('integration', [False, True])
+def test_source_refusal_inside_message_transaction_also_stops_session_link(monkeypatch, integration):
+    database = StrictFirestore()
+    monkeypatch.setattr(chat_db, 'get_data_plane_firestore_client', lambda: database)
+    monkeypatch.setattr(chat_db, 'get_chat_session', lambda *a, **kw: {'id': 'session'})
+    monkeypatch.setattr(chat_db.encryption, 'encrypt', lambda value, _uid: value)
+    database.rows[('users', 'owner')] = {'data_protection_level': 'standard'}
+    session = ('users', 'owner', 'chat_sessions', 'session')
+    database.rows[session] = {'id': 'session', 'message_ids': []}
+    checked = []
+
+    def refused(tx, client):
+        checked.append((tx, client))
+        return False
+
+    if integration:
+        from utils.conversations import transcript_delivery
+
+        monkeypatch.setattr(transcript_delivery, 'owner_present_in', lambda tx, client, uid: refused(tx, client))
+        assert chat_db.add_integration_chat_message('synthetic', 'app', 'owner') is None
+    else:
+        assert chat_db.add_app_message('synthetic', 'app', 'owner', 'card', source_fence=refused) is None
+    assert len(checked) == 1 and checked[0][1] is database
+    assert database.rows[session]['message_ids'] == []
+    assert not any('messages' in key for key in database.rows)
+
+
+@pytest.mark.parametrize('realtime', [False, True])
+def test_active_deletion_inside_app_message_transaction_skips_reply_and_link(monkeypatch, realtime):
+    from utils.conversations import transcript_delivery
+
+    database = StrictFirestore()
+    monkeypatch.setattr(chat_db, 'get_data_plane_firestore_client', lambda: database)
+    monkeypatch.setattr(chat_db, 'get_chat_session', lambda *a, **kw: {'id': 'session'})
+    monkeypatch.setattr(chat_db.encryption, 'encrypt', lambda value, _uid: value)
+    database.rows[('users', 'owner')] = {'data_protection_level': 'standard'}
+    database.rows[('account_deletions', 'owner')] = {'wipe_status': 'pending_deletion'}
+    session = ('users', 'owner', 'chat_sessions', 'session')
+    database.rows[session] = {'id': 'session', 'message_ids': []}
+
+    def current(tx, client):
+        return transcript_delivery.visible_in(tx, client, 'owner', 'card', None, realtime)
+
+    assert chat_db.add_app_message('synthetic', 'app', 'owner', 'card', source_fence=current) is None
+    assert database.rows[session]['message_ids'] == []
+    assert not any('messages' in key for key in database.rows)
