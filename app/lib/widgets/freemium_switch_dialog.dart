@@ -20,6 +20,7 @@ import 'package:omi/pages/on_device/on_device_at_cap_sheet.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/on_device/on_device_settings_page.dart';
 import 'package:omi/pages/on_device/on_device_setup_page.dart';
+import 'package:omi/pages/paywall/code_check_page.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
@@ -359,7 +360,9 @@ class FreemiumSwitchHandler {
 /// The shipped plans sheet for an opener outside Settings, once [PaywallRouter] has declined (the
 /// control arm, or a reader the trial page can't serve). Emits `Paywall Opened` with [source].
 Future<void> showPlansSheetPrompt(BuildContext context, {required String source, bool trackOpen = true}) async {
-  final plan = context.read<UsageProvider>().subscription?.subscription.plan.wireName ?? 'unknown';
+  final usage = context.read<UsageProvider>();
+  if (usage.codePending && (await CodeCheckPage.holdsOffer(context) || !context.mounted)) return;
+  final plan = usage.subscription?.subscription.plan.wireName ?? 'unknown';
   if (trackOpen) PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);
   final title = await plansSheetTitle(context);
   if (!context.mounted) return;

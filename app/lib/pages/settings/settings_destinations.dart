@@ -81,8 +81,8 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
     case SettingsDestination.upgrade:
       PlatformManager.instance.analytics.track('Settings Upgrade Row Tapped');
       final usage = context.read<UsageProvider>();
+      if (usage.codePending && (await CodeCheckPage.holdsOffer(context) || !context.mounted)) return;
       if (usage.subscription?.trialEligible == true && usage.subscription?.subscription.plan.isPaid != true) {
-        if (await CodeCheckPage.holdsOffer(context) || !context.mounted) return;
         if (await PaywallRouter.openSuperwallInstead(context, source: 'settings')) return;
         if (!context.mounted) return;
         final bought = await routeToPage(context, const TrialPaywallPage(source: 'settings'), fullWindow: true);

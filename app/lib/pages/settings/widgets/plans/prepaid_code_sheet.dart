@@ -42,20 +42,21 @@ bool _notLookedAt(ApiProblem problem) => const {
       ApiProblemKind.authTerminal
     }.contains(problem.kind);
 
-/// Requests on their way, by account session and code.
-final _sending = <(UsageProvider, int, String), Future<ApiResult<PrepaidCodeRedemption>>>{};
+/// Requests on their way, by account and code.
+final _sending = <(UsageProvider, CodeAccount, String), Future<ApiResult<PrepaidCodeRedemption>>>{};
 
 /// Sends [code] once however often it is asked for meanwhile. Until the server answers it is one of
 /// [UsageProvider.pendingCodes].
 Future<ApiResult<PrepaidCodeRedemption>> sendPrepaidCode(UsageProvider usage, String code) {
-  final key = (usage, usage.accountSessionGeneration, code);
+  code = code.trim();
+  final key = (usage, usage.codeAccount, code);
   return _sending[key] ??= _send(usage, code).whenComplete(() {
     _sending.remove(key);
   });
 }
 
 Future<ApiResult<PrepaidCodeRedemption>> _send(UsageProvider usage, String code) async {
-  final session = usage.accountSessionGeneration;
+  final account = usage.codeAccount;
   final firstTry = usage.addPendingCode(code);
   ApiResult<PrepaidCodeRedemption> result;
   try {
@@ -63,7 +64,7 @@ Future<ApiResult<PrepaidCodeRedemption>> _send(UsageProvider usage, String code)
   } catch (_) {
     result = _lostAnswer;
   }
-  if (session != usage.accountSessionGeneration) return result;
+  if (account != usage.codeAccount) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
   switch (result) {
     case ApiSuccess<PrepaidCodeRedemption>():
       usage.markCodeAccepted();
@@ -79,14 +80,14 @@ const _recheckWait = Duration(seconds: 15);
 /// Asks again about the codes without an answer: the plan first, then the code itself. To the account that sent a code
 /// the server repeats its first answer, it never adds a second plan. Returns the last refusal.
 Future<ApiProblem?> recheckPendingCodes(UsageProvider usage) async {
-  final session = usage.accountSessionGeneration;
+  final account = usage.codeAccount;
   Future<void> readPlan() => usage.fetchSubscription(fresh: true).timeout(_recheckWait, onTimeout: () {});
   ApiProblem? refusal;
   await readPlan();
   for (final code in usage.pendingCodes) {
-    if (session != usage.accountSessionGeneration || !usage.codePending) break;
+    if (account != usage.codeAccount || !usage.codePending) break;
     final result = await sendPrepaidCode(usage, code).timeout(_recheckWait, onTimeout: () => _lostAnswer);
-    if (session != usage.accountSessionGeneration) break;
+    if (account != usage.codeAccount) break;
     switch (result) {
       case ApiSuccess<PrepaidCodeRedemption>():
         await readPlan();
@@ -125,13 +126,13 @@ class PrepaidCodeEntry extends StatelessWidget {
   /// left or another account signed in. The entry itself may be gone: it hides as soon as the plan is Pro.
   static VoidCallback _whenOnTop(BuildContext context, VoidCallback done) {
     final usage = context.read<UsageProvider>();
-    final session = usage.accountSessionGeneration;
+    final account = usage.codeAccount;
     final page = ModalRoute.of(context);
     return () async {
-      while (session == usage.accountSessionGeneration && page != null && page.isActive && !page.isCurrent) {
+      while (account == usage.codeAccount && page != null && page.isActive && !page.isCurrent) {
         await Future<void>.delayed(const Duration(milliseconds: 300));
       }
-      if (page?.isActive != false && session == usage.accountSessionGeneration) done();
+      if (page?.isActive != false && account == usage.codeAccount) done();
     };
   }
 
@@ -208,21 +209,21 @@ Future<bool> showPrepaidCodeSheet(
   bool prepaidOnly = false,
 }) async {
   final usage = context.read<UsageProvider>();
-  final session = usage.accountSessionGeneration;
+  final account = usage.codeAccount;
   var closed = false;
   var redeemed = false;
   String? discountCode;
 
   void tell() {
-    if (closed && redeemed && session == usage.accountSessionGeneration) onRedeemed?.call();
+    if (closed && redeemed && account == usage.codeAccount) onRedeemed?.call();
   }
 
   Future<ApiResult<PrepaidCodeRedemption>> send(String code) async {
-    if (session != usage.accountSessionGeneration) {
+    if (account != usage.codeAccount) {
       return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     }
     final result = await (redeem == null ? sendPrepaidCode(usage, code) : redeem(code));
-    if (session != usage.accountSessionGeneration) {
+    if (account != usage.codeAccount) {
       return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     }
     switch (result) {
@@ -231,7 +232,7 @@ Future<bool> showPrepaidCodeSheet(
         // The payment webhook can finish after the sheet closes.
         unawaited(usage.fetchSubscription(fresh: true));
         Future.delayed(const Duration(seconds: 4), () {
-          if (session == usage.accountSessionGeneration) unawaited(usage.fetchSubscription(fresh: true));
+          if (account == usage.codeAccount) unawaited(usage.fetchSubscription(fresh: true));
         });
         tell();
       case ApiFailure<PrepaidCodeRedemption>(:final problem):
@@ -256,7 +257,7 @@ Future<bool> showPrepaidCodeSheet(
   );
   closed = true;
   tell();
-  if (session != usage.accountSessionGeneration) return false; // The code and its answer belong to another account.
+  if (account != usage.codeAccount) return false; // The code and its answer belong to another account.
   final handOff = discountCode;
   if (handOff != null) onDiscountCode?.call(handOff);
   return !redeemed && usage.codePending;

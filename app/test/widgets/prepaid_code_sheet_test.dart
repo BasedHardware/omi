@@ -207,6 +207,32 @@ void main() {
     expect(find.byKey(const ValueKey('prepaid_code_field')), findsOneWidget);
   });
 
+  testWidgets('a yes that comes after an account switch is not shown to the next account', (tester) async {
+    final usage = _Usage(_response(switchOn: true));
+    final answer = Completer<ApiResult<PrepaidCodeRedemption>>();
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+      value: usage,
+      child: _app(Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showPrepaidCodeSheet(context, redeem: (_) => answer.future),
+          child: const Text('open'),
+        ),
+      )),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'OMI-BUNDLE-1');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+    await tester.pump();
+    usage.session++;
+    answer.complete(ApiSuccess(PrepaidCodeRedemption(plan: 'Omi Pro', endsAt: DateTime(2027, 12, 27), months: 12)));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byKey(const ValueKey('prepaid_code_done')), findsNothing);
+    expect(usage.codeAccepted, isFalse);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
   for (final changed in [false, true]) {
     testWidgets('an accepted code is reported ${changed ? 'to no other account' : 'once, after Done closes the sheet'}',
         (tester) async {

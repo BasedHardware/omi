@@ -38,7 +38,7 @@ class CodeCheckPage extends StatefulWidget {
 
 class _CodeCheckPageState extends State<CodeCheckPage> {
   late final UsageProvider _usage = widget.usage;
-  late final int _session = _usage.accountSessionGeneration;
+  late final CodeAccount _account = _usage.codeAccount;
   bool _checking = true;
   bool _closed = false;
 
@@ -55,19 +55,29 @@ class _CodeCheckPageState extends State<CodeCheckPage> {
     super.dispose();
   }
 
+  /// Another account, or a plan that is Pro, ends the check whatever the server said to the code.
+  bool _settled() {
+    if (_account != _usage.codeAccount) {
+      _close(CodeCheckResult.left);
+    } else if (_usage.hasActivePlan || _usage.codeAccepted) {
+      _close(CodeCheckResult.pro);
+    } else {
+      return false;
+    }
+    return true;
+  }
+
   /// The plan can also arrive by itself, and the account can change under this page.
   void _planChanged() {
-    if (_session != _usage.accountSessionGeneration) return _close(CodeCheckResult.left);
-    if (_usage.hasActivePlan || _usage.codeAccepted) return _close(CodeCheckResult.pro);
+    if (_settled()) return;
     if (!_checking && !_usage.codePending) _close(CodeCheckResult.refused);
   }
 
   Future<void> _check() async {
-    if (!mounted || _closed) return;
+    if (!mounted || _closed || _settled()) return;
     if (!_checking) setState(() => _checking = true);
     final refusal = await recheckPendingCodes(_usage);
-    if (!mounted || _closed) return;
-    if (_session != _usage.accountSessionGeneration) return _close(CodeCheckResult.left);
+    if (!mounted || _closed || _settled()) return;
     if (!_usage.codePending) {
       if (refusal != null) OmiFeedback.error(context, context.l10n.prepaidCodeResult(prepaidCodeReason(refusal)));
       return _close(CodeCheckResult.refused);

@@ -1079,6 +1079,37 @@ void main() {
       expect(harness.popped, isTrue);
     });
 
+    testWidgets('the next account\'s code accepted in the open sheet is written too', (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      harness.onPaid = () => usage.session++; // Signed out while Superwall was told of the first plan.
+      (await sendAndLeave(tester)).complete(success);
+      await tester.pump(const Duration(seconds: 5));
+      expect(harness.paid, [true]);
+      harness.onPaid = null;
+      await tapCode(tester);
+      await submit(tester, success);
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_done')));
+      await settle(tester);
+      expect(harness.paid, [true, true]);
+      expect(harness.popped, isTrue);
+    });
+
+    testWidgets('the next account\'s code that the check finds accepted is written too', (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      harness.onPaid = () => usage.session++; // Signed out while Superwall was told of the first plan.
+      (await sendAndLeave(tester)).complete(success);
+      await tester.pump(const Duration(seconds: 5));
+      expect(harness.paid, [true]);
+      harness.onPaid = null;
+      prepaidCodeRedeemer = (_) async => success;
+      usage.addPendingCode('OMI-NEXT-CODE');
+      await settle(tester);
+      expect(harness.paid, [true, true]);
+      expect(harness.popped, isTrue);
+    });
+
     for (final timedOut in [false, true]) {
       testWidgets(
           'an earlier account\'s status write that ${timedOut ? 'ran out of time' : 'finished'} does not close the paywall of the next one',

@@ -184,8 +184,8 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
   Timer? _boughtTimer;
 
   /// The account whose code from this offer worked, and the one whose answer was lost: there only the plan can tell.
-  int? _redeemedSession;
-  int? _unansweredSession;
+  CodeAccount? _redeemedBy;
+  CodeAccount? _unansweredBy;
   Future<void>? _paidWrite;
   AppLifecycleListener? _codeLifecycle;
   bool _checkingCode = false;
@@ -204,10 +204,10 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
 
   /// A code sent from this offer made its account Pro: nothing more is sold here and the offer closes.
   bool _proByCode(UsageProvider usage) {
-    final session = usage.accountSessionGeneration;
-    if (session == _redeemedSession) return true;
+    final account = usage.codeAccount;
+    if (account == _redeemedBy) return true;
     final subscription = usage.subscription?.subscription;
-    return session == _unansweredSession &&
+    return account == _unansweredBy &&
         subscription?.plan.isPaid == true &&
         subscription?.status == SubscriptionStatus.active;
   }
@@ -351,13 +351,13 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
   Future<void> _redeemCode() async {
     final usage = context.read<UsageProvider>();
     if (_locked || _closed || !_presented || !_codeEntry || !usage.canRedeemPrepaidCode) return;
-    final session = usage.accountSessionGeneration;
+    final account = usage.codeAccount;
     setState(() => _busy = true);
     _paidWrite = null; // An earlier account's write says nothing about this one.
     // From here on the plan is read now and each time the app comes back, also under the open sheet.
     void unanswered() {
       if (!mounted) return;
-      _unansweredSession = session;
+      _unansweredBy = account;
       _codeLifecycle ??= AppLifecycleListener(onResume: _rereadPlan);
       _rereadPlan();
     }
@@ -366,7 +366,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     try {
       unknown = await showPrepaidCodeSheet(context, onUnanswered: unanswered, onRedeemed: () {
         if (!mounted) return;
-        setState(() => _redeemedSession = session);
+        setState(() => _redeemedBy = account);
       });
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -377,7 +377,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
   /// The answer to a sent code is lost or late: the plan says whether it worked.
   void _rereadPlan() {
     final usage = context.read<UsageProvider>();
-    if (_closed || usage.accountSessionGeneration != _unansweredSession) return;
+    if (_closed || usage.codeAccount != _unansweredBy) return;
     unawaited(usage.fetchSubscription(fresh: true));
   }
 
@@ -387,12 +387,15 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     if (!mounted || _checkingCode || _closed || _locked || !usage.codePending) return;
     if (ModalRoute.of(context)?.isCurrent != true) return;
     _checkingCode = true;
-    final session = usage.accountSessionGeneration;
+    final account = usage.codeAccount;
     final result = await CodeCheckPage.open(context, usage, overSuperwall: true);
     _checkingCode = false;
     if (!mounted || _closed) return;
-    if (session == usage.accountSessionGeneration) {
-      if (result == CodeCheckResult.pro) _redeemedSession = session;
+    if (account == usage.codeAccount) {
+      if (result == CodeCheckResult.pro) {
+        _paidWrite = null; // As in [_redeemCode].
+        _redeemedBy = account;
+      }
       if (result == CodeCheckResult.left) return _onFinished(SuperwallPaywallFinish.declined);
     }
     setState(() {});
