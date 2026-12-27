@@ -782,10 +782,10 @@ def test_new_wake_before_due_commit_can_take_over_after_lease(env, lease_busy):
 
 
 @pytest.mark.parametrize('lead', [1, 1 + renewal.HOP])
-def test_early_wake_cannot_acknowledge_its_own_duplicate(env, monkeypatch, lead):
+def test_early_wake_cannot_acknowledge_its_own_duplicate(env, lead):
     enroll(env)
     env.now = END - lead
-    monkeypatch.setattr(renewal.cloud_tasks, 'enqueue_named_task', Mock(return_value=False))
+    renewal._schedule(UID, SID, END, END)
     with pytest.raises(HTTPException) as exc:
         asyncio.run(renewal.reconcile(UID, SID, END, due=END))
     assert exc.value.status_code == 503 and not env.provider.called

@@ -133,8 +133,10 @@ def env(monkeypatch):
     def schedule(queue, url, name, payload, *, audience, schedule_at, timeout):
         assert queue == 'synthetic' and audience == url and timeout == 1
         assert not any(value in name for value in (UID, SID, CUSTOMER))
+        created = name not in e.tasks
         e.tasks.setdefault(name, (schedule_at, payload))
         e.now += e.enqueue_delay
+        return created
 
     monkeypatch.setattr(renewal.cloud_tasks, 'enqueue_named_task', schedule)
     return e

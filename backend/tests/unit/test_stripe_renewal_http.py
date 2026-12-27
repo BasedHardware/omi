@@ -103,7 +103,6 @@ def test_cancel_intent_during_stripe_failure_ends_only_temporary_access(env, mon
     enroll(env)
     wake(env)
     before = deepcopy(env.user)
-    monkeypatch.setattr(users, 'stripe_renewal_state', lambda uid: {})
     monkeypatch.setattr(stripe.Subscription, 'retrieve', Mock(side_effect=stripe.APIConnectionError('lost')))
     app = FastAPI()
     app.include_router(payment.router)
@@ -135,15 +134,15 @@ def test_webhook_retry_after_ambiguous_task_create_reuses_the_name(env, monkeypa
     schedule = renewal.cloud_tasks.enqueue_named_task
 
     def ambiguous(*args, **kwargs):
-        schedule(*args, **kwargs)
-        raise TimeoutError
+        if schedule(*args, **kwargs):
+            raise TimeoutError
+        return False
 
     app = FastAPI()
     app.include_router(payment.router)
     with TestClient(app) as client:
         monkeypatch.setattr(renewal.cloud_tasks, 'enqueue_named_task', ambiguous)
         assert post_event(client, 'invoice.paid', invoice(live())).status_code == 503
-        monkeypatch.setattr(renewal.cloud_tasks, 'enqueue_named_task', schedule)
         assert post_event(client, 'invoice.paid', invoice(live())).status_code == 200
     assert len(env.tasks) == 1
     assert not env.db.rows[PROOF].get('failed_at')
@@ -202,24 +201,25 @@ def test_optional_receipt_rpc_deadline_keeps_paid_repair_in_same_get(env, monkey
     for module in (receipts, stripe_checkout):
         monkeypatch.setattr(module, 'get_data_plane_firestore_client', lambda: db)
 
+    active = live(END)
+    active['latest_invoice'].update(status='draft', paid=False, charge=None, amount_paid=0, amount_remaining=100)
+
     def repair(*args, **kwargs):
         budget = request_read_budget.get()
         budget.check()
         repaired.append(args[-1])
-        return SimpleNamespace(to_dict=lambda: live(END))
+        return SimpleNamespace(to_dict=lambda: active)
 
     def save(uid, row, customer):
         env.user['subscription'] = row.model_dump()
 
-    def defer(sid):
+    def retrieve(sid):
         probes.append((sid, request_read_budget.get().route))
-        return 'deferred', None
+        return active
 
-    monkeypatch.setattr(renewal, '_probe', defer)
-    monkeypatch.setattr(subscription.stripe_uid_heal, 'stripe_binding_guard', lambda uid: False)
+    env.provider.side_effect = retrieve
     monkeypatch.setattr(subscription, 'stripe_read', repair)
     monkeypatch.setattr(subscription, '_persist_reconciled_subscription', save)
-    monkeypatch.setattr(screen_vector_entitlements, 'needs_billed_identity', lambda *a, **kw: False)
     with TestClient(_app(monkeypatch)) as client:
         response = client.get(
             '/v1/users/me/subscription',
@@ -230,7 +230,7 @@ def test_optional_receipt_rpc_deadline_keeps_paid_repair_in_same_get(env, monkey
     else:
         assert attempts and not probes
     assert response.status_code == 200, response.text
-    assert repaired == [SID] and not env.provider.called
+    assert repaired == [SID]
     assert response.json()['subscription']['current_period_end'] == END + MONTH
     assert response.json()['subscription']['plan'] == 'plus'
     assert all(0 < kw['timeout'] <= 1 and kw['retry'] in (None, FIRESTORE_NO_RETRY) for kw in attempts)
