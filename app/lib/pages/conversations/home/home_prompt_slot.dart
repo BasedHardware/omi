@@ -13,6 +13,9 @@ import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
+import 'package:omi/pages/settings/settings_search_index.dart';
+import 'package:omi/services/notifications/audio_cleanup_notice.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
@@ -248,7 +251,9 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
   @override
   Widget build(BuildContext context) {
     // The phone-only card also follows the capture monitor, on-device transcription and its snooze.
-    return ListenableBuilder(listenable: phoneOnlyAlertListenable, builder: (context, _) => _buildSlot(context));
+    return ListenableBuilder(
+        listenable: Listenable.merge([phoneOnlyAlertListenable, AudioCleanupNotice.instance.pending]),
+        builder: (context, _) => _buildSlot(context));
   }
 
   Widget _buildSlot(BuildContext context) {
@@ -313,6 +318,32 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
       setState(() => setup.answerGuide(guide));
     }
 
+    final notice = AudioCleanupNotice.instance;
+    if (notice.pending.value == uid &&
+        uid.isNotEmpty &&
+        prompt != HomePrompt.payment &&
+        prompt != HomePrompt.monthlyMove &&
+        prompt != HomePrompt.phoneOnly) {
+      return HomeRowRenderObserver(
+        shouldObserve: () => homeActive && onTop,
+        onComposited: () => WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              (ModalRoute.of(context)?.isCurrent ?? true) &&
+              (context.read<HomeProvider?>()?.selectedIndex ?? HomeProvider.homeTab) == HomeProvider.homeTab) {
+            unawaited(notice.painted(uid));
+          }
+        }),
+        child: HomeRowShell(
+          key: const ValueKey('home-audio-cleanup'),
+          title: context.l10n.autoRemoveSyncedCopiesTitle,
+          titleMaxLines: 3,
+          subtitle: context.l10n.audioCleanupTomorrow,
+          subtitleMaxLines: 12,
+          trailing: HomeRowShell.chevron(),
+          onTap: () => openSettingsDestination(context, SettingsDestination.offlineSync),
+        ),
+      );
+    }
     return switch (prompt) {
       HomePrompt.payment => const PaymentIssueRow(),
       HomePrompt.monthlyMove => MonthlyMoveRow(move: moved!, onAnswered: () => setState(() {})),

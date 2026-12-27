@@ -13328,6 +13328,34 @@
     "@captureStarting": {
         "description": "Home live capture card, line 1: the phone microphone recording is starting and audio is not flowing yet."
     },
+    "audioCleanupTomorrow": "Synced copies may be removed from this phone in 24 hours, or sooner if recording needs space.",
+    "@audioCleanupTomorrow": {
+        "description": "Warning shown at least one day before routine cleanup of synced recording copies."
+    },
+    "phoneStorageAlmostFull": "Phone storage low",
+    "@phoneStorageAlmostFull": {
+        "description": "Low phone space notification title"
+    },
+    "phoneStorageAlmostFullBody": "Free up space to keep recording.",
+    "@phoneStorageAlmostFullBody": {
+        "description": "Low phone space notification body"
+    },
+    "phoneOnlyCannotSave": "Can't save audio on this phone.",
+    "@phoneOnlyCannotSave": {
+        "description": "Home card title when phone storage refuses an audio write. Live streaming may continue."
+    },
+    "phoneOnlyFreeSpace": "Free up space.",
+    "@phoneOnlyFreeSpace": {
+        "description": "Home card advice after a storage refusal. This card does not delete recordings."
+    },
+    "phoneStorageCannotSave": "Omi can’t save audio",
+    "@phoneStorageCannotSave": {
+        "description": "Current capture cannot save audio because phone space is low"
+    },
+    "phoneStorageCannotSaveBody": "Free up space on your phone.",
+    "@phoneStorageCannotSaveBody": {
+        "description": "Current capture cannot save audio because phone space is low"
+    },
     "capturePhoneStorageFull": "Phone storage full",
     "@capturePhoneStorageFull": {
         "description": "Transcribe Later card, line 2 after the timer: recording paused because the phone is out of storage."
@@ -17880,9 +17908,9 @@
     "@syncHealthAlerts": {
         "description": "Device Settings toggle title: stall alerts for the paired pendant"
     },
-    "syncHealthAlertsDescription": "Alert if Omi hasn't synced recordings for over a day",
+    "syncHealthAlertsDescription": "Warn me about low phone storage or recordings that stop syncing.",
     "@syncHealthAlertsDescription": {
-        "description": "Device Settings toggle subtitle under Sync Health Alerts"
+        "description": "Explain recording and phone storage alerts."
     },
     "syncStallAlertTitle": "Omi Not Syncing",
     "@syncStallAlertTitle": {

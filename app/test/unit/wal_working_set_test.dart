@@ -1,3 +1,5 @@
+import 'package:omi/services/notifications/audio_cleanup_notice.dart';
+import '../support/cleanup_warning_fixture.dart';
 import '../support/wait_for_condition.dart';
 import '../support/wal_audio_proof.dart';
 // SCA-6336 PR 2: while wal_index.sqlite is the index, the phone ledger keeps
@@ -31,6 +33,7 @@ import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/wal_cleanup_worker.dart' show WalCleanupResult;
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -58,9 +61,9 @@ class _Listener implements IWalSyncListener {
 
 class _NoTimer implements Timer {
   @override
-  void cancel() {}
+  void cancel() => isActive = false;
   @override
-  bool get isActive => true;
+  bool isActive = true;
   @override
   int get tick => 0;
 }
@@ -104,6 +107,9 @@ int _slowColdSummary(List<Wal> rows) {
 }
 
 void main() {
+  setUp(() {
+    AudioCleanupNotice.instance = PreviouslyWarned();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
   final ledgers = <LocalWalSyncImpl>[];
@@ -564,6 +570,52 @@ void main() {
     expect(sync.hasColdHistory, isTrue);
     expect(store((s) => s.rowCount), synced + active, reason: 'boot writes nothing and loses nothing');
   });
+
+  for (final mode in ['JSON', 'worker off', 'length override']) {
+    test('blocked write uses local file lengths with $mode', () async {
+      final data = Uint8List(2048);
+      final epoch = _sweepDay.millisecondsSinceEpoch ~/ 1000;
+      final row = _row(1)
+        ..timerStart = epoch - 3 * 86400
+        ..syncedAt = epoch - 2 * 86400
+        ..custodyDigest = confirmedDigest(data);
+      if (mode == 'JSON') {
+        walSqliteStoreOverride = false;
+        await WalFileManager.resetIndexStoreForTesting();
+        await WalFileManager.init();
+        await WalFileManager.saveWals([row]);
+        expect(WalFileManager.sqliteIndexActive, isFalse);
+      } else {
+        await seed([row]);
+      }
+      File('${dir.path}/${row.filePath}').writeAsBytesSync(data);
+      var probes = 0;
+      WalFileManager.sqliteWorkerForTesting.onRequestForTesting = (request) {
+        if ((request as List).first == WalSqliteOp.cleanupLengths.index) probes++;
+      };
+      addTearDown(() => WalFileManager.sqliteWorkerForTesting.onRequestForTesting = null);
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => _sweepDay,
+          periodic: (_, __) => _NoTimer(),
+          workerMutationsOff: () => mode == 'worker off',
+          walFileLength: mode == 'length override' ? (_) async => data.length : null,
+          freeDiskBytes: () async => minFreeDiskReserveBytes - 1);
+      ledgers.add(sync);
+      sync.start();
+      await sync.walReady;
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil()
+        ..localAudioRetention = 'recent'
+        ..unlimitedLocalStorageEnabled = false;
+      await sync.onAudioCodecChanged(BleAudioCodec.opus);
+      sync.setDeviceInfo('omi-1', 'Omi');
+      sync.onFrameCaptured(WalFrame(payload: [1, 2], syncKey: FrameSyncKey.fromIndex(1)));
+      await expectLater(sync.sealForRouteChange(), throwsStateError);
+      await sync.retentionSweepInFlightForTesting;
+      expect(probes, 0);
+      expect(onDisk(row), isFalse);
+    });
+  }
 
   group('history consumers reach cold rows', () {
     setUp(() => WalFileManager.warmTerminalRows = 10);
@@ -1466,6 +1518,185 @@ void main() {
   });
 
   // #28815's existing-install retention reclaims rows outside the working set straight in SQLite.
+  for (final policy in ['recent', 'legacy', 'upgrade']) {
+    test('automatic cleanup waits a full day after warning, $policy', () async {
+      var now = _sweepDay;
+      var posts = 0;
+      final row = _row(1);
+      await seed([row], files: true);
+      final sync = await startLedger(now: () => now, existingRetentionOff: () async => policy != 'upgrade');
+      AudioCleanupNotice.instance = AudioCleanupNotice(
+        now: () => now,
+        lifecycle: () => AppLifecycleState.paused,
+        post: (current) async {
+          expect(current(), isTrue);
+          posts++;
+          return true;
+        },
+      );
+      SharedPreferencesUtil()
+        ..unlimitedLocalStorageEnabled = false
+        ..localAudioRetention = policy == 'recent' ? 'recent' : ''
+        ..autoRemoveSyncedCopies = true;
+      await sync.applySyncedCopyRetention();
+      await pumpEventQueue();
+      expect(posts, 1);
+      expect(onDisk(row), isTrue);
+      now = now.add(const Duration(hours: 23, minutes: 59));
+      await SharedPreferencesUtil.reload();
+      await sync.applySyncedCopyRetention();
+      expect(onDisk(row), isTrue);
+      now = now.add(const Duration(minutes: 1));
+      await sync.applySyncedCopyRetention();
+      expect(onDisk(row), isFalse);
+      expect(posts, 1);
+    });
+  }
+
+  for (final policy in ['recent', 'legacy', 'upgrade']) {
+    for (final (dispatch, shutdown) in [(false, false), (true, false), (false, true), (true, true)]) {
+      test('a stopped recording no longer permits unwarned removal, $policy, dispatch=$dispatch, shutdown=$shutdown',
+          () async {
+        final row = _row(1);
+        await seed([row], files: true);
+        var measured = false, stopped = false;
+        late LocalWalSyncImpl sync;
+        final drain = Completer<void>();
+        Future<void>? stopping;
+        void stopRecording() {
+          if (stopped) return;
+          stopped = true;
+          if (shutdown) {
+            // Let the sweep resume while stop is still waiting to drain the buffer.
+            unawaited(sync.testQueueWalIo(drain.future));
+            stopping = sync.stop();
+          } else {
+            sync.setDeviceInfo(null, null);
+          }
+        }
+
+        sync = await startLedger(
+          now: () => _sweepDay,
+          freeBytes: minFreeDiskReserveBytes - 1,
+          existingRetentionOff: () async {
+            if (!dispatch && policy == 'upgrade' && measured) stopRecording();
+            return policy != 'upgrade';
+          },
+        );
+        await sync.applySyncedCopyRetention();
+        AudioCleanupNotice.instance = AudioCleanupNotice(lifecycle: () => AppLifecycleState.resumed);
+        SharedPreferencesUtil()
+          ..unlimitedLocalStorageEnabled = false
+          ..localAudioRetention = policy == 'recent' ? 'recent' : ''
+          ..autoRemoveSyncedCopies = true;
+        await sync.applySyncedCopyRetention();
+        await sync.onAudioCodecChanged(BleAudioCodec.opus);
+        sync.setDeviceInfo('omi-1', 'Omi');
+        sync.onFrameCaptured(WalFrame(payload: [1, 2], syncKey: FrameSyncKey.fromIndex(1)));
+        WalFileManager.sqliteWorkerForTesting.onRequestForTesting = (request) {
+          final op = (request as List).first;
+          if (op == WalSqliteOp.cleanupLengths.index) measured = true;
+          if (measured && op == (dispatch ? WalSqliteOp.cleanupBatch : WalSqliteOp.cleanupPlan).index) stopRecording();
+        };
+        addTearDown(() => WalFileManager.sqliteWorkerForTesting.onRequestForTesting = null);
+        try {
+          await expectLater(sync.sealForRouteChange(), throwsStateError);
+          await sync.retentionSweepInFlightForTesting;
+          expect(stopped, isTrue, reason: 'stop after measuring the unwarned file');
+          expect(onDisk(row), isTrue);
+          expect(stored(row), isTrue);
+        } finally {
+          drain.complete();
+          await stopping;
+        }
+        if (shutdown) {
+          ledgers.remove(sync);
+          await sync.retentionSweepInFlightForTesting;
+          expect(onDisk(row), isTrue);
+          expect(stored(row), isTrue);
+          expect(sync.requiredFrameSpace(0), minFreeDiskReserveBytes);
+        }
+      });
+    }
+  }
+
+  test('a refused final flush during shutdown cannot authorize unwarned cleanup', () async {
+    final row = _row(1);
+    await seed([row], files: true);
+    final sync = await startLedger(now: () => _sweepDay, freeBytes: minFreeDiskReserveBytes - 1);
+    await sync.applySyncedCopyRetention();
+    AudioCleanupNotice.instance = AudioCleanupNotice(lifecycle: () => AppLifecycleState.resumed);
+    await sync.onAudioCodecChanged(BleAudioCodec.opus);
+    sync.setDeviceInfo('omi-1', 'Omi');
+    sync.onFrameCaptured(WalFrame(payload: [1, 2], syncKey: FrameSyncKey.fromIndex(1)));
+    await expectLater(sync.sealForRouteChange(), throwsStateError);
+    expect(sync.requiredFrameSpace(0), greaterThan(minFreeDiskReserveBytes));
+    SharedPreferencesUtil()
+      ..unlimitedLocalStorageEnabled = false
+      ..localAudioRetention = 'recent';
+    await sync.stop();
+    ledgers.remove(sync);
+    await sync.retentionSweepInFlightForTesting;
+    expect(onDisk(row), isTrue);
+    expect(stored(row), isTrue);
+    expect(sync.requiredFrameSpace(0), minFreeDiskReserveBytes);
+  });
+
+  test('sign-out after the worker unlink reconciles the retired index', () async {
+    final row = _row(1);
+    await seed([row], files: true);
+    final sync = await startLedger(now: () => _sweepDay);
+    await sync.applySyncedCopyRetention();
+    SharedPreferencesUtil()
+      ..unlimitedLocalStorageEnabled = false
+      ..localAudioRetention = 'recent';
+    var retired = false;
+    // Intercept the real SQLite response after deletion but before the
+    // waiting sweep can update the ledger. No timing delay or mock unlink.
+    final removed = await runZoned(() => sync.applySyncedCopyRetention(), zoneSpecification: ZoneSpecification(
+      runUnary: <R, T>(self, parent, zone, R Function(T) run, T value) {
+        if (!retired && value is WalCleanupResult && value.removed.isNotEmpty) {
+          retired = true;
+          expect(onDisk(row), isFalse);
+          sync.clearUserData(ownerUid: _owner);
+        }
+        return parent.runUnary(zone, run, value);
+      },
+    ));
+    expect(retired, isTrue);
+    expect(removed, 1);
+    expect(sync.testRetiredWals, isEmpty);
+    expect(stored(row), isFalse);
+  });
+
+  for (final shortfall in [-1024, 1]) {
+    test('without a warning only reclaim the recording shortfall: $shortfall bytes', () async {
+      final data = Uint8List(2048);
+      final rows = [_row(1), _row(2)];
+      await seed([for (final row in rows) row..custodyDigest = confirmedDigest(data)]);
+      for (final row in rows) {
+        File('${dir.path}/${row.filePath}').writeAsBytesSync(data);
+      }
+      final sync = await startLedger(now: () => _sweepDay, freeBytes: (512 << 20) - shortfall);
+      AudioCleanupNotice.instance = AudioCleanupNotice(lifecycle: () => AppLifecycleState.resumed);
+      SharedPreferencesUtil()
+        ..unlimitedLocalStorageEnabled = false
+        ..localAudioRetention = 'recent';
+      await sync.applySyncedCopyRetention();
+      expect(rows.every(onDisk), isTrue, reason: 'idle phone');
+      await sync.onAudioCodecChanged(BleAudioCodec.opus);
+      sync.setDeviceInfo('omi-1', 'Omi');
+      sync.onFrameCaptured(WalFrame(payload: [1, 2], syncKey: FrameSyncKey.fromIndex(1)));
+      if (shortfall > 0) {
+        await expectLater(sync.sealForRouteChange(), throwsStateError);
+      } else {
+        await sync.sealForRouteChange();
+      }
+      await sync.retentionSweepInFlightForTesting;
+      expect(rows.where(onDisk).length, shortfall > 0 ? 1 : 2);
+    });
+  }
+
   group('confirmed-copy reclaim and cold rows', () {
     setUp(() async {
       WalFileManager.warmTerminalRows = 10;

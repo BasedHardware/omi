@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/core/app_shell.dart';
+import 'package:omi/services/notifications/full_phone_notice.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart' show fcmRegistrationOrderKey;
@@ -65,6 +66,7 @@ const Set<String> kPreferencesKeptOnSignOut = {
 
 /// Clears the preferences store except [kPreferencesKeptOnSignOut] (see there).
 Future<void> clearPreferencesForSignOut() async {
+  FullPhoneNotice.instance.reset();
   await SharedPreferencesUtil().keepPairedDeviceReceipts();
   await SharedPreferencesUtil().clear(keep: kPreferencesKeptOnSignOut);
 }

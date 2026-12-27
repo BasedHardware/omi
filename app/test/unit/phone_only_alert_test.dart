@@ -148,10 +148,14 @@ void main() {
     expect(both.storageUnknown, isFalse);
   });
 
-  test('never while a recording is sending or processing, or on-device transcription works through them', () {
+  test('storage failure outranks uploading, processing and on-device transcription', () {
     final failed = _rec('f', state: LocalRecordingState.failed);
     expect(_alert([failed, _rec('u', state: LocalRecordingState.uploading)]), isNull);
-    expect(_alert([failed, _rec('p', state: LocalRecordingState.processing)], storage: _full), isNull);
+    for (final state in [LocalRecordingState.processing, LocalRecordingState.uploading, LocalRecordingState.pending]) {
+      final rows = [failed, _rec('p', state: state)];
+      expect(_alert(rows, onDevice: true), isNull);
+      expect(_alert(rows, onDevice: true, storage: _full)?.trigger, PhoneOnlyTrigger.storage);
+    }
     expect(_alert([failed, _rec('w', daysOld: 50)], onDevice: true), isNull);
     expect(_alert([failed], onDevice: true), isNotNull, reason: 'nothing waiting for on-device transcription');
   });

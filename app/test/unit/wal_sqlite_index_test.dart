@@ -1,3 +1,5 @@
+import 'package:omi/services/notifications/audio_cleanup_notice.dart';
+import '../support/cleanup_warning_fixture.dart';
 import '../support/wal_audio_proof.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -46,6 +48,9 @@ Wal _row(int n, {String owner = _owner, WalStatus status = WalStatus.miss, Strin
     );
 
 void main() {
+  setUp(() {
+    AudioCleanupNotice.instance = PreviouslyWarned();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
   File file(String name) => File('${dir.path}/$name');

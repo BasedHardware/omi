@@ -16,6 +16,8 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
+import 'package:omi/services/notifications/audio_cleanup_notice.dart';
+import '../support/cleanup_warning_fixture.dart';
 import '../support/custody_test_helpers.dart';
 
 const _mb = 1024 * 1024;
@@ -55,6 +57,9 @@ Wal _proven(Wal wal) => Wal.fromJson({
     });
 
 void main() {
+  setUp(() {
+    AudioCleanupNotice.instance = PreviouslyWarned();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   final recorded = DateTime.utc(2026, 12, 17, 12);
   final uploaded = DateTime.utc(2026, 12, 17, 13);

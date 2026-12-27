@@ -1,3 +1,5 @@
+import 'package:omi/services/notifications/audio_cleanup_notice.dart';
+import '../support/cleanup_warning_fixture.dart';
 import '../support/wal_audio_proof.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -71,6 +73,9 @@ Wal _releasedRow(double daysAgo, int now, {String? evidence, int bytes = 10 * _m
 }
 
 void main() {
+  setUp(() {
+    AudioCleanupNotice.instance = PreviouslyWarned();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory directory;
   late DateTime clock;

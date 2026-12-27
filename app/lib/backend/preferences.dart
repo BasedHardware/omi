@@ -978,7 +978,28 @@ class SharedPreferencesUtil {
   // Defaults to true (kill switch): silent multi-day loss is the failure it exists for.
   bool get syncAlertsEnabled => getBool('syncAlertsEnabled', defaultValue: true);
 
-  set syncAlertsEnabled(bool value) => saveBool('syncAlertsEnabled', value);
+  int _alertWrite = 0;
+  Future<bool> setSyncAlertsEnabled(bool value) async {
+    final revision = ++_alertWrite;
+    final previous = _preferences?.getBool('syncAlertsEnabled');
+    try {
+      if (await saveBool('syncAlertsEnabled', value)) return true;
+    } catch (_) {
+      // SharedPreferences updates its memory cache even when the platform rejects the write.
+    }
+    // An earlier refusal cannot roll back a newer choice on either settings page.
+    if (revision != _alertWrite) return false;
+    try {
+      if (previous == null) {
+        await remove('syncAlertsEnabled');
+      } else {
+        await saveBool('syncAlertsEnabled', previous);
+      }
+    } catch (_) {
+      // The cache now holds the original value even if the platform is still unavailable.
+    }
+    return false;
+  }
 
   // Milliseconds epoch of the last observed sync activity (BLE audio, batch
   // finalized, WAL accepted, pendant connect). 0 = never seen; the watchdog
@@ -2157,6 +2178,11 @@ class SharedPreferencesUtil {
       deviceIdHashKey,
       deviceIdHashPinnedKey,
       _pendantReconnectNudgeLastShownKey,
+      // Alert consent and delivery limits belong to the phone, including during onboarding.
+      'syncAlertsEnabled',
+      'audioCleanupNoticeAttempt',
+      'fullPhoneNoticeAlmostFullAt',
+      'fullPhoneNoticePausedAt',
       AnalyticsChoice.key,
     };
     for (final key in prefs.getKeys().difference(kept).difference(await recordingChoicesToKeep())) {

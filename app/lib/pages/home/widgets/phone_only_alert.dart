@@ -5,10 +5,10 @@
 // - a send failed and trying again can help;
 // - the oldest recording that can still be sent is 45 to 59 days old (the server refuses audio 60
 //   days old or older);
-// - the phone is low on storage and recording paused.
+// - the phone cannot save audio.
 //
-// It never shows while a recording is uploading or processing, or while on-device transcription is
-// working through them. A failed send and a paused recording are problems: the row stays until they
+// A storage failure takes priority even during uploads or processing. Other alerts wait until
+// that work finishes. A failed send and a storage failure are problems: the row stays until they
 // are fixed. Old audio alone is a reminder: swiping the row away, like Remind Me in 3 Days in the
 // sheet, hides it for 3 days unless a new trigger appears, and never past the day before the oldest
 // recording's 60-day limit. Recordings 60 days old or older never bring the row back; the sheet and
@@ -158,10 +158,12 @@ PhoneOnlyAlertState? phoneOnlyAlert({
   CaptureStorageAtRisk? storage,
   PhoneOnlySnooze? snooze,
 }) {
-  // Work in progress is not an alert: sending, processing, or on-device transcription going
-  // through the waiting ones.
-  if (recordings.any((r) => r.isBusy)) return null;
-  if (onDeviceActive && recordings.any((r) => r.state == LocalRecordingState.pending)) return null;
+  // Work on an earlier recording does not protect the one that cannot be saved now.
+  final storageBlocked = storage != null && !storage.isEarlyWarning;
+  if (!storageBlocked) {
+    if (recordings.any((r) => r.isBusy)) return null;
+    if (onDeviceActive && recordings.any((r) => r.state == LocalRecordingState.pending)) return null;
+  }
   // A recording kept for on-device transcription only is never sent, so it never ages out. One 60
   // days old or older can no longer be sent: it never triggers the card or counts in it.
   final kept = [
@@ -178,7 +180,7 @@ PhoneOnlyAlertState? phoneOnlyAlert({
   // Keyed by the episode: a phone that frees space and fills again is a new trigger. The episode
   // start is minted again on launch, so a snoozed card comes back after a restart while recording
   // is still paused, which errs on the side of not losing audio.
-  if (storage != null && !storage.isEarlyWarning) {
+  if (storageBlocked) {
     add(PhoneOnlyTrigger.storage, 'storage:${storage.engagedAt.millisecondsSinceEpoch}');
   }
   for (final r in kept) {
@@ -310,8 +312,8 @@ class _PhoneOnlyAlertCardState extends State<PhoneOnlyAlertCard> {
       PhoneOnlyTrigger.storage => (
           Icons.sd_storage_outlined,
           // A failed free-space read is not a full phone.
-          alert.storageUnknown ? l10n.activityAttentionStorageUnknownTitle : l10n.capturePhoneStorageFull,
-          l10n.phoneOnlyRecordingPaused
+          alert.storageUnknown ? l10n.activityAttentionStorageUnknownTitle : l10n.phoneOnlyCannotSave,
+          alert.storageUnknown ? l10n.phoneOnlyRecordingPaused : l10n.phoneOnlyFreeSpace
         ),
       PhoneOnlyTrigger.aging => (
           Icons.smartphone_rounded,
@@ -328,7 +330,9 @@ class _PhoneOnlyAlertCardState extends State<PhoneOnlyAlertCard> {
       key: const ValueKey('phone_only_alert_card'),
       tile: HomeRowTile(child: Icon(icon, size: 20, color: OmiColors.warning)),
       title: title,
+      titleMaxLines: alert.trigger == PhoneOnlyTrigger.storage ? null : 1,
       subtitle: subtitle,
+      subtitleMaxLines: alert.trigger == PhoneOnlyTrigger.storage ? null : 1,
       semanticsLabel: '$title, $subtitle',
       trailing: HomeRowShell.chevron(),
       onTap: _open,

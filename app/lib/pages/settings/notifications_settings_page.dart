@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/pages/settings/widgets/sync_alerts_toggle.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
@@ -275,6 +276,10 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
     if (picked != null && picked != _dailySummaryHour) await _updateDailySummaryHour(picked);
   }
 
+  Widget _recordingAlerts() => OmiSettingsGroup(children: [
+        SyncAlertsToggle(subtitle: context.l10n.syncHealthAlertsDescription),
+      ]);
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -286,11 +291,14 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
             child: _isLoading
                 ? const NotificationsSettingsLoadingShimmer()
                 : _loadFailed
-                    ? OmiErrorState(
-                        key: const Key('notification_settings_load_failed'),
-                        message: context.l10n.couldNotLoadNotificationSettings,
-                        onRetry: _loadSettings,
-                      )
+                    ? ListView(padding: const EdgeInsets.all(OmiSpacing.md), children: [
+                        _recordingAlerts(),
+                        OmiErrorState(
+                          key: const Key('notification_settings_load_failed'),
+                          message: context.l10n.couldNotLoadNotificationSettings,
+                          onRetry: _loadSettings,
+                        )
+                      ])
                     : ListView(
                         padding: const EdgeInsets.all(OmiSpacing.md),
                         children: [
@@ -301,6 +309,8 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                           _buildFrequencyCard(),
                           const SizedBox(height: OmiSpacing.xxl),
                           _buildDailySummaryGroup(),
+                          const SizedBox(height: OmiSpacing.xxl),
+                          _recordingAlerts(),
                         ],
                       ),
           ),

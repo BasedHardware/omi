@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-full-phone-notices.png",
+      "platform": "mobile-ios",
+      "description": "Both warning texts rendered for comparison in a mock notification layout",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "002-mobile-ios-notifications-settings.png",
+      "platform": "mobile-ios",
+      "description": "Sync Health Alerts in notification settings, rendered by a widget test",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-storage-home.png",
+      "platform": "mobile-ios",
+      "description": "Home storage warning during a recording upload, rendered by a Flutter widget test",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-cleanup-notice.png",
+      "platform": "mobile-ios",
+      "description": "Advance notice on Home when system notifications are off, rendered by a widget test",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
