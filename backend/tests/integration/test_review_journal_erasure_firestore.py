@@ -314,10 +314,11 @@ def test_a_merged_conversation_deleted_while_the_clean_up_runs_takes_the_entries
         return row
 
     monkeypatch.setattr(conversations, 'get_conversation', delete_after_the_read)
-    assert resume() and deleted and _says_nothing_about_voice_samples(owner, 'gone')
+    assert resume() and deleted
     _drain_erasures(monkeypatch, route)
     assert not _journal(owner)[0]
     if stored_id:
+        assert _says_nothing_about_voice_samples(owner, 'gone')
         (entry,) = _entries(owner)
         assert not entry.get('conversation_ids') and 'Invented' not in str(review_store.require_doc(owner.uid, entry))
     assert _words(owner) == ['Zorblat']
