@@ -19,9 +19,31 @@ type Receipts struct {
 	Store *docstore.Store
 }
 
+// ConversationDeleted checks just the claimed row and its marker. Merge
+// selection, folded custody and short-clip policy belong to the claim.
+func (s Receipts) ConversationDeleted(ctx context.Context, g queue.Guarded, id string) (bool, error) {
+	var deleted bool
+	err := s.Store.ReadTenant(ctx, g, func(tx docstore.TenantReadTx) error {
+		pair, err := tx.GetPaths([]string{"conversations", id}, []string{docstore.ConversationTombstones, id})
+		if err != nil {
+			return err
+		}
+		deleted = !pair[0].Exists || pair[1].Exists || docstore.ConversationDeletionFlag(pair[0].Fields)
+		return nil
+	})
+	if err == nil || errors.Is(err, queue.ErrLease) || errors.Is(err, context.Canceled) {
+		return deleted, err
+	}
+	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		return false, storeError(err)
+	}
+	return false, queue.Classify(errors.New("integration: conversation reread failed"), queue.Retry(integrationfanout.CauseStore, 0))
+}
+
 type storedReceipt struct {
-	Delivered bool                       `firestore:"delivered"`
-	Pending   *integrationfanout.Attempt `firestore:"pending,omitempty"`
+	Suppressed bool                       `firestore:"suppressed,omitempty"`
+	Delivered  bool                       `firestore:"delivered"`
+	Pending    *integrationfanout.Attempt `firestore:"pending,omitempty"`
 }
 
 // Read returns the terminal dispositions for a batch and checks the owner fence.
@@ -97,7 +119,9 @@ func readReceipts(tx *docstore.Tx, owner string, ids []integrationfanout.Receipt
 		}
 		if found {
 			disposition := integrationfanout.Rejected
-			if receipt.Delivered {
+			if receipt.Suppressed {
+				disposition = integrationfanout.Suppressed
+			} else if receipt.Delivered {
 				disposition = integrationfanout.Accepted
 			}
 			if a := receipt.Pending; a != nil && (a.Receipt != id || a.Disposition != disposition) {
@@ -112,7 +136,7 @@ func readReceipts(tx *docstore.Tx, owner string, ids []integrationfanout.Receipt
 // Record writes the first terminal disposition and preserves it on replay.
 func (s Receipts) Record(ctx context.Context, g queue.Guarded, attempt integrationfanout.Attempt) error {
 	id, disposition := attempt.Receipt, attempt.Disposition
-	if disposition != integrationfanout.Accepted && disposition != integrationfanout.Rejected {
+	if disposition != integrationfanout.Accepted && disposition != integrationfanout.Rejected && disposition != integrationfanout.Suppressed {
 		return queue.Classify(errors.New("integration: nonterminal receipt"), queue.Fail(integrationfanout.CauseInvalid))
 	}
 	ref, err := receiptRef(g.Tenant(), id)
@@ -124,6 +148,9 @@ func (s Receipts) Record(ctx context.Context, g queue.Guarded, attempt integrati
 		found, getErr := tx.Get(ref, &previous)
 		if getErr != nil || found {
 			return getErr
+		}
+		if disposition == integrationfanout.Suppressed {
+			return tx.Create(ref, storedReceipt{Suppressed: true})
 		}
 		return tx.Create(ref, storedReceipt{Delivered: disposition == integrationfanout.Accepted, Pending: &attempt})
 	})

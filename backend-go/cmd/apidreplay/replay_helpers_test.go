@@ -1,0 +1,130 @@
+package apidreplay
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+)
+
+func replayOwner(t *testing.T, route, id string, raw []byte) (string, []byte, bool) {
+	t.Helper()
+	uid := redistest.Unique(t, caseUID+"-")
+	// Chat IDs, signed continuations, sealed transcripts and the synthetic Firebase identity bind the recorded owner.
+	firebaseRead := strings.HasPrefix(route, "/v1/conversations/") && (strings.HasSuffix(route, "/analytics") || strings.HasSuffix(route, "/share-recipients"))
+	if strings.HasPrefix(id, "chat-data-") || firebaseRead || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
+		id == "owner-people-people-encrypted-assignment" {
+		uid = caseUID
+	}
+	// Task receipt IDs are derived from the exact synthetic owner.
+	if taskCase(id) {
+		uid = "uid-test-tasks"
+	}
+	raw = renameOwner(raw, uid)
+	if strings.HasPrefix(route, "/v1/conversations/") && strings.HasSuffix(route, "/title") {
+		job := func(id string) string { return hashHex("search-index\x00" + id + "\x00note-" + id)[:40] }
+		raw = bytes.ReplaceAll(raw, []byte(job(caseUID)), []byte(job(uid)))
+	}
+	return uid, raw, firebaseRead
+}
+
+func replayRedis(t *testing.T, rdb *redisx.Client, c parityCase) *redisx.Client {
+	t.Helper()
+	var err error
+	// Python's Redis is down for the request: every component the request reaches gets a
+	// client for a closed port. Seeding and reading the test Redis still use rdb.
+	served := rdb
+	if c.Given.RedisDown {
+		if served, err = redisx.New(redisx.Config{Addr: "127.0.0.1:1"}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if closeErr := served.Close(); closeErr != nil {
+				t.Log(closeErr)
+			}
+		})
+	}
+	return served
+}
+
+func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid string, c parityCase) {
+	t.Helper()
+	ctx := t.Context()
+	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
+	if strings.HasPrefix(c.ID, "chat-data-save-") {
+		reserveChatMarker(t, rdb, c)
+	}
+	for key, value := range c.Given.Redis {
+		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
+			t.Fatal(setErr)
+		}
+	}
+	// Fair-use scores are strings. seedSpeech seeds and checks those counters.
+	if len(c.Given.RedisZSets) == 0 || strings.HasPrefix(c.ID, "fair-use-") {
+		return
+	}
+	var sets map[string]map[string]int
+	if err := json.Unmarshal(c.Given.RedisZSets, &sets); err != nil {
+		t.Fatal(err)
+	}
+	for key, set := range sets {
+		for member, score := range set {
+			if _, setErr := rdb.Do(ctx, "ZADD", key, strconv.Itoa(score), member); setErr != nil {
+				t.Fatal(setErr)
+			}
+		}
+	}
+}
+
+func configureProviders(t *testing.T, e env, c parityCase, uid string, raw []byte) {
+	t.Helper()
+	if strings.HasPrefix(c.ID, "convwrite-") {
+		for _, key := range []string{"TYPESENSE_HOST", "FIREBASE_AUTH_EMULATOR_HOST"} {
+			if e.Variables[key] == "127.0.0.1" {
+				e.Variables[key] = providerOrigin(t, uid, raw)
+			}
+		}
+	}
+}
+
+func seedPublicMemories(t *testing.T, rdb *redisx.Client, uid string, c parityCase, redisBefore map[string]any) {
+	t.Helper()
+	ctx := t.Context()
+	if strings.HasPrefix(c.ID, "convwrite-") {
+		t.Cleanup(func() {
+			if _, e := rdb.Do(context.WithoutCancel(ctx), "SREM", "public-memories", "note-"+uid); e != nil {
+				t.Error(e)
+			}
+		})
+		for _, id := range c.Given.RedisSets["public-memories"] {
+			if id != "note-"+uid {
+				t.Fatal("expected a replay-scoped conversation")
+			}
+			if _, e := rdb.Do(ctx, "SADD", "public-memories", id); e != nil {
+				t.Fatal(e)
+			}
+		}
+		publicHint(t, ctx, rdb, uid, redisBefore)
+	}
+}
+
+func checkReplayResponse(t *testing.T, got *httptest.ResponseRecorder, want *outcome, in window) {
+	t.Helper()
+	if got.Code != want.Status {
+		t.Errorf("status %d, Python %d", got.Code, want.Status)
+	}
+	for name, value := range want.Headers {
+		if g := got.Header().Get(name); g != value {
+			t.Errorf("header %s: %q, Python %q", name, g, value)
+		}
+	}
+	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
+		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
+	}
+}

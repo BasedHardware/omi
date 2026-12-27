@@ -8,6 +8,10 @@ Listen registers writers before intake. Manual merges keep their existing behavi
 [Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
 Privacy deletion remains independent.
 
+For [merged speech](changes/2026-12-27-merged-speech.md), each `external_data.merge_metadata.source_details`
+entry stores `speech` as `ordinary`, `v3`, or a flat list of the prior merge's original entries. A leaf's
+`via` names intervening merged ids for deletion checks. Missing provenance grants no transcript coverage.
+
 ## Conditional owner deletion
 
 The Python owner route `DELETE /v1/conversations/{conversation_id}` accepts one optional
@@ -74,6 +78,15 @@ a missing receipt both leave `end_tail_pending` on the recording.
 A request with no checkpoint or lane `none` takes the existing Finish path. Set
 `END_CHECKPOINT_ENABLED=false` to disable checkpoint handling.
 See the [wire contract](changes/2026-11-30-end-checkpoint.md).
+
+For ordinary Python live recordings, new words during processing advance
+`sync_content_revision` in the transcript write. The finalizer uses the existing
+[bounded replay](sync-and-recovery.md#sync-overlap-visibility-and-revision-fenced-finalization).
+Inline Finish reloads a changed admission snapshot by ID and retries one lost save.
+Eligible words after completion commit a single coalesced notes refresh with the
+transcript. A checkpoint restricts that refresh to speech starting before the cut.
+The [refresh budget](changes/2026-12-26-live-transcript-revision.md) delays notes
+when speech continues. Transcript writes remain immediate.
 
 ## Summary vectors during durable finalization
 

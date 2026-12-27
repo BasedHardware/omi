@@ -682,7 +682,7 @@ def _projection_bind_report() -> dict[str, bool]:
     return {'submitted_projection_bound': False}
 
 
-def _carry_projection_bind_report(extra_updates: dict[str, Any]) -> dict[str, bool]:
+def _carry_projection_bind_report(extra_updates: dict[str, Any]) -> dict[str, Any]:
     """Attach an out-parameter the transactional bind fills. Never persisted."""
     report = _projection_bind_report()
     extra_updates[_CLIENT_PROCESSING_BIND_REPORT_KEY] = report
@@ -940,12 +940,6 @@ def process_in_progress_conversation(
 
     conversation = deserialize_conversation(conversation)
 
-    # Inject calendar context if provided
-    if request and request.calendar_meeting_context:
-        if not conversation.external_data:
-            conversation.external_data = {}
-        conversation.external_data['calendar_meeting_context'] = request.calendar_meeting_context.model_dump()
-
     client_projection = _accepted_client_projection(
         request.client_processing if request is not None else None,
         getattr(conversation, 'transcript_segments', None),
@@ -973,13 +967,10 @@ def process_in_progress_conversation(
 
     # Bind projection plus status in the admission CAS; failures retain in_progress.
     # Losing requests only late-bind to the latest digest, never structured output.
-    extra_updates = client_processing_mutation(client_projection) if client_projection is not None else None
-    bind_report = _projection_bind_report()
-    if extra_updates is None:
-        admitted = lifecycle_service.admit_processing(uid, conversation.id)
-    else:
-        bind_report = _carry_projection_bind_report(extra_updates)
-        admitted = lifecycle_service.admit_processing(uid, conversation.id, extra_updates=extra_updates)
+    extra_updates = client_processing_mutation(client_projection) if client_projection is not None else {}
+    bind_report = _carry_projection_bind_report(extra_updates)
+    bind_report['source_updated_at'] = conversation.updated_at
+    admitted = lifecycle_service.admit_processing(uid, conversation.id, extra_updates=extra_updates)
     if not admitted:
         latest = _get_valid_conversation_by_id(uid, conversation.id, allow_recording=True)
         latest_conversation = deserialize_conversation(latest)
@@ -1014,24 +1005,51 @@ def process_in_progress_conversation(
         nonlocal derived_effects_disposition
         derived_effects_disposition = current
 
-    # This synchronous path has no durable job for the reconciler to replay, so
-    # a processing failure must return the admission to in_progress — otherwise
-    # the conversation is stranded on "processing" forever and the client shows
-    # a stuck Processing card it can never resolve.
-    # An End the owner asked for, like the finalizer's CLIENT_FINALIZE job: 45 s, and a labels run if it times out.
-    with lifecycle_service.processing_admission_guard(uid, conversation.id), speaker_budget.path('end'):
-        conversation = process_conversation(
-            uid,
-            conversation.language,
-            conversation,
-            persistence_observer=record_persistence,
-            derived_effects_disposition_observer=record_derived_effects_disposition,
-            client_projection=client_projection,
-            trigger=ProcessingTrigger.CLIENT_FINALIZE,
+    conversation_id = conversation.id
+    geolocation = conversation.geolocation
+
+    def read_claimed_source() -> tuple[Conversation, bool]:
+        latest = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
+        row = deserialize_conversation(latest)
+        owned = (
+            row.status == ConversationStatus.processing and not row.discarded and not latest.get('finalization_job_id')
         )
-    if not persisted:
-        latest = _get_valid_conversation_by_id(uid, conversation.id, allow_recording=True)
-        return CreateConversationResponse(conversation=deserialize_conversation(latest), messages=[])
+        return row, owned
+
+    # An inline request (including BYOK) has no durable job. Keep any re-read
+    # inside the rollback guard so a failure leaves Finish retryable.
+    with lifecycle_service.processing_admission_guard(uid, conversation_id), speaker_budget.path('end'):
+        if bind_report.get('source_changed'):
+            conversation, owned = read_claimed_source()
+            if not owned:
+                return CreateConversationResponse(conversation=conversation, messages=[])
+            client_projection = None  # The current row already carries any still-bound projection.
+        for attempt in range(2):
+            conversation.geolocation = geolocation
+            if request and request.calendar_meeting_context:
+                conversation.external_data = {
+                    **(conversation.external_data or {}),
+                    'calendar_meeting_context': request.calendar_meeting_context.model_dump(),
+                }
+            revision = conversation.sync_content_revision or 0
+            derived_effects_disposition = DerivedEffectsDisposition.RUN
+            conversation = process_conversation(
+                uid,
+                conversation.language,
+                conversation,
+                persistence_observer=record_persistence,
+                derived_effects_disposition_observer=record_derived_effects_disposition,
+                client_projection=client_projection,
+                trigger=ProcessingTrigger.CLIENT_FINALIZE,
+            )
+            if persisted:
+                break
+            conversation, owned = read_claimed_source()
+            if not owned or (conversation.sync_content_revision or 0) <= revision:
+                return CreateConversationResponse(conversation=conversation, messages=[])
+            if attempt:
+                raise HTTPException(status_code=503, detail='Transcript is still arriving. Please retry Finish.')
+            client_projection = None
     # A terminal free-tier minimum persists successfully but must not fan out
     # apps/webhooks — the same decision the durable finalizer already honours
     # via derived_effects_disposition_observer (section 1.7). The conversation
@@ -2645,7 +2663,7 @@ def delete_conversation(
     try:
         deleted = not conditional and conversation_tombstones.is_deleted(uid, conversation_id)
         observed_row = conversations_db.get_conversation_raw_snapshot(
-            uid, conversation_id, field_paths=['id', 'sync_merged_into', 'transcript_corrections_moved_to']
+            uid, conversation_id, field_paths=['id', 'status', 'sync_merged_into', 'transcript_corrections_moved_to']
         )
         if conditional:
             # A concurrent DELETE may have removed the row since a previous negative marker read.
@@ -2694,11 +2712,18 @@ def delete_conversation(
             http_request,
             voice_samples_too,
             expected_exists=observed_row is not None,
+            seen_open=(observed_row or {}).get('status') == 'in_progress',
             asked_again=asked_again,
             condition=condition,
         )
     except conversation_tombstones.DeleteAlreadyAccepted:
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
+    except conversation_tombstones.RecordingInUse:
+        # As for a merged source: the words and audio belong to conversations that are still here.
+        logger.info('event=conversation_delete outcome=recording_in_use')
+        return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
+    except conversation_tombstones.SourcesUndecided as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
     except conversation_tombstones.ConversationRevisionChanged as error:
         raise HTTPException(status_code=412, detail='conversation_revision_changed') from error
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
@@ -2720,6 +2745,7 @@ def _delete_observed_conversation(
     voice_samples_too: bool | None,
     *,
     expected_exists: bool,
+    seen_open: bool,
     asked_again: bool,
     condition: conversation_tombstones.DeleteCondition | None,
 ) -> Response:
@@ -2732,6 +2758,7 @@ def _delete_observed_conversation(
             http_request,
             voice_samples_too,
             expected_exists=expected_exists,
+            seen_open=seen_open,
             condition=condition,
         )
         if held_response is not None:
@@ -2768,6 +2795,7 @@ def _delete_observed_conversation(
                 http_request,
                 voice_samples_too,
                 expected_exists=expected_exists,
+                seen_open=seen_open,
                 condition=condition,
             )
         unfinished = (conversation_tombstones.RecordingCutOwed, conversation_tombstones.SourcesUndecided)
@@ -2783,6 +2811,7 @@ def _delete_observed_conversation(
                     http_request,
                     voice_samples_too,
                     expected_exists=expected_exists,
+                    seen_open=seen_open,
                     condition=condition,
                 )
             held.enter_context(deferred_batch_purges(uid))
@@ -2795,6 +2824,7 @@ def _delete_observed_conversation(
                 memory_service,
                 db_client,
                 expected_exists=expected_exists,
+                seen_open=seen_open,
                 voice_samples_too=voice_samples_too,
                 condition=condition,
             )
@@ -2809,6 +2839,7 @@ def _delete_observed_conversation(
             http_request,
             voice_samples_too,
             expected_exists=expected_exists,
+            seen_open=seen_open,
             condition=condition,
             continuing=True,
         )
@@ -2890,6 +2921,7 @@ def _accept_held_conversation_delete(
     voice_samples_too: Optional[bool],
     *,
     expected_exists: bool = False,
+    seen_open: bool = False,
     condition: conversation_tombstones.DeleteCondition | None = None,
 ) -> Response | None:
     """Hide and retain a held account's conversation and the voices taught from it; erasure waits for release.
@@ -2909,6 +2941,7 @@ def _accept_held_conversation_delete(
         legal_hold_deferred=True,
         arm_erasure=cascade,
         expected_exists=expected_exists,
+        seen_open=seen_open,
         voice_samples_too=voice_samples_too,
         condition=condition,
     )
@@ -2934,6 +2967,7 @@ def _accept_conversation_delete(
     voice_samples_too: Optional[bool],
     *,
     expected_exists: bool = False,
+    seen_open: bool = False,
     condition: conversation_tombstones.DeleteCondition | None = None,
     continuing: bool = False,
 ) -> Response:
@@ -2944,6 +2978,7 @@ def _accept_conversation_delete(
             conversation_id,
             owner_tap=delete_was_tapped(http_request),
             expected_exists=expected_exists,
+            seen_open=seen_open,
             voice_samples_too=voice_samples_too,
             condition=condition,
         )
@@ -3072,6 +3107,7 @@ def _delete_conversation_under_gate(
     *,
     record_event=True,
     expected_exists=False,
+    seen_open=False,
     condition=None,
     voice_samples_too=False,
     audio_source_ids=(),
@@ -3086,6 +3122,7 @@ def _delete_conversation_under_gate(
             conversation_id,
             owner_tap=delete_was_tapped(http_request),
             expected_exists=expected_exists,
+            seen_open=seen_open,
             voice_samples_too=voice_samples_too,
             condition=condition,
             owes=conversation_tombstones.DeleteScope.EVERYTHING,
@@ -3187,6 +3224,7 @@ def _delete_conversation_under_gate(
                 conversation_id,
                 owner_tap=delete_was_tapped(http_request),
                 expected_exists=expected_exists,
+                seen_open=seen_open,
                 voice_samples_too=voice_samples_too,
                 condition=condition,
                 owes=conversation_tombstones.DeleteScope.CONVERSATION,

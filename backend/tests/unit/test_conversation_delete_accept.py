@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import Aborted, InvalidArgument
 
 from database import conversation_batch_purge_jobs as purge_jobs
-from database import conversation_tombstones, legal_holds
+from database import conversation_tombstones, legal_holds, merged_sources
 from database.account_deletion_projection_fence import ACCOUNT_DELETION_COLLECTION
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from routers import conversations
@@ -376,9 +376,17 @@ def test_a_tap_on_a_conversation_that_a_merge_removed_changes_nothing(plane, cas
     assert cascade.erased == [] and _tombstone(plane, 'c1') == marker and 'erases_voice_samples' not in marker
 
 
+@pytest.fixture
+def unlisted(monkeypatch):
+    """No living conversation lists the ID. test_shared_conversation_audio.py runs the real queries."""
+    lookup = MagicMock(return_value=False)
+    monkeypatch.setattr(merged_sources, 'listed_by_a_living', lookup)
+    return lookup
+
+
 @pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])
 @pytest.mark.parametrize('taught', [True, False])
-@pytest.mark.usefixtures('stored_rows')
+@pytest.mark.usefixtures('stored_rows', 'unlisted')
 def test_a_row_that_a_merge_took_over_keeps_its_voices(plane, cascade, monkeypatch, road, taught):
     """A merge by hand removes its sources and leaves no marker. An old list on a phone still shows them."""
     plane.docs.pop(_conversation_path('c1'))
@@ -394,11 +402,12 @@ def test_a_row_that_a_merge_took_over_keeps_its_voices(plane, cascade, monkeypat
 
 
 @pytest.mark.usefixtures('stored_rows')
-def test_a_delete_waits_if_it_cannot_tell_whether_a_merge_took_the_row_over(plane, cascade, monkeypatch):
+def test_a_delete_waits_if_it_cannot_tell_whether_a_merge_took_the_row_over(plane, cascade, monkeypatch, unlisted):
     plane.docs.pop(_conversation_path('c1'))
     monkeypatch.setattr(conversations, 'has_voice_samples_taught_from', MagicMock(side_effect=ConnectionError))
     assert _accept_behind_peer(cascade).status_code == 503
     assert _tombstone(plane, 'c1') is None and cascade.erased == []
+    unlisted.assert_not_called()  # the merge check refused, before the lookup
 
 
 @pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])

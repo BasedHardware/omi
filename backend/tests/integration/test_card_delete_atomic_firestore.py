@@ -174,8 +174,11 @@ def test_only_the_first_committed_owner_delete_counts(monkeypatch, cards, route,
 def test_an_aborted_attempt_never_counts_and_the_commit_counts_once(monkeypatch, cards, path):
     counts = [metrics.OWNER_DELETE_AGE.labels(key)._value for key in 'ROU']
     before = sum(c.get() for c in counts)
+    observe = MagicMock(wraps=metrics.observe_owner_delete_age)
+    monkeypatch.setattr(metrics, 'observe_owner_delete_age', observe)
     commit = firestore.Transaction._commit
     attempts = []
+    revised = []
 
     def lose_first(self):
         if any('deleted_conversations' in write.update.name for write in self._write_pbs):
@@ -183,12 +186,54 @@ def test_an_aborted_attempt_never_counts_and_the_commit_counts_once(monkeypatch,
             attempts.append(True)
             if len(attempts) == 1:
                 self._rollback()
+                revised.append(_rows(cards).document('gone').update({'title': 'changed'}).update_time)
                 raise Aborted('synthetic contention')
         return commit(self)
 
     _replace_commit(monkeypatch, lose_first)
     path(cards.uid, 'gone', owner_tap=True)
     assert len(attempts) == 2 and sum(c.get() for c in counts) == before + 1
+    observe.assert_called_once()
+    assert observe.call_args.args[0].update_time == revised[0]
+
+
+@pytest.mark.parametrize('queued', [False, True])
+@pytest.mark.parametrize('in_use', [True, False], ids=['RecordingInUse', 'SourcesUndecided'])
+def test_owner_delete_refused_on_retry_never_counts(monkeypatch, plane, route, queued, in_use):  # noqa: F811
+    """The first attempt can delete. After contention the recording is in use or unverifiable."""
+    monkeypatch.setattr(route.routes, 'accepts_conversation_deletes', lambda: queued)
+    if queued:
+        _busy(monkeypatch, route)
+    recording = _rows(plane).document('rec')
+    recording.set({'id': 'rec', 'recording': True, 'status': 'completed', 'claims': []})
+    counts = [metrics.OWNER_DELETE_AGE.labels(key)._value for key in 'ROU']
+    before = [c.get() for c in counts]
+    commit = firestore.Transaction._commit
+    interrupted = []
+
+    def lose_first(self):
+        if not interrupted and any('deleted_conversations' in write.update.name for write in self._write_pbs):
+            self._rollback()
+            if in_use:
+                _rows(plane).document('other').set(_card('other', 0, 60))
+            else:
+                recording.update({'claims': [{}]})
+            interrupted.append(recording.get().update_time)
+            raise Aborted('another commit came first')
+        return commit(self)
+
+    _replace_commit(monkeypatch, lose_first)
+    with TestClient(route.app) as client:
+        for _ in range(2):  # The transaction retry, then a fresh request that is refused immediately.
+            response = client.delete('/v1/conversations/rec?cascade=true', headers={'X-Delete-Intent': 'person'})
+            if in_use:
+                assert response.status_code == 204 and response.headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+            else:
+                assert response.status_code == 503 and 'please retry' in response.text
+            assert interrupted == [recording.get().update_time]
+            assert not _mark(plane, 'rec').exists
+            assert not jobs.erasure_job_ref(plane.client, plane.uid, 'rec').get().exists
+            assert [c.get() for c in counts] == before
 
 
 def test_a_delete_cuts_the_recording_in_the_commit_of_its_mark(cards):

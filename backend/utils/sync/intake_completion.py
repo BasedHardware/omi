@@ -247,7 +247,9 @@ def complete_sync_intake(
     conversation_id = assigned['id']
     with lock:
         if not repeat_only and owes_tail(assigned):
-            response.setdefault('_end_tails', set()).add(conversation_id)
+            from utils.enrichment import tail_refresh
+
+            response.setdefault('_end_tails', {})[conversation_id] = tail_refresh.metadata(assigned)
             response.setdefault('_merged', {})[conversation_id] = language
         if not repeat_only:
             response['new_memories' if created else 'updated_memories'].add(conversation_id)

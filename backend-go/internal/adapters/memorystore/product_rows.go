@@ -133,7 +133,14 @@ func (s *Product) listLegacy(w *listWalk, at memoryPoint, f fields) (productRow,
 	if uid, exists := f["uid"]; exists && uid != w.uid {
 		return nil, nil
 	}
-	if !indexVisible(f) {
+	if f["invalid_at"] != nil || f["user_review"] == false {
+		return nil, nil
+	}
+	return s.readLegacy(w, at, f)
+}
+
+func (s *Product) readLegacy(w *listWalk, at memoryPoint, f fields) (productRow, []string) {
+	if f["hidden"] == true || f["suppressed"] == true || f["pre_pairing_quarantined"] == true || f["home_hidden_reason"] == "pre_account_untrusted_capture" {
 		return nil, nil
 	}
 	if _, ok := f["visibility"]; !ok {
