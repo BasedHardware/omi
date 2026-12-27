@@ -9056,6 +9056,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get applyCodeToCurrentPlan => '应用于当前套餐';
 
   @override
+  String get monthlyProCodeOnly => '此代码适用于 Omi Pro 月付方案。';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

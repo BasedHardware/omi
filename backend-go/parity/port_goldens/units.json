@@ -723,6 +723,53 @@
         "GET /v1/x/oauth-url",
         "POST /v1/x/disconnect"
       ]
+    },
+    "desktop-control": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/updates.py",
+        "backend/database/desktop_previews.py",
+        "backend/database/desktop_update_channels.py",
+        "backend/utils/beta_breakglass_evidence.py",
+        "backend/utils/beta_candidate_evidence.py"
+      ],
+      "routes": [
+        "DELETE /v2/desktop/previews/{slug}",
+        "POST /v2/desktop/beta/candidates/reserve",
+        "POST /v2/desktop/beta/promote-candidate",
+        "POST /v2/desktop/previews/publish"
+      ]
+    },
+    "voice-proxy": {
+      "python_sources": [
+        "backend/routers/desktop_core.py",
+        "backend/routers/tts.py",
+        "backend/models/tts.py",
+        "backend/database/voice_preferences.py",
+        "backend/config/assistant_voices.py",
+        "backend/database/live_account_writes.py"
+      ],
+      "routes": [
+        "GET /download",
+        "GET /updates/latest",
+        "GET /v1/config/api-keys",
+        "GET /v1/tts/voices",
+        "GET /v1/users/voice",
+        "PATCH /v1/users/voice"
+      ]
+    },
+    "screen-admission": {
+      "python_sources": [
+        "backend/routers/desktop_task_gate.py",
+        "backend/utils/llm/screen_task_admission.py",
+        "backend/utils/llm/screen_task_eligibility.py",
+        "backend/utils/llm/desktop_reservation_policy.py",
+        "backend/config/refactor_modes.py",
+        "backend/database/action_items.py"
+      ],
+      "routes": [
+        "GET /v1/screen-task/admission"
+      ]
     }
   },
   "version": 1
