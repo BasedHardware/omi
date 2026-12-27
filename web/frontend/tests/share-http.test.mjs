@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -10,6 +11,18 @@ const app = fileURLToPath(new URL('../', import.meta.url));
 const fixture = JSON.parse(
   readFileSync(new URL('../src/__fixtures__/agent-share.sample.json', import.meta.url)),
 );
+const recap = {
+  id: 'synthetic-recap',
+  date: '2026-01-02',
+  headline: 'Synthetic recap headline',
+  overview: 'A synthetic day.',
+  day_emoji: '*',
+  stats: { total_conversations: 1, total_duration_minutes: 5, action_items_count: 0 },
+  highlights: [],
+  action_items: [],
+  decisions_made: [],
+  knowledge_nuggets: [],
+};
 
 test(
   'actual share HTTP representations and human rendering, without live meeting data',
@@ -19,6 +32,9 @@ test(
       const path = new URL(`../${name}`, import.meta.url);
       return [path, readFileSync(path)];
     });
+    // Reusing a warmed Next dev cache can omit proxy response headers. Each
+    // run owns its output, including when a developer has a live .next cache.
+    const distDir = `.next/share-http-${process.pid}-${randomUUID()}`;
     let shared = true;
     const backend = createServer((req, res) => {
       res.setHeader('Content-Type', 'application/json');
@@ -28,6 +44,11 @@ test(
         res.end(JSON.stringify({ revision: 0, strip: [] }));
       } else if (req.url === '/v1/conversations/synthetic-share/shared') {
         res.end(JSON.stringify(fixture));
+      } else if (req.url === '/v1/daily-summaries/synthetic-recap/shared') {
+        res.end(JSON.stringify(recap));
+      } else if (req.url === '/v2/messages/shared/synthetic-chat') {
+        const messages = [{ id: 'm', text: 'I will send the plan.', sender: 'ai' }];
+        res.end(JSON.stringify({ sender_name: 'Ada Example', messages, count: 1 }));
       } else {
         res.writeHead(404).end('{}');
       }
@@ -56,6 +77,10 @@ test(
         cwd: app,
         env: {
           ...process.env,
+          OMI_SHARE_HTTP_DIST_DIR: distDir,
+          // Keep isolated dev-server discovery independent of native watcher event delivery.
+          // The first-response HTTP assertions remain strict.
+          WATCHPACK_POLLING: '100',
           NEXT_PUBLIC_FIREBASE_API_KEY: 'synthetic-test-key',
           NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: 'synthetic.invalid',
           NEXT_PUBLIC_FIREBASE_PROJECT_ID: 'synthetic-share',
@@ -109,17 +134,18 @@ test(
       assert.equal(html.status, 200, logs);
       assert.match(html.headers.get('content-type'), /text\/html/);
       assert.match(html.headers.get('vary'), /accept/i);
-      assert.match(html.headers.get('link'), /synthetic-share.md.*rel="alternate"/);
+      assert.match(html.headers.get('link'), /synthetic-share.md.*rel="alternate"/, `headers=${JSON.stringify(Object.fromEntries(html.headers))}\n${logs}`);
       const document = await html.text();
+      assert.match(document, /View transcript source 1 of 2/);
+      assert.match(document, /View transcript source 2 of 2/);
       for (const fact of [
         'Synthetic planning meeting',
         '1:30 PM UTC',
         '00:01:05',
         'Ada Example',
-        'Owner:',
         'Due ',
         '4:00 PM UTC',
-        'Unknown',
+        'For review',
         'Example Labs',
         'Engineer',
         'Ship Thursday.',
@@ -127,6 +153,10 @@ test(
         '6:00 PM UTC',
       ])
         assert.ok(document.includes(fact), `${fact}\n${logs}`);
+      // An unknown owner or due date is left out of the page, never spelled out.
+      assert.doesNotMatch(document, /Due Unknown|Owner: Unknown/);
+      // Pin the owner element itself; the participant list contains the same name.
+      assert.match(document, /class="sn-owner"[^>]*>[\s\S]*?Ada Example/);
       // Next dev overwrites rendered HTML cache headers. Production dynamic
       // rendering follows the uncached fetch; reject a shared max-age either way.
       const htmlCache = html.headers.get('cache-control') || '';
@@ -173,7 +203,18 @@ test(
       assert.match(await discovery.text(), /^# Omi shared conversations/);
       const legacy = await get(`/memories/${fixture.id}.md`);
       assert.equal(await legacy.text(), markdown);
+      const recapPage = await get('/recaps/synthetic-recap');
+      assert.equal(recapPage.status, 200, logs);
+      const recapHtml = await recapPage.text();
+      assert.ok(recapHtml.includes('Synthetic recap headline'), logs);
+      assert.match(recapHtml, /<meta name="robots" content="noindex, nofollow"\/?>/);
+      const sharedChat = await (await get('/chat/synthetic-chat')).text();
+      assert.match(sharedChat, /<title>Ada Example shared a chat with you/);
+      assert.match(sharedChat, /I will send the plan\./);
       shared = false;
+      const closedChat = await (await get('/chat/synthetic-chat')).text();
+      assert.doesNotMatch(closedChat, /Ada Example|View 1 message|I will send the plan/);
+      assert.match(closedChat, /This page could not be found/);
       for (const [url, accept] of [
         [path, 'text/markdown'],
         [`${path}.md`, 'text/html'],
@@ -206,6 +247,7 @@ test(
       }
       await new Promise((resolve) => backend.close(resolve));
       for (const [path, original] of generatedFiles) writeFileSync(path, original);
+      rmSync(new URL(`../${distDir}`, import.meta.url), { recursive: true, force: true });
     }
   },
 );

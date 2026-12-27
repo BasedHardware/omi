@@ -2,15 +2,16 @@ import re
 import uuid
 from datetime import datetime, timezone
 import logging
-from typing import Any, Dict, Optional, Tuple, cast
+from typing import Any, Dict, Optional, Sequence, Tuple, cast
 
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
 
 import database.redis_db as redis_db
 import database.api_key_cache as api_key_cache
-from database.mcp_auth_read import mcp_auth_stream
+from database.mcp_auth_read import mcp_auth_client, mcp_auth_rpc_options, mcp_auth_stream
 from database._client import get_firestore_client
+from database.lead_agent import voice_inbox_summary
 from database.api_key_metadata import (
     MCP_API_KEY_AUTH_CONTEXT_VERSION,
     ApiKeyAuthLookupResult,
@@ -29,6 +30,7 @@ from database.api_key_metadata import (
 )
 from models.mcp_api_key import McpApiKey
 from utils.mcp_api_keys import generate_api_key, hash_api_key
+from config.mcp_agents import agent_for_key_name, bounded_agent
 from utils.mcp_scopes import (
     MCP_APP_KEY_MEMORY_GRANTS_DOC_ID,
     MCP_DEFAULT_APP_ID,
@@ -36,16 +38,32 @@ from utils.mcp_scopes import (
     MCP_SUPPORTED_SCOPES,
     MCP_MEMORY_CONTROL_COLLECTION,
     MCP_MEMORY_GRANT_SCOPES,
+    LEGACY_READ_SCOPES,
+    effective_mcp_key_scopes,
     normalize_mcp_scopes,
+    validate_mcp_scopes,
 )
 
 logger = logging.getLogger(__name__)
 
 _MCP_API_KEY_PATTERN = re.compile(r"omi_mcp_[0-9a-f]{32}")
+MCP_EXPLICIT_SCOPES_FIELD = "explicit_scopes"
 
 
 def _db() -> Any:
     return get_firestore_client()
+
+
+def _has_explicit_mcp_scopes(data: Dict[str, Any]) -> bool:
+    return data.get(MCP_EXPLICIT_SCOPES_FIELD) is True
+
+
+def _memory_grant_spec(scopes: Optional[Sequence[str]] = None) -> tuple[list[str], bool, bool]:
+    effective = set(MCP_MEMORY_GRANT_SCOPES if scopes is None else scopes)
+    default_read = "memories.read" in effective
+    write = "memories.write" in effective
+    grant_scopes = [scope for scope in MCP_MEMORY_GRANT_SCOPES if scope in effective]
+    return grant_scopes, default_read, write
 
 
 def _seed_mcp_memory_grant(
@@ -54,7 +72,12 @@ def _seed_mcp_memory_grant(
     app_id: str = MCP_DEFAULT_APP_ID,
     firestore_client: Any = None,
     batch: Any = None,
+    *,
+    scopes: Optional[Sequence[str]] = None,
 ) -> None:
+    grant_scopes, default_read, write = _memory_grant_spec(scopes)
+    if scopes is not None and not grant_scopes and batch is None:
+        return
     firestore_client = firestore_client or _db()
     grant_ref = (
         firestore_client.collection("users")
@@ -70,10 +93,10 @@ def _seed_mcp_memory_grant(
                         "keys": {
                             key_id: {
                                 "enabled": True,
-                                "scopes": MCP_MEMORY_GRANT_SCOPES,
-                                "default_read": True,
+                                "scopes": grant_scopes,
+                                "default_read": default_read,
                                 "archive_read": False,
-                                "write": True,
+                                "write": write,
                             }
                         }
                     }
@@ -94,32 +117,44 @@ def _ensure_mcp_memory_grant(
     app_id: str,
     firestore_client: Any,
     batch: Any,
+    *,
+    key_scopes: Optional[Sequence[str]] = None,
 ) -> bool:
+    expected_scopes, expected_default_read, expected_write = _memory_grant_spec(key_scopes)
     grant_ref = (
         firestore_client.collection("users")
         .document(user_id)
         .collection(MCP_MEMORY_CONTROL_COLLECTION)
         .document(MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
     )
-    snapshot = grant_ref.get()
+    snapshot = grant_ref.get(**mcp_auth_rpc_options())
     raw = snapshot.to_dict() if getattr(snapshot, "exists", False) else {}
     grant: object = raw
     for field in ("grants", "mcp", "apps", app_id, "keys", key_id):
         grant = grant.get(field, {}) if isinstance(grant, dict) else {}
+    if not expected_scopes and not grant:
+        return False
     scopes = grant.get("scopes") if isinstance(grant, dict) else None
     is_current = (
         isinstance(grant, dict)
         and grant.get("enabled") is True
-        and grant.get("default_read") is True
+        and grant.get("default_read") is expected_default_read
         and grant.get("archive_read") is False
-        and grant.get("write") is True
+        and grant.get("write") is expected_write
         and isinstance(scopes, list)
         and all(isinstance(scope, str) for scope in scopes)
-        and set(scopes) == set(MCP_MEMORY_GRANT_SCOPES)
+        and set(scopes) == set(expected_scopes)
     )
     if is_current:
         return False
-    _seed_mcp_memory_grant(user_id, key_id, app_id, firestore_client=firestore_client, batch=batch)
+    _seed_mcp_memory_grant(
+        user_id,
+        key_id,
+        app_id,
+        firestore_client=firestore_client,
+        batch=batch,
+        scopes=expected_scopes,
+    )
     return True
 
 
@@ -136,19 +171,26 @@ def _delete_mcp_memory_grant(
         .collection(MCP_MEMORY_CONTROL_COLLECTION)
         .document(MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
     )
+    # Keep local import so test suites that stub google.cloud.firestore_v1 don't break on import.
+    from google.cloud.firestore_v1.field_path import FieldPath
+
+    # Escape hyphenated segments like default app_id ("mcp-api") and UUID key_ids.
+    field_path = FieldPath("grants", "mcp", "apps", app_id, "keys", key_id).to_api_repr()
     try:
         grant_ref.update(
             {
-                f"grants.mcp.apps.{app_id}.keys.{key_id}": firestore.DELETE_FIELD,
+                field_path: firestore.DELETE_FIELD,
                 "updated_at": datetime.now(timezone.utc),
             }
         )
+    except NotFound:
+        return
     except Exception as e:
         logger.warning("Failed to delete MCP memory grant for uid=%s key_id=%s: %s", user_id, key_id, e)
 
 
 def _valid_cached_auth_context(cached_data: Dict[str, Any]) -> bool:
-    scopes = normalize_mcp_scopes(cached_data.get("scopes"))
+    scopes = normalize_mcp_scopes(cached_data.get("scopes"), explicit_scopes=True)
     return (
         cached_data.get("auth_context_version") == MCP_API_KEY_AUTH_CONTEXT_VERSION
         and api_key_auth_user_id(cached_data) is not None
@@ -156,6 +198,7 @@ def _valid_cached_auth_context(cached_data: Dict[str, Any]) -> bool:
         and bool(cached_data["key_id"])
         and isinstance(cached_data.get("app_id"), str)
         and valid_api_key_app_id(cached_data["app_id"]) == cached_data["app_id"]
+        and bool(scopes)
         and not api_key_scopes_need_repair(
             cached_data.get("scopes"),
             scopes,
@@ -183,13 +226,16 @@ def create_mcp_key(
         resolved_app_id = valid_api_key_app_id(app_id)
         if resolved_app_id is None:
             raise ApiKeyValidationError("Invalid MCP API key app_id")
+    explicit_scopes = scopes is not None
+    if explicit_scopes and not validate_mcp_scopes(scopes):
+        raise ApiKeyValidationError("Invalid MCP API key scopes")
     raw_key, hashed_key, key_prefix = generate_api_key()
     key_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
-    resolved_scopes = normalize_mcp_scopes(scopes)
+    resolved_scopes = normalize_mcp_scopes(scopes, explicit_scopes=explicit_scopes)
     firestore_client = _db()
 
-    api_key_doc = {
+    api_key_doc: Dict[str, Any] = {
         "id": key_id,
         "user_id": user_id,
         "name": name,
@@ -200,8 +246,16 @@ def create_mcp_key(
         "app_id": resolved_app_id,
         "scopes": resolved_scopes,
     }
+    if explicit_scopes:
+        api_key_doc[MCP_EXPLICIT_SCOPES_FIELD] = True
     firestore_client.collection("mcp_api_keys").document(key_id).set(api_key_doc)
-    _seed_mcp_memory_grant(user_id, key_id, resolved_app_id, firestore_client=firestore_client)
+    _seed_mcp_memory_grant(
+        user_id,
+        key_id,
+        resolved_app_id,
+        firestore_client=firestore_client,
+        scopes=resolved_scopes,
+    )
 
     api_key_data = McpApiKey(
         id=key_id,
@@ -239,14 +293,15 @@ def get_mcp_keys_for_user_with_repair_info(
         projected["app_id"] = normalize_api_key_app_id(data.get("app_id"), default=MCP_DEFAULT_APP_ID)
         if data.get("app_id") != projected["app_id"]:
             repairs.add(ApiKeyMetadataRepair.APP_ID)
-        projected["scopes"] = normalize_mcp_scopes(data.get("scopes"))
+        projected["scopes"] = effective_mcp_key_scopes(data)
         if api_key_scopes_need_repair(
             data.get("scopes"),
-            projected["scopes"],
+            normalize_mcp_scopes(data.get("scopes"), explicit_scopes=_has_explicit_mcp_scopes(data)),
             allowed_scopes=MCP_SUPPORTED_SCOPES,
             missing_is_valid=False,
         ):
             repairs.add(ApiKeyMetadataRepair.SCOPES)
+        projected["voice_inbox"] = voice_inbox_summary(data)
         keys.append(McpApiKey.model_validate(projected))
     keys.sort(key=lambda key: key.id)
     keys.sort(key=lambda key: key.created_at, reverse=True)
@@ -354,15 +409,17 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
             return ApiKeyAuthLookupResult(
                 context={
                     "user_id": cached_data["user_id"],
-                    "scopes": normalize_mcp_scopes(cached_data.get("scopes")),
+                    "scopes": normalize_mcp_scopes(cached_data.get("scopes"), explicit_scopes=True),
                     "key_id": cached_data["key_id"],
                     "app_id": cached_data["app_id"],
+                    # Telemetry only; entries cached before the label existed read "unknown".
+                    "agent": bounded_agent(cached_data.get("agent")),
                 }
             )
         cache_available = False
         repairs.add(ApiKeyAuthRepair.CACHE_READ)
 
-    firestore_client = _db()
+    firestore_client = mcp_auth_client(data_plane=False) or _db()
     keys_ref = firestore_client.collection("mcp_api_keys").where("hashed_key", "==", hashed_key).limit(1)
     # Bounded deadline: this lookup gates the request and runs on a shared thread
     # pool, so a Firestore outage must not park a worker for the client's default
@@ -397,7 +454,10 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
         app_id = valid_api_key_app_id(key_data.get("app_id"))
         if app_id is None:
             return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))
-    scopes = normalize_mcp_scopes(key_data.get("scopes"))
+    explicit_scopes = _has_explicit_mcp_scopes(key_data)
+    # Keep the original preset in storage so rollback restores its exact grants.
+    scopes = normalize_mcp_scopes(key_data.get("scopes"), explicit_scopes=explicit_scopes)
+    effective_scopes = effective_mcp_key_scopes(key_data)
     if api_key_scopes_need_repair(
         key_data.get("scopes"),
         scopes,
@@ -406,28 +466,46 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
     ):
         repairs.add(ApiKeyAuthRepair.SCOPES)
 
+    # Telemetry only: which agent the key was made for, and whether this is the
+    # first authentication it has ever had (a key's first auth is always a cache
+    # miss, so it always reaches this Firestore path). Concurrent first requests
+    # all see no last_used_at; the Redis claim lets one of them report it.
+    agent = agent_for_key_name(key_data.get("name"))
+    first_use = key_data.get("last_used_at") is None and bool(key_id) and redis_db.claim_mcp_key_first_use(key_id)
+    key_created_at = key_data.get("created_at")
+
     key_ref = key_doc.reference
     # Firestore batches are atomic; update requires the key to still exist.
     # If revoke deletes it before commit, the grant SET cannot commit either.
     # If this batch wins, revoke deletes the key before removing that grant.
     batch = firestore_client.batch()
-    batch.update(
-        key_ref, {"id": key_id, "last_used_at": datetime.now(timezone.utc), "app_id": app_id, "scopes": scopes}
-    )
-    if _ensure_mcp_memory_grant(user_id, key_id, app_id, firestore_client, batch):
+    update_payload: Dict[str, Any] = {
+        "id": key_id,
+        "last_used_at": datetime.now(timezone.utc),
+        "app_id": app_id,
+        "scopes": scopes,
+    }
+    if frozenset(scopes) == LEGACY_READ_SCOPES:
+        # Never repair malformed scopes into the eligible four-scope preset.
+        update_payload.pop("scopes")
+    if explicit_scopes:
+        update_payload[MCP_EXPLICIT_SCOPES_FIELD] = True
+    batch.update(key_ref, update_payload)
+    if _ensure_mcp_memory_grant(user_id, key_id, app_id, firestore_client, batch, key_scopes=scopes):
         repairs.add(ApiKeyAuthRepair.MEMORY_GRANT)
     try:
-        batch.commit()
+        batch.commit(**mcp_auth_rpc_options())
     except NotFound:
         return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))
     if cache_available:
         cache_written = redis_db.cache_mcp_api_key_auth_context(
             hashed_key,
             user_id,
-            scopes,
+            effective_scopes,
             key_id=key_id,
             app_id=app_id,
             auth_context_version=MCP_API_KEY_AUTH_CONTEXT_VERSION,
+            agent=agent,
         )
         if cache_written is not True:
             repairs.add(ApiKeyAuthRepair.CACHE_WRITE)
@@ -440,7 +518,15 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
     if revoked is None and cache_available:
         return _get_api_key_auth_result(hashed_key, cache_available=False)
     return ApiKeyAuthLookupResult(
-        context={"user_id": user_id, "scopes": scopes, "key_id": key_id, "app_id": app_id},
+        context={
+            "user_id": user_id,
+            "scopes": effective_scopes,
+            "key_id": key_id,
+            "app_id": app_id,
+            "agent": agent,
+            "first_use": first_use,
+            "key_created_at": key_created_at if isinstance(key_created_at, datetime) else None,
+        },
         repairs=frozenset(repairs),
     )
 

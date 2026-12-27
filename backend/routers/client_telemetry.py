@@ -10,10 +10,8 @@ turn this collector on or off; parent activation is separate.
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import logging
-import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -27,8 +25,10 @@ from database.client_telemetry_ops import (
     purge_expired_observations,
     seal_settled_day,
 )
+from utils.admin_key import has_valid_admin_key
 from utils.client_telemetry_metrics import record_ingest
 from utils.executors import db_executor, run_blocking
+from utils.home_rows_metric import observe_home_rows
 from utils.other.endpoints import get_current_user_uid
 
 logger = logging.getLogger(__name__)
@@ -47,9 +47,8 @@ def _error(error: TelemetryContractError) -> HTTPException:
     )
 
 
-def _verify_admin(presented: str | None) -> None:
-    expected = os.environ.get("ADMIN_KEY", "")
-    if not expected or presented is None or not hmac.compare_digest(presented, expected):
+def _verify_admin(presented: str | None, request: Request | None = None) -> None:
+    if not has_valid_admin_key(presented, request):
         record_ingest("forbidden")
         raise HTTPException(
             status_code=403,
@@ -119,6 +118,26 @@ async def post_client_telemetry_batch(request: Request, uid: str = Depends(get_c
         "accepted_count": result["accepted_count"],
         "duplicate_count": result["duplicate_count"],
     }
+
+
+@router.post("/v1/telemetry/home-rows", tags=["telemetry"])
+async def post_home_rows(request: Request, uid: str = Depends(get_current_user_uid)) -> Any:
+    """Record the visible Home row count. The daily peak is what the board averages."""
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "telemetry_invalid", "message": "request body is not valid JSON"},
+        ) from None
+    row_count = payload.get("row_count") if isinstance(payload, dict) else None
+    if isinstance(row_count, bool) or not isinstance(row_count, int) or row_count < 0 or row_count > 500:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "telemetry_invalid", "message": "row_count must be an integer from 0 to 500"},
+        )
+    observe_home_rows(uid, row_count)
+    return {"ok": True}
 
 
 @router.get("/v1/telemetry/client/aggregates", tags=["telemetry"])
@@ -198,7 +217,7 @@ async def post_seal_day(
     x_admin_key: str | None = Header(default=None),
 ) -> Any:
     """Cron-invocable rollup sealing for settled UTC days. Admin key required."""
-    _verify_admin(x_admin_key)
+    _verify_admin(x_admin_key, request)
     try:
         payload = await request.json()
     except Exception:
@@ -224,7 +243,7 @@ async def post_purge_expired(
     x_admin_key: str | None = Header(default=None),
 ) -> Any:
     """Cron-invocable durable retention cleanup. Admin key required."""
-    _verify_admin(x_admin_key)
+    _verify_admin(x_admin_key, request)
     try:
         removed = await run_blocking(db_executor, purge_expired_observations)
     except TelemetryContractError as error:
@@ -240,7 +259,7 @@ async def post_enroll_channel(
     x_admin_key: str | None = Header(default=None),
 ) -> Any:
     """Seed the durable channel roster for one owner. Admin key required."""
-    _verify_admin(x_admin_key)
+    _verify_admin(x_admin_key, request)
     try:
         payload = await request.json()
     except Exception:
@@ -258,4 +277,4 @@ async def post_enroll_channel(
         record_ingest(_metric_for(error))
         raise _error(error) from error
     record_ingest("enrolled")
-    return JSONResponse(document)
+    return document

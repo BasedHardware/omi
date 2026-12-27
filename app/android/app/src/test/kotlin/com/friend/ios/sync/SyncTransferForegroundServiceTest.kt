@@ -5,12 +5,14 @@ import android.content.Intent
 import android.content.ContextWrapper
 import android.content.ComponentName
 import android.content.pm.ServiceInfo
+import android.os.Looper
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.Before
 import org.junit.After
 import android.content.Context
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -31,6 +33,33 @@ class SyncTransferForegroundServiceTest {
     private fun preferences() = RuntimeEnvironment.getApplication().getSharedPreferences(
         SyncTransferForegroundService.TIMEOUT_PREFS, Context.MODE_PRIVATE
     )
+
+    @Test
+    fun `bulk progress extends the native wake lock but queued progress loses ownership on stop`() {
+        val context = RuntimeEnvironment.getApplication()
+        assertTrue(SyncTransferForegroundService.start(context))
+        val start = shadowOf(context).getNextStartedService()
+        val controller = Robolectric.buildService(SyncTransferForegroundService::class.java).create()
+        val service = controller.get()
+        service.onStartCommand(start, 0, 1)
+        val lock = ShadowPowerManager.getLatestWakeLock()
+        val mainLooper = shadowOf(Looper.getMainLooper())
+        assertTrue(lock.isHeld)
+
+        mainLooper.idleFor(60, TimeUnit.SECONDS)
+        SyncTransferForegroundService.onBleTransferProgress()
+        mainLooper.idle()
+        assertEquals(2, shadowOf(lock).timesHeld)
+
+        mainLooper.idleFor(60, TimeUnit.SECONDS)
+        SyncTransferForegroundService.onBleTransferProgress()
+        SyncTransferForegroundService.stop(context)
+        assertFalse(lock.isHeld)
+        mainLooper.idle()
+        assertEquals(2, shadowOf(lock).timesHeld)
+        assertFalse(lock.isHeld)
+        controller.destroy()
+    }
 
     @Test
     fun `absent timeout marker permits normal starts`() {
@@ -78,7 +107,15 @@ class SyncTransferForegroundServiceTest {
     }
 
     @Test
-    fun `dataSync timeout refuses native restart and already queued start without reacquiring wake lock`() {
+    fun `dataSync timeout refuses new native starts before they are queued`() {
+        val context = RuntimeEnvironment.getApplication()
+        DataSyncTimeoutPolicy(preferences()).onTimeout()
+        assertFalse(SyncTransferForegroundService.start(context))
+        assertNull(shadowOf(context).getNextStartedService())
+    }
+
+    @Test
+    fun `queued restart delivered after dataSync timeout promotes shortService before stopping`() {
         val context = RuntimeEnvironment.getApplication()
         assertTrue(SyncTransferForegroundService.start(context))
         val start = shadowOf(context).getNextStartedService()
@@ -86,18 +123,22 @@ class SyncTransferForegroundServiceTest {
         val service = controller.get()
         service.onStartCommand(start, 0, 1)
         val wakeLock = ShadowPowerManager.getLatestWakeLock()
+        assertTrue(SyncTransferForegroundService.start(context))
+        val restart = shadowOf(context).getNextStartedService()
+
         service.onTimeout(1, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         assertNull(shadowOf(service).lastForegroundNotification)
         assertTrue(preferences().contains(DataSyncTimeoutPolicy.TIMED_OUT_AT_KEY))
-        assertFalse(SyncTransferForegroundService.start(context))
-        assertNull(shadowOf(context).getNextStartedService())
-        assertEquals(android.app.Service.START_NOT_STICKY, service.onStartCommand(start, 0, 2))
-        assertTrue(shadowOf(service).isStoppedBySelf)
-        assertNull(shadowOf(service).lastForegroundNotification)
-        assertTrue(shadowOf(service).isForegroundStopped)
+
+        assertEquals(android.app.Service.START_NOT_STICKY, service.onStartCommand(restart, 0, 2))
+        assertNotNull(shadowOf(service).lastForegroundNotification)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE, service.foregroundServiceType)
+        assertEquals(2, shadowOf(service).stopSelfResultId)
         assertSame(wakeLock, ShadowPowerManager.getLatestWakeLock())
         assertFalse(wakeLock.isHeld)
         controller.destroy()
+        assertNull(shadowOf(service).lastForegroundNotification)
+        assertTrue(shadowOf(service).isForegroundStopped)
     }
 
     @Test
@@ -125,29 +166,62 @@ class SyncTransferForegroundServiceTest {
     }
 
     @Test
-    fun `queued stop uses its own id when a later start was already accepted`() {
+    fun `a stale queued stop does not terminate a later accepted start`() {
         val context = RuntimeEnvironment.getApplication()
         assertTrue(SyncTransferForegroundService.start(context))
         val firstStart = shadowOf(context).getNextStartedService()
         SyncTransferForegroundService.stop(context)
         val staleStop = shadowOf(context).getNextStartedService()
-        // Android has accepted the newer start before it delivers the old stop.
+        // The later start() resets cancellationRequested synchronously, before
+        // the system delivers the queued stop above to onStartCommand.
         assertTrue(SyncTransferForegroundService.start(context))
         val laterStart = shadowOf(context).getNextStartedService()
         val controller = Robolectric.buildService(SyncTransferForegroundService::class.java).create()
         val service = controller.get()
         service.onStartCommand(firstStart, 0, 1)
-        val unscopedStopId = shadowOf(service).stopSelfId
+        // The stale stop's own action is ACTION_STOP, but cancellationRequested
+        // is already false, so it must not call stopSelfResult -- an id-based
+        // staleness check on this intent could race against the OS still
+        // believing it to be the most recently delivered command.
         service.onStartCommand(staleStop, 0, 2)
-        assertEquals(2, shadowOf(service).stopSelfResultId)
-        assertEquals(unscopedStopId, shadowOf(service).stopSelfId)
+        assertEquals(0, shadowOf(service).stopSelfResultId)
         assertFalse(shadowOf(service).isForegroundStopped)
         assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
         service.onStartCommand(laterStart, 0, 3)
         assertNotNull(shadowOf(service).lastForegroundNotification)
         assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
-        // Robolectric records stop IDs; Android's ActivityManager decides whether
-        // that ID is stale. The companion emulator probe verifies its real result.
+        controller.destroy()
+        assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld)
+    }
+
+    @Test
+    fun `one hundred queued start-stop pairs cannot terminate the final accepted start`() {
+        // The emulator probe's burst case: every command below is sent on the
+        // main thread before any of them is delivered, so the final start()
+        // has already cleared cancellationRequested when the first one lands.
+        val context = RuntimeEnvironment.getApplication()
+        val queued = ArrayList<Intent>()
+        repeat(100) {
+            assertTrue(SyncTransferForegroundService.start(context))
+            queued.add(shadowOf(context).getNextStartedService())
+            SyncTransferForegroundService.stop(context)
+            queued.add(shadowOf(context).getNextStartedService())
+        }
+        assertTrue(SyncTransferForegroundService.start(context))
+        queued.add(shadowOf(context).getNextStartedService())
+        val controller = Robolectric.buildService(SyncTransferForegroundService::class.java).create()
+        val service = controller.get()
+        queued.forEachIndexed { index, intent ->
+            assertEquals(android.app.Service.START_NOT_STICKY, service.onStartCommand(intent, 0, index + 1))
+        }
+        assertEquals(0, shadowOf(service).stopSelfResultId)
+        assertFalse(shadowOf(service).isForegroundStopped)
+        assertNotNull(shadowOf(service).lastForegroundNotification)
+        assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
+        // Only the transfer's own later stop ends it.
+        SyncTransferForegroundService.stop(context)
+        service.onStartCommand(shadowOf(context).getNextStartedService(), 0, queued.size + 1)
+        assertEquals(queued.size + 1, shadowOf(service).stopSelfResultId)
         controller.destroy()
         assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld)
     }
@@ -182,6 +256,37 @@ class SyncTransferForegroundServiceTest {
         assertTrue(shadowOf(service).isStoppedBySelf)
         assertTrue(shadowOf(service).isForegroundStopped)
         controller.destroy()
+    }
+
+    @Test
+    fun `rejected stop retires the running service using its latest delivered start id`() {
+        checkRejectedStop { throw IllegalStateException("Background service start denied") }
+    }
+
+    @Test
+    fun `unresolved stop retires the running service using its latest delivered start id`() {
+        checkRejectedStop { null }
+    }
+
+    private fun checkRejectedStop(reject: () -> ComponentName?) {
+        val context = RuntimeEnvironment.getApplication()
+        val controller = Robolectric.buildService(SyncTransferForegroundService::class.java).create()
+        val service = controller.get()
+        try {
+            for (id in 7..8) {
+                assertTrue(SyncTransferForegroundService.start(context))
+                service.onStartCommand(shadowOf(context).getNextStartedService(), 0, id)
+            }
+            val lock = ShadowPowerManager.getLatestWakeLock()
+            assertTrue(lock.isHeld)
+            SyncTransferForegroundService.stop(object : ContextWrapper(context) {
+                override fun startService(intent: Intent) = reject()
+            })
+            assertFalse(lock.isHeld)
+            assertEquals(8, shadowOf(service).stopSelfResultId)
+        } finally {
+            controller.destroy()
+        }
     }
 
     @Test

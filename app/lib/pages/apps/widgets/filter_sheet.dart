@@ -12,7 +12,7 @@ import 'package:omi/utils/app_localizations_helper.dart';
 /// Reset and Apply at the bottom.
 ///
 /// Present it with [FilterBottomSheet.show]; the sheet shell owns the handle, title and close X.
-class FilterBottomSheet extends StatelessWidget {
+class FilterBottomSheet extends StatefulWidget {
   const FilterBottomSheet({super.key});
 
   static Future<void> show(BuildContext context) {
@@ -22,6 +22,23 @@ class FilterBottomSheet extends StatelessWidget {
       padding: EdgeInsets.zero,
       builder: (context) => const FilterBottomSheet(),
     );
+  }
+
+  @override
+  State<FilterBottomSheet> createState() => _FilterBottomSheetState();
+}
+
+class _FilterBottomSheetState extends State<FilterBottomSheet> {
+  late final _draft = Map<String, dynamic>.of(context.read<AppProvider>().filters);
+
+  void _toggle(String group, Object value) {
+    setState(() {
+      if (_draft[group] == value) {
+        _draft.remove(group);
+      } else {
+        _draft[group] = value;
+      }
+    });
   }
 
   @override
@@ -42,14 +59,14 @@ class FilterBottomSheet extends StatelessWidget {
                       // Apps
                       _buildSectionTitle(AppLocalizations.of(context).apps),
                       const SizedBox(height: OmiSpacing.xs),
-                      _buildAuthorshipChip(context, provider),
+                      _buildAuthorshipChip(context),
 
                       const SizedBox(height: OmiSpacing.xl),
 
                       // Rating
                       _buildSectionTitle(AppLocalizations.of(context).rating),
                       const SizedBox(height: OmiSpacing.sm),
-                      _buildRatingSelector(provider),
+                      _buildRatingSelector(),
 
                       const SizedBox(height: OmiSpacing.xl),
 
@@ -64,7 +81,7 @@ class FilterBottomSheet extends StatelessWidget {
                       // Sort Options
                       _buildSectionTitle(AppLocalizations.of(context).sortBy),
                       const SizedBox(height: OmiSpacing.sm),
-                      _buildSortOptions(context, provider),
+                      _buildSortOptions(context),
 
                       // Capabilities (hidden while the catalog offers none)
                       if (provider.capabilities.isNotEmpty) ...[
@@ -91,8 +108,9 @@ class FilterBottomSheet extends StatelessWidget {
                         key: const ValueKey('filter_sheet_reset_button'),
                         label: AppLocalizations.of(context).resetFilters,
                         expand: true,
+                        maxLines: 2,
                         onPressed: () {
-                          provider.clearFilters();
+                          provider.filters = {};
                           PlatformManager.instance.analytics.appsClearFilters();
                           Navigator.of(context).pop();
                           Future.microtask(() => provider.applyFilters());
@@ -105,7 +123,9 @@ class FilterBottomSheet extends StatelessWidget {
                         key: const ValueKey('filter_sheet_apply_button'),
                         label: AppLocalizations.of(context).applyFilters,
                         expand: true,
+                        maxLines: 2,
                         onPressed: () {
+                          provider.filters = Map.of(_draft);
                           Navigator.of(context).pop();
                           Future.microtask(() => provider.applyFilters());
                         },
@@ -125,21 +145,21 @@ class FilterBottomSheet extends StatelessWidget {
     return Text(title, style: OmiType.headline);
   }
 
-  Widget _buildRatingSelector(AppProvider provider) {
+  Widget _buildRatingSelector() {
     final ratings = ['1', '2', '3', '4', '5'];
 
     return Row(
       children: ratings.map((rating) {
         final filterKey = '$rating+ Stars';
-        final isSelected = provider.isFilterSelected(filterKey, 'Rating');
+        final isSelected = _draft['Rating'] == filterKey;
 
         return Expanded(
           child: GestureDetector(
             onTap: () {
-              provider.addOrRemoveFilter(filterKey, 'Rating');
+              _toggle('Rating', filterKey);
               PlatformManager.instance.analytics.appsRatingFilter(
                 filterKey,
-                provider.isFilterSelected(filterKey, 'Rating'),
+                _draft['Rating'] == filterKey,
               );
             },
             child: Container(
@@ -165,8 +185,8 @@ class FilterBottomSheet extends StatelessWidget {
     );
   }
 
-  Widget _buildAuthorshipChip(BuildContext context, AppProvider provider) {
-    final isSelected = provider.isFilterSelected('My Apps', 'Apps');
+  Widget _buildAuthorshipChip(BuildContext context) {
+    final isSelected = _draft['Apps'] == 'My Apps';
 
     return Wrap(
       spacing: 8,
@@ -174,8 +194,7 @@ class FilterBottomSheet extends StatelessWidget {
       children: [
         GestureDetector(
           onTap: () {
-            provider.addOrRemoveFilter('My Apps', 'Apps');
-            provider.applyFilters();
+            _toggle('Apps', 'My Apps');
             PlatformManager.instance.analytics.appsTypeFilter('My Apps', !isSelected);
           },
           child: Container(
@@ -202,14 +221,14 @@ class FilterBottomSheet extends StatelessWidget {
       spacing: 8,
       runSpacing: 8,
       children: provider.categories.map((category) {
-        final isSelected = provider.isCategoryFilterSelected(category);
+        final isSelected = _draft['Category'] == category;
 
         return GestureDetector(
           onTap: () {
-            provider.addOrRemoveCategoryFilter(category);
+            _toggle('Category', category);
             PlatformManager.instance.analytics.appsCategoryFilter(
               category.title,
-              provider.isCategoryFilterSelected(category),
+              _draft['Category'] == category,
             );
           },
           child: Container(
@@ -231,7 +250,7 @@ class FilterBottomSheet extends StatelessWidget {
     );
   }
 
-  Widget _buildSortOptions(BuildContext context, AppProvider provider) {
+  Widget _buildSortOptions(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final sortOptions = [
       {'label': 'A-Z', 'key': 'A-Z'},
@@ -243,16 +262,16 @@ class FilterBottomSheet extends StatelessWidget {
 
     return Column(
       children: sortOptions.map((option) {
-        final isSelected = provider.isFilterSelected(option['key']!, 'Sort');
+        final isSelected = _draft['Sort'] == option['key']!;
 
         return Container(
           margin: const EdgeInsets.only(bottom: OmiSpacing.xs),
           child: GestureDetector(
             onTap: () {
-              provider.addOrRemoveFilter(option['key']!, 'Sort');
+              _toggle('Sort', option['key']!);
               PlatformManager.instance.analytics.appsSortFilter(
                 option['key']!,
-                provider.isFilterSelected(option['key']!, 'Sort'),
+                _draft['Sort'] == option['key']!,
               );
             },
             child: Container(
@@ -275,11 +294,13 @@ class FilterBottomSheet extends StatelessWidget {
                     child: isSelected ? Icon(Icons.check, size: 12, color: OmiColors.onAccent) : null,
                   ),
                   const SizedBox(width: OmiSpacing.sm),
-                  Text(
-                    option['label']!,
-                    style: OmiType.callout.copyWith(
-                      color: isSelected ? OmiColors.textPrimary : OmiColors.textSecondary,
-                      fontWeight: isSelected ? FontWeight.w500 : FontWeight.normal,
+                  Expanded(
+                    child: Text(
+                      option['label']!,
+                      style: OmiType.callout.copyWith(
+                        color: isSelected ? OmiColors.textPrimary : OmiColors.textSecondary,
+                        fontWeight: isSelected ? FontWeight.w500 : FontWeight.normal,
+                      ),
                     ),
                   ),
                 ],
@@ -296,14 +317,14 @@ class FilterBottomSheet extends StatelessWidget {
       spacing: 8,
       runSpacing: 8,
       children: provider.capabilities.map((capability) {
-        final isSelected = provider.isCapabilityFilterSelected(capability);
+        final isSelected = _draft['Capabilities'] == capability;
 
         return GestureDetector(
           onTap: () {
-            provider.addOrRemoveCapabilityFilter(capability);
+            _toggle('Capabilities', capability);
             PlatformManager.instance.analytics.appsCapabilityFilter(
               capability.title,
-              provider.isCapabilityFilterSelected(capability),
+              _draft['Capabilities'] == capability,
             );
           },
           child: Container(

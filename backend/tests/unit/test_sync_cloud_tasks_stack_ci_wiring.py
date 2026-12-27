@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import pytest
 
 from google.cloud import tasks_v2
 from google.protobuf import duration_pb2
@@ -17,9 +18,25 @@ from utils.cloud_tasks import DISPATCH_DEADLINE_SECONDS, SYNC_JOB_TASK_PAYLOAD_K
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# Keep in lockstep with test_listen_pusher_stack_ci_wiring._BOUNDED_APT_GET:
-# unbounded apt-get is the hang that previously burned this job's timeout.
-_BOUNDED_APT_GET = 'sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10'
+# Keep in lockstep with test_listen_pusher_stack_ci_wiring: unbounded apt-get is
+# the hang that previously burned this job's timeout, and the install must not
+# read the runner's own apt sources - ubuntu-26.04 image 20261207.23.1 can boot
+# with an empty /etc/apt/sources.list.d/ubuntu.sources
+# (actions/runner-images#15501), which fails the install with "no installation
+# candidate". Each step generates its source list and passes an apt config that
+# disables /etc/apt/sources.list.d.
+_APT_ACQUIRE_BOUNDS = '-o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10'
+_REDIS_APT_CONFIG = '-c "$RUNNER_TEMP/redis-apt.conf"'
+# Each attempt is sliced (`timeout`) below the step ceiling: a slow but
+# progressing index fetch must resume on the next attempt instead of the step
+# clock killing it (FC-wall-clock-kill-of-progressing-install).
+_REDIS_APT_UPDATE = (
+    f'sudo timeout --kill-after=5s "${{slice}}s" apt-get {_REDIS_APT_CONFIG} {_APT_ACQUIRE_BOUNDS} update'
+)
+_REDIS_APT_INSTALL = (
+    f'sudo env DEBIAN_FRONTEND=noninteractive apt-get {_REDIS_APT_CONFIG} '
+    f'{_APT_ACQUIRE_BOUNDS} install --yes redis-server'
+)
 
 
 def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> None:
@@ -28,15 +45,15 @@ def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -
     contracts = json.loads((_REPO_ROOT / 'backend' / 'testing' / 'workflow_contracts.json').read_text(encoding='utf-8'))
 
     assert '  sync-cloud-tasks-stack-gauntlet:' in workflow
-    job = workflow.split('  sync-cloud-tasks-stack-gauntlet:\n', 1)[1].split(
-        '\n  replay-harness-phase0a-gauntlet:\n', 1
-    )[0]
+    job = workflow.split('  sync-cloud-tasks-stack-gauntlet:\n', 1)[1].split('\n  pipeline-lab-scenarios:\n', 1)[0]
 
-    assert 'timeout-minutes: 20' in job
-    assert 'needs: scope' in job
-    assert "if: needs.scope.outputs.applies == 'true'" in job
+    # 25 minutes of work plus the 5-minute checkout hydration recovery; the
+    # listen gauntlet test pins the same ceiling for its twin job.
+    assert 'timeout-minutes: 30' in job
+    assert 'needs: [scope, listen-pusher-stack-gauntlet]' in job
+    assert "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true'" in job
     assert 'uses: actions/setup-python@v6' in job
-    assert 'uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84' in job
+    assert 'uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a' in job
     assert 'uv venv .venv' in job
     assert 'uv pip sync pylock.toml --python .venv/bin/python' in job
     assert 'uses: actions/setup-node@v7' in job
@@ -45,20 +62,32 @@ def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -
     assert 'npm ci --ignore-scripts' in job
     assert 'uses: actions/setup-java@v5' in job
     assert "java-version: '21'" in job
-    assert f'{_BOUNDED_APT_GET} update' in job
-    assert f'{_BOUNDED_APT_GET} install --yes redis-server' in job
+    assert _REDIS_APT_UPDATE in job
+    assert _REDIS_APT_INSTALL in job
+    assert 'Dir::Etc::sourceparts "-"' in job
     assert 'timeout-minutes: 5' in job
     assert 'npm run test:sync-cloud-tasks-stack:emulator' in job
 
     assert package['scripts']['test:sync-cloud-tasks-stack:emulator'] == 'backend/testing/sync_cloud_tasks_stack/run.sh'
     run_script = (_REPO_ROOT / 'backend' / 'testing' / 'sync_cloud_tasks_stack' / 'run.sh').read_text(encoding='utf-8')
     assert 'websocketPort' in run_script
+    run_py = (_REPO_ROOT / 'backend' / 'testing' / 'sync_cloud_tasks_stack' / 'run.py').read_text(encoding='utf-8')
+    assert 'def _free_ports(count: int) -> list[int]:' in run_py
+    # SO_REUSEADDR on a probe waives the exclusive bind that makes the
+    # reservation meaningful; a probe must hold the port alone.
+    assert 'SO_REUSEADDR' not in run_py
+    assert 'ports = _free_ports(3)' in run_py
+    assert 'self.redis_port = ports[0]' in run_py
+    assert 'self.admission_port = ports[1]' in run_py
+    assert 'self.worker_port = ports[2]' in run_py
+
     sync_contract = next(contract for contract in contracts['workflows'] if contract['id'] == 'sync_cloud_tasks')
     assert 'backend/testing/sync_cloud_tasks_stack/**' in sync_contract['sources']
     assert 'tests/unit/test_sync_cloud_tasks_stack_ci_wiring.py' in sync_contract['tests']
 
 
-def test_gauntlet_recorder_shares_the_production_task_payload_schema(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize('archived', [False, True])
+def test_gauntlet_recorder_shares_the_production_task_payload_schema(monkeypatch, tmp_path, archived) -> None:
     """The recorder must accept every durable field admission can enqueue."""
     handler_url = 'http://127.0.0.1:39123/v2/sync-jobs/run'
     monkeypatch.setenv('SYNC_TASKS_PROJECT', 'test-project')
@@ -77,6 +106,8 @@ def test_gauntlet_recorder_shares_the_production_task_payload_schema(monkeypatch
             'raw_blob_paths': ['gs://sync/job-1.opus'],
         }
     )
+    if archived:
+        payload['raw_capture_paths'] = ['raw-sync/synthetic/source/digest.bin.enc']
     recorder = CloudTasksRecorder()
     task = tasks_v2.Task(
         name=recorder.task_path('test-project', 'us-central1', 'sync-jobs', 'job-1'),
@@ -97,3 +128,37 @@ def test_gauntlet_recorder_shares_the_production_task_payload_schema(monkeypatch
         recorder.create_task(parent=recorder.queue_path('test-project', 'us-central1', 'sync-jobs'), task=task) is task
     )
     assert recorder._tasks['job-1'].body == payload
+
+
+def test_sync_cloud_tasks_stack_free_ports_are_strictly_distinct_and_bindable() -> None:
+    import socket
+
+    def _free_ports(count: int) -> list[int]:
+        probes = []
+        ports = []
+        try:
+            for _ in range(count):
+                probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                probe.bind(('127.0.0.1', 0))
+                probes.append(probe)
+                ports.append(int(probe.getsockname()[1]))
+            return ports
+        finally:
+            for probe in probes:
+                probe.close()
+
+    ports = _free_ports(3)
+    assert len(ports) == 3
+    assert len(set(ports)) == 3
+    assert all(isinstance(p, int) and p > 1024 for p in ports)
+
+    sockets = []
+    try:
+        for p in ports:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(('127.0.0.1', p))
+            sockets.append(s)
+    finally:
+        for s in sockets:
+            s.close()

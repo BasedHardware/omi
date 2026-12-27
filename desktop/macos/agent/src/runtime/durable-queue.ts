@@ -47,6 +47,7 @@ export const RETRYABLE_BACKEND_OUTBOX_CODES = [
   "backend_sync_failed",
   "backend_delete_failed",
   "backend_sync_owner_changed",
+  "backend_sync_cutover_blocked",
   "backend_sync_http_retryable",
   "network_unavailable",
   "timeout",
@@ -155,20 +156,17 @@ export function drainIsolated<T>(
   return results;
 }
 
+/**
+ * A transport or server failure says nothing about the item, so it is retried at
+ * the capped interval for as long as it lasts. Only a refusal of the item itself
+ * dead-letters it.
+ */
 export function backendOutboxRetryAtMs(input: {
   attemptCount: number;
   errorCode: string;
   nowMs: number;
   policy?: QueuePolicy;
 }): number | undefined {
-  const retryable = (RETRYABLE_BACKEND_OUTBOX_CODES as readonly string[]).includes(input.errorCode);
-  const outcome: ProcessOutcome = retryable
-    ? { kind: "retry", errorText: input.errorCode, reason: input.errorCode }
-    : { kind: "reject", errorText: input.errorCode, reason: input.errorCode };
-  return decideAttempt({
-    attemptCount: input.attemptCount,
-    outcome,
-    policy: input.policy ?? JOURNAL_OUTBOX_POLICY,
-    nowMs: input.nowMs,
-  }).retryAtMs;
+  if (!(RETRYABLE_BACKEND_OUTBOX_CODES as readonly string[]).includes(input.errorCode)) return undefined;
+  return input.nowMs + backoffMs(input.policy ?? JOURNAL_OUTBOX_POLICY, input.attemptCount);
 }

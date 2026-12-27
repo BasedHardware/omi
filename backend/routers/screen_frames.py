@@ -8,6 +8,8 @@ bucket. There is no client-supplied verdict anywhere in this router.
 """
 
 from __future__ import annotations
+from utils.conversations import history_gate
+from utils.conversations.layer import read_product as read_product_conversation
 
 import hashlib
 import json
@@ -16,13 +18,16 @@ from concurrent.futures import wait
 from datetime import timedelta
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
+from database.account_deletion_marker import account_deletion_blocks_user_work
+from database import conversation_tombstones
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 import database.screen_frames as screen_frames_db
 import database.users as users_db
 from models.conversation_enums import ConversationStatus, ConversationVisibility
+from utils.conversations.media_disclosure import pairing_allows, project_card
 from models.screen_frame import (
     ConversationScreenFrameSet,
     ScreenFrameAdjudicationRequest,
@@ -36,7 +41,8 @@ import utils.other.storage as storage
 from utils.executors import llm_executor, storage_executor, submit_with_context
 from utils.other import endpoints as auth
 from utils.screen_frames import enforcement, store as screen_frame_store
-from utils.screen_frames.availability import screen_frame_egress_enabled
+from utils.screen_frames.availability import screen_frame_storage_ready
+from utils.conversations.late_meeting_notes import refresh_notes_after_evidence
 from utils.conversations.screen_content_window import (
     LEGACY_LIFECYCLE_FINGERPRINT,
     ensure_aware as _ensure_aware,
@@ -69,8 +75,14 @@ EMPTY_FRAME_SET = ConversationScreenFrameSet(revision=0, banner=None, strip=[])
 
 
 def _get_owned_conversation(uid: str, conversation_id: str) -> Dict[str, Any]:
-    conversation = conversations_db.get_conversation(uid, conversation_id)
+    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
     if conversation is None or conversations_db.is_soft_deleted(conversation):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    try:
+        exists = not conversation_tombstones.is_deleted(uid, conversation_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Conversation temporarily unavailable") from exc
+    if not exists:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return conversation
 
@@ -195,17 +207,13 @@ def update_screen_frame_settings(
 )
 def adjudicate_screen_frames(
     request: ScreenFrameAdjudicationRequest,
+    background_tasks: BackgroundTasks,
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "screenshots:adjudicate")),
 ):
-    # Before anything else, and specifically before the judge: the judge is the
-    # first step that sends screen bytes to Gemini, and it runs two stages ahead
-    # of any bucket or signer check. 409 rather than 200-with-empty-set on
-    # purpose — this must not stamp `screen_frames_adjudicated_at`, or a
-    # conversation adjudicated while the feature was off would never be retried
-    # once it is switched on. The client treats any 4xx as "render nothing, try
-    # again next open", which is exactly right here.
+    # Storage and signing must be provisioned before any candidate can reach
+    # the privacy judge. The rollout flag was the only removed condition.
     bucket = storage.configured_screen_frames_bucket()
-    if not screen_frame_egress_enabled() or not bucket:
+    if not screen_frame_storage_ready() or not bucket:
         raise HTTPException(status_code=409, detail={"code": "screen_frame_egress_unavailable"})
 
     policy = get_purpose_policy(request.purpose)
@@ -252,6 +260,7 @@ def adjudicate_screen_frames(
             raise HTTPException(status_code=409, detail={"code": "attempt_id_reused_with_different_request"})
         stored = redis_db.get_screen_frame_adjudication_response(uid, request.purpose, attempt_id)
         if stored is not None:
+            background_tasks.add_task(refresh_notes_after_evidence, uid, request.subject.id)
             return ScreenFrameAdjudicationResponse.model_validate(stored)
         # Reserved but not yet finished (concurrent duplicate, or a crash
         # mid-request) — nothing safe to replay yet.
@@ -315,13 +324,18 @@ def adjudicate_screen_frames(
     # finalizer treats this marker as "the evidence is readable"
     # (utils/conversations/meeting_evidence_admission.py), so it must never precede the docs,
     # and a failure building the response (URL signing) must not leave the pass unmarked.
-    screen_frames_db.mark_conversation_screen_frames_adjudicated(
+    # An all-rejected pass on a live conversation still marks; a conversation deleted while it was
+    # judged is not recreated as a marker-only stub, and its persist above already removed the bytes.
+    stamp = screen_frames_db.mark_conversation_screen_frames_adjudicated(
         uid,
         request.subject.id,
         selection_fingerprint=selection_fingerprint,
         bucket=bucket,
     )
+    if stamp is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
     frame_set = enforcement.build_frame_set_response(uid, request.subject.id)
+    background_tasks.add_task(refresh_notes_after_evidence, uid, request.subject.id)
     response = ScreenFrameAdjudicationResponse(
         attempt_id=request.attempt_id,
         outcome="committed" if committed else "no_approved_frames",
@@ -346,6 +360,7 @@ def adjudicate_screen_frames(
 )
 def get_conversation_screenshots(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
     conversation = _get_owned_conversation(uid, conversation_id)
+    history_gate.require_readable(uid, conversation)
     window = _trusted_content_window(conversation)
     trusted = {'trusted_selection_fingerprint': _selection_fingerprint(*window) if window else None}
     # Opportunistic, bounded: bytes the other environment recorded as undeletable in this
@@ -396,7 +411,9 @@ def delete_all_conversation_screenshots(conversation_id: str, uid: str = Depends
 def update_conversation_screenshot_sharing(
     conversation_id: str, request: ScreenFrameSharingUpdateRequest, uid: str = Depends(auth.get_current_user_uid)
 ):
-    _get_owned_conversation(uid, conversation_id)
+    conversation = _get_owned_conversation(uid, conversation_id)
+    if request.enabled:
+        history_gate.require_readable(uid, conversation)
     screen_frames_db.set_conversation_screenshot_sharing_enabled(uid, conversation_id, request.enabled)
     return enforcement.build_frame_set_response(uid, conversation_id)
 
@@ -419,13 +436,31 @@ def get_shared_conversation_screenshots(conversation_id: str):
     if not uid:
         return EMPTY_FRAME_SET
 
-    conversation = conversations_db.get_conversation(uid, conversation_id)
-    if conversation is None or conversations_db.is_soft_deleted(conversation):
+    try:
+        if account_deletion_blocks_user_work(uid):
+            return EMPTY_FRAME_SET
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
+
+    try:
+        conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
+    if conversation is None or conversations_db.is_soft_deleted(conversation) or not pairing_allows(uid, conversation):
         return EMPTY_FRAME_SET
 
     visibility = conversation.get('visibility', ConversationVisibility.private)
     if not visibility or visibility == ConversationVisibility.private:
         return EMPTY_FRAME_SET
+
+    try:
+        if (
+            conversation_tombstones.is_deleted(uid, conversation_id)
+            or project_card(uid, conversation_id, conversation) is not conversation
+        ):
+            return EMPTY_FRAME_SET
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
 
     if not screen_frames_db.get_conversation_screenshot_sharing_enabled(conversation):
         return EMPTY_FRAME_SET

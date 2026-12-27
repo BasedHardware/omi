@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -93,13 +95,10 @@ class SchemaBasedSttProvider implements ISttProvider {
   final SttFileUploadConfig? fileUploadConfig;
   final http.Client _client;
 
-  // A single custom-STT request used to hang for a full 60s
-  // before failing, which made every buffered chunk feel like a freeze
-  // during an outage. Fail fast and retry a couple of times with backoff
-  // instead — most transient blips (a dropped LAN packet, a slow cold
-  // start) resolve within a retry or two, and a real outage now surfaces in
-  // well under 60s per chunk instead of after it.
-  static const _requestTimeout = Duration(seconds: 10);
+  // Allow time for a slow uplink as well as provider processing. One minute
+  // of mono WAV is about 1.9 MB, far too much for a fixed ten-second deadline.
+  static const _uploadBytesPerSecond = 32 * 1024;
+  static const _maxTimeout = Duration(seconds: 120);
   static const _maxAttempts = 3;
   static const _retryBackoff = [Duration(seconds: 1), Duration(seconds: 2)];
 
@@ -151,9 +150,11 @@ class SchemaBasedSttProvider implements ISttProvider {
     String language = 'en',
     String task = 'transcribe',
     String chunkLevel = 'segment',
+    @visibleForTesting http.Client? client,
   }) {
     return SchemaBasedSttProvider(
       apiUrl: 'https://fal.run/fal-ai/wizper',
+      client: client,
       schema: SttResponseSchema.falAI,
       defaultHeaders: {'Authorization': 'Key $apiKey', 'Content-Type': 'application/json'},
       requestBodyType: SttRequestBodyType.jsonBase64,
@@ -235,9 +236,9 @@ class SchemaBasedSttProvider implements ISttProvider {
     );
   }
 
-  Future<String?> _uploadAudio(Uint8List audioBytes) async {
-    if (fileUploadConfig == null) return null;
-
+  /// Uploads the audio for providers that take a file URL. A failed step throws so polling keeps
+  /// the audio: nothing was transcribed yet, so nothing was billed.
+  Future<String> _uploadAudio(Uint8List audioBytes) async {
     try {
       // Step 1: Upload to get presigned URL
       final initResponse = await _client
@@ -250,7 +251,10 @@ class SchemaBasedSttProvider implements ISttProvider {
 
       if (initResponse.statusCode != 200) {
         Logger.debug('[SchemaSTT] Upload init error: ${initResponse.statusCode} - ${initResponse.body}');
-        return null;
+        throw SttProviderFailure.fromStatus(
+          initResponse.statusCode,
+          retryAfterHeader: initResponse.headers['retry-after'],
+        );
       }
 
       final initData = jsonDecode(initResponse.body);
@@ -259,39 +263,53 @@ class SchemaBasedSttProvider implements ISttProvider {
 
       if (uploadUrl == null || fileUrl == null) {
         Logger.debug('[SchemaSTT] Failed to parse upload URLs');
-        return null;
+        throw const SttProviderFailure(SttFailureKind.retryable, 'upload_init_unreadable');
       }
 
-      final uploadRequest = fileUploadConfig!.uploadMethod.toUpperCase() == 'PUT'
-          ? _client.put(
-              Uri.parse(uploadUrl),
-              headers: {'Content-Type': fileUploadConfig!.uploadContentType},
-              body: audioBytes,
-            )
-          : _client.post(
-              Uri.parse(uploadUrl),
-              headers: {'Content-Type': fileUploadConfig!.uploadContentType},
-              body: audioBytes,
-            );
-
-      final uploadResponse = await uploadRequest.timeout(const Duration(seconds: 60));
+      final method = fileUploadConfig!.uploadMethod.toUpperCase() == 'PUT' ? 'PUT' : 'POST';
+      final uploadResponse = await _sendAudio(
+        (abort) => http.AbortableRequest(method, Uri.parse(uploadUrl), abortTrigger: abort)
+          ..headers['Content-Type'] = fileUploadConfig!.uploadContentType
+          ..bodyBytes = audioBytes,
+        minimum: const Duration(seconds: 60),
+      );
 
       if (uploadResponse.statusCode != 200 && uploadResponse.statusCode != 201) {
         Logger.debug('[SchemaSTT] Upload error: ${uploadResponse.statusCode}');
-        return null;
+        throw SttProviderFailure.fromStatus(
+          uploadResponse.statusCode,
+          retryAfterHeader: uploadResponse.headers['retry-after'],
+        );
       }
 
       return fileUrl;
     } catch (e) {
       Logger.debug('[SchemaSTT] Upload exception: $e');
-      return null;
+      rethrow;
     }
   }
 
-  /// Retries [attempt] on network exceptions (including the 10s timeout
-  /// above) and 5xx responses, with a short backoff between tries. 4xx
-  /// responses are returned immediately — retrying a bad request/auth error
-  /// would not help. Rethrows/returns the last outcome once attempts run out.
+  /// Cover both upload and response streaming with one deadline. A timeout
+  /// alone would leave the previous request running alongside a later retry.
+  Future<http.Response> _sendAudio(
+    http.BaseRequest Function(Future<void>) build, {
+    Duration minimum = const Duration(seconds: 10),
+    int audioLength = 0,
+  }) {
+    final abort = Completer<void>();
+    final request = build(abort.future);
+    // A provider such as Fal fetches the audio from a URL in a tiny JSON body.
+    final bytes = max(request.contentLength!, audioLength);
+    final budget = Duration(seconds: 10, milliseconds: bytes * 1000 ~/ _uploadBytesPerSecond);
+    final timeout = budget < minimum ? minimum : (budget > _maxTimeout ? _maxTimeout : budget);
+    return _client.send(request).then(http.Response.fromStream).timeout(timeout, onTimeout: () {
+      abort.complete();
+      throw TimeoutException('Transcription request timed out', timeout);
+    });
+  }
+
+  /// Retry transient network errors and 5xx responses with short backoff.
+  /// On timeout, polling keeps the audio and schedules its own spaced retry.
   Future<http.Response> _sendWithRetry(Future<http.Response> Function() attempt) async {
     for (var i = 0; i < _maxAttempts; i++) {
       final isLastAttempt = i == _maxAttempts - 1;
@@ -304,6 +322,8 @@ class SchemaBasedSttProvider implements ISttProvider {
           'SchemaSTT',
           'HTTP ${response.statusCode}, retrying (${i + 1}/$_maxAttempts)',
         );
+      } on TimeoutException {
+        rethrow;
       } catch (e) {
         if (isLastAttempt) rethrow;
         CustomSttLogService.instance.warning('SchemaSTT', 'Request failed ($e), retrying (${i + 1}/$_maxAttempts)');
@@ -323,13 +343,14 @@ class SchemaBasedSttProvider implements ISttProvider {
       String? audioUrlFromUpload;
       if (fileUploadConfig != null) {
         audioUrlFromUpload = await _uploadAudio(audioBytes);
-        if (audioUrlFromUpload == null) return null;
       }
 
       switch (requestBodyType) {
         case SttRequestBodyType.rawBinary:
           response = await _sendWithRetry(
-            () => _client.post(uri, headers: defaultHeaders, body: audioBytes).timeout(_requestTimeout),
+            () => _sendAudio((abort) => http.AbortableRequest('POST', uri, abortTrigger: abort)
+              ..headers.addAll(defaultHeaders)
+              ..bodyBytes = audioBytes),
           );
           break;
 
@@ -338,43 +359,48 @@ class SchemaBasedSttProvider implements ISttProvider {
             throw Exception('jsonBodyBuilder required for jsonBase64 request type');
           }
           final audioInput = audioUrlFromUpload ?? base64Encode(audioBytes);
+          final body = jsonEncode(jsonBodyBuilder!(audioInput));
           response = await _sendWithRetry(
-            () => _client
-                .post(uri, headers: defaultHeaders, body: jsonEncode(jsonBodyBuilder!(audioInput)))
-                .timeout(_requestTimeout),
+            () => _sendAudio(
+              (abort) => http.AbortableRequest('POST', uri, abortTrigger: abort)
+                ..headers.addAll(defaultHeaders)
+                ..body = body,
+              audioLength: audioBytes.length,
+            ),
           );
           break;
 
         case SttRequestBodyType.multipartForm:
-          response = await _sendWithRetry(() async {
-            final request = http.MultipartRequest('POST', uri)
+          response = await _sendWithRetry(
+            () => _sendAudio((abort) => http.AbortableMultipartRequest('POST', uri, abortTrigger: abort)
               ..headers.addAll(defaultHeaders)
               ..fields.addAll(defaultFields)
-              ..files.add(http.MultipartFile.fromBytes(audioFieldName, audioBytes, filename: 'audio.wav'));
-
-            // BaseRequest.send() (no receiver) spins up its own
-            // throwaway http.Client() instead of using this provider's
-            // _client, bypassing both the injected test client and (in
-            // practice) any client-level config. Route it through _client
-            // like every other request path here.
-            final streamedResponse = await _client.send(request).timeout(_requestTimeout);
-            return http.Response.fromStream(streamedResponse);
-          });
+              ..files.add(http.MultipartFile.fromBytes(audioFieldName, audioBytes, filename: 'audio.wav'))),
+          );
           break;
       }
 
       if (response.statusCode == 200) {
+        final SttTranscriptionResult result;
+        try {
+          result = SttTranscriptionResult.fromJsonWithSchema(
+            jsonDecode(response.body),
+            schema,
+            audioOffsetSeconds: audioOffsetSeconds,
+          );
+        } catch (_) {
+          // The provider answered and may have billed this request. Sending the same audio again
+          // every flush would bill it again for the same unreadable answer.
+          throw const SttProviderFailure(SttFailureKind.rejected, 'unreadable_response', statusCode: 200);
+        }
         CustomSttLogService.instance.info('SchemaSTT', 'Transcription successful');
-        return SttTranscriptionResult.fromJsonWithSchema(
-          jsonDecode(response.body),
-          schema,
-          audioOffsetSeconds: audioOffsetSeconds,
-        );
+        return result;
       }
 
+      // Never return null here: polling reads null as "no speech" and discards the audio.
       final errorMsg = 'HTTP ${response.statusCode} - ${response.body}';
       CustomSttLogService.instance.error('SchemaSTT', errorMsg);
-      return null;
+      throw SttProviderFailure.fromStatus(response.statusCode, retryAfterHeader: response.headers['retry-after']);
     } catch (e) {
       CustomSttLogService.instance.error('SchemaSTT', 'Exception: $e');
       rethrow;

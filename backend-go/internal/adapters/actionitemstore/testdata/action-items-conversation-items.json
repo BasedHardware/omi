@@ -1,0 +1,384 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-12T22:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1/action_items/ai-done": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "completed": {
+            "booleanValue": true
+          },
+          "completed_at": {
+            "timestampValue": "2026-12-02T09:00:00Z"
+          },
+          "conversation_id": {
+            "stringValue": "conv-1"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "stringValue": "Done"
+          },
+          "exported": {
+            "booleanValue": false
+          },
+          "indent_level": {
+            "integerValue": "0"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "owner": {
+            "stringValue": "user"
+          },
+          "provenance": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "sort_order": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-1/action_items/ai-elsewhere": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "completed": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "conv-2"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "stringValue": "Elsewhere"
+          },
+          "exported": {
+            "booleanValue": false
+          },
+          "indent_level": {
+            "integerValue": "0"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "owner": {
+            "stringValue": "user"
+          },
+          "provenance": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "sort_order": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-1/action_items/ai-open": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "completed": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "conv-1"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "stringValue": "Open"
+          },
+          "exported": {
+            "booleanValue": false
+          },
+          "indent_level": {
+            "integerValue": "0"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "owner": {
+            "stringValue": "user"
+          },
+          "provenance": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "sort_order": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-1/action_items/ai-removed": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "completed": {
+            "booleanValue": true
+          },
+          "completed_at": {
+            "timestampValue": "2026-12-02T09:00:00Z"
+          },
+          "conversation_id": {
+            "stringValue": "conv-1"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": true
+          },
+          "description": {
+            "stringValue": "Removed"
+          },
+          "exported": {
+            "booleanValue": false
+          },
+          "indent_level": {
+            "integerValue": "0"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "owner": {
+            "stringValue": "user"
+          },
+          "provenance": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "sort_order": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-1/conversations/conv-1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T09:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T09:30:00Z"
+          },
+          "id": {
+            "stringValue": "conv-1"
+          },
+          "language": {
+            "stringValue": "en"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "started_at": {
+            "timestampValue": "2026-12-01T09:00:00Z"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "action_items": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "category": {
+                  "stringValue": "work"
+                },
+                "emoji": {
+                  "stringValue": "🧠"
+                },
+                "events": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "overview": {
+                  "stringValue": "A synthetic overview."
+                },
+                "title": {
+                  "stringValue": "Synthetic conversation"
+                }
+              }
+            }
+          },
+          "transcript_segments": {
+            "arrayValue": {
+              "values": []
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 16,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "action-items-conversation-items",
+  "normalize": [],
+  "python": {
+    "commit": "455c07b9e7d746b74086d57bd669256db37da279",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "action-items.conversation-items"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "action_items": [
+        {
+          "apple_reminder_id": null,
+          "completed": false,
+          "completed_at": null,
+          "conversation_id": "conv-1",
+          "created_at": "2026-12-01T10:00:00Z",
+          "creation_receipt": null,
+          "description": "Open",
+          "due": null,
+          "due_at": null,
+          "due_confidence": null,
+          "export_date": null,
+          "export_platform": null,
+          "exported": false,
+          "goal_id": null,
+          "id": "ai-open",
+          "indent_level": 0,
+          "is_locked": false,
+          "owner": "user",
+          "priority": null,
+          "provenance": [],
+          "recurrence_parent_id": null,
+          "recurrence_rule": null,
+          "reminder_origin": null,
+          "sort_order": 0,
+          "source": "manual",
+          "status": "active",
+          "superseded_by": null,
+          "task_id": "ai-open",
+          "updated_at": "2026-12-01T10:00:00Z",
+          "workstream_id": null
+        },
+        {
+          "apple_reminder_id": null,
+          "completed": true,
+          "completed_at": "2026-12-02T09:00:00Z",
+          "conversation_id": "conv-1",
+          "created_at": "2026-12-01T10:00:00Z",
+          "creation_receipt": null,
+          "description": "Done",
+          "due": null,
+          "due_at": null,
+          "due_confidence": null,
+          "export_date": null,
+          "export_platform": null,
+          "exported": false,
+          "goal_id": null,
+          "id": "ai-done",
+          "indent_level": 0,
+          "is_locked": false,
+          "owner": "user",
+          "priority": null,
+          "provenance": [],
+          "recurrence_parent_id": null,
+          "recurrence_rule": null,
+          "reminder_origin": null,
+          "sort_order": 0,
+          "source": "manual",
+          "status": "completed",
+          "superseded_by": null,
+          "task_id": "ai-done",
+          "updated_at": "2026-12-01T10:00:00Z",
+          "workstream_id": null
+        }
+      ],
+      "conversation_id": "conv-1"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 11,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "action-items",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/conversations/conv-1/action-items",
+    "query": []
+  }
+}

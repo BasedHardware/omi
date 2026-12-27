@@ -9,7 +9,6 @@ extent growth of the live row. All ids and text are synthetic.
 """
 
 import logging
-import sys
 from copy import deepcopy
 from datetime import timedelta
 from types import SimpleNamespace
@@ -17,8 +16,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import tests.unit.test_sync_v2 as sync_v2_harness
 from config import sync_lineage
+from utils.sync import assignment
 from config.sync_live_dedupe import SYNC_LINEAGE_LIVE_DEDUPE_ENV
 from tests.unit.test_sync_cross_job_assignment import intake
 from tests.unit.test_sync_lineage_dedupe_replay import (
@@ -58,15 +57,8 @@ SENTINEL_TEXT = 'synthetic secret probe text never logged'
 @pytest.fixture(autouse=True)
 def default_flags(monkeypatch):
     monkeypatch.delenv(sync_lineage.SYNC_LINEAGE_RESOLVE_ENV, raising=False)
-    monkeypatch.delenv(sync_lineage.SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST_ENV, raising=False)
+    monkeypatch.setenv(sync_lineage.SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST_ENV, '')
     monkeypatch.delenv(SYNC_LINEAGE_LIVE_DEDUPE_ENV, raising=False)
-
-
-def rejected_row(mutation):
-    row = generation(L)
-    row['id'] = SENTINEL_ID
-    row.update(mutation)
-    return row
 
 
 def test_every_provenance_rejection_counts_only_its_first_stage():
@@ -404,7 +396,7 @@ def _stamp_incoming(texts, skew=40, *, binding='stamp_fallback'):
     return incoming
 
 
-@pytest.mark.parametrize(('extra_seconds', 'bucket'), [(0, '0'), (30, '0_60'), (100, '60_300'), (400, 'gt_300')])
+@pytest.mark.parametrize(('extra_seconds', 'bucket'), [(0, '0_60'), (30, '0_60'), (100, '60_300'), (300, '60_300')])
 def test_stamp_fallback_live_append_reports_extent_growth(extra_seconds, bucket):
     store = seeded_store([live_row()])
     incoming = _stamp_incoming(NEW)
@@ -491,7 +483,8 @@ def test_stamp_fallback_size_rollover_never_reports_live_stretch(monkeypatch):
     assigned, created, _ = intake(store, _stamp_incoming(NEW), target_id=LIVE_ID)
     assert created is True and assigned['id'] != LIVE_ID
     assert store.rows[key] == before
-    assert assigned['_sync_lineage_dedupe']['span_delta_bucket'] == '0'
+    # The abandoned live plan contributes no fresh speech into live.
+    assert '_sync_lineage_dedupe' not in assigned
 
 
 def test_all_repeat_stamp_fallback_with_a_donor_appends_and_reports_growth():
@@ -503,11 +496,14 @@ def test_all_repeat_stamp_fallback_with_a_donor_appends_and_reports_growth():
     assert created is False and len(survivors) == len(LIVE)
     donor = store.rows[('users', 'u', 'conversations', 'DONOR-1')]
     assert donor['sync_merged_into'] == LIVE_ID and donor['deleted'] is True
-    assert sorted(texts_of(store, LIVE_ID)) == sorted(LIVE + [reworded(text) for text in LIVE])
+    assert sorted(texts_of(store, LIVE_ID)) == sorted(
+        LIVE + [reworded(text) for text in LIVE] + texts_of(store, 'DONOR-1')
+    )
     assert assigned['_sync_lineage_dedupe']['span_delta_bucket'] == '0_60'
 
 
 def test_dedupe_off_persistence_is_unchanged(monkeypatch):
+    monkeypatch.setattr(assignment, 'time', SimpleNamespace(time=lambda: 1760000000.0))
     monkeypatch.setenv(SYNC_LINEAGE_LIVE_DEDUPE_ENV, 'off')
     with_marker = seeded_store([live_row()])
     without_marker = seeded_store([live_row()])
@@ -523,7 +519,7 @@ def test_dedupe_off_persistence_is_unchanged(monkeypatch):
 @pytest.fixture(scope='module')
 def pipeline_module():
     from database import conversations  # noqa: F401
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     return pipeline
 
@@ -554,99 +550,128 @@ def test_dedupe_off_emits_no_lineage_append_or_stamp_event(pipeline_module, monk
     assert dedupe == []
 
 
-@pytest.fixture
-def coordinator():
-    module, stubs = sync_v2_harness.TestAsyncCoordinatorBehavioral._load_sync_module()
-    try:
-        yield module, stubs
-    finally:
-        sync_v2_harness.TestAsyncCoordinatorBehavioral._cleanup(stubs['saved_modules'])
+@pytest.mark.parametrize('status', ['in_progress', 'completed'])
+@pytest.mark.parametrize('growth', [300, 300.001, 400])
+@pytest.mark.parametrize('binding', ['stamp_fallback', 'bound', None])
+def test_stamp_gap_threshold_preserves_proven_targets_and_routes_unproven_speech(growth, binding, status):
+    row = live_row(status=status)
+    store = seeded_store([row])
+    # The placed provider span ends 0.7s beyond the chunk metadata. Pin the
+    # boundary to recorded speech so growth=300 is exactly the admitted limit.
+    incoming = _stamp_incoming(NEW[:1], skew=60 + growth - 0.7, binding=binding)
+    before = deepcopy(store.rows[('users', 'u', 'conversations', LIVE_ID)])
+    assigned, created, survivors = intake(store, incoming, target_id=LIVE_ID)
+    if binding == 'stamp_fallback' and growth > 300:
+        assert created and assigned['id'] != LIVE_ID
+        assert store.rows[('users', 'u', 'conversations', LIVE_ID)] == before
+        assert assigned['_sync_lineage_stamp_gap_refused'] is True
+        assert len(survivors) == 1
+        assert '_sync_lineage_stamp_gap_refused' not in store.rows[('users', 'u', 'conversations', assigned['id'])]
+        # Lost acknowledgment: same speech finds its ordinary row, never moves live speech.
+        retried, retry_created, _ = intake(store, incoming, target_id=LIVE_ID)
+        assert retried['id'] == assigned['id'] and not retry_created
+        assert store.rows[('users', 'u', 'conversations', LIVE_ID)] == before
+    else:
+        assert assigned['id'] == LIVE_ID and not created
+        assert '_sync_lineage_stamp_gap_refused' not in assigned
 
 
-@pytest.mark.asyncio
-async def test_coordinator_forwards_stamp_fallback_to_assignment(coordinator, monkeypatch):
-    module, stubs = coordinator
-    pipeline = stubs['pipeline']
-    monkeypatch.setenv('SYNC_LINEAGE_S1_REQUIRED', 'off')
-    chunks = [sync_chunk(gen_start(L) + 61, gen_start(L) + 69, SENTINEL_TEXT)]
-    paths = {f"/tmp/job-lineage/seg_{chunk['started_at'].timestamp():.0f}.wav": chunk for chunk in chunks}
-    pipeline.decode_files_to_wav = MagicMock(return_value=['/tmp/job-lineage/w.wav'])
-    pipeline._cleanup_files = MagicMock()
-    pipeline.retrieve_vad_segments = lambda _path, segmented, _errors: segmented.update(paths)
-    pipeline.get_timestamp_from_path = lambda path: paths[path]['started_at'].timestamp()
-    pipeline.get_wav_duration = lambda path: (paths[path]['finished_at'] - paths[path]['started_at']).total_seconds()
-    pipeline.users_db = MagicMock()
-    pipeline.users_db.get_user_transcription_preferences = MagicMock(return_value={})
-    pipeline.build_person_embeddings_cache = MagicMock(return_value={})
-    pipeline.record_usage = MagicMock()
-    captured = {}
-
-    def capture(path, uid, response, lock, errors, source, is_locked, prefs, cache, target, *args, **kwargs):
-        captured[paths[path]['id']] = (target, kwargs.get('lineage_binding'))
-        response['updated_memories'].add(target or 'sync-row')
-        return True
-
-    pipeline.process_segment = capture
-    monkeypatch.setattr(
-        sys.modules[pipeline.plan_segment_targets.__module__],
-        '_load_lineage',
-        lambda *_args, **_kwargs: ([], None, False),
-    )
-    monkeypatch.setattr(
-        sys.modules[pipeline.resolve_recording_session_sync_target.__module__],
-        '_candidate_rows',
-        lambda *_args, **_kwargs: [generation(0)],
-    )
-    kwargs = SimpleNamespace(
-        target_conversation_id='STAMP',
-        client_device_id='pendant',
-        recording_session_id=ORIGIN,
-        audio_start_seconds=chunks[0]['started_at'].timestamp() - 8,
-        audio_end_seconds=chunks[-1]['finished_at'].timestamp(),
-    )
-    await module._run_full_pipeline_background_async(
-        'job-lineage', 'uid', ['/tmp/f.opus'], 'omi', False, '/tmp/job-lineage', **vars(kwargs)
-    )
-    assert captured[chunks[0]['id']] == ('STAMP', 'stamp_fallback')
+def test_stamp_gap_routes_to_existing_temporal_neighbour():
+    store = seeded_store([live_row()])
+    neighbour = wal(450, NEW[:1], row_id='NEIGHBOUR')
+    intake(store, neighbour)
+    incoming = _stamp_incoming(NEW[1:2], skew=470)
+    before = deepcopy(store.rows[('users', 'u', 'conversations', LIVE_ID)])
+    assigned, created, _ = intake(store, incoming, target_id=LIVE_ID)
+    assert not created and assigned['id'] == 'NEIGHBOUR'
+    assert store.rows[('users', 'u', 'conversations', LIVE_ID)] == before
 
 
-@pytest.mark.asyncio
-async def test_coordinator_lineage_off_passes_no_binding_kwarg(coordinator, monkeypatch):
-    monkeypatch.setenv(sync_lineage.SYNC_LINEAGE_RESOLVE_ENV, 'off')
-    module, stubs = coordinator
-    pipeline = stubs['pipeline']
-    chunks = [sync_chunk(gen_start(L) + 61, gen_start(L) + 69, SENTINEL_TEXT)]
-    paths = {f"/tmp/job-lineage/seg_{chunk['started_at'].timestamp():.0f}.wav": chunk for chunk in chunks}
-    pipeline.decode_files_to_wav = MagicMock(return_value=['/tmp/job-lineage/w.wav'])
-    pipeline._cleanup_files = MagicMock()
-    pipeline.retrieve_vad_segments = lambda _path, segmented, _errors: segmented.update(paths)
-    pipeline.get_timestamp_from_path = lambda path: paths[path]['started_at'].timestamp()
-    pipeline.get_wav_duration = lambda path: (paths[path]['finished_at'] - paths[path]['started_at']).total_seconds()
-    pipeline.users_db = MagicMock()
-    pipeline.users_db.get_user_transcription_preferences = MagicMock(return_value={})
-    pipeline.build_person_embeddings_cache = MagicMock(return_value={})
-    pipeline.record_usage = MagicMock()
-    captured = {}
+def test_stamp_gap_completion_logs_closed_outcome_and_consumes_marker(caplog):
+    from utils.sync.intake_completion import complete_sync_intake
+    import threading
 
-    def capture(path, uid, response, lock, errors, source, is_locked, prefs, cache, target, *args, **kwargs):
-        captured[paths[path]['id']] = (target, 'lineage_binding' in kwargs)
-        response['updated_memories'].add(target or 'sync-row')
-        return True
+    assigned = {'id': SENTINEL_ID, 'sync_relevance': 'keep', '_sync_lineage_stamp_gap_refused': True}
+    finish = MagicMock()
+    with caplog.at_level(logging.INFO):
+        complete_sync_intake(
+            uid='synthetic-owner',
+            assigned=assigned,
+            created=True,
+            survivors=[],
+            response={'new_memories': set(), 'updated_memories': set()},
+            lock=threading.Lock(),
+            language='en',
+            audio_enabled=True,
+            store_audio=MagicMock(),
+            finish=finish,
+            mark_finalize=MagicMock(),
+            acknowledge=MagicMock(),
+        )
+    lines = [r.getMessage() for r in caplog.records if 'event=sync_lineage_stamp_append' in r.getMessage()]
+    assert lines == ['event=sync_lineage_stamp_append outcome=stamp_gap_refused span_delta_bucket=0']
+    assert SENTINEL_ID not in caplog.text and SENTINEL_TEXT not in caplog.text
+    assert '_sync_lineage_stamp_gap_refused' not in assigned
+    finish.assert_called_once()
 
-    pipeline.process_segment = capture
-    monkeypatch.setattr(
-        sys.modules[pipeline.resolve_recording_session_sync_target.__module__],
-        '_candidate_rows',
-        lambda *_args, **_kwargs: [],
-    )
-    kwargs = SimpleNamespace(
-        target_conversation_id='STAMP',
-        client_device_id='pendant',
-        recording_session_id=ORIGIN,
-        audio_start_seconds=chunks[0]['started_at'].timestamp() - 8,
-        audio_end_seconds=chunks[-1]['finished_at'].timestamp(),
-    )
-    await module._run_full_pipeline_background_async(
-        'job-lineage', 'uid', ['/tmp/f.opus'], 'omi', False, '/tmp/job-lineage', **vars(kwargs)
-    )
-    assert captured[chunks[0]['id']] == (None, False)
+
+@pytest.mark.parametrize('dedupe', ['true', 'false'])
+def test_stamp_gap_guard_is_independent_of_lexical_dedupe_switch(monkeypatch, dedupe):
+    monkeypatch.setenv(SYNC_LINEAGE_LIVE_DEDUPE_ENV, dedupe)
+    store = seeded_store([live_row()])
+    incoming = _stamp_incoming(NEW[:1], skew=500)
+    before = deepcopy(store.rows[('users', 'u', 'conversations', LIVE_ID)])
+    assigned, _, survivors = intake(store, incoming, target_id=LIVE_ID)
+    assert assigned['id'] != LIVE_ID and len(survivors) == 1
+    assert store.rows[('users', 'u', 'conversations', LIVE_ID)] == before
+
+
+def test_clock_mismatch_rejects_target_before_stamp_gap_guard(caplog):
+    from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
+
+    row = live_row(**{SYNC_CLOCK_RUN_FIELD: 'run-a'})
+    incoming = _stamp_incoming(NEW[:1], skew=500)
+    incoming[SYNC_CLOCK_RUN_FIELD] = 'run-b'
+    assert assignment.capture_mismatch(row, incoming) == 'clock'
+    store = seeded_store([row])
+    before = deepcopy(store.rows[('users', 'u', 'conversations', LIVE_ID)])
+    with caplog.at_level(logging.INFO):
+        assigned, created, survivors = intake(store, incoming, target_id=LIVE_ID)
+    assert created and len(survivors) == 1 and assigned['id'] != LIVE_ID
+    assert store.rows[('users', 'u', 'conversations', LIVE_ID)] == before
+    assert 'outcome=temporal_recovery mismatch=clock' in caplog.text
+    assert '_sync_lineage_stamp_gap_refused' not in assigned
+    assert 'stamp_gap_refused' not in caplog.text
+
+
+@pytest.mark.parametrize('retry_anchor', [False, True])
+def test_fully_deduped_stamp_gap_keeps_live_and_landed_sync_row_unchanged(monkeypatch, retry_anchor):
+    """Live 0–100, duplicate WAL lines 150/160, and indexed sync speech 250–700."""
+    monkeypatch.setenv('SYNC_SAFETY_WAL_DEDUPE_ENABLED', 'true')
+    # This regression exercises the fleet's independent text/clock anchors.
+    # Cohort incoming dedupe now intentionally requires committed frame proof.
+    monkeypatch.setenv('SYNC_LINEAGE_LIVE_DEDUPE_ENABLED', 'false')
+    texts = LIVE[:2]
+    row = live_row(started_at=at(0), finished_at=at(100))
+    row['transcript_segments'] = [
+        {'start': 60 + i * 10, 'end': 70 + i * 10, 'text': text, 'speaker_id': 0, 'is_user': True}
+        for i, text in enumerate(texts)
+    ]
+    store = seeded_store([row])
+    landed = wal(0, NEW[:1], row_id='LANDED-SYNC')
+    landed.update(started_at=at(250), finished_at=at(700))
+    landed['transcript_segments'][0].update(start=0, end=450)
+    intake(store, landed)  # Real indexed row, eligible for the temporal bridge.
+    incoming = wal(0, texts)
+    incoming.update(started_at=at(150), finished_at=at(170), _sync_lineage_binding='stamp_fallback')
+    if retry_anchor:
+        incoming['id'] = landed['id']
+    for i, segment in enumerate(incoming['transcript_segments']):
+        segment.update(start=i * 10, end=(i + 1) * 10, is_user=True)
+    before = deepcopy(store.rows)
+    assigned, created, survivors = intake(store, incoming, target_id=LIVE_ID)
+    assert survivors == []  # Both exact anchors corroborate the same -90s clock offset.
+    assert store.rows == before  # No extent growth, donor tombstone, rebasing or index mutation.
+    assert assigned['id'] == (landed['id'] if retry_anchor else LIVE_ID) and not created
+    assert assigned['_sync_lineage_repeat_only'] is True
+    assert assigned['_sync_lineage_stamp_gap_refused'] is True

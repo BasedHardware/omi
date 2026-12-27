@@ -339,14 +339,12 @@ final class OnboardingFlowTests: XCTestCase {
         "the second-brain \(title) action must accept Return")
     }
     // Promise, language, files, screen-demo (Open the doors / Continue, mutually exclusive),
-    // agents, context, referral: nine sites, never two visible at once.
+    // agents, context: eight sites, never two visible at once. The final capture step registers
+    // Return through `.keyboardShortcut(.defaultAction)` on its default choice instead.
     XCTAssertEqual(
       secondBrainSource.components(separatedBy: "isDefaultAction: true").count - 1,
-      9,
+      8,
       "every visible second-brain proceed action must register Return")
-    XCTAssertTrue(
-      secondBrainSource.contains("SBInkButton(title: \"Take me to Omi\", isDefaultAction: true)"),
-      "the final referral action must accept Return")
     XCTAssertTrue(
       secondBrainSource.contains("Text(\"Continue →\")")
         && secondBrainSource.contains(".keyboardShortcut(.defaultAction)\n      } else {"),

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -151,5 +152,77 @@ func TestWhisperRetainsBufferOnRunnerError(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("runner calls = %d, want 2 (first batch retried)", calls)
+	}
+}
+
+func TestWhisperRefusesAudioAfterStop(t *testing.T) {
+	calls := 0
+	var got []string
+	w := &whisperBatch{
+		batch: 4,
+		runner: func(pcm []byte) (string, error) {
+			calls++
+			return "hello", nil
+		},
+		onTranscript: func(text string) { got = append(got, text) },
+	}
+	if err := w.AppendPCM([]byte{1, 2}); err != nil {
+		t.Fatalf("AppendPCM before Stop: %v", err)
+	}
+	if err := w.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if calls != 1 || len(got) != 1 {
+		t.Fatalf("Stop flush: runner calls = %d, transcripts = %v, want 1 and [hello]", calls, got)
+	}
+	// A full batch after Stop must not be buffered, transcribed or delivered,
+	// and a repeated Stop has nothing left to flush.
+	if err := w.AppendPCM([]byte{3, 4, 5, 6}); err == nil {
+		t.Fatal("AppendPCM after Stop returned nil, want an error")
+	}
+	if err := w.Stop(); err != nil {
+		t.Fatalf("second Stop: %v", err)
+	}
+	if calls != 1 || len(got) != 1 {
+		t.Fatalf("after Stop: runner calls = %d, transcripts = %v, want only the audio accepted before Stop", calls, got)
+	}
+}
+
+func TestWhisperStopRetriesOnlyThePendingTail(t *testing.T) {
+	failure := errors.New("runner temporarily unavailable")
+	var batches, transcripts []string
+	tr, err := NewWhisper(func(pcm []byte) (string, error) {
+		batches = append(batches, string(pcm))
+		if len(batches) <= 2 {
+			return "", failure
+		}
+		return "final words", nil
+	}, func(text string) { transcripts = append(transcripts, text) })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := tr.AppendPCM([]byte("tail")); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := tr.Stop(); !errors.Is(err, failure) {
+			t.Fatalf("Stop attempt %d = %v, want runner failure", attempt, err)
+		}
+		if err := tr.AppendPCM([]byte("late")); err == nil {
+			t.Fatal("accepted new audio after Stop")
+		}
+	}
+	if err := tr.Stop(); err != nil {
+		t.Fatalf("retry after recovery: %v", err)
+	}
+	if err := tr.Stop(); err != nil {
+		t.Fatalf("Stop after successful retry: %v", err)
+	}
+	if !slices.Equal(batches, []string{"tail", "tail", "tail"}) {
+		t.Fatalf("runner received %q, want the same tail three times", batches)
+	}
+	if !slices.Equal(transcripts, []string{"final words"}) {
+		t.Fatalf("transcripts = %q, want one final result", transcripts)
 	}
 }

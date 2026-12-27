@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
+from starlette.responses import Response
 
 from tests.unit import _chat_router_test_harness as harness
 from tests.unit._chat_router_test_harness import BACKEND_DIR
@@ -38,7 +39,6 @@ def _make_chat_client():
     chat_utils.acquire_chat_session = MagicMock()
     chat_utils.emit_stream_error_fallback = MagicMock()
     chat_utils.initial_message_util = MagicMock()
-    chat_utils.process_voice_message_segment = MagicMock()
     chat_utils.resolve_voice_message_language = MagicMock(return_value='en')
     chat_utils.transcribe_voice_message_segment = MagicMock()
     chat_utils.transcribe_pcm_bytes = MagicMock()
@@ -56,8 +56,6 @@ def _make_chat_client():
         yield ''
 
     graph.execute_chat_stream = fake_execute_chat_stream
-    graph.execute_graph_chat = MagicMock()
-    graph.execute_persona_chat_stream = MagicMock()
 
     sys.modules.pop('utils.chat_session_target', None)
     sys.modules.pop('routers.chat', None)
@@ -170,10 +168,47 @@ def test_v2_messages_records_success_when_the_terminal_sse_frame_is_yielded(chat
         assert len(module.JourneyAttempt.instances) == 1
         assert module.JourneyAttempt.instances[0].journey == 'chat_response'
         assert module.JourneyAttempt.instances[0].outcomes == ['success']
+        assert len(module.JourneyAttempt.instances[0].outcomes) == 1
         assert len(module.ClientJourneyAttempt.instances) == 1
         attempt = module.ClientJourneyAttempt.instances[0]
         assert (attempt.journey, attempt.client_kind, attempt.outcome) == ('mobile_chat', 'mobile_ios', 'success')
         assert attempt.issue_class is None
+    finally:
+        _cleanup(saved)
+
+
+def test_v2_messages_does_not_accept_an_unconsumed_chat_response_stream(chat_environment, monkeypatch):
+    client, module, saved = chat_environment
+    captured_streams = []
+    run_chat_turn = module.run_chat_turn
+
+    def capture_without_consuming(*args, **kwargs):
+        captured_streams.append(run_chat_turn(*args, **kwargs))
+        return Response(status_code=204)
+
+    monkeypatch.setattr(module, 'run_chat_turn', capture_without_consuming)
+    try:
+        response = client.post('/v2/messages', json={'text': 'hello', 'file_ids': []})
+        assert response.status_code == 204
+        assert len(captured_streams) == 1
+        assert module.JourneyAttempt.instances == []
+    finally:
+        _cleanup(saved)
+
+
+def test_v2_messages_answers_when_timezone_setup_raises(chat_environment):
+    client, module, saved = chat_environment
+    module.notification_db.sync_user_time_zone_from_client.side_effect = RuntimeError('timezone lookup failed')
+    try:
+        # Time-zone sync is best-effort: the open stream still answers with done:.
+        response = client.post('/v2/messages', json={'text': 'hello', 'file_ids': [], 'time_zone': 'UTC'})
+
+        assert response.status_code == 200
+        assert 'done: ' in response.text
+        assert len(module.JourneyAttempt.instances) == 1
+        attempt = module.JourneyAttempt.instances[0]
+        assert attempt.journey == 'chat_response'
+        assert attempt.outcomes == ['success']
     finally:
         _cleanup(saved)
 
@@ -317,6 +352,42 @@ def test_v2_voice_messages_silence_emits_typed_no_speech_frame(chat_environment)
         )
         module.llm_usage_db.record_chat_quota_question.assert_not_called()
         assert attempt.outcome == module.TranscriptionOutcome.EXPECTED_SILENCE
+    finally:
+        _cleanup(saved)
+
+
+def test_v2_voice_messages_answer_failure_after_message_ends_with_error_frame(chat_environment):
+    client, module, saved = chat_environment
+    try:
+        attempt = MagicMock(finished=False)
+
+        def finish(outcome):
+            attempt.finished = True
+            attempt.outcome = outcome
+
+        attempt.finish.side_effect = finish
+
+        async def failing_voice_stream(*args, **kwargs):
+            yield 'message: not-base64\n\n'
+            raise RuntimeError('answer stage failed')
+
+        with patch.object(module, 'TranscriptionAttempt', return_value=attempt):
+            with patch.object(module, 'retrieve_file_paths', return_value=['/tmp/upload.wav']):
+                with patch.object(module, 'decode_files_to_wav', return_value=['/tmp/decoded.wav']):
+                    with patch.object(module, 'process_voice_message_segment_stream', side_effect=failing_voice_stream):
+                        response = client.post(
+                            '/v2/voice-messages',
+                            files=[('files', ('test.wav', io.BytesIO(b'\x00' * 100), 'audio/wav'))],
+                            headers={'X-App-Platform': 'ios'},
+                        )
+
+        assert response.status_code == 200
+        frames = response.text.split('\n\n')
+        assert frames[0] == 'message: not-base64'
+        assert frames[1].startswith('error: {')
+        assert 'answer stage failed' not in response.text
+        assert attempt.finish.call_count == 1
+        assert attempt.outcome == module.TranscriptionOutcome.SUCCESS
     finally:
         _cleanup(saved)
 

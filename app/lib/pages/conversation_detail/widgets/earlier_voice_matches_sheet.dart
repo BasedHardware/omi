@@ -109,7 +109,8 @@ class _EarlierVoiceMatchesListState extends State<EarlierVoiceMatchesList> {
             Container(
               key: Key('voice_match_${match.conversationId}_${match.speakerId}'),
               margin: const EdgeInsets.only(bottom: OmiSpacing.xs),
-              padding: const EdgeInsets.fromLTRB(OmiSpacing.xxs, OmiSpacing.xs, OmiSpacing.sm, OmiSpacing.xs),
+              padding:
+                  const EdgeInsetsDirectional.fromSTEB(OmiSpacing.xxs, OmiSpacing.xs, OmiSpacing.sm, OmiSpacing.xs),
               decoration: BoxDecoration(
                 color: OmiColors.surface2,
                 borderRadius: OmiRadius.mdAll,
@@ -147,14 +148,15 @@ class _EarlierVoiceMatchesListState extends State<EarlierVoiceMatchesList> {
                     ],
                   ),
                   Padding(
-                    padding: const EdgeInsets.only(left: OmiSpacing.xs),
+                    padding: const EdgeInsetsDirectional.only(start: OmiSpacing.xs),
                     child: Row(
                       children: [
+                        // Each answer spins only the button that was tapped (OmiButton spins for its
+                        // own pending tap); the other one waits disabled.
                         OmiButton(
                           label: l10n.yes,
                           size: OmiButtonSize.compact,
-                          isLoading: _saving.contains(match),
-                          onPressed: () => _answer(match, true),
+                          onPressed: _saving.contains(match) ? null : () => _answer(match, true),
                         ),
                         const SizedBox(width: OmiSpacing.xs),
                         OmiButton.secondary(

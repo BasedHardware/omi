@@ -1,0 +1,452 @@
+GET /v1/action-items  query=include_completed,limit,offset
+POST /v1/action-items  body=description  ok=200  reads=GeneratedActionItemResponse
+POST /v1/action-items/accept  body=token  ok=200  reads=GeneratedAcceptSharedActionItemsResponse
+PATCH /v1/action-items/batch  body=items  ok=200  reads=GeneratedBatchMutationResponse
+POST /v1/action-items/batch-delete  body=ids  ok=200
+GET /v1/action-items/pending-sync  query=platform  ok=200  reads=GeneratedPendingSyncResponse
+GET /v1/action-items/search  query=limit,query  reads=GeneratedActionItemsSearchResponse,GeneratedDailySummariesResponse,GeneratedSearchOverviewResponse
+POST /v1/action-items/share  body=task_ids  ok=200  reads=GeneratedShareActionItemsResponse
+GET /v1/action-items/shared/{}  ok=200  reads=GeneratedSharedActionItemsResponse
+PATCH /v1/action-items/sync-batch  body=items  ok=200  reads=GeneratedBatchMutationResponse
+DELETE /v1/action-items/{}  ok=204
+GET /v1/action-items/{}  reads=GeneratedActionItemResponse
+PATCH /v1/action-items/{}  body=workstream_id  ok=200  reads=GeneratedActionItemResponse
+GET /v1/announcements/changelogs  query=from_version,limit,to_version
+GET /v1/announcements/pending  query=app_version,platform,trigger
+POST /v1/announcements/{}/dismiss  body=cta_clicked  ok=200
+GET /v1/app-capabilities  ok=200  reads=GeneratedAppCapabilityResponse
+GET /v1/app-categories  ok=200  reads=GeneratedAppSelectOption
+POST /v1/app/generate  body=prompt  ok=200  reads=GeneratedAppGenerationResponse
+POST /v1/app/generate-description  body=description,name  ok=200  reads=GeneratedAppDescriptionGenerationResponse
+POST /v1/app/generate-description-emoji  body=name,prompt  ok=200  reads=GeneratedAppDescriptionEmojiGenerationResponse
+POST /v1/app/generate-icon  body=category,description,name  ok=200  reads=GeneratedAppIconGenerationResponse
+GET /v1/app/generate-prompts  ok=200  reads=GeneratedAppPromptsGenerationResponse
+GET /v1/app/plans  ok=200  reads=GeneratedAppSelectOption
+POST /v1/app/thumbnails  body=file  ok=200  reads=GeneratedAppThumbnailUploadResponse
+GET /v1/apps  ok=200
+POST /v1/apps/disable  query=app_id  ok=200  reads=GeneratedAppMutationResponse
+POST /v1/apps/enable  query=app_id  ok=200  reads=GeneratedAppMutationResponse
+GET /v1/apps/enabled  ok=200
+POST /v1/apps/mcp  body=description,mcp_server_url,name  ok=200  reads=GeneratedMcpAddServerResponse
+POST /v1/apps/migrate-owner  query=old_id  body=source_token  ok=200  reads=GeneratedAppMigrationResponse
+GET /v1/apps/popular  ok=200  reads=GeneratedAppBaseModel
+POST /v1/apps/review  query=app_id  body=score  ok=200  reads=GeneratedAppMutationResponse
+DELETE /v1/apps/{}  ok=200
+GET /v1/apps/{}  ok=200  reads=GeneratedApp
+PATCH /v1/apps/{}  body=app_data,disabled,id  ok=200  reads=GeneratedAppMutationResponse
+PATCH /v1/apps/{}/change-visibility  query=private  ok=200
+GET /v1/apps/{}/keys  ok=200  reads=GeneratedAppApiKeyResponse
+POST /v1/apps/{}/keys  ok=200  reads=GeneratedAppApiKeyResponse
+DELETE /v1/apps/{}/keys/{}  ok=200
+POST /v1/apps/{}/mcp/authorize  ok=200  reads=GeneratedMcpAuthorizeResponse
+POST /v1/apps/{}/refresh-manifest  ok=200
+PATCH /v1/apps/{}/review  body=score  ok=200
+PATCH /v1/apps/{}/review/reply  body=response,reviewer_uid  ok=200
+DELETE /v1/apps/{}/subscription  ok=200  reads=GeneratedAppSubscriptionCancelResponse
+GET /v1/apps/{}/subscription  ok=200
+GET /v1/attention-items  reads=GeneratedAttentionItemsPage
+POST /v1/attention-items/retry-all  body=idempotency_key  reads=GeneratedAttentionRetryAllResponse,GeneratedAttentionRetryResponse
+POST /v1/attention-items/seen
+POST /v1/attention-items/{}/dismiss
+POST /v1/attention-items/{}/retry  reads=GeneratedAttentionRetryResponse
+GET /v1/calendar/capture-gaps  query=end,start
+GET /v1/calendar/google/calendars  reads=GeneratedCalendarSelection
+GET /v1/calendar/google/events  query=max_results
+POST /v1/calendar/meetings  body=calendar_event_id,calendar_source,end_time,start_time,title
+POST /v1/calendar/meetings/reconcile  body=calendar_source,window_end,window_start
+GET /v1/candidates  query=surface  body=summary_item
+GET /v1/candidates/control  body=summary_item
+POST /v1/candidates/from-conversation  body=action_item_index,conversation_id,expected_description,summary_item
+GET /v1/candidates/{}  body=summary_item
+POST /v1/candidates/{}/accept  body=summary_item
+POST /v1/candidates/{}/reject  body=reason
+POST /v1/chat/receipts/{}/undo
+GET /v1/conversations  query=include_discarded,limit,offset,statuses
+POST /v1/conversations  body=live_conversation_id,live_tail
+POST /v1/conversations/from-segments  body=client_processing,client_session_id,transcript_segments
+GET /v1/conversations/hidden-noise-counts  query=end_date,start_date  ok=200
+GET /v1/conversations/live
+POST /v1/conversations/merge  body=conversation_ids,reprocess  ok=200  reads=GeneratedMergeConversationsResponse
+POST /v1/conversations/search  body=end_date,include_discarded,page,per_page,query,speaker_id,start_date  ok=200  reads=GeneratedSearchConversationsResponse
+POST /v1/conversations/task-presence  body=conversation_ids
+POST /v1/conversations/with-tasks/page  body=cursor,end_date,folder_id,include_discarded,limit,query,starred,start_date
+DELETE /v1/conversations/{}  query=cascade  ok=204
+GET /v1/conversations/{}  ok=200
+DELETE /v1/conversations/{}/action-items  body=completed,description
+PATCH /v1/conversations/{}/action-items  body=items_idx,values  ok=200
+PATCH /v1/conversations/{}/action-items/{}  body=description,old_description  ok=200
+DELETE /v1/conversations/{}/calendar-event  ok=200
+POST /v1/conversations/{}/calendar-event  body=event_id  ok=200  reads=GeneratedCalendarEventLink
+POST /v1/conversations/{}/calendar-event/auto-link  ok=200  reads=GeneratedCalendarEventLink
+POST /v1/conversations/{}/capture-group/separate  ok=200  reads=GeneratedStatusResponse
+GET /v1/conversations/{}/entities  body=app_build,release_channel  reads=GeneratedEntitiesResponse,GeneratedEntityPage
+PATCH /v1/conversations/{}/folder  body=folder_id  ok=200
+GET /v1/conversations/{}/photos
+GET /v1/conversations/{}/photos/{}/image  ok=200
+GET /v1/conversations/{}/recording-speakers  body=is_user,person_id,selections,use_for_speech_training,whole_recording
+PATCH /v1/conversations/{}/recording-speakers  body=is_user,person_id,selections,use_for_speech_training,whole_recording
+POST /v1/conversations/{}/reprocess
+GET /v1/conversations/{}/screenshots
+PATCH /v1/conversations/{}/segments/assign-bulk  body=assign_type,is_user,segment_ids,true,value  ok=200
+PATCH /v1/conversations/{}/segments/text  body=segment_id,text  ok=200
+POST /v1/conversations/{}/speakers/{}/reject  body=kind,person_id,segment_ids
+PATCH /v1/conversations/{}/starred  query=starred  ok=200
+GET /v1/conversations/{}/suggested-apps  ok=200  reads=GeneratedConversationSuggestedAppsResponse
+PATCH /v1/conversations/{}/summary  body=app_id,content  ok=200
+POST /v1/conversations/{}/test-prompt  body=prompt  ok=200  reads=GeneratedConversationTestPromptResponse
+PATCH /v1/conversations/{}/title  query=title  ok=200
+GET /v1/conversations/{}/transcripts  ok=200
+PATCH /v1/conversations/{}/visibility  query=value  ok=200
+GET /v1/dream/runs  query=limit  reads=GeneratedDreamRun,GeneratedDreamRunsResponse
+POST /v1/dream/runs  reads=GeneratedDreamRun
+GET /v1/entities  query=type  body=app_build,release_channel  reads=GeneratedEntitiesResponse,GeneratedEntityPage
+POST /v1/entities/{}/corrections  body=text
+GET /v1/entities/{}/page  body=text  reads=GeneratedEntityPage
+GET /v1/episodes  query=from,to  reads=GeneratedEpisode,GeneratedEpisodeListResponse
+GET /v1/episodes/by-conversation/{}  reads=GeneratedEpisode,GeneratedEpisodeListResponse
+GET /v1/episodes/live  reads=GeneratedEpisode,GeneratedEpisodeListResponse
+GET /v1/episodes/{}  reads=GeneratedEpisode
+PATCH /v1/episodes/{}/assign-speaker  body=is_user,person_id,selections,use_for_speech_training,whole_recording
+POST /v1/episodes/{}/items/{}/dismiss  reads=GeneratedEpisode
+POST /v1/episodes/{}/wrap-up  reads=GeneratedEpisode
+GET /v1/fair-use/status  ok=200  reads=GeneratedFairUseStatusResponse
+GET /v1/flags  query=surface  reads=GeneratedClientFlagsResponse
+GET /v1/folders  ok=200  reads=GeneratedFolder
+POST /v1/folders  body=color,description,icon,name  ok=200  reads=GeneratedFolder
+POST /v1/folders/reorder  body=folder_ids  ok=200
+GET /v1/folders/{}
+PATCH /v1/folders/{}  ok=200  reads=GeneratedFolder
+POST /v1/folders/{}/conversations/bulk-move  body=conversation_ids  ok=200  reads=GeneratedBulkMoveConversationsResponse
+GET /v1/goals  ok=200  reads=GeneratedGoalResponse
+POST /v1/goals  body=title  ok=200  reads=GeneratedGoalResponse
+GET /v1/goals/advice  ok=200  reads=GeneratedAdviceResponse
+GET /v1/goals/all  ok=200  reads=GeneratedGoalResponse
+POST /v1/goals/canonical  body=title  ok=200  reads=GeneratedGoalResponse
+GET /v1/goals/suggest  ok=200  reads=GeneratedGoalSuggestionResponse
+DELETE /v1/goals/{}  ok=200  reads=GeneratedGoalDeleteResponse
+PATCH /v1/goals/{}  ok=200  reads=GeneratedGoalResponse
+PATCH /v1/goals/{}/progress  query=current_value  ok=200  reads=GeneratedGoalResponse
+GET /v1/import/jobs  query=limit  ok=200
+POST /v1/import/jobs/{}/cancel  ok=200  reads=GeneratedImportJobResponse
+POST /v1/import/limitless  query=language  body=file  ok=200  reads=GeneratedImportJobResponse
+DELETE /v1/import/limitless/conversations  ok=200  reads=GeneratedDeleteLimitlessConversationsResponse
+POST /v1/import/transcripts  body=file
+PUT /v1/integrations/apple-health/sync  ok=200  reads=GeneratedAppleHealthSyncResponse
+DELETE /v1/integrations/{}  ok=200,204
+GET /v1/integrations/{}  ok=200  reads=GeneratedIntegrationResponse
+PUT /v1/integrations/{}  ok=200
+GET /v1/integrations/{}/oauth-url  ok=200  reads=GeneratedOAuthUrlResponse
+GET /v1/knowledge-graph  ok=200  reads=GeneratedKnowledgeGraphResponse
+GET /v1/knowledge-graph/canonical  ok=200  reads=GeneratedCanonicalKnowledgeGraphResponse,GeneratedKnowledgeGraphResponse
+POST /v1/knowledge-graph/rebuild  ok=200  reads=GeneratedRebuildResponse
+GET /v1/mcp  ok=200
+GET /v1/mcp/oauth/grants  ok=200
+POST /v1/messaging/link-proofs  body=channel,kind,provider  reads=GeneratedChannelLinkProof
+GET /v1/messaging/links  reads=GeneratedChannelLinksResponse
+DELETE /v1/messaging/links/{}
+PATCH /v1/messaging/links/{}
+POST /v1/mobile/device-diagnostics  body=bundle_base64  ok=201
+POST /v1/mobile/feedback  body=client_app_namespace,client_app_profile,correlation_id,feedback_id,kind,reason,schema_version,target_id,target_kind,value  ok=201  reads=GeneratedMobileFeedbackReceipt
+POST /v1/payment-methods/default  body=method  ok=200  reads=GeneratedPaymentMutationResponse
+GET /v1/payment-methods/status  ok=200  reads=GeneratedPaymentMethodStatusResponse
+GET /v1/payments/available-plans  ok=200  reads=GeneratedAvailablePlansResponse
+GET /v1/payments/cancel
+GET /v1/payments/cancel-flow-offer  query=reason  ok=200  reads=GeneratedCancelFlowOfferResponse
+POST /v1/payments/cancel-flow-offer  body=reason  ok=200
+POST /v1/payments/checkout-session  body=price_id
+POST /v1/payments/customer-portal  ok=200  reads=GeneratedCustomerPortalSessionResponse
+GET /v1/payments/new-owner-offer
+POST /v1/payments/new-owner-offer/start
+POST /v1/payments/onboarding-paywall-tests  query=assign
+POST /v1/payments/payment-issue/monthly-switch  body=expected_amount,price_id  ok=200  reads=GeneratedPaymentStatusMessageResponse
+POST /v1/payments/play/purchases  body=product_id,purchase_token  reads=GeneratedPlayPurchaseResponse
+POST /v1/payments/prepaid-code/redeem  body=code  reads=GeneratedRedeemPrepaidCodeResponse
+POST /v1/payments/redeem-code  body=code
+GET /v1/payments/retention-offer  ok=200  reads=GeneratedRetentionOfferResponse
+POST /v1/payments/retention-offer  ok=200
+DELETE /v1/payments/subscription  body=reason,reason_details  ok=200  reads=GeneratedPaymentStatusMessageResponse
+GET /v1/payments/success  query=session_id
+POST /v1/payments/upgrade-subscription  body=price_id  ok=200  reads=GeneratedPaymentUpgradeSubscriptionResponse
+GET /v1/payments/yearly-switch  query=first_year_offer  ok=200  reads=GeneratedYearlySwitchResponse
+GET /v1/paypal/payment-details  ok=200  reads=GeneratedPayPalPaymentDetailsResponse
+POST /v1/paypal/payment-details  body=email,paypalme_url  ok=200  reads=GeneratedPaymentMutationResponse
+GET /v1/pending-work  reads=GeneratedPendingWorkSnapshot
+GET /v1/phone/numbers  ok=200  reads=GeneratedPhoneNumbersResponse
+POST /v1/phone/numbers/verify  body=phone_number  ok=200  reads=GeneratedVerifyPhoneNumberResponse
+POST /v1/phone/numbers/verify/check  body=phone_number  ok=200  reads=GeneratedCheckVerificationResponse
+DELETE /v1/phone/numbers/{}  ok=200
+POST /v1/phone/token  ok=200  reads=GeneratedTokenResponse
+GET /v1/review/changes  reads=GeneratedReviewChangesResponse
+POST /v1/review/changes/{}/redo  body=text  reads=GeneratedReviewChange
+POST /v1/review/changes/{}/undo  body=text  reads=GeneratedReviewChange
+GET /v1/review/open-loops
+POST /v1/review/open-loops/{}/{}/answer  body=action  reads=GeneratedOpenLoopAnswerResponse
+GET /v1/search/overview  reads=GeneratedDailySummariesResponse,GeneratedSearchOverviewResponse
+GET /v1/speaker-tag-prompts  query=owner_excerpt  reads=GeneratedSpeakerTagPromptsResponse
+POST /v1/speaker-tag-prompts/answer  body=answer,conversation_id,kind,origin,prompt_id,segment_ids,speaker_id  reads=GeneratedSpeakerTagPromptAnswerResponse
+GET /v1/speaker-tag-prompts/clip  query=conversation_id,end,start  reads=GeneratedSpeakerTagPromptClip
+POST /v1/speaker-tag-prompts/dismiss
+GET /v1/speaker-tag-prompts/ignored-voices  reads=GeneratedIgnoredVoicesResponse
+DELETE /v1/speaker-tag-prompts/ignored-voices/{}/{}
+POST /v1/speaker-tag-prompts/shown  reads=GeneratedSpeakerTagPromptsShownResponse
+POST /v1/stripe/connect-accounts  ok=200  reads=GeneratedStripeConnectAccountResponse
+GET /v1/stripe/onboarded  ok=200  reads=GeneratedStripeOnboardingStatusResponse
+GET /v1/stripe/supported-countries  ok=200  reads=GeneratedStripeSupportedCountryResponse
+POST /v1/sync/audio/{}/precache
+GET /v1/sync/audio/{}/urls  reads=GeneratedAudioUrlsResponse
+GET /v1/sync/audio/{}/{}  query=format
+GET /v1/task-integrations  ok=200  reads=GeneratedTaskIntegrationsResponse
+GET /v1/task-integrations/asana/projects/{}  ok=200
+GET /v1/task-integrations/asana/workspaces  ok=200
+GET /v1/task-integrations/clickup/lists/{}  ok=200
+GET /v1/task-integrations/clickup/spaces/{}  ok=200
+GET /v1/task-integrations/clickup/teams  ok=200
+PUT /v1/task-integrations/default  body=app_key  ok=200
+DELETE /v1/task-integrations/{}  ok=200,204
+PUT /v1/task-integrations/{}  ok=200
+GET /v1/task-integrations/{}/oauth-url  ok=200  reads=GeneratedOAuthUrlResponse
+POST /v1/task-integrations/{}/tasks  body=title  ok=200  reads=GeneratedCreateTaskResponse
+GET /v1/tts/voices  body=voice_id  reads=GeneratedTtsVoiceCatalog
+POST /v1/users/analytics/chat_message  query=message_id,value
+GET /v1/users/analytics/memory_summary  query=memory_id,value  reads=GeneratedMemorySummaryRatingResponse
+GET /v1/users/available-languages  ok=200  reads=GeneratedAvailableLanguagesResponse
+GET /v1/users/budget-choice  body=choice,dont_ask_again,period  reads=GeneratedBudgetChoiceResponse,GeneratedBudgetChoiceWriteResponse
+PUT /v1/users/budget-choice  body=choice,dont_ask_again,period  reads=GeneratedBudgetChoiceWriteResponse
+POST /v1/users/client-state  body=foreground,session_id,surface_open,transcript_visible
+GET /v1/users/daily-summaries  query=limit,offset  ok=200  reads=GeneratedDailySummariesResponse
+POST /v1/users/daily-summaries  body=date
+GET /v1/users/daily-summaries/search  query=limit,query  reads=GeneratedDailySummariesResponse,GeneratedSearchOverviewResponse
+DELETE /v1/users/daily-summaries/{}  ok=200  reads=GeneratedUserStatusResponse
+GET /v1/users/daily-summaries/{}  ok=200  reads=GeneratedDailySummaryResponse
+POST /v1/users/daily-summaries/{}/regenerate
+PATCH /v1/users/daily-summaries/{}/visibility  query=value  ok=200  reads=GeneratedUserStatusResponse
+GET /v1/users/daily-summary-settings  ok=200  reads=GeneratedDailySummarySettingsResponse
+PATCH /v1/users/daily-summary-settings  ok=200  reads=GeneratedUserStatusResponse
+DELETE /v1/users/delete-account  query=grace  body=reason,reason_details  ok=200  reads=GeneratedUserStatusResponse
+GET /v1/users/developer/webhook/{}  ok=200
+PUT /v1/users/developer/webhook/{}  body=url  ok=200
+POST /v1/users/developer/webhook/{}/disable  ok=200
+POST /v1/users/developer/webhook/{}/enable  ok=200
+GET /v1/users/developer/webhooks/status  ok=200  reads=GeneratedUserWebhooksStatusResponse
+GET /v1/users/export  query=stream  ok=200
+POST /v1/users/fcm-token  body=fcm_token,registration_order,time_zone  ok=200  reads=GeneratedFcmTokenResponse
+PATCH /v1/users/geolocation  body=latitude,longitude  ok=200  reads=GeneratedUserStatusResponse
+GET /v1/users/language
+PATCH /v1/users/language  body=language  ok=200  reads=GeneratedUserLanguageUpdateResponse
+GET /v1/users/me/subscription  ok=200
+GET /v1/users/me/usage  ok=200  reads=GeneratedUserUsageResponse
+GET /v1/users/mentor-notification-settings  ok=200  reads=GeneratedMentorNotificationSettingsResponse
+PATCH /v1/users/mentor-notification-settings  body=frequency  ok=200  reads=GeneratedUserStatusResponse
+POST /v1/users/migration/batch-requests  body=requests  ok=200  reads=GeneratedMigrationStatusResponse
+GET /v1/users/migration/requests  query=target_level  ok=200
+POST /v1/users/migration/requests  body=target_level  ok=200  reads=GeneratedMigrationStatusResponse
+POST /v1/users/migration/requests/data-protection-level/finalize  body=target_level  ok=200  reads=GeneratedMigrationStatusResponse
+GET /v1/users/onboarding  ok=200
+PATCH /v1/users/onboarding  ok=200  reads=GeneratedUserStatusResponse
+POST /v1/users/pendant-stop-feedback  body=days_without_connection,details,reason  ok=204
+GET /v1/users/people  query=include_speech_samples
+POST /v1/users/people  body=name  ok=200  reads=GeneratedPerson
+DELETE /v1/users/people/{}  ok=204
+GET /v1/users/people/{}  query=include_speech_samples  reads=GeneratedVoiceMatchesResponse
+PATCH /v1/users/people/{}/name  query=value  ok=200
+PATCH /v1/users/people/{}/pinned  query=value  ok=200
+DELETE /v1/users/people/{}/speech-samples/{}  ok=200
+GET /v1/users/people/{}/voice-matches  reads=GeneratedVoiceMatchesResponse
+DELETE /v1/users/preferences/app  ok=200  reads=GeneratedUserStatusResponse
+PUT /v1/users/preferences/app  query=app_id  ok=200  reads=GeneratedUserStatusResponse
+GET /v1/users/private-cloud-sync  ok=200  reads=GeneratedPrivateCloudSyncResponse
+POST /v1/users/private-cloud-sync  query=value  ok=200  reads=GeneratedUserStatusResponse
+POST /v1/users/processing-backlog/process  ok=200  reads=GeneratedProcessingBacklog
+GET /v1/users/profile  ok=200  reads=GeneratedUserProfileResponse
+PUT /v1/users/release-channel  body=app_build,release_channel
+DELETE /v1/users/store-recording-permission  ok=200  reads=GeneratedUserStatusResponse
+GET /v1/users/store-recording-permission  ok=200  reads=GeneratedStoreRecordingPermissionResponse
+POST /v1/users/store-recording-permission  query=value  ok=200  reads=GeneratedUserStatusResponse
+PUT /v1/users/time-zone  body=time_zone  ok=200
+GET /v1/users/training-data-opt-in  ok=200  reads=GeneratedTrainingDataOptInResponse
+POST /v1/users/training-data-opt-in  ok=200  reads=GeneratedUserStatusResponse
+GET /v1/users/transcription-preferences  ok=200
+PATCH /v1/users/transcription-preferences  ok=200  reads=GeneratedUserStatusResponse
+GET /v1/users/voice  body=voice_id  reads=GeneratedAssistantVoicePreference
+PATCH /v1/users/voice  body=voice_id  reads=GeneratedAssistantVoicePreference
+GET /v1/users/voice-profile-settings
+PATCH /v1/users/voice-profile-settings
+POST /v1/work-intents  body=origin,task_id,title
+GET /v1/workstreams/{}  body=origin,task_id,title
+GET /v1/wrapped/2025  ok=200
+POST /v1/wrapped/2025/generate  ok=200  reads=GeneratedGenerateWrappedResponse
+GET /v2/apps  query=category,include_reviews,limit,offset  ok=200  reads=GeneratedAppCatalogResponse
+GET /v2/apps/capability/{}/grouped  query=include_reviews  ok=200  reads=GeneratedAppCatalogResponse
+GET /v2/apps/search  query=installed_apps,limit,offset  ok=200  reads=GeneratedAppSearchResponse
+POST /v2/capture-receipts  body=conversation,count,epoch,first,hour,name,root,sha256
+POST /v2/capture-receipts/upload  query=conversation_id  body=files  ok=200,202  reads=GeneratedSyncJobStartResponse,GeneratedSyncLocalFilesResultResponse
+POST /v2/chat-sessions  body=ai,messages,sender,session_id,text
+DELETE /v2/chat-sessions/{}  body=ai,messages,sender,session_id,text
+POST /v2/files  body=files  ok=200  reads=GeneratedFileChat
+POST /v2/files/video  body=duration_seconds,frame_times,frames  ok=200  reads=GeneratedFileChat
+GET /v2/firmware/latest  query=device_model,firmware_revision,hardware_revision,manufacturer_name
+GET /v2/firmware/stable  query=device_model
+POST /v2/initial-message  query=app_id  ok=200
+DELETE /v2/messages  query=app_id  ok=200
+GET /v2/messages  query=app_id  ok=200
+POST /v2/messages  body=ai,messages,sender,session_id,text
+POST /v2/messages/device-tool/{}/result  body=result
+POST /v2/messages/{}/report  ok=200
+POST /v2/payments/paywall-decline-offer  query=shown  ok=200  reads=GeneratedPaywallDeclineOfferResponse
+GET /v2/review/items  reads=GeneratedReviewItemsResponseV2
+POST /v2/review/items/{}/answer  reads=GeneratedReviewAnswerReceipt
+POST /v2/sync-capture-end  body=end_decided_at,end_type,last_speech_at,pending_wals,recording_session_id,sent_at
+POST /v2/sync-capture-manifest  body=conversation_id,files
+GET /v2/sync-local-files/held-audio
+POST /v2/sync-local-files/held-audio/commit  body=client_session_id,segment_ids,segments
+GET /v2/sync-local-files/held-audio/{}/audio
+DELETE /v2/sync-local-files/{}
+GET /v2/sync-local-files/{}
+POST /v2/tts/synthesize  body=text  ok=200
+POST /v2/voice-message/transcribe  ok=200  reads=GeneratedVoiceMessageTranscriptionResponse
+POST /v2/voice-messages  body=files
+DELETE /v3/memories  ok=200
+GET /v3/memories
+POST /v3/memories  body=content  ok=200
+GET /v3/memories/ledger-history
+DELETE /v3/memories/{}  ok=200,204
+PATCH /v3/memories/{}  ok=200
+PATCH /v3/memories/{}/baseline  query=value  ok=200
+POST /v3/memories/{}/revert  body=operation_id  ok=200
+POST /v3/memories/{}/review  query=value  ok=200
+PATCH /v3/memories/{}/visibility  query=value  ok=200
+GET /v3/speech-profile  ok=200  reads=GeneratedHasSpeechProfileResponse
+DELETE /v3/speech-profile/expand  query=memory_id,person_id,segment_idx  ok=200  reads=GeneratedSpeechProfileMutationResponse
+GET /v3/speech-profile/expand  ok=200
+GET /v3/speech-profile/stt-availability  ok=200  reads=GeneratedSttAvailabilityResponse
+POST /v3/upload-audio  body=file  ok=200  reads=GeneratedSpeechProfileUploadResponse
+GET /v4/speech-profile  ok=200
+shape GeneratedAcceptSharedActionItemsResponse: count created
+shape GeneratedActionItemResponse: completed description due.kind id provenance.id provenance.kind provenance.scope reminder_origin.extracted_at reminder_origin.input_revision reminder_origin.speaker_evidence_revision
+shape GeneratedActionItemsSearchResponse: action_items action_items.completed action_items.description action_items.due.kind action_items.id action_items.provenance.id action_items.provenance.kind action_items.provenance.scope action_items.reminder_origin.extracted_at action_items.reminder_origin.input_revision action_items.reminder_origin.speaker_evidence_revision
+shape GeneratedAdviceResponse: advice
+shape GeneratedApp: author capabilities category chat_tools.description chat_tools.endpoint chat_tools.name description external_integration.actions.action external_integration.auth_steps.name external_integration.auth_steps.url id image name proactive_notification.scopes reviews.rated_at reviews.review reviews.score reviews.uid user_review.rated_at user_review.review user_review.score user_review.uid
+shape GeneratedAppApiKeyResponse: id label
+shape GeneratedAppBaseModel: author capabilities category chat_tools.description chat_tools.endpoint chat_tools.name description external_integration.actions.action external_integration.auth_steps.name external_integration.auth_steps.url id image name proactive_notification.scopes
+shape GeneratedAppCapabilityResponse: actions.id actions.title id scopes.id scopes.title title triggers.id triggers.title
+shape GeneratedAppCatalogResponse: capability.id capability.title category.id category.title data.id groups.capability.id groups.capability.title groups.category.id groups.category.title groups.data.id groups.pagination.count groups.pagination.hasNext groups.pagination.hasPrevious groups.pagination.limit groups.pagination.offset groups.pagination.total meta.capabilities.id meta.capabilities.title pagination.count pagination.hasNext pagination.hasPrevious pagination.limit pagination.offset pagination.total
+shape GeneratedAppDescriptionEmojiGenerationResponse: description emoji
+shape GeneratedAppDescriptionGenerationResponse: description
+shape GeneratedAppGenerationResponse: app app.capabilities app.category app.description app.name status
+shape GeneratedAppIconGenerationResponse: icon_base64 mime_type status
+shape GeneratedAppMigrationResponse: message status
+shape GeneratedAppMutationResponse: status
+shape GeneratedAppPromptsGenerationResponse: prompts
+shape GeneratedAppSearchResponse: data.id filters filters.sort pagination pagination.count pagination.hasNext pagination.hasPrevious pagination.limit pagination.offset pagination.total
+shape GeneratedAppSelectOption: id title
+shape GeneratedAppSubscriptionCancelResponse: message status
+shape GeneratedAppThumbnailUploadResponse: thumbnail_id thumbnail_url
+shape GeneratedAppleHealthSyncResponse: app_key status synced_at
+shape GeneratedAssistantVoicePreference: voice_id
+shape GeneratedAttentionItemsPage: enabled items items.conversation_id items.created_at items.duration_seconds items.failure_code items.id items.kind items.retry items.retry.state items.retryable items.seen unseen_count
+shape GeneratedAttentionRetryAllResponse: operations operations.id operations.operation_id operations.state
+shape GeneratedAttentionRetryResponse: operation_id state
+shape GeneratedAudioUrlsResponse: audio_files audio_files.id audio_files.status conversation_audio.spans.artifact_offset conversation_audio.spans.file_id conversation_audio.spans.len conversation_audio.spans.wall_offset conversation_audio.status
+shape GeneratedAvailableLanguagesResponse: languages languages.code languages.name
+shape GeneratedAvailablePlansResponse: plans plans.id plans.interval plans.price_string plans.title plans.unit_amount
+shape GeneratedBatchMutationResponse: status updated_count
+shape GeneratedBudgetChoiceResponse: ask choice.choice choice.period period state
+shape GeneratedBudgetChoiceWriteResponse: choice choice.choice choice.period period
+shape GeneratedBulkMoveConversationsResponse: status
+shape GeneratedCalendarEventLink: end_time event_id start_time title
+shape GeneratedCalendarSelection: account_id calendars calendars.available calendars.id calendars.name calendars.primary selected_ids
+shape GeneratedCancelFlowOfferResponse: experiment
+shape GeneratedCanonicalKnowledgeGraphResponse: edges has_more nodes
+shape GeneratedChannelLinkProof: expires_at kind proof
+shape GeneratedChannelLinksResponse: links links.channel links.external_id links.id links.linked_at links.provider
+shape GeneratedCheckVerificationResponse: verified
+shape GeneratedClientFlagsResponse: flags flags.enabled flags.key
+shape GeneratedConversationSuggestedAppsResponse: conversation_id suggested_apps suggested_apps.author suggested_apps.capabilities suggested_apps.category suggested_apps.chat_tools.description suggested_apps.chat_tools.endpoint suggested_apps.chat_tools.name suggested_apps.description suggested_apps.id suggested_apps.image suggested_apps.name suggested_apps.proactive_notification.scopes suggested_apps.reviews.rated_at suggested_apps.reviews.review suggested_apps.reviews.score suggested_apps.reviews.uid suggested_apps.user_review.rated_at suggested_apps.user_review.review suggested_apps.user_review.score suggested_apps.user_review.uid
+shape GeneratedConversationTestPromptResponse: summary
+shape GeneratedCreateTaskResponse: success
+shape GeneratedCustomerPortalSessionResponse: url
+shape GeneratedDailySummariesResponse: summaries.memories_learned.content summaries.memories_learned.memory_id
+shape GeneratedDailySummaryResponse: memories_learned.content memories_learned.memory_id
+shape GeneratedDailySummarySettingsResponse: enabled hour
+shape GeneratedDeleteLimitlessConversationsResponse: deleted_count message
+shape GeneratedDreamRun: created_at edits.after edits.before edits.evidence_count edits.kind edits.outcome edits.reason edits.target_label feedback.component feedback.count feedback.failure_class feedback.severity questions.kind questions.text run_id slow_tasks.description status trigger vocabulary.aliases vocabulary.kind vocabulary.spelling
+shape GeneratedDreamRunsResponse: manual_runs_limit manual_runs_today mode passes_limit passes_today queued_changes runs runs.created_at runs.edits.after runs.edits.before runs.edits.evidence_count runs.edits.kind runs.edits.outcome runs.edits.reason runs.edits.target_label runs.feedback.component runs.feedback.count runs.feedback.failure_class runs.feedback.severity runs.questions.kind runs.questions.text runs.run_id runs.slow_tasks.description runs.status runs.trigger runs.vocabulary.aliases runs.vocabulary.kind runs.vocabulary.spelling
+shape GeneratedEntitiesResponse: entities entities.entity_id entities.name entities.type
+shape GeneratedEntityPage: decisions.fact_id decisions.source decisions.source.kind decisions.source.label decisions.text entity_id facts.fact_id facts.source facts.source.kind facts.source.label facts.text name open_tasks.description open_tasks.task_id organization.entity_id organization.name organization.type pending_question.created_at pending_question.item_id pending_question.kind pending_question.same_person.left pending_question.same_person.reason pending_question.same_person.right pending_question.speaker.affected_conversation_count pending_question.speaker.conversation_id pending_question.speaker.conversation_title pending_question.speaker.end pending_question.speaker.prompt_id pending_question.speaker.start pending_question.spelling.allow_custom pending_question.spelling.options pending_question.spelling.term_id pending_question.task.candidate_id pending_question.task.description pending_question.title people.entity_id people.name people.type projects.entity_id projects.name projects.type recent_conversations.conversation_id recent_conversations.duration_seconds recent_conversations.started_at recent_conversations.title type
+shape GeneratedEpisode: id last_activity_at members.id members.started_at moments.conversation_id moments.ended_at moments.id moments.points.text moments.started_at provisional_items.created_at provisional_items.id provisional_items.text started_at status
+shape GeneratedEpisodeListResponse: enabled episodes.id episodes.last_activity_at episodes.members.id episodes.members.started_at episodes.moments.conversation_id episodes.moments.ended_at episodes.moments.id episodes.moments.started_at episodes.provisional_items.created_at episodes.provisional_items.id episodes.provisional_items.text episodes.started_at episodes.status
+shape GeneratedFairUseStatusResponse: case_ref dg_budget dg_budget.daily_limit_ms dg_budget.exhausted dg_budget.remaining_ms dg_budget.used_ms limits limits.daily_hours limits.three_day_hours limits.weekly_hours message speech_hours_3day speech_hours_today speech_hours_weekly stage usage_pct usage_pct.daily usage_pct.three_day usage_pct.weekly
+shape GeneratedFcmTokenResponse: status
+shape GeneratedFileChat: created_at id mime_type name openai_file_id video.duration_seconds
+shape GeneratedFolder: created_at id name updated_at
+shape GeneratedGenerateWrappedResponse: message status
+shape GeneratedGoalDeleteResponse: deleted_id success
+shape GeneratedGoalResponse: created_at current_value desired_outcome goal_id goal_type id is_active max_value metric.current metric.target metric.type min_value source status target_value title updated_at
+shape GeneratedGoalSuggestionResponse: reasoning suggested_target suggested_title suggested_type
+shape GeneratedHasSpeechProfileResponse: has_profile
+shape GeneratedIgnoredVoicesResponse: voices.conversation_id voices.ignored_at voices.speaker_id
+shape GeneratedImportJobResponse: job_id status
+shape GeneratedIntegrationResponse: app_key connected
+shape GeneratedKnowledgeGraphResponse: edges nodes
+shape GeneratedMcpAddServerResponse: app_id requires_oauth
+shape GeneratedMcpAuthorizeResponse: auth_url
+shape GeneratedMemorySummaryRatingResponse: has_rating
+shape GeneratedMentorNotificationSettingsResponse: frequency
+shape GeneratedMergeConversationsResponse: conversation_ids
+shape GeneratedMigrationStatusResponse: status
+shape GeneratedMobileFeedbackReceipt: created event_id feedback_id
+shape GeneratedOAuthUrlResponse: auth_url
+shape GeneratedOpenLoopAnswerResponse: card_id date state
+shape GeneratedPayPalPaymentDetailsResponse: email paypalme_url
+shape GeneratedPaymentMethodStatusResponse: paypal stripe
+shape GeneratedPaymentMutationResponse: status
+shape GeneratedPaymentStatusMessageResponse: message status
+shape GeneratedPaymentUpgradeSubscriptionResponse: days_remaining message status subscription
+shape GeneratedPaywallDeclineOfferResponse: experiment new_owner_offer.state
+shape GeneratedPendingSyncResponse: pending_export pending_export.completed pending_export.description pending_export.due.kind pending_export.id pending_export.provenance.id pending_export.provenance.kind pending_export.provenance.scope pending_export.reminder_origin.extracted_at pending_export.reminder_origin.input_revision pending_export.reminder_origin.speaker_evidence_revision synced_items synced_items.completed synced_items.description synced_items.due.kind synced_items.id synced_items.provenance.id synced_items.provenance.kind synced_items.provenance.scope synced_items.reminder_origin.extracted_at synced_items.reminder_origin.input_revision synced_items.reminder_origin.speaker_evidence_revision
+shape GeneratedPendingWorkSnapshot: attention_unseen_count enabled items items.conversation_ids items.duration_seconds items.id items.kind items.state
+shape GeneratedPerson: confidence_reasons.code id name
+shape GeneratedPhoneNumbersResponse: numbers numbers.id numbers.is_primary numbers.phone_number numbers.verified_at
+shape GeneratedPlayPurchaseResponse: status
+shape GeneratedPrivateCloudSyncResponse: private_cloud_sync_enabled
+shape GeneratedProcessingBacklog: state
+shape GeneratedRebuildResponse: edges_count nodes_count status
+shape GeneratedRedeemPrepaidCodeResponse: ends_at months plan status
+shape GeneratedRetentionOfferResponse: duration_months eligible percent_off
+shape GeneratedReviewAnswerReceipt: applied item_id remaining_today
+shape GeneratedReviewChange: change_id context.conversation_title context.main_index context.segments context.segments.text created_at kind refs.id refs.label refs.type title
+shape GeneratedReviewChangesResponse: changes changes.change_id changes.context.conversation_title changes.context.main_index changes.context.segments changes.created_at changes.kind changes.refs.id changes.refs.label changes.refs.type changes.title
+shape GeneratedReviewItemsResponseV2: items items.created_at items.item_id items.kind items.same_person.left items.same_person.reason items.same_person.right items.speaker.affected_conversation_count items.speaker.conversation_id items.speaker.conversation_title items.speaker.end items.speaker.prompt_id items.speaker.start items.spelling.allow_custom items.spelling.options items.spelling.term_id items.task.candidate_id items.task.description items.title remaining_today
+shape GeneratedSearchConversationsResponse: current_page items items.apps_results.content items.audio_files.chunk_timestamps items.audio_files.conversation_id items.audio_files.duration items.audio_files.id items.audio_files.uid items.audio_timeline.version items.calendar_event.end_time items.calendar_event.event_id items.calendar_event.start_time items.calendar_event.title items.capture_group.id items.capture_group.primary_id items.client_processing.provenance items.client_processing.schema_version items.client_processing.structure items.client_processing.transcript_sha256 items.conversation_audio.audio_files_fingerprint items.conversation_audio.captured_duration items.conversation_audio.duration items.created_at items.geolocation.latitude items.geolocation.longitude items.id items.live_summary.structured items.live_summary.summary_covers_through items.match_snippets.text items.photos.base64 items.plugins_results.content items.record_audio_partial.reason items.recording_pieces.audio_file_id items.recording_pieces.end items.recording_pieces.recording_id items.recording_pieces.start items.speaker_resolution.status items.structured items.transcript_segments.end items.transcript_segments.is_user items.transcript_segments.start items.transcript_segments.text per_page total_pages
+shape GeneratedSearchOverviewResponse: folders.id folders.name
+shape GeneratedShareActionItemsResponse: token url
+shape GeneratedSharedActionItemsResponse: count sender_name tasks tasks.description
+shape GeneratedSpeakerTagPromptAnswerResponse: quality_outcome segment_identities.id segment_identities.is_user
+shape GeneratedSpeakerTagPromptClip: audio_base64 duration_seconds
+shape GeneratedSpeakerTagPromptsResponse: prompts.candidates.name prompts.candidates.person_id prompts.clip_end prompts.clip_start prompts.conversation_id prompts.id prompts.kind prompts.origin prompts.segment_ids prompts.speaker_id
+shape GeneratedSpeakerTagPromptsShownResponse: first_time
+shape GeneratedSpeechProfileMutationResponse: status
+shape GeneratedSpeechProfileUploadResponse: url
+shape GeneratedStatusResponse: status
+shape GeneratedStoreRecordingPermissionResponse: store_recording_permission
+shape GeneratedStripeConnectAccountResponse: account_id url
+shape GeneratedStripeOnboardingStatusResponse: onboarding_complete
+shape GeneratedStripeSupportedCountryResponse: id name
+shape GeneratedSttAvailabilityResponse: available
+shape GeneratedSyncJobStartResponse: job_id poll_after_ms status total_files total_segments
+shape GeneratedSyncLocalFilesResultResponse: frame_outcomes_v1.capture_root frame_outcomes_v1.clock_epoch frame_outcomes_v1.end frame_outcomes_v1.start frame_outcomes_v1.status
+shape GeneratedTaskIntegrationsResponse: integrations
+shape GeneratedTokenResponse: access_token identity ttl
+shape GeneratedTrainingDataOptInResponse: opted_in
+shape GeneratedTtsVoiceCatalog: default_voice_id voices voices.id voices.name
+shape GeneratedUserLanguageUpdateResponse: single_language_mode status
+shape GeneratedUserProfileResponse: uid
+shape GeneratedUserStatusResponse: status
+shape GeneratedUserUsageResponse: history.date
+shape GeneratedUserWebhooksStatusResponse: audio_bytes day_summary memory_created realtime_transcript
+shape GeneratedVerifyPhoneNumberResponse: phone_number status validation_code verification_sid
+shape GeneratedVoiceMatchesResponse: matches.clip_end matches.clip_start matches.conversation_id matches.match_level matches.segment_ids matches.speaker_id matches.started_at matches.talk_seconds matches.title
+shape GeneratedVoiceMessageTranscriptionResponse: transcript
+shape GeneratedYearlySwitchResponse: eligible reason
+live audio_custody conversation_session freemium_threshold_reached last_memory memory_created memory_processing_started onboarding_complete onboarding_question photo_described photo_processing question_answered segments_deleted service_status setup_on_device_stt speaker_label_suggestion stt_cap_live_held translating
+push action_item_batch_delete action_item_delete action_item_reminder action_item_update apple_reminders_sync important_conversation merge_completed

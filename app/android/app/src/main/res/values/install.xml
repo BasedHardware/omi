@@ -1,0 +1,4 @@
+<resources>
+    <string name="incomplete_install">Part of Omi is missing. Update Omi in Google Play. Uninstalling may erase recordings saved on this phone.</string>
+    <string name="open_google_play">Open Google Play</string>
+</resources>

@@ -21,7 +21,10 @@ from models.speaker_tag_prompts import (
 )
 from models.transcript_segment import legacy_conversation_segment_id
 from utils.manual_speaker_assignments import manual_rejected_speakers
+from utils.speakers.name_evidence import named_people
+from utils.speaker_tag_prompts.recurring import recurring_run
 from utils.speaker_tag_prompts.coverage import prompt_window_covered
+from utils.speaker_tag_prompts.keys import ignored_voice_key
 from utils.speaker_tag_prompts.owner_confirmation import (
     FIELD,
     MAX_SECONDS,
@@ -296,10 +299,14 @@ def select_prompts(
     named_allowed: bool,
     answered: set,
     people: Mapping[str, str],
+    recurring_uid: Optional[str] = None,
+    recurring_profile_ids: Optional[AbstractSet[str]] = None,
+    stored_people: Sequence[Mapping[str, Any]] = (),
     limit: int = DEFAULT_LIMIT,
     pinned: AbstractSet[str] = frozenset(),
     ignored: AbstractSet[str] = frozenset(),
     prior_enabled: bool = False,
+    name_evidence: bool = False,
     verify: Optional[Callable[[Mapping[str, Any], SpeakerTagPrompt, str], bool]] = None,
     max_verifications: int = 4,
     on_skip: Optional[Callable[[str], None]] = None,
@@ -327,7 +334,7 @@ def select_prompts(
         for run in _runs(segments, decided_segments):
             if (
                 not run.text
-                or f'{conversation_id}:{run.speaker_id}' in ignored
+                or ignored_voice_key(conversation_id, run.speaker_id) in ignored
                 or str(run.speaker_id) in decided_speakers
                 or run.duration < MIN_CLIP_SECONDS
                 or _clip_overlaps_other_speaker(segments, run)
@@ -393,7 +400,7 @@ def select_prompts(
                 [
                     run
                     for run in complete_owner_runs(conversation)
-                    if f'{conversation_id}:{run.speaker_id}' not in ignored
+                    if ignored_voice_key(conversation_id, run.speaker_id) not in ignored
                 ],
             )
             if owner is not None:
@@ -417,11 +424,12 @@ def select_prompts(
                     )
 
         for run in unnamed:
-            voice = run_voice_candidates(segments, run.segment_ids) if prior_enabled else {}
+            recurring = recurring_run(recurring_uid, conversation, run.segment_ids, recurring_profile_ids)
+            voice = run_voice_candidates(segments, run.segment_ids) if prior_enabled or recurring else {}
             near = next(
                 (pid for pid, entry in voice.items() if entry['suggest'] and pid in pinned and pid in people), None
             )
-            if named_allowed and near is not None and near not in labeled_here:
+            if named_allowed and not recurring and near is not None and near not in labeled_here:
                 add(
                     run,
                     SpeakerTagPromptKind.confirm_person,
@@ -431,7 +439,15 @@ def select_prompts(
                     suggested_person_name=people[near],
                 )
             elif named_allowed:
-                offered = ranked_candidates(voice, recent_people, people=people, pinned=pinned, exclude=labeled_here)
+                if recurring:
+                    recent = named_people(conversation, stored_people, extended=name_evidence)
+                elif name_evidence:
+                    # Calendar attendees and spoken names lead the offer; the user still picks.
+                    named = named_people(conversation, stored_people)
+                    recent = [*named, *(pid for pid in recent_people if pid not in named)]
+                else:
+                    recent = recent_people
+                offered = ranked_candidates(voice, recent, people=people, pinned=pinned, exclude=labeled_here)
                 add(
                     run,
                     SpeakerTagPromptKind.identify,

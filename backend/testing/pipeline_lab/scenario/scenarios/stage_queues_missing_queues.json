@@ -1,0 +1,164 @@
+{
+  "name": "stage_queues_missing_queues",
+  "description": "Builder stages on their own queues: the rollout switch stage_queues is on but the three stage queues do not exist, the state of production until the team creates them. Every hand-off is refused and the stage runs in the task that tried: the user's End is sent on the shared queue as before, summaries are written in the grouping task, and the memory extraction a summary left owed runs right after it in the same task. Recording A closes on silence, recording B is ended by the user; both end as they do with the switch off.",
+  "env": {
+    "OMI_RELIABILITY_EXPERIMENTS": "stage_queues"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        200
+      ],
+      "transcript_at": 260,
+      "speech": [
+        {
+          "fill": [
+            0.5,
+            195
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "origin": "O",
+      "session": "S2",
+      "audio": [
+        2400,
+        2440
+      ],
+      "transcript_at": 2520,
+      "speech": [
+        {
+          "fill": [
+            2400.5,
+            2440
+          ],
+          "every": 4,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "finish": {
+    "at": 2438,
+    "fast_finish": true,
+    "provisional_latency": 15
+  },
+  "queues": {
+    "missing": [
+      "conversations-v3-summary",
+      "conversations-v3-memory",
+      "conversations-v3-user"
+    ]
+  },
+  "expect": [
+    {
+      "at": 600,
+      "label": "automatic_end_done_in_the_grouping_task",
+      "conversation_of": "A",
+      "recordings": [
+        "A"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "memory_runs": 1,
+      "memory_final": true
+    },
+    {
+      "at": 2460,
+      "label": "user_end_done_on_the_shared_queue",
+      "conversation_of": "@finish",
+      "recordings": [
+        "B"
+      ],
+      "visible": true,
+      "manual_end": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "memory_runs": 1
+    },
+    {
+      "label": "a_end",
+      "conversation_of": "A",
+      "recordings": [
+        "A"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "memory_runs": 1,
+      "memory_final": true,
+      "holders": 1
+    },
+    {
+      "label": "b_end",
+      "conversation_of": "@finish",
+      "recordings": [
+        "B"
+      ],
+      "visible": true,
+      "manual_end": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "memory_final": true,
+      "holders": 1
+    },
+    {
+      "label": "summary_hand_off_refused",
+      "queue": "conversations-v3-summary",
+      "created": 0,
+      "refused": 1
+    },
+    {
+      "label": "memory_hand_offs_refused",
+      "queue": "conversations-v3-memory",
+      "created": 0,
+      "refused": 2
+    },
+    {
+      "label": "user_wake_and_summary_refused",
+      "queue": "conversations-v3-user",
+      "created": 0,
+      "refused": 2
+    },
+    {
+      "no_hidden_with": "A"
+    },
+    {
+      "no_hidden_with": "B"
+    }
+  ],
+  "budget": {
+    "reads": 395,
+    "writes": 111,
+    "deletes": 2,
+    "noop_writes": 9,
+    "vendor_calls": {
+      "stt": 1,
+      "llm": 13
+    },
+    "note": "Measured 2026-11-30 at the head that added it (359 reads, 100 writes, 2 delete(s), 9 no-op, 1 STT, 12 LLM; reads and writes capped about +10%). noop_writes is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease at the instant it was claimed (the lab clock does not move inside one event)."
+  }
+}

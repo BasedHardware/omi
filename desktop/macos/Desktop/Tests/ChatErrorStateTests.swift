@@ -272,7 +272,7 @@ final class ChatErrorStateTests: XCTestCase {
 
   func testClaudeOAuthSuccessKeepsKeychainBackedConnectionState() throws {
     let source = try sourceFile("Providers/ChatProvider.swift")
-    let start = try XCTUnwrap(source.range(of: "private func handleClaudeAuthSuccess()"))
+    let start = try XCTUnwrap(source.range(of: "func handleClaudeAuthSuccess()"))
     let tail = source[start.lowerBound...]
     let end = try XCTUnwrap(tail.range(of: "\n  }\n"))
     let snippet = String(tail[..<end.lowerBound])
@@ -430,7 +430,7 @@ final class ChatErrorStateTests: XCTestCase {
     let source = try sourceFile("AuthService.swift")
     XCTAssertTrue(source.contains("validateSavedSessionAfterFirebaseNil()"))
     XCTAssertFalse(source.contains("Keeping saved session (not overriding isSignedIn)"))
-    XCTAssertTrue(source.contains("skipping REST validation while launch restore is in flight"))
+    XCTAssertTrue(source.contains("skipping REST validation while launch restore or sign-out is in flight"))
   }
 
   func testChatSignInRecoveryDoesNotDuplicatePlanRefresh() throws {

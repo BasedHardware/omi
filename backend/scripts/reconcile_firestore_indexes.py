@@ -21,9 +21,12 @@ sys.path.insert(0, str(BACKEND_ROOT))
 
 from database.firestore_index_registry import firebase_index_manifest  # noqa: E402
 from database.firestore_query_types import FieldIndexRequirement  # noqa: E402
+from database.firestore_target import resolve_database_id  # noqa: E402
 from scripts import firestore_field_indexes as field_indexes  # noqa: E402
 
 DEFAULT_DATABASE = '(default)'
+DEFAULT_RUNTIME_ENV_PATH = BACKEND_ROOT / 'deploy' / 'runtime_env.yaml'
+PROD_MANIFEST_PROJECT = 'based-hardware'
 DEFAULT_TIMEOUT_SECONDS = 900.0
 DEFAULT_POLL_INTERVAL_SECONDS = 10.0
 DEFAULT_PROPOSAL_TTL_SECONDS = 3600
@@ -31,6 +34,13 @@ MAX_PROPOSAL_TTL_SECONDS = 3600
 MAX_PROPOSAL_BYTES = 1_000_000
 
 IndexSignature = tuple[str, str, tuple[tuple[str, str], ...]]
+# These two historic Firebase declarations omit the terminal document ordering
+# that Admin API appends. Do not generalize this compatibility set to new shapes.
+# Resource identity, API scope, ambiguity and readiness checks still apply below.
+HISTORIC_IMPLICIT_DOCUMENT_ID_SIGNATURES: frozenset[IndexSignature] = frozenset(
+    (collection, 'COLLECTION', (('state', 'ASCENDING'), ('enqueued_at', 'ASCENDING')))
+    for collection in ('batch_pipeline_dev_jobs', 'batch_pipeline_prod_jobs')
+)
 CommandRunner = Callable[..., Any]
 Clock = Callable[[], datetime]
 
@@ -185,8 +195,64 @@ def _validated_preregistry_manifest(manifest_path: Path) -> dict[str, Any]:
     candidate = dict(loaded)
     candidate.setdefault('fieldOverrides', [])
     field_indexes.expected_field_requirements(candidate)
-    print(f'{manifest_path} predates the index registry; validated the declared manifest as-is')
+    print(f'{manifest_path}: structurally validated the declared manifest as data')
     return loaded
+
+
+def additive_index_manifest(base_path: Path, candidate_path: Path) -> dict[str, Any]:
+    """Return only additions; reject removals, replacements, and new exemptions.
+
+    PR manifests are data, never imported Python. Reuse the structural validator
+    and canonical signatures used by readiness/provisioning. Compare complete
+    declarations too, so an unsupported option cannot masquerade as an addition.
+    """
+    base = _validated_preregistry_manifest(base_path)
+    candidate = _validated_preregistry_manifest(candidate_path)
+    for manifest in (base, candidate):
+        if set(manifest) - {'indexes', 'fieldOverrides'}:
+            raise ValueError('unsupported manifest keys in add-only mode')
+        for index in manifest['indexes']:
+            if set(index) - {'collectionGroup', 'queryScope', 'fields'}:
+                raise ValueError('unsupported composite options in add-only mode')
+            if any(set(field) - {'fieldPath', 'order', 'arrayConfig'} for field in index['fields']):
+                raise ValueError('unsupported composite field options in add-only mode')
+            if len(index['fields']) < 2:
+                raise ValueError('composite index must have at least two fields')
+        signatures = expected_index_signatures(manifest)
+        if len(signatures) != len(manifest['indexes']):
+            raise ValueError('duplicate composite declaration in add-only mode')
+    before = expected_index_signatures(base)
+    after = expected_index_signatures(candidate)
+    if not before <= after:
+        raise ValueError('index removals or replacements stay main-only')
+    base_fields = {(entry['collectionGroup'], entry['fieldPath']): entry for entry in base.get('fieldOverrides', [])}
+    candidate_fields = {
+        (entry['collectionGroup'], entry['fieldPath']): entry for entry in candidate.get('fieldOverrides', [])
+    }
+
+    # Existing field declarations must be unchanged, including exemptions.
+    # Adding modes to an existing declaration is a change and stays main-only.
+    def canonical(item: Mapping[str, Any]) -> str:
+        return json.dumps(item, sort_keys=True)
+
+    for key, entry in base_fields.items():
+        other = candidate_fields.get(key)
+        if (
+            other is None
+            or {canonical(i) for i in entry['indexes']} != {canonical(i) for i in other['indexes']}
+            or entry.get('ttl', False) != other.get('ttl', False)
+        ):
+            raise ValueError('field override removals or changes stay main-only')
+    for entry in candidate['indexes']:
+        if _index_signature(entry) not in before and entry['fields'][-1]['fieldPath'] != '__name__':
+            raise ValueError('new composite declarations must end in __name__; regenerate the manifest')
+    added_fields = [entry for key, entry in candidate_fields.items() if key not in base_fields]
+    if any(not entry['indexes'] for entry in added_fields):
+        raise ValueError('new field exemptions stay main-only')
+    return {
+        'indexes': [entry for entry in candidate['indexes'] if _index_signature(entry) not in before],
+        'fieldOverrides': added_fields,
+    }
 
 
 def verify_manifest_source(manifest_path: Path, source_root: Path | None = None) -> dict[str, Any]:
@@ -210,6 +276,7 @@ def verify_manifest_source(manifest_path: Path, source_root: Path | None = None)
         if not manifest_path.is_file():
             print(f'{manifest_path} predates the index registry and declares no manifest; nothing to verify')
             return {'indexes': [], 'fieldOverrides': []}
+        print(f'{manifest_path} predates the index registry')
         return _validated_preregistry_manifest(manifest_path)
     try:
         loaded = json.loads(manifest_path.read_text(encoding='utf-8'))
@@ -393,7 +460,7 @@ def expected_index_states(
     database: str,
     allow_implicit_terminal_document_id_alias: bool = False,
 ) -> dict[IndexSignature, str]:
-    """Return exact Admin API readiness states, failing closed on any ambiguity."""
+    """Qualify exact shapes plus two historic implicit-name forms; reject ambiguity."""
     states: dict[IndexSignature, str] = {}
     inventory = list(live_indexes)
     for signature in set(expected):
@@ -404,7 +471,7 @@ def expected_index_states(
             and (
                 index.signature == signature
                 or (
-                    allow_implicit_terminal_document_id_alias
+                    (allow_implicit_terminal_document_id_alias or signature in HISTORIC_IMPLICIT_DOCUMENT_ID_SIGNATURES)
                     and _implicit_terminal_document_id_alias(index.signature) == signature
                 )
             )
@@ -882,31 +949,55 @@ def check_indexes_and_write_proposal(
     proposal_output: Path,
     source_commit: str,
     proposal_ttl_seconds: int,
+    creating_wait_seconds: int = 0,
+    poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS,
     runner: CommandRunner = subprocess.run,
     field_request=field_indexes.field_api_request,
     sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
     clock: Clock = lambda: datetime.now(timezone.utc),
 ) -> None:
-    """Check one live snapshot and emit a bounded proposal when readiness fails."""
+    """Wait only on builds already in progress, then propose from the final snapshot."""
 
+    if creating_wait_seconds < 0:
+        raise ValueError('--creating-wait-seconds must be nonnegative')
+    if creating_wait_seconds and not poll_interval_seconds > 0:
+        raise ValueError('--poll-interval-seconds must be positive')
     expected_set = set(expected)
-    live_indexes = list_live_indexes(project=project, database=database, runner=runner, retry_read=True, sleep=sleep)
-    states = expected_index_states(
-        expected=expected_set,
-        live_indexes=live_indexes,
-        project=project,
-        database=database,
-    )
+    field_requirements = tuple(field_requirements)
+    read_field = _retrying_field_read_request(field_request, sleep)
+    deadline = monotonic() + creating_wait_seconds
+    while True:
+        live_indexes = list_live_indexes(
+            project=project, database=database, runner=runner, retry_read=True, sleep=sleep
+        )
+        states = expected_index_states(
+            expected=expected_set,
+            live_indexes=live_indexes,
+            project=project,
+            database=database,
+        )
+        field_states = live_field_requirement_states(
+            requirements=field_requirements,
+            project=project,
+            database=database,
+            field_request=read_field,
+        )
+        pending = {signature: state for signature, state in states.items() if state != 'READY'}
+        pending_fields = {key: state for key, state in field_states.items() if state != 'READY'}
+        blockers = set(pending.values()) | set(pending_fields.values())
+        remaining = deadline - monotonic()
+        if blockers != {'CREATING'} or remaining <= 0:
+            break
+        print(
+            f'Waiting for Firestore index builds: {len(pending)} composite indexes and '
+            f'{len(pending_fields)} field overrides CREATING ({remaining:.0f}s left in poll window)',
+            flush=True,
+        )
+        sleep(min(poll_interval_seconds, remaining))
+
     report_unmanaged_live_indexes(expected=expected_set, live_indexes=live_indexes)
-    field_states = live_field_requirement_states(
-        requirements=field_requirements,
-        project=project,
-        database=database,
-        field_request=_retrying_field_read_request(field_request, sleep),
-    )
-    pending = {signature: state for signature, state in states.items() if state != 'READY'}
-    pending_fields = {key: state for key, state in field_states.items() if state != 'READY'}
-    if not pending and not pending_fields:
+    if not blockers:
         print(
             f'Firestore index readiness passed: {len(expected_set)} composite indexes '
             f'and {len(field_states)} field overrides READY'
@@ -1054,22 +1145,29 @@ def reconcile(
     timeout_seconds: float,
     poll_interval_seconds: float,
     check_only: bool = False,
+    creating_wait_seconds: int = 0,
     dry_run: bool = False,
     provision_missing: bool = False,
     proposal_output: Path | None = None,
     source_commit: str | None = None,
     proposal_ttl_seconds: int = DEFAULT_PROPOSAL_TTL_SECONDS,
     source_root: Path | None = None,
+    add_only_base: Path | None = None,
+    start_only: bool = False,
     runner: CommandRunner = subprocess.run,
     field_request=field_indexes.field_api_request,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
     clock: Clock = lambda: datetime.now(timezone.utc),
 ) -> None:
+    if start_only and (add_only_base is None or not provision_missing):
+        raise ValueError('--start-only requires --add-only-base and --provision-missing')
     if sum((check_only, dry_run, provision_missing)) > 1:
         raise ValueError('--check-only, --dry-run, and --provision-missing cannot be combined')
     if source_root is not None and not check_only:
         raise ValueError('--source-root is only valid with --check-only or --validate-proposal')
+    if creating_wait_seconds and not check_only:
+        raise ValueError('--creating-wait-seconds requires --check-only')
     if check_only:
         if proposal_output is None or not source_commit:
             raise ValueError('--check-only requires --proposal-output and --source-commit')
@@ -1077,7 +1175,12 @@ def reconcile(
         _validate_proposal_ttl(proposal_ttl_seconds)
     elif proposal_output is not None or source_commit is not None:
         raise ValueError('--proposal-output and --source-commit require --check-only')
-    manifest = verify_manifest_source(manifest_path, source_root=source_root)
+    if add_only_base is not None:
+        if check_only or source_root is not None or not (provision_missing or dry_run):
+            raise ValueError('--add-only-base requires --provision-missing or --dry-run without --source-root')
+        manifest = additive_index_manifest(add_only_base, manifest_path)
+    else:
+        manifest = verify_manifest_source(manifest_path, source_root=source_root)
     expected = expected_index_signatures(manifest)
     field_requirements = expected_field_requirements(manifest)
     if dry_run:
@@ -1115,9 +1218,12 @@ def reconcile(
             proposal_output=proposal_output,
             source_commit=source_commit,
             proposal_ttl_seconds=proposal_ttl_seconds,
+            creating_wait_seconds=creating_wait_seconds,
+            poll_interval_seconds=poll_interval_seconds,
             runner=runner,
             field_request=field_request,
             sleep=sleep,
+            monotonic=monotonic,
             clock=clock,
         )
         return
@@ -1127,12 +1233,16 @@ def reconcile(
             requirements=field_requirements,
             project=project,
             database=database,
+            wait_for_ready=not start_only,
             request=field_request,
             timeout_seconds=timeout_seconds,
             poll_interval_seconds=poll_interval_seconds,
             sleep=sleep,
             monotonic=monotonic,
         )
+    if start_only:
+        print('Additive Firestore builds submitted; deploy readiness still requires READY')
+        return
     wait_for_indexes(
         expected=expected,
         field_requirements=field_requirements,
@@ -1147,10 +1257,94 @@ def reconcile(
     )
 
 
+def _parse_prod_manifest_database_stdlib(text: str) -> str:
+    """Extract environments.prod.cloud_run.services.backend.env.FIRESTORE_DATABASE_ID without PyYAML."""
+    stack: list[tuple[int, str]] = []
+    target_path = ('environments', 'prod', 'cloud_run', 'services', 'backend', 'env', 'FIRESTORE_DATABASE_ID')
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith('#'):
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(' '))
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        if ':' not in stripped:
+            continue
+        key, _, rest = stripped.partition(':')
+        key = key.strip()
+        val = rest.strip()
+        cur_path = tuple(k for _, k in stack) + (key,)
+        if cur_path == target_path:
+            if val.startswith('{'):
+                for part in val.strip('{}').split(','):
+                    k, _, v = part.partition(':')
+                    if k.strip() == 'value':
+                        cleaned = v.strip().strip("'\"")
+                        return cleaned or DEFAULT_DATABASE
+            elif val:
+                cleaned = val.strip().strip("'\"")
+                return cleaned or DEFAULT_DATABASE
+        elif cur_path == target_path + ('value',):
+            cleaned = val.strip().strip("'\"")
+            return cleaned or DEFAULT_DATABASE
+        if not val:
+            stack.append((indent, key))
+    return DEFAULT_DATABASE
+
+
+def expected_prod_manifest_database(runtime_env_path: Path | None = None) -> str:
+    """Return the Firestore database rendered for prod backend in runtime_env.yaml."""
+    path = runtime_env_path or DEFAULT_RUNTIME_ENV_PATH
+    if not path.is_file():
+        raise FileNotFoundError(
+            f'Prod runtime manifest {path} is missing; include backend/deploy '
+            f'in sparse checkouts before running prod Firestore index gates or reconcilers'
+        )
+    text = path.read_text(encoding='utf-8')
+    try:
+        import yaml  # type: ignore[import-untyped]
+
+        loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+        data = yaml.load(text, Loader=loader) or {}
+        env = (
+            data.get('environments', {})
+            .get('prod', {})
+            .get('cloud_run', {})
+            .get('services', {})
+            .get('backend', {})
+            .get('env', {})
+        )
+        entry = env.get('FIRESTORE_DATABASE_ID')
+        raw = entry.get('value') if isinstance(entry, Mapping) else entry
+        cleaned = str(raw or '').strip()
+        return cleaned or DEFAULT_DATABASE
+    except ImportError:
+        return _parse_prod_manifest_database_stdlib(text)
+
+
+def validate_database_against_prod_manifest(
+    project: str,
+    database: str,
+    *,
+    runtime_env_path: Path | None = None,
+) -> None:
+    """Fail closed when prod index gates/reconcilers target a different database than runtime_env.yaml."""
+    if project != PROD_MANIFEST_PROJECT:
+        return
+    expected = expected_prod_manifest_database(runtime_env_path)
+    normalized = (database or '').strip() or DEFAULT_DATABASE
+    if normalized != expected:
+        raise ValueError(
+            f'Firestore database {normalized!r} for project {project!r} does not match '
+            f'prod manifest FIRESTORE_DATABASE_ID={expected!r}; set the GitHub prod environment '
+            f'variable FIRESTORE_DATABASE_ID={expected} before running index gates or reconcilers'
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--project', required=True)
-    parser.add_argument('--database', default=DEFAULT_DATABASE)
+    parser.add_argument('--project')
+    parser.add_argument('--database')
     parser.add_argument('--manifest', type=Path, default=ROOT / 'firestore.indexes.json')
     parser.add_argument('--timeout-seconds', type=float, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument('--poll-interval-seconds', type=float, default=DEFAULT_POLL_INTERVAL_SECONDS)
@@ -1165,6 +1359,15 @@ def main() -> int:
         action='store_true',
         help='perform no writes and fail unless every manifest index is READY',
     )
+    parser.add_argument(
+        '--creating-wait-seconds',
+        type=int,
+        default=0,
+        help='in --check-only mode, poll up to this many seconds while all blockers are CREATING',
+    )
+    parser.add_argument('--start-only', action='store_true', help='submit additive PR builds without waiting for READY')
+    parser.add_argument('--add-only-base', type=Path, help='reconcile only additions relative to this manifest')
+    parser.add_argument('--plan-additions', action='store_true', help='print eligible=true/false without cloud access')
     parser.add_argument('--proposal-output', type=Path)
     parser.add_argument('--validate-proposal', type=Path)
     parser.add_argument('--source-commit')
@@ -1179,7 +1382,25 @@ def main() -> int:
     )
     args = parser.parse_args()
     try:
+        if args.plan_additions:
+            if args.add_only_base is None:
+                raise ValueError('--plan-additions requires --add-only-base')
+            try:
+                additions = additive_index_manifest(args.add_only_base, args.manifest)
+            except ValueError as exc:
+                print(f'Prebuild skipped: {exc}')
+                print('eligible=false')
+            else:
+                eligible = bool(additions['indexes'] or additions['fieldOverrides'])
+                print(f'eligible={str(eligible).lower()}')
+            return 0
+        if not args.project:
+            raise ValueError('--project is required for reconciliation')
+        args.database = resolve_database_id(args.project, args.database)
+        validate_database_against_prod_manifest(args.project, args.database)
         if args.validate_proposal is not None:
+            if args.add_only_base is not None:
+                raise ValueError('--add-only-base cannot validate proposals')
             if args.check_only or args.provision_missing or args.dry_run or args.proposal_output is not None:
                 raise ValueError('--validate-proposal cannot be combined with reconciliation modes')
             if not args.source_commit:
@@ -1201,9 +1422,12 @@ def main() -> int:
             project=args.project,
             database=args.database,
             manifest_path=args.manifest.resolve(),
+            add_only_base=args.add_only_base.resolve() if args.add_only_base else None,
+            start_only=args.start_only,
             timeout_seconds=args.timeout_seconds,
             poll_interval_seconds=args.poll_interval_seconds,
             check_only=args.check_only,
+            creating_wait_seconds=args.creating_wait_seconds,
             dry_run=args.dry_run,
             provision_missing=args.provision_missing,
             proposal_output=args.proposal_output.resolve() if args.proposal_output else None,

@@ -11,6 +11,7 @@ internal class BatteryHistoryRecorder(
     companion object {
         const val RETENTION_MS = 7L * 24 * 3600 * 1000
         const val MAX_POINTS = 2000
+        const val BUCKET_MS = 6 * 60_000L
         const val BACKFILL_MAX_AGE_MS = 15L * 60 * 1000
     }
 
@@ -45,8 +46,11 @@ internal class BatteryHistoryRecorder(
             }
         }
         val previous = baselines[key]
-        if (previous != null && nowMs >= previous.timestamp &&
-            nowMs - previous.timestamp < 60 * 60_000L && level == previous.level && charging == previous.charging) return
+        if (previous != null && nowMs >= previous.timestamp && charging == previous.charging) {
+            // 1,680 six-minute buckets per week. Unchanged levels still only need an hourly heartbeat.
+            if (nowMs / BUCKET_MS == previous.timestamp / BUCKET_MS) return
+            if (level == previous.level && nowMs - previous.timestamp < 60 * 60_000L) return
+        }
 
         val source = history ?: history(key)
         val pruned = JSONArray()

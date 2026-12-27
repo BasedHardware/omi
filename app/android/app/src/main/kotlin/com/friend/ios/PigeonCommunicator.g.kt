@@ -654,7 +654,6 @@ private open class PigeonCommunicatorPigeonCodec : StandardMessageCodec() {
   }
 }
 
-
 /** Generated interface from Pigeon that represents a handler of messages from Flutter. */
 interface WatchRecorderHostAPI {
   fun startRecording()
@@ -1078,6 +1077,8 @@ interface BleHostApi {
   fun startScan(timeoutSeconds: Long, serviceUuids: List<String>)
   fun stopScan()
   fun manageDevice(uuid: String, requiresBond: Boolean)
+  /** Saved pairing authorizes cold-start retries; false restores legacy policy. */
+  fun configureSavedReconnect(uuid: String, enabled: Boolean)
   fun unmanageDevice(uuid: String)
   fun requestBond(uuid: String, callback: (Result<Boolean>) -> Unit)
   fun readCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String, callback: (Result<ByteArray>) -> Unit)
@@ -1157,6 +1158,25 @@ interface BleHostApi {
             val requiresBondArg = args[1] as Boolean
             val wrapped: List<Any?> = try {
               api.manageDevice(uuidArg, requiresBondArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              PigeonCommunicatorPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.omi_pigeon.BleHostApi.configureSavedReconnect$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val uuidArg = args[0] as String
+            val enabledArg = args[1] as Boolean
+            val wrapped: List<Any?> = try {
+              api.configureSavedReconnect(uuidArg, enabledArg)
               listOf(null)
             } catch (exception: Throwable) {
               PigeonCommunicatorPigeonUtils.wrapError(exception)
@@ -1518,6 +1538,23 @@ class BleFlutterApi(private val binaryMessenger: BinaryMessenger, private val me
       }
     }
   }
+  fun onSavedReconnect(peripheralUuidArg: String, attemptArg: Long, resultArg: String, disconnectedMsArg: Long, callback: (Result<Unit>) -> Unit)
+{
+    val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+    val channelName = "dev.flutter.pigeon.omi_pigeon.BleFlutterApi.onSavedReconnect$separatedMessageChannelSuffix"
+    val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
+    channel.send(listOf(peripheralUuidArg, attemptArg, resultArg, disconnectedMsArg)) {
+      if (it is List<*>) {
+        if (it.size > 1) {
+          callback(Result.failure(FlutterError(it[0] as String, it[1] as String, it[2] as String?)))
+        } else {
+          callback(Result.success(Unit))
+        }
+      } else {
+        callback(Result.failure(PigeonCommunicatorPigeonUtils.createConnectionError(channelName)))
+      }
+    }
+  }
   fun onPeripheralDiscovered(peripheralArg: BlePeripheral, callback: (Result<Unit>) -> Unit)
 {
     val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
@@ -1575,6 +1612,23 @@ class BleFlutterApi(private val binaryMessenger: BinaryMessenger, private val me
     val channelName = "dev.flutter.pigeon.omi_pigeon.BleFlutterApi.onCharacteristicValueUpdated$separatedMessageChannelSuffix"
     val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
     channel.send(listOf(peripheralUuidArg, serviceUuidArg, characteristicUuidArg, valueArg)) {
+      if (it is List<*>) {
+        if (it.size > 1) {
+          callback(Result.failure(FlutterError(it[0] as String, it[1] as String, it[2] as String?)))
+        } else {
+          callback(Result.success(Unit))
+        }
+      } else {
+        callback(Result.failure(PigeonCommunicatorPigeonUtils.createConnectionError(channelName)))
+      }
+    }
+  }
+  fun onCharacteristicValuesBatched(peripheralUuidArg: String, serviceUuidArg: String, characteristicUuidArg: String, valuesArg: List<ByteArray>, callback: (Result<Unit>) -> Unit)
+{
+    val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+    val channelName = "dev.flutter.pigeon.omi_pigeon.BleFlutterApi.onCharacteristicValuesBatched$separatedMessageChannelSuffix"
+    val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
+    channel.send(listOf(peripheralUuidArg, serviceUuidArg, characteristicUuidArg, valuesArg)) {
       if (it is List<*>) {
         if (it.size > 1) {
           callback(Result.failure(FlutterError(it[0] as String, it[1] as String, it[2] as String?)))

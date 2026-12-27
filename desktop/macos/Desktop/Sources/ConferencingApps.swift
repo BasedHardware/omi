@@ -1,3 +1,4 @@
+import AppKit
 @preconcurrency import CoreAudio
 import CoreGraphics
 import Foundation
@@ -79,9 +80,15 @@ enum ConferencingApps {
   /// A joined Google Meet tab is titled with the bare meeting code ("Meet - amc-iajq-asx"),
   /// which contains none of `browserCallKeywords`. Kept here rather than in a caller so this
   /// stays the single conferencing catalog — the divergence #11832 consolidated.
-  static let browserCallTitlePattern = "(?i)^meet\\s*[-\u{2013}]\\s*[a-z]{3}-[a-z]{4}-[a-z]{3}\\b"
+  static let browserCallTitlePattern = "(?i)^meet\\s*[-\u{2013}\u{2014}]\\s*[a-z]{3}-[a-z]{4}-[a-z]{3}\\b"
 
-  /// Whether a window title names a browser-hosted call, by keyword or by bare meeting code.
+  /// A joined Google Meet that belongs to a calendar event is titled with the event name instead
+  /// ("Meet - Weekly sync"), and Chrome may append " - Camera and microphone recording". Calendar
+  /// confirmation uses this title shape only after matching it to an active event; arbitrary
+  /// "Meet - <text>" pages are not call evidence.
+  static let browserMeetTabTitlePattern = "(?i)^meet\\s*[-\u{2013}\u{2014}]\\s*\\S"
+
+  /// Whether a window title names a browser-hosted call, by keyword or a bare-code Meet title.
   static func isBrowserCallTitle(_ title: String) -> Bool {
     let lower = title.lowercased()
     for keyword in browserCallKeywords where lower.contains(keyword.lowercased()) {
@@ -224,6 +231,10 @@ enum ConferencingApps {
   /// Titles of normal-layer on-screen browser windows (each shows its active tab's title).
   /// Empty without Screen Recording permission.
   private static func onScreenBrowserWindowTitles() -> [String] {
+    onScreenBrowserWindows().map(\.title)
+  }
+
+  private static func onScreenBrowserWindows() -> [CallAudioBrowserWindow] {
     guard
       let windows = CGWindowListCopyWindowInfo(
         [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
@@ -232,10 +243,12 @@ enum ConferencingApps {
     }
     return windows.compactMap { window in
       guard window[kCGWindowLayer as String] as? Int ?? -1 == 0,
-        let owner = window[kCGWindowOwnerName as String] as? String,
-        browserApps.contains(owner)
+        let pid = window[kCGWindowOwnerPID as String] as? Int32,
+        let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+        isBrowserBundleID(bundle)
       else { return nil }
-      return window[kCGWindowName as String] as? String
+      guard let title = window[kCGWindowName as String] as? String else { return nil }
+      return CallAudioBrowserWindow(bundleID: bundle.lowercased(), title: title)
     }
   }
 
@@ -286,14 +299,16 @@ enum ConferencingApps {
     else {
       return false
     }
-    for window in windows {
-      let owner = window[kCGWindowOwnerName as String] as? String
-      let title = window[kCGWindowName as String] as? String
-      if isShareIndicatorWindow(ownerName: owner, title: title) {
-        return true
-      }
+    return hasShareIndicator(in: windows)
+  }
+
+  /// The same rule over a window list the caller already has.
+  static func hasShareIndicator(in windows: [[String: Any]]) -> Bool {
+    windows.contains { window in
+      isShareIndicatorWindow(
+        ownerName: window[kCGWindowOwnerName as String] as? String,
+        title: window[kCGWindowName as String] as? String)
     }
-    return false
   }
 
   /// One CoreAudio pass plus, only when `browserTitles` asks for them, one
@@ -317,7 +332,8 @@ enum ConferencingApps {
     return CallAudioSnapshot(
       processes: processes,
       defaultInputDeviceID: defaultInputDeviceID(),
-      browserWindowTitles: includeTitles ? onScreenBrowserWindowTitles() : [])
+      browserWindows: includeTitles ? onScreenBrowserWindows() : [],
+      browserTitlesReadable: CGPreflightScreenCaptureAccess())
   }
 
   // MARK: - CoreAudio process API (macOS 14.4+) — microphone-in-use detection

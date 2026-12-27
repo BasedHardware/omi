@@ -141,11 +141,13 @@ class GeneratedConversationAudioUrlInfo {
 class GeneratedAudioUrlsResponse {
   final List<GeneratedAudioFileUrlInfo> audioFiles;
   final GeneratedConversationAudioUrlInfo? conversationAudio;
+  final List<String> originalFileIds;
   final int? pollAfterMs;
 
   const GeneratedAudioUrlsResponse({
     required this.audioFiles,
     this.conversationAudio,
+    this.originalFileIds = const [],
     this.pollAfterMs,
   });
 
@@ -153,6 +155,7 @@ class GeneratedAudioUrlsResponse {
     return GeneratedAudioUrlsResponse(
       audioFiles: _required(_readFieldValue<List<GeneratedAudioFileUrlInfo>>(_readField(json, const ["audio_files"]), "audio_files", (value) => _readObjectList(value, GeneratedAudioFileUrlInfo.fromJson), requiredField: true, nullable: false), "audio_files"),
       conversationAudio: _readFieldValue<GeneratedConversationAudioUrlInfo>(_readField(json, const ["conversation_audio"]), "conversation_audio", (value) => _readObject(value, GeneratedConversationAudioUrlInfo.fromJson), requiredField: false, nullable: true),
+      originalFileIds: _required(_readFieldValue<List<String>>(_readField(json, const ["original_file_ids"]), "original_file_ids", _readStringList, requiredField: false, nullable: false, defaultValue: const []), "original_file_ids"),
       pollAfterMs: _readFieldValue<int>(_readField(json, const ["poll_after_ms"]), "poll_after_ms", _readInt, requiredField: false, nullable: true),
     );
   }
@@ -161,6 +164,7 @@ class GeneratedAudioUrlsResponse {
     return {
       'audio_files': audioFiles.map((value) => value.toJson()).toList(),
       'conversation_audio': conversationAudio?.toJson(),
+      'original_file_ids': originalFileIds,
       'poll_after_ms': pollAfterMs,
     };
   }

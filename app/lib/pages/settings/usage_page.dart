@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -19,7 +20,11 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/settings/fair_use_page.dart';
+import 'package:omi/pages/settings/payment_webview_page.dart';
+import 'package:omi/pages/settings/transcription/cloud_balance.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
@@ -28,9 +33,12 @@ import 'package:omi/pages/settings/widgets/usage/usage_chart.dart';
 import 'package:omi/pages/settings/widgets/usage/usage_stat_tile.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
+import 'package:omi/services/experiments/stripe_plan_portal_gate.dart';
 import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/billing_price.dart';
 import 'package:omi/utils/other/temp.dart';
 
 class UsagePage extends StatefulWidget {
@@ -357,7 +365,15 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
   Widget _periodSegment(String label) => SizedBox(
         height: 44,
         child: Center(
-          child: Text(label, maxLines: 1, style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600)),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600),
+              textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.4),
+            ),
+          ),
         ),
       );
 
@@ -407,37 +423,26 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
               provider.yearlyUsage != null ||
               provider.allTimeUsage != null;
 
-          if (provider.isLoading && !hasAnyData) {
-            return Column(
-              children: [
-                _buildFairUseBanner(),
-                const Expanded(child: OmiLoadingState()),
-              ],
-            );
-          }
-
-          if (provider.error != null && !hasAnyData) {
-            // Usage data failed to load, but plan management/cancellation must stay
-            // reachable whenever subscription data did load (see #20621).
-            return Column(
-              children: [
-                if (provider.subscription != null) _buildSubscriptionInfo(context, provider),
-                _buildFairUseBanner(),
-                Expanded(
-                  child: OmiErrorState(
-                    message: provider.error!,
-                    onRetry: () => provider.fetchUsageStats(period: _getPeriodForIndex(_tabController.index)),
-                  ),
+          if (!hasAnyData) {
+            // Plan management is independent of usage (including its first load and retries).
+            return CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.md, OmiSpacing.md, 0),
+                  sliver: SliverToBoxAdapter(child: _buildSubscriptionInfo(context, provider)),
                 ),
-              ],
-            );
-          }
-
-          if (!provider.isLoading && !hasAnyData && provider.error == null) {
-            return Column(
-              children: [
-                _buildFairUseBanner(),
-                Expanded(child: _buildEmptyState()),
+                SliverToBoxAdapter(child: _buildFairUseBanner()),
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: provider.isLoading
+                      ? const OmiLoadingState()
+                      : provider.error != null
+                          ? OmiErrorState(
+                              message: provider.error!,
+                              onRetry: () => provider.fetchUsageStats(period: _getPeriodForIndex(_tabController.index)),
+                            )
+                          : _buildEmptyState(),
+                ),
               ],
             );
           }
@@ -469,25 +474,65 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
   }
 
   Widget _buildSubscriptionInfo(BuildContext context, UsageProvider provider) {
-    if (provider.isLoading && provider.subscription == null) {
-      return const SizedBox.shrink();
-    }
+    final sub = provider.subscription?.subscription;
+    if (sub == null || !provider.showSubscriptionUI) return const SizedBox.shrink();
 
-    if (provider.subscription?.showSubscriptionUi == false) {
-      return const SizedBox.shrink();
-    }
-
-    if (provider.subscription == null) {
-      return const SizedBox.shrink();
-    }
-
-    final isPaid = provider.subscription!.subscription.plan.isPaid;
+    final isPaid = sub.plan.isPaid;
+    // Billing can outlive paid access. Play setup describes new sales, not who bills this plan.
+    final stripe = sub.hasRecurringStripeSubscription && !sub.prepaid && StripePlanPortalGate.enabled;
+    // A declined charge reads as Free. Its open invoice is paid in the portal; checkout would refuse a new plan.
+    // A Google Play build never asks for a payment outside Play.
+    final declined = stripe && !isPaid && !provider.buysThroughPlay ? provider.subscription!.paymentIssue : null;
+    final manageLink = stripe && declined == null;
     // The backend's name for the plan ("Plus", "Operator", …); "Free Plan" for the free tier.
     final planLabel = currentPlanDisplayName(context, provider.subscription);
 
+    // Where a free account's audio is transcribed now: the cloud while a new Omi's week is open, then
+    // this phone. Nothing to claim on a phone that has no speech engine.
+    final where = cloudWindowThroughLine(context, provider.subscription) ??
+        (phoneKeptEngineState(OnDeviceTranscriptionController.instance) == PhoneKeptEngineState.unsupported
+            ? null
+            : context.l10n.onDeviceTranscribedOnPhone);
+
+    final badge = isPaid
+        ? Container(
+            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: OmiSpacing.xxs),
+            decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.pillAll),
+            child: Text(planLabel, style: OmiType.footnote.copyWith(fontWeight: FontWeight.w700)),
+          )
+        : Text(planLabel, style: OmiType.headline);
+    final managePlan = Semantics(
+      button: true,
+      child: InkWell(
+        onTap: () => _showPlansSheet(source: 'usage_page', trackOpen: true),
+        borderRadius: OmiRadius.smAll,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  stripe ? context.l10n.paywallPlans : context.l10n.managePlan,
+                  style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                ),
+              ),
+              const SizedBox(width: OmiSpacing.xxs),
+              Icon(Icons.chevron_right, color: OmiColors.textSecondary, size: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+
     return Container(
       margin: const EdgeInsets.only(bottom: OmiSpacing.sm),
-      padding: EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: isPaid ? OmiSpacing.xs : OmiSpacing.md),
+      padding: EdgeInsets.fromLTRB(
+        OmiSpacing.md,
+        isPaid ? OmiSpacing.xs : OmiSpacing.md,
+        OmiSpacing.md,
+        isPaid || manageLink ? OmiSpacing.xs : OmiSpacing.md,
+      ),
       decoration: BoxDecoration(
         color: OmiColors.surface1,
         borderRadius: OmiRadius.lgAll,
@@ -496,45 +541,41 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Flexible(
-                child: isPaid
-                    ? Container(
-                        padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: OmiSpacing.xxs),
-                        decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.pillAll),
-                        child: Text(planLabel, style: OmiType.footnote.copyWith(fontWeight: FontWeight.w700)),
-                      )
-                    : Text(planLabel, style: OmiType.headline),
-              ),
-              if (isPaid)
-                Semantics(
-                  button: true,
-                  child: InkWell(
-                    onTap: () => _showPlansSheet(source: 'usage_page', trackOpen: true),
-                    borderRadius: OmiRadius.smAll,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            context.l10n.managePlan,
-                            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
-                          ),
-                          const SizedBox(width: OmiSpacing.xxs),
-                          Icon(Icons.chevron_right, color: OmiColors.textSecondary, size: 20),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+          // At the accessibility text sizes the badge and Manage Plan stack, so the plan name is not
+          // squeezed to one letter per line.
+          if (isPaid && MediaQuery.textScalerOf(context).scale(1) >= 1.6)
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [badge, managePlan])
+          else
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(child: badge),
+                if (isPaid) managePlan,
+              ],
+            ),
           if (!isPaid) ...[
-            const SizedBox(height: OmiSpacing.xxs),
-            Text(context.l10n.basicPlanDescription, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+            if (where != null) ...[
+              const SizedBox(height: OmiSpacing.xxs),
+              Text(where, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+            ],
+          ],
+          if (declined != null) ...[
+            const SizedBox(height: OmiSpacing.md),
+            _buildPaymentDeclined(context, provider, declined),
+            const SizedBox(height: OmiSpacing.md),
+            OmiButton(
+              key: const Key('update_payment_method'),
+              label: context.l10n.updatePaymentMethod,
+              expand: true,
+              maxLines: null,
+              onPressed: () => _openStripePlan(
+                provider,
+                provider.accountSession,
+                sub.stripeSubscriptionId!,
+                title: context.l10n.managePaymentMethod,
+              ),
+            ),
+          ] else if (!isPaid) ...[
             const SizedBox(height: OmiSpacing.md),
             OmiButton(
               label: context.l10n.upgrade,
@@ -543,9 +584,105 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
               onPressed: () => _showPlansSheet(source: 'usage_page', trackOpen: true),
             ),
           ],
+          if (manageLink)
+            Semantics(
+              button: true,
+              child: InkWell(
+                key: const Key('manage_subscription'),
+                onTap: provider.isPaymentLoading
+                    ? null
+                    : () => _openStripePlan(
+                          provider,
+                          provider.accountSession,
+                          sub.stripeSubscriptionId!,
+                          title: context.l10n.playManageSubscription,
+                        ),
+                borderRadius: OmiRadius.smAll,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Center(
+                    heightFactor: 1,
+                    child: provider.isPaymentLoading
+                        ? const OmiSpinner(size: OmiSpinnerSize.small)
+                        : Text(
+                            context.l10n.playManageSubscription,
+                            textAlign: TextAlign.center,
+                            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                          ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
+  }
+
+  /// The same words as Home's payment row ([PaymentIssueRow]).
+  Widget _buildPaymentDeclined(BuildContext context, UsageProvider provider, PaymentIssue issue) {
+    final l10n = context.l10n;
+    final planName = planDisplayName(issue.plan, provider.subscription!.availablePlans, l10n);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.credit_card_off_outlined, size: 20, color: OmiColors.danger),
+        const SizedBox(width: OmiSpacing.sm),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.paymentDeclinedTitle, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
+              const SizedBox(height: OmiSpacing.xxs),
+              Text(
+                issue.isTrialChargeDeclined ? l10n.trialChargeDeclinedMessage : l10n.paymentDeclinedMessage(planName),
+                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openStripePlan(
+    UsageProvider provider,
+    int session,
+    String subscriptionId, {
+    required String title,
+  }) async {
+    bool stillCurrent() {
+      if (!mounted || context.read<UsageProvider>() != provider || provider.accountSession != session) return false;
+      final sub = provider.subscription?.subscription;
+      return provider.showSubscriptionUI &&
+          StripePlanPortalGate.enabled &&
+          sub != null &&
+          !sub.billedByPlay &&
+          !sub.prepaid &&
+          sub.stripeSubscriptionId == subscriptionId;
+    }
+
+    if (!stillCurrent()) return;
+    // The authenticated endpoint selects the customer. Never pass a customer or subscription ID.
+    final url = (await provider.openCustomerPortal())?['url'];
+    if (!mounted || !stillCurrent()) return;
+    final uri = url == null ? null : Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https' || uri.host != 'billing.stripe.com') {
+      OmiFeedback.error(
+        context,
+        context.l10n.couldNotOpenPaymentSettings,
+        actionLabel: context.l10n.tryAgain,
+        onAction: () => _openStripePlan(provider, session, subscriptionId, title: title),
+      );
+      return;
+    }
+    await routeToPage(
+        context,
+        PaymentWebViewPage(
+          checkoutUrl: url!,
+          title: title,
+          portalSession: session,
+        ));
+    if (stillCurrent()) await provider.fetchSubscription(fresh: true);
   }
 
   Future<void> _showPlansSheet({required String source, required bool trackOpen}) async {
@@ -673,7 +810,9 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
               _buildSubscriptionInfo(context, provider),
               const BudgetUpsellBanner(),
               _buildFairUseBanner(),
-              if (stats == null)
+              if (stats == null && !provider.isLoading && provider.error != null)
+                OmiErrorState(message: provider.error!, onRetry: () => provider.fetchUsageStats(period: period))
+              else if (stats == null)
                 const OmiLoadingState()
               else if (zero)
                 _buildEmptyState()
@@ -684,7 +823,12 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   crossAxisCount: 2,
-                  childAspectRatio: 1.7,
+                  // A share of the width, but never less than the label, the number and their padding need: that
+                  // cut them on a small phone and at large text sizes.
+                  mainAxisExtent: math.max(
+                    (MediaQuery.sizeOf(context).width - 2 * OmiSpacing.md - OmiSpacing.sm) / 2 / 1.7,
+                    44 + MediaQuery.textScalerOf(context).scale(54),
+                  ),
                   mainAxisSpacing: OmiSpacing.sm,
                   crossAxisSpacing: OmiSpacing.sm,
                   children: [
@@ -726,7 +870,10 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
                   ),
                 ],
               ],
-              if (stats != null) ..._buildAllowanceMeters(provider.subscription),
+              if (stats != null) _buildTranscriptionAllowance(provider.subscription),
+              // Audio kept on this phone and audio waiting in the cloud (SCA-6157 C).
+              const HeldAudioSection(),
+              const SaveLiveHoursRow(),
               if (stats != null && provider.chatQuotaUnit != null && period == 'monthly') ...[
                 const SizedBox(height: OmiSpacing.sm),
                 _buildChatQuotaLine(context, provider),
@@ -738,81 +885,31 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     );
   }
 
-  List<Widget> _buildAllowanceMeters(UserSubscriptionResponse? subscription) {
-    if (subscription == null) return [];
-    final l10n = context.l10n;
-    final format = NumberFormat.decimalPattern(l10n.localeName);
-    final rows = <Widget>[];
-    // Enforcement can be unlimited while an older snapshot carries Free's BYOK cap.
+  Widget _buildTranscriptionAllowance(UserSubscriptionResponse? subscription) {
+    if (subscription == null) return const SizedBox.shrink();
+    final balance = cloudBalanceOutsidePlan(context, subscription);
     final allowance = subscription.transcriptionAllowance;
-    final unlimited = allowance != null && allowance.remainingSeconds == null;
-    if (!unlimited && subscription.transcriptionSecondsLimit > 0) {
-      final used = (subscription.transcriptionSecondsUsed / 60).round();
-      final limit = (subscription.transcriptionSecondsLimit / 60).round();
-      final ratio = (subscription.transcriptionSecondsUsed / subscription.transcriptionSecondsLimit).clamp(0.0, 1.0);
-      rows.add(
-        _UsageMeter(
-          text: l10n.minsUsedThisMonth(format.format(used), limit),
-          percentage: ratio,
-          color: Colors.blue.shade300,
-          hint: ratio >= 1
-              ? _OnDeviceHint(
-                  before: '${l10n.premiumMinutesUsed} ',
-                  link: l10n.setupOnDevice,
-                  after: ' ${l10n.forUnlimitedFreeTranscription}',
-                )
-              : ratio >= .8
-                  ? _OnDeviceHint(
-                      before: '${l10n.premiumMinsLeft(limit - used)} ',
-                      link: l10n.onDevice,
-                      after: ' ${l10n.alwaysAvailable}',
-                    )
-                  : null,
-        ),
-      );
+    final limit = subscription.transcriptionSecondsLimit;
+    final Widget content;
+    if (balance != null) {
+      content = Text(balance, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary));
+    } else if (limit > 0 &&
+        subscription.hasMonthlyCloudMinutes &&
+        (allowance == null || allowance.remainingSeconds != null)) {
+      content = _MinutesMeter(usedSeconds: subscription.transcriptionSecondsUsed, limitSeconds: limit);
+    } else {
+      return const SizedBox.shrink();
     }
-    if (subscription.subscription.plan == PlanType.basic && subscription.wordsTranscribedLimit > 0) {
-      rows.add(
-        _UsageMeter(
-          text: l10n.wordsUsedThisMonth(
-            format.format(subscription.wordsTranscribedUsed),
-            format.format(subscription.wordsTranscribedLimit),
-          ),
-          percentage: (subscription.wordsTranscribedUsed / subscription.wordsTranscribedLimit).clamp(0.0, 1.0),
-          color: Colors.green.shade300,
-        ),
-      );
-    }
-    if (subscription.subscription.plan == PlanType.basic && subscription.insightsGainedLimit > 0) {
-      rows.add(
-        _UsageMeter(
-          text: l10n.insightsUsedThisMonth(
-            format.format(subscription.insightsGainedUsed),
-            format.format(subscription.insightsGainedLimit),
-          ),
-          percentage: (subscription.insightsGainedUsed / subscription.insightsGainedLimit).clamp(0.0, 1.0),
-          color: Colors.orange.shade300,
-        ),
-      );
-    }
-    if (rows.isEmpty) return [];
-    return [
-      const SizedBox(height: OmiSpacing.sm),
-      Container(
-        padding: const EdgeInsets.all(OmiSpacing.md),
-        decoration: BoxDecoration(
-          color: OmiColors.surface1,
-          borderRadius: OmiRadius.lgAll,
-          border: Border.all(color: OmiColors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var i = 0; i < rows.length; i++) ...[if (i > 0) const SizedBox(height: OmiSpacing.md), rows[i]],
-          ],
-        ),
+    return Container(
+      margin: const EdgeInsets.only(top: OmiSpacing.sm),
+      padding: const EdgeInsets.all(OmiSpacing.md),
+      decoration: BoxDecoration(
+        color: OmiColors.surface1,
+        borderRadius: OmiRadius.lgAll,
+        border: Border.all(color: OmiColors.border),
       ),
-    ];
+      child: content,
+    );
   }
 
   Widget _buildChatQuotaLine(BuildContext context, UsageProvider provider) {
@@ -822,25 +919,30 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     final l10n = context.l10n;
     final numberFormatter = NumberFormat.decimalPattern(l10n.localeName);
     final used = sub.chatQuotaUsed;
-    final limits = sub.subscription.limits;
-    final color = Colors.blue.shade300;
 
     final String value;
     String? usageText;
     String? displayText;
     double percentage = 0.0;
 
-    if (sub.chatQuotaUnit == 'cost_usd') {
-      value = '\$${used.toStringAsFixed(2)}';
-      final limit = limits.chatCostUsdPerMonth;
+    if (sub.chatQuotaUnit == 'cost_usd' && (provider.playBilledPurchaser || sub.subscription.billedByPlay)) {
+      // Google Play readers see the share of their allowance, never a US$ amount.
+      final limit = sub.subscription.limits.chatCostUsdPerMonth;
+      percentage = limit != null && limit > 0 ? (used / limit).clamp(0.0, 1.0) : 0.0;
+      value = NumberFormat.percentPattern(l10n.localeName).format(percentage);
+      displayText = value;
+    } else if (sub.chatQuotaUnit == 'cost_usd') {
+      value = formatBillingPrice((used * 100).round(), 'usd');
+      final limit = sub.subscription.limits.chatCostUsdPerMonth;
       if (limit != null && limit > 0) {
-        usageText = l10n.chatUsedOfLimitCompute(used.toStringAsFixed(2), limit.toStringAsFixed(0));
-        displayText = '$value / \$${limit.toStringAsFixed(0)}';
+        final formattedLimit = formatBillingPrice((limit * 100).round(), 'usd');
+        usageText = l10n.chatUsedOfLimitCompute(value, formattedLimit);
+        displayText = '$value / $formattedLimit';
         percentage = (used / limit).clamp(0.0, 1.0);
       }
     } else {
       value = '${numberFormatter.format(used.toInt())} ${l10n.chatTitle}';
-      final limit = limits.chatQuestionsPerMonth;
+      final limit = sub.subscription.limits.chatQuestionsPerMonth;
       if (limit != null && limit > 0) {
         usageText = l10n.chatUsedOfLimitMessages(numberFormatter.format(used.toInt()), numberFormatter.format(limit));
         displayText = '${numberFormatter.format(used.toInt())} / ${numberFormatter.format(limit)}';
@@ -876,7 +978,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
               LinearProgressIndicator(
                 value: percentage,
                 backgroundColor: OmiColors.surface3,
-                valueColor: AlwaysStoppedAnimation<Color>(color),
+                valueColor: AlwaysStoppedAnimation<Color>(Colors.blue.shade300),
                 minHeight: 4,
                 borderRadius: OmiRadius.pillAll,
               ),
@@ -891,30 +993,48 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
 /// Series colour for memories; pink keeps the chart off the brand-banned hues (INV-UI-1).
 final Color _memoriesColor = Colors.pink.shade200;
 
-/// "12 of 30 min used this month" with a progress bar, and an optional hint under it.
-class _UsageMeter extends StatelessWidget {
-  const _UsageMeter({required this.text, required this.percentage, required this.color, this.hint});
+class _MinutesMeter extends StatelessWidget {
+  const _MinutesMeter({required this.usedSeconds, required this.limitSeconds});
 
-  final String text;
-  final double percentage;
-  final Color color;
-  final Widget? hint;
+  final int usedSeconds;
+  final int limitSeconds;
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final used = (usedSeconds / 60).round();
+    final limit = (limitSeconds / 60).round();
+    final ratio = (usedSeconds / limitSeconds).clamp(0.0, 1.0);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(text, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+        Text(
+          l10n.minsUsedThisMonth(NumberFormat.decimalPattern(l10n.localeName).format(used), limit),
+          style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+        ),
         const SizedBox(height: OmiSpacing.xs),
         LinearProgressIndicator(
-          value: percentage,
+          value: ratio,
           backgroundColor: OmiColors.surface3,
-          valueColor: AlwaysStoppedAnimation<Color>(color),
+          valueColor: AlwaysStoppedAnimation<Color>(Colors.blue.shade300),
           minHeight: 4,
           borderRadius: OmiRadius.pillAll,
         ),
-        if (hint != null) ...[const SizedBox(height: OmiSpacing.xs), hint!],
+        if (ratio >= .8) ...[
+          const SizedBox(height: OmiSpacing.xs),
+          if (ratio >= 1)
+            _OnDeviceHint(
+              before: '${l10n.premiumMinutesUsed} ',
+              link: l10n.setupOnDevice,
+              after: ' ${l10n.forUnlimitedFreeTranscription}',
+            )
+          else
+            _OnDeviceHint(
+              before: '${l10n.premiumMinsLeft(limit - used)} ',
+              link: l10n.onDevice,
+              after: ' ${l10n.alwaysAvailable}',
+            ),
+        ],
       ],
     );
   }

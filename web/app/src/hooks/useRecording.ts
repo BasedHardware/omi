@@ -1,21 +1,29 @@
 'use client';
 
 import { useEffect, useRef, useCallback } from 'react';
+import type { User } from 'firebase/auth';
 import {
   useRecordingContext,
   TranscriptSegment,
   type AudioMode,
 } from '@/components/recording/RecordingContext';
 import { createAudioCapture, isAudioCaptureSupported } from '@/lib/audioCapture';
-import { createTranscriptionSocket } from '@/lib/transcriptionSocket';
+import { useToast } from '@/components/ui/Toast';
+import { PostHogManager } from '@/lib/analytics/posthog';
+import { createTranscriptionSocket, unsavedAudioNotice } from '@/lib/transcriptionSocket';
 import { finalizeConversationById, getTranscriptionPreferences } from '@/lib/api';
+import { auth } from '@/lib/firebase';
 import { applyLiveTranscriptSegment } from '@/lib/transcriptSegments';
+
+/** True restores three quick retries, then stop. */
+const killSwitchFlag = 'web-recorder-reconnect-disabled';
 
 interface RecordingAttempt {
   socket: ReturnType<typeof createTranscriptionSocket> | null;
   capture: ReturnType<typeof createAudioCapture> | null;
   timer: ReturnType<typeof setInterval> | null;
   conversationId: string | null;
+  owner: User | null;
   started: boolean;
 }
 
@@ -26,10 +34,12 @@ interface RecordingAttempt {
  */
 export function useRecording() {
   const context = useRecordingContext();
+  const { showToast } = useToast();
   const {
     state,
     audioMode,
     segments,
+    isBatchSession,
     duration,
     micLevel,
     systemLevel,
@@ -38,6 +48,8 @@ export function useRecording() {
     setWidgetExpanded,
     setState,
     setSegments,
+    setBatchSession,
+    setReconnecting,
     setDuration,
     setMicLevel,
     setSystemLevel,
@@ -74,6 +86,19 @@ export function useRecording() {
     [audioCaptureRef, transcriptionSocketRef, durationIntervalRef],
   );
 
+  // Stop an attempt and process its conversation by ID, never the shared Redis
+  // pointer (#5388), for the account that recorded it.
+  const finish = useCallback(
+    (attempt: RecordingAttempt) => {
+      release(attempt);
+      if (!attempt.started || !attempt.conversationId) return;
+      finalizeConversationById(attempt.conversationId, attempt.owner ?? undefined).catch(
+        (err) => console.error('Failed to process conversation:', err),
+      );
+    },
+    [release],
+  );
+
   // Start recording
   const startRecording = useCallback(
     async (overrideMode?: AudioMode) => {
@@ -92,12 +117,14 @@ export function useRecording() {
         capture: null,
         timer: null,
         conversationId: null,
+        owner: auth?.currentUser ?? null,
         started: false,
       };
       attemptRef.current = attempt;
       const isCurrent = () => isMountedRef.current && attemptRef.current === attempt;
       setState('initializing');
       setSegments([]);
+      setBatchSession(false);
       setDuration(0);
       setError(null);
       startTimeRef.current = Date.now();
@@ -108,6 +135,7 @@ export function useRecording() {
         // If single_language_mode is true, we must send the specific language (not 'multi')
         // to avoid the backend falling back to English
         let language = 'multi';
+        const reconnectDisabled = PostHogManager.isFeatureEnabled(killSwitchFlag);
         try {
           const prefs = await getTranscriptionPreferences();
           // Use user's language if set, or 'multi' for multi-language detection
@@ -120,6 +148,7 @@ export function useRecording() {
           );
         }
 
+        const surviveOutages = !(await reconnectDisabled);
         if (!isCurrent()) return;
 
         // Create transcription socket
@@ -128,11 +157,33 @@ export function useRecording() {
         const socket = createTranscriptionSocket({
           language,
           clientConversationId,
+          surviveOutages,
+          onReconnecting: () => {
+            if (isCurrent()) setReconnecting(true);
+          },
+          onOutageEnd: (report) => {
+            setReconnecting(false);
+            PostHogManager.track('Recording Outage Ended', {
+              outcome: report.outcome,
+              outage_seconds: Math.round(report.outageSeconds),
+              delivered_seconds: Math.round(report.deliveredSeconds),
+              unsaved_seconds: Math.round(report.unsavedSeconds),
+            });
+            // A failed outage reports its loss through onError below.
+            const notice = unsavedAudioNotice(report.unsavedSeconds);
+            if (notice && report.outcome === 'recovered')
+              showToast(`Reconnected. ${notice}`, 'error', 0);
+            if (notice && report.outcome === 'stopped')
+              showToast(`Recording stopped while reconnecting. ${notice}`, 'error', 0);
+          },
           onSegment: (segment: TranscriptSegment) => {
             if (!isCurrent()) return;
             // Bound the live UI list so ~1h sessions do not freeze Chrome (#5399).
             // Server audio still holds the full session for finalize-on-stop.
             setSegments((prev) => applyLiveTranscriptSegment(prev, segment));
+          },
+          onServerBatch: (isBatch) => {
+            if (isCurrent()) setBatchSession(isBatch);
           },
           onConversationSession: (conversationId) => {
             if (isCurrent()) attempt.conversationId = conversationId;
@@ -140,7 +191,17 @@ export function useRecording() {
           onError: (err) => {
             if (!isCurrent()) return;
             console.error('Transcription socket error:', err);
-            // Don't set error state for socket issues - just log them
+            // Socket errors mean audio is no longer reaching transcription: stop and say so
+            // instead of showing "recording" while the transcript silently drops.
+            setError(err);
+            // The recording page hides `error` once idle, so the reason needs a toast.
+            if (surviveOutages) showToast(err, 'error', 0);
+            attemptRef.current = null;
+            release(attempt);
+            setMicLevel(0);
+            setSystemLevel(0);
+            setState('idle');
+            setBatchSession(false);
           },
           onConnected: () => {
             // Socket connected
@@ -213,6 +274,7 @@ export function useRecording() {
         const message = err instanceof Error ? err.message : 'Failed to start recording';
         setError(message);
         setState('idle');
+        setBatchSession(false);
       }
     },
     [
@@ -220,11 +282,14 @@ export function useRecording() {
       release,
       setState,
       setSegments,
+      setBatchSession,
       setDuration,
       setError,
       setMicLevel,
       setSystemLevel,
       setWidgetExpanded,
+      setReconnecting,
+      showToast,
     ],
   );
 
@@ -264,25 +329,14 @@ export function useRecording() {
     const attempt = attemptRef.current;
     if (!attempt) return;
     attemptRef.current = null;
-    release(attempt);
+    finish(attempt);
 
     // Reset levels and state immediately - user can start a new recording
     setMicLevel(0);
     setSystemLevel(0);
     setState('idle');
-
-    // Process this web conversation by ID — never the shared Redis pointer (#5388).
-    if (!attempt.started || !attempt.conversationId) return;
-    const finalize = finalizeConversationById(attempt.conversationId);
-    finalize
-      .then(() => {
-        // Conversation processed - could show a toast notification here
-      })
-      .catch((err) => {
-        console.error('Failed to process conversation:', err);
-        // Optionally show an error toast here
-      });
-  }, [release, setState, setMicLevel, setSystemLevel]);
+    setBatchSession(false);
+  }, [finish, setState, setMicLevel, setSystemLevel, setBatchSession]);
 
   // Register action handlers with context
   // The root controller stays mounted across route navigation.
@@ -303,16 +357,17 @@ export function useRecording() {
   ]);
 
   // Track mounted state for this hook instance
-  // The root controller survives route navigation; provider teardown retires its attempt.
+  // The root controller survives route navigation. The provider is torn down when
+  // the sign-in ends, which ends the recording as Stop does.
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
       const attempt = attemptRef.current;
       attemptRef.current = null;
-      if (attempt) release(attempt);
+      if (attempt) finish(attempt);
     };
-  }, [release]);
+  }, [finish]);
 
   // Warn before closing tab during recording and cleanup on page hide
   useEffect(() => {
@@ -330,6 +385,7 @@ export function useRecording() {
       attemptRef.current = null;
       if (attempt) release(attempt);
       setState('idle');
+      setBatchSession(false);
       setMicLevel(0);
       setSystemLevel(0);
     };
@@ -340,13 +396,14 @@ export function useRecording() {
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [state, release, setState, setMicLevel, setSystemLevel]);
+  }, [state, release, setState, setMicLevel, setSystemLevel, setBatchSession]);
 
   return {
     // State
     state,
     audioMode,
     segments,
+    isBatchSession,
     duration,
     micLevel,
     systemLevel,

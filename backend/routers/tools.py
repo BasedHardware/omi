@@ -25,8 +25,10 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, field_validator
 
 import database.vector_db as vector_db
+from config.llm_spend import pinecone_enabled
 from utils.other.endpoints import get_current_user_uid, with_rate_limit
 from utils.conversations.transcript_chunks import hydrate_chunk_texts
+from utils.user_clock import clock_for_uid
 from utils.retrieval.safety import safe_isoformat
 from utils.retrieval.tool_services.conversations import get_conversations_text, search_conversations_text
 from utils.retrieval.tool_services.memories import get_memories_text, search_memories_text
@@ -93,6 +95,17 @@ class SearchConversationsRequest(BaseModel):
     end_date: Optional[str] = Field(default=None, description="ISO date with timezone")
     limit: int = Field(default=5, ge=1, le=20)
     include_transcript: bool = Field(default=True)
+    transcript_query: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description='Literal words/phrase to search directly in saved transcripts, including unindexed history',
+    )
+    transcript_cursor: Optional[str] = Field(
+        default=None,
+        max_length=4096,
+        description='Continuation returned by direct transcript search',
+    )
 
 
 class SearchMemoriesRequest(BaseModel):
@@ -178,6 +191,8 @@ def search_conversations(
         limit=body.limit,
         include_transcript=body.include_transcript,
         source_sink=sources,
+        transcript_query=body.transcript_query,
+        transcript_cursor=body.transcript_cursor,
     )
     return _ok("search_conversations", result, sources)
 
@@ -222,8 +237,14 @@ def search_conversation_chunks(
     plus typed sources (one per parent conversation, best chunk first) so clients can
     cite verbatim evidence the same way they cite summary results.
     """
+    if not pinecone_enabled():
+        # Pinecone Exit: no transcript-chunk index; summary search stays on the keyword index.
+        return _ok(
+            "search_conversation_chunks",
+            "Transcript excerpt search is unavailable. Use conversation search for title and summary matches.",
+        )
     rows = vector_db.search_transcript_chunks(uid, body.query, limit=body.limit)
-    rows = hydrate_chunk_texts(uid, rows)
+    rows = hydrate_chunk_texts(uid, rows, clock=clock_for_uid(uid))
     if not rows:
         return _ok("search_conversation_chunks", f"No transcript excerpts found matching '{body.query}'.")
     parts = []

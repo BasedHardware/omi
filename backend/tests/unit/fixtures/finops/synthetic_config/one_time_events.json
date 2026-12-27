@@ -1,0 +1,14 @@
+{
+  "events": [
+    {
+      "component": "one_time_example_migration",
+      "date_from": "2026-09-01",
+      "date_to": "2026-09-02",
+      "reason": "synthetic example: one-off archive migration early-delete charge",
+      "recorded_by": "example-owner",
+      "resource_like": "%/buckets/example-archive%",
+      "service": "Cloud Storage",
+      "sku_like": "%Early Delete%"
+    }
+  ]
+}

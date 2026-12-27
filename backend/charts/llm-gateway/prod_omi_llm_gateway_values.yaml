@@ -32,6 +32,12 @@ podAnnotations:
   prometheus.io/path: "/metrics"
 podLabels: {}
 
+podMonitoring:
+  enabled: true
+  # SCA-3881 W2A-2: GMP only (no local scrape reads it for HPA, which uses CPU/memory);
+  # every GMP reader uses a >=5m window. Was 15s; rollback: 15s.
+  interval: 60s
+
 service:
   type: ClusterIP
   backendConfig: prod-llm-gateway-backend-config
@@ -54,11 +60,31 @@ ingress:
   tls: []
 
 env:
-  # Public client token for v2 cohort reads only; shared backend PostHog stays disabled.
-  - name: PROACTIVITY_V2_POSTHOG_TOKEN
-    value: "phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y"
-  - name: PROACTIVITY_V2_POSTHOG_HOST
-    value: "https://us.posthog.com"
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: FIRESTORE_DATABASE_ID
+    value: "omi-uc1"
+  # proactivity_v2 is served from the Omi flag store, so the gateway no longer reads PostHog.
+  - name: OMI_FLAGS_FIRESTORE_PROJECT
+    value: "based-hardware"
+  - name: OMI_FLAGS_FIRESTORE_DATABASE
+    value: "omi-flags"
+  - name: OMI_FLAGS_SOURCE
+    value: "omi"
+  # SCA-9968: preserve the live outline rollback across gateway upgrades.
+  - name: LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE
+    value: "off"
+  # SCA-6906: scoped Flex for background V3 outlines and summaries (must match the runtime_env overlay;
+  # tests/unit/test_llm_gateway_flex_env_parity.py). A summary Flex timeout spends its 42s Standard
+  # reserve; an outline Flex timeout ends dispatch. Each switch rolls back alone:
+  # set "off" here and in the overlay (docs/runbooks/conversation-flex-replay.md).
+  - name: LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX
+    value: "on"
+  - name: LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX
+    value: "on"
+  # SCA-4247 / SCA-9633: conv-structure, outline, app results and action items require a background budget
+  # and healthy fleet Flex admission (<5% 429). Remove a lane here and in prod.overlay.yaml to roll back.
+  - name: LLM_GATEWAY_FLEX_FIRST_LANES
+    value: "omi:auto:memory-l1,omi:auto:conv-structure,omi:auto:conversation-v3-outline,omi:auto:conv-app-result,omi:auto:conv-action-items"
   # Cohort admission uses a separate Redis connection from reservation evidence.
   - name: MENTOR_PIPELINE
     value: cohort
@@ -83,25 +109,22 @@ env:
         key: REDIS_DB_PASSWORD
   - name: PROACTIVITY_REDIS_PORT
     value: "13151"
-  # Reservation evidence retains its optional pre-Phase-A store.
+  # Share reservation state with the other production GKE services.
   - name: REDIS_DB_HOST
     valueFrom:
       configMapKeyRef:
-        name: prod-omi-reservation-runtime-config
+        name: prod-omi-backend-config
         key: REDIS_DB_HOST
-        optional: true
   - name: REDIS_DB_PASSWORD
     valueFrom:
       secretKeyRef:
         name: prod-omi-backend-secrets
-        key: VERTEX_RESERVATION_REDIS_PASSWORD
-        optional: true
+        key: REDIS_DB_PASSWORD
   - name: REDIS_DB_PORT
-    valueFrom:
-      configMapKeyRef:
-        name: prod-omi-reservation-runtime-config
-        key: REDIS_DB_PORT
-        optional: true
+    value: "13151"
+  # Retired order: skip desktop 2.5 inference/probes; 3.8 discovery stays automatic for Dream.
+  - name: OMI_VERTEX_RESERVATION_STATES
+    value: '{"gemini-2.5-flash":"inactive"}'
   - name: OMI_LLM_GATEWAY_PROD
     value: "true"
   - name: OMI_LLM_GATEWAY_SERVICE_TOKEN
@@ -109,6 +132,24 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: OMI_LLM_GATEWAY_SERVICE_TOKEN
+  - name: ENCRYPTION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: ENCRYPTION_SECRET
+        optional: true
+  - name: LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-llm-gateway-idempotency-keys
+        key: LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET
+        optional: true
+  - name: LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-llm-gateway-idempotency-keys
+        key: LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET
+        optional: true
   - name: LLM_GATEWAY_ALLOWED_CALLERS
     value: "backend,omi-web,omi-admin-dashboard"
   - name: OPENAI_API_KEY
@@ -136,22 +177,25 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: METRICS_SECRET
+  - name: LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT
+    value: "prod"
+  - name: LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT
+    value: "based-hardware"
   - name: GOOGLE_CLOUD_PROJECT
     value: "based-hardware"
   - name: GCP_LOCATION
     value: "us-central1"
   - name: DD_SERVICE
     value: "llm-gateway"
-  - name: DD_ENV
-    value: "prod"
-  - name: DD_TRACE_ENABLED
-    value: "true"
   - name: LLM_GATEWAY_ACCOUNTING_ENABLED
     value: "true"
   - name: LLM_GATEWAY_ACCOUNTING_WRITE_TIMEOUT_SECONDS
     value: "1"
   - name: LLM_GATEWAY_ACCOUNTING_MAX_PENDING_TRACES
     value: "1000"
+  # Dream's on-demand 3.8 lane also requires the backend's per-request allowlist assertion.
+  - name: DREAM_ON_DEMAND_ENABLED
+    value: "true"
 
 resources:
   requests:
@@ -197,6 +241,10 @@ autoscaling:
   targetCPUUtilizationPercentage: 70
   targetMemoryUtilizationPercentage: 70
 
+# HPA minReplicas is 2, so minAvailable 1 never blocks a node drain.
+podDisruptionBudget:
+  enabled: true
+
 nodeSelector: {}
 tolerations: []
 affinity:
@@ -208,3 +256,9 @@ affinity:
               operator: In
               values:
                 - prod
+            # SCA-5987: keep out of us-central1-f, which has no pusher, workerd or batch
+            # nodes (every hop crosses zones). Rollback: delete this expression.
+            - key: topology.kubernetes.io/zone
+              operator: NotIn
+              values:
+                - us-central1-f

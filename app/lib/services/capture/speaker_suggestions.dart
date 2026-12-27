@@ -15,17 +15,23 @@ SpeakerSuggestionDisposition reconcileSpeakerSuggestion(
 ) {
   if (event.speakerId < 0 || event.segmentId.isEmpty) return SpeakerSuggestionDisposition.ignored;
   if (event.retracted) {
-    suggestions.removeWhere((_, suggestion) => suggestion.speakerId == event.speakerId);
+    suggestions.removeWhere(
+      (_, suggestion) => suggestion.speakerId == event.speakerId,
+    );
     return SpeakerSuggestionDisposition.retained;
   }
   if (event.personName.trim().isEmpty || taggingSegmentIds.contains(event.segmentId)) {
     return SpeakerSuggestionDisposition.ignored;
   }
-  final segment = segments.firstWhereOrNull((segment) => segment.id == event.segmentId);
-  if (segment == null || segment.speakerId != event.speakerId || segment.personId != null || segment.isUser) {
+  final segment = segments.firstWhereOrNull(
+    (segment) => segment.id == event.segmentId,
+  );
+  if (segment == null || segment.speakerId != event.speakerId || (segment.personId != null || segment.isUser)) {
     return SpeakerSuggestionDisposition.ignored;
   }
-  suggestions.removeWhere((_, suggestion) => suggestion.speakerId == event.speakerId);
+  suggestions.removeWhere(
+    (_, suggestion) => suggestion.speakerId == event.speakerId,
+  );
   if (event.personId.isEmpty) {
     suggestions[event.segmentId] = event;
     return SpeakerSuggestionDisposition.retained;

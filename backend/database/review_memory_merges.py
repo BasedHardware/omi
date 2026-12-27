@@ -7,6 +7,7 @@ from google.cloud import firestore
 
 from database import review_store as store
 from database.read_boundary import parse_payload_strict
+from models.pre_pairing_quarantine import is_withheld
 from models.product_memory import LedgerWriteReason, MemoryKind, MemoryItem
 from models.review import ReviewChange
 from utils.memory.canonical_memory_adapter import read_canonical_memory_item
@@ -112,7 +113,7 @@ def set_undone(uid, change_id, undone, data):
             sources = []
             for key in latest['active_memory_ids']:
                 row = store.user(uid).collection('memory_items').document(key).get(transaction=tx).to_dict()
-                if not row or row.get('status') != 'active':
+                if not row or row.get('status') != 'active' or is_withheld(row):
                     raise store.ReviewConflict('Memory has a newer edit')
                 sources.append(row)
             latest['source'] = sources
@@ -170,5 +171,16 @@ def set_undone(uid, change_id, undone, data):
     else:
         active = [_merge(uid, latest['source'], latest['memory_edit']['content'], action)]
     change = dict(latest['change'], undone=undone)
-    ref.update(store.encode_doc(uid, {'change': change, 'phase': 'applied', 'active_memory_ids': active}))
-    return parse_payload_strict(ReviewChange, change, document_path=ref.path)
+
+    @firestore.transactional
+    def finish(tx):
+        current = store.require_doc(uid, ref.get(transaction=tx).to_dict())
+        if current.get('revision') != latest['revision'] or current['phase'] not in {phase, 'applied'}:
+            raise store.ReviewConflict('Merge reversal changed during apply')
+        if current['phase'] == 'applied':
+            return current['change']
+        tx.update(ref, store.encode_doc(uid, {'change': change, 'phase': 'applied', 'active_memory_ids': active}))
+        return change
+
+    result = finish(store.client().transaction())
+    return parse_payload_strict(ReviewChange, result, document_path=ref.path)

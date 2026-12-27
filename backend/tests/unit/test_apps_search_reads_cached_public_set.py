@@ -9,7 +9,7 @@ sat at p50 0.15s.
 Root cause: `search_apps_db` streamed `approved==True AND private==False` from Firestore on every
 request. That is 3,247 documents / ~25MB in prod. The marketplace list path
 (`utils.apps.get_approved_available_apps`) already serves exactly those documents from a 10-minute
-Redis cache under `get_public_approved_apps_data`; search was the one reader that bypassed it.
+Redis cache; search was the one reader that bypassed it.
 
 These tests drive the real route over HTTP with only the Firestore client and the Redis cache
 helpers stubbed, so the router, `search_apps_db` and the cache read all execute.
@@ -27,6 +27,9 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from database import apps as apps_db  # noqa: E402
+from database.cache_manager import InMemoryCacheManager  # noqa: E402
+from database.apps_catalog_cache import PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY as CATALOG_KEY  # noqa: E402
+from utils import apps as apps_utils  # noqa: E402
 from routers import apps as apps_mod  # noqa: E402
 
 UID = 'uid-apps-search'
@@ -77,6 +80,9 @@ class _FakeCollection:
         self.docs = docs
         self.streams = 0
 
+    def document(self, key):
+        return key
+
     def where(self, filter=None):  # noqa: A002 - matches the firestore kwarg
         return _FakeQuery(self, self.docs)
 
@@ -84,6 +90,14 @@ class _FakeCollection:
 class _FakeFirestore:
     def __init__(self, docs):
         self.collection_obj = _FakeCollection(docs)
+
+    def get_all(self, refs):
+        for row in reversed(self.collection_obj.docs):
+            if row['id'] in refs:
+                doc = _FakeDoc(row)
+                doc.id = row['id']
+                doc.exists = True
+                yield doc
 
     def collection(self, _name):
         return self.collection_obj
@@ -93,15 +107,17 @@ class _FakeFirestore:
 def env(monkeypatch):
     """Real router + real search_apps_db; only Firestore and the Redis cache are stubbed."""
     docs = [_app_doc('a1', 'Todoist'), _app_doc('a2', 'Grok'), _app_doc('a3', 'Calendar Sync')]
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: not fresh)
     firestore = _FakeFirestore(docs)
     cache: dict[str, object] = {}
 
+    memory = InMemoryCacheManager()
+
     monkeypatch.setattr(apps_db, 'db', firestore)
-    # raising=False so the control run against the pre-fix source still executes and fails on the
-    # behavioural assertion (a Firestore stream per request) rather than erroring at setup.
-    monkeypatch.setattr(apps_db, 'get_generic_cache', lambda key: cache.get(key), raising=False)
+    monkeypatch.setattr(apps_db, 'get_memory_cache', lambda: memory)
+    monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda: cache.get(CATALOG_KEY))
     monkeypatch.setattr(
-        apps_db, 'set_generic_cache', lambda key, data, ttl=None: cache.__setitem__(key, data), raising=False
+        apps_db, 'set_public_approved_apps_cache', lambda data, ttl=None: cache.__setitem__(CATALOG_KEY, data)
     )
     monkeypatch.setattr(apps_mod, 'get_enabled_apps', lambda uid: set())
     monkeypatch.setattr(apps_mod, 'get_apps_installs_count', lambda ids: {})
@@ -116,6 +132,7 @@ def env(monkeypatch):
 
     Env.firestore = firestore
     Env.cache = cache
+    Env.memory = memory
     Env.docs = docs
     return Env
 
@@ -127,7 +144,7 @@ def test_search_populates_the_shared_cache_on_a_cold_read(env):
     assert [a['id'] for a in response.json()['data']] == ['a1']
     assert env.firestore.collection_obj.streams == 1
 
-    cached = env.cache['get_public_approved_apps_data']
+    cached = env.cache[CATALOG_KEY]
     assert [a['id'] for a in cached] == ['a1', 'a2', 'a3']
     # Cached as reduced records, matching the marketplace list path.
     assert 'chat_prompt' not in cached[0]
@@ -187,6 +204,29 @@ def test_default_browse_and_filters_are_served_from_the_cache(env):
     assert env.firestore.collection_obj.streams == 0
 
 
+def test_redis_warm_cache_serves_a_fresh_process_without_streaming(env):
+    """Another instance (empty process cache) reads the compressed Redis copy, not Firestore."""
+    assert env.client.get('/v2/apps/search', params={'q': 'grok', 'limit': 100}).status_code == 200
+    env.memory.clear()
+    env.firestore.collection_obj.streams = 0
+
+    response = env.client.get('/v2/apps/search', params={'q': 'calendar', 'limit': 100})
+
+    assert [a['id'] for a in response.json()['data']] == ['a3']
+    assert env.firestore.collection_obj.streams == 0
+
+
+def test_search_annotations_never_leak_into_the_shared_catalog(env):
+    """The router writes per-user fields (enabled, installs, ratings) onto the records it is handed."""
+    env.client.get('/v2/apps/search', params={'limit': 100})
+
+    shared = apps_db.get_public_approved_apps_cached_db()
+
+    assert [a['id'] for a in shared] == ['a1', 'a2', 'a3']
+    for record in shared:
+        assert not {'enabled', 'installs', 'rating_avg', 'rating_count'} & set(record)
+
+
 def test_my_apps_still_reads_firestore(env):
     """Private/unapproved records are not in the public cache — that branch must keep querying."""
     env.client.get('/v2/apps/search', params={'limit': 100})  # warm the cache
@@ -206,11 +246,11 @@ def test_installed_apps_under_the_in_limit_still_reads_firestore(env, monkeypatc
     response = env.client.get('/v2/apps/search', params={'installed_apps': 'true', 'limit': 100})
 
     assert response.status_code == 200
-    assert env.firestore.collection_obj.streams == 1
+    assert env.firestore.collection_obj.streams == 0
 
 
-def test_installed_apps_over_the_in_limit_uses_the_cache_for_the_public_set(env, monkeypatch):
-    """>30 enabled ids: the public set comes from the cache, the user's own apps still from Firestore."""
+def test_installed_apps_over_the_in_limit_reads_current_parents(env, monkeypatch):
+    """Batch reads do not need a public or owner stream."""
     enabled = {'a1', 'a2'} | {f'x{i}' for i in range(30)}
     monkeypatch.setattr(apps_mod, 'get_enabled_apps', lambda uid: enabled)
     env.client.get('/v2/apps/search', params={'limit': 100})  # warm the cache
@@ -220,8 +260,7 @@ def test_installed_apps_over_the_in_limit_uses_the_cache_for_the_public_set(env,
 
     assert response.status_code == 200
     assert sorted(a['id'] for a in response.json()['data']) == ['a1', 'a2']
-    # Exactly one stream: the uid-scoped query for the user's own private/unapproved apps.
-    assert env.firestore.collection_obj.streams == 1
+    assert env.firestore.collection_obj.streams == 0
 
 
 def test_installed_apps_over_the_in_limit_applies_category_and_capability_filters(env, monkeypatch):
@@ -229,8 +268,7 @@ def test_installed_apps_over_the_in_limit_applies_category_and_capability_filter
     enabled = {'a1', 'a2', 'priv1'} | {f'x{i}' for i in range(30)}
     monkeypatch.setattr(apps_mod, 'get_enabled_apps', lambda uid: enabled)
     env.client.get('/v2/apps/search', params={'limit': 100})  # warm the cache WITHOUT priv1
-    # Add priv1 only after the warm, so it can enter the result solely through the >30 user_apps
-    # merge — the path this test exists to guard.
+    # The enabled parent must be found even though it is missing from the warm public index.
     env.docs.append(
         _app_doc(
             'priv1', 'Private Entertainment', category='entertainment', capabilities=['memories'], private=True, uid=UID
@@ -279,3 +317,14 @@ def test_installed_apps_includes_persona_apps_for_the_chat_picker(env, monkeypat
     ids = [a['id'] for a in installed.json()['data']]
     assert 'a4' in ids
     assert 'a1' in ids
+
+
+def test_warm_search_page_rebuilds_from_current_parents(env):
+    assert len(env.client.get('/v2/apps/search').json()['data']) == 3
+    env.docs[0]['private'] = True
+    env.docs[1].update(name='Updated', description='New description')
+    env.docs.pop()
+    result = env.client.get('/v2/apps/search').json()
+    assert [(app['id'], app['name']) for app in result['data']] == [('a2', 'Updated')]
+    assert result['pagination']['total'] == 1
+    assert env.client.get('/v2/apps/search', params={'q': 'grok'}).json()['pagination']['total'] == 0

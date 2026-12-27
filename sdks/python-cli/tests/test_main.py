@@ -35,6 +35,29 @@ def test_login_prompt_interruption_exits_cleanly(config_path, monkeypatch, capsy
     assert "unexpected error" not in stderr
 
 
+def test_interactive_login_prompts_keep_json_stdout_clean(config_path, cli_runner, respx_mock) -> None:
+    """`omi --json auth login` at a terminal still prompts, but JSON mode writes
+    nothing but JSON to stdout: the picker and key prompts belong on stderr."""
+    from tests.conftest import FAKE_API_BASE
+
+    class TerminalInput(io.BytesIO):
+        def isatty(self):
+            return True
+
+    new_key = "omi_dev_" + "n" * 32
+    respx_mock.get("/v1/dev/key").respond(json={"scopes": ["memories:read"]})
+    result = cli_runner.invoke(
+        app,
+        ["--json", "--api-base", FAKE_API_BASE, "auth", "login"],
+        input=TerminalInput(f"2\n{new_key}\n".encode()),
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["auth_method"] == "api_key"
+    assert "Choose 1 or 2" in result.stderr
+    assert "Paste your Omi developer API key" in result.stderr
+
+
 def test_version_flag(cli_runner) -> None:
     result = cli_runner.invoke(app, ["--version"])
     assert result.exit_code == 0
@@ -252,3 +275,120 @@ def test_module_entry_point_honors_json_parser_error_contract(tmp_path) -> None:
     payload = json.loads(result.stderr)
     assert "error" in payload
     assert "Missing argument 'QUESTION'" in payload["error"]
+
+
+def test_timeout_flag_custom_value_reaches_client(config_path, cli_runner, monkeypatch, respx_mock) -> None:
+    """Issue #13218 / #13225: --timeout SECONDS forwards httpx.Timeout(t, connect=min(t, 10.0)) to OmiClient."""
+    import httpx
+
+    from omi_cli.client import OmiClient
+    from tests.conftest import FAKE_API_BASE
+
+    captured_timeouts = []
+    original_init = OmiClient.__init__
+
+    def mock_init(self, *args, **kwargs):
+        captured_timeouts.append(kwargs.get("timeout"))
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(OmiClient, "__init__", mock_init)
+    monkeypatch.setenv("OMI_API_KEY", "omi_dev_" + ("a" * 32))
+    monkeypatch.setenv("OMI_API_BASE", FAKE_API_BASE)
+    respx_mock.get("/v1/dev/user/memories").respond(json=[])
+
+    result = cli_runner.invoke(app, ["--timeout", "5.5", "--json", "memory", "list"])
+    assert result.exit_code == 0
+    assert len(captured_timeouts) == 1
+    t = captured_timeouts[0]
+    assert isinstance(t, httpx.Timeout)
+    assert t.read == 5.5
+    assert t.write == 5.5
+    assert t.pool == 5.5
+    assert t.connect == 5.5
+
+
+def test_timeout_flag_connect_timeout_capped_at_ten(config_path, cli_runner, monkeypatch, respx_mock) -> None:
+    """When --timeout > 10s, connect timeout is clamped to min(timeout, 10.0)."""
+    import httpx
+
+    from omi_cli.client import OmiClient
+    from tests.conftest import FAKE_API_BASE
+
+    captured_timeouts = []
+    original_init = OmiClient.__init__
+
+    def mock_init(self, *args, **kwargs):
+        captured_timeouts.append(kwargs.get("timeout"))
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(OmiClient, "__init__", mock_init)
+    monkeypatch.setenv("OMI_API_KEY", "omi_dev_" + ("a" * 32))
+    monkeypatch.setenv("OMI_API_BASE", FAKE_API_BASE)
+    respx_mock.get("/v1/dev/user/memories").respond(json=[])
+
+    result = cli_runner.invoke(app, ["--timeout", "45", "--json", "memory", "list"])
+    assert result.exit_code == 0
+    assert len(captured_timeouts) == 1
+    t = captured_timeouts[0]
+    assert isinstance(t, httpx.Timeout)
+    assert t.read == 45.0
+    assert t.write == 45.0
+    assert t.connect == 10.0
+
+
+def test_timeout_flag_default_omitted_leaves_timeout_none(config_path, cli_runner, monkeypatch, respx_mock) -> None:
+    """When --timeout is omitted, timeout=None is passed so OmiClient uses DEFAULT_TIMEOUT."""
+    from omi_cli.client import OmiClient
+    from tests.conftest import FAKE_API_BASE
+
+    captured_timeouts = []
+    original_init = OmiClient.__init__
+
+    def mock_init(self, *args, **kwargs):
+        captured_timeouts.append(kwargs.get("timeout"))
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(OmiClient, "__init__", mock_init)
+    monkeypatch.setenv("OMI_API_KEY", "omi_dev_" + ("a" * 32))
+    monkeypatch.setenv("OMI_API_BASE", FAKE_API_BASE)
+    respx_mock.get("/v1/dev/user/memories").respond(json=[])
+
+    result = cli_runner.invoke(app, ["--json", "memory", "list"])
+    assert result.exit_code == 0
+    assert len(captured_timeouts) == 1
+    assert captured_timeouts[0] is None
+
+
+@pytest.mark.parametrize("bad_val", ["0", "-1", "-0.5"])
+def test_timeout_flag_invalid_value_rejected(config_path, cli_runner, bad_val) -> None:
+    """Non-positive timeout values must be rejected at option parsing time with exit code 2."""
+    result = cli_runner.invoke(app, ["--timeout", bad_val, "memory", "list"])
+    assert result.exit_code == 2
+    assert "Invalid value for '--timeout'" in result.output or "smaller than the minimum" in result.output
+
+
+def test_timeout_flag_reaches_local_client(config_path, cli_runner, monkeypatch) -> None:
+    """--timeout must bound local Desktop API calls too, not only cloud requests."""
+    import httpx
+
+    from omi_cli.local_client import LocalOmiClient
+
+    captured_timeouts = []
+    original_init = LocalOmiClient.__init__
+
+    def mock_init(self, *args, **kwargs):
+        captured_timeouts.append(kwargs.get("timeout"))
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(LocalOmiClient, "__init__", mock_init)
+    monkeypatch.setattr(LocalOmiClient, "list_tools", lambda self: {"tools": []})
+    monkeypatch.setenv("OMI_LOCAL_API_URL", "http://127.0.0.1:48231")
+    monkeypatch.setenv("OMI_LOCAL_TOKEN", "local-token")
+
+    result = cli_runner.invoke(app, ["--timeout", "5.5", "--json", "local", "tools"])
+    assert result.exit_code == 0, result.output
+    assert len(captured_timeouts) == 1
+    t = captured_timeouts[0]
+    assert isinstance(t, httpx.Timeout)
+    assert t.read == 5.5
+    assert t.connect == 5.5

@@ -45,7 +45,8 @@ Cardinality: collection patterns are an allowlist (anything else is ``other``).
 The caller label is ``module:function`` from the first product frame on the
 stack. Plumbing frames (this probe, ``database._client``, ``database.helpers``,
 ``database.read_boundary``, ``utils.other.list_budget``, ``utils.executors``,
-and ``google`` / ``asyncio`` / ``threading`` / ``contextlib`` /
+the transaction wrappers in ``database.batch_pipeline_store``, and
+``google`` / ``asyncio`` / ``threading`` / ``contextlib`` /
 ``concurrent``) are skipped. The label matches a fixed grammar. At most
 ``MAX_CALLERS`` distinct values are kept; a later new label is ``other`` and
 ``omi_firestore_caller_label_overflow_total`` increments, so a full set is
@@ -56,27 +57,40 @@ label. Recording never raises.
 from __future__ import annotations
 
 import atexit
+from contextlib import contextmanager
+from contextvars import ContextVar
 import datetime as dt
-import inspect
 import json
 import logging
 import math
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 from typing import Any, Callable
 
 from prometheus_client import Counter
 
+from database.batch_custody_lane import observe as observe_batch_custody_read
 from database.firestore_tier_context import current_tier
+from database.firestore_read_origin import current_read_origin
+from database.firestore_workload import current_workload
+from database.plane_leak_probe import record_plane_leak
+from database.privacy_check_metrics import current_read_caller as current_privacy_read_caller
+from utils.observability import home_reads
+from utils.observability.firestore_request_reads import trace_request_reads
 
 logger = logging.getLogger(__name__)
+
+# CPython can return the caller directly, without materializing this frame.
+_getframe = getattr(sys, '_getframe')
 
 __all__ = [
     'FIRESTORE_BILLED_READS',
     'FIRESTORE_BILLED_READS_BY_CALLER',
+    'FIRESTORE_BILLED_READS_BY_ORIGIN',
     'FIRESTORE_CALLER_LABEL_OVERFLOW',
     'FIRESTORE_DOCUMENT_READS',
     'FIRESTORE_QUERY_OPERATIONS',
@@ -85,6 +99,7 @@ __all__ = [
     'bound_caller',
     'collection_pattern',
     'install_document_read_probe',
+    'record_raw_count_aggregation',
 ]
 
 
@@ -126,7 +141,14 @@ FIRESTORE_BILLED_READS_BY_CALLER = Counter(
     'Billed-equivalent Firestore reads by collection, kind, and bounded call site. '
     'caller is module:function or other. Distinct caller values are capped; '
     'overflow increments omi_firestore_caller_label_overflow_total.',
-    ['collection', 'kind', 'caller'],
+    ['collection', 'kind', 'caller', 'engine', 'population'],
+)
+
+
+FIRESTORE_BILLED_READS_BY_ORIGIN = Counter(
+    'omi_firestore_billed_reads_by_origin_total',
+    'Billed-equivalent Firestore reads by bounded route template or job/task name, collection, and kind.',
+    ['origin', 'collection', 'kind'],
 )
 
 
@@ -135,8 +157,16 @@ FIRESTORE_BILLED_READS_BY_CALLER = Counter(
 # by-caller counter is no longer naming every product frame.
 FIRESTORE_CALLER_LABEL_OVERFLOW = Counter(
     'omi_firestore_caller_label_overflow_total',
-    'Firestore read caller labels dropped because the bounded caller set is full.',
+    'Firestore caller labels dropped because the bounded caller set is full.',
 )
+
+FIRESTORE_TRANSACTION_ATTEMPTS = Counter(
+    'omi_firestore_transaction_attempts_total',
+    'Firestore transaction attempts started by run_transactional or replayed by the SDK within it, by bounded call site.',
+    ['caller'],
+)
+
+_transaction_attempt: ContextVar[tuple[str, bool] | None] = ContextVar('firestore_transaction_attempt', default=None)
 
 
 # Firestore bills an aggregation one read per batch of up to this many index
@@ -155,21 +185,35 @@ _CALLER_RE = re.compile(r'^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*){0,6}:[A-Za-z_][A
 _PLUMBING_MODULES = frozenset(
     {
         'database._client',
+        'database.firestore_transaction_retry',
         'database.read_boundary',
         'database.helpers',
+        'database.released_memory_projection',
         'utils.other.list_budget',
         'utils.executors',
     }
 )
 _PLUMBING_PREFIXES = ('google.', 'concurrent.', 'asyncio.', 'threading.', 'contextlib.')
 _PLUMBING_EXACT = frozenset({'asyncio', 'threading', 'contextlib'})
+_PLUMBING_FRAMES = frozenset(
+    {
+        ('database.batch_pipeline_projection', 'run'),
+        ('database.batch_pipeline_store', 'get'),
+        ('database.batch_pipeline_store', 'get_many'),
+        ('database.batch_pipeline_store', 'get_existing'),
+        ('database.batch_pipeline_store', 'run'),
+        ('database.batch_pipeline_store', '_run_committed'),
+        ('database.batch_pipeline_store', '_observed_commit'),
+        ('database.batch_pipeline_store', 'commit'),
+    }
+)
 _known_callers: set[str] = set()
 _caller_lock = threading.Lock()
 
 
 # The in-process bill ledger is deliberately independent of caller attribution.
 # It reuses _record's already-computed amount and never walks the stack.
-def _ledger_service_name() -> str:
+def firestore_metrics_service_name() -> str:
     """Name this process on the bill.
 
     An explicit setting wins. Cloud Run injects ``K_SERVICE`` or
@@ -191,7 +235,7 @@ def _ledger_service_name() -> str:
 
 _LEDGER_ENABLED = os.environ.get('FIRESTORE_READ_LEDGER') == '1'
 _LEDGER_EPOCH = secrets.token_hex(8)
-_LEDGER_SERVICE = _ledger_service_name()
+_LEDGER_SERVICE = firestore_metrics_service_name()
 _LEDGER_LOCK = threading.Lock()
 _ledger_day: str | None = None
 _ledger_counts = {'lookup': 0, 'not_found': 0, 'query': 0}
@@ -200,6 +244,7 @@ _ledger_counts = {'lookup': 0, 'not_found': 0, 'query': 0}
 # observation; the value set is bounded by TIER_VALUES, so cardinality is
 # the plan catalog, not the user base. Keys absent until first seen.
 _ledger_tier_counts: dict[str, int] = {}
+_ledger_origin_counts: dict[str, int] = {}
 _ledger_unscoped = 0
 _ledger_seq = 0
 _ledger_last_emit = 0.0
@@ -219,6 +264,7 @@ def _ledger_emit_locked(day: str) -> None:
         'not_found': _ledger_counts['not_found'],
         'query': _ledger_counts['query'],
         'tier_counts': dict(sorted(_ledger_tier_counts.items())),
+        'reads_by_origin': dict(_ledger_origin_counts),
         'unscoped': _ledger_unscoped,
     }
     try:
@@ -228,8 +274,10 @@ def _ledger_emit_locked(day: str) -> None:
     _ledger_last_emit = time.monotonic()
 
 
-def _ledger_record(amount: float, kind: str, project: str | None, tier: str = 'unattributed') -> None:
-    global _ledger_day, _ledger_counts, _ledger_tier_counts, _ledger_unscoped
+def _ledger_record(
+    amount: float, kind: str, project: str | None, tier: str = 'unattributed', origin: str = 'unset'
+) -> None:
+    global _ledger_day, _ledger_counts, _ledger_tier_counts, _ledger_origin_counts, _ledger_unscoped
     if not _LEDGER_ENABLED:
         return
     try:
@@ -243,12 +291,14 @@ def _ledger_record(amount: float, kind: str, project: str | None, tier: str = 'u
                 _ledger_day = today
                 _ledger_counts = {'lookup': 0, 'not_found': 0, 'query': 0}
                 _ledger_tier_counts = {}
+                _ledger_origin_counts = {}
             if project is not None and project != 'based-hardware':
                 return
             if project is None:
                 _ledger_unscoped = 1
             _ledger_counts[kind if kind in _ledger_counts else 'query'] += int(amount)
             _ledger_tier_counts[tier] = _ledger_tier_counts.get(tier, 0) + int(amount)
+            _ledger_origin_counts[origin] = _ledger_origin_counts.get(origin, 0) + int(amount)
             if now - _ledger_last_emit >= 60:
                 _ledger_emit_locked(_ledger_day)
     except Exception:
@@ -342,10 +392,22 @@ _KNOWN_PATTERNS = frozenset(
     {
         'users',
         'users/conversations',
+        # Batch privacy authority rows and the fence's added token writes.
+        'users/deleted_conversations',
+        'batch_pipeline_privacy',
+        'legal_holds',
+        'legal_hold_deletion_gates',
+        'go_session_erase_gates',
         'users/memory_items',
         'users/memory_outbox',
         'users/memory_historical_overrides',
         'users/memory_state',
+        # Historical list projection collections can still be touched by account erasure.
+        'users/list_serving_versions',
+        'users/conversation_list_rows',
+        # Per-owner Home index cutoff (database/home_visibility_index.py).
+        'users/home_list_index',
+        'users/action_item_list_rows',
         'users/memories',
         'users/candidates',
         'users/knowledge_nodes',
@@ -371,8 +433,88 @@ _KNOWN_PATTERNS = frozenset(
         'apps',
         'plugins',
         'migration_requests',
+        'batch_pipeline_prod_gpus',
+        'batch_pipeline_prod_intakes',
+        'batch_pipeline_prod_owners',
+        'batch_pipeline_dev_gpus',
+        'batch_pipeline_dev_intakes',
+        'batch_pipeline_dev_owners',
+        'sync_dead_letters_local',
+        'users/sync_content_ledger_local',
+        'sync_dead_letters_offline',
+        'users/sync_content_ledger_offline',
+        'users/client_devices',
+        'users/account_cutover',
+        'desktop_prompts',
+        'users/fair_use_state',
+        'users/fair_use_events',
+        'users/llm_usage',
+        'users/candidate_integration_outbox',
+        'users/task_recurrence_inbox',
+        'users/frame_deletion_outbox',
+        'users/memory_review_queue',
+        'users/daily_summaries',
+        'users/desktop_daily_usage',
+        'users/chat_first_proactive_intents',
+        'users/chat_first_delivery_attempts',
+        'users/chat_first_dead_letters',
+        'conversation_finalization_jobs',
+        'conversation_finalization_projection_shards',
+        'conversation_recovery_state',
+        'dream_scheduler',
+        'dream_users',
+        'dream_users/spend',
+        'dream_users/dirty',
+        'dream_users/reviews',
+        'dream_global_spend',
+        'dream_spend',
+        'dream_due',
+        'dream_feedback',
+        'dream_canary_health',
+        'users/dream_runs',
+        'users/dream_vocabulary',
+        'users/review_changes',
+        'users/review_attention',
+        'sync_backfill_sequencer',
+        'sync_backfill_pending',
+        'sync_dead_letters',
+        'offline_sync_jobs',
+        'import_jobs',
+        'users/sync_content_ledger',
+        'users/sync_content_ledger_dev',
+        'sync_dead_letters_dev',
+        'users/frame_requests',
+        'users/frame_upload_orphans',
+        'users/frame_vision_receipts',
+        'users/screen_frames',
+        'screen_frame_cleanup',
+        'channel_identities',
+        'channel_identities/inbox',
+        'channel_identities/inbound_chat_heads',
+        'channel_link_proofs',
+        'channel_capacity',
+        'channel_capacity/members',
+        'users/channel_turn_leases',
+        'users/chat_sessions',
+        'users/chat_sessions/channel_events',
+        'users/chat_sessions/channel_event_fences',
+        'users/speaker_learning_jobs',
+        'batch_pipeline_prod_jobs',
+        'batch_pipeline_prod_queues',
+        'batch_pipeline_prod_results',
+        'batch_pipeline_prod_control',
+        'batch_pipeline_dev_jobs',
+        'batch_pipeline_dev_queues',
+        'batch_pipeline_dev_results',
+        'batch_pipeline_dev_control',
     }
 )
+
+# Precompute group aliases once; recording never scans the allowlist.
+_group_candidates: dict[str, list[str]] = {}
+for _pattern in _KNOWN_PATTERNS:
+    _group_candidates.setdefault(_pattern.rsplit('/', 1)[-1], []).append(_pattern)
+_COLLECTION_GROUP_PATTERNS = {key: values[0] for key, values in _group_candidates.items() if len(values) == 1}
 
 _OTHER = 'other'
 _UNKNOWN = 'unknown'
@@ -398,10 +540,7 @@ def collection_pattern(path_parts: Any) -> str:
     if pattern in _KNOWN_PATTERNS:
         return pattern
     if len(parts) == 1:
-        token = str(parts[0])
-        matches = [known for known in _KNOWN_PATTERNS if known == token or known.endswith('/' + token)]
-        if len(matches) == 1:
-            return matches[0]
+        return _COLLECTION_GROUP_PATTERNS.get(str(parts[0]), _OTHER)
     return _OTHER
 
 
@@ -411,7 +550,7 @@ def _is_plumbing_module(module: str) -> bool:
     return module.startswith(_PLUMBING_PREFIXES)
 
 
-def bound_caller(label: str) -> str:
+def bound_caller(label: str, *, extra_overflow: Counter | None = None) -> str:
     """Accept a ``module:function`` label, or ``other`` once the cap is full.
 
     A well-formed label that does not fit increments the overflow counter.
@@ -428,6 +567,8 @@ def bound_caller(label: str) -> str:
                 return label
             if len(_known_callers) >= MAX_CALLERS:
                 FIRESTORE_CALLER_LABEL_OVERFLOW.inc()
+                if extra_overflow is not None:
+                    extra_overflow.inc()
                 return _OTHER
             _known_callers.add(label)
             return label
@@ -435,25 +576,82 @@ def bound_caller(label: str) -> str:
         return _OTHER
 
 
-def call_site() -> str:
+def call_site(
+    *,
+    skip_frame: Callable[[str, str], bool] | None = None,
+    extra_overflow: Counter | None = None,
+    use_privacy_caller: bool = True,
+) -> str:
     """First product frame, as a bounded ``module:function`` label.
 
     Skips this probe, Firestore plumbing wrappers, and runtime frames so the
-    label names the function that asked for the read.
+    label names the function that requested the operation.
     """
+    frame = None
     try:
-        frame = inspect.currentframe()
-        frame = frame.f_back if frame is not None else None
+        privacy_caller = current_privacy_read_caller() if use_privacy_caller else None
+        if privacy_caller is not None:
+            return bound_caller(privacy_caller)
+        frame = _getframe(1)
+        # A store wrapper names the read only when no product frame sits above
+        # it, e.g. an executor running ``store.run`` with a lambda callback.
+        wrapper = None
         while frame is not None:
             module = frame.f_globals.get('__name__') or ''
             name = frame.f_code.co_name
-            if _is_plumbing_module(module) or not name or name.startswith('<'):
+            if (module, name) in _PLUMBING_FRAMES:
+                wrapper = wrapper or f'{module}:{name}'
                 frame = frame.f_back
                 continue
-            return bound_caller(f'{module}:{name}')
+            if (
+                _is_plumbing_module(module)
+                or not name
+                or name.startswith('<')
+                or (skip_frame is not None and skip_frame(module, name))
+            ):
+                frame = frame.f_back
+                continue
+            return bound_caller(f'{module}:{name}', extra_overflow=extra_overflow)
+        if wrapper is not None:
+            return bound_caller(wrapper, extra_overflow=extra_overflow)
     except Exception:
         return _OTHER
+    finally:
+        del frame
     return _OTHER
+
+
+def _record_transaction_attempt(caller: str) -> None:
+    try:
+        FIRESTORE_TRANSACTION_ATTEMPTS.labels(caller).inc()
+    except Exception:
+        # Metrics must never affect a transaction's lifetime or result.
+        pass
+
+
+@contextmanager
+def observe_transaction_attempt():
+    caller = call_site(use_privacy_caller=False)
+    token = _transaction_attempt.set((caller, False))
+    try:
+        _record_transaction_attempt(caller)
+        yield
+    finally:
+        _transaction_attempt.reset(token)
+
+
+def _wrap_transaction_pre_commit(original: Any) -> Any:
+    def pre_commit(self: Any, *args: Any, **kwargs: Any) -> Any:
+        attempt = _transaction_attempt.get()
+        if attempt is not None:
+            caller, started = attempt
+            if started:
+                _record_transaction_attempt(caller)
+            else:
+                _transaction_attempt.set((caller, True))
+        return original(self, *args, **kwargs)
+
+    return pre_commit
 
 
 def _record(
@@ -465,17 +663,21 @@ def _record(
     caller: str | None = None,
     outcome: str | None = None,
     sdk_object: Any = None,
+    document: Any = None,
 ) -> None:
-    """Count billed reads on every counter. Never raises."""
+    """Count billed reads on every counter. Never raises. ``document`` is the returned snapshot, if any."""
+    record_plane_leak(path_parts, 'read', amount)
     if outcome is None:
         outcome = 'hit' if exists else 'miss'
     if kind is None:
         kind = 'not_found' if outcome == 'miss' else 'lookup'
     if caller is None:
         caller = 'unattributed'
+    trace_request_reads(amount)
     tier = current_tier()
+    origin = current_read_origin()
     if _LEDGER_ENABLED:
-        _ledger_record(amount, kind, _sdk_project(sdk_object), tier)
+        _ledger_record(amount, kind, _sdk_project(sdk_object), tier, origin)
     pattern = collection_pattern(path_parts)
     try:
         FIRESTORE_DOCUMENT_READS.labels(collection=pattern, outcome=outcome, tier=tier).inc(amount)
@@ -486,9 +688,16 @@ def _record(
     except Exception:
         logger.warning('firestore document read probe failed to record', exc_info=True)
     try:
-        FIRESTORE_BILLED_READS_BY_CALLER.labels(collection=pattern, kind=kind, caller=caller).inc(amount)
+        FIRESTORE_BILLED_READS_BY_ORIGIN.labels(origin=origin, collection=pattern, kind=kind).inc(amount)
+    except Exception:
+        pass  # Attribution must never affect a read or the existing counters.
+    try:
+        FIRESTORE_BILLED_READS_BY_CALLER.labels(pattern, kind, caller, *current_workload().value).inc(amount)
     except Exception:
         logger.warning('firestore document read probe failed to record', exc_info=True)
+    if document is not None:
+        # Lane of an already-returned Batch custody row; reads nothing and never raises.
+        observe_batch_custody_read(origin, pattern, amount, document)
 
 
 def _record_operation(path_parts: Any) -> None:
@@ -596,6 +805,29 @@ def _aggregation_amount(query: Any, result: Any) -> list[tuple[int, int]]:
     return billed_rows
 
 
+def record_raw_count_aggregation(query: Any, matched_count: int | None) -> None:
+    """Record one COUNT RPC submitted below the SDK's patched aggregation stream.
+
+    The direct census RPC path uses this hook because it must retain the raw
+    Firestore response's read time. ``None`` accounts for the one-read floor
+    when the RPC failed or did not return a valid count.
+    """
+    try:
+        path = _parent_path(query)
+        caller = call_site()
+        if isinstance(matched_count, int) and not isinstance(matched_count, bool) and matched_count >= 0:
+            billed = max(
+                1,
+                (matched_count + _AGGREGATION_INDEX_ENTRIES_PER_READ - 1) // _AGGREGATION_INDEX_ENTRIES_PER_READ,
+            )
+            _record(path, matched_count > 0, amount=billed, kind='query', caller=caller, sdk_object=query)
+        else:
+            _record(path, False, kind='query', caller=caller, outcome='floor', sdk_object=query)
+        _record_operation(path)
+    except Exception:
+        logger.warning('firestore raw aggregation probe failed to record', exc_info=True)
+
+
 def _patch(cls: Any, name: str, factory: Callable[[Any], Any]) -> None:
     try:
         current = getattr(cls, name)
@@ -612,10 +844,21 @@ def _patch(cls: Any, name: str, factory: Callable[[Any], Any]) -> None:
 
 
 def _wrap_lookup_get(original: Any) -> Any:
+    from database.firestore_read_scope import budget_firestore_rpc
+
+    original = budget_firestore_rpc(original)
+
     def get(self: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
-        snapshot = original(self, *args, **kwargs)
-        _record(getattr(self, '_path', ()), bool(getattr(snapshot, 'exists', False)), caller=caller, sdk_object=self)
+        timer = home_reads.observe('get')
+        snapshot = timer.call(original, self, *args, **kwargs) if timer else original(self, *args, **kwargs)
+        _record(
+            getattr(self, '_path', ()),
+            bool(getattr(snapshot, 'exists', False)),
+            caller=caller,
+            sdk_object=self,
+            document=snapshot,
+        )
         return snapshot
 
     return get
@@ -625,22 +868,33 @@ def _wrap_async_lookup_get(original: Any) -> Any:
     async def get(self: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
         snapshot = await original(self, *args, **kwargs)
-        _record(getattr(self, '_path', ()), bool(getattr(snapshot, 'exists', False)), caller=caller, sdk_object=self)
+        _record(
+            getattr(self, '_path', ()),
+            bool(getattr(snapshot, 'exists', False)),
+            caller=caller,
+            sdk_object=self,
+            document=snapshot,
+        )
         return snapshot
 
     return get
 
 
 def _wrap_get_all(original: Any) -> Any:
+    from database.firestore_read_scope import budget_firestore_rpc
+
+    original = budget_firestore_rpc(original, stream=True, batch=True)
+
     def get_all(self: Any, references: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
-        for snapshot in original(self, references, *args, **kwargs):
+        for snapshot in home_reads.timed_batch(original(self, references, *args, **kwargs)):
             reference = getattr(snapshot, 'reference', None)
             _record(
                 getattr(reference, '_path', ()),
                 bool(getattr(snapshot, 'exists', False)),
                 caller=caller,
                 sdk_object=reference or self,
+                document=snapshot,
             )
             yield snapshot
 
@@ -657,6 +911,7 @@ def _wrap_async_get_all(original: Any) -> Any:
                 bool(getattr(snapshot, 'exists', False)),
                 caller=caller,
                 sdk_object=reference or self,
+                document=snapshot,
             )
             yield snapshot
 
@@ -676,6 +931,7 @@ class _ObservedSync:
         self._on_item = on_item
         self._on_finish = on_finish
         self._done = False
+        self._timer = home_reads.observe('query')
         _copy_explain(self, inner)
 
     def __iter__(self) -> '_ObservedSync':
@@ -683,7 +939,7 @@ class _ObservedSync:
 
     def __next__(self) -> Any:
         try:
-            item = next(self._inner)
+            item = self._timer.call(next, self._inner) if self._timer else next(self._inner)
         except BaseException:
             self._finish()
             raise
@@ -756,24 +1012,34 @@ class _ObservedAsync:
             return
 
 
+def observe_query_stream(query: Any, inner: Any, *, caller: str) -> Any:
+    """Attribute a synchronous query, including a GAPIC query with a read_time."""
+    path = _parent_path(query)
+    offset = _offset_of(query)
+    yielded = 0
+
+    def on_item(snapshot: Any) -> None:
+        nonlocal yielded
+        if _counts_as_document(snapshot):
+            yielded += 1
+            _record(
+                _snapshot_path(snapshot, path), True, kind='query', caller=caller, sdk_object=query, document=snapshot
+            )
+
+    def on_finish() -> None:
+        _finish_query(path, caller, yielded, offset, query)
+
+    return _ObservedSync(inner, on_item, on_finish)
+
+
 def _wrap_query_stream(original: Any) -> Any:
+    from database.firestore_read_scope import budget_firestore_rpc
+
+    original = budget_firestore_rpc(original, stream=True)
+
     def stream(self: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
-        path = _parent_path(self)
-        offset = _offset_of(self)
-        inner = original(self, *args, **kwargs)
-        yielded = 0
-
-        def on_item(snapshot: Any) -> None:
-            nonlocal yielded
-            if _counts_as_document(snapshot):
-                yielded += 1
-                _record(_snapshot_path(snapshot, path), True, kind='query', caller=caller, sdk_object=self)
-
-        def on_finish() -> None:
-            _finish_query(path, caller, yielded, offset, self)
-
-        return _ObservedSync(inner, on_item, on_finish)
+        return observe_query_stream(self, original(self, *args, **kwargs), caller=caller)
 
     return stream
 
@@ -790,7 +1056,14 @@ def _wrap_async_query_stream(original: Any) -> Any:
             nonlocal yielded
             if _counts_as_document(snapshot):
                 yielded += 1
-                _record(_snapshot_path(snapshot, path), True, kind='query', caller=caller, sdk_object=self)
+                _record(
+                    _snapshot_path(snapshot, path),
+                    True,
+                    kind='query',
+                    caller=caller,
+                    sdk_object=self,
+                    document=snapshot,
+                )
 
         def on_finish() -> None:
             _finish_query(path, caller, yielded, offset, self)
@@ -801,6 +1074,10 @@ def _wrap_async_query_stream(original: Any) -> Any:
 
 
 def _wrap_aggregation_stream(original: Any) -> Any:
+    from database.firestore_read_scope import budget_firestore_rpc
+
+    original = budget_firestore_rpc(original, stream=True)
+
     def stream(self: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
         path = _parent_path(self)
@@ -994,7 +1271,7 @@ _installed = False
 
 
 def install_document_read_probe() -> None:
-    """Wrap SDK read entry points. Idempotent. ImportError skips the install.
+    """Wrap SDK read entry points and transaction replays. Idempotent.
 
     Unit-test harnesses stub the ``google`` namespace, so a missing SDK is not
     an error. A wrapper that is already installed is not wrapped again.
@@ -1012,6 +1289,13 @@ def install_document_read_probe() -> None:
     except ImportError:
         return
 
+    try:
+        # Private SDK class: losing it must cost only the replay count, never read attribution.
+        from google.cloud.firestore_v1.transaction import _Transactional  # pyright: ignore[reportPrivateUsage]
+    except ImportError:
+        logger.warning('event=firestore_transaction_replay_hook_unavailable')
+    else:
+        _patch(_Transactional, '_pre_commit', _wrap_transaction_pre_commit)
     _patch(DocumentReference, 'get', _wrap_lookup_get)
     _patch(Client, 'get_all', _wrap_get_all)
     _patch(Query, 'stream', _wrap_query_stream)
