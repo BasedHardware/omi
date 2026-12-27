@@ -2122,3 +2122,31 @@ async def test_backfill_refused_for_source_repair_stays_due(direct, backfill_car
     row = ref.get().to_dict()
     assert row['v3_backfill_process_pending'] and not row.get('v3_backfill_attempts')
     assert counts['remaining'] == counts[service.NOT_BEGUN] == 1
+
+
+def test_old_attempts_cannot_fail_new_words(backfill_card, monkeypatch):
+    uid, ref = backfill_card
+    row = legacy('c', AT, 40, v3_derived=True, v3_process_pending=True, sync_content_revision=1)
+    row.update(v3_process_attempts=2, v3_process_fingerprint=writers.processing_hash(row))
+    ref.set(row)
+    token = leases.acquire(uid, 'summary-c')
+    assert token
+    scanned = service._load_processing_row(uid, 'c')
+    ref.update({'sync_content_revision': 2, 'transcript_segments': legacy('c', AT, 60)['transcript_segments']})
+    monkeypatch.setattr(writers.summary_auto_retry_arm, 'arm_after_commit', Mock())
+
+    outcome = writers.begin_processing(uid, scanned, token)
+    assert ref.get().to_dict()['v3_process_pending']
+    assert outcome is False
+    assert writers.begin_processing(uid, service._load_processing_row(uid, 'c'), token) is True
+    assert ref.get().to_dict()['v3_process_attempts'] == 1
+
+
+def test_forced_retry_starts_after_revision_change_with_same_words(backfill_card):
+    uid, ref = backfill_card
+    ref.set(legacy('c', AT, 40, v3_derived=True, sync_content_revision=1))
+    token = leases.acquire(uid, 'summary-c')
+    assert token
+    scanned = service._load_processing_row(uid, 'c')
+    ref.update({'sync_content_revision': 2})
+    assert writers.begin_processing(uid, scanned, token, force=True) is True

@@ -1172,6 +1172,9 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             else 0
         )
         if attempts >= 2:
+            # Exhaustion belongs to the revision scanned by this worker.
+            if current.get('sync_content_revision') != row.get('sync_content_revision'):
+                return False
             exhausted = failure_patch(retryable=bool(row.get('transcript_segments')), reason='attempts_exhausted')
             tx.update(ref, exhausted)
             failed_row.update({'id': row['id'], 'backfilled': current.get('backfilled'), **exhausted})
