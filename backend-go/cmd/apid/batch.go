@@ -213,7 +213,7 @@ func (b *batch) configure(opts options) error {
 			continue
 		}
 		switch name {
-		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "convwrite", "folders", "phone-calls", "screen-frames", "user-content":
+		case synchttp.UploadName, userstail.MigrationName, "review", "chat-data", "chat-sessions", "conversations", "convwrite", "folders", "phone-calls", "screen-frames", "user-content":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -348,7 +348,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || slices.Contains(names, "convwrite") || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") || receipts {
 		if err = b.openFlags(ctx, emulator, receipts); err != nil {
 			return err
 		}

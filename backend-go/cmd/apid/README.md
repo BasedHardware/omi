@@ -117,6 +117,7 @@ allowlist before any client opens.
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
 | candidate-create | 2 | 0 | 0 | 0 | 0 |
+| chat-data | 10 | 6 | 2 | 6 | 2 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | convwrite | 7 | 0 | 0 | 0 | 0 |
@@ -138,6 +139,7 @@ allowlist before any client opens.
 | memory-history | 1 | 1 | 1 | 0 | 0 |
 | memory-list | 1 | 1 | 1 | 0 | 0 |
 | memory-search | 1 | 1 | 1 | 0 | 0 |
+| messaging-proofs | 1 | 0 | 0 | 0 | 0 |
 | pending-work | 1 | 0 | 0 | 0 | 0 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
@@ -168,6 +170,7 @@ allowlist before any client opens.
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
+| voice-inbox | 2 | 2 | 2 | 2 | 2 |
 | work-intents | 1 | 0 | 0 | 0 | 0 |
 | workstream-detail | 1 | 1 | 1 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |

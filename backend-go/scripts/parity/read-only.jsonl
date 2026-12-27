@@ -126,3 +126,7 @@
 {"method":"GET","path":"/v1/mcp/chat/wait"}
 {"method":"HEAD","path":"/v1/mcp"}
 {"method":"HEAD","path":"/v1/mcp/sse"}
+{"method":"GET","path":"/v2/messages"}
+{"method":"GET","path":"/v2/messages/shared/fixture"}
+{"method":"GET","path":"/v1/mcp/voice-inbox/guide"}
+{"method":"GET","path":"/v1/users/lead-agent"}

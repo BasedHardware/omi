@@ -23,18 +23,22 @@ const (
 
 type empty struct{}
 
-// Unit returns the six core routes, plus V4 with Approval A and a model port.
-func Unit(ports Ports) (apix.Unit, error) {
-	if ports.Voices == nil || ports.Releases == nil {
-		return apix.Unit{}, errors.New("voiceproxy: voice and release stores are required")
-	}
-	uid := apix.Policy{
+func voicePolicy() apix.Policy {
+	return apix.Policy{
 		Effect:   apix.EffectPureRead,
 		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(),
 		Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
 	}
+}
+
+// Unit returns the six core routes, plus V4 with Approval A and a model port.
+func Unit(ports Ports) (apix.Unit, error) {
+	if ports.Voices == nil || ports.Releases == nil {
+		return apix.Unit{}, errors.New("voiceproxy: voice and release stores are required")
+	}
+	uid := voicePolicy()
 	write := uid
 	write.Effect = apix.EffectMutation
 	write.Headers = []string{"Content-Type"}

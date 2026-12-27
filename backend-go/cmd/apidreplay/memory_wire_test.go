@@ -16,8 +16,12 @@ func ownerCase(id string) bool {
 	return strings.HasPrefix(id, "speakers-") || strings.HasPrefix(id, "owner-recaps-") || strings.HasPrefix(id, "owner-people-")
 }
 
+func chatCase(id string) bool {
+	return strings.HasPrefix(id, "chat-data-") || strings.HasPrefix(id, "messaging-proofs-") || strings.HasPrefix(id, "voice-inbox-")
+}
+
 func memoryCase(id string) bool {
-	return ownerCase(id) || strings.HasPrefix(id, "convwrite-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
+	return chatCase(id) || ownerCase(id) || strings.HasPrefix(id, "convwrite-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
 }
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
@@ -35,7 +39,7 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	}
 	var reads, writes atomic.Int64
 	t.Cleanup(func() {
-		if (strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || taskIntegrationCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
+		if (strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), c.Then.Cost.Reads)
 		}
 		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(wantWrites) {
@@ -56,6 +60,9 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	t.Helper()
 	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) {
 		return
+	}
+	if chatCase(id) {
+		checkChatHeaders(t, got, want)
 	}
 	checkWireHeaders(t, id, got, want)
 	if want.Status == 204 {
@@ -106,6 +113,20 @@ func checkWireHeaders(t *testing.T, id string, got *httptest.ResponseRecorder, w
 	for _, h := range []string{"x-omi-lock-reason", "cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
 		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
 			t.Errorf("unexpected header %s", h)
+		}
+	}
+}
+
+func checkChatHeaders(t *testing.T, got *httptest.ResponseRecorder, want *outcome) {
+	t.Helper()
+	for name, values := range got.Header() {
+		key := strings.ToLower(name)
+		switch key {
+		case "content-length", "content-encoding", "vary", "date", "server", "connection", "transfer-encoding", "keep-alive":
+			continue // TRANSPORT_HEADERS in parity/port_goldens/app.py
+		}
+		if value, ok := want.Headers[key]; !ok || strings.Join(values, ", ") != value {
+			t.Errorf("unexpected response header %s: %q", name, values)
 		}
 	}
 }

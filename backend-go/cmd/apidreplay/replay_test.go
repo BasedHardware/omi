@@ -21,11 +21,14 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
@@ -42,6 +45,9 @@ const (
 type parityCase struct {
 	ID    string `json:"id"`
 	Given struct {
+		RefuseRead            string                     `json:"refuse_read"`
+		HistoryPayload        string                     `json:"history_payload"`
+		FirebaseName          string                     `json:"firebase_name"`
 		Variables             map[string]string          `json:"env"`
 		HistoryRule           string                     `json:"history_rule"`
 		Clock                 time.Time                  `json:"clock"`
@@ -89,15 +95,17 @@ type outcome struct {
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
-	HistoryRule  string
-	Variables    map[string]string
-	Docs         *docstore.Store
-	Redis        *redisx.Client
-	Clock        clock.Clock
-	Log          *slog.Logger
-	IDSeed       int
-	Objects      map[string]any
-	ProviderCall func(int)
+	historyPayload string
+	firebaseName   string
+	HistoryRule    string
+	Variables      map[string]string
+	Docs           *docstore.Store
+	Redis          *redisx.Client
+	Clock          clock.Clock
+	Log            *slog.Logger
+	IDSeed         int
+	Objects        map[string]any
+	ProviderCall   func(int)
 }
 
 type build func(t *testing.T, e env) apix.Unit
@@ -160,9 +168,13 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	}
 	want := c.expected()
 	project := "demo-w1-" + strings.ToLower(rand.Text()[:10])
+	endpoint := host
+	if c.Given.RefuseRead != "" {
+		endpoint = docstoretest.RefusingEndpoint(t, host, codes.PermissionDenied, c.Given.RefuseRead)
+	}
 	costs := memoryCosts(t, c)
 	onCall, serve := taskDisconnect(t, c.Given.Disconnect, costs)
-	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, costs...)
+	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: endpoint}, costs...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +191,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	emulator.seed(t, c.Given.Firestore)
 	seedReplayRedis(t, rdb, uid, c)
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{HistoryRule: c.Given.HistoryRule, IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
+	e := env{historyPayload: c.Given.HistoryPayload, firebaseName: c.Given.FirebaseName, HistoryRule: c.Given.HistoryRule, IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
 	configureProviders(t, e, c, uid, raw)
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
 	if firebaseRead {
@@ -213,7 +225,12 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	checkMemoryWire(t, c.ID, raw, got, want, in)
 	checkProductContent(t, c.ID, got.Body.String())
 	checkReplayResponse(t, got, want, in)
-	actualDocs, wantDocs := in.mask(changed(t, before, after)), normal(t, want.FirestoreAfter)
+	changes := changed(t, before, after)
+	if strings.HasPrefix(id, "chat-data-save-") {
+		openSavedText(t, asObject(changes))
+		openSavedText(t, want.FirestoreAfter)
+	}
+	actualDocs, wantDocs := in.mask(changes), normal(t, want.FirestoreAfter)
 	if taskCase(id) {
 		taskSourceVersions(actualDocs)
 		taskSourceVersions(wantDocs)

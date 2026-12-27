@@ -15,9 +15,9 @@ import (
 func replayOwner(t *testing.T, route, id string, raw []byte) (string, []byte, bool) {
 	t.Helper()
 	uid := redistest.Unique(t, caseUID+"-")
-	// Signed continuations, sealed transcripts and the synthetic Firebase identity bind the recorded owner.
+	// Chat IDs, signed continuations, sealed transcripts and the synthetic Firebase identity bind the recorded owner.
 	firebaseRead := strings.HasPrefix(route, "/v1/conversations/") && (strings.HasSuffix(route, "/analytics") || strings.HasSuffix(route, "/share-recipients"))
-	if firebaseRead || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
+	if strings.HasPrefix(id, "chat-data-") || firebaseRead || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
 		id == "owner-people-people-encrypted-assignment" {
 		uid = caseUID
 	}
@@ -56,6 +56,9 @@ func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid string, c parityCase)
 	t.Helper()
 	ctx := t.Context()
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
+	if strings.HasPrefix(c.ID, "chat-data-save-") {
+		reserveChatMarker(t, rdb, c)
+	}
 	for key, value := range c.Given.Redis {
 		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
 			t.Fatal(setErr)

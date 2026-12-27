@@ -34,6 +34,7 @@ from .recording_setup import (
     freeze_clock,
     parity_id as parity_id,
     parse_instant,
+    patch_chat_requests,
     seed_ids,
 )
 from .snapshot import SERVER_TIME, Emulator, changed_documents
@@ -141,6 +142,24 @@ def redis_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, An
         if key not in after:
             out[key] = None
     return out
+
+
+@emitter('chat_events')
+def _chat_events(run: Run):
+    def finish():
+        if run.case['when']['path'] != '/v2/desktop/messages' or run.case['when']['method'] != 'POST':
+            return None
+        from utils.metrics import OMI_PRODUCT_EVENT_TOTAL
+
+        return [
+            sample.labels
+            for metric in OMI_PRODUCT_EVENT_TOTAL.collect()
+            for sample in metric.samples
+            if sample.name == 'omi_product_event_total' and sample.labels['event'] == 'chat_message_sent'
+            for _ in range(int(sample.value))
+        ]
+
+    return finish
 
 
 @emitter('redis_changed')
@@ -343,7 +362,10 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
         install_firestore_meter()
         _count_query_shape(cost)
-        app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
+        env = given.get('env')
+        if unit == 'chat-data' and given.get('history_payload'):
+            env = {**(env or {}), 'OMI_FLAGS_FIRESTORE_PROJECT': project}
+        app, fake_redis = _hermetic_app(project, stub, blocked, unit, env)
         if unit == 'convwrite' and given.get('history_rule'):
             from utils import omi_flags
 
@@ -360,11 +382,30 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
             auth.verify_id_token = Mock(return_value={'uid': 'uid-test-w1'})
 
+        if unit == 'chat-data' and when['path'] == '/v2/messages/share':
+            from firebase_admin import auth
+
+            def directory_user(uid):
+                assert uid == 'uid-test-w1'
+                return SimpleNamespace(uid=uid, email=None, email_verified=False, phone_number=None,
+                                       display_name=given.get('firebase_name'), photo_url=None, disabled=False)
+
+            auth.get_user = directory_user
+
         # A seeded document's update time is a server timestamp too; under load seeding runs
         # seconds before the request, so the masked window starts here.
         seeded = time.time()
         emulator.clear()
         emulator.seed(given_documents(given))
+        if unit == 'chat-data' and given.get('history_payload'):
+            emulator.seed({
+                'omi_flags_meta/state': {'fields': {'version': {'integerValue': '1'}}},
+                'omi_flags/free-history-30d': {'fields': {
+                    'active': {'booleanValue': True},
+                    'rollout_percentage': {'integerValue': '100'},
+                    'payload': {'stringValue': given['history_payload']},
+                }},
+            })
         _seed_side_stores(given, fake_redis)
         before = emulator.dump()
         run = Run(case=case, project=project, app=app, fake_redis=fake_redis, emulator=emulator)
@@ -381,6 +422,7 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         baseline = set(threading.enumerate())
         started = time.time()
         with ExitStack() as stack:
+            patch_chat_requests(stack, unit, given)
             if unit == 'task-provider' and given.get('deletion_at_expiry_check'):
                 from utils import task_integrations_ops
 
