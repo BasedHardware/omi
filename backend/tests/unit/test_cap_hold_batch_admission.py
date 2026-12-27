@@ -4,6 +4,7 @@ import io
 import json
 import wave
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi.responses import JSONResponse
@@ -41,6 +42,7 @@ def test_derived_content_id_is_stable_per_hold_and_never_the_legacy_one():
         ({'state': 'staging'}, False),
         ({'state': 'sealing'}, False),
         ({'state': 'batch_admitted', 'batch_job_id': 'bp_x'}, False),
+        ({'state': 'awaiting_audio'}, False),
         ({'state': 'completed'}, False),
     ],
 )
@@ -118,7 +120,7 @@ async def test_admits_under_the_derived_identity_and_is_idempotent(held):
     first = await adapter.admit_held(UID, held.snapshot, row)
     second = await adapter.admit_held(UID, held.snapshot, row)
     content_id = adapter.held_content_id(UID, 'hold-1')
-    assert first == second == adapter.HeldAdmission('admitted', 'bp_' + content_id[:32])
+    assert first == second == adapter.HeldAdmission('admitted', 'bp_' + content_id[:32], full_source=True)
     call = held.calls[0]
     assert call['content_id'] == content_id and call['job_id'] == content_id[:32]
     assert call['should_lock'] is False and 'byok_enabled' not in call
@@ -440,15 +442,19 @@ async def test_a_granted_hand_off_clears_an_earlier_pacing_deferral(hook, monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('projected, erased', [(True, [('erase',)]), (False, [])], ids=['projected', 'pending'])
-async def test_reselecting_a_batch_admitted_row_erases_only_after_projection(hook, monkeypatch, projected, erased):
+@pytest.mark.parametrize('projected', [True, False])
+async def test_python_projection_is_not_an_audio_acknowledgement(hook, monkeypatch, projected):
     hook.row.update(state='batch_admitted', batch_job_id='bp_job')
     monkeypatch.setattr(cap_hold, 'claim', lambda *a: pytest.fail('terminal hand-off claimed again'))
     monkeypatch.setattr(adapter, 'admit_held', lambda *a: pytest.fail('terminal hand-off re-admitted'))
-    monkeypatch.setattr(adapter, 'handoff_projected', lambda uid, job_id: projected)
-    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'release_projected', lambda *a: None)
+    monkeypatch.setattr(adapter, 'projected_destinations', lambda *_: () if projected else None)
+    retain = Mock(return_value=True)
+    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'retain_python', retain)
+    monkeypatch.setattr(
+        cap_hold_recovery.cap_hold_reservations, 'private_cloud_sync_explicitly_disabled', lambda uid: False
+    )
     assert await cap_hold_recovery.recover_selected(UID, hook.snapshot) is True
-    assert hook.events == erased  # never settles (no double bill); never erases unprojected audio
+    assert hook.events == [] and retain.call_count == int(projected)
 
 
 @pytest.mark.asyncio
@@ -462,17 +468,17 @@ async def test_reselecting_a_batch_admitted_row_erases_only_after_projection(hoo
     ids=['not-handed-off', 'no-job', 'already-purged'],
 )
 async def test_finish_handoff_ignores_rows_that_are_not_pending_hand_offs(hook, monkeypatch, row):
-    monkeypatch.setattr(adapter, 'handoff_projected', lambda *a: pytest.fail('status read for a non hand-off'))
+    monkeypatch.setattr(adapter, 'projected_destinations', lambda *a: pytest.fail('status read for a non hand-off'))
     assert await cap_hold_recovery.finish_handoff(UID, hook.snapshot, row) is False
     assert hook.events == []
 
 
 @pytest.mark.asyncio
 async def test_finish_handoff_keeps_the_audio_when_the_status_read_fails(hook, monkeypatch):
-    def unreadable(uid, job_id):
+    def unreadable(uid, content, job_id):
         raise RuntimeError('store unavailable')
 
-    monkeypatch.setattr(adapter, 'handoff_projected', unreadable)
+    monkeypatch.setattr(adapter, 'projected_destinations', unreadable)
     row = {'state': 'batch_admitted', 'batch_job_id': 'bp_job'}
     assert await cap_hold_recovery.finish_handoff(UID, hook.snapshot, row) is False
     assert hook.events == []
@@ -490,20 +496,28 @@ _COMPLETED = {'new_memories': [], 'updated_memories': [], 'total_segments': 1, '
 
 
 @pytest.mark.parametrize(
-    'intake, ledger, expected',
+    'change,expected',
     [
-        ({'owner_id': UID, 'content_id': 'c'}, {'status': 'completed', 'result': _COMPLETED}, True),
-        ({'owner_id': UID, 'content_id': 'c'}, {'status': 'processing'}, False),
-        ({'owner_id': UID, 'content_id': 'c'}, {'status': 'partial', 'result': _COMPLETED}, False),
-        ({'owner_id': UID, 'content_id': 'c'}, None, False),
-        ({'owner_id': 'someone-else', 'content_id': 'c'}, {'status': 'completed', 'result': _COMPLETED}, False),
-        (None, None, False),
+        ({}, ('one', 'two')),
+        ({'job_id': 'other'}, None),
+        ({'status': 'partial'}, None),
+        ({'archive_cut': True}, ()),
+        ({'coalescing': True}, ()),
+        ({'result': {**_COMPLETED, 'total_segments': 2, 'new_memories': ['one']}}, ()),
+        ({'result': {**_COMPLETED, 'deleted_output_segments': 1, 'new_memories': ['one']}}, ()),
     ],
-    ids=['completed', 'processing', 'partial', 'no-ledger', 'foreign-owner', 'no-intake'],
 )
-def test_handoff_projected_needs_a_completed_ledger_for_this_owner(intake, ledger, expected):
-    store = _LedgerStore({'bp_job': intake} if intake else {}, {f'{UID}/c': ledger} if ledger else {})
-    assert adapter.handoff_projected(UID, 'bp_job', store=store) is expected
+def test_projected_destinations_survive_intake_purge(change, expected):
+    ledger = dict(
+        job_id='bp_job',
+        dispatch_protocol='batch_v1',
+        status='completed',
+        archive_cut=False,
+        result={**_COMPLETED, 'new_memories': ['one'], 'updated_memories': ['two']},
+    )
+    store = _LedgerStore({}, {f'{UID}/c': {**ledger, **change}})
+    assert adapter.projected_destinations(UID, 'c', 'bp_job', store=store) == expected
+    assert adapter.projected_destinations('other', 'c', 'bp_job', store=store) is None
 
 
 def test_batch_admitted_transition_leaves_nothing_held_so_checkpoint_decrements_the_summary():
@@ -548,7 +562,7 @@ async def test_go_handoff_keeps_real_handle_and_requires_matching_projection_aft
     assert await adapter.admit_held(UID, held.snapshot, {'state': 'held'}) == adapter.HeldAdmission('admitted', handle)
     monkeypatch.delenv('GO_BATCH_BACKFILL_ROUTE', raising=False)
     row = {'state': 'batch_admitted', 'batch_job_id': handle}
-    receipt = dict(content_id=content, job_id=handle, found=True, projected=True, seconds=2)
+    receipt = dict(content_id=content, job_id=handle, found=True, projected=True, seconds=2, remaining_audio_saved=True)
     calls = []
     monkeypatch.setattr(
         cap_hold_recovery.cap_hold_reservations, 'settle_go', lambda *args: calls.append('debit') or True
@@ -621,3 +635,100 @@ def test_settle_go_failed_receipt_marks_hold_retained_without_charging(monkeypat
     assert client.rows[hold_key]['next_attempt_at'] == cap_hold_reservations.RETAINED_NEXT_ATTEMPT_AT
     assert client.rows[hold_key]['go_usage_job'] == handle
     assert not any(k[2] == 'hourly_usage' for k in client.rows if len(k) > 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mark', [None, False, 1, 'true', {}, 'missing'])
+async def test_go_handoff_waits_for_remaining_audio_before_cleanup(held, monkeypatch, mark):
+    from utils.batch_pipeline import go_session
+
+    handle = 'bp_go_' + 'b' * 64
+    row = {'state': 'batch_admitted', 'batch_job_id': handle}
+    receipt = dict(
+        content_id=adapter.held_content_id(UID, held.snapshot.id), job_id=handle, found=True, projected=True, seconds=2
+    )
+    if mark != 'missing':
+        receipt['remaining_audio_saved'] = mark
+    monkeypatch.setattr(go_session, '_call', lambda *args: receipt)
+    opted_out = Mock(return_value=False)
+    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'private_cloud_sync_explicitly_disabled', opted_out)
+    settle = Mock(return_value=True)
+    erase = Mock()
+    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'settle_go', settle)
+    monkeypatch.setattr(cap_hold_recovery, '_erase', erase)
+    assert not await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
+    settle.assert_called_once()
+    assert opted_out.call_count == int(mark is False or mark == "missing")
+    erase.assert_not_called()
+    receipt['remaining_audio_saved'] = True
+    assert await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
+    erase.assert_called_once_with(UID, held.snapshot, dict(row, state='awaiting_audio', go_usage_job=handle))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['unit_size', 'text_coverage', 'accepted', 'unavailable'])
+async def test_old_binding_resolved_before_a_new_decode(hook, monkeypatch, change):
+    metric = cap_hold.HANDOFF_UNCONFIRMED.labels('attempt_unconfirmed')
+    before = metric._value.get()
+    old = 'bp_go_' + 'a' * 64
+    hook.row.update(batch_job_id=old, source_binding={'parts': [{'key': 'previous'}]})
+
+    def close(uid, content, handle):
+        assert content == adapter.held_content_id(uid, hook.snapshot.id) and handle == old
+        if change == 'unavailable':
+            raise TimeoutError
+        return change != 'accepted'
+
+    monkeypatch.setattr(cap_hold_recovery.go_session, 'close_backfill', close)
+    monkeypatch.setattr(adapter, 'enabled_for', lambda *a, **kw: True)
+    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'reserve', lambda *a, **kw: None)
+
+    async def admit(uid, snapshot, row):
+        assert change in {'unit_size', 'text_coverage'}
+        assert not row['source_binding'] and not row['batch_job_id']
+        assert row['attempt_content'] != adapter.held_content_id(uid, snapshot.id)
+        return (
+            adapter.HeldAdmission('covered')
+            if change == 'text_coverage'
+            else adapter.HeldAdmission('admitted', 'bp_go_' + 'b' * 64)
+        )
+
+    monkeypatch.setattr(adapter, 'admit_held', admit)
+    assert await cap_hold_recovery.recover_selected(UID, hook.snapshot) is (change != 'unavailable')
+    assert metric._value.get() - before == int(change == 'unavailable')
+    if change == 'unavailable':
+        assert hook.events == [('release', 'lease')]
+    elif change == 'accepted':
+        assert hook.events[0] == ('save', {'state': 'batch_admitted', 'batch_job_id': old})
+    elif change == 'unit_size':
+        assert hook.events[1][1]['batch_job_id'] == 'bp_go_' + 'b' * 64
+    else:
+        assert ('settle_and_erase',) in hook.events
+
+
+@pytest.mark.asyncio
+async def test_late_admitted_manifest_is_not_sent_again_after_cancellation(hook, monkeypatch):
+    handle = 'bp_go_' + 'c' * 64
+    hook.row.update(
+        state='cancel_pending',
+        cancel_committed=True,
+        batch_job_id=handle,
+        seconds=42,
+        listed_at=500,
+        pre_cancel_listed_at=100,
+    )
+
+    def claim(*args, **kwargs):
+        assert kwargs.get('resume_committed') is True
+        return hook.row.copy()
+
+    monkeypatch.setattr(cap_hold, 'claim', claim)
+    monkeypatch.setattr(adapter, 'admit_held', Mock(side_effect=AssertionError('resubmitted')))
+    reserve = Mock()
+    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'reserve', reserve)
+    assert not await cap_hold_recovery.finish_handoff(UID, hook.snapshot)
+    assert reserve.call_args.kwargs['batch_job_id'] == handle
+    assert hook.events == [
+        ('save', {'state': 'batch_admitted', 'batch_job_id': handle, 'listed_at': 100}),
+        ('release', 'lease'),
+    ]

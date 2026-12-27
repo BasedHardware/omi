@@ -5351,10 +5351,17 @@ _add(
 
 _add(
     DriverEntry(
+        'database.cap_hold_redrive.owner_audio_page',
+        base={'uid': UID},
+        domains={'after': [None, {'__name__': 'after'}]},
+    )
+)
+_add(
+    DriverEntry(
         'database.cap_hold_redrive.page',
         neutrals={'limit': _LIMIT},
         domains={
-            'kind': ['choices', 'staging', 'cleanup', 'handoff'],
+            'kind': ['choices', 'staging', 'cleanup', 'handoff', 'awaiting_audio'],
             'after': [None, 'users/synthetic/processing_backlog/current'],
         },
     )
@@ -5363,7 +5370,7 @@ _add(
     DriverEntry(
         'database.cap_hold_redrive.discover',
         neutrals={'limit': _LIMIT},
-        domains={'kind': ['choices', 'staging', 'cleanup', 'handoff']},
+        domains={'kind': ['choices', 'staging', 'cleanup', 'handoff', 'awaiting_audio']},
     )
 )
 _add(

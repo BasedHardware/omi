@@ -90,7 +90,7 @@ def hold(seconds, **extra):
 
 
 def held_upload(store, holds=None, **ledger):
-    holds = {'h1': hold(30), 'h2': hold(10, state='retained', failed_reconciliation=True)} if holds is None else holds
+    holds = {'h1': hold(30), 'h2': hold(10, state='retained')} if holds is None else holds
     for hold_id, row in holds.items():
         store.rows[('hold', OWNER, hold_id)] = row
     store.rows[('summary', OWNER, 'current')] = {'version': 2, 'seconds': 100.0, 'count': 5}
@@ -98,7 +98,7 @@ def held_upload(store, holds=None, **ledger):
         'job_id': JOB,
         'status': 'held',
         'dispatch_protocol': 'stt_cap_hold_v1',
-        'cap_hold_ids': sorted([*holds, 'h-settled']),
+        'cap_hold_ids': sorted(holds),
         'pending_cap_hold_ids': sorted(holds),
         'result': {'held_audio': True, 'new_memories': [], 'updated_memories': []},
         **ledger,
@@ -137,8 +137,8 @@ def test_held_legacy_upload_is_fenced_and_every_copy_erased():
     assert sorted(eraser.erased) == [f'chunks/{OWNER}/cap-held/10.wav.enc', f'chunks/{OWNER}/cap-held/30.wav.enc']
     assert eraser.archives == [(OWNER, JOB)]
     assert ('hold', OWNER, 'h1') not in store.rows and ('hold', OWNER, 'h2') not in store.rows
-    # Both holds had audio waiting; the card's running total drops by exactly that.
-    assert store.rows[('summary', OWNER, 'current')] == {'version': 2, 'seconds': 60.0, 'count': 3}
+    # Ordinary retained audio already left the pending total. Only held seconds are deducted.
+    assert store.rows[('summary', OWNER, 'current')] == {'version': 2, 'seconds': 70.0, 'count': 4}
     ledger = store.rows[('ledger', OWNER, CONTENT)]
     assert ledger['status'] == 'owner_cancelled' and ledger['pending_cap_hold_ids'] == []
     assert ledger['owner_cancel_erased_at'] == NOW and ledger['expires_at'] is not None
@@ -360,3 +360,383 @@ def test_production_eraser_erases_a_fenced_hold_and_skips_gone_ones(monkeypatch)
     eraser.erase_archives(OWNER, JOB)
     assert erased == [(OWNER, fenced['audio_path'])]
     assert archives == [(OWNER, JOB)]  # a legacy handle is the archived upload id itself
+
+
+@pytest.mark.parametrize('mixed', [False, True])
+def test_projected_audio_is_never_reported_cancelled(mixed):
+    store = MemoryLegacyStore()
+    waiting = hold(30, state='awaiting_audio', batch_job_id='bp_go_job', go_usage_job='bp_go_job')
+    held_upload(store, {'h1': waiting, **({'h2': hold(10)} if mixed else {})})
+    assert not recovery_claim(store, 'h1', NOW)
+    before = deepcopy(store.rows)
+    eraser = FakeLegacyEraser(store, fail_holds=int(mixed))
+    if mixed:
+        assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+        assert not recovery_claim(store, 'h2', NOW)
+    for _ in range(2):
+        result = cancel(store, eraser)
+        assert result.outcome is Outcome.ALREADY_PROCESSED and result.conversation_ids == ()
+        assert not eraser.archives and store.rows[('hold', OWNER, 'h1')] == waiting
+        if mixed:
+            assert len(eraser.erased) == 1 and ('hold', OWNER, 'h2') not in store.rows
+            assert store.rows[('ledger', OWNER, CONTENT)]['pending_cap_hold_ids'] == []
+            assert store.rows[('summary', OWNER, 'current')]['seconds'] == 90
+        else:
+            assert store.rows == before
+
+
+@pytest.mark.parametrize('state', ['gone', 'purged', 'retained'])
+def test_mixed_cancellation_after_go_settlement_preserves_processed_part(state):
+    store = MemoryLegacyStore()
+    processed = hold(30, state=state, go_usage_job='bp_go_job', go_usage_seconds=0.25)
+    held_upload(store, {'h1': processed, 'h2': hold(10)}, raw_capture_paths=['shared'])
+    key = ('hold', OWNER, 'h1')
+    if state == 'gone':
+        del store.rows[key]
+    expected = Outcome.ALREADY_PROCESSED if state == 'retained' else Outcome.NOT_CANCELLABLE
+    eraser = FakeLegacyEraser(store, fail_holds=1)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is expected
+        assert not eraser.archives and len(eraser.erased) == 1
+        assert ('hold', OWNER, 'h2') not in store.rows
+        assert store.rows.get(key) == (None if state == 'gone' else processed)
+        assert store.rows[('ledger', OWNER, CONTENT)]['raw_capture_paths'] == ['shared']
+        assert 'expires_at' not in store.rows['ledger', OWNER, CONTENT]
+
+
+@pytest.mark.parametrize(
+    'other',
+    [
+        None,
+        hold(30, state='retained', failed_reconciliation=True, batch_job_id='bp_go_job'),
+        hold(30, piece_receipts={'piece': {'state': 'transcribed'}}),
+        hold(30, processed_paths=['piece']),
+        hold(30, finalized=True),
+        hold(30, settled=True),
+    ],
+)
+def test_uncertain_or_accounted_part_prevents_whole_upload_cancellation(other):
+    store = MemoryLegacyStore()
+    rows = {'h2': hold(10)}
+    if other:
+        rows['h1'] = other
+    held_upload(store, rows, cap_hold_ids=['h1', 'h2'], raw_capture_paths=['shared'])
+    eraser = FakeLegacyEraser(store)
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.NOT_CANCELLABLE
+        assert ('hold', OWNER, 'h1') not in store.rows
+        assert ('hold', OWNER, 'h2') not in store.rows
+        assert len(eraser.erased) == (2 if other else 1) and not eraser.archives
+
+
+@pytest.mark.parametrize(
+    'evidence',
+    [{}, {'piece_receipts': {'piece': {'state': 'failed_reconciliation', 'has_content': False}}, 'finalized': True}],
+)
+def test_failed_retained_source_is_erasable_without_claiming_whole_cancellation(evidence):
+    store = MemoryLegacyStore()
+    held_upload(
+        store,
+        {'h1': hold(30), 'h2': hold(10, state='retained', failed_reconciliation=True, **evidence)},
+        cap_hold_ids=['h1', 'h2', 'h-settled'],
+        raw_capture_paths=['shared'],
+    )
+    eraser = FakeLegacyEraser(store, fail_holds=1)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.NOT_CANCELLABLE
+        assert len(eraser.erased) == 2 and not eraser.archives
+        assert store.rows[('ledger', OWNER, CONTENT)]['raw_capture_paths'] == ['shared']
+        assert 'expires_at' not in store.rows['ledger', OWNER, CONTENT]
+        assert store.rows[('summary', OWNER, 'current')] == {'version': 2, 'seconds': 60.0, 'count': 3}
+
+
+@pytest.mark.parametrize(
+    'evidence',
+    [{'text_coverage': True}, {'go_usage_seconds': 0.5}, {'piece_receipts': {'piece': {'has_content': True}}}],
+)
+def test_retained_with_speech_or_coverage_is_already_processed(evidence):
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(30, state='retained', failed_reconciliation=True, **evidence)})
+    before = deepcopy(store.rows)
+    eraser = FakeLegacyEraser(store)
+    assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
+    assert store.rows == before and not eraser.archives and not eraser.erased
+
+
+@pytest.mark.parametrize('failed', [True, False])
+def test_terminal_go_zero_speech_is_erasable_even_with_batch_handle(failed):
+    store = MemoryLegacyStore()
+    held_upload(
+        store,
+        {
+            'h1': hold(
+                10,
+                state='retained',
+                go_usage_job='bp_go_job',
+                batch_job_id='bp_go_job',
+                go_usage_seconds=0.0,
+                failed_reconciliation=failed,
+            )
+        },
+    )
+    eraser = FakeLegacyEraser(store)
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.NOT_CANCELLABLE
+        assert len(eraser.erased) == 1 and not eraser.archives
+        ledger = store.rows['ledger', OWNER, CONTENT]
+        assert ledger['status'] == 'owner_cancelled' and not ledger['pending_cap_hold_ids']
+        assert ledger['result']['new_memories'] == []
+
+
+def test_partly_transcribed_held_remainder_is_never_claimed_after_fence():
+    store = MemoryLegacyStore()
+    held_upload(
+        store,
+        {
+            'h1': hold(
+                30,
+                piece_plan={'a': {'seconds': 10}, 'b': {'seconds': 20}},
+                piece_receipts={'a': {'state': 'transcribed', 'has_content': True}},
+            )
+        },
+    )
+    eraser = FakeLegacyEraser(store, fail_holds=1)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert not recovery_claim(store, 'h1', NOW + 3600)
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
+        assert len(eraser.erased) == 1 and not eraser.archives
+        assert store.rows['summary', OWNER, 'current']['seconds'] == 80
+        assert not recovery_claim(store, 'h1', NOW + 3600)
+
+
+def test_detached_batch_handle_cannot_race_a_late_publisher():
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(20, batch_job_id='bp_go_job'), 'h2': hold(10)})
+    eraser = FakeLegacyEraser(store)
+    before = deepcopy(store.rows)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert not eraser.erased and store.rows != before
+    assert store.rows['hold', OWNER, 'h1']['state'] == 'cancel_pending'
+    row = store.rows['hold', OWNER, 'h1']
+    row.update(state='batch_admitted')
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    store.rows['hold', OWNER, 'h1'].update(state='awaiting_audio', go_usage_seconds=20)
+    assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
+    assert len(eraser.erased) == 1 and not eraser.archives
+
+
+def test_previous_partial_fence_does_not_hide_newly_eligible_sibling():
+    store = MemoryLegacyStore()
+    held_upload(
+        store,
+        {'h2': hold(10, state='retained', failed_reconciliation=True)},
+        cap_hold_ids=['h1', 'h2'],
+        partially_cancelled_hold_ids=['h1'],
+    )
+    eraser = FakeLegacyEraser(store)
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.NOT_CANCELLABLE
+        assert len(eraser.erased) == 1 and not eraser.archives
+
+
+def test_completed_ledger_does_not_strand_a_fenced_erase():
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(10, processed_paths=['a'])})
+    eraser = FakeLegacyEraser(store, fail_holds=1)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    store.rows['ledger', OWNER, CONTENT].update(
+        status='completed',
+        result={
+            'new_memories': ['one'],
+            'updated_memories': [],
+            'failed_segments': 0,
+            'total_segments': 1,
+            'errors': [],
+        },
+    )
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
+        assert len(eraser.erased) == 1 and not eraser.archives
+
+
+def test_owner_can_remove_retained_python_handoff_without_cancelled_claim():
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(10, state='retained', python_projected=True, batch_job_id='bp_test')})
+    eraser = FakeLegacyEraser(store)
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
+        assert len(eraser.erased) == 1 and not eraser.archives
+
+
+def test_refused_before_send_releases_binding_and_owner_can_cancel(monkeypatch):
+    from types import SimpleNamespace
+    from utils.sync.cap_source_cut import SourceBinding
+
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(30, lease_token='same', _measured_generation=1, _measured_sha256='a' * 64)})
+    row = store.rows['hold', OWNER, 'h1']
+    binding = SourceBinding(OWNER, SimpleNamespace(reference='ref'), dict(row))
+
+    def checkpoint(uid, ref, token, changes):
+        assert token == row['lease_token']
+        row.update(changes)
+        return True
+
+    monkeypatch.setattr(owner_cancel_legacy.cap_hold, 'checkpoint', checkpoint)
+    binding.bind(SimpleNamespace(keys=lambda: [], handle=lambda: 'bp_go_' + 'a' * 64))
+    assert row['batch_job_id']
+    binding.not_sent()
+    assert not row['source_binding'] and not row['batch_job_id']
+    eraser = FakeLegacyEraser(store)
+    assert cancel(store, eraser).outcome is Outcome.CANCELLED
+    assert len(eraser.erased) == 1
+
+
+@pytest.mark.parametrize('closed', [False, True])
+def test_lost_submit_reply_is_reconciled_by_durable_cancel(monkeypatch, closed):
+    from utils.batch_pipeline import go_session
+
+    store = MemoryLegacyStore()
+    handle = 'bp_go_' + 'a' * 64
+    held_upload(store, {'h1': hold(30, batch_job_id=handle)})
+    eraser = FakeLegacyEraser(store)
+    content = owner_cancel_legacy.held_content_id(OWNER, 'h1')
+    reply = {'found': False, 'content_id': content}
+    monkeypatch.setattr(go_session, '_call', lambda *a, **kw: reply)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert store.rows['hold', OWNER, 'h1']['state'] == 'cancel_pending'
+    assert not recovery_claim(store, 'h1', NOW + 3600)
+    reply.update(schema='backfill_close.v1', job_id=handle, closed=closed)
+    result = cancel(store, eraser)
+    if closed:
+        assert result.outcome is Outcome.CANCELLED and result.erasure == 'complete'
+        assert len(eraser.erased) == 1 and eraser.archives == [(OWNER, JOB)]
+        assert cancel(store, eraser) == result
+        assert store.rows['ledger', OWNER, CONTENT]['expires_at']
+    else:
+        assert result.outcome is Outcome.IN_PROGRESS and not eraser.erased
+        assert store.rows['hold', OWNER, 'h1']['cancel_committed']
+        assert not eraser.archives
+
+
+@pytest.mark.asyncio
+async def test_worker_rollback_then_upgrade_resumes_without_a_second_owner_request(monkeypatch):
+    from contextlib import closing, contextmanager, nullcontext
+    import httpx
+    from types import SimpleNamespace
+    from database import legal_holds
+    from utils.batch_pipeline import go_session, owner_cancel_erase
+    from utils.sync import cap_hold_recovery
+
+    store = MemoryLegacyStore()
+    upload = go_session.Upload(OWNER)
+    upload.add(b'synthetic', 100, 'gpu', {})
+    handle = upload.handle()
+    held_upload(store, {'h1': hold(30, batch_job_id=handle), 'h2': hold(15)})
+    eraser = FakeLegacyEraser(store, fail_holds=1)
+    content = owner_cancel_legacy.held_content_id(OWNER, 'h1')
+    replies = Mock(
+        side_effect=[
+            TimeoutError(),
+            {},
+            dict(schema='backfill_close.v1', content_id=content, job_id=handle, closed=True),
+        ]
+    )
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    requests = []
+
+    @contextmanager
+    def stream(method, url, **kwargs):
+        assert method == 'POST'
+        requests.append(url)
+        if url.endswith(go_session.ADMISSION_PATH):
+            yield httpx.Response(503)
+        else:
+            assert url.endswith(f'/{content}/close/{handle}')
+            reply = replies()
+            yield httpx.Response(200 if reply else 404, json=reply)
+
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://worker.invalid', 'test'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda *a: 'synthetic')
+    monkeypatch.setattr(go_session.httpx, 'stream', stream)
+    monkeypatch.setattr(owner_cancel_legacy, 'FirestoreLegacyStore', lambda: store)
+    monkeypatch.setattr(owner_cancel_erase, 'FirestoreEraser', lambda _: eraser)
+    monkeypatch.setattr(legal_holds, 'destructive_operation_gate', lambda *a, **kw: nullcontext())
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    monkeypatch.setenv('SYNC_JOB_OWNER_CANCEL_ENABLED', 'false')
+    # The close committed but its reply was lost. A delayed POST encounters
+    # the database fence under the old worker. Only the close may be retried.
+    with closing(upload), pytest.raises(go_session.GoAdmissionUnavailable):
+        upload.submit(1, 'backfill', content_id=content)
+    for key in ('h1', 'h2'):
+        assert not recovery_claim(store, key, NOW + 4000)
+    for state in ('cancel_pending', 'cancel_pending', 'owner_cancelled'):
+        row = store.rows['hold', OWNER, 'h1']
+        assert row['state'] == state
+        await cap_hold_recovery.finish_handoff(OWNER, SimpleNamespace(id='h1'), row)
+    assert len(eraser.erased) == 2 and eraser.archives == [(OWNER, JOB)]
+    assert replies.call_count == 3
+    assert len(requests) == 4 and sum(url.endswith(go_session.ADMISSION_PATH) for url in requests) == 1
+    assert store.rows['ledger', OWNER, CONTENT]['expires_at']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('first', ['no_reply', 'adoption_fails'])
+async def test_sweep_closes_siblings_even_when_first_attempt_cannot_finish(monkeypatch, first):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from database import legal_holds
+    from utils.batch_pipeline import go_session, owner_cancel_erase
+    from utils.sync import cap_hold_recovery, cap_hold_redrive
+
+    store = MemoryLegacyStore()
+    handles = {key: 'bp_go_' + key * 64 for key in ('a', 'b', 'c')}
+    held_upload(store, {k: hold(10, batch_job_id=h) for k, h in handles.items()})
+    eraser = FakeLegacyEraser(store)
+    called = []
+
+    def close(uid, content, handle):
+        called.append(handle)
+        if handle == handles['a']:
+            if first == 'no_reply':
+                raise TimeoutError
+            return False
+        return True
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setattr(go_session, 'close_backfill', close)
+    monkeypatch.setattr(owner_cancel_legacy, 'FirestoreLegacyStore', lambda: store)
+    monkeypatch.setattr(owner_cancel_erase, 'FirestoreEraser', lambda _: eraser)
+    monkeypatch.setattr(legal_holds, 'destructive_operation_gate', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(cap_hold_redrive, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(cap_hold, 'claim', lambda *a, **kw: dict(store.rows['hold', OWNER, 'a'], lease_token='t'))
+    monkeypatch.setattr(cap_hold, 'release', Mock())
+    adopt = AsyncMock(side_effect=TimeoutError)
+    monkeypatch.setattr(cap_hold_recovery, '_adopt', adopt)
+    metric = cap_hold.HANDOFF_UNCONFIRMED.labels('cancel_unconfirmed')
+    before = metric._value.get()
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    monkeypatch.setenv('SYNC_JOB_OWNER_CANCEL_ENABLED', 'false')
+    snapshots = [
+        SimpleNamespace(
+            id=k,
+            reference=SimpleNamespace(path=f'users/{OWNER}/stt_cap_holds/{k}'),
+            to_dict=lambda k=k: dict(store.rows['hold', OWNER, k]),
+        )
+        for k in handles
+    ]
+    await cap_hold_redrive._finish_rows(snapshots, {})
+    assert called[-2:] == [handles['b'], handles['c']]
+    assert adopt.await_count == int(first == 'adoption_fails')
+    assert metric._value.get() - before == (2 if first == 'no_reply' else 0)
+    for key in handles:
+        row = store.rows['hold', OWNER, key]
+        assert row['cancel_closed'] == (key != 'a')
+        assert row['listed_at'] == NOW and row['pre_cancel_listed_at'] == 500
+        assert not recovery_claim(store, key, NOW + 3600)
+    assert not eraser.erased and not eraser.archives

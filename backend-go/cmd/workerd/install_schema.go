@@ -172,7 +172,7 @@ func manualOnly(name string) bool {
 		"020_summary_cohort_deletions.sql",
 		"023_speech_due.sql",
 		"024_second_error.sql",
-		"025_upload_lookup_fastupdate.sql":
+		"025_upload_lookup_fastupdate.sql", "029_backfill_closures.sql":
 		return true
 	}
 	return false

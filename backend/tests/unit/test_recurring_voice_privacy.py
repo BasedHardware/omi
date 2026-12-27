@@ -269,7 +269,10 @@ def test_privacy_scrub_superseded_cursor_cannot_advance_new_revocations(store):
 
 def privacy_http_client(monkeypatch, store):
     from routers import users as users_router
+    from utils.sync import cap_hold_redrive
+    from unittest.mock import AsyncMock
 
+    monkeypatch.setattr(cap_hold_redrive, 'recheck_opt_out', AsyncMock())
     monkeypatch.setattr(speaker_auto_enroll._client, 'get_data_plane_firestore_client', lambda: store)
     app = FastAPI()
     app.include_router(users_router.router)
@@ -280,8 +283,11 @@ def privacy_http_client(monkeypatch, store):
 
 
 def test_private_cloud_sync_returns_200_before_scrub(store, monkeypatch):
+    from utils.sync import cap_hold_redrive
+
     client = privacy_http_client(monkeypatch, store)
     response = client.post('/v1/users/private-cloud-sync', params={'value': 'false'})
+    cap_hold_redrive.recheck_opt_out.assert_awaited_once_with(UID)
     assert response.status_code == 200
     assert response.json() == {'status': 'ok', 'message': None}
     assert store.rows[OWNER]['private_cloud_sync_enabled'] is False

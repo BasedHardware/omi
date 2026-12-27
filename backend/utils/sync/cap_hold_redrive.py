@@ -13,7 +13,7 @@ from utils.executors import db_executor, run_blocking, start_background_task, st
 from utils import funded_processing, processing_backlog_worker
 from config.stt_cap_dispatch import execution_admission_configured, recovery_cohort_admits
 from utils.observability.held_content import publish_fleet, publish_paid_oldest, record_owner_result
-from utils.sync import cap_hold_recovery, live_cap_staging
+from utils.sync import cap_hold_recovery, cap_hold_reservations, live_cap_staging
 
 logger = logging.getLogger(__name__)
 
@@ -256,6 +256,52 @@ async def _settle_fleet_snapshot(task: asyncio.Task[Any] | None) -> None:
         logger.warning('event=cap_hold_redrive outcome=fleet_snapshot_slow')
 
 
+async def _finish_rows(handoffs: list[Any], counts: dict, *, deadline: float | None = None) -> int:
+    visited = 0
+    for snap in handoffs:
+        if visited and deadline is not None and time.monotonic() >= deadline:
+            break
+        visited += 1
+        uid = owner(snap, 'stt_cap_holds')
+        if uid is None:
+            continue
+        try:
+            if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
+                continue
+            if await cap_hold_recovery.finish_handoff(uid, snap):
+                counts['handoffs_erased'] = counts.get('handoffs_erased', 0) + 1
+            # If admission won after a lost response, settle it first and
+            # resume the owner's request against any detached remainder.
+            if deadline is None:
+                row = snap.to_dict() or {}
+                if row.get('state') == 'batch_admitted' and row.get('cancel_job_id'):
+                    from utils.sync.owner_cancel_legacy import resume_cancel
+
+                    await run_blocking(storage_executor, resume_cancel, uid, row['cancel_job_id'], snap.id)
+        except Exception as error:
+            logger.warning('event=cap_hold_redrive outcome=handoff_deferred exception_type=%s', type(error).__name__)
+    return visited
+
+
+async def recheck_opt_out(uid: str) -> None:
+    """After the response, give this owner a head start. The rotating sweep owns retries."""
+    deadline = time.monotonic() + 30
+    after = None
+    try:
+        while time.monotonic() < deadline:
+            if not await run_blocking(db_executor, cap_hold_reservations.private_cloud_sync_explicitly_disabled, uid):
+                return
+            rows = await run_blocking(db_executor, store.owner_audio_page, uid, after)
+            if not rows or any(owner(snap, 'stt_cap_holds') != uid for snap in rows):
+                return
+            visited = await _finish_rows(rows, {}, deadline=deadline)
+            if visited < len(rows) or len(rows) < store.HANDOFF_PAGE:
+                return
+            after = rows[-1]
+    except Exception as error:
+        logger.warning('event=cap_hold_redrive outcome=opt_out_deferred exception_type=%s', type(error).__name__)
+
+
 async def sweep() -> dict:
     if not enabled():
         return {'disabled': True}
@@ -285,18 +331,16 @@ async def sweep() -> dict:
             await run_blocking(storage_executor, live_cap_staging.cleanup, uid, snap.reference)
         except Exception as error:
             logger.warning('event=cap_hold_redrive outcome=cleanup_deferred exception_type=%s', type(error).__name__)
-    handoffs = await run_blocking(db_executor, store.discover, 'handoff', limit=store.HANDOFF_PAGE)
-    for snap in handoffs:
-        uid = owner(snap, 'stt_cap_holds')
-        if uid is None:
-            continue
-        try:
-            if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
-                continue
-            if await cap_hold_recovery.finish_handoff(uid, snap):
-                counts['handoffs_erased'] = counts.get('handoffs_erased', 0) + 1
-        except Exception as error:
-            logger.warning('event=cap_hold_redrive outcome=handoff_deferred exception_type=%s', type(error).__name__)
+    fresh = await run_blocking(db_executor, store.discover, 'handoff', limit=store.HANDOFF_PAGE)
+    await _finish_rows(fresh, counts)
+    try:
+        limit = max(store.MIN_AUDIO_RECHECK_PAGE, store.HANDOFF_PAGE - len(fresh))
+        waiting = await run_blocking(db_executor, store.discover, 'awaiting_audio', limit=limit)
+        visited = await _finish_rows(waiting, counts, deadline=time.monotonic() + 30)
+        if visited < len(waiting):
+            await run_blocking(db_executor, store.resume_audio_after, waiting[visited - 1])
+    except Exception as error:
+        logger.warning('event=cap_hold_redrive outcome=audio_page_deferred exception_type=%s', type(error).__name__)
     if not execution_admission_configured():
         await _settle_fleet_snapshot(snapshot_task)
         publish_paid_oldest(None)

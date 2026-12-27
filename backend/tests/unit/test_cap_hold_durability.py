@@ -667,7 +667,7 @@ async def test_sweep_excludes_unenrolled_owner_but_preserves_custody_maintenance
     worker = AsyncMock(side_effect=AssertionError('unenrolled owner dispatched'))
     monkeypatch.setattr(cap_hold_redrive.processing_backlog_worker, 'run', worker)
     assert await cap_hold_redrive.sweep() == {'sealed': 0, 'visited': 0}
-    assert [call.args[0] for call in discover.call_args_list] == ['staging', 'cleanup', 'handoff']
+    assert [call.args[0] for call in discover.call_args_list] == ['staging', 'cleanup', 'handoff', 'awaiting_audio']
     worker.assert_not_called()
 
 

@@ -88,6 +88,7 @@ class Upload:
         self._capture = None
         self._owner = uid.encode()
         self._file = TemporaryFile()
+        self.parts_sent = False
         self._chunks: list[tuple[str, int]] = []
         # Held chunks this upload repeats (SCA-10803) and their epoch; no audio is sent for them.
         self.covered: set[str] = set()
@@ -105,6 +106,7 @@ class Upload:
         self._file.write(wav)
         self._file.write(suffix)
         self._chunks.append((key, len(prefix) + len(wav) + len(suffix)))
+        return key
 
     def __len__(self):
         return len(self._chunks)
@@ -201,6 +203,7 @@ class Upload:
                     )
                     or accepted
                 )
+                self.parts_sent = True
                 part.clear()
                 remaining = budget
             part.append(self._file.read(length))
@@ -778,3 +781,19 @@ def sealed_receipts(uid, epoch, after, *, early=False):
         receipts.append((content_id, handle, row['cancelled']))
         after = content_id
     return receipts
+
+
+def close_backfill(uid: str, content: str, handle: str) -> bool:
+    """True only for a durable negative acknowledgement of this exact attempt."""
+    if not re.fullmatch('[0-9a-f]{64}', content) or not re.fullmatch('bp_go_[0-9a-f]{64}', handle):
+        raise ValueError('invalid backfill attempt')
+    reply = _call('POST', f'/internal/batch/session-backfill/{content}/close/{handle}', uid, b'{}', timeout=6)
+    if (
+        not isinstance(reply, dict)
+        or reply.get('schema') != 'backfill_close.v1'
+        or reply.get('content_id') != content
+        or reply.get('job_id') != handle
+        or type(reply.get('closed')) is not bool
+    ):
+        raise GoAdmissionUnavailable('unconfirmed backfill closure')
+    return reply['closed']
