@@ -25,17 +25,13 @@ final class SBOnboardingSkipPermissionIntentTests: XCTestCase {
       DefaultsKey.onboardingAccessibilitySkipped.rawValue,
       DefaultsKey.onboardingSystemAudioSkipped.rawValue,
       DefaultsKey.disableSystemAudioCapture.rawValue,
+      DefaultsKey.onboardingMicTurnedRecordingOff.rawValue,
+      DefaultsKey.hasCompletedOnboarding.rawValue, OnboardingFlow.completionOwnerKey, "onboardingJustCompleted",
+      "postOnboardingPromptSuggestions", "showPostOnboardingPromptPopup", "dismissedPostOnboardingPromptSuggestions",
     ] {
       savedDefaults[key] = defaults.object(forKey: key)
+      defaults.removeObject(forKey: key)
     }
-    defaults.removeObject(forKey: AssistantSettings.audioRecordingModeDefaultsKey)
-    defaults.removeObject(forKey: AssistantSettings.recordingModeHolderDefaultsKey)
-    defaults.removeObject(forKey: AssistantSettings.keptRecordingModesDefaultsKey)
-    defaults.removeObject(forKey: DefaultsKey.screenAnalysisEnabled.rawValue)
-    defaults.removeObject(forKey: DefaultsKey.screenAnalysisHeldOffByUser.rawValue)
-    defaults.removeObject(forKey: DefaultsKey.onboardingAccessibilitySkipped.rawValue)
-    defaults.removeObject(forKey: DefaultsKey.onboardingSystemAudioSkipped.rawValue)
-    defaults.removeObject(forKey: DefaultsKey.disableSystemAudioCapture.rawValue)
   }
 
   override func tearDown() async throws {
@@ -87,56 +83,55 @@ final class SBOnboardingSkipPermissionIntentTests: XCTestCase {
 
   func testAllowMicAfterAnEarlierSkipRestoresANonOffMode() {
     let model = makeModel()
-    AssistantSettings.shared.audioRecordingMode = .off
-    model.step = .mic
-    model.micState = .on
-
-    model.answerMic()
-
-    XCTAssertNotEqual(
-      AssistantSettings.shared.audioRecordingMode, .off,
-      "Going Back and allowing the mic must not leave an earlier skip's durable off in place")
-  }
-
-  func testAllowMicKeepsRecordingOffForAnAccountThatHadItOff() async {
-    let owner = RuntimeOwnerAuthorityTestFixture()
-    await owner.establish(authOwnerID: "a")
-    let model = makeModel()
-    let settings = AssistantSettings.shared
-    settings.audioRecordingMode = .off
-    settings.handOverAudioRecordingMode(from: "a", to: nil)
-    settings.handOverAudioRecordingMode(from: nil, to: "a")
-    model.step = .mic
-    model.micState = .on
-
-    model.answerMic()
-
-    XCTAssertEqual(settings.audioRecordingMode, .off, "The microphone was granted long before; nobody asked to record")
-    XCTAssertEqual(model.keptRecordingMode, .off)
-    await owner.restore()
-  }
-
-  func testSkippingSetupNamesTheModeThatAppliesNow() async {
-    let owner = RuntimeOwnerAuthorityTestFixture()
-    await owner.establish(authOwnerID: "a")
-    let model = makeModel()
-    let settings = AssistantSettings.shared
-
-    model.showRecordingModeAfterSkip()
-    XCTAssertEqual(OmiToastCenter.shared.current?.message, "Audio recording: Only Meetings")
-
-    settings.audioRecordingMode = .always
-    settings.handOverAudioRecordingMode(from: "a", to: nil)
-    settings.handOverAudioRecordingMode(from: nil, to: "a")
-    model.showRecordingModeAfterSkip()
-    XCTAssertEqual(OmiToastCenter.shared.current?.message, "Audio recording: Always On")
-
+    AssistantSettings.shared.audioRecordingMode = .always
     model.step = .mic
     model.micState = .ask
     model.answerMic()
-    model.showRecordingModeAfterSkip()
-    XCTAssertEqual(OmiToastCenter.shared.current?.message, "Audio recording: Off")
-    await owner.restore()
+    XCTAssertEqual(AssistantSettings.shared.audioRecordingMode, .off)
+    model.step = .mic
+    model.micState = .on
+
+    model.answerMic()
+
+    XCTAssertEqual(
+      AssistantSettings.shared.audioRecordingMode, .always,
+      "Going Back and allowing the mic must not leave an earlier skip's durable off in place")
+  }
+
+  func testAllowMicKeepsAnOffFromBeforeThisSetup() {
+    let model = makeModel()
+    AssistantSettings.shared.audioRecordingMode = .off
+    for micState in [SBOnboardingModel.PermState.on, .ask, .on] {
+      model.step = .mic
+      model.micState = micState
+
+      model.answerMic()
+
+      XCTAssertEqual(
+        AssistantSettings.shared.audioRecordingMode, .off,
+        "The microphone was granted long before; nobody asked to record")
+    }
+  }
+
+  func testSkippingSetupNamesTheModeOnceTheWindowCanBeRead() {
+    let model = makeModel()
+    let settings = AssistantSettings.shared
+    for (mode, line) in [
+      (AssistantSettings.AudioRecordingMode.onlyMeetings, "Audio recording: Only Meetings"),
+      (.always, "Audio recording: Always On"), (.off, "Audio recording: Off"),
+    ] {
+      settings.audioRecordingMode = mode
+      let before = OmiToastCenter.shared.current
+      model.skip()
+      XCTAssertEqual(OmiToastCenter.shared.current, before, "The window is still invisible")
+
+      OmiToastCenter.shared.tellRecordingModeIfOwed()
+      XCTAssertEqual(OmiToastCenter.shared.current?.message, line)
+
+      let told = OmiToastCenter.shared.current
+      OmiToastCenter.shared.tellRecordingModeIfOwed()
+      XCTAssertEqual(OmiToastCenter.shared.current, told, "Once")
+    }
   }
 
   func testSetupThatIsResetLaterDoesNotOfferTheModeFromTheLastSignIn() async {
@@ -149,7 +144,7 @@ final class SBOnboardingSkipPermissionIntentTests: XCTestCase {
     settings.handOverAudioRecordingMode(from: nil, to: "a")
     XCTAssertEqual(model.keptRecordingMode, .always)
 
-    model.forgetKeptRecordingMode()
+    model.finishOnboardingHandoff(clearOnboardingChatFlag: true)
 
     XCTAssertNil(model.keptRecordingMode)
     XCTAssertEqual(settings.audioRecordingMode, .always, "The mode in place stays")

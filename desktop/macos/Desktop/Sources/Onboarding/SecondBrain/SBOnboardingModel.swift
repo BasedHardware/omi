@@ -844,14 +844,9 @@ final class SBOnboardingModel: ObservableObject {
   func skip() {
     recordStepExit(skipped: true)
     finishOnboardingHandoff(clearOnboardingChatFlag: false)
-    showRecordingModeAfterSkip()
-  }
-
-  /// The question about recording was not answered, and an earlier step may have turned recording
-  /// off. So say which mode applies now.
-  func showRecordingModeAfterSkip() {
-    let mode = CaptureListeningLogic.audioRecordingModeTitle(AssistantSettings.shared.audioRecordingMode)
-    OmiToastCenter.shared.notice("Audio recording: \(mode)", systemImage: "mic")
+    // The question about recording was not answered, and an earlier step may have turned recording
+    // off. So the app says which mode applies, as soon as its window can be read.
+    OmiToastCenter.shared.owesRecordingMode = true
   }
 
   /// Replicates the essential real side-effects of the legacy handleOnboardingComplete().

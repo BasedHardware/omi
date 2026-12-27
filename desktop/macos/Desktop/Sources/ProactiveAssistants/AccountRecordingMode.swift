@@ -20,11 +20,11 @@ extension AssistantSettings {
   /// starts next reads the mode, and a sign-in alone must not start capture.
   func handOverAudioRecordingMode(from previousOwner: String?, to nextOwner: String?) {
     let defaults = UserDefaults.standard
-    // Empty: nobody's. Missing: from before modes had an account. Then the account that was signed
-    // in, or that finished onboarding here, is the one that chose the mode in place.
+    // Empty: nobody's. Missing: from before modes had an account. Then the account that finished
+    // onboarding here, or that was signed in, is the one that chose the mode in place.
     let holder =
       defaults.string(forKey: Self.recordingModeHolderDefaultsKey)
-      ?? previousOwner ?? OnboardingFlow.completionOwner(in: defaults)
+      ?? OnboardingFlow.completionOwner(in: defaults) ?? previousOwner
     guard holder != (nextOwner ?? "") else {
       defaults.set(holder, forKey: Self.recordingModeHolderDefaultsKey)
       return
@@ -33,6 +33,9 @@ extension AssistantSettings {
     if let holder, !holder.isEmpty {
       keptModes[holder] = [audioRecordingMode.rawValue] + [lastEnabled].compactMap { $0 }
     }
+    // Nobody's until the exchange is complete. If the app quits in between, the next start does not
+    // take a half-written mode for one that this account chose.
+    defaults.set("", forKey: Self.recordingModeHolderDefaultsKey)
     let own = nextOwner.flatMap { keptModes[$0] } ?? []
     replaceAudioRecordingMode(own.first.flatMap(AudioRecordingMode.init(rawValue:)), lastEnabled: own.dropFirst().first)
     defaults.set(nextOwner ?? "", forKey: Self.recordingModeHolderDefaultsKey)

@@ -164,6 +164,9 @@ struct DesktopHomeView: View {
   private var mainContentPresentation: some View {
     mainContent
       .opacity(viewModelContainer.isInitialLoadComplete ? 1 : 0)
+      .onChange(of: viewModelContainer.isInitialLoadComplete, initial: true) { _, canBeRead in
+        if canBeRead { OmiToastCenter.shared.tellRecordingModeIfOwed() }
+      }
       .overlay {
         if appState.showUsageLimitPopup {
           UsageLimitPopupView(

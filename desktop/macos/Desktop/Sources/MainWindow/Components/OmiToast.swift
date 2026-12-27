@@ -88,6 +88,16 @@ final class OmiToastCenter: ObservableObject {
     show(Toast(message: message, systemImage: systemImage), duration: OmiFeedbackTiming.informational)
   }
 
+  /// Set where nothing can be read yet: the main window stays invisible until its first load ends.
+  var owesRecordingMode = false
+
+  func tellRecordingModeIfOwed() {
+    guard owesRecordingMode else { return }
+    owesRecordingMode = false
+    let mode = CaptureListeningLogic.audioRecordingModeTitle(AssistantSettings.shared.audioRecordingMode)
+    notice("Audio recording: \(mode)", systemImage: "mic")
+  }
+
   private func show(_ toast: Toast, duration: TimeInterval = OmiFeedbackTiming.confirmation) {
     current = toast
     dismissTask?.cancel()

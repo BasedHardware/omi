@@ -95,6 +95,17 @@ final class AnalyticsIdentityTests: XCTestCase {
     XCTAssertFalse(sent.mentions(deleted))
   }
 
+  func testOnlyADeletedAccountLosesItsRecordingMode() async throws {
+    let kept = try await signIn("kept")
+    try await auth.signOut()
+    let deleted = try await signIn("deleted")
+    try await auth.signOut(acceptedAccountDeletion: true)
+
+    XCTAssertNotNil(AssistantSettings.shared.keptAudioRecordingMode(of: kept))
+    XCTAssertNil(AssistantSettings.shared.keptAudioRecordingMode(of: deleted))
+    AssistantSettings.shared.forgetAudioRecordingMode(of: kept)
+  }
+
   func testSigningOutIsTheLastEventOfAnAccount() async throws {
     let first = try await signIn("first")
     sent.clear()
