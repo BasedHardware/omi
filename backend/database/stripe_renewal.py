@@ -31,20 +31,34 @@ STOPS = 'stripe_renewal_stops'
 USER_FIELDS = ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo']
 
 
+class _ReceiptBudget(ListReadBudget):
+    def __init__(self, parent: ListReadBudget | None):
+        self.parent = parent
+        seconds = min(1.0, parent.remaining_seconds / 2) if parent else 1.0
+        super().__init__(
+            deadline_monotonic=monotonic() + seconds,
+            # Standalone access reads the switch, receipt, deletion marker and user.
+            max_documents=parent.remaining_documents if parent else 4,
+            # A standalone read can commit after its fourth and final document.
+            strict_documents=parent is not None,
+            route='stripe_renewal',
+        )
+
+    def rollback_timeout(self) -> float:
+        # A local timeout can leave a lock on the user needed by ordinary repair.
+        return min(0.25, self.parent.rpc_timeout()) if self.parent else 0.25
+
+
 @contextmanager
-def _receipt_window():
+def _receipt_window(*, standalone: bool = False):
     """Charge GET for the reads, but keep a short optional RPC timeout local to the receipt."""
     parent = request_read_budget.get()
-    if parent is None or parent.route == 'stripe_renewal':
+    if isinstance(parent, _ReceiptBudget) or (parent is None and not standalone):
         yield
         return
-    parent.check()
-    child = ListReadBudget(
-        deadline_monotonic=monotonic() + min(1.0, parent.remaining_seconds / 2),
-        max_documents=parent.remaining_documents,
-        strict_documents=True,
-        route='stripe_renewal',
-    )
+    if parent is not None:
+        parent.check()
+    child = _ReceiptBudget(parent)
     token = request_read_budget.set(child)
     try:
         yield
@@ -52,12 +66,13 @@ def _receipt_window():
         raise TimeoutError('Renewal receipt unavailable') from error
     finally:
         request_read_budget.reset(token)
-        parent.charge(child.docs_scanned)
+        if parent is not None:
+            parent.charge(child.docs_scanned)
 
 
 def _transaction(client: Any, body: Any, *, transient: bool = False):
     budget = request_read_budget.get()
-    if budget is None:
+    if not isinstance(budget, _ReceiptBudget):
         return run_transactional(client, body, transient=transient)
 
     # The SDK does not expose deadlines on Transaction._begin/_commit/_rollback.
@@ -65,9 +80,9 @@ def _transaction(client: Any, body: Any, *, transient: bool = False):
     tx = client.transaction(max_attempts=1)
     if isinstance(tx, Transaction):
 
-        def bounded(method):
+        def bounded(method, timeout):
             def call(**kwargs):
-                return method(**kwargs, timeout=budget.rpc_timeout(), retry=None)
+                return method(**kwargs, timeout=timeout(), retry=None)
 
             return call
 
@@ -76,9 +91,9 @@ def _transaction(client: Any, body: Any, *, transient: bool = False):
             _database_string=client._database_string,
             _rpc_metadata=client._rpc_metadata,
             _firestore_api=SimpleNamespace(
-                begin_transaction=bounded(api.begin_transaction),
-                commit=bounded(api.commit),
-                rollback=bounded(api.rollback),
+                begin_transaction=bounded(api.begin_transaction, budget.rpc_timeout),
+                commit=bounded(api.commit, budget.rpc_timeout),
+                rollback=bounded(api.rollback, budget.rollback_timeout),
             ),
         )
         tx = Transaction(transport, max_attempts=1)
@@ -177,7 +192,8 @@ def access(uid: str, subscription: Subscription, *, firestore_client: Any = None
     if not binding() or not end or time.time() >= end + CAP or not subscription.stripe_subscription_id:
         return None
     try:
-        state = check(uid, subscription.stripe_subscription_id, end, firestore_client=firestore_client)
+        with _receipt_window(standalone=True):
+            state = check(uid, subscription.stripe_subscription_id, end, firestore_client=firestore_client)
         if not state or state.get('stopped'):
             return None
         period = state['period']

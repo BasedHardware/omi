@@ -163,9 +163,27 @@ def test_failed_stop_during_paid_webhook_returns_503(env, monkeypatch):
         assert effective().plan == PlanType.basic
 
 
-@pytest.mark.parametrize('stall', ['switch', 'begin', 'receipt', 'user', 'commit', 'none'])
+@pytest.mark.parametrize(
+    'stall',
+    [
+        'switch',
+        'begin',
+        'receipt',
+        'user',
+        'commit',
+        'none',
+        'access_begin',
+        'access_user',
+        'access_commit',
+        'access_none',
+    ],
+)
 def test_optional_receipt_rpc_deadline_keeps_paid_repair_in_same_get(env, monkeypatch, stall):
     enroll(env)
+    standalone = stall.startswith('access_')
+    stall = stall.removeprefix('access_')
+    if standalone:
+        assert wake(env)
     db = Client(project='renewal-fixture', credentials=AnonymousCredentials())
     attempts = []
     repaired = []
@@ -175,6 +193,10 @@ def test_optional_receipt_rpc_deadline_keeps_paid_repair_in_same_get(env, monkey
     def rpc(stage, kwargs):
         if stage == stall:
             attempts.append(kwargs)
+            # A slow commit can use up the local window before the SDK asks to roll back.
+            budget = request_read_budget.get()
+            if stage == 'commit' and budget is not None:
+                budget.mark_exhausted('deadline')
             raise DeadlineExceeded('local receipt deadline')
 
     def get(request, **kwargs):
@@ -220,17 +242,29 @@ def test_optional_receipt_rpc_deadline_keeps_paid_repair_in_same_get(env, monkey
     env.provider.side_effect = retrieve
     monkeypatch.setattr(subscription, 'stripe_read', repair)
     monkeypatch.setattr(subscription, '_persist_reconciled_subscription', save)
-    with TestClient(_app(monkeypatch)) as client:
-        response = client.get(
-            '/v1/users/me/subscription',
-            headers={'X-App-Platform': 'ios', 'X-App-Version': '99.1.0', 'X-Omi-Plan-Identity': '2'},
-        )
-    if stall == 'none':
+    if standalone:
+        assert request_read_budget.get() is None
+        assert effective().plan == (PlanType.plus if stall == 'none' else PlanType.basic)
+        assert request_read_budget.get() is None and not repaired
+    else:
+        with TestClient(_app(monkeypatch)) as client:
+            response = client.get(
+                '/v1/users/me/subscription',
+                headers={'X-App-Platform': 'ios', 'X-App-Version': '99.1.0', 'X-Omi-Plan-Identity': '2'},
+            )
+        assert response.status_code == 200, response.text
+        assert repaired == [SID]
+        assert response.json()['subscription']['current_period_end'] == END + MONTH
+        assert response.json()['subscription']['plan'] == 'plus'
+    if standalone and stall == 'none':
+        assert commits == [0] and not probes
+    elif stall == 'none':
         assert commits[0] == 1 and probes == [(SID, 'user_subscription')]
     else:
         assert attempts and not probes
-    assert response.status_code == 200, response.text
-    assert repaired == [SID]
-    assert response.json()['subscription']['current_period_end'] == END + MONTH
-    assert response.json()['subscription']['plan'] == 'plus'
+    if stall in ('receipt', 'user', 'commit'):
+        assert api.rollback.call_count == len(attempts)
+        for call in api.rollback.call_args_list:
+            assert call.kwargs['request']['transaction'] == b'renewal-test'
+            assert 0 < call.kwargs['timeout'] <= 0.25 and call.kwargs['retry'] is None
     assert all(0 < kw['timeout'] <= 1 and kw['retry'] in (None, FIRESTORE_NO_RETRY) for kw in attempts)

@@ -22,7 +22,9 @@ defers the probe and cannot create an allowance. Access ends at paid end + 72 ho
 reader checks the live switch, deletion marker and binding each time. It keeps the same plan,
 price and usage counters. If the receipt grants no access, the same app request can still
 run the ordinary paid-plan repair. Each optional Firestore step gets at most one second or half
-the remaining request time, whichever is shorter. This covers the switch and transaction lifecycle.
+the remaining request time, whichever is shorter. This covers the switch, reads, begin and commit.
+Outside a billing GET, an access check also has a one-second limit. Rollback has a separate
+250 ms cleanup allowance within any remaining request time, even after a local timeout.
 A local timeout leaves the rest of the GET available for repair. Actual exhaustion of the GET time or
 document allowance still returns a retryable 503. The Stripe probe uses the original request deadline.
 Workers propagate errors and retry while another check owns the
