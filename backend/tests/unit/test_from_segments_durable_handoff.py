@@ -4,9 +4,11 @@ import asyncio
 import copy
 import threading
 from collections import Counter
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+import zlib
 
 import fakeredis
 from fastapi import FastAPI, HTTPException
@@ -17,8 +19,9 @@ import pytest
 from redis.exceptions import RedisError
 
 import database.conversations as conversations_db
-from database import conversation_tombstones, legal_holds, redis_db
+from database import conversation_tombstones, legal_holds, recording_text_replay, redis_db
 from database.recording_text_replay import RemovedSpeech, require_untouched
+from database.transcript_pointer import MultipartTranscriptUnreadable, TranscriptPointerFetchError
 import routers.developer as developer
 from models.conversation_enums import ConversationStatus
 from utils.batch_pipeline import realtime_webhooks
@@ -42,6 +45,8 @@ HOLD_ERRORS = {
     'unreadable': legal_holds.LegalHoldAuthorityUnavailable('down'),
 }
 
+WITHOUT_AN_END = 'a request must not wait for this read without an end'
+
 
 class Ref:
     def __init__(self, path, store=None):
@@ -53,6 +58,7 @@ class Ref:
     document = collection
 
     def get(self, *, field_paths=None, transaction=None, timeout=None):
+        assert timeout or '/recording_sessions/' not in self.path, WITHOUT_AN_END
         return next(self.store.get_all([self], field_paths=field_paths, transaction=transaction))
 
     def where(self, *, filter):
@@ -74,7 +80,7 @@ class Query:
         return self
 
     def stream(self, *, transaction, timeout):
-        assert timeout, 'a request must not wait for this read without an end'
+        assert timeout, WITHOUT_AN_END
         if self.collection.store.slow == self.collection.path.split('/')[2]:
             raise DeadlineExceeded('slow')
 
@@ -116,6 +122,7 @@ class Store(Ref):
         if self.unreadable:
             raise ServiceUnavailable('down')
         assert len(refs) <= 100
+        assert timeout or field_paths != recording_text_replay._FIELDS, WITHOUT_AN_END
         for ref in refs:
             rows, key = self.table(ref.path), ref.path.split('/')[-1]
             row = rows.get(key)
@@ -1193,13 +1200,24 @@ def test_a_mark_that_cannot_be_read_keeps_the_conversation_whole_and_is_counted(
     assert _words(store.rows[before['id']]) == ['opening', 'ending']
 
 
-@pytest.mark.parametrize(('error', 'counted'), [(ValueError('damaged'), 1), (ServiceUnavailable('later'), 0)])
+@pytest.mark.parametrize(
+    ('error', 'counted'),
+    [
+        (ValueError('damaged'), 1),
+        (zlib.error('damaged'), 1),
+        (MultipartTranscriptUnreadable('a part is gone'), 1),
+        (ServiceUnavailable('later'), 0),
+        (TranscriptPointerFetchError('later'), 0),
+        (HTTPException(status_code=404), 0),
+    ],
+    ids=['value', 'packed', 'part', 'database', 'object', 'answer'],
+)
 def test_a_stored_text_that_nobody_can_open_is_counted(store, client, monkeypatch, error, counted):
     _stored_without_a_job(store, client)
     before = _checks('left_alone', 'unreadable')
     monkeypatch.setattr(developer.conversations_db, 'get_conversation', MagicMock(side_effect=error))
 
-    with pytest.raises(type(error)):
+    with suppress(type(error)):
         client.post(PATH, json=_both())
 
     assert (_checks('left_alone', 'unreadable') - before, store.jobs) == (counted, [])

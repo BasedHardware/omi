@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 import logging
 from typing import Any, Literal, NoReturn, TypeVar
+import zlib
 
 from fastapi import HTTPException
 from google.cloud import firestore
@@ -30,6 +31,7 @@ from database.recording_text_replay import (
     corrected_by_owner,
     removed_speech,
 )
+from database.transcript_pointer import MultipartTranscriptUnreadable
 from utils.batch_pipeline.missing_target_placement_guard import user_edited
 from utils.conversations.media_disclosure import READ_ERRORS
 from utils.llm.gateway_error_contract import retryable_processing_response
@@ -156,12 +158,11 @@ def _checked(conversation_id: str) -> Iterator[None]:
 @contextmanager
 def counted_if_damaged(conversation_id: str) -> Iterator[None]:
     """Count a stored row that can't be decoded, for example its list of corrections. Nobody can open it, so a
-    retry fails, and words that its owner deleted since stay in it until they delete it."""
+    retry fails, and words that its owner deleted since stay in it until they delete it. A read that failed only
+    this time, such as of a transcript object, is not counted."""
     try:
         yield
-    except READ_ERRORS:
-        raise
-    except Exception:
+    except (ValueError, zlib.error, MultipartTranscriptUnreadable):
         OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='left_alone', reason='unreadable').inc()
         logger.warning(
             'from_segments_text_left_alone reason=unreadable upload=%s', hash_log_identifier(conversation_id)
