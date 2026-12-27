@@ -139,6 +139,49 @@ void main() {
     expect(find.text('Result 3'), findsOneWidget);
   });
 
+  testWidgets('scrolling after a failed refresh does not replace three pages with page one', (tester) async {
+    final people = _People([_alex()]);
+    addTearDown(people.dispose);
+    await people.setPeople();
+    final requests = <int>[];
+    await tester.pumpWidget(ChangeNotifierProvider<PeopleProvider>.value(
+      value: people,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en')],
+        home: PersonDetailPage(
+          personId: 'p1',
+          loadPage: (page) async {
+            requests.add(page);
+            if (requests.length == 4) return const ConversationSearchResult.failure();
+            return ConversationSearchResult(
+              items: [for (var i = 0; i < 20; i++) summaryConversation(id: '$page-$i', title: 'Row $page-$i')],
+              currentPage: page,
+              totalPages: 3,
+              outcome: ConversationSearchResultOutcome.success,
+            );
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final scroll = tester.widget<ListView>(find.byType(ListView)).controller!;
+    Future<void> scrollToEnd() async {
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+    }
+
+    await scrollToEnd();
+    await scrollToEnd();
+    expect(requests, [1, 2, 3]);
+    scroll.jumpTo(0);
+    await tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+    await tester.pumpAndSettle();
+    await scrollToEnd();
+    expect(requests, [1, 2, 3, 1]);
+    expect(find.text('Row 3-19'), findsOneWidget);
+  });
+
   testWidgets('tapping a sample plays it and delete asks first', (tester) async {
     final people = _People([
       Person(

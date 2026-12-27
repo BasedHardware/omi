@@ -47,7 +47,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
   void initState() {
     super.initState();
     _scroll.addListener(() {
-      if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 400) _loadMore();
+      if (!_failed && _scroll.position.pixels > _scroll.position.maxScrollExtent - 400) _loadMore();
     });
     _loadMore();
   }
