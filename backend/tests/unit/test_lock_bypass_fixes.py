@@ -1110,7 +1110,7 @@ class TestUsersLockEnforcement:
 
         mock_gen = MagicMock(return_value={"headline": "Test", "overview": "Overview"})
         with patch("routers.users.generate_comprehensive_daily_summary", mock_gen):
-            with patch("routers.users.send_notification"):
+            with patch("routers.users.send_notification_result"):
                 users.test_daily_summary(uid="test-uid")
 
         # Verify only unlocked conversations were passed to summary generation

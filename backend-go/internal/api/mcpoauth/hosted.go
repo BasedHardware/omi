@@ -18,12 +18,13 @@ type HostedProduct interface {
 
 // nativeRead is shared by discovery, request routing and the read-only
 // execution boundary. A new registry entry stays on Python by default.
+// Reads of conversations, tasks and memories and get_daily_summaries stay there too, so that one
+// side owns the visibility rules (utils/conversations/media_disclosure.py, utils/action_item_visibility.py,
+// database/conversation_sources.py, database/recap_sources.py). Add one here together with its rule.
 func nativeRead(name string) bool {
 	switch name {
-	case "get_conversations", "get_conversation_by_id", "get_memories", "search_memories",
-		"get_user_profile", "get_people", "get_goals", "get_deleted_conversations", "get_screen_activity", "get_daily_summaries",
-		"search_action_items", "get_x_posts", "search_x_posts",
-		"get_chat_messages", "get_action_items", "search_transcripts", "search_conversations", "get_conversations_by_ids":
+	case "get_user_profile", "get_people", "get_goals", "get_deleted_conversations", "get_screen_activity",
+		"get_x_posts", "search_x_posts", "get_chat_messages":
 		return true
 	}
 	return false

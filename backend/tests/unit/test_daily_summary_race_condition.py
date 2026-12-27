@@ -186,6 +186,10 @@ def notification_harness() -> Iterator[SimpleNamespace]:
         'database.conversations': conversations_db,
         'database.notifications': notification_db,
         'database.redis_db': redis_db,
+        'database.conversation_markers': _module(
+            'database.conversation_markers', ConversationMarkersUnavailable=type('Unavailable', (RuntimeError,), {})
+        ),
+        'database.recap_sources': _module('database.recap_sources', OWNER='owner', may_be_sent=lambda *_args: True),
         'database.daily_summaries': daily_summaries_db,
         'models.notification_message': _module(
             'models.notification_message',

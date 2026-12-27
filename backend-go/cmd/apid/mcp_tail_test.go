@@ -33,7 +33,7 @@ func TestMCPRPCTailAccess(t *testing.T) {
 	checkMCPView(t, f.call(f.key, "get_goals", "{}"), []string{"Read books"}, []string{"private", "Old goal"})
 	checkMCPView(t, f.call(f.key, "get_goals", `{"include_inactive":true}`), []string{"Old goal"}, []string{"private"})
 	const search = `{"query":"BLUE moon","limit":1}`
-	checkMCPView(t, f.call(f.key, "search_action_items", search), []string{"blue moon"}, []string{"private", "the moon"})
+	checkMCPView(t, f.page(f.key, "search_action_items", search), []string{"blue moon"}, []string{"private", "the moon"})
 	for _, name := range []string{"get_user_profile", "get_x_posts", "search_x_posts"} {
 		checkMCPView(t, f.call(f.key, name, "{}"), []string{"authorization_denied"}, []string{"moon", "profile projection", "mem_a"})
 	}
@@ -59,7 +59,7 @@ func TestMCPTaskSearchReadsThreeThousandRows(t *testing.T) {
 			"completed": !open, "deleted": open && i > 0,
 		}
 	})
-	out := f.call(f.key, "search_action_items", `{"query":"0000 2800"}`)
+	out := f.page(f.key, "search_action_items", `{"query":"0000 2800"}`)
 	checkMCPView(t, out, []string{"row 0000", "row 2800"}, []string{"row 0001", "read budget", "isError"})
 }
 
@@ -74,12 +74,12 @@ func TestMCPRPCRecapGrant(t *testing.T) {
 		f.write(root+"conversations/"+fmt.Sprint(i), rpcDoc{"started_at": day, "discarded": false, "recording": i == 1, "pre_pairing_quarantined": i == 2})
 	}
 	const args = `{"start_date":"2026-07-01","end_date":"2026-07-03"}`
-	out := f.call(f.key, "get_daily_summaries", args)
+	out := f.page(f.key, "get_daily_summaries", args)
 	checkMCPView(t, out, []string{"visible recap", "no_recordings", "failed", `"total_conversations":1`}, []string{"private", "memories_", "memory content"})
 	f.grant("app", "key")
-	checkMCPView(t, f.call(f.key, "get_daily_summaries", args), []string{"memory content", `"memories_learned_count":1`}, []string{"private"})
+	checkMCPView(t, f.page(f.key, "get_daily_summaries", args), []string{"memory content", `"memories_learned_count":1`}, []string{"private"})
 	f.grant("app", "unrelated")
-	checkMCPView(t, f.call(f.key, "get_daily_summaries", "{}"), []string{"visible recap"}, []string{"memory content", "memories_", "private"})
+	checkMCPView(t, f.page(f.key, "get_daily_summaries", "{}"), []string{"visible recap"}, []string{"memory content", "memories_", "private"})
 }
 
 func TestMCPRPCActivity(t *testing.T) {
@@ -134,7 +134,7 @@ func TestMCPRPCPythonCursors(t *testing.T) {
 	tokens := map[string]string{}
 	for _, tc := range cases {
 		t.Log("Go issues", tc.kind)
-		tokens[tc.kind] = rpcCursor(t, f.call(f.key, tc.tool, "{"+tc.args+"}"))
+		tokens[tc.kind] = rpcCursor(t, f.page(f.key, tc.tool, "{"+tc.args+"}"))
 	}
 	request, err := json.Marshal(rpcDoc{"uid": f.uid, "tokens": tokens})
 	if err != nil {
@@ -151,7 +151,7 @@ func TestMCPRPCPythonCursors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Log("Go resumes", tc.kind)
-		out := f.call(f.key, tc.tool, fmt.Sprintf(`{%s,"cursor":%q}`, tc.args, tokens[tc.kind]))
+		out := f.page(f.key, tc.tool, fmt.Sprintf(`{%s,"cursor":%q}`, tc.args, tokens[tc.kind]))
 		checkMCPView(t, out, []string{tc.want}, []string{"isError", "private"})
 	}
 }

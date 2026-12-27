@@ -43,6 +43,11 @@ def is_withheld(row: Mapping[str, Any] | Any | None) -> bool:
     )
 
 
+def is_pairing_pending(row: Mapping[str, Any] | Any | None) -> bool:
+    """Return True while a recording still waits for the pairing that dates it. Either mark alone is enough."""
+    return _field(row, 'pairing_pending') is True or _field(row, 'home_hidden_reason') == 'pairing_pending'
+
+
 def is_opened(row: Mapping[str, Any] | Any | None) -> bool:
     """Return True when Support opened this recording or card for the account's owner."""
     return row is not None and _field(row, OPENED_FIELD) is True

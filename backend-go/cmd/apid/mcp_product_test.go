@@ -1,19 +1,28 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
@@ -26,7 +35,7 @@ type rpcFixture struct {
 	t               *testing.T
 	b               *batch
 	uid, key, oauth string
-	h               http.Handler
+	h, pages        http.Handler
 	write           func(string, rpcDoc)
 	writeMany       func(count int, row func(i int) (string, rpcDoc))
 	calls           atomic.Int32
@@ -111,6 +120,7 @@ func newRPC(t *testing.T) *rpcFixture {
 		t.Fatal(err)
 	}
 	f.h = server.Handler()
+	f.pages = f.goPages()
 	secret := fmt.Sprintf("%x", sha256.Sum256([]byte(f.uid)))[:32]
 	f.key = "omi_mcp_" + secret
 	scopes := []string{"conversations.read", "memories.read", "chat.read", "action_items.read", "screen_activity.read", "goals.read", "people.read"}
@@ -126,12 +136,17 @@ func newRPC(t *testing.T) *rpcFixture {
 
 func (f *rpcFixture) post(key, path, body, accept string, status int) string {
 	f.t.Helper()
+	return f.send(f.h, key, path, body, accept, status)
+}
+
+func (f *rpcFixture) send(h http.Handler, key, path, body, accept string, status int) string {
+	f.t.Helper()
 	req := httptest.NewRequestWithContext(f.t.Context(), "POST", path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", accept)
 	rec := httptest.NewRecorder()
-	f.h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, req)
 	if rec.Code != status {
 		f.t.Fatalf("%d: %s", rec.Code, rec.Body.String())
 	}
@@ -143,7 +158,55 @@ func (f *rpcFixture) post(key, path, body, accept string, status int) string {
 
 func (f *rpcFixture) call(key, tool, args string) string {
 	f.t.Helper()
-	return f.post(key, "/v1/mcp", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, tool, args), "application/json", 200)
+	return f.post(key, "/v1/mcp", toolCall(tool, args), "application/json", 200)
+}
+
+type pageGrants struct {
+	mcpoauth.Storage
+	allowed func() (bool, error)
+}
+
+func (g pageGrants) MemoryAccess(string, bool, bool) (bool, error) { return g.allowed() }
+
+// goPages mounts every tool Go has a page for, also the ones the hosted server leaves to Python.
+func (f *rpcFixture) goPages() http.Handler {
+	f.t.Helper()
+	product, err := f.b.mcpProduct()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	unit := mcpoauth.Unit(mcpoauth.Ports{Product: product, Store: func(ctx context.Context, c apix.Call, _ string) mcpoauth.Storage {
+		return pageGrants{allowed: func() (bool, error) { return product.CanReadMemory(ctx, c) }}
+	}})
+	unit.Routes = slices.DeleteFunc(unit.Routes, func(r apix.Route) bool { return r.Method != http.MethodPost || r.Pattern != "/v1/mcp" })
+	return f.mount(unit, apix.Config{}, prometheus.NewRegistry())
+}
+
+func (f *rpcFixture) mount(unit apix.Unit, cfg apix.Config, metrics *prometheus.Registry) http.Handler {
+	f.t.Helper()
+	auth := make(apix.Authenticators)
+	f.b.configureMCPAuth(auth, []string{"mcp-hosted"})
+	cfg.RequestScope = mcpScope(func(ctx context.Context, _, _ string) (context.Context, func(int)) { return ctx, func(int) {} })
+	cfg.ActivityHook, cfg.Timeouts = apitest.IgnoreActivity, apix.DefaultTimeouts()
+	cfg.MaxSeries, cfg.LogSalt = registrySeriesBudget, bytes.Repeat([]byte("s"), 32)
+	server, err := apix.New(cfg, auth, f.b, f.b, metrics, clock.System{}, slog.Default())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err = server.Mount(unit); err != nil {
+		f.t.Fatal(err)
+	}
+	return server.Handler()
+}
+
+// page asks Go's own page of a tool that the server leaves to Python.
+func (f *rpcFixture) page(key, tool, args string) string {
+	f.t.Helper()
+	return f.send(f.pages, key, "/v1/mcp", toolCall(tool, args), "application/json", 200)
+}
+
+func toolCall(tool, args string) string {
+	return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, tool, args)
 }
 
 func TestMCPRPCTransport(t *testing.T) {
@@ -155,7 +218,7 @@ func TestMCPRPCTransport(t *testing.T) {
 			Tools []json.RawMessage `json:"tools"`
 		} `json:"result"`
 	}
-	if json.Unmarshal([]byte(out), &tools) != nil || len(tools.Result.Tools) != 18 {
+	if json.Unmarshal([]byte(out), &tools) != nil || len(tools.Result.Tools) != 8 {
 		t.Fatalf("registry: %s", out)
 	}
 	out = f.post(f.oauth, "/v1/mcp/sse", `{"jsonrpc":"2.0","id":"x","method":"initialize","params":{"protocolVersion":"2025-06-18"}}`, "text/event-stream", 200)
@@ -195,27 +258,27 @@ func TestMCPRPCMemories(t *testing.T) {
 	f.write(prefix+"locked", row)
 	row["memory_id"], row["content"], row["is_locked"], row["uid"] = "m2", "wrong-owner", false, "foreign"
 	f.write(prefix+"m2", row)
-	if out := f.call(f.key, "search_memories", args); !strings.Contains(out, "authorization_denied") || f.calls.Load() != 0 {
+	if out := f.page(f.key, "search_memories", args); !strings.Contains(out, "authorization_denied") || f.calls.Load() != 0 {
 		t.Fatal(out)
 	}
 	f.grant("app", "key")
-	for _, out := range []string{f.call(f.key, "search_memories", args), f.call(f.key, "get_memories", "{}")} {
+	for _, out := range []string{f.page(f.key, "search_memories", args), f.page(f.key, "get_memories", "{}")} {
 		if !strings.Contains(out, "authorized flight") || strings.Contains(out, "secret") || strings.Contains(out, "wrong-owner") {
 			t.Fatal(out)
 		}
 	}
-	if out := f.call(f.oauth, "get_memories", "{}"); !strings.Contains(out, "authorization_denied") {
+	if out := f.page(f.oauth, "get_memories", "{}"); !strings.Contains(out, "authorization_denied") {
 		t.Fatal(out)
 	}
 	f.grant("client", f.uid)
-	if out := f.call(f.oauth, "get_memories", "{}"); !strings.Contains(out, "authorized flight") {
+	if out := f.page(f.oauth, "get_memories", "{}"); !strings.Contains(out, "authorized flight") {
 		t.Fatal(out)
 	}
 	f.write("users/"+f.uid, rpcDoc{"data_protection_level": "e2ee"})
-	if out := f.call(f.oauth, "search_memories", `{"query":"flight"}`); !strings.Contains(out, "authorized flight") || f.calls.Load() != 1 {
+	if out := f.page(f.oauth, "search_memories", `{"query":"flight"}`); !strings.Contains(out, "authorized flight") || f.calls.Load() != 1 {
 		t.Fatal(out)
 	}
-	if out := f.call(f.key, "get_memories", "{}"); !strings.Contains(out, "authorization_denied") {
+	if out := f.page(f.key, "get_memories", "{}"); !strings.Contains(out, "authorization_denied") {
 		t.Fatal(out)
 	}
 }
@@ -234,20 +297,20 @@ func TestMCPRPCConversations(t *testing.T) {
 	f.write(prefix+"b", row)
 	row["id"], row["deleted"] = "deleted", true
 	f.write(prefix+"deleted", row)
-	out := f.call(f.key, "get_conversations", `{"limit":1}`)
+	out := f.page(f.key, "get_conversations", `{"limit":1}`)
 	if strings.Contains(out, "Private transcript") || strings.Contains(out, "private-event") || !strings.Contains(out, "next_cursor") || !strings.Contains(out, "Paris") {
 		t.Fatal(out)
 	}
-	if out = f.call(f.oauth, "get_conversation_by_id", `{"conversation_id":"a"}`); !strings.Contains(out, "Private transcript") || !strings.Contains(out, `"duration_seconds":3`) || strings.Contains(out, "never") {
+	if out = f.page(f.oauth, "get_conversation_by_id", `{"conversation_id":"a"}`); !strings.Contains(out, "Private transcript") || !strings.Contains(out, `"duration_seconds":3`) || strings.Contains(out, "never") {
 		t.Fatal(out)
 	}
-	if out = f.call(f.key, "get_conversation_by_id", `{"conversation_id":"b"}`); !strings.Contains(out, "paid_plan_required") || strings.Contains(out, "Private transcript") {
+	if out = f.page(f.key, "get_conversation_by_id", `{"conversation_id":"b"}`); !strings.Contains(out, "paid_plan_required") || strings.Contains(out, "Private transcript") {
 		t.Fatal(out)
 	}
-	if out = f.call(f.key, "get_conversation_by_id", `{"conversation_id":"../b"}`); !strings.Contains(out, "invalid_arguments") {
+	if out = f.page(f.key, "get_conversation_by_id", `{"conversation_id":"../b"}`); !strings.Contains(out, "invalid_arguments") {
 		t.Fatal(out)
 	}
-	if out = f.call(f.key, "get_conversation_by_id", `{"conversation_id":"deleted"}`); !strings.Contains(out, "not_found") {
+	if out = f.page(f.key, "get_conversation_by_id", `{"conversation_id":"deleted"}`); !strings.Contains(out, "not_found") {
 		t.Fatal(out)
 	}
 }
@@ -273,23 +336,23 @@ func TestMCPRPCPaging(t *testing.T) {
 	doc := "users/" + f.uid + "/conversations/c"
 	row := rpcDoc{"id": "c", "created_at": time.Now().UTC(), "status": "completed", "discarded": false, "transcript_segments": []rpcDoc{{"text": "🌍bcdEFGH", "person_id": rpcDoc{"private": "internal"}}}}
 	f.write(doc, row)
-	first := f.call(f.key, tool, `{"conversation_id":"c","format":"segments","max_chars":4}`)
+	first := f.page(f.key, tool, `{"conversation_id":"c","format":"segments","max_chars":4}`)
 	if strings.Contains(first, "internal") || !strings.Contains(first, "🌍bcd") || strings.Contains(first, "EFGH") {
 		t.Fatal(first)
 	}
 	cursor := rpcCursor(t, first)
 	args := `{"conversation_id":"c","format":"segments","max_chars":%d,"cursor":%q,"offset":20}`
-	if out := f.call(f.key, tool, fmt.Sprintf(args, 4, cursor)); !strings.Contains(out, "EFGH") || strings.Contains(out, "🌍bcd") {
+	if out := f.page(f.key, tool, fmt.Sprintf(args, 4, cursor)); !strings.Contains(out, "EFGH") || strings.Contains(out, "🌍bcd") {
 		t.Fatal(out)
 	}
-	if out := f.call(f.key, tool, fmt.Sprintf(args, 5, cursor)); !strings.Contains(out, "invalid_arguments") {
+	if out := f.page(f.key, tool, fmt.Sprintf(args, 5, cursor)); !strings.Contains(out, "invalid_arguments") {
 		t.Fatal(out)
 	}
 	for field, val := range (rpcDoc{"recording": true, "discarded": true, "status": "failed", "pre_pairing_quarantined": true}) {
 		old := row[field]
 		row[field] = val
 		f.write(doc, row)
-		if out := f.call(f.key, tool, `{"conversation_id":"c"}`); !strings.Contains(out, "not_found") || strings.Contains(out, "EFGH") {
+		if out := f.page(f.key, tool, `{"conversation_id":"c"}`); !strings.Contains(out, "not_found") || strings.Contains(out, "EFGH") {
 			t.Fatal(field, out)
 		}
 		row[field] = old
@@ -328,16 +391,16 @@ func TestMCPRPCMemoryPolicyAndPaging(t *testing.T) {
 			"version": 1, "tier": "short_term", "status": "active", "processing_state": "processed", "content": "forbidden value", "source_state": "active",
 			"user_asserted": i%2 == 0, "sensitivity_labels": []string{label}, "captured_at": now.Add(-time.Hour), "updated_at": now, "expires_at": now.Add(time.Hour)})
 	}
-	for _, out := range []string{f.call(f.key, "get_memories", "{}"), f.call(f.key, "get_memories", `{"include_sensitive":true}`), f.call(f.key, "search_memories", `{"query":"forbidden"}`)} {
+	for _, out := range []string{f.page(f.key, "get_memories", "{}"), f.page(f.key, "get_memories", `{"include_sensitive":true}`), f.page(f.key, "search_memories", `{"query":"forbidden"}`)} {
 		if strings.Contains(out, "forbidden value") || strings.Contains(out, "isError") {
 			t.Fatal(out)
 		}
 	}
-	first := f.call(f.key, "get_memories", `{"sort":"updated_desc","limit":1}`)
+	first := f.page(f.key, "get_memories", `{"sort":"updated_desc","limit":1}`)
 	if !strings.Contains(first, "allowed a") || strings.Contains(first, "allowed b") {
 		t.Fatal(first)
 	}
-	next := f.call(f.key, "get_memories", fmt.Sprintf(`{"sort":"updated_desc","limit":1,"cursor":%q}`, rpcCursor(t, first)))
+	next := f.page(f.key, "get_memories", fmt.Sprintf(`{"sort":"updated_desc","limit":1,"cursor":%q}`, rpcCursor(t, first)))
 	if !strings.Contains(next, "allowed b") || strings.Contains(next, "allowed a") {
 		t.Fatal(next)
 	}
@@ -355,12 +418,12 @@ func TestMCPRPCTombstoneAndProtection(t *testing.T) {
 		f.write(root+"conversations/"+id, row)
 	}
 	f.write(root+"deleted_conversations/deleted", rpcDoc{"deleted_at": now})
-	out := f.call(f.key, "get_conversations", `{"limit":1}`)
+	out := f.page(f.key, "get_conversations", `{"limit":1}`)
 	if !strings.Contains(out, "title-live") || strings.Contains(out, "title-deleted") || strings.Contains(out, "title-protected") {
 		t.Fatal(out)
 	}
 	for id, code := range map[string]string{"deleted": "not_found", "protected": "unavailable"} {
-		out = f.call(f.oauth, "get_conversation_by_id", fmt.Sprintf(`{"conversation_id":%q}`, id))
+		out = f.page(f.oauth, "get_conversation_by_id", fmt.Sprintf(`{"conversation_id":%q}`, id))
 		if !strings.Contains(out, code) || strings.Contains(out, "private text") {
 			t.Fatal(out)
 		}
@@ -377,7 +440,7 @@ func TestMCPRPCReviewArchive(t *testing.T) {
 	args := fmt.Sprintf(`{"updated_after":%q}`, now.Format(time.RFC3339))
 	for _, flag := range []string{"true", "off"} {
 		t.Setenv("MEMORY_UNDECIDED_VISIBLE", flag)
-		for _, out := range []string{f.call(f.key, "get_memories", args), f.call(f.key, "search_memories", `{"query":"decision"}`)} {
+		for _, out := range []string{f.page(f.key, "get_memories", args), f.page(f.key, "search_memories", `{"query":"decision"}`)} {
 			if strings.Contains(out, "decision archive") || strings.Contains(out, "isError") || strings.Contains(out, "decision review") != (flag == "true") {
 				t.Fatal(flag, out)
 			}
@@ -385,5 +448,26 @@ func TestMCPRPCReviewArchive(t *testing.T) {
 				t.Fatal(out)
 			}
 		}
+	}
+}
+
+// Without Python behind it the server neither offers one of these tools nor answers it.
+func TestMCPReadOnlyHasNoHeldTool(t *testing.T) {
+	f := newRPC(t)
+	f.grant("app", "key")
+	f.grant("client", f.uid)
+	list := f.post(f.key, "/v1/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "application/json", 200)
+	for _, tool := range heldTools {
+		if strings.Contains(list, fmt.Sprintf(`"name":%q`, tool)) {
+			t.Error("offered", tool)
+		}
+		for _, key := range []string{f.key, f.oauth} {
+			if out := f.call(key, tool, `{"query":"q","conversation_id":"c","conversation_ids":["c"]}`); !strings.Contains(out, "Unknown tool: "+tool) {
+				t.Error(tool, out)
+			}
+		}
+	}
+	if f.calls.Load() != 0 {
+		t.Error("asked the search index for a tool it does not serve")
 	}
 }

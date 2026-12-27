@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // window is a stretch of wall-clock time; a one-instant claim has start == end.
@@ -14,8 +15,8 @@ func (w window) overlaps(o window) bool { return w.start.Before(o.end) && w.end.
 
 // interval is media_disclosure._interval: a span with two readable ends in order.
 func interval(start, end any) (window, error) {
-	a, okA := instant(start)
-	b, okB := instant(end)
+	a, okA := playback.StoredInstant(start)
+	b, okB := playback.StoredInstant(end)
 	if !okA || !okB || !a.Before(b) {
 		return window{}, ErrHidden
 	}
@@ -25,8 +26,8 @@ func interval(start, end any) (window, error) {
 // claimWindow is _claim_window: the planner claims a recording that added one single-instant
 // word with start == end.
 func claimWindow(claim map[string]any) (window, error) {
-	a, okA := instant(claim["start"])
-	b, okB := instant(claim["end"])
+	a, okA := playback.StoredInstant(claim["start"])
+	b, okB := playback.StoredInstant(claim["end"])
 	if okA && okB && a.Equal(b) {
 		return window{a, a}, nil
 	}
@@ -124,7 +125,7 @@ func (c *claims) neighbour(held []map[string]any, deleted bool) error {
 			}
 			continue
 		}
-		if !truthy(claim["start"]) || !truthy(claim["end"]) {
+		if !playback.Truthy(claim["start"]) || !playback.Truthy(claim["end"]) {
 			c.elsewhere = append(c.elsewhere, claim)
 			continue
 		}
@@ -152,8 +153,8 @@ func (c *claims) ownerText(row readmodel.Row) (readmodel.Row, error) {
 
 // bounds are the card's own readable ends, in any order, as project_card compares them.
 func bounds(row readmodel.Row) (window, bool) {
-	start, okA := instant(row["started_at"])
-	end, okB := instant(row["finished_at"])
+	start, okA := playback.StoredInstant(row["started_at"])
+	end, okB := playback.StoredInstant(row["finished_at"])
 	return window{start, end}, okA && okB
 }
 
@@ -181,7 +182,7 @@ func (c *claims) project(row readmodel.Row) (readmodel.Row, bool, error) {
 	if err == nil {
 		// A transient claim boundary must not outrank the complete card when the claim
 		// catches up. A deletion must replace an already cached copy of the full card.
-		if at, ok := instant(row["updated_at"]); ok {
+		if at, ok := playback.StoredInstant(row["updated_at"]); ok {
 			if len(cuts) > 0 && c.latest.After(at) {
 				at = c.latest
 			}
@@ -256,7 +257,7 @@ func (c *claims) pause(gap window) bool {
 }
 
 func touches(claim map[string]any, card window) bool {
-	start, okA := instant(claim["start"])
-	end, okB := instant(claim["end"])
+	start, okA := playback.StoredInstant(claim["start"])
+	end, okB := playback.StoredInstant(claim["end"])
 	return !okA || !okB || window{start, end}.overlaps(card)
 }

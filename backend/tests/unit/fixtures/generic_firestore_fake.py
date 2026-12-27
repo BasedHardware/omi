@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import warnings
+from types import SimpleNamespace
 from typing import Any, Dict, Optional
 
 
@@ -36,6 +37,12 @@ class FakeDocumentReference:
     def __init__(self, path: str, db: Optional['FakeFirestore']):
         self.path = path
         self._db = db
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, FakeDocumentReference) and other.path == self.path
+
+    def __hash__(self) -> int:
+        return hash(self.path)
 
     def get(self, transaction=None, field_paths=None) -> FakeSnapshot:
         assert self._db is not None
@@ -76,6 +83,7 @@ class FakeQuery:
         self._filters = list(filters or [])
         self._limit_count = limit_count
         self._order_field = order_field
+        self._fields = None
 
     def where(
         self, field: Optional[str] = None, operation: Optional[str] = None, value: Any = None, *, filter: Any = None
@@ -104,12 +112,19 @@ class FakeQuery:
         return FakeQuery(self._db, self._collection_path, self._filters, self._limit_count, field)
 
     def limit(self, count: int) -> 'FakeQuery':
-        return FakeQuery(self._db, self._collection_path, self._filters, count, self._order_field)
+        query = FakeQuery(self._db, self._collection_path, self._filters, count, self._order_field)
+        query._fields = self._fields
+        return query
 
     def document(self, document_id: str) -> FakeDocumentReference:
         return FakeDocumentReference(f'{self._collection_path}/{document_id}', self._db)
 
-    def stream(self):
+    def select(self, fields) -> 'FakeQuery':
+        query = FakeQuery(self._db, self._collection_path, self._filters, self._limit_count, self._order_field)
+        query._fields = list(fields)
+        return query
+
+    def stream(self, retry=None, timeout=None):
         prefix = f'{self._collection_path}/'
         matches = []
         for path, data in self._db.docs.items():
@@ -118,10 +133,17 @@ class FakeQuery:
             remainder = path[len(prefix) :]
             if '/' in remainder:
                 continue  # belongs to a deeper subcollection, not this one
-            if all(self._matches(data, field, operation, value) for field, operation, value in self._filters):
+            named = {'__name__': FakeDocumentReference(path, self._db)}
+            if all(self._matches({**(data or {}), **named}, *condition) for condition in self._filters):
                 matches.append(FakeSnapshot(path, data))
         matches.sort(key=lambda snap: (snap.to_dict() or {}).get(self._order_field) if self._order_field else snap.id)
+        if self._fields is not None:
+            rows = [(snap.reference.path, snap.to_dict() or {}) for snap in matches]
+            matches = [FakeSnapshot(path, {key: row[key] for key in self._fields if key in row}) for path, row in rows]
         return matches[: self._limit_count] if self._limit_count is not None else matches
+
+    def count(self) -> SimpleNamespace:
+        return SimpleNamespace(get=lambda **_options: [[SimpleNamespace(value=len(list(self.stream())))]])
 
     @staticmethod
     def _matches(data: Optional[Dict[str, Any]], field: str, operation: str, value: Any) -> bool:
