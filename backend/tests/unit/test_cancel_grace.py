@@ -197,6 +197,62 @@ def test_shop_term_cancelled_in_its_trial_runs_from_the_trial_end(coupon_id, exp
     assert cancel_grace.latest_end(sub) == expected  # a late event still finds the window open
 
 
+SHOP_MONTH = 'omi_shopify_pro_month_20261217'
+SHOP_QUARTER = 'omi_shopify_pro_3month_20261217'
+LATE_MONTH = 'omi_late_ship_month_20261217'
+
+
+def _repeating(coupon_id):
+    months = 3 if coupon_id == SHOP_QUARTER else 1
+    return _discount(_coupon(coupon_id, duration='repeating', duration_in_months=months))
+
+
+@pytest.mark.parametrize('currency', ['usd', 'gbp', 'eur', 'jpy'])
+@pytest.mark.parametrize(
+    'coupon_id,expected',
+    [(SHOP_MONTH, utc(2030, 4, 30, 12)), (SHOP_QUARTER, utc(2030, 6, 30, 12)), (LATE_MONTH, utc(2030, 4, 30, 12))],
+)
+def test_repeating_months_follow_the_trial(currency, coupon_id, expected):
+    discount = _repeating(coupon_id)
+    sub = _sub(currency=currency, trial_end=IN_TRIAL_END, current_period_end=IN_TRIAL_END, discount=discount)
+    invoice = {**ZERO, 'currency': currency, 'discount': discount}
+    assert kept(sub, invoice) == expected
+    assert cancel_grace.latest_end(sub) == expected
+    ran_out = {**sub, 'ended_at': IN_TRIAL_END}
+    assert cancel_grace.kept_until(ran_out, invoice, IN_TRIAL_END, lambda: False) == expected
+    assert kept({**sub, 'metadata': MARKER}, invoice) is None
+
+
+@pytest.mark.parametrize('coupon_id,expected', [(SHOP_MONTH, utc(2030, 4, 7)), (SHOP_QUARTER, utc(2030, 6, 7))])
+def test_repeating_shop_term_without_trial_is_fixed_at_redemption(coupon_id, expected):
+    start = utc(2030, 3, 7)
+    discount = {**_repeating(coupon_id), 'start': start}
+    sub = _sub(start_date=start, current_period_end=utc(2030, 4, 7), discount=discount)
+    invoice = {**ZERO, 'discount': discount}
+    assert kept(sub, invoice) == expected
+    assert cancel_grace.kept_until(sub, invoice, expected, lambda: False) is None
+    later = {**sub, 'current_period_end': utc(2030, 7, 7)}
+    assert kept(later, invoice) == expected
+    assert kept(later, PAID) == utc(2030, 7, 7)
+    assert kept(later, PAID, refunded=True) == expected
+
+
+def test_repeating_late_month_waits_for_a_paid_period_but_is_never_added_twice():
+    discount = _repeating(LATE_MONTH)
+    end = utc(2030, 3, 31, 6)
+    sub = _sub(discount=discount, current_period_end=end)
+    assert kept(sub, PAID) == utc(2030, 4, 30, 6)
+    assert kept(sub, PAID, refunded=True) is None
+    assert kept(sub, {**PAID, 'status': 'open'}) is None
+    assert kept(sub, {**PAID, 'discount': discount}) == end
+    for trial_end in (None, NOW - 10 * DAY):
+        in_use = {**sub, 'trial_end': trial_end}
+        invoice = _on_a_line(discount)
+        assert kept(in_use, invoice) == end
+        assert cancel_grace.kept_until(in_use, invoice, end, lambda: False) is None
+        assert kept({**in_use, 'discount': None}, invoice) == end
+
+
 def test_first_month_after_the_trial_keeps_the_period_stripe_billed_at_zero():
     trial_end = utc(2030, 2, 28, 12)
     sub, invoice = _shop_sub(
