@@ -21,6 +21,7 @@ type Stored = {
   title: string
   created_at: string
   folder_id?: string
+  status?: string
   hidden?: boolean
   body?: string
 }
@@ -43,6 +44,7 @@ const server = {
   beforeList: null as null | ((params: Params) => void | Promise<void>),
   searchFails: false,
   searchCut: false,
+  deferMerge: false,
   deleteFails: false
 }
 const unavailable = (): Error => new Error('Request failed with status code 503')
@@ -53,6 +55,7 @@ async function list(params: Params): Promise<{ data: unknown; headers: Record<st
   const { limit, offset } = params as { limit: number; offset: number }
   const matching = server.rows.filter(
     (r) =>
+      r.status !== 'merging' &&
       (!params.folder_id || r.folder_id === params.folder_id) &&
       (!params.start_date || r.created_at >= params.start_date) &&
       (!params.end_date || r.created_at <= params.end_date)
@@ -88,15 +91,20 @@ vi.mock('../lib/apiClient', () => ({
       if (url === '/v1/conversations/merge') {
         const ids = body.conversation_ids as unknown as string[]
         const old = server.rows.filter((r) => ids.includes(r.id))
+        const admission = { data: { status: 'merging', merged_conversation_id: 'merged' } }
+        if (server.deferMerge) {
+          for (const row of old) row.status = 'merging'
+          return admission
+        }
         const oldest = old[old.length - 1]
         server.rows = server.rows.flatMap((r) =>
           r.id === oldest.id
-            ? [{ ...oldest, id: 'merged', title: 'Merged talk' }]
+            ? [{ ...oldest, id: 'merged', title: 'Merged talk', status: 'completed' }]
             : ids.includes(r.id)
               ? []
               : [r]
         )
-        return { data: { status: 'merging' } }
+        return admission
       }
       server.searches.push(body)
       if (server.searchFails) throw unavailable()
@@ -252,6 +260,7 @@ beforeEach(() => {
     beforeList: null,
     searchFails: false,
     searchCut: false,
+    deferMerge: false,
     deleteFails: false
   })
   ;(window as unknown as { omi: unknown }).omi = {
@@ -659,36 +668,55 @@ describe('changes to an older row', () => {
     expect(conversationsCache.loaded).toBe(false)
   })
 
-  it('restores originals after polling expires and follows a later successful merge', async () => {
-    server.rows = make(3)
-    locals = [local({ syncState: 'done', cloudId: 'c1' })]
-    await open()
-    const { omiApi } = await import('../lib/apiClient')
-    vi.mocked(omiApi.post).mockResolvedValueOnce({ data: { status: 'merging' } })
+  async function pendingMerge(first: number): Promise<void> {
+    server.deferMerge = true
     vi.useFakeTimers()
     try {
       fireEvent.click(screen.getByTitle('Select conversations'))
-      fireEvent.click(screen.getByText('Talk 1'))
-      fireEvent.click(screen.getByText('Talk 2'))
+      fireEvent.click(screen.getByText(`Talk ${first}`))
+      fireEvent.click(screen.getByText(`Talk ${first + 1}`))
       fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
       fireEvent.click(screen.getAllByRole('button', { name: /merge/i }).pop()!)
-      expect(titles()).toEqual(['Talk 3'])
+      expect(titles()).not.toContain(`Talk ${first}`)
       await act(async () => {
         await vi.advanceTimersByTimeAsync(14_000)
       })
     } finally {
       vi.useRealTimers()
     }
+  }
+
+  it('restores originals omitted while merging and accepts a later rollback', async () => {
+    server.rows = make(3)
+    locals = [local({ syncState: 'done', cloudId: 'c1' })]
+    await open()
+    await pendingMerge(1)
     expect(server.lists).toHaveLength(7)
     expect(titles()).toEqual(['Talk 1', 'Talk 2', 'Talk 3'])
     expect(conversationsCache.rows?.map((r) => r.id)).toEqual(['c1', 'c2', 'c3'])
+    server.rows[0].status = server.rows[1].status = 'completed'
+    server.rows[0].title = 'Restored'
     act(() => refreshCloudConversations())
-    await waitFor(() => expect(server.lists).toHaveLength(8))
-    await settled()
-    expect(titles()).toEqual(['Talk 1', 'Talk 2', 'Talk 3'])
-    server.rows = [{ ...server.rows[1], id: 'merged', title: 'Merged talk' }, server.rows[2]]
+    await waitFor(() => expect(titles()).toEqual(['Restored', 'Talk 2', 'Talk 3']))
+  })
+
+  it('replaces older originals on a refresh after the merge poll times out', async () => {
+    server.rows = make(150)
+    locals = [local({ syncState: 'done', cloudId: 'c120' })]
+    await open()
+    await scrollThrough()
+    await pendingMerge(120)
+    server.rows.splice(119, 2, {
+      ...server.rows[120],
+      id: 'merged',
+      title: 'Merged talk',
+      status: 'completed'
+    })
     act(() => refreshCloudConversations())
-    await waitFor(() => expect(titles()).toEqual(['Merged talk', 'Talk 3']))
+    await waitFor(() => expect(titles()).toContain('Merged talk'))
+    expect(titles()).not.toContain('Talk 120')
+    expect(titles()).not.toContain('Talk 121')
+    expect(titles()).toHaveLength(149)
   })
 
   it('merging older rows shows the merged conversation', async () => {
