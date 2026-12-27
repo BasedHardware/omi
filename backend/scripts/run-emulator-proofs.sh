@@ -101,6 +101,17 @@ proof_weight() {
     "pull batch parity"*) echo 17 ;;
     "v3 Finish"*) echo 17 ;;
     "conversation merge twice"*) echo 16 ;;
+    "memory outbox erasure"*) echo 9 ;;
+    "account deletion recheck"*) echo 10 ;;
+    "stale recovery deletion fence"*) echo 10 ;;
+    "job-store purge of shadow copies"*) echo 20 ;;
+    "space key erasure under contention"*) echo 7 ;;
+    "batch projection deletion certificate"*) echo 54 ;;
+    "purge redrive after conversation deletion"*) echo 15 ;;
+    "privacy holds during rejoin"*) echo 11 ;;
+    "sync enrichment custody"*) echo 11 ;;
+    "sync reprocess deletion fence"*) echo 10 ;;
+    "unreadable transcript part deletion"*) echo 7 ;;
     *) echo 5 ;;
   esac
 }
@@ -184,6 +195,44 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     env -u OMI_TEST_POSTGRES_IAM -u OMI_TEST_POSTGRES_DSN -u OMI_TEST_POSTGRES_ALLOW_REMOTE \
       OMI_REQUIRE_STORE_BACKENDS=emulator,postgres \
       "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_jobstore_production_copy_postgres.py
+  run_proof "user document deletion fence" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_user_doc_deletion_fence_firestore.py
+  run_proof "account purge and stale vector writes" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_pinecone_account_purge_stale_write_firestore.py
+  run_proof "recurring voice privacy" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_recurring_voice_privacy_firestore.py
+  run_proof "speaker evidence erasure" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_speaker_evidence_erasure.py
+  run_proof "rollback scope account erasure" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_r7_rollback_scope_firestore.py
+  run_proof "stale recovery deletion fence" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_stale_recovery_emulator.py
+  run_proof "graph citation deletion" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_kg_prune_citations_firestore.py
+  run_proof "job-store purge of shadow copies" \
+    env -u OMI_TEST_POSTGRES_IAM -u OMI_TEST_POSTGRES_DSN -u OMI_TEST_POSTGRES_ALLOW_REMOTE \
+      OMI_REQUIRE_STORE_BACKENDS=emulator,postgres \
+      "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_jobstore_purge_postgres.py
+  run_proof "batch voice evidence erasure" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_batch_voice_evidence_firestore.py
+  run_proof "space key erasure under contention" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_space_key_destroy_contention_firestore.py
+  run_proof "batch pipeline deletion" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_batch_pipeline_deletion_firestore.py
+  run_proof "batch projection deletion certificate" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_bpp_cert_emulator.py
+  run_proof "purge redrive after conversation deletion" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversation_purge_redrive_emulator.py
+  run_proof "privacy holds during rejoin" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_held_rejoin_emulator.py
+  run_proof "missing target deletion tombstones" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_missing_target_placement_tombstones_firestore.py
+  run_proof "sync enrichment custody" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_sync_enrichment_custody_emulator.py
+  run_proof "sync reprocess deletion fence" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_sync_reprocess_emulator.py
+  run_proof "unreadable transcript part deletion" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_unreadable_transcript_part_firestore.py
 elif [[ "$phase" == run ]]; then
   echo "FAIL deletion and hold proofs require a loopback Firestore emulator" >&2
   failures+=("deletion and hold proofs: loopback emulator required")
